@@ -45,8 +45,7 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
 - `sign-cli-windows` EV-signs the Windows executables and packages the Windows zips the release ships from them, recording their digests.
 - `sbom-cli-signed` generates evidence from those signed zips and combines it with the Linux evidence.
 - `upload-cli` checks every archive and evidence file against the digests recorded by the job that produced it, then uploads them to the draft GitHub Release.
-- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes.
-- `smoke-cli` (job token `contents: write`, nothing checked out or installed) downloads `kilo-linux-x64.tar.gz` from the draft by its release id, checks it against the digest the CLI evidence manifest records and hands it to the smoke test (`smoke-test.yml`, read access only) as an artifact with that digest, which the smoke test checks again.
+- `attest-cli` attests each archive's SBOM under the digest of the uploaded bytes (the signed digest for the macOS and Windows zips).
 
 ### 3. Build VS Code Extension (`build-vscode`)
 
@@ -59,11 +58,11 @@ The `publish.yml` workflow starts with `release-draft`, which decides the versio
 ### 4. Release Commit (`release-commit`, then `release-push`)
 
 - `release-commit` runs right after `release-draft`, holds no secret and no OIDC permission, and checks out the dispatch commit with its commit history. It updates the `version` field in the `package.json` files (not the JetBrains CLI pin, and none under `.github/`, `script/`, `bin/` or `nix/`), updates the Zed extension manifest (`extension.toml`), consumes the changesets into the changelogs, updates `bun.lock`, and commits only those changes as `release: v<version>` with the tag `v<version>`. Other changes in the working tree, tracked or new, stay out of the commit, with a warning. It uploads the commit and tag as a git bundle (artifact `release-commit`) and records the bundle's sha256.
-- `release-push` runs once every check before publishing has passed (the validation jobs, the smoke test and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then writes the release commit itself from the checked tree (parent the dispatch commit, the kilo-maintainer identity) and pushes it to `main` with the tag in one atomic push, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`. If `main` moved since the dispatch, it merges `main` and the release commit with git alone, refuses a conflict, checks the merge the same way, and pushes the merge; the tag stays on the release commit, which is exactly the built source plus the version commit. A re-run that finds the tag on origin at that commit pushes nothing.
+- `release-push` runs once every check before publishing has passed (the validation jobs and `release-assets`' check of the draft), in the `release-keys` environment, and installs nothing. It checks the bundle's sha256 and the bundled commit (see "Release commit check" in `.github/actions/kilo-credentials/README.md`): one parent, the dispatch commit; only version and changelog lines and paths. It then has GitHub create the release commit from the checked tree (`createCommitOnBranch`, with the kilo-maintainer app key from the STS bundle of `ci-kilocode-release`), so the commit carries GitHub's signature, which `main` requires, and creates the tag once on that commit. If `main` moved since the dispatch, the same changes are applied on the current `main`: `git` writes and checks the resulting tree first, and a path `main` changed that the release changes refuses the run. A re-run that finds the tag on origin names a commit with that tree and the subject `release: v<version>` creates nothing; any other tag refuses the run, and a `v*` tag is never moved or deleted.
 
 ### 5. Release Assets (`release-assets`)
 
-Runs before `release-push` with the job token (`contents: write`) and installs nothing. Checks the downloaded VS Code packages against the digests `build-vscode` recorded, uploads the VSIX files and their SBOM evidence to the draft GitHub Release, and checks that the draft holds exactly the CLI assets of the checked evidence manifest and those VS Code files. Distribution evidence that a failed earlier run left on the draft is removed first; it is uploaded again later. Every write to the GitHub Release and every check before publishing it address it by the release id `release-draft` recorded; `smoke-cli` also downloads the CLI archive by release id.
+Runs before `release-push` with the job token (`contents: write`) and installs nothing. Checks the downloaded VS Code packages against the digests `build-vscode` recorded, uploads the VSIX files and their SBOM evidence to the draft GitHub Release, and checks that the draft holds exactly the CLI assets of the checked evidence manifest and those VS Code files. Distribution evidence that a failed earlier run left on the draft is removed first; it is uploaded again later. Every write to the GitHub Release and every check before publishing it address it by the release id `release-draft` recorded.
 
 ### 6. Packages and Images (`publish-build`)
 
@@ -115,8 +114,6 @@ Runs after `publish` in the `release-keys` environment and installs nothing. Wit
 | Job | Repository token | Other |
 |---|---|---|
 | `release-draft` | `contents: write` | none |
-| `smoke-cli` | `contents: write` | none |
-| `smoke-test` | `contents: read` | the smoke test's secrets |
 | `release-commit` | `contents: read`, `pull-requests: read` | none |
 | `release-push` | `contents: read` | `id-token: write`, environment `release-keys` (kilo-maintainer app key from STS) |
 | `release-assets` | `contents: write` | none |
@@ -168,16 +165,13 @@ The `publish` job inherits the workflow's `id-token: write` permission. The Open
 
 ### Required Secrets
 
-The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key and the kilo-maintainer app key come from Kilo STS, not from GitHub secrets; no job reads `KILO_MAINTAINER_APP_SECRET`.
+The following secrets must be configured in the repository. The VS Code Marketplace needs no secret (see [Checking Marketplace Trusted Publishing](#checking-marketplace-trusted-publishing)). The AUR key comes from Kilo STS (`kilo-credentials`) and Kilo Maintainer GitHub App installation tokens are minted directly by Kilo STS (`sts-github-app-token`); no job reads `KILO_MAINTAINER_APP_SECRET`.
 
 | Secret | Purpose |
 |---|---|
-| `KILO_API_KEY` | Kilo Gateway key for the pre-publish smoke test (`smoke-test.yml`) |
-| `KILO_ORG_ID` | Kilo organization ID for the pre-publish smoke test |
-| `BENCH_GITHUB_TOKEN` | Read access to `Kilo-Org/kilo-bench` for the pre-publish smoke test |
 | `NPM_TOKEN` | npm authentication token for publishing packages |
 
-The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id, which is public.
+The repository variable `KILO_MAINTAINER_APP_ID` holds the kilo-maintainer app id (public), used only by `kilo-v2.yml` on branch `v2`.
 
 ### Environments
 

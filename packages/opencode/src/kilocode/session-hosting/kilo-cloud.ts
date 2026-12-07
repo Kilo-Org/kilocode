@@ -1,14 +1,13 @@
-import { Auth } from "@/auth"
+import type { HostedAccount } from "@/kilocode/account/serve"
+import { AccountError, HostedScopes, utsFetchOptions, type HostedScope } from "@/kilocode/account/uts"
 import { CloudAuth } from "@/kilocode/cloud/auth"
 import { AgentStartRequestSchema, AgentStartResponseSchema } from "@/kilocode/cloud/contracts"
-import { ControlTokenError, createControlTokenClient, type ControlTokenClient } from "@/kilocode/cloud/control-token"
 import { createBearerHttpClient, type BearerRequest } from "@/kilocode/cloud/http"
 import { createMessageId } from "@/kilocode/cloud/message-id"
-import { resolveCloudAgentOrigin, resolveWebAppOrigin } from "@/kilocode/cloud/origin"
 import { readBoundedJson } from "@/kilocode/cloud/response-json"
 import { buildKiloHeaders } from "@kilocode/kilo-gateway"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { Effect, Redacted, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import z from "zod"
 import {
   AttachInput,
@@ -436,7 +435,7 @@ const CloudProfilePage = z.object({
 })
 
 export interface Options {
-  readonly auth: Auth.Interface
+  readonly account?: CloudAuth.LoadHostedAccount
   readonly env?: CloudAuth.Environment
   readonly fetch?: typeof globalThis.fetch
   readonly clock?: () => number
@@ -451,11 +450,9 @@ export function provider(options: Options): Provider {
   const env = options.env ?? process.env
   const clock = options.clock ?? Date.now
   const transport: { current: Transport } = { current: { state: "unknown" } }
+  const responseAccounts = new WeakMap<Response, HostedAccount>()
 
-  const provided = <A, E>(effect: Effect.Effect<A, E, Auth.Service>) =>
-    Effect.provideService(effect, Auth.Service, options.auth)
-
-  const resolveRaw = (orgID?: string) => provided(CloudAuth.resolve({ orgID, env }))
+  const resolveRaw = (orgID?: string, personal = false) => CloudAuth.hosted({ orgID, env, personal }, options.account)
 
   const authFailure = (error: CloudAuth.ResolutionError) => {
     if (error.kind === "missing") {
@@ -464,18 +461,19 @@ export function provider(options: Options): Provider {
     if (error.kind === "unavailable") {
       return new HostedFailure({ code: "auth_unavailable", message: error.message, retryable: true })
     }
-    return new HostedFailure({ code: "rejected", message: error.message, retryable: false })
+    return error.kind === "organization"
+      ? new HostedFailure({ code: "organization_sign_in_required", message: error.message, retryable: false })
+      : new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, status: 403 })
   }
 
   const resolve = (orgID?: string) => resolveRaw(orgID).pipe(Effect.mapError(authFailure))
 
   // Explicitly personal requests and continuation need the bearer without an inferred organization.
-  const resolveToken: Effect.Effect<CloudAuth.Resolved, HostedFailure> = provided(CloudAuth.token(env)).pipe(
-    Effect.map((token) => ({ token }) satisfies CloudAuth.Resolved),
-    Effect.mapError(authFailure),
-  )
+  const resolveToken = resolveRaw(undefined, true).pipe(Effect.mapError(authFailure))
 
   const availability: Effect.Effect<Availability> = Effect.suspend(() => resolveRaw()).pipe(
+    Effect.tap(() => origin),
+    Effect.flatMap((auth) => CloudAuth.hostedBearer(auth, HostedScopes.read)),
     Effect.as({ state: "available" } as Availability),
     Effect.catchTag("CloudAuthResolutionError", (error) =>
       Effect.succeed({
@@ -483,6 +481,9 @@ export function provider(options: Options): Provider {
         reason: error.kind === "missing" ? "signed_out" : error.kind === "unavailable" ? "unreachable" : "rejected",
         message: error.message,
       } as Availability),
+    ),
+    Effect.catchTag("SessionHostFailure", (error) =>
+      Effect.succeed({ state: "unavailable", reason: "rejected", message: error.message } as Availability),
     ),
   )
 
@@ -495,100 +496,128 @@ export function provider(options: Options): Provider {
   }
 
   const origin = Effect.try({
-    try: () => resolveCloudAgentOrigin(env),
-    catch: () => new HostedFailure({ code: "rejected", message: "Kilo Cloud base URL is invalid", retryable: false }),
+    try: () => CloudAuth.hostedOrigin("worker", env),
+    catch: () =>
+      new HostedFailure({
+        code: "unauthorized",
+        message: "Hosted sessions are unavailable in this environment; check your Kilo endpoint settings",
+        retryable: false,
+        status: 403,
+      }),
   })
 
   const webOrigin = Effect.try({
-    try: () => resolveWebAppOrigin(env),
+    try: () => CloudAuth.hostedOrigin("web", env),
     catch: () => new HostedFailure({ code: "rejected", message: "Kilo web app URL is invalid", retryable: false }),
   })
 
-  const controlTokens: ControlTokenClient = createControlTokenClient({
-    ...(options.fetch ? { fetch: options.fetch } : {}),
-    clock,
-  })
+  const dispatch = (auth: CloudAuth.Hosted, scope: HostedScope, origin: string, req: BearerRequest) =>
+    CloudAuth.hostedBearer(auth, scope).pipe(
+      Effect.mapError(authFailure),
+      Effect.flatMap((token) =>
+        Effect.suspend(() => {
+          // The account stays watched until the response body is read, fails, or is cancelled.
+          const release = auth.account.hold()
+          return Effect.tryPromise({
+            try: async (signal) => {
+              auth.account.check()
+              const fetcher = options.fetch ?? globalThis.fetch
+              const response = await createBearerHttpClient({
+                origin,
+                apiKey: token,
+                fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, {
+                  ...init,
+                  signal: AbortSignal.any([auth.account.signal, signal, ...(init?.signal ? [init.signal] : [])]),
+                  ...utsFetchOptions,
+                }), { preconnect: fetcher.preconnect }),
+              }).request(req)
+              try {
+                auth.account.check()
+              } catch (error) {
+                void response.body?.cancel().catch(() => undefined)
+                throw error
+              }
+              return response
+            },
+            catch: (error) =>
+              auth.account.signal.aborted
+                ? authFailure(CloudAuth.hostedFailure(auth.account.signal.reason))
+                : error instanceof AccountError
+                  ? authFailure(CloudAuth.hostedFailure(error))
+                  : new HostedFailure({ code: "unavailable", message: "Kilo Cloud is unreachable; try again", retryable: true }),
+          }).pipe(
+            Effect.map((response) => {
+              const held = heldUntilConsumed(response, release)
+              responseAccounts.set(held, auth.account)
+              return held
+            }),
+            Effect.onError(() => Effect.sync(release)),
+          )
+        }),
+      ),
+    )
 
-  const controlError = (error: unknown): HostedFailure => {
-    const status = error instanceof ControlTokenError && error.status != null ? { status: error.status } : {}
-    if (error instanceof ControlTokenError) {
-      if (error.reason === "unauthorized") {
-        return new HostedFailure({ code: "unauthorized", message: error.message, retryable: false, ...status })
-      }
-      if (error.reason === "invalid_response") {
-        return new HostedFailure({ code: "invalid_response", message: error.message, retryable: false, ...status })
-      }
-    }
-    unreachable()
-    return new HostedFailure({
-      code: "unavailable",
-      message: error instanceof ControlTokenError ? error.message : "Kilo control token could not be issued",
-      retryable: true,
-      ...status,
-    })
-  }
-
-  /**
-   * Every Worker call exchanges the original user source credential for a
-   * short-lived control token first. The source credential is presented only to
-   * the issuer; the Worker sees only the control token.
-   */
-  const request = (auth: CloudAuth.Resolved, req: BearerRequest, retryable = true) =>
+  const request = (auth: CloudAuth.Hosted, req: BearerRequest, retryable = true) =>
     Effect.gen(function* () {
       const base = yield* origin
-      const issuer = yield* webOrigin
-      const control = yield* Effect.tryPromise({
-        try: () =>
-          controlTokens.exchange({
-            source: auth.token,
-            ...(auth.organizationID ? { organizationID: auth.organizationID } : {}),
-            issuer,
-            worker: base,
-          }),
-        catch: controlError,
-      })
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          createBearerHttpClient({
-            origin: base,
-            apiKey: Redacted.value(control.token),
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }).request(req),
-        catch: () => {
+      const scope =
+        req.method === "GET" ? HostedScopes.read : req.path === "/trpc/deleteWorktree" ? HostedScopes.delete : HostedScopes.write
+      const response = yield* dispatch(auth, scope, base, req).pipe(
+        Effect.mapError((error) => {
+          if (error.code !== "unavailable") return error
           unreachable()
-          return new HostedFailure({
-            code: "unavailable",
-            message: retryable
-              ? "Kilo Cloud is unreachable"
-              : "Kilo Cloud start outcome is unknown; retry with the same operation key and message ID",
-            retryable,
-          })
-        },
-      })
+          return retryable
+            ? error
+            : new HostedFailure({
+                code: "unavailable",
+                message: "Kilo Cloud start outcome is unknown; retry with the same operation key and message ID",
+                retryable: false,
+              })
+        }),
+      )
       reachable()
       return response
     })
 
-  const headers = (auth: CloudAuth.Resolved) =>
+  const headers = (auth: CloudAuth.Hosted) =>
     buildKiloHeaders(undefined, auth.organizationID ? { kilocodeOrganizationId: auth.organizationID } : undefined)
 
   const decodeBody = (response: Response) =>
     Effect.tryPromise({
-      try: () => readBoundedJson(response),
-      catch: () =>
-        new HostedFailure({
-          code: "invalid_response",
-          message: "Kilo Cloud returned an invalid response",
-          retryable: false,
-        }),
+      try: async () => {
+        const account = responseAccounts.get(response)
+        try {
+          return await readBoundedJson(response)
+        } finally {
+          account?.check()
+        }
+      },
+      catch: (error) =>
+        error instanceof AccountError
+          ? authFailure(CloudAuth.hostedFailure(error))
+          : new HostedFailure({
+              code: "invalid_response",
+              message: "Kilo Cloud returned an invalid response",
+              retryable: false,
+            }),
     })
+
+  const decodeErrorBody = (response: Response) =>
+    decodeBody(response).pipe(
+      Effect.catch((error) =>
+        error.code === "invalid_response" ? Effect.succeed(undefined) : Effect.fail(error),
+      ),
+    )
 
   const failure = (response: Response, body: unknown) => {
     const code = errorCode(body)
     if (response.status === 401 || response.status === 403) {
       return new HostedFailure({
         code: "unauthorized",
-        message: "Kilo Cloud rejected these credentials",
+        message:
+          response.status === 401
+            ? "Kilo Cloud did not accept your sign-in; sign in to Kilo again"
+            : "Kilo Cloud refused access; check the selected organization and your permissions",
         retryable: false,
         status: response.status,
       })
@@ -613,7 +642,7 @@ export function provider(options: Options): Provider {
     if (response.status === 503 || response.status >= 500) {
       return new HostedFailure({
         code: "unavailable",
-        message: "Kilo Cloud is temporarily unavailable",
+        message: "Kilo Cloud is temporarily unavailable; try again",
         retryable: true,
       })
     }
@@ -623,7 +652,7 @@ export function provider(options: Options): Provider {
   const consume = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(failure(response, body))
     })
 
@@ -683,7 +712,7 @@ export function provider(options: Options): Provider {
   const consumeContinuation = (response: Response) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response)
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       return yield* Effect.fail(continuationFailure(response, body))
     })
 
@@ -852,7 +881,7 @@ export function provider(options: Options): Provider {
       return envelope.data.result.data
     })
 
-  const query = (auth: CloudAuth.Resolved, procedure: string, input: unknown) =>
+  const query = (auth: CloudAuth.Hosted, procedure: string, input: unknown) =>
     request(auth, {
       method: "GET",
       path: `/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`,
@@ -862,7 +891,7 @@ export function provider(options: Options): Provider {
   const repositoryResponse = (response: Response, catalog = false) =>
     Effect.gen(function* () {
       if (response.ok) return yield* decodeBody(response).pipe(Effect.flatMap(data))
-      const body = yield* decodeBody(response).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const body = yield* decodeErrorBody(response)
       for (const candidate of errorCandidates(body)) {
         if (
           Schema.is(WorkspaceRepositoryFailureCode)(candidate) &&
@@ -890,7 +919,7 @@ export function provider(options: Options): Provider {
       return yield* Effect.fail(failure(response, body))
     })
 
-  const mutation = (auth: CloudAuth.Resolved, procedure: string, input: unknown, repositories = false) =>
+  const mutation = (auth: CloudAuth.Hosted, procedure: string, input: unknown, repositories = false) =>
     request(auth, {
       method: "POST",
       path: `/trpc/${procedure}`,
@@ -902,33 +931,29 @@ export function provider(options: Options): Provider {
       ),
     )
 
-  const webRepositories = (auth: CloudAuth.Resolved, input: { organizationId?: string; forceRefresh?: boolean }) =>
+  const webRepositories = (auth: CloudAuth.Hosted, input: { organizationId?: string; forceRefresh?: boolean }) =>
     Effect.gen(function* () {
       const base = yield* webOrigin
       const payload = encodeURIComponent(JSON.stringify(input))
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          createBearerHttpClient({
-            origin: base,
-            apiKey: Redacted.value(auth.token),
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          }).request({
-            method: "GET",
-            path: input.organizationId
-              ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
-              : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
-            headers: headers(auth),
-          }),
-        catch: () => workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable"),
-      })
+      const response = yield* dispatch(auth, HostedScopes.repositories, base, {
+        method: "GET",
+        path: input.organizationId
+          ? `/api/trpc/organizations.cloudAgentNext.listGitHubRepositories?input=${payload}`
+          : `/api/trpc/cloudAgentNext.listGitHubRepositories?input=${payload}`,
+        headers: headers({ account: auth.account }),
+      }).pipe(
+        Effect.mapError((error) =>
+          error.code === "unavailable" ? workspaceRepositoryFailure("hosted_workspace_repository_catalog_unavailable") : error,
+        ),
+      )
       const body = yield* repositoryResponse(response, true)
       const wrapped = z.object({ json: z.unknown() }).safeParse(body)
       return wrapped.success ? wrapped.data.json : body
     })
 
-  const discoverIntegration = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput) =>
+  const discoverIntegration = (auth: CloudAuth.Hosted, input: WorkspaceRepositoryListInput) =>
     Effect.gen(function* () {
-      const body = yield* webRepositories(auth, { organizationId: input.organizationID })
+      const body = yield* webRepositories(auth, { organizationId: auth.organizationID })
       const parsed = WebRepositories.safeParse(body)
       if (!parsed.success) return yield* Effect.fail(invalid("Kilo Cloud returned an unsupported repository inventory"))
       const inventory = parsed.data
@@ -949,7 +974,7 @@ export function provider(options: Options): Provider {
       return pin
     })
 
-  const repositoryPage = (auth: CloudAuth.Resolved, input: WorkspaceRepositoryListInput, pin: string) =>
+  const repositoryPage = (auth: CloudAuth.Hosted, input: WorkspaceRepositoryListInput, pin: string) =>
     Effect.gen(function* () {
       const payload = encodeURIComponent(
         JSON.stringify({
@@ -1009,7 +1034,7 @@ export function provider(options: Options): Provider {
       }
     })
 
-  const continuationMutation = (auth: CloudAuth.Resolved, input: unknown) =>
+  const continuationMutation = (auth: CloudAuth.Hosted, input: unknown) =>
     request(auth, {
       method: "POST",
       path: "/trpc/continueHostedWorkspace",
@@ -1057,7 +1082,7 @@ export function provider(options: Options): Provider {
     })
 
   const nested = (
-    auth: CloudAuth.Resolved,
+    auth: CloudAuth.Hosted,
     raw: z.infer<typeof WorkspaceSummary>,
     kiloSessionID: string,
   ): Effect.Effect<string | undefined, HostedFailure> =>
@@ -1315,7 +1340,7 @@ export function provider(options: Options): Provider {
           { id: input.id, state, pullRequest: summary, refresh: metadata },
           "Kilo Cloud returned an inconsistent PR refresh result",
         )
-      }).pipe(Effect.catch((err) => Effect.succeed(pullRequestFailure(input.id, err))))
+      }).pipe(Effect.catch((err) => pullRequestFailure(input.id, err)))
     })
 
   const workspaceScope = (input: { id: HostedWorkspaceID; organizationID?: string }) => ({
@@ -1566,13 +1591,11 @@ export function provider(options: Options): Provider {
 
   const continueWorkspace = (
     raw: ProviderContinueWorkspaceInput,
-    opts?: { readonly token?: Redacted.Redacted },
+    account?: HostedAccount,
   ): Effect.Effect<ProviderContinueWorkspaceResult, HostedFailure> =>
     Effect.gen(function* () {
       const input = yield* check(ProviderContinueWorkspaceInput, raw)
-      // Pin the bearer: the caller may pass the same credential it used to read
-      // the principal, so identity and dispatch cannot resolve different tokens.
-      const auth = opts?.token ? ({ token: opts.token } satisfies CloudAuth.Resolved) : yield* resolveToken
+      const auth = account ? { account } : yield* resolveToken
       const body = yield* continuationMutation(auth, input)
       const parsed = ContinuationOutput.safeParse(body)
       if (!parsed.success) {
@@ -1739,7 +1762,7 @@ export function provider(options: Options): Provider {
       }
       for (const [key, value] of input.headers.entries()) headers[key] = value
       const query = mapped.query.toString()
-      return yield* request(auth, {
+      const response = yield* request(auth, {
         method: mapped.method,
         path: query.length === 0 ? mapped.remote : `${mapped.remote}?${query}`,
         headers,
@@ -1747,7 +1770,29 @@ export function provider(options: Options): Provider {
         // Both native event streams are long-lived; every other call keeps the default bound.
         ...(mapped.remote === "/kilo/event" || mapped.remote === "/kilo/cloud-agent/event" ? { timeoutMs: 0 } : {}),
       })
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => undefined)
+        return yield* failure(response, undefined)
+      }
+      return response
     })
+
+  const continuationDefaultModel = Effect.gen(function* () {
+    const base = yield* webOrigin
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        (options.fetch ?? globalThis.fetch)(`${base}/api/defaults`, {
+          redirect: "error",
+          signal: AbortSignal.timeout(10_000),
+        }),
+      catch: () =>
+        new HostedFailure({ code: "unavailable", message: "Kilo model defaults are unavailable; try again", retryable: true }),
+    })
+    const value = yield* consume(response)
+    const model = z.object({ defaultModel: z.string().min(1) }).safeParse(value)
+    if (!model.success) return yield* invalid("Kilo Cloud returned unsupported model defaults")
+    return model.data.defaultModel
+  })
 
   return {
     id: PROVIDER,
@@ -1775,6 +1820,8 @@ export function provider(options: Options): Provider {
     listWorkspaceRepositories,
     listWorkspaceRepositoryCatalog,
     continueWorkspace,
+    continuationAccount: resolveToken.pipe(Effect.map((auth) => auth.account)),
+    continuationDefaultModel,
     startWorkspaceSession,
     listWorkspaceProfiles,
     setWorkspacePersonalDefaultProfile,
@@ -1805,4 +1852,37 @@ function omittedCount(value: string | null) {
   if (value === null || !/^\d+$/.test(value)) return undefined
   const count = Number(value)
   return Number.isSafeInteger(count) ? count : undefined
+}
+
+/** The same response, whose `release` runs once its body is read to the end, fails, or is cancelled. */
+function heldUntilConsumed(response: Response, release: () => void): Response {
+  const body = response.body
+  if (!body) {
+    release()
+    return response
+  }
+  const reader = body.getReader()
+  return new Response(
+    new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            const next = await reader.read()
+            if (!next.done) return controller.enqueue(next.value)
+            release()
+            controller.close()
+          } catch (error) {
+            release()
+            controller.error(error)
+          }
+        },
+        cancel(reason) {
+          release()
+          return reader.cancel(reason)
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+    response,
+  )
 }

@@ -1,11 +1,42 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
+import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { generateText } from "ai"
 import { z } from "zod"
-import { client } from "../../src/kilocode/account/uts"
+import { HostedScopes, client, managedEventServiceBase, type PolicyGrant } from "../../src/kilocode/account/uts"
+import { mkdtemp, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { fileCredentials } from "../../src/kilocode/account/file"
+import { localAccount, type LocalAccount } from "../../src/kilocode/account/local"
+import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { accountStoreVersion, withAccountStore } from "../../src/kilocode/account/store"
+import { Auth } from "@/auth"
+import { Config } from "@/config/config"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import {
+  gatewayBase,
+  languageModel,
+  readCatalog,
+  recordModel,
+  type ManagedCatalog,
+} from "@/kilocode/provider/uts-gateway"
+import { ModelsDev } from "@/provider/models"
+import { Provider } from "@/provider/provider"
+import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
+import { resolve } from "@/kilocode/permission/managed-context"
+import { Effect } from "effect"
+import { TestConfig } from "../fixture/config"
+import { createSessionIngestWriter } from "@/kilo-sessions/session-ingest-writer"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
+const gatewayScope = "kilo-gateway:inference"
+const liveScope = "session-ingest:live.connect"
+const policyScope = "kilo-api:permission-policy.read"
+const ingestScope = "session-ingest:sessions.write"
+const eventScope = "event-service:events.subscribe"
 const sub = "synthetic-subject"
 const sid = randomUUID()
 const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
@@ -16,23 +47,32 @@ const refreshOf = (id: string) =>
 const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
-function tokens(refresh?: string, extra: Record<string, unknown> = {}) {
+function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience = "kilo-api") {
+  const tokenScope =
+    extra.scope ??
+    (audience === "session-ingest"
+      ? ingestScope
+      : audience === "kilo-gateway"
+        ? gatewayScope
+        : audience === "event-service"
+          ? eventScope
+          : scope)
   const claims = {
     iss: issuer,
     env: "development",
     client_id: "kilo-cli",
     sub,
     sid,
-    aud: "kilo-api",
-    scope,
+    aud: audience,
+    scope: tokenScope,
     exp: Math.floor(Date.now() / 1000) + 600,
     ...extra,
   }
   const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
-  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope }
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: tokenScope }
   return Response.json({
     ...standard,
-    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    issued_tokens: [{ ...standard, audience }],
     ...(refresh ? { refresh_token: refresh, refresh_token_expires_in: 30 * 86400 } : {}),
   })
 }
@@ -73,13 +113,13 @@ function proof(request: Request) {
   return { jti: payload.jti, jkt: createHash("sha256").update(JSON.stringify(jwk)).digest("base64url") }
 }
 
-function device() {
+function device(expiresIn = 60, interval = 1) {
   return Response.json({
     device_code: "device_code",
     user_code: "BCDF-GHJK",
     verification_uri: issuer + "/device",
-    interval: 1,
-    expires_in: 60,
+    interval,
+    expires_in: expiresIn,
   })
 }
 
@@ -130,6 +170,20 @@ test("validates callback origin and state, then retries an explicit issuer outag
     signal,
   )
   const authorize = await auth.promise
+  expect(authorize.searchParams.get("scope")?.split(" ")).toEqual([
+    scope,
+    gatewayScope,
+    eventScope,
+    liveScope,
+    ingestScope,
+    ...Object.values(HostedScopes),
+    "kilo-api:auto-routing.read",
+    "kilo-api:auto-routing.write",
+    "auto-routing:custom-router.decide",
+    "auto-routing:custom-router.eval-plan",
+    "auto-routing:custom-router.eval-case",
+    "auto-routing:custom-router.eval-result",
+  ])
   const redirect = authorize.searchParams.get("redirect_uri")
   if (!redirect) throw new Error("Missing redirect")
   const callback = new URL(redirect)
@@ -153,6 +207,72 @@ test("validates callback origin and state, then retries an explicit issuer outag
   expect(waits).toEqual([3000])
 })
 
+test.each(["match", "wrong-organization", "wrong-subject"] as const)(
+  "browser organization selection validates the issued binding: %s",
+  async (binding) => {
+    const org = randomUUID()
+    const policySid = randomUUID()
+    const policyRefresh = refreshOf(policySid)
+    let challenge: URL | undefined
+    let recorded: PolicyGrant | undefined
+    const oauth = client("development", transport(async (request) => {
+      const form = new URLSearchParams(await request.text())
+      expect(request.url).toBe(issuer + "/token")
+      expect(form.get("scope")).toBe(policyScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+      const signed = proof(request)
+      expect(signed.jkt).toBe(challenge?.searchParams.get("dpop_jkt") ?? "")
+      if (form.get("grant_type") === "refresh_token") {
+        expect(form.get("refresh_token") === policyRefresh).toBe(true)
+        return tokens(undefined, { scope: policyScope, org, sid: policySid })
+      }
+      expect(form.get("grant_type")).toBe("authorization_code")
+      const verifier = form.get("code_verifier") ?? ""
+      expect(createHash("sha256").update(verifier).digest("base64url")).toBe(challenge?.searchParams.get("code_challenge") ?? "")
+      return tokens(policyRefresh, {
+        scope: policyScope,
+        org: binding === "wrong-organization" ? randomUUID() : org,
+        sub: binding === "wrong-subject" ? "other-subject" : sub,
+        sid: policySid,
+      })
+    }))
+
+    const selected = oauth.acquirePolicy(org, grant, () => {}, async (url) => {
+      challenge = new URL(url)
+      expect(challenge.searchParams.get("scope")).toBe(policyScope)
+      expect(challenge.searchParams.get("org")).toBe(org)
+      const callback = new URL(challenge.searchParams.get("redirect_uri") ?? "")
+      callback.searchParams.set("code", "approved_code")
+      callback.searchParams.set("state", challenge.searchParams.get("state") ?? "")
+      callback.searchParams.set("iss", issuer)
+      expect((await fetch(callback)).status).toBe(200)
+    }, signal, async (policy) => { recorded = policy })
+    if (binding !== "match") {
+      await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
+      expect(recorded?.sid).toBe(policySid)
+      return
+    }
+    const policy = await selected
+    expect(policy.org).toBe(org)
+    expect(policy.sid).toBe(policySid)
+    expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
+    expect(recorded?.sid).toBe(policySid)
+  },
+)
+
+test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("temporarily_unavailable", 503)
+  }))
+  await rejects(
+    oauth.acquire("browser", key, () => {}, async () => { throw new Error("no browser handler") }, signal),
+    /Could not open the browser; run account login --device instead/,
+  )
+  expect(requests).toEqual([])
+})
+
 test("backs off pending, slowdown and explicit temporary device responses; uses a fresh signing proof each time", async () => {
   const waits: number[] = []
   const proofs = new Set<string>()
@@ -160,7 +280,20 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     "development",
     transport(async (request) => {
       if (request.url.endsWith("/device_authorization")) {
-        expect(new URLSearchParams(await request.text()).get("scope")).toBe(scope)
+        expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
+          scope,
+          gatewayScope,
+          eventScope,
+          liveScope,
+          ingestScope,
+          ...Object.values(HostedScopes),
+          "kilo-api:auto-routing.read",
+          "kilo-api:auto-routing.write",
+          "auto-routing:custom-router.decide",
+          "auto-routing:custom-router.eval-plan",
+          "auto-routing:custom-router.eval-case",
+          "auto-routing:custom-router.eval-result",
+        ])
         return device()
       }
       const fields = new URLSearchParams(await request.text())
@@ -188,6 +321,27 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
     ),
   ).toEqual(grant)
   expect(waits).toEqual([1000, 1000, 6000, 8000])
+})
+
+test("the displayed device deadline keeps the time already spent requesting a short code", async () => {
+  const start = 1_000
+  const now = spyOn(Date, "now").mockReturnValue(start)
+  try {
+    const oauth = client(
+      "development",
+      transport((request) => {
+        expect(new URL(request.url).pathname).toBe("/device_authorization")
+        now.mockReturnValue(start + 750)
+        return device(2, 2)
+      }),
+    )
+    const shown: unknown[] = []
+    await expect(oauth.acquire("device", key, (challenge) => shown.push(challenge), async () => {}, signal))
+      .rejects.toMatchObject({ reason: "expired" })
+    expect(shown).toEqual([{ kind: "device", url: issuer + "/device", code: "BCDF-GHJK", expiresAt: start + 2_000 }])
+  } finally {
+    now.mockRestore()
+  }
 })
 
 test.each([
@@ -280,6 +434,68 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
   )
   expect((await oauth.profile(grant, signal)).profile).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await oauth.status(grant, signal)).toBe(false)
+})
+
+test("old consent prompts once and reconnect sends the retained diff with the write token", async () => {
+  const newSid = randomUUID()
+  const renewed = { ...grant, sid: newSid, refresh: refreshOf(newSid) }
+  const minted = tokens(undefined, { sid: newSid }, "session-ingest")
+  const { access_token } = z.object({ access_token: z.string() }).parse(await minted.clone().json())
+  const mints: string[] = []
+  const sent: unknown[] = []
+  const notices: string[] = []
+  let active = grant
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      proof(request)
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("scope")).toBe(ingestScope)
+      expect(body.get("resource")).toBe("urn:kilo:service:session-ingest")
+      const old = body.get("refresh_token") === grant.refresh
+      mints.push(old ? "old" : "new")
+      return old ? failure("invalid_scope") : minted.clone()
+    }),
+  )
+  const writer = createSessionIngestWriter({
+    async credential() {
+      const lease = active
+      return {
+        token: await oauth.ingestCredential(lease, signal),
+        owner: "fixture-owner",
+        isCurrent: () => active === lease,
+      }
+    },
+    notice: (message) => {
+      notices.push(message)
+    },
+    async request(url, init) {
+      const request = new Request(url, init)
+      expect(request.url).toBe("http://localhost:8821/api/session/fixture/ingest")
+      expect(request.headers.get("authorization")).toBe(`Bearer ${access_token}`)
+      expect(request.redirect).toBe("error")
+      sent.push(await request.json())
+      return new Response(null, { status: 200 })
+    },
+  })
+  const data = [{ type: "session_diff", data: [{ file: "offline.ts", additions: 1, deletions: 0 }] }]
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
+  expect(await writer.client("development", undefined, "fixture-owner")).toBeUndefined()
+  expect(mints).toEqual(["old"])
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain("reconnect session sync")
+  expect(sent).toEqual([])
+
+  active = renewed
+  const established = await writer.client("development", undefined, "fixture-owner")
+  if (!established) throw new Error("fresh grant did not enable ingest")
+  await established.fetch(`${established.url}/api/session/fixture/ingest`, {
+    method: "POST",
+    body: JSON.stringify({ data }),
+  })
+  expect(mints).toEqual(["old", "new"])
+  expect(sent).toEqual([{ data }])
 })
 
 test("mints separately for pinned balance and rejects a different receiver subject", async () => {
@@ -467,6 +683,444 @@ test.each([{ aud: "kilo-gateway" }, { org: randomUUID() }, { sid: randomUUID() }
     expect(called).toEqual([issuer + "/token"])
   },
 )
+
+test("the Gateway receives only its own scoped token and a denial is not retried anonymously", async () => {
+  const requests: string[] = []
+  const answer = tokens(undefined, {}, "kilo-gateway")
+  const { access_token: access } = await answer.clone().json()
+  const oauth = client("development", transport(async (request) => {
+    requests.push(request.url)
+    if (request.url === `${issuer}/token`) {
+      proof(request)
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe(gatewayScope)
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-gateway")
+      return answer.clone()
+    }
+    expect(request.headers.get("Authorization")).toBe(`Bearer ${access}`)
+    expect(request.redirect).toBe("error")
+    return new Response(null, { status: 401 })
+  }))
+  const target = "http://localhost:3010/api/v1/models"
+  await rejects(oauth.gateway(grant, "https://foreign.invalid/api/v1/models", {}, signal, () => {}))
+  const result = await oauth.gateway(grant, target, { headers: { Authorization: "Bearer legacy-fixture" } }, signal, () => {})
+  expect(result.status).toBe(401)
+  expect(requests).toEqual([`${issuer}/token`, target])
+})
+
+test("the managed Gateway fences organization scope for catalog and chat without a Personal fallback", async () => {
+  const env = "development"
+  const org = randomUUID()
+  const id = randomUUID()
+  const policy = { ...grant, org, sid: id, refresh: refreshOf(id) }
+  const model = { id: "fixture/model", name: "Fixture", context_length: 4_096 }
+  const headers = { [HEADER_ORGANIZATIONID.toLowerCase()]: randomUUID() }
+  const answer = tokens(undefined, {}, "kilo-gateway")
+  const access = (await answer.clone().json()).access_token
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const requests: [string, string, string | null][] = []
+  let pause = false
+  let deny = false
+  const oauth = client(
+    env,
+    transport(async (request) => {
+      const path = new URL(request.url).pathname
+      if (path === "/introspect") {
+        return Response.json({
+          active: true,
+          iss: issuer,
+          sub,
+          sid,
+          client_id: "kilo-cli",
+          token_type: "refresh_token",
+          scope,
+          exp: Math.floor(Date.now() / 1000) + 600,
+        })
+      }
+      if (path === "/token") {
+        const form = new URLSearchParams(await request.text())
+        if (form.get("scope") === scope) return tokens()
+        expect(form.get("scope")).toBe(gatewayScope)
+        expect(form.getAll("resource")).toEqual(["urn:kilo:service:kilo-gateway"])
+        expect(form.get("refresh_token")).toBe(grant.refresh)
+        if (pause) {
+          entered.resolve()
+          await release.promise
+        }
+        return answer.clone()
+      }
+      if (path === "/api/profile") {
+        return Response.json({
+          user: { id: sub, name: "Fixture", email: "fixture@example.invalid" },
+          hasPersonalAccount: true,
+          clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+        })
+      }
+      if (path === "/revoke") {
+        expect(new URLSearchParams(await request.text()).get("token")).toBe(policy.refresh)
+        return new Response(null, { status: 200 })
+      }
+      const target = request.headers.get(HEADER_ORGANIZATIONID)
+      requests.push([request.method, path, target])
+      expect(request.headers.get("Authorization")).toBe(`Bearer ${access}`)
+      if (deny && target !== null) return Response.json({ error: { message: "Not a member" } }, { status: 403 })
+      if (path === "/api/v1/models") return Response.json({ data: [model] })
+      expect(path).toBe("/api/v1/chat/completions")
+      expect((await request.json()).model).toBe(model.id)
+      return Response.json({
+        id: "fixture-chat",
+        model: model.id,
+        choices: [{ index: 0, message: { role: "assistant", content: "fixture reply" }, finish_reason: "stop" }],
+      })
+    }),
+  )
+  // This test uses only account storage. A workspace fixture would start the app runtime during cleanup.
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-scope-"))
+  // Let the account store create the leaf with its private ACL on Windows.
+  const dir = join(root, "account")
+  const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+  const account = managedAccount(run, () => accountStoreVersion(dir, env))
+
+  using read = spyOn(serveAccount, "read").mockImplementation(account.read)
+  using gateway = spyOn(serveAccount, "gateway").mockImplementation(account.gateway)
+  const prior = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.KILO_CLI_UTS_ENVIRONMENT = env
+  const chat = (catalog: ManagedCatalog) => {
+    const provider = Provider.fromModelsDevProvider({ id: "kilo", name: "Kilo", env: [], models: catalog.models })
+    const selected = provider.models[model.id]
+    if (!selected) throw new Error("Missing fixture model")
+    recordModel(selected, catalog.stamp)
+    return generateText({ model: languageModel(selected, false), prompt: "fixture prompt", headers })
+  }
+  try {
+    await run(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
+    const catalog = await readCatalog()
+    if (catalog?.status !== "managed") throw new Error("Missing managed catalog")
+    expect((await chat(catalog)).text).toBe("fixture reply")
+
+    const url = `${gatewayBase()}/models`
+    const send = (stamp: string) => account.gateway(stamp, url, { headers })
+    expect((await send(catalog.stamp)).status).toBe(200)
+    const scoped: typeof requests = [
+      ["GET", "/api/v1/models", org],
+      ["POST", "/api/v1/chat/completions", org],
+      ["GET", "/api/v1/models", org],
+    ]
+    expect(requests).toEqual(scoped)
+
+    deny = true
+    await expect(chat(catalog)).rejects.toMatchObject({ statusCode: 403 })
+    scoped.push(["POST", "/api/v1/chat/completions", org])
+    expect(requests).toEqual(scoped)
+
+    oauth.forget(grant.sid)
+    pause = true
+    const pending = send(catalog.stamp).catch((error: unknown) => error)
+    try {
+      await Promise.race([
+        entered.promise,
+        pending.then(() => {
+          throw new Error("Gateway request settled before its mint was paused")
+        }),
+      ])
+      const clear = () =>
+        account.organization(
+          null,
+          async () => {
+            throw new Error("Clearing opened a browser")
+          },
+          signal,
+        )
+      expect(await clear()).toBe(true)
+    } finally {
+      pause = false
+      release.resolve()
+      await pending
+    }
+    expect(await pending).toMatchObject({ reason: "inactive" })
+    await expect(send(catalog.stamp)).rejects.toMatchObject({ reason: "inactive" })
+    expect(requests).toEqual(scoped)
+
+    const cleared = await readCatalog()
+    if (cleared?.status !== "managed") throw new Error("Missing Personal catalog")
+    expect(cleared.stamp).not.toBe(catalog.stamp)
+    expect((await send(cleared.stamp)).status).toBe(200)
+    expect((await chat(cleared)).text).toBe("fixture reply")
+    expect(requests).toEqual([
+      ...scoped,
+      ["GET", "/api/v1/models", null],
+      ["GET", "/api/v1/models", null],
+      ["POST", "/api/v1/chat/completions", null],
+    ])
+  } finally {
+    read.mockResolvedValue({ state: { state: "signed_out" } })
+    await readCatalog()
+    if (prior === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = prior
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("refresh throttling keeps the issuer's bounded retry window without dispatching an embedding", async () => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("rate_limited", 429, "9876")
+  }))
+  await expect(oauth.gateway(grant, "http://localhost:3010/api/v1/embeddings", { method: "POST" }, signal, () => {}))
+    .rejects.toMatchObject({ reason: "rate_limited", retryAfterSeconds: 600 })
+  expect(requests).toEqual([issuer + "/token"])
+})
+
+test.each([400, 401, 403])("a Gateway mint refusal (%d) is terminal only for embeddings", async (status) => {
+  const requests: string[] = []
+  const oauth = client("development", transport((request) => {
+    requests.push(request.url)
+    return failure("invalid_target", status)
+  }))
+  const gateway = "http://localhost:3010/api/v1/"
+  await expect(oauth.gateway(grant, gateway + "embeddings", { method: "POST" }, signal, () => {}))
+    .rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(oauth.gateway(grant, gateway + "models", {}, signal, () => {}))
+    .rejects.toMatchObject({ reason: "unavailable" })
+  expect(requests).toEqual([issuer + "/token", issuer + "/token"])
+})
+test.each([401, 403])("an embeddings %d evicts the rejected gateway bearer", async (status) => {
+  let mints = 0
+  let requests = 0
+  let current: string | undefined
+  let rejected: string | undefined
+  const oauth = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const answer = tokens(undefined, { jti: ++mints }, "kilo-gateway")
+      current = "Bearer " + (await answer.clone().json()).access_token
+      return answer
+    }
+    const sent = request.headers.get("Authorization")
+    expect(sent === current).toBe(true)
+    if (++requests === 1) {
+      rejected = current
+      return new Response(null, { status })
+    }
+    expect(sent === rejected).toBe(false)
+    return new Response(null, { status: 200 })
+  }))
+  const target = "http://localhost:3010/api/v1/embeddings"
+  const dispatch = () => oauth.gateway(grant, target, { method: "POST" }, signal, () => {})
+  expect((await dispatch()).status).toBe(status)
+  expect((await dispatch()).status).toBe(200)
+  expect({ mints, requests }).toEqual({ mints: 2, requests: 2 })
+})
+
+test("does not send a profile-scoped token to the Gateway", async () => {
+  const called: string[] = []
+  const oauth = client("development", transport((request) => {
+    called.push(request.url)
+    return tokens()
+  }))
+  await rejects(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {}))
+  expect(called).toEqual([`${issuer}/token`])
+})
+
+test("a stored profile-only grant gives a sign-out and sign-in remedy without sending to the Gateway", async () => {
+  const targets: string[] = []
+  const oauth = client("development", transport((request) => {
+    targets.push(request.url)
+    return failure("invalid_scope")
+  }))
+  await expect(oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})).rejects.toThrow(
+    "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
+  )
+  expect(targets).toEqual([`${issuer}/token`])
+})
+
+test("presence mints a fresh scoped bearer on every ticket request over the pinned transport", async () => {
+  const mints: string[] = []
+  const jtis: string[] = []
+  const base = "https://events.kiloapps.io"
+  const oauth = client("production", async (url, init: BunFetchRequestInit) => {
+    const request = new Request(url, init)
+    if (url === "https://uts.kiloapps.io/token") {
+      const form = new URLSearchParams(await request.text())
+      expect(form.get("scope")).toBe(eventScope)
+      expect(form.get("resource")).toBe("urn:kilo:service:event-service")
+      const jti = randomUUID()
+      mints.push(jti)
+      return tokens(undefined, { iss: "https://uts.kiloapps.io", env: "production", jti }, "event-service")
+    }
+    expect(url).toBe(base + "/connect-ticket")
+    expect(init.redirect).toBe("error")
+    expect(init.verbose).toBe(false)
+    expect(init.tls?.rejectUnauthorized).toBe(true)
+    const payload = request.headers.get("Authorization")?.split(".")[1] ?? ""
+    const claims = z.object({ jti: z.uuid() }).parse(JSON.parse(Buffer.from(payload, "base64url").toString()))
+    jtis.push(claims.jti)
+    return new Response(null, { status: jtis.length === 1 ? 503 : 200 })
+  })
+  await expect(oauth.eventTicket(grant, "https://untrusted.invalid", signal, () => {})).rejects.toThrow()
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(503)
+  expect((await oauth.eventTicket(grant, base, signal, () => {})).status).toBe(200)
+  expect(jtis).toEqual(mints)
+  expect(new Set(jtis).size).toBe(2)
+})
+
+test("Event Service overrides cannot change the production receiver or enable a non-loopback development receiver", () => {
+  const prior = process.env.KILO_EVENT_SERVICE_URL
+  process.env.KILO_EVENT_SERVICE_URL = "https://untrusted.invalid"
+  try {
+    expect(managedEventServiceBase("production")).toBe("https://events.kiloapps.io")
+    expect(managedEventServiceBase("staging")).toBeUndefined()
+    expect(() => managedEventServiceBase("development")).toThrow("Invalid development Event Service endpoint")
+  } finally {
+    if (prior === undefined) delete process.env.KILO_EVENT_SERVICE_URL
+    else process.env.KILO_EVENT_SERVICE_URL = prior
+  }
+})
+
+test("a grant without the event scope gives a sign-in remedy", async () => {
+  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const base = managedEventServiceBase("development")
+  if (!base) throw new Error("No development event endpoint")
+  await expect(oauth.eventTicket(grant, base, signal, () => {})).rejects.toThrow(
+    "run `kilo account logout` and `kilo account login`",
+  )
+})
+
+test.skipIf(process.platform !== "linux")("Gateway mint is shared across native account read leases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-gateway-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const retained = Promise.withResolvers<Response>()
+  let mints = 0
+  let sends = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request) => {
+    if (String(input) === `${issuer}/token`) {
+      mints++
+      return (await retained.promise).clone()
+    }
+    sends++
+    return new Response(null, { status: 204 })
+  }, { preconnect: fetch.preconnect }))
+  try {
+    const first = await localAccount(async (_store, oauth) => oauth)
+    const next = await localAccount(async (_store, oauth) => oauth)
+    const send = (oauth: typeof first) => oauth.gateway(grant, "http://localhost:3010/api/v1/models", {}, signal, () => {})
+    const both = Promise.all([send(first), send(next)])
+    retained.resolve(tokens(undefined, {}, "kilo-gateway"))
+    expect((await both).map((reply) => reply.status)).toEqual([204, 204])
+    expect(mints).toBe(1)
+    expect(sends).toBe(2)
+  } finally {
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "linux")("policy checks share an issuer mint and respect the account version", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kilo-uts-policy-lease-"))
+  const priorDir = process.env.XDG_DATA_HOME
+  const priorEnv = process.env.KILO_CLI_UTS_ENVIRONMENT
+  process.env.XDG_DATA_HOME = root
+  process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
+  const org = randomUUID()
+  const policySid = randomUUID()
+  const policy = { ...grant, org, sid: policySid, refresh: refreshOf(policySid) }
+  let entered = Promise.withResolvers<void>()
+  let release = Promise.withResolvers<void>()
+  let mints = 0
+  let requests = 0
+  const fetchFixture = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === `${issuer}/introspect`) {
+      return Response.json({
+        active: true, iss: issuer, sub, sid, client_id: "kilo-cli", token_type: "refresh_token",
+        scope, exp: Math.floor(Date.now() / 1000) + 600,
+      })
+    }
+    if (String(input) === "http://localhost:3000/api/profile") {
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: "Fixture" } })
+    }
+    if (String(input) === "http://localhost:3010/api/v1/models") {
+      return Response.json({ data: [{ id: "fixture/model", name: "Fixture", context_length: 4_096 }] })
+    }
+    if (String(input) === `${issuer}/token`) {
+      const requested = init?.body instanceof URLSearchParams ? init.body.get("scope") : undefined
+      if (requested === scope) return tokens()
+      if (requested === gatewayScope) return tokens(undefined, {}, "kilo-gateway")
+      mints++
+      entered.resolve()
+      await release.promise
+      return tokens(undefined, { scope: policyScope, org, sid: policySid })
+    }
+    if (String(input) !== `http://localhost:3000/api/organizations/${org}/policy/permission?os=linux`) {
+      return new Response(null, { status: 404 })
+    }
+    requests++
+    return Response.json(
+      { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: false, policy: {} },
+      { headers: { etag: '"policy"' } },
+    )
+  }, { preconnect: fetch.preconnect }))
+  try {
+    await localAccount(async (store) => {
+      store.verify(grant.sub)
+      await store.write({ phase: "active", grant, policy })
+    })
+    const auth = await Effect.runPromise(Auth.Service.pipe(Effect.provide(Auth.defaultLayer)))
+    const config = TestConfig.make()
+    const check = () => Effect.runPromise(resolve(auth, config))
+    const first = check()
+    await entered.promise
+    // A credential lease is available while the issuer is deciding the mint.
+    await localAccount(async (store) => expect((await store.read())?.phase).toBe("active"))
+    const second = check()
+    release.resolve()
+    expect((await Promise.all([first, second])).map(({ status }) => status)).toEqual(["disabled", "disabled"])
+    expect(mints).toBe(1)
+    expect(requests).toBe(1)
+
+    const checkInference = ManagedInference.check(auth, config)
+    const verifyCatalog = Effect.gen(function* () {
+      const models = yield* ModelsDev.Service
+      yield* checkInference({ credential: { local: false }, verify: ManagedInference.verify(models, "fixture/model") })
+      const denied = yield* checkInference({
+        credential: { local: false },
+        verify: ManagedInference.verify(models, "fixture/unknown"),
+      }).pipe(Effect.flip)
+      expect(denied.reason).toBe("catalog")
+    })
+    await Effect.runPromise(verifyCatalog.pipe(
+      Effect.provide(AppNodeBuilder.build(ModelsDev.node, [[Config.node, TestConfig.layer()]])),
+    ))
+
+    await localAccount(async (_store, oauth) => oauth.forget(policySid))
+    entered = Promise.withResolvers<void>()
+    release = Promise.withResolvers<void>()
+    const inFlight = check()
+    await entered.promise
+    await localAccount(async (store) => store.fenceRevocation())
+    release.resolve()
+    expect((await inFlight).status).toBe("unavailable")
+    expect(requests).toBe(1)
+  } finally {
+    release.resolve()
+    fetchFixture.mockRestore()
+    if (priorDir === undefined) delete process.env.XDG_DATA_HOME
+    else process.env.XDG_DATA_HOME = priorDir
+    if (priorEnv === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
+    else process.env.KILO_CLI_UTS_ENVIRONMENT = priorEnv
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test("does not replay an ambiguous browser exchange failure", async () => {
   let exchanges = 0

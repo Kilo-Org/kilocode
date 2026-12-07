@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
+import { readBoundedJson } from "./api/bounded-json.js"
 
 // Cloud b5f22944f226443780a767f9222efc38f8fe6124:
 // packages/web-shared/src/lib/organizations/group-policies/permission-policy/{named-policy,permission-policy}.schema.ts
@@ -147,8 +148,10 @@ export function unrestricted(policy: MemberPolicy): boolean {
 // A single strong quoted HTTP entity-tag. Treat the opaque value as uninterpreted.
 const etag = z.string().regex(/^"[\x21\x23-\x7e\u0080-\u00ff]*"$/)
 const entry = z.strictObject({ policy: MemberPolicySchema, etag, validatedAt: z.int().nonnegative() })
+const cached = entry.extend({ stale: z.literal(true).optional() })
 
 export type PolicyEntry = z.infer<typeof entry>
+type Cached = z.infer<typeof cached>
 /** The caller must prove that this exact bearer belongs to the selected account. */
 export type PolicyScope = {
   origin: string
@@ -156,6 +159,8 @@ export type PolicyScope = {
   account: string
   token: string
   os: z.infer<typeof os>
+  /** A verified managed account version, stable across access token rotation. */
+  grantVersion?: string
 }
 export type PolicyResult =
   | { status: "ok"; entry: PolicyEntry }
@@ -163,8 +168,8 @@ export type PolicyResult =
 
 type Options = {
   /** Trusted persistence for opaque scope keys. Write each complete entry atomically. */
-  storage?: { read(key: string): Promise<unknown>; write(key: string, entry: PolicyEntry): Promise<void> }
-  fetch?: typeof globalThis.fetch
+  storage?: { read(key: string): Promise<unknown>; write(key: string, entry: Cached): Promise<void> }
+  fetch?: (url: URL, init: RequestInit) => Promise<Response>
   now?: () => number
   /** Optional lower freshness ceiling in milliseconds. */
   maxAge?: number
@@ -172,39 +177,13 @@ type Options = {
 }
 
 type Current = () => Promise<boolean>
-type Flight = { checks: Set<Current>; result: Promise<PolicyResult> }
+type Flight = { refresh: boolean; checks: Set<Current>; result: Promise<PolicyResult> }
 const unchecked = () => Promise.resolve(true)
 
 const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["reason"]): PolicyResult => ({
   status: "unavailable",
   reason,
 })
-
-async function body(response: Response) {
-  if (!response.body || Number(response.headers.get("content-length")) > BYTES) {
-    void response.body?.cancel().catch(() => undefined)
-    return undefined
-  }
-  const reader = response.body.getReader()
-  try {
-    const bytes = new Uint8Array(BYTES)
-    let length = 0
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      if (length + chunk.value.byteLength > BYTES) return undefined
-      bytes.set(chunk.value, length)
-      length += chunk.value.byteLength
-    }
-    try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length))) as unknown
-    } catch {
-      return undefined
-    }
-  } finally {
-    void reader.cancel().catch(() => undefined)
-  }
-}
 
 function future(value: unknown, path: PropertyKey[]) {
   const version = path.reduce(
@@ -218,8 +197,17 @@ export function createPolicyClient(opts: Options = {}) {
   const fetcher = opts.fetch ?? globalThis.fetch
   const now = opts.now ?? Date.now
   const age = Math.max(0, opts.maxAge ?? AGE * 1000)
-  const cells = new Map<string, PolicyEntry>()
+  const cells = new Map<string, Cached>()
   const flights = new Map<string, Flight>()
+
+  function remember(key: string, value: Cached) {
+    cells.delete(key)
+    cells.set(key, value)
+    if (cells.size > 32) {
+      const first = cells.keys().next()
+      if (!first.done) cells.delete(first.value)
+    }
+  }
 
   async function load(
     key: string,
@@ -227,10 +215,13 @@ export function createPolicyClient(opts: Options = {}) {
     url: URL,
     token: string,
     checks: Flight["checks"],
+    persistent: boolean,
+    refresh: boolean,
   ): Promise<PolicyResult> {
     const disk = async () => {
+      if (!persistent) return undefined
       const value = await opts.storage?.read(key).catch(() => undefined)
-      const parsed = entry.safeParse(value)
+      const parsed = cached.safeParse(value)
       return parsed.success && parsed.data.policy.organization_id.toLowerCase() === org ? parsed.data : undefined
     }
     try {
@@ -238,12 +229,20 @@ export function createPolicyClient(opts: Options = {}) {
       const time = now()
       const prior = saved && saved.validatedAt <= time ? saved : undefined
       if (prior) {
-        cells.set(key, prior)
-        if (time - prior.validatedAt < Math.min(age, prior.policy.max_age_seconds * 1000)) {
+        if (refresh) {
+          // Keep the validator but do not serve this representation again without revalidation.
+          const stale = { ...prior, stale: true } as const
+          remember(key, stale)
+          if (persistent) await opts.storage?.write(key, stale).catch(() => undefined)
+        } else if (!prior.stale && time - prior.validatedAt < Math.min(age, prior.policy.max_age_seconds * 1000)) {
+          remember(key, prior)
           return { status: "ok", entry: prior }
         }
       }
-      const headers = new Headers({ authorization: `Bearer ${token}` })
+      const headers = new Headers({
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.kilo.permission-policy+json, application/json",
+      })
       if (prior) headers.set("if-none-match", prior.etag)
       const response = await fetcher(url, {
         method: "GET",
@@ -268,7 +267,7 @@ export function createPolicyClient(opts: Options = {}) {
           void response.body?.cancel().catch(() => undefined)
           return undefined
         }
-        const data = await body(response)
+        const data = await readBoundedJson(response, BYTES)
         if (future(data, ["schema_version"])) return "unsupported-version"
         const parsed = MemberPolicySchema.safeParse(data)
         if (!parsed.success) {
@@ -287,8 +286,8 @@ export function createPolicyClient(opts: Options = {}) {
         const valid = await Promise.all(Array.from(checks, (check) => check().catch(() => false)))
         if (!valid.some(Boolean)) return unavailable("transport")
       }
-      cells.set(key, fresh)
-      await opts.storage?.write(key, fresh).catch(() => undefined)
+      remember(key, fresh)
+      if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
       return { status: "ok", entry: fresh }
     } catch {
       return unavailable("transport")
@@ -296,8 +295,8 @@ export function createPolicyClient(opts: Options = {}) {
   }
 
   return {
-    /** `current` guards refresh commits; the caller must still recheck scope when using any result. */
-    async get(scope: PolicyScope, current: Current = unchecked): Promise<PolicyResult> {
+    /** `refresh` skips the TTL for this scope. `current` guards commits; callers must still recheck scope before use. */
+    async get(scope: PolicyScope, current: Current = unchecked, refresh = false): Promise<PolicyResult> {
       const origin = URL.parse(scope.origin)
       if (
         !origin ||
@@ -310,24 +309,37 @@ export function createPolicyClient(opts: Options = {}) {
         !organization.safeParse(scope.organization).success ||
         !os.safeParse(scope.os).success ||
         !scope.account ||
-        !scope.token
+        !scope.token ||
+        scope.grantVersion === ""
       ) {
         return unavailable("invalid-response")
       }
       const org = scope.organization.toLowerCase()
       const url = new URL(`/api/organizations/${org}/policy/permission`, origin)
       url.searchParams.set("os", scope.os)
+      // Managed selections use a bounded in-memory cache; account changes need no disk cleanup.
+      const persistent = scope.grantVersion === undefined
       const key = createHash("sha256")
-        .update(JSON.stringify([origin.origin, org, scope.account, scope.token, scope.os]))
+        .update(
+          JSON.stringify(
+            persistent
+              ? [origin.origin, org, scope.account, scope.token, scope.os]
+              : [origin.origin, org, scope.account, scope.grantVersion, scope.os, "managed"],
+          ),
+        )
         .digest("hex")
-      const pending = flights.get(key)
-      if (pending) {
-        pending.checks.add(current)
-        return pending.result
+      while (true) {
+        const pending = flights.get(key)
+        if (!pending) break
+        if (!refresh || pending.refresh) {
+          pending.checks.add(current)
+          return pending.result
+        }
+        await pending.result
       }
       const checks = new Set([current])
-      const result = load(key, org, url, scope.token, checks).finally(() => flights.delete(key))
-      flights.set(key, { checks, result })
+      const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() => flights.delete(key))
+      flights.set(key, { checks, result, refresh })
       return result
     },
   }

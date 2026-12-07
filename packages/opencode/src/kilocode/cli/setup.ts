@@ -1,14 +1,11 @@
 import type { Argv } from "yargs"
-import type { Auth } from "@/auth"
 import * as Log from "@opencode-ai/core/util/log"
 import { InstallationBuildKind, InstallationVersion } from "@opencode-ai/core/installation/version"
 import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode"
 import {
   AutoCommand,
-  CloudCommand,
   ConfigCLICommand,
   DaemonCommand,
   DevAliasCommand,
@@ -46,7 +43,6 @@ export namespace KiloCli {
   export function register<T>(cli: Argv<T>): Argv<T> {
     cli
       .command(KiloConsoleCommand)
-      .command(CloudCommand)
       .command(RollCallCommand)
       .command(ProfileCommand)
       .command(AutoCommand)
@@ -101,36 +97,23 @@ export namespace KiloCli {
       dataPath: Global.Path.data,
       version: InstallationVersion,
       enabled: cfg.experimental?.openTelemetry !== false,
+      async posthog(signal) {
+        if (runtime) return runtime.KiloCliBootstrapRuntime.posthog(signal)
+        const [{ Auth }, { Config }, telemetry] = await Promise.all([
+          import("@/auth"),
+          import("@/config/config"),
+          import("@/kilocode/telemetry"),
+        ])
+        return app!.AppRuntime.runPromise(
+          Auth.Service.use((auth) => Config.Service.use((cfg) => telemetry.posthog(auth, cfg))),
+          {
+            signal,
+          },
+        )
+      },
     })
 
-    if (!usesManagedKiloAccount()) {
-      const { migrateLegacyKiloAuth } = gateway
-      const getAuth = async () => {
-        if (runtime) return runtime.KiloCliBootstrapRuntime.getAuth()
-        const { Auth } = await import("@/auth")
-        return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.get("kilo")))
-      }
-      const setAuth = async (auth: Auth.Info) => {
-        if (runtime) return runtime.KiloCliBootstrapRuntime.setAuth(auth)
-        const { Auth } = await import("@/auth")
-        return app!.AppRuntime.runPromise(Auth.Service.use((s) => s.set("kilo", auth)))
-      }
-
-      // Migrate legacy Kilo CLI auth (~/.kilocode/cli/config.json) into auth.json if present.
-      await migrateLegacyKiloAuth(
-        async () => (await getAuth()) !== undefined,
-        setAuth,
-      )
-
-      const auth = await getAuth()
-      if (auth) {
-        const token = auth.type === "oauth" ? auth.access : auth.key
-        const account = auth.type === "oauth" ? auth.accountId : undefined
-        await Telemetry.updateIdentity(token, account)
-      }
-    }
-
-    Telemetry.trackCliStart()
+    Telemetry.trackCliStart(Telemetry.neutral)
     // Overlap the event upload with command execution so exit is not delayed by
     // a network round trip (#10242).
     Telemetry.flushInBackground()
@@ -141,7 +124,7 @@ export namespace KiloCli {
     if (info) return
     const { Telemetry } = await import("@kilocode/kilo-telemetry")
     const code = typeof process.exitCode === "number" ? process.exitCode : undefined
-    Telemetry.trackCliExit(code)
+    Telemetry.trackCliExit(code, Telemetry.neutral)
     const { SessionExport } = await import("@/kilocode/session-export")
     try {
       await SessionExport.shutdown()

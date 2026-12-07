@@ -17,10 +17,11 @@ test("refuses an unsigned executable in an existing Darwin npm tarball", async (
     const tarball = path.join(dir, "package.tgz")
     await Bun.write(signed, "fully signed macOS binary")
     await Bun.write(packed, "fully signed macOS binary")
-    await $`tar -czf ${tarball} -C ${dir} package`
+    // Relative paths: Windows tar treats a drive letter in -C as a remote host.
+    await $`tar -czf package.tgz package`.cwd(dir)
     await NpmPublish.verifyExecutable(tarball, signed, "@kilocode/cli-darwin-x64@1.2.3")
     await Bun.write(packed, "unsigned macOS binary")
-    await $`tar -czf ${tarball} -C ${dir} package`
+    await $`tar -czf package.tgz package`.cwd(dir)
     await expect(NpmPublish.verifyExecutable(tarball, signed, "@kilocode/cli-darwin-x64@1.2.3")).rejects.toThrow(
       "does not match the signed build",
     )
@@ -40,9 +41,9 @@ test("refuses a tarball whose final executable member overwrites the signed byte
     const archive = path.join(dir, "package.tgz")
     await Bun.write(signed, "fully signed macOS binary")
     await Bun.write(packed, "fully signed macOS binary")
-    await $`tar -cf ${tar} -C ${dir} package`
+    await $`tar -cf package.tar package`.cwd(dir)
     await Bun.write(packed, "")
-    await $`tar -rf ${tar} -C ${dir} package/bin/kilo`
+    await $`tar -rf package.tar package/bin/kilo`.cwd(dir)
     await Bun.write(archive, Bun.gzipSync(await Bun.file(tar).bytes()))
     await expect(NpmPublish.verifyExecutable(archive, signed, "@kilocode/cli-darwin-x64@1.2.3")).rejects.toThrow(
       "does not match the signed build",

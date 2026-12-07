@@ -1,4 +1,3 @@
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"
@@ -11,17 +10,20 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { MessageV2 } from "@/session/message-v2"
 import { Storage } from "@/storage/storage"
 import * as Log from "@opencode-ai/core/util/log"
-import { Auth } from "@/auth"
-import { makeRuntime } from "@/effect/run-service"
 import { IngestQueue } from "@/kilo-sessions/ingest-queue"
 import { StatusSync } from "@/kilo-sessions/status-sync"
 import { IngestDrain } from "@/kilo-sessions/ingest-drain"
 import { clearInFlightCache, withInFlightCache } from "@/kilo-sessions/inflight-cache"
 import type * as SDK from "@kilocode/sdk/v2"
-import z from "zod"
 import { Context, Effect, Layer, Schema } from "effect"
-import { KILO_API_BASE } from "@kilocode/kilo-gateway"
+import { RemoteAccessError, remoteAccessError } from "@/kilo-sessions/remote-access"
+import type { TenantRoster } from "@/kilocode/account/tenant-roster"
 import { Config } from "@/config/config"
+import { serveAccount } from "@/kilocode/account/serve"
+import { readIngestOwner } from "@/kilocode/session/ingest-owner"
+import { AccountError, environment } from "@/kilocode/account/uts"
+import { TuiEvent } from "@/server/tui-event"
+import { createSessionIngestWriter } from "./session-ingest-writer"
 import { InstanceState } from "@/effect/instance-state"
 import { Instance } from "@/kilocode/instance"
 import { iife } from "@/util/iife"
@@ -45,13 +47,7 @@ import type { SessionPrLink } from "@/kilo-sessions/pr-link"
 import { refreshPrLink, startPrLinkPoll } from "@/kilo-sessions/pr-link-poller"
 import { AttachedState } from "@/kilo-sessions/attached-state"
 import { RemoteSessionLog } from "@/kilo-sessions/remote-session-log"
-import {
-  clear as clearRenameMarks,
-  consumeAutoTitle,
-  consumeRenameAdoption,
-  markAutoTitle,
-  markRenameAdopted,
-} from "@/kilo-sessions/rename-adoptions"
+import { clear as clearRenameMarks } from "@/kilo-sessions/rename-adoptions"
 import { KiloSessionTitle } from "@/kilocode/session/title"
 import { resolveDerivedSessionStatus, type DerivedSessionStatus } from "@/kilocode/session/scheduled"
 import { Wakeup } from "@/kilocode/wakeup"
@@ -78,6 +74,7 @@ export namespace KiloSessions {
       Schema.Struct({
         enabled: Schema.Boolean,
         connected: Schema.Boolean,
+        notice: Schema.optionalKey(Schema.String),
       }),
     ),
   }
@@ -99,32 +96,11 @@ export namespace KiloSessions {
 
   const log = Log.create({ service: "kilo-sessions" })
   const attachedLog = { warn: (msg: string, meta?: unknown) => log.warn(msg, meta as never) }
-  const runtime = makeRuntime(Auth.Service, Auth.defaultLayer)
 
-  const Uuid = z.uuid()
-  type Uuid = z.infer<typeof Uuid>
-
-  const tokenValidKeyTemplate = "kilo-sessions:token-valid:"
-  let tokenValidKey = tokenValidKeyTemplate + "unknown"
-
-  const tokenKey = "kilo-sessions:token"
-  const orgKey = "kilo-sessions:org"
-  const clientKey = "kilo-sessions:client"
   const gitUrlKeyPrefix = "kilo-sessions:git-url:"
   const gitBranchKeyPrefix = "kilo-sessions:git-branch:"
 
   const ttlMs = 10_000
-
-  /**
-   * Classify an `http_<status>` reason as a permanent (non-retryable) failure.
-   * 4xx client errors are permanent except 408 (Request Timeout) and 429
-   * (Too Many Requests), which are transient and should be retried.
-   */
-  function isPermanentHttpStatus(reason: string): boolean {
-    const match = reason.match(/^http_(\d+)$/)
-    if (!match) return false
-    return refusedByRelay(parseInt(match[1], 10))
-  }
 
   /**
    * A status the relay answered with is a definitive refusal: a permanent
@@ -161,12 +137,13 @@ export namespace KiloSessions {
   // continuation can join the full transcript before it settles an otherwise
   // empty queue. The promise resolves to an outcome: a failed full sync must
   // stay a failure so the continuation never dispatches a partial transcript.
+  // `lease` is the account lease of the continuation that started the sync.
   type FullSyncOutcome = { ok: true } | { ok: false; reason: "failed" }
   const fullSyncInflight = new Map<string, Promise<FullSyncOutcome>>()
-  function trackFullSync(sessionId: string): Promise<FullSyncOutcome> {
+  function trackFullSync(sessionId: string, lease?: AbortSignal): Promise<FullSyncOutcome> {
     const existing = fullSyncInflight.get(sessionId)
     if (existing) return existing
-    const tracked: Promise<FullSyncOutcome> = fullSync(sessionId)
+    const tracked: Promise<FullSyncOutcome> = fullSync(sessionId, lease)
       .then((): FullSyncOutcome => ({ ok: true }))
       .catch((error): FullSyncOutcome => {
         log.error("share full sync failed", { sessionId, error })
@@ -187,54 +164,12 @@ export namespace KiloSessions {
   class RelayRefusal extends Error {}
 
   function clearCache() {
-    clearInFlightCache(tokenKey)
-    clearInFlightCache(tokenValidKey)
-    clearInFlightCache(clientKey)
-    clearInFlightCache(orgKey)
     // The git-url and per-directory branch caches are keyed per directory
     // (`<prefix><directory>`); only the launch-directory entry is cleared here.
     // Entries for other session directories expire via ttlMs (10 s) — there is
     // intentionally no prefix-clear API.
     clearInFlightCache(gitUrlKeyPrefix + Instance.worktree)
     clearInFlightCache(gitBranchKeyPrefix + Instance.worktree)
-  }
-
-  async function authValid(token: string) {
-    const newTokenValidKey = tokenValidKeyTemplate + token
-
-    if (newTokenValidKey !== tokenValidKey) {
-      clearInFlightCache(tokenValidKey)
-
-      tokenValidKey = newTokenValidKey
-    }
-
-    return withInFlightCache(tokenValidKey, 15 * 60_000, async () => {
-      const response = await fetch(`${KILO_API_BASE}/api/user`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }).catch(() => undefined)
-
-      // Don't cache transient network failures; allow future calls to retry.
-      if (!response) return undefined
-
-      const valid = response.ok
-      return valid
-    })
-  }
-
-  async function kilocodeToken() {
-    if (usesManagedKiloAccount()) return undefined
-    return withInFlightCache(tokenKey, ttlMs, async () => {
-      const auth = await runtime.runPromise((svc) => svc.get("kilo"))
-      if (auth?.type === "api" && auth.key.length > 0) return auth.key
-      if (auth?.type === "oauth" && auth.access.length > 0) return auth.access
-      if (auth?.type === "wellknown" && auth.token.length > 0) return auth.token
-
-      const key = process.env["KILO_API_KEY"]?.trim()
-      if (key) return key
-      return undefined
-    })
   }
 
   async function model(providerID: ProviderV2.ID, modelID: ModelV2.ID) {
@@ -261,10 +196,7 @@ export namespace KiloSessions {
     )
   }
 
-  type Client = {
-    url: string
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-  }
+  type Client = IngestQueue.Client
 
   function transport(info: Session.Info): SDK.Session {
     return {
@@ -280,34 +212,24 @@ export namespace KiloSessions {
     }
   }
 
-  async function getClient(): Promise<Client | undefined> {
-    return withInFlightCache(clientKey, ttlMs, async () => {
-      const token = await kilocodeToken()
-      if (!token) return undefined
-
-      const valid = await authValid(token)
-      if (!valid) return undefined
-
-      const base = process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai"
-      const baseHeaders: Record<string, string> = {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      }
-
-      const withHeaders = (init?: RequestInit) => {
-        const headers = new Headers(init?.headers)
-        for (const [k, v] of Object.entries(baseHeaders)) headers.set(k, v)
-        return {
-          ...init,
-          headers,
-        } satisfies RequestInit
-      }
-
-      return {
-        url: base,
-        fetch: (input, init) => fetch(input, withHeaders(init)),
-      }
+  function notice(message: string) {
+    log.warn(message)
+    GlobalBus.emit("event", {
+      directory: launchDirectory() ?? "global",
+      payload: { type: TuiEvent.ToastShow.type, properties: { message, variant: "warning", duration: 10_000 } },
     })
+  }
+
+  const writer = createSessionIngestWriter({
+    credential: (owner) => serveAccount.sessionIngestCredential(owner),
+    notice,
+  })
+
+  async function getClient(sessionId: string, expectedOwner?: string): Promise<Client | undefined> {
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const owner = await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, sessionId)))
+    if (!owner || (expectedOwner !== undefined && owner !== expectedOwner)) return undefined
+    return writer.client(environment(process.env.KILO_CLI_UTS_ENVIRONMENT), process.env.KILO_SESSION_INGEST_URL, owner)
   }
 
   const shareDisabled = process.env["KILO_DISABLE_SHARE"] === "true" || process.env["KILO_DISABLE_SHARE"] === "1"
@@ -317,7 +239,12 @@ export namespace KiloSessions {
     process.env["KILO_DEBUG_SESSION_INGEST"] === "true" || process.env["KILO_DEBUG_SESSION_INGEST"] === "1"
 
   const ingest = IngestQueue.create({
-    getShare: async (sessionId) => get(sessionId).catch(() => undefined),
+    getShare: async (sessionId) => {
+      const existing = await get(sessionId).catch(() => undefined)
+      if (existing?.ingestPath) return existing
+      await ensureSharedSession(sessionId)
+      return get(sessionId).catch(() => undefined)
+    },
     getClient,
     log: {
       ...(debugIngest ? { info: log.info.bind(log) } : {}),
@@ -355,59 +282,64 @@ export namespace KiloSessions {
   /**
    * Acknowledged ingest sync for Continue-in-Cloud. Every requested session must
    * be shared and flushed with a successful acknowledgement — including the
-   * initial transcript — or the whole preparation fails. One deadline bounds
-   * auth/client resolution, the share bootstrap, the transcript, and the
-   * settle; a rejected or timed-out part fails the whole wait so Cloud is never
-   * called with a partial transcript. It never calls `drain()`, which
-   * permanently shuts the queue down after a best-effort attempt.
+   * initial transcript — or the whole preparation fails. Only sessions owned by
+   * `owner`, the account that requested the continuation, are synced, and
+   * `signal` (that account's lease) stops the wait once the account changes.
+   * A share bootstrap or initial transcript this sync starts is bound to the
+   * lease too: once it retires, the bootstrap records no share and the
+   * transcript is never enqueued. One deadline bounds auth/client resolution,
+   * the share bootstrap, the transcript, and the settle; a rejected or
+   * timed-out part fails the whole wait so Cloud is never called with a
+   * partial transcript. It never calls `drain()`, which permanently shuts the
+   * queue down after a best-effort attempt.
    */
   export async function syncForContinuation(
     sessionIDs: string[],
-    opts?: { timeoutMs?: number },
+    opts: { owner: string; signal: AbortSignal; timeoutMs?: number },
   ): Promise<ContinuationSyncResult> {
     if (ingestDisabled || shareDisabled) return { ok: false, reason: "disabled" }
 
-    const timeoutMs = opts?.timeoutMs ?? 15_000
+    const timeoutMs = opts.timeoutMs ?? 15_000
     const deadline = Date.now() + timeoutMs
+    const { signal } = opts
 
-    // Bound a promise by the shared deadline. A rejection and a missed deadline
-    // are distinct failures (`timedOut`), and the timer is always cleared so a
-    // settled wait leaves no pending timer.
-    const bound = async <T>(
-      task: Promise<T>,
-    ): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean }> => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const timeout = new Promise<{ ok: false; timedOut: boolean }>((resolve) => {
-        timer = setTimeout(() => resolve({ ok: false, timedOut: true }), Math.max(0, deadline - Date.now()))
-        timer.unref?.()
-      })
+    // Bound a promise by the shared deadline and the account lease. A rejection
+    // and a missed deadline are distinct failures (`timedOut`); an account
+    // change fails the wait too. The timer and listener are always cleared so
+    // a settled wait leaves nothing pending.
+    const bound = async <T>(task: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; timedOut: boolean }> => {
+      const stop = Promise.withResolvers<{ ok: false; timedOut: boolean }>()
+      const timer = setTimeout(() => stop.resolve({ ok: false, timedOut: true }), Math.max(0, deadline - Date.now()))
+      timer.unref?.()
+      const abort = () => stop.resolve({ ok: false, timedOut: false })
+      if (signal.aborted) abort()
+      signal.addEventListener("abort", abort, { once: true })
       try {
         return await Promise.race([
           task.then(
             (value): { ok: true; value: T } => ({ ok: true, value }),
             (): { ok: false; timedOut: boolean } => ({ ok: false, timedOut: false }),
           ),
-          timeout,
+          stop.promise,
         ])
       } finally {
-        if (timer) clearTimeout(timer)
+        clearTimeout(timer)
+        signal.removeEventListener("abort", abort)
       }
     }
 
-    // Auth/client resolution is part of the acknowledged wait.
-    const client = await bound(getClient())
-    if (!client.ok) return { ok: false, reason: "failed" }
-    if (!client.value) return { ok: false, reason: "signed_out" }
-
     const unique = [...new Set(sessionIDs)]
     for (const id of unique) {
+      const client = await bound(getClient(id, opts.owner))
+      if (!client.ok) return { ok: false, reason: "failed" }
+      if (!client.value) return { ok: false, reason: "signed_out" }
       const existing = await bound(get(id).catch(() => undefined))
       if (!existing.ok) return { ok: false, reason: existing.timedOut ? "failed" : "no_share" }
       if (existing.value?.ingestPath) continue
 
       // A share that never reaches the relay (skipped bootstrap) or is refused
       // leaves no ingest path: the session cannot be acknowledged, so fail.
-      const shared = await bound(ensureSharedSession(id))
+      const shared = await bound(ensureSharedSession(id, signal))
       if (!shared.ok) {
         log.warn("continuation sync unavailable", { sessionId: id, timedOut: shared.timedOut })
         return { ok: false, reason: shared.timedOut ? "failed" : "no_share" }
@@ -420,14 +352,14 @@ export namespace KiloSessions {
     // The initial transcript must be enqueued and acknowledged. A rejected or
     // timed-out full sync is a failed acknowledged sync, never a success.
     for (const id of unique) {
-      const synced = await bound(trackFullSync(id))
+      const synced = await bound(trackFullSync(id, signal))
       if (!synced.ok || !synced.value.ok) {
         log.warn("continuation full sync did not complete", { sessionId: id })
         return { ok: false, reason: "failed" }
       }
     }
 
-    const settled = await ingest.settle(unique, Math.max(0, deadline - Date.now()))
+    const settled = await ingest.settle(unique, Math.max(0, deadline - Date.now()), signal)
     if (!settled.ok) {
       log.warn("continuation sync did not settle", { sessions: unique.length, reason: settled.reason })
       return { ok: false, reason: "failed" }
@@ -436,8 +368,8 @@ export namespace KiloSessions {
   }
 
   /** The organization a session's ingest rows belong to, or undefined for a personal account. */
-  export async function organizationForSession(sessionId: string): Promise<string | undefined> {
-    return getOrgId(sessionId)
+  export async function organizationForSession(_sessionId: string): Promise<string | undefined> {
+    return undefined
   }
 
   /** @internal - lifecycle regression coverage */
@@ -446,8 +378,10 @@ export namespace KiloSessions {
   }
 
   const remoteEnabled = process.env["KILO_REMOTE"] === "1"
-  let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender } | undefined
+  let remote: { conn: RemoteWS.Connection; sender: RemoteSender.Sender; register: (id: string) => Promise<void> } | undefined
   let enabling: Promise<void> | undefined
+  // The roster the running relay was enabled with: undefined is the account-wide relay.
+  let remoteTenant: TenantRoster["tenant"] | undefined
   let remoteSeq = 0
   // kilocode_change - K1 W1: module-level instance advertisement flag.
   // `enableRemote` can be triggered either by the explicit `kilo remote` command
@@ -459,9 +393,7 @@ export namespace KiloSessions {
   // Separate presence-owned attached session ids from newly-created (pending)
   // session announcements so a concurrent presence update cannot drop a pending
   // id and a heartbeat failure cannot delete a presence-owned id. The heartbeat
-  // closure throws when no remote connection is available so `announce` cannot
-  // silently mark a session as attached; create_session's catch block turns that
-  // into the sanitized failure response and the user retries manually.
+  // closure requires a live connection; a failed heartbeat is never proof of ownership.
   const attachedState = AttachedState.create({
     heartbeat: (opts) =>
       remote ? remote.conn.heartbeat(opts) : Promise.reject(new Error("attachRemoteSession: no remote connection")),
@@ -507,8 +439,10 @@ export namespace KiloSessions {
       }
       // A delete that fired while we awaited the enable must cancel this
       // announce so the dead session never lands in the live list.
-      if (entry.deleted) return
-      await attachRemoteSession(id)
+      const host = remote
+      if (!host || entry.deleted || attachedState.has(id)) return
+      await host.register(id)
+      if (!entry.deleted && remote === host) await attachedState.announce(id, { confirmOwnership: true })
     } catch (error) {
       log.warn("local session announce failed", { sessionID: id, error: String(error) })
     } finally {
@@ -754,11 +688,16 @@ export namespace KiloSessions {
     return /(?:^|[\s;&|(])git\s+push(?:\s|$)/.test(command)
   }
 
-  async function cumulative(sessionId: string, local: Snapshot.FileDiff[]) {
+  async function diffItem(sessionId: SessionID, local: Snapshot.FileDiff[]): Promise<IngestQueue.Data> {
     const { AppRuntime } = await import("@/effect/app-runtime")
-    return AppRuntime.runPromise(
-      Storage.Service.use((storage) => cumulativeSessionDiff(storage, SessionID.make(sessionId), local)),
+    const data = await AppRuntime.runPromise(
+      Storage.Service.use((storage) => cumulativeSessionDiff(storage, sessionId, local)),
     )
+    return { type: "session_diff", data }
+  }
+
+  async function metadataItem(session: Session.Info): Promise<IngestQueue.Data> {
+    return { type: "kilo_meta", data: await meta(session.id, session) }
   }
 
   export const layer: Layer.Layer<Service, never, Config.Service | Session.Service> = Layer.effect(
@@ -767,13 +706,8 @@ export namespace KiloSessions {
       const config = yield* Config.Service
       const sessions = yield* Session.Service
 
-      const reportSessionTitle = Effect.fn("KiloSessions.reportSessionTitle")(function* (
-        sessionID: string,
-        title: string,
-        opts: { generated: boolean },
-      ) {
-        return yield* Effect.promise(() => reportTitleChange(sessionID, title, opts.generated))
-      })
+      const reportSessionTitle: Interface["reportSessionTitle"] = () =>
+        Effect.succeed({ ok: false, reason: "not_available_in_this_mode" })
 
       const state = yield* InstanceState.make(
         Effect.fn("KiloSessions.state")(function* (ctx) {
@@ -792,16 +726,10 @@ export namespace KiloSessions {
             handlers.set(def.type, fn)
           }
 
-          // Last-known title per session so we only POST on actual title changes.
-          // Seed on Created and from existing rows at bootstrap so the first real
-          // rename (rename-before-prompt, or first rename after process restart)
-          // is not treated as a seed-only sighting and dropped (Decision 8).
-          const knownTitles = new Map<string, string>()
           const tracked = new Set<string>()
           yield* sessions.list().pipe(
             Effect.map((list) => {
               for (const s of list) {
-                knownTitles.set(s.id, s.title)
                 if (s.directory === ctx.directory) tracked.add(s.id)
               }
             }),
@@ -813,86 +741,18 @@ export namespace KiloSessions {
             tracked.add(sessionID)
             const derived = sample(sessionID)
             if (derived) statuses.record(sessionID, derived)
-            if (typeof info.title === "string") knownTitles.set(sessionID, info.title)
             return create(sessionID).catch((error) => log.error("share init create failed", { sessionID, error }))
           })
           watch(Session.Event.Updated, async (evt) => {
             const sessionID = evt.properties.sessionID
             const session = await Effect.runPromise(sessions.get(sessionID).pipe(Effect.orElseSucceed(() => null)))
             if (!session) return
-            // Consume marks before the network hop so the 60s TTL does not span
-            // token resolution + ingest.sync. Advance knownTitles optimistically
-            // so a concurrent Updated sees sameTitle (no duplicate POST with a
-            // wrong generated flag). On ingest or title-POST failure restore
-            // prev + consumed marks so the next Updated re-derives and retries.
-            const prev = knownTitles.get(sessionID)
-            const sameTitle = prev === session.title
-            // Same-title Updated (setTitle no-op / double session.renamed): still
-            // consume a matching rename adoption after sync so the mark cannot
-            // stick and swallow a later real local rename (Decision 8).
-            const outcome = ((): { kind: "same" } | { kind: "adopted" } | { kind: "report"; generated: boolean } => {
-              if (sameTitle) return { kind: "same" }
-              // Consume marks before the network hop so the 60s TTL does not span
-              // token resolution + ingest.sync. Checks run even when prev is
-              // unknown — an unseeded mark must not leak past this handler.
-              if (consumeRenameAdoption(sessionID, session.title)) return { kind: "adopted" }
-              return { kind: "report", generated: consumeAutoTitle(sessionID, session.title) }
-            })()
-            const restoreTitleState = () => {
-              // Only restore if this handler still owns the knownTitles slot.
-              // A concurrent handler may have advanced it to a newer title; in
-              // that case do not clobber it with this handler's stale prev.
-              if (knownTitles.get(sessionID) === session.title) {
-                if (prev === undefined) knownTitles.delete(sessionID)
-                else knownTitles.set(sessionID, prev)
-              }
-              if (outcome.kind === "adopted") markRenameAdopted(sessionID, session.title)
-              else if (outcome.kind === "report" && outcome.generated) markAutoTitle(sessionID, session.title)
-            }
-            knownTitles.set(sessionID, session.title)
-            try {
-              await ingest.sync(sessionID, [
-                { type: "kilo_meta", data: await meta(sessionID, session) },
-                { type: "session", data: transport(session) },
-              ])
-            } catch (error) {
-              restoreTitleState()
-              log.error("session updated ingest failed", { sessionID, error })
-              return
-            }
-            if (outcome.kind === "same") consumeRenameAdoption(sessionID, session.title)
-            if (outcome.kind !== "report") return
-            // Production path goes through the Interface method (not private helper).
-            const { AppRuntime } = await import("@/effect/app-runtime")
-            const reported = await AppRuntime.runPromise(
-              reportSessionTitle(sessionID, session.title, { generated: outcome.generated }),
-            )
-            if (!reported.ok) {
-              // Permanent failures (non-retryable 4xx client errors) mean the
-              // server rejected this title definitively; keep the new title so
-              // the next same-title Updated is a no-op instead of retrying
-              // forever. Transient failures (5xx, 408, 429, network errors,
-              // not_connected) still restore + retry.
-              const isPermanent = isPermanentHttpStatus(reported.reason)
-              if (isPermanent) {
-                log.warn("session title report permanent failure; title preserved", {
-                  sessionID,
-                  reason: reported.reason,
-                })
-              } else {
-                restoreTitleState()
-                log.warn("session title report failed; will retry on next Updated", {
-                  sessionID,
-                  reason: reported.reason,
-                })
-              }
-            }
+            await ingest.sync(sessionID, [await metadataItem(session), { type: "session", data: transport(session) }])
           })
           watch(Session.Event.Deleted, (evt) => {
             const sessionID = evt.properties.sessionID
             statuses.delete(sessionID)
             tracked.delete(sessionID)
-            knownTitles.delete(sessionID)
             if (prEnabled()) {
               lastPrLinkTriple.delete(sessionID)
               legacyPruned.delete(sessionID)
@@ -938,11 +798,9 @@ export namespace KiloSessions {
               await syncPrLinkForSession(part.sessionID)
             }
           })
-          watch(Session.Event.Diff, (evt) =>
-            cumulative(evt.properties.sessionID, evt.properties.diff).then((diff) =>
-              ingest.sync(evt.properties.sessionID, [{ type: "session_diff", data: diff }]),
-            ),
-          )
+          watch(Session.Event.Diff, async ({ properties: { sessionID, diff } }) => {
+            return ingest.sync(sessionID, [await diffItem(sessionID, diff)])
+          })
           watch(Session.Event.TurnOpen, (evt) => {
             const sessionID = evt.properties.sessionID
             // kilocode_change - announce a locally started session on its first
@@ -1119,31 +977,61 @@ export namespace KiloSessions {
     setInstanceAdvertisement(buildInstanceAdvertisement(Instance.directory))
   }
 
-  export async function enableRemote() {
+  export async function enableRemote(authorizeRoster?: () => Promise<TenantRoster>) {
     // ingestDisabled must not advertise. Every other successful entry — including
     // already-connected and coalescing early returns — must ensure advertisement
     // before returning, otherwise `/remote` after auto-enable never registers.
     if (ingestDisabled) return
     ensureDefaultInstanceAdvertisement()
-    if (remote) return
-    if (enabling) return enabling
+    if (remote || enabling) {
+      if ((authorizeRoster ? "personal" : undefined) !== remoteTenant)
+        throw new RemoteAccessError("reconnect_required", "Turn remote off before changing the selected roster.")
+      return enabling
+    }
+    remoteTenant = authorizeRoster ? "personal" : undefined
     const seq = ++remoteSeq
     void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: false })
     enabling = (async () => {
-      const token = await kilocodeToken()
-      if (!token) {
-        throw new Error("Unable to enable remote: no Kilo credentials found. Run `kilo auth login`.")
-      }
-
-      const valid = await authValid(token)
-      if (valid === false) {
-        throw new Error("Unable to enable remote: invalid or expired Kilo credentials. Run `kilo auth login`.")
-      }
-      if (valid === undefined) throw new Error("Unable to enable remote: failed to verify Kilo credentials.")
-
-      const url = (process.env["KILO_SESSION_INGEST_URL"] ?? "https://ingest.kilosessions.ai")
-        .replace(/^https:\/\//, "wss://")
-        .replace(/^http:\/\//, "ws://")
+      const roster = authorizeRoster && (await authorizeRoster())
+      if (seq !== remoteSeq) throw new RemoteAccessError("unavailable", "Remote enable was cancelled.")
+      // kilocode_change - the relay socket sends a UTS token scoped to exactly this operation,
+      // minted from the managed Kilo account; no legacy Kilo bearer is read or sent.
+      const { serveAccount } = await import("@/kilocode/account/serve")
+      const { environment, managedSessionIngestBase } = await import("@/kilocode/account/uts")
+      const base = managedSessionIngestBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
+      if (!base) throw new RemoteAccessError("reconnect_required", "Remote access is unavailable in staging.")
+      // The selected roster has its own grant: it never mints or holds the account-wide `live.connect`.
+      const relay = roster
+        ? {
+            owner: roster.owner,
+            checkBinding: () => roster.checkBinding(),
+            getToken: (signal: AbortSignal) => roster.getToken(signal),
+            register: (session: { sessionId: string; parentSessionId?: string }) => roster.register(session),
+          }
+        : await (async () => {
+            const credential = await serveAccount.liveConnectCredential().catch((error: unknown) => {
+              throw remoteAccessError(error)
+            })
+            if (!credential) throw new RemoteAccessError("signed_out", "Sign in to Kilo. Run `kilo account login`.")
+            const { binding, expiresAt } = credential
+            let first: string | undefined = credential.token
+            return {
+              owner: binding.owner,
+              checkBinding: () => serveAccount.checkLiveConnectBinding(binding),
+              getToken: async (signal: AbortSignal) => {
+                serveAccount.checkLiveConnectBinding(binding)
+                if (first !== undefined) {
+                  const token = first
+                  first = undefined
+                  if (expiresAt > Date.now() + 1_000) return token
+                }
+                return (await serveAccount.liveConnectCredential(binding, signal))?.token
+              },
+              register: (session: { sessionId: string; parentSessionId?: string }) =>
+                serveAccount.registerRelaySession(binding, session),
+            }
+          })()
+      const url = base.replace(/^https:\/\//, "wss://").replace(/^http:\/\//, "ws://")
 
       const [{ RemoteWS }, { RemoteSender }] = await Promise.all([
         import("@/kilo-sessions/remote-ws"),
@@ -1153,11 +1041,39 @@ export namespace KiloSessions {
       // Capture directory so the heartbeat timer can re-enter the Instance context
       // (setInterval runs outside AsyncLocalStorage scope)
       const directory = Instance.directory
+      const registrations = new Map<string, Promise<void>>()
+      function register(id: string, keepForReconnect = false): Promise<void> {
+        const current = registrations.get(id)
+        if (current) {
+          if (keepForReconnect) attachedState.remember(id)
+          return current
+        }
+        const registration = (async () => {
+          const { AppRuntime } = await import("@/effect/app-runtime")
+          const session = await AppRuntime.runPromise(Session.Service.use(svc => svc.get(SessionID.make(id))))
+          if (session.metadata?.orgId) throw new Error("Organization sessions cannot use the personal relay")
+          // One owner rule with session sync: a session stays with the account that created it.
+          if ((await AppRuntime.runPromise(Storage.Service.use((storage) => readIngestOwner(storage, id)))) !== relay.owner)
+            throw new Error("Session belongs to another Kilo account")
+          if (session.parentID) await register(session.parentID)
+          if (remoteSeq !== seq) throw new Error("Remote relay has stopped")
+          if (keepForReconnect) {
+            relay.checkBinding()
+            attachedState.remember(id)
+          }
+          await relay.register({ sessionId: id, parentSessionId: session.parentID })
+        })()
+        registrations.set(id, registration)
+        void registration.catch(() => registrations.delete(id))
+        return registration
+      }
       // kilocode_change - K1 W1: capture module-level advertisement so each
       // heartbeat's `instance` field stays consistent with the flag at the
       // moment of sending. The flag may be set after this closure is created
       // (race-proof) — `getSessions` reads the current value each tick.
-      const getSessions = async (): Promise<RemoteProtocol.Heartbeat> => {
+      const getSessions = async (): Promise<
+        RemoteProtocol.Heartbeat & { omitted: Array<{ id: string; reason: string }> }
+      > => {
         // The instance advertisement describes the host process's own project,
         // so it keeps the launch-directory (Vcs) branch. Session rows derive
         // their repository metadata from each session's own directory below.
@@ -1176,8 +1092,34 @@ export namespace KiloSessions {
         const questionSessions = new Set(questions.map((q) => q.sessionID as string))
         // Advertise both presence-owned and pending-created ids so the relay learns about new
         // sessions before the next periodic heartbeat and the create_session response can be sent.
-        const ids = new Set(Object.keys(statuses))
-        for (const id of attachedState.union()) ids.add(id)
+        // The relay accepts a child only when its root is claimed in the same heartbeat, so each
+        // claim carries its ancestors (registration checks each one's owner). A claim whose
+        // ancestor was detached, or that would exceed the relay's limit, is skipped and reported
+        // so its attach fails instead of waiting.
+        const parentOf = (id: string) =>
+          AppRuntime.runPromise(
+            Session.Service.use((svc) => svc.get(SessionID.make(id))).pipe(
+              Effect.map((session) => session.parentID),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          )
+        const ids = new Set<string>()
+        const omitted: Array<{ id: string; reason: string }> = []
+        for (const id of new Set([...attachedState.union(), ...Object.keys(statuses)])) {
+          if (ids.has(id)) continue
+          const claim = [id]
+          for (let parent = await parentOf(id); parent && !ids.has(parent) && !claim.includes(parent); parent = await parentOf(parent))
+            claim.push(parent)
+          if (claim.slice(1).some((item) => attachedState.isSuppressed(item))) {
+            omitted.push({ id, reason: "Its root session was detached" })
+            continue
+          }
+          if (ids.size + claim.length > RemoteProtocol.MAX_HEARTBEAT_SESSIONS) {
+            omitted.push({ id, reason: "Too many remote sessions to advertise this one" })
+            continue
+          }
+          for (const item of claim) ids.add(item)
+        }
         const results = await AppRuntime.runPromise(
           Session.Service.use((svc) =>
             Effect.all(
@@ -1226,7 +1168,19 @@ export namespace KiloSessions {
             gitPairs.set(directory, { gitUrl, gitBranch: sessionGitBranch })
           }),
         )
-        const sessions = results
+        async function registerRow(row: (typeof results)[number]) {
+          if (!row) return undefined
+          try {
+            await register(row.id)
+            return row
+          } catch (error) {
+            log.warn("Could not register a remote session", { sessionId: row.id, error: String(error) })
+            return undefined
+          }
+        }
+        const registered = roster ? [] : await Promise.all(results.map(registerRow))
+        if (roster) for (const row of results) registered.push(await registerRow(row))
+        const sessions = registered
           .filter((r): r is NonNullable<typeof r> => !!r)
           .map((r) => ({
             id: r.id,
@@ -1242,7 +1196,7 @@ export namespace KiloSessions {
           // Truncate the launch-directory branch without splitting a surrogate pair.
           gitBranch: gitBranch?.slice(0, 24).replace(/[\uD800-\uDBFF]$/, ""),
         }
-        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}) }
+        if (!prEnabled()) return { type: "heartbeat", sessions, ...(instance ? { instance } : {}), omitted }
 
         // kilocode_change - A PR link is per session and only from that
         // session's own hard evidence (see the PartUpdated watcher). Read the
@@ -1275,12 +1229,14 @@ export namespace KiloSessions {
           await syncSessionPrLink(row.id, record, pending)
         }
         await settleLegacyPrLinks(pending)
-        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}) }
+        return { type: "heartbeat", sessions: advertised, ...(instance ? { instance } : {}), omitted }
       }
 
       const conn = RemoteWS.connect({
         url,
-        getToken: kilocodeToken,
+        ...(roster ? { tenant: roster.tenant } : {}),
+        checkBinding: relay.checkBinding,
+        getToken: relay.getToken,
         withContext: (fn) => provide({ directory, fn }),
         getSessions,
         log,
@@ -1303,12 +1259,19 @@ export namespace KiloSessions {
         onDisconnect: () => {
           void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: !!remote, connected: false })
         },
-        onMessage: (msg) => {
+        onMessage: (msg, interruptCurrent) => {
           // Restore the directory context before dispatching an async remote message.
-          void provide({ directory, fn: () => sender.handle(msg) })
+          void provide({ directory, fn: () => sender.handle(msg, interruptCurrent) })
         },
-        onClose: () => disableRemote("disconnected"),
+        onClose: (_code, _reason, failure) => {
+          if (remoteSeq === seq) disableRemote("disconnected", failure?.message)
+        },
       })
+
+      const checkHost = () => {
+        if (remote?.conn !== conn) throw new Error("Remote relay has changed")
+        relay.checkBinding()
+      }
 
       const sender = RemoteSender.create({
         conn,
@@ -1318,7 +1281,14 @@ export namespace KiloSessions {
         // back to KiloSessions. The sender does NOT spawn a process per
         // session — concurrent remote sessions share this CLI process with
         // per-directory InstanceRef isolation.
-        attachSession: (id, opts) => KiloSessions.attachRemoteSession(id, opts),
+        ingestOwner: relay.owner,
+        attachSession: async (id, keepForReconnect) => {
+          checkHost()
+          await register(id, keepForReconnect)
+          checkHost()
+          await attachedState.announce(id, { confirmOwnership: true })
+          checkHost()
+        },
         detachSession: (id) => KiloSessions.detachRemoteSession(id),
         hasSession: (id) => KiloSessions.hasRemoteSession(id),
         ownedCount: () => KiloSessions.ownedRemoteSessionCount(),
@@ -1359,7 +1329,9 @@ export namespace KiloSessions {
         return
       }
 
-      remote = { conn, sender }
+      remote = { conn, sender, register }
+      if (conn.initialUpgrade) await conn.initialUpgrade
+      if (roster && (seq !== remoteSeq || !conn.connected)) throw remoteAccessError(undefined)
       log.info("remote connection enabled", { connected: conn.connected })
       Telemetry.trackRemoteConnectionOpened()
       void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: true, connected: conn.connected })
@@ -1380,7 +1352,7 @@ export namespace KiloSessions {
   // user-initiated `remote/disable` (the default — the caller turned remote off
   // while the process stays up), "disconnected" when the relay connection went
   // away, and "shutdown" for the process/instance teardown.
-  export function disableRemote(reason = "disabled") {
+  export function disableRemote(reason = "disabled", notice?: string) {
     // kilocode_change - the attached state is cleared below, so this is the
     // last moment this run hosts these sessions. Pair every open start line
     // here; otherwise the entry survives the disconnect and a later `endAll`
@@ -1400,7 +1372,7 @@ export namespace KiloSessions {
     remote.conn.close()
     remote = undefined
     log.info("remote connection disabled")
-    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false })
+    void Bus.publish(Instance.current, Event.RemoteStatusChanged, { enabled: false, connected: false, ...(notice ? { notice } : {}) })
   }
 
   export function remoteStatus() {
@@ -1451,8 +1423,9 @@ export namespace KiloSessions {
   // the relay never accepted. A bootstrap that never reached the relay (no
   // credentials, ingest disabled) resolves like a success, and so does a
   // transient failure (5xx/408/429/network): only an explicit refusal blocks
-  // hosting.
-  export async function ensureSharedSession(sessionId: string): Promise<void> {
+  // hosting. `lease` binds a bootstrap this call starts to an acknowledged
+  // continuation's account lease (see `bootstrap`).
+  export async function ensureSharedSession(sessionId: string, lease?: AbortSignal): Promise<void> {
     const inflight = bootstrapInflight.get(sessionId)
     if (inflight) {
       assertShared(await inflight)
@@ -1463,7 +1436,7 @@ export namespace KiloSessions {
     // bootstrap failure — the import path depends on that — but its rejection
     // cannot tell a refusal from a transient error, so read the tracked
     // outcome instead.
-    const created = create(sessionId)
+    const created = create(sessionId, lease)
     const tracked = bootstrapInflight.get(sessionId)
     void created.catch(() => undefined)
     if (tracked) assertShared(await tracked)
@@ -1475,21 +1448,6 @@ export namespace KiloSessions {
   function assertShared(outcome: BootstrapOutcome): void {
     if (outcome.ok || outcome.skipped || !outcome.refused) return
     throw new Error(outcome.reason)
-  }
-
-  // Duplicate-safe single-session attach used by the remote create_session command. Delegates to
-  // the two-set state so the announcement is preserved across a concurrent presence replacement
-  // and a heartbeat failure rolls back only the entry this call added (a presence-owned id is never
-  // reachable here because the factory guards it).
-  //
-  // `opts.requireShare` is set by the create_session path: the session was just
-  // created for the relay, so the relay must have accepted its ingest bootstrap
-  // before this CLI announces it (see ensureSharedSession). The clone path and
-  // locally started sessions pass no opts — their session already exists on the
-  // relay or was never created for it.
-  export async function attachRemoteSession(id: string, opts?: { requireShare?: boolean }) {
-    if (opts?.requireShare) await ensureSharedSession(id)
-    await attachedState.announce(id)
   }
 
   // kilocode_change - K1 W1: session-detach semantics. The exit_cli handler
@@ -1526,7 +1484,7 @@ export namespace KiloSessions {
     return attachedState.union().size
   }
 
-  export async function create(sessionId: string) {
+  export async function create(sessionId: string, lease?: AbortSignal) {
     const inflight = bootstrapInflight.get(sessionId)
     if (inflight) {
       const result = await inflight
@@ -1538,13 +1496,13 @@ export namespace KiloSessions {
     // so concurrent callers (e.g. sendAgentNotification racing the
     // Session.Event.Created handler) deterministically coalesce onto the same
     // POST /api/session.
-    const task = trackBootstrap(sessionId, () => bootstrap(sessionId))
+    const task = trackBootstrap(sessionId, () => bootstrap(sessionId, lease))
     const result = await task
     if (!result) return { id: "", ingestPath: "" }
 
     // Track (do not fire and forget) the initial transcript sync so an
     // acknowledged continuation can join it before settling.
-    void trackFullSync(sessionId)
+    void trackFullSync(sessionId, lease)
 
     return result
   }
@@ -1589,23 +1547,40 @@ export namespace KiloSessions {
     return bootstrapInflight.get(sessionId)
   }
 
-  export async function bootstrap(sessionId: string) {
+  /**
+   * Creates the session's share on the relay. With `lease`, the bootstrap
+   * belongs to an acknowledged continuation: the account change that retires
+   * the lease aborts the POST, and a share answered after it is never saved.
+   */
+  export async function bootstrap(sessionId: string, lease?: AbortSignal) {
     if (ingestDisabled) {
       log.info("session bootstrap skipped: ingest disabled", { sessionId })
       return
     }
 
-    const client = await getClient()
+    const client = await getClient(sessionId)
     if (!client) {
       log.info("session bootstrap skipped: no client", { sessionId })
       return
     }
 
+    // Register the parent first and name it, as relay registration does, so
+    // whichever path wins stores the same parent.
+    const { AppRuntime } = await import("@/effect/app-runtime")
+    const parentID = await AppRuntime.runPromise(
+      Session.Service.use((svc) => svc.get(SessionID.make(sessionId))).pipe(
+        Effect.map((session) => session.parentID),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    )
+    if (parentID && !(await get(parentID).catch(() => undefined))?.ingestPath) await ensureSharedSession(parentID, lease)
+
     log.info("creating session", { sessionId })
 
     const response = await client.fetch(`${client.url}/api/session`, {
       method: "POST",
-      body: JSON.stringify({ sessionId }),
+      body: JSON.stringify({ sessionId, ...(parentID ? { parentSessionId: parentID } : {}) }),
+      ...(lease ? { signal: lease } : {}),
     })
 
     if (!response.ok) {
@@ -1618,6 +1593,7 @@ export namespace KiloSessions {
 
     const result = (await response.json()) as { id: string; ingestPath: string }
 
+    lease?.throwIfAborted()
     await save(sessionId, result)
 
     log.info("session bootstrap completed", { sessionId })
@@ -1625,85 +1601,18 @@ export namespace KiloSessions {
     return result
   }
 
-  export async function share(sessionId: string) {
-    if (ingestDisabled) {
-      throw new Error("Session ingest is disabled (KILO_DISABLE_SESSION_INGEST=1)")
-    }
-
-    if (shareDisabled) {
-      throw new Error("Sharing is disabled (KILO_DISABLE_SHARE=1)")
-    }
-
-    const client = await getClient()
-    if (!client) {
-      throw new Error("Unable to share session: no Kilo credentials found. Run `kilo auth login`.")
-    }
-
-    const current = (await get(sessionId).catch(() => undefined)) ?? (await create(sessionId))
-    if (!current.id || !current.ingestPath) {
-      throw new Error(`Unable to share session ${sessionId}: failed to initialize session sync.`)
-    }
-
-    log.info("sharing", { sessionId })
-
-    const response = await client.fetch(`${client.url}/api/session/${encodeURIComponent(sessionId)}/share`, {
-      method: "POST",
-      body: JSON.stringify({ sessionId }),
-    })
-
-    if (!response.ok) {
-      throw new Error(`Unable to share session ${sessionId}: ${response.status} ${response.statusText}`)
-    }
-
-    const result = (await response.json()) as { share_token?: string }
-    if (!result.share_token) {
-      throw new Error(`Unable to share session ${sessionId}: server did not return a share token`)
-    }
-
-    const url = `https://app.kilo.ai/s/${result.share_token}`
-
-    await save(sessionId, {
-      ...current,
-      url,
-    })
-
-    return { url }
+  export async function share(_sessionId: string): Promise<{ url: string }> {
+    throw new AccountError(
+      "Public session sharing is not available with this Kilo sign-in.",
+      "not_available_in_this_mode",
+    )
   }
 
-  export async function unshare(sessionId: string) {
-    if (ingestDisabled) {
-      throw new Error("Session ingest is disabled (KILO_DISABLE_SESSION_INGEST=1)")
-    }
-
-    if (shareDisabled) {
-      throw new Error("Unshare is disabled (KILO_DISABLE_SHARE=1)")
-    }
-
-    const client = await getClient()
-    if (!client) {
-      throw new Error("Unable to unshare session: no Kilo credentials found. Run `kilo auth login`.")
-    }
-
-    log.info("unsharing", { sessionId })
-
-    const response = await client.fetch(`${client.url}/api/session/${encodeURIComponent(sessionId)}/unshare`, {
-      method: "POST",
-      body: JSON.stringify({ sessionId }),
-    })
-
-    if (!response.ok) {
-      throw new Error(`Unable to unshare session ${sessionId}: ${response.status} ${response.statusText}`)
-    }
-
-    const current = await get(sessionId).catch(() => undefined)
-    if (!current) return
-
-    const next = {
-      ...current,
-    }
-    delete next.url
-
-    await save(sessionId, next)
+  export async function unshare(_sessionId: string): Promise<void> {
+    throw new AccountError(
+      "Public session unsharing is not available with this Kilo sign-in.",
+      "not_available_in_this_mode",
+    )
   }
 
   type Share = {
@@ -1756,7 +1665,7 @@ export namespace KiloSessions {
   async function resolveReadiness(
     sessionID: string,
   ): Promise<{ ok: true; client: Client; ingestPath: string } | { ok: false; reason: string }> {
-    const client = await getClient()
+    const client = await getClient(sessionID)
     if (!client) return { ok: false, reason: "not_connected" }
 
     const existing = await readShare(sessionID)
@@ -1799,134 +1708,69 @@ export namespace KiloSessions {
     }
   }
 
-  async function reportTitleChange(
-    sessionID: string,
-    title: string,
-    generated: boolean,
-  ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (ingestDisabled) {
-      return { ok: false, reason: "not_connected" }
-    }
-    const readiness = await withTimeout(
-      resolveReadiness(sessionID),
-      agentNotificationTimeoutMs(),
-      "session title readiness timed out",
-    ).catch(() => ({ ok: false, reason: "not_connected" }) as const)
-    if (!readiness.ok) {
-      log.warn("report session title skipped", { sessionID, reason: readiness.reason })
-      return readiness
-    }
-    return postSessionTitle(sessionID, readiness.client, title, generated)
-  }
-
-  async function postSessionTitle(
-    sessionID: string,
-    client: Client,
-    title: string,
-    generated: boolean,
-  ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    try {
-      const response = await client.fetch(`${client.url}/api/session/${encodeURIComponent(sessionID)}/title`, {
-        method: "POST",
-        body: JSON.stringify({ title, generated }),
-      })
-      if (response.ok) {
-        log.info("session title reported", { sessionID, generated })
-        return { ok: true }
-      }
-      const reason = `http_${response.status}`
-      log.error("session title report failed", { sessionID, status: response.status })
-      return { ok: false, reason }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      log.error("session title report failed", { sessionID, error: reason })
-      return { ok: false, reason }
-    }
-  }
-
-  export async function remove(sessionId: string) {
-    const client = await getClient()
-    if (!client) return
-
-    log.info("removing share", { sessionId })
-
-    const share = await get(sessionId)
-    if (!share) return
-
-    const response = await client
-      .fetch(`${client.url}/api/session/${encodeURIComponent(share.id)}`, {
-        method: "DELETE",
-      })
-      .catch(() => undefined)
-
-    if (!response) {
-      log.error("share remove failed", { sessionId, error: "network" })
-      return
-    }
-
-    if (!response.ok) {
-      log.error("share remove failed", {
-        sessionId,
-        status: response.status,
-        statusText: response.statusText,
-      })
-      return
-    }
-
+  export async function remove(sessionId: string): Promise<void> {
     const { AppRuntime } = await import("@/effect/app-runtime")
-    await AppRuntime.runPromise(Storage.Service.use((svc) => svc.remove(["session_share", sessionId])))
+    const synced = await AppRuntime.runPromise(
+      Storage.Service.use((storage) => storage.read<Share>(["session_share", sessionId])).pipe(
+        Effect.as(true),
+        Effect.catchTag("NotFoundError", () => Effect.succeed(false)),
+      ),
+    )
+    if (!synced) return
+    const message = "The cloud copy was not deleted. Manage it in Kilo Web."
+    notice(message)
+    throw new AccountError(message, "not_available_in_this_mode")
   }
 
-  async function fullSync(sessionId: string) {
+  async function fullSync(sessionId: string, lease?: AbortSignal) {
     log.info("full sync", { sessionId })
 
     const { AppRuntime } = await import("@/effect/app-runtime")
+    const id = SessionID.make(sessionId)
     const [session, local] = await AppRuntime.runPromise(
       Effect.gen(function* () {
         const sessions = yield* Session.Service
         const storage = yield* Storage.Service
         return yield* Effect.all([
-          sessions.get(SessionID.make(sessionId)),
-          storage
-            .read<Snapshot.FileDiff[]>(["session_diff", sessionId])
-            .pipe(Effect.orElseSucceed((): Snapshot.FileDiff[] => [])),
+          sessions.get(id),
+          storage.read<Snapshot.FileDiff[]>(["session_diff", id]).pipe(Effect.orElseSucceed(() => [])),
         ])
       }),
     )
-    const diffs = await cumulative(sessionId, local)
+    const diff = await diffItem(id, local)
     const messages = await AppRuntime.runPromise(MessageV2.stream(SessionID.make(sessionId)))
     messages.reverse()
     const mdls = await models(
       messages.filter((m) => m.info.role === "user").map((m) => (m.info as SDK.UserMessage).model),
     )
 
-    await ingest.sync(sessionId, [
-      {
-        type: "kilo_meta",
-        data: await meta(sessionId, session),
-      },
-      {
-        type: "session",
-        data: transport(session),
-      },
-      ...messages.map((x) => ({
-        type: "message" as const,
-        data: x.info,
-      })),
-      ...messages.flatMap((x) => x.parts.map((y) => ({ type: "part" as const, data: y }))),
-      {
-        type: "session_diff",
-        data: diffs,
-      },
-      {
-        type: "model",
-        data: mdls,
-      },
-      {
-        type: "session_status",
-        data: await statuses.snapshot(sessionId, () => AppRuntime.runPromise(deriveStatus(sessionId))),
-      },
-    ])
+    await ingest.sync(
+      sessionId,
+      [
+        await metadataItem(session),
+        {
+          type: "session",
+          data: transport(session),
+        },
+        ...messages.map((x) => ({
+          type: "message" as const,
+          data: x.info,
+        })),
+        ...messages.flatMap((x) => x.parts.map((part) => ({ type: "part" as const, data: part }))),
+        diff,
+        {
+          type: "model",
+          data: mdls,
+        },
+        {
+          type: "session_status",
+          data: await statuses.snapshot(sessionId, () => AppRuntime.runPromise(deriveStatus(sessionId))),
+        },
+      ],
+      lease,
+    )
+    // A transcript prepared for a continuation whose account retired is not enqueued.
+    lease?.throwIfAborted()
     await syncPrLinkForSession(sessionId)
   }
 
@@ -2000,10 +1844,9 @@ export namespace KiloSessions {
     }
   }
 
-  async function meta(sessionId?: string, info?: Session.Info | null) {
+  async function meta(sessionId: string | undefined, info: Session.Info | null | undefined) {
     const override = sessionId ? KiloSession.resolvePlatform(sessionId) : undefined
     const platform = override || process.env["KILO_PLATFORM"] || "cli"
-    const orgId = await getOrgId(sessionId, info)
     // Repository metadata follows the session's own directory (a `kilo remote`
     // host launched outside the selected repository must still publish the
     // session's repo); directory-less sessions fall back to the launch worktree
@@ -2014,51 +1857,10 @@ export namespace KiloSessions {
 
     return {
       platform,
-      ...(orgId ? { orgId } : {}),
       ...(gitUrl ? { gitUrl } : {}),
       ...(gitBranch ? { gitBranch } : {}),
     }
   }
 
-  /** Test seam: meta() without preloaded info (Session.get failure → env/auth fallback). */
-  export async function _metaForTests(sessionId?: string, info?: Session.Info | null) {
-    return meta(sessionId, info)
-  }
-
-  async function getOrgId(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
-    if (usesManagedKiloAccount()) return undefined
-    // Per-session org from metadata (remote create_session) wins over process-global env/auth.
-    const fromMeta = await resolveSessionOrg(sessionId, info)
-    if (fromMeta) return fromMeta
-
-    const env = process.env["KILO_ORG_ID"]
-    if (isUuid(env)) return env
-
-    return withInFlightCache(orgKey, ttlMs, async () => {
-      const auth = await runtime.runPromise((svc) => svc.get("kilo"))
-      if (auth?.type === "oauth" && isUuid(auth.accountId)) return auth.accountId
-      return undefined
-    })
-  }
-
-  async function resolveSessionOrg(sessionId?: string, info?: Session.Info | null): Promise<Uuid | undefined> {
-    if (!sessionId) return undefined
-    const resolved =
-      info !== undefined
-        ? info
-        : await (async () => {
-            const { AppRuntime } = await import("@/effect/app-runtime")
-            return AppRuntime.runPromise(Session.Service.use((svc) => svc.get(SessionID.make(sessionId)))).catch(
-              () => null,
-            )
-          })()
-    if (!resolved) return undefined
-    const raw = resolved.metadata?.orgId
-    return typeof raw === "string" && isUuid(raw) ? raw : undefined
-  }
-
-  function isUuid(value: string | undefined): value is Uuid {
-    if (!value) return false
-    return Uuid.safeParse(value).success
-  }
+  export const _metaForTests = meta
 }

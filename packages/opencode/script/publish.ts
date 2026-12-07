@@ -58,6 +58,7 @@ async function publish(dir: string, name: string, version: string) {
   if (process.platform !== "win32") await $`chmod -R 755 .`.cwd(dir)
   if (await published(name, version)) {
     console.log(`already published ${name}@${version}`)
+    // kilocode_change start - verify the tarball the registry serves still carries the signed executable.
     const found = await NpmPublish.registry(name, version, async (file) => {
       if (name.startsWith("@kilocode/cli-darwin-")) {
         await NpmPublish.verifyExecutable(file, path.join(dir, "bin/kilo"), `${name}@${version}`)
@@ -66,6 +67,7 @@ async function publish(dir: string, name: string, version: string) {
       return true
     })
     if (!found) throw new Error(`Could not verify the existing package ${name}@${version}`)
+    // kilocode_change end
     return
   }
   // kilocode_change start - remove stale tarballs so the SBOM subject and the

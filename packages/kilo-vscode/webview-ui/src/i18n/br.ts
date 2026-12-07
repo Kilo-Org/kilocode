@@ -230,6 +230,10 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "A aprovação automática está desativada. Clique para aprovar solicitações de permissão automaticamente.",
   "prompt.action.autoApprove.sandboxExcluded": "Solicitações de escalonamento da sandbox são sempre excluídas.",
+  "prompt.action.autoApprove.managed": "Sua organização exige aprovação manual. A configuração salva não foi alterada.",
+  "prompt.action.autoApprove.unavailable":
+    "A aprovação automática não está disponível até que seja possível verificar a política de permissões.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Sua organização não permite o modo sem restrições.",
   "prompt.action.enhanceDescription":
     "O botão 'Aprimorar prompt' ajuda a melhorar seu pedido fornecendo contexto adicional, esclarecimentos ou reformulações. Tente digitar um pedido aqui e clique no botão novamente para ver como funciona.",
   "prompt.action.indexing": "Configurações de indexação",
@@ -308,6 +312,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Isto executa todo o comando sem as restrições de sistema de arquivos e rede, apenas para este comando. O Git precisa gravar em .git, que é somente leitura na sandbox e fica fora da árvore de trabalho em um worktree vinculado. Regras de permissão do Bash e a aprovação automática nunca aprovam esta solicitação automaticamente.",
   "ui.permission.manageAutoApprove": "Gerenciar regras de aprovação automática",
+  "ui.permission.managedApproval": "Sua organização exige uma aprovação válida apenas para esta ação.",
   "ui.permission.reject": "Rejeitar",
   "ui.permission.feedbackPlaceholder": "Diga ao Kilo o que fazer de forma diferente",
   "ui.permission.feedbackHint": "Enter para rejeitar, Esc para cancelar",
@@ -453,6 +458,8 @@ export const dict = {
   "settings.providers.section.popular": "Provedores populares",
   "settings.providers.select.placeholder": "Selecionar provedor...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Sua organização restringe o uso de credenciais locais para inferência. Selecione um modelo da sua organização para este contexto.",
   "settings.providers.tag.environment": "Ambiente",
   "settings.providers.tag.config": "Configuração",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -666,6 +673,12 @@ export const dict = {
   "profile.unavailable": "Não foi possível carregar seu perfil do Kilo. O Kilo pode estar inacessível no momento.",
   "profile.stale": "Não foi possível atualizar seu perfil. Mostrando os últimos dados carregados.",
   "profile.action.login": "Entrar com Kilo Code",
+  "profile.reconnect.confirm.title": "Esta é a sua conta do Kilo?",
+  "profile.reconnect.confirm.description":
+    "O Kilo não conseguiu verificar a conta salva neste dispositivo, então verificou a conta com a qual você entrou. A aprovação mantém essa mesma conta.",
+  "profile.reconnect.confirm.account": "Reconectar como {account}",
+  "profile.reconnect.cancel": "Cancelar",
+  "deviceAuth.title.reconnect": "Reconectando sua conta do Kilo",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Atualizar saldo",
   "profile.usage.title": "Planos e uso",
@@ -725,9 +738,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Disponibilize a pesquisa na web para modelos de todos os provedores.",
   "settings.checkpoints.title": "Pontos de Verificação",
   "settings.display.title": "Exibição",
-  "settings.autocomplete.title": "Autocompletar",
-  "settings.autocomplete.model.title": "Modelo de autocompletar",
-  "settings.autocomplete.model.description": "Selecione o modelo usado para preenchimento de código inline",
   "settings.notifications.title": "Notificações",
   "settings.context.title": "Contexto",
 
@@ -817,6 +827,7 @@ export const dict = {
   "session.costAlert.continue": "Continuar",
   "session.costAlert.question":
     "Esta sessão acabou de ultrapassar o limite de alerta por sessão de {{limit}} e custou {{cost}}. Continuar?",
+  "session.costAlert.question.hidden": "Esta sessão atingiu o limite de alerta de custo. Continuar?",
   "session.costAlert.stop": "Parar",
 
   "ui.sessionTurn.cancel": "Cancelar",
@@ -909,15 +920,6 @@ export const dict = {
 
   "common.add": "Adicionar",
 
-  "settings.autocomplete.autoTrigger.title": "Ativar completamento automático inline",
-  "settings.autocomplete.autoTrigger.description":
-    "Mostrar automaticamente sugestões de completamento inline ao digitar",
-  "settings.autocomplete.smartKeybinding.title": "Ativar atalho inteligente de tarefa inline",
-  "settings.autocomplete.smartKeybinding.description": "Usar um atalho inteligente para acionar tarefas inline",
-  "settings.autocomplete.chatAutocomplete.title": "Ativar autocompletar do chat",
-  "settings.autocomplete.chatAutocomplete.description": "Mostrar sugestões de autocompletar no campo de chat",
-  "settings.autocomplete.modelsHint":
-    "Para escolher qual modelo é usado para autocompletar, veja as configurações de Modelos.",
   "settings.notifications.sounds": "Sons",
   "settings.notifications.enable.title": "Ativar notificações sonoras",
   "settings.notifications.enable.description":
@@ -1359,6 +1361,15 @@ export const dict = {
   "settings.providers.notSet": "Não definido (usar padrão do servidor)",
   "dialog.model.notSet": "Não definido",
   "profile.personalAccount": "Conta pessoal",
+  "profile.policyOrganization": "Política da organização",
+  "profile.policyOrganization.hint":
+    "A organização selecionada define a política aplicada localmente e os modelos disponíveis no Kilo Gateway. O Kilo Gateway usa essa organização para as solicitações e a cobrança. O histórico hospedado não muda.",
+  "profile.policyOrganization.switchFailed": "Não foi possível confirmar a alteração da política da organização.",
+  "profile.policyOrganization.denied": "A alteração da política da organização não foi aprovada no seu navegador.",
+  "profile.policyOrganization.expired":
+    "O prazo para aprovar no navegador expirou. Tente alterar a política da organização novamente.",
+  "profile.policyOrganization.accountMismatch":
+    "Aprove a alteração no navegador usando a mesma conta Kilo que você usa no VS Code.",
   "profile.switchingAccount": "Trocando de conta…",
   "profile.unavailableAccount": "Conta indisponível",
   "profile.switchFailed": "Não foi possível confirmar a troca de conta.",

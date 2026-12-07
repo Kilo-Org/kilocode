@@ -33,6 +33,7 @@ type ResolveInput = {
   mode?: string
   machineId?: string
   token?: string
+  account?: string
   organizationId?: string | null
   providers: Catalog
   beforeDecide?: () => Promise<unknown>
@@ -43,7 +44,7 @@ type ResolveInput = {
 const cache = new Map<string, { at: number; pending: Promise<CustomRouterListResponse> }>()
 
 function routers(input: ResolveInput): Promise<CustomRouterListResponse> {
-  const key = `${input.token ?? ""}:${input.organizationId ?? ""}`
+  const key = `${input.account ?? input.token ?? ""}:${input.organizationId ?? ""}`
   const now = input.now?.() ?? Date.now()
   const hit = cache.get(key)
   if (hit && now - hit.at < LIST_TTL_MS) return hit.pending
@@ -119,7 +120,7 @@ export namespace KiloCustomRouter {
   export async function resolve(input: ResolveInput): Promise<Resolution | undefined> {
     const reference = parseCustomRouterModelId(input.modelID)
     if (!reference) return undefined
-    if (!input.token) throw new Error(errorMessage("unauthorized"))
+    if (!input.token && !input.fetch) throw new Error(errorMessage("unauthorized"))
 
     const list = await routers(input).catch((error) => {
       throw failure(error, input.modelID)

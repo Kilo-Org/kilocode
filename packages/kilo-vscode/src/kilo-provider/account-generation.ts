@@ -14,6 +14,7 @@ export type AccountPhase =
   | { kind: "signed-in"; generation: number }
   | { kind: "signed-out"; generation: number }
   | { kind: "signing-out"; generation: number; serial: number }
+  | { kind: "reconnecting"; generation: number; attemptID?: string }
 
 let generation = 0
 /** Whether the last CLI-confirmed account mutation was a sign-out rather than a commit. */
@@ -28,6 +29,8 @@ let completedSerial = 0
 let signOutTransitions = 0
 /** Last CLI account version actually observed: a grant version, null for signed out, or undefined when unknown. */
 let observedCliVersion: string | null | undefined
+/** The reconnect flow in flight and the exact CLI attempt it has named, if it has named one yet. */
+let reconnecting: { generation: number; attemptID?: string } | undefined
 
 interface PendingSignOut {
   /** The generation this request began at, so a late failure can tell whether a claim followed it. */
@@ -37,16 +40,54 @@ interface PendingSignOut {
 }
 
 const pending = new Map<number, PendingSignOut>()
+const transitions = new Set<symbol>()
+const listeners = new Set<() => void>()
+let scope = 0
+
+/** An account-dependent read cannot start while a credential or organization change is in flight. */
+export function accountScope(): number | undefined {
+  if (pending.size || reconnecting || transitions.size) return undefined
+  return scope
+}
+
+export function onAccountScopeChanged(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+function changed() {
+  scope++
+  for (const listener of listeners) listener()
+}
+
+export async function withAccountTransition<T>(run: () => Promise<T>): Promise<T> {
+  const token = Symbol()
+  transitions.add(token)
+  changed()
+  try {
+    return await run()
+  } finally {
+    if (transitions.delete(token)) changed()
+  }
+}
 
 /** The generation a publication starts from. */
 export function accountGeneration() {
   return generation
 }
 
-/** The current account phase: a sign-out in flight outranks the last confirmed state. */
+/** The current account phase: a sign-out in flight outranks a reconnect, which outranks the confirmed state. */
 export function accountPhase(): AccountPhase {
   const latest = [...pending.keys()].at(-1)
   if (latest !== undefined) return { kind: "signing-out", generation, serial: latest }
+  if (reconnecting !== undefined)
+    return {
+      kind: "reconnecting",
+      generation,
+      ...(reconnecting.attemptID === undefined ? {} : { attemptID: reconnecting.attemptID }),
+    }
   return signedOut ? { kind: "signed-out", generation } : { kind: "signed-in", generation }
 }
 
@@ -58,7 +99,62 @@ export function accountCurrent(value: number) {
 /** Claim the account for a commit the CLI confirmed; the returned generation owns its publications. */
 export function claimAccount() {
   signedOut = false
-  return ++generation
+  reconnecting = undefined
+  const current = ++generation
+  changed()
+  return current
+}
+
+/**
+ * Begin a reconnect flow inside the account phase: it supersedes every publication that started before it,
+ * and a sign-out or newer flow supersedes it in turn through the same generation. The returned generation
+ * is the flow's token; only answers still current under it may publish.
+ */
+export function beginReconnect() {
+  const current = ++generation
+  reconnecting = { generation: current }
+  changed()
+  return current
+}
+
+/** Name the exact CLI attempt a reconnect flow owns, only while that flow is still the current one. */
+export function nameReconnectAttempt(token: number, attemptID: string) {
+  if (reconnecting?.generation === token) reconnecting.attemptID = attemptID
+}
+
+/** End a reconnect flow without a commit, superseding its late answers. A stale token ends nothing. */
+export function endReconnect(token: number) {
+  if (reconnecting?.generation !== token) return
+  reconnecting = undefined
+  generation++
+  changed()
+}
+
+/** The account phase a flow is about to act on, so a later claim can prove nothing moved since. */
+export type AccountPhaseSnapshot = {
+  generation: number
+  signOutEpoch: number
+  signedOut: number
+  completed: number
+}
+
+export function accountPhaseSnapshot(): AccountPhaseSnapshot {
+  return { generation, signOutEpoch: signOutTransitions, signedOut: completedWins, completed: completedSerial }
+}
+
+/**
+ * Claim the account only if no sign-out and no newer commit landed since `basis` was read. Publication of a
+ * flow's own grant must not steal ownership from a transition that happened in between.
+ */
+export function claimFrom(basis: AccountPhaseSnapshot): number | undefined {
+  if (generation !== basis.generation) return undefined
+  if (
+    signOutTransitions !== basis.signOutEpoch ||
+    completedWins !== basis.signedOut ||
+    completedSerial !== basis.completed
+  )
+    return undefined
+  return claimAccount()
 }
 
 /**
@@ -71,6 +167,7 @@ export function beginSignOut() {
   const { promise, resolve } = Promise.withResolvers<void>()
   pending.set(serial, { generation, settled: promise, settle: resolve })
   signOutTransitions++
+  changed()
   return serial
 }
 
@@ -97,6 +194,7 @@ export function completeSignOut(serial: number, gone: boolean) {
     generation++
   }
   request?.settle()
+  if (request !== undefined || gone) changed()
 }
 
 /** The count of completed sign-outs, so an enrollment can tell whether one interrupted it. */
@@ -130,8 +228,10 @@ export function cliAccountVersion() {
  */
 export function recordCliAccountVersion(version: string | null | undefined) {
   if (version === undefined) return false
+  const moved = observedCliVersion !== version
   observedCliVersion = version
   signedOut = version === null
+  if (moved) changed()
   return true
 }
 
@@ -160,6 +260,9 @@ export function resetAccountForTests() {
   completedSerial = 0
   signOutTransitions = 0
   observedCliVersion = undefined
+  reconnecting = undefined
   for (const request of pending.values()) request.settle()
   pending.clear()
+  transitions.clear()
+  scope++
 }

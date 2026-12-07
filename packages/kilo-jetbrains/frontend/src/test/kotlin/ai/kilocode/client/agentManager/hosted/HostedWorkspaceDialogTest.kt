@@ -180,15 +180,18 @@ class HostedWorkspaceDialogTest : BasePlatformTestCase() {
             assertTrue(visible(search()))
             assertAligned(listOf(repository(), branch(), badges(), profile().parent, section()))
             val form = repository().parent
-            val content = prompt().parent
+            val input = prompt().parent
+            val content = input.parent
             content.size = content.preferredSize
             content.doLayout()
+            input.doLayout()
             form.parent.doLayout()
             form.doLayout()
             val top = javax.swing.SwingUtilities.convertPoint(repository(), 0, 0, content).y
             val gap = branch().y - (repository().y + repository().height)
             assertEquals(UiStyle.Gap.lg(), gap)
-            assertEquals(UiStyle.Gap.pad(), top - (prompt().y + prompt().height))
+            val bottom = javax.swing.SwingUtilities.convertPoint(prompt(), 0, prompt().height, content).y
+            assertEquals(UiStyle.Gap.pad(), top - bottom)
         }
     }
 

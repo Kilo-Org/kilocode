@@ -228,6 +228,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "Otomatik onay etkin. İzin istekleri otomatik olarak onaylanacak.",
   "prompt.action.autoApprove.disabled": "Otomatik onay devre dışı. İzin isteklerini otomatik onaylamak için tıklayın.",
   "prompt.action.autoApprove.sandboxExcluded": "Korumalı alan yükseltme istemleri her zaman hariç tutulur.",
+  "prompt.action.autoApprove.managed": "Kuruluşunuz manuel onay gerektiriyor. Kaydedilmiş ayarınız değişmedi.",
+  "prompt.action.autoApprove.unavailable": "İzin politikası doğrulanana kadar otomatik onay kullanılamaz.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Kuruluşunuz kısıtlanmamış moda izin vermiyor.",
   "prompt.action.enhanceDescription":
     "'Komutu Geliştir' düğmesi, ek bağlam, açıklama veya yeniden ifadelendirme sağlayarak komutunuzu iyileştirmeye yardımcı olur. Buraya bir komut yazıp düğmeye tekrar tıklayarak nasıl çalıştığını görebilirsiniz.",
   "prompt.action.sandbox.enable": "Sandbox'ı etkinleştir",
@@ -303,6 +306,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Bu, tüm komutu dosya sistemi ve ağ kısıtlamaları kaldırılmış olarak yalnızca bu komut için çalıştırır. Git, korumalı alanda salt okunur olan ve bağlı bir worktree'de worktree dışında kalan .git dosyasına yazmalıdır. Bash izin kuralları ve otomatik onay bu istemi hiçbir zaman otomatik olarak onaylamaz.",
   "ui.permission.manageAutoApprove": "Otomatik Onay Kurallarını Yönet",
+  "ui.permission.managedApproval": "Kuruluşunuz bu işlem için tek seferlik onay gerektiriyor.",
   "ui.permission.reject": "Reddet",
   "ui.permission.feedbackPlaceholder": "Kilo'ya farklı ne yapması gerektiğini söyleyin",
   "ui.permission.feedbackHint": "Reddetmek için Enter, iptal için Esc",
@@ -447,6 +451,8 @@ export const dict = {
   "settings.providers.connected.empty": "Bağlı sağlayıcı yok",
   "settings.providers.section.popular": "Popüler sağlayıcılar",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Kuruluşunuz çıkarım için yerel kimlik bilgilerinin kullanımını kısıtlıyor. Bu bağlam için kuruluşunuza ait bir model seçin.",
   "settings.providers.tag.environment": "Ortam",
   "settings.providers.tag.config": "Yapılandırma",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -654,6 +660,12 @@ export const dict = {
   "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
   "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
   "profile.action.login": "Kilo Code ile giriş yap",
+  "profile.reconnect.confirm.title": "Bu sizin Kilo hesabınız mı?",
+  "profile.reconnect.confirm.description":
+    "Kilo bu cihazda kayıtlı hesabı doğrulayamadı, bu yüzden oturum açtığınız hesabı kontrol etti. Onaylamak aynı hesabı korur.",
+  "profile.reconnect.confirm.account": "{account} olarak yeniden bağlan",
+  "profile.reconnect.cancel": "İptal",
+  "deviceAuth.title.reconnect": "Kilo hesabınız yeniden bağlanıyor",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
   "profile.usage.title": "Planlar ve kullanım",
@@ -714,9 +726,6 @@ export const dict = {
     "Web aramasını tüm sağlayıcıların modelleri için kullanılabilir hale getirin.",
   "settings.checkpoints.title": "Kontrol Noktaları",
   "settings.display.title": "Görünüm",
-  "settings.autocomplete.title": "Otomatik Tamamlama",
-  "settings.autocomplete.model.title": "Otomatik tamamlama modeli",
-  "settings.autocomplete.model.description": "Satır içi (inline) kod tamamlamaları için kullanılacak modeli seçin",
   "settings.notifications.title": "Bildirimler",
   "settings.context.title": "Bağlam",
   "settings.indexing.title": "İndeksleme",
@@ -802,6 +811,7 @@ export const dict = {
   "session.costAlert.continue": "Devam et",
   "session.costAlert.question":
     "Bu oturum, oturum başına {{limit}} uyarı eşiğini yeni geçti ve maliyeti {{cost}} oldu. Devam edilsin mi?",
+  "session.costAlert.question.hidden": "Bu oturumun maliyeti uyarı eşiğine ulaştı. Devam edilsin mi?",
   "session.costAlert.stop": "Durdur",
 
   "ui.sessionTurn.cancel": "İptal",
@@ -890,15 +900,6 @@ export const dict = {
   "settings.language.current": "Mevcut:",
 
   "common.add": "Ekle",
-
-  "settings.autocomplete.autoTrigger.title": "Otomatik satır içi tamamlamaları etkinleştir",
-  "settings.autocomplete.autoTrigger.description": "Yazarken satır içi tamamlama önerilerini otomatik göster",
-  "settings.autocomplete.smartKeybinding.title": "Akıllı satır içi görev tuş atamasını etkinleştir",
-  "settings.autocomplete.smartKeybinding.description": "Satır içi görevleri tetiklemek için akıllı tuş ataması kullan",
-  "settings.autocomplete.chatAutocomplete.title": "Sohbet metin alanı otomatik tamamlamasını etkinleştir",
-  "settings.autocomplete.chatAutocomplete.description": "Sohbet metin alanında otomatik tamamlama önerileri göster",
-  "settings.autocomplete.modelsHint":
-    "Otomatik tamamlama için kullanılacak modeli seçmek için Modeller ayarlarına bakın.",
 
   "settings.notifications.sounds": "Sesler",
   "settings.notifications.enable.title": "Sesli bildirimleri etkinleştir",
@@ -1316,6 +1317,15 @@ export const dict = {
   "dialog.model.notSet": "Ayarlanmadı",
 
   "profile.personalAccount": "Kişisel Hesap",
+  "profile.policyOrganization": "Kuruluş ilkesi",
+  "profile.policyOrganization.hint":
+    "Seçilen kuruluş, yerel olarak uygulanan ilkeyi ve Kilo Gateway'de hangi modellerin kullanılabileceğini belirler. Kilo Gateway, istekler ve faturalandırma için bu kuruluşu kullanır. Buluttaki geçmiş değişmez.",
+  "profile.policyOrganization.switchFailed": "Kuruluş ilkesi değişikliği doğrulanamadı.",
+  "profile.policyOrganization.denied": "Kuruluş ilkesi değişikliği tarayıcınızda onaylanmadı.",
+  "profile.policyOrganization.expired":
+    "Tarayıcıda onay verme süresi doldu. Kuruluş ilkesini değiştirmeyi tekrar deneyin.",
+  "profile.policyOrganization.accountMismatch":
+    "Değişikliği tarayıcınızda VS Code'da kullandığınız Kilo hesabıyla onaylayın.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 

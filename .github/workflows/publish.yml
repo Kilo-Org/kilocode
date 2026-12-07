@@ -174,8 +174,8 @@ jobs:
           if-no-files-found: error
       # kilocode_change end
 
-      # Transfer only Darwin packages to the macOS signer. They rejoin the other
-      # packages after signing; there is no unsigned Darwin dist for consumers.
+      # kilocode_change start - transfer only Darwin packages to the macOS signer. They rejoin the
+      # other packages after signing; there is no unsigned Darwin dist for consumers.
       - name: Pack unsigned Darwin packages for signing
         id: darwin
         working-directory: packages/opencode/dist
@@ -188,6 +188,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/kilo-cli-darwin.tar.zst
           archive: false
+      # kilocode_change end
 
       # kilocode_change start - pack dist tree into a single zstd-compressed tar before upload.
       # download-artifact@v4's streaming unzip is CPU-bound and processes entries one by one;
@@ -414,15 +415,19 @@ jobs:
 
       - name: Run CLI smoke test
         env:
-          TARGET: ${{ matrix.target }}
+          MATRIX_UNAME: ${{ matrix.uname }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_MODE: ${{ matrix.mode }}
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_PLATFORM: ${{ matrix.platform }}
         run: |
-          test "$(uname -m)" = "${{ matrix.uname }}"
+          test "$(uname -m)" = "$MATRIX_UNAME"
 
           smoke_host() {
             binary="$1"
             "$binary" --version
             helper="$(dirname "$binary")/bwrap"
-            if [[ "$TARGET" == linux-* ]]; then
+            if [[ "$MATRIX_TARGET" == linux-* ]]; then
               test -x "$helper"
               grep -q '^SPDX-License-Identifier: LGPL-2.0-or-later$' "$(dirname "$binary")/licenses/bubblewrap/NOTICE"
               "$helper" --version
@@ -451,18 +456,18 @@ jobs:
             )
           }
 
-          if [ "${{ matrix.mode }}" = "host" ]; then
-            smoke_host "./dist/${{ matrix.package }}/bin/kilo"
-            if [ "$TARGET" = "darwin-x64" ]; then
+          if [ "$MATRIX_MODE" = "host" ]; then
+            smoke_host "./dist/${MATRIX_PACKAGE}/bin/kilo"
+            if [ "$MATRIX_TARGET" = "darwin-x64" ]; then
               smoke_host ./dist/@kilocode/cli-darwin-x64-baseline/bin/kilo
             fi
             exit 0
           fi
 
           docker run --rm \
-            --platform "${{ matrix.platform }}" \
+            --platform "$MATRIX_PLATFORM" \
             -v "$PWD/dist:/dist:ro" \
-            -e PACKAGE="${{ matrix.package }}" \
+            -e PACKAGE="$MATRIX_PACKAGE" \
             alpine:3.22 \
             sh -c '
               set -eu
@@ -537,8 +542,13 @@ jobs:
 
       - name: Run CLI smoke test
         shell: pwsh
+        # kilocode_change start
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_ARCH: ${{ matrix.arch }}
+        # kilocode_change end
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\") # kilocode_change
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -557,7 +567,7 @@ jobs:
             $env:KILO_DISABLE_PROJECT_CONFIG = "1"
             $env:KILO_CONFIG_CONTENT = '{"enabled_providers":["anthropic"]}'
             $env:ANTHROPIC_API_KEY = "dummy"
-            if ("${{ matrix.arch }}" -eq "x64") {
+            if ($env:MATRIX_ARCH -eq "x64") { # kilocode_change
               $env:KILO_PTY_SMOKE = "1"
               & $binary --pure __pty-smoke
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -577,7 +587,7 @@ jobs:
     name: Sign CLI (macOS Developer ID)
     needs: [release-draft, build-cli]
     if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && needs.release-draft.outputs.release != ''
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     environment: release-macos
     timeout-minutes: 20
     permissions:
@@ -590,7 +600,8 @@ jobs:
       sha256: ${{ steps.pack.outputs.sha256 }}
       zips-sha256: ${{ steps.pack.outputs.zips-sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -715,15 +726,15 @@ jobs:
       - name: Az login
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Sign Windows binaries with EV certificate
         shell: bash
         env:
-          AZURE_KEY_VAULT_URI: ${{ secrets.AZURE_KEY_VAULT_URI }}
-          AZURE_CERT_NAME: ${{ secrets.AZURE_CERT_NAME }}
+          AZURE_KEY_VAULT_URI: ${{ vars.AZURE_KEY_VAULT_URI }}
+          AZURE_CERT_NAME: ${{ vars.AZURE_CERT_NAME }}
         run: |
           # AzureSignTool requires an explicit auth option (-kva/-kvi/-kvm; there is no
           # DefaultAzureCredential fallback). Mint a Key Vault token from the azure/login
@@ -1044,93 +1055,6 @@ jobs:
       vsix-sha256: ${{ steps.vsix.outputs.sha256 }}
     # kilocode_change end
 
-  # kilocode_change start
-  # Downloads the Linux x64 CLI archive from the draft release, by release id, for the smoke test,
-  # and checks it against the digest of the CLI evidence manifest sbom-cli-signed recorded.
-  # Reading a draft needs push access, so this job holds the job token with contents: write; it
-  # checks out nothing and installs nothing (gh, jq and sha256sum of the runner image). The smoke
-  # test, which installs packages, gets the archive as an artifact with read access only.
-  smoke-cli:
-    name: Fetch CLI archive for the smoke test
-    needs: [release-draft, sbom-cli-signed, upload-cli]
-    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: kilo-cli-evidence
-          path: ${{ runner.temp }}/evidence
-
-      - name: Download the archive from the draft
-        id: archive
-        env:
-          EVIDENCE_SHA256: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
-          RELEASE: ${{ needs.release-draft.outputs.release }}
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          name=kilo-linux-x64.tar.gz
-          manifest="$RUNNER_TEMP/evidence/cli-sbom-evidence.json"
-          actual="$(sha256sum "$manifest" | cut -d ' ' -f 1)"
-          if [ -z "$EVIDENCE_SHA256" ] || [ "$actual" != "$EVIDENCE_SHA256" ]; then
-            echo "::error::cli-sbom-evidence.json has digest $actual; sbom-cli-signed recorded ${EVIDENCE_SHA256:-none}."
-            exit 1
-          fi
-          want="$(jq -r --arg name "$name" '[.entries[] | select(.artifact == $name) | .sha256] | if length == 1 then .[0] else "" end' "$manifest")"
-          if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::The CLI evidence manifest records no single digest for $name."
-            exit 1
-          fi
-          id="$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE/assets" --jq ".[] | select(.name == \"$name\") | .id")"
-          if ! [[ "$id" =~ ^[0-9]+$ ]]; then
-            echo "::error::Draft release $RELEASE holds no single $name."
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/smoke-cli"
-          gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$id" > "$RUNNER_TEMP/smoke-cli/$name"
-          got="$(sha256sum "$RUNNER_TEMP/smoke-cli/$name" | cut -d ' ' -f 1)"
-          if [ "$got" != "$want" ]; then
-            echo "::error::The draft's $name has digest $got; the CLI evidence manifest records $want."
-            exit 1
-          fi
-          echo "sha256=$want" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: smoke-cli
-          path: ${{ runner.temp }}/smoke-cli
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-    outputs:
-      sha256: ${{ steps.archive.outputs.sha256 }}
-
-  # Run smoke tests against the CLI archive smoke-cli took from the draft GitHub release and
-  # checked, before publishing the release and package artifacts.
-  smoke-test:
-    name: Smoke Test (pre-publish gate)
-    permissions:
-      contents: read
-    needs:
-      - release-draft
-      - build-cli
-      - upload-cli
-      - smoke-cli
-    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
-    uses: ./.github/workflows/smoke-test.yml
-    with:
-      cli_artifact: smoke-cli
-      cli_sha256: ${{ needs.smoke-cli.outputs.sha256 }}
-    secrets:
-      KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-      KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
-      BENCH_GITHUB_TOKEN: ${{ secrets.BENCH_GITHUB_TOKEN }}
-  # kilocode_change end
-
   # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
   # which installs packages and runs `changeset version`, so it holds no secret and no OIDC
   # permission (only read access for the changelog's commit and pull request metadata). It packs the
@@ -1179,15 +1103,16 @@ jobs:
     outputs:
       bundle-sha256: ${{ steps.commit.outputs.bundle-sha256 }}
 
-  # Pushes the release commit to main and its tag, once every gate before publishing passed. It
-  # reads the Kilo Maintainer app key from the STS bundle of ci-kilocode-release (environment
+  # Creates the release commit on main and its tag, once every gate before publishing passed. It
+  # mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
   # release-keys, main only) and runs only pinned actions from GitHub's actions organisation and this
   # repository's code: Bun from setup-bun without installing packages, and
-  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), writes the release
-  # commit from the checked tree and pushes it. Read .github/actions/kilo-credentials/README.md
-  # before adding or moving a step.
+  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), has GitHub create
+  # the release commit from the checked tree (GitHub signs what it creates; main refuses unsigned
+  # commits) and creates the tag. Read .github/actions/kilo-credentials/README.md before adding or
+  # moving a step.
   release-push:
-    name: Push release commit
+    name: Create release commit
     needs:
       - release-draft
       - build-cli
@@ -1198,7 +1123,6 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
-      - smoke-test
       - release-commit
       - release-assets
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
@@ -1220,9 +1144,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/actions/kilo-credentials/
             /.github/actions/setup-bun/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /script/kilocode/bun.json
             /script/kilocode/bun.ts
             /script/kilocode/release-check.ts
@@ -1242,27 +1166,19 @@ jobs:
       - name: Fetch the history of the dispatch commit
         run: git fetch --quiet --no-tags --filter=tree:0 --unshallow origin "$GITHUB_SHA"
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-release
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Setup Git Committer
+        id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
-
-      - name: Push the release commit and tag
+      - name: Create the release commit and tag
         id: push
         env:
           BUNDLE_SHA256: ${{ needs.release-commit.outputs.bundle-sha256 }}
           VERSION: ${{ needs.release-draft.outputs.version }}
           BASE: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
         run: bun script/kilocode/release-push.ts "$RUNNER_TEMP/release-commit/release.bundle"
     outputs:
       commit: ${{ steps.push.outputs.commit }}
@@ -1285,7 +1201,6 @@ jobs:
       - pack-signed-cli
       - validate-cli-unix
       - validate-cli-windows
-      - smoke-test
     if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
@@ -1642,12 +1557,13 @@ jobs:
           NPM_CONFIG_PROVENANCE: true
 
   # kilocode_change start - stable releases update the AUR package kilo-bin and the Homebrew formula
-  # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key and the Kilo
-  # Maintainer app key from the STS bundle of ci-kilocode-release, which needs environment
-  # release-keys (main only) and id-token: write. STS tells jobs apart only by their environment, so
-  # only release-push, package-managers and jetbrains-pin use release-keys, and each runs only pinned
-  # actions from GitHub's actions organisation and this repository's code: none installs packages.
-  # Read .github/actions/kilo-credentials/README.md before adding or moving a step.
+  # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key from the STS
+  # bundle and mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release, which
+  # needs environment release-keys (main only) and id-token: write. STS tells jobs apart only by
+  # their environment, so only release-push, package-managers and jetbrains-pin use release-keys,
+  # and each runs only pinned actions from GitHub's actions organisation and this repository's code:
+  # none installs packages. Read .github/actions/kilo-credentials/README.md before adding or moving a
+  # step.
   package-managers:
     name: Update AUR and Homebrew
     needs: [release-draft, sbom-cli-signed, publish]
@@ -1667,8 +1583,8 @@ jobs:
           sparse-checkout: |
             /.github/actions/kilo-credentials/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /script/kilocode/package-managers.ts
-
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
@@ -1696,20 +1612,15 @@ jobs:
         uses: ./.github/actions/kilo-credentials
         with:
           workload: ci-kilocode-release
-          secrets: |
-            KILOCODE_AUR_KEY
-            KILOCODE_MAINTAINER_APP_KEY
+          secrets: KILOCODE_AUR_KEY
 
       # Also sets the git identity of the AUR and Homebrew commits.
       - name: Setup Git Committer
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: homebrew-tap
           permission-contents: write
-
       - name: Update AUR
         env:
           AUR_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_AUR_KEY_FILE }}
@@ -1736,7 +1647,7 @@ jobs:
 
   # Opens or updates the pull request that bumps the JetBrains CLI pin to this release, once the
   # release and its assets are public. A pull request opened with the job token starts no checks, so
-  # it uses a Kilo Maintainer app token from the STS bundle of ci-kilocode-release (environment
+  # it mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
   # release-keys) and runs only pinned actions from GitHub's actions organisation and this
   # repository's code: Bun from setup-bun without installing packages, and set-pin.ts, which imports
   # only Bun and Node built-ins and script/kilocode/jetbrains-version.ts. Read
@@ -1764,9 +1675,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            /.github/actions/kilo-credentials/
             /.github/actions/setup-bun/
             /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
             /.kilo/skills/release-jetbrains/script/pin-common.ts
             /.kilo/skills/release-jetbrains/script/set-pin.ts
             /script/kilocode/bun.json
@@ -1777,23 +1688,13 @@ jobs:
         with:
           install: false
 
-      - name: Read the STS bundle
-        id: creds
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-release
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Setup Git Committer
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
           permission-pull-requests: write
-
       # A failure only warns: the release is complete at this point.
       - name: Open the JetBrains CLI pin bump PR
         env:
