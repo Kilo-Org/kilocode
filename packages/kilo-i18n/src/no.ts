@@ -214,7 +214,8 @@ export const dict = {
 
   // Auto-approve toggle for the TUI (`/auto-approve`, Ctrl+Alt+A).
   "tui.autoApprove.title": "Veksle automatisk godkjenning",
-  "tui.autoApprove.description": "Godkjenn forespørsler om tillatelse automatisk for hver klient, og husk denne innstillingen",
+  "tui.autoApprove.description":
+    "Godkjenn forespørsler om tillatelse automatisk for hver klient, og husk denne innstillingen",
   "tui.autoApprove.enabled": "Automatisk godkjenning aktivert. Forespørsler om tillatelse godkjennes automatisk.",
   "tui.autoApprove.disabled": "Automatisk godkjenning deaktivert.",
   "tui.autoApprove.projectDisabled": "Automatisk godkjenning er deaktivert i dette prosjektets konfigurasjon.",
@@ -228,4 +229,12 @@ export const dict = {
   "session.recap.label": "Oppsummering",
   "session.recap.generating": "Oppsummerer hvor du slapp…",
   "session.recap.dismiss": "Avvis",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chatten er til høyre",
+  "sessions.sidebar.chatLeft": "Chatten er til venstre",
+  "sessions.sidebar.empty": "Sesjoner du starter vises her.",
+  "sessions.sidebar.openChat": "Fokuser på chat",
+  "sessions.sidebar.moveHere": "Flytt hit",
+  "sessions.sidebar.openInTab": "Åpne i fane",
 }

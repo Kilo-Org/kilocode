@@ -233,4 +233,12 @@ export const dict = {
   "session.recap.label": "Sažetak",
   "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
   "session.recap.dismiss": "Odbaci",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chat je na desnoj strani",
+  "sessions.sidebar.chatLeft": "Chat je na lijevoj strani",
+  "sessions.sidebar.empty": "Sesije koje pokrenete pojavljuju se ovdje.",
+  "sessions.sidebar.openChat": "Fokusiraj chat",
+  "sessions.sidebar.moveHere": "Premjesti ovdje",
+  "sessions.sidebar.openInTab": "Otvori u kartici",
 }

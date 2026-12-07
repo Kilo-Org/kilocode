@@ -15,13 +15,14 @@ const base = {
   settings: {},
 }
 
-const surface = (view: "chat" | "settings" | "profile" | "marketplace" | "agentManager") => {
+const surface = (view: "chat" | "chatTab" | "sessions" | "settings" | "profile" | "marketplace" | "agentManager") => {
   const match = html({ ...base, view }).match(/body \{ background-color: ([^;]+);/)
   if (!match) throw new Error(`no body background for ${view}`)
   return match[1]
 }
 
-const page = (view: "chat" | "settings" | "profile" | "marketplace" | "agentManager") => html({ ...base, view })
+const page = (view: "chat" | "chatTab" | "sessions" | "settings" | "profile" | "marketplace" | "agentManager") =>
+  html({ ...base, view })
 
 describe("webview script loading", () => {
   test("every webview panel loads an ES module", () => {
@@ -42,13 +43,15 @@ describe("webview script loading", () => {
 })
 
 describe("webview body surface", () => {
-  test("the sidebar and the Agent Manager share the sidebar background", () => {
+  test("the sidebar, sessions view and Agent Manager share the sidebar background", () => {
     const sidebar = "var(--vscode-sideBar-background, var(--vscode-editor-background))"
     expect(surface("chat")).toBe(sidebar)
+    expect(surface("sessions")).toBe(sidebar)
     expect(surface("agentManager")).toBe(sidebar)
   })
 
-  test("the Settings, Profile and Marketplace panels keep the editor background", () => {
+  test("the Chat tab, Settings, Profile and Marketplace panels keep the editor background", () => {
+    expect(surface("chatTab")).toBe("var(--vscode-editor-background)")
     expect(surface("settings")).toBe("var(--vscode-editor-background)")
     expect(surface("profile")).toBe("var(--vscode-editor-background)")
     expect(surface("marketplace")).toBe("var(--vscode-editor-background)")

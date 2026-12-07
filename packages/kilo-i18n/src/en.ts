@@ -253,4 +253,12 @@ export const dict = {
   "session.recap.label": "Recap",
   "session.recap.generating": "Summarizing where you left off…",
   "session.recap.dismiss": "Dismiss",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "Chat is on the right",
+  "sessions.sidebar.chatLeft": "Chat is on the left",
+  "sessions.sidebar.empty": "Sessions you start appear here.",
+  "sessions.sidebar.openChat": "Focus chat",
+  "sessions.sidebar.moveHere": "Move here",
+  "sessions.sidebar.openInTab": "Open in Tab",
 }

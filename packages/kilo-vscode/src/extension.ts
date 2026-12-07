@@ -21,8 +21,10 @@ import { createPanel, PANEL_TYPE } from "./agent-manager/panel"
 import { clearLegacyTerminalDestination, ensureCommandsSkipShell } from "./agent-manager/terminal-host"
 import { VscodeHost } from "./agent-manager/vscode-host"
 import { BrowserTabProvider } from "./browser-tab/BrowserTabProvider"
-import { editorTabOwns, setEditorTabs, sidebarSession } from "./browser-tab/sidebar-session"
+import { editorTabOwns, onSidebarSession, setEditorTabs, sidebarSession } from "./browser-tab/sidebar-session"
 import { chat } from "./chat"
+import { chatPanels } from "./chat-panel"
+import { chatPlacement } from "./chat-placement"
 import { DiffViewerProvider } from "./diff/DiffViewerProvider"
 import { DiffSourceCatalog } from "./diff/sources/catalog"
 import { commitMessageCommand, commitMessageLanguage, connect, type GitExports } from "./commit-message"
@@ -55,6 +57,7 @@ import { marketplace } from "./marketplace-panel"
 import { profile } from "./profile-panel"
 import { subagentPanels, type SubagentPanelTarget } from "./subagent-panel"
 import { settings } from "./settings-panel"
+import { sessionsView } from "./sessions-view"
 import { createShutdown } from "./shutdown"
 import type { BrowserReference } from "./shared/browser-feedback"
 import { indexingHost, type IndexingHost } from "./indexing/host"
@@ -288,25 +291,29 @@ export function activate(context: ExtensionContext) {
   let browserTab: BrowserTabProvider | undefined
   // The Documents panel is an editor tab created after this view, so the view receives it through a lazy getter.
   const documentsRef: { current?: DocumentViewerProvider } = {}
-  const view = chat({
+  const chatInput = {
     context,
     server,
     directory,
     trackCostSession: alerts.track,
     diff: diffs,
     changes,
-    gitStats: (onStats) => gitChanges({ directory, onStats }),
+    gitStats: (onStats: (stats?: Parameters<NonNullable<Parameters<typeof gitChanges>[0]["onStats"]>>[0]) => void) =>
+      gitChanges({ directory, onStats }),
     worktree: {
-      continue: (sessionId, progress) => agentManagerRef?.continueFromSidebar(sessionId, progress) ?? Promise.resolve(),
-      create: (baseBranch, branchName, requestId) =>
+      continue: (sessionId: string, progress: (status: string, detail?: string, error?: string) => void) =>
+        agentManagerRef?.continueFromSidebar(sessionId, progress) ?? Promise.resolve(),
+      create: (baseBranch?: string, branchName?: string, requestId?: string) =>
         agentManagerRef?.createFromSidebar(baseBranch, branchName, requestId) ?? Promise.resolve(),
       advanced: () => agentManagerRef?.openAdvancedWorktree() ?? Promise.resolve(),
       branch: () => agentManagerRef?.workspaceBranch() ?? Promise.resolve(undefined),
     },
-    openBrowser: (sessionId, url) => browserTab?.openUrl(sessionId, url) ?? false,
+    openBrowser: (sessionId: string, url: string) => browserTab?.openUrl(sessionId, url) ?? false,
     documents: () => documentsRef.current,
     onSpeechAuthChange: speechAuth.subscribe,
-  })
+  }
+  const view = chat(chatInput)
+  const tabs = chatPanels(chatInput)
   const documents = new DocumentViewerProvider({
     extension: context,
     directory,
@@ -437,25 +444,52 @@ export function activate(context: ExtensionContext) {
     server,
     directory,
     browserSettings,
-    onReset: view.syncState,
+    onReset: () => {
+      view.syncState()
+      tabs.syncState()
+    },
     agentManager: () => agentManager.settings,
     onSpeechAuthChange: speechAuth.subscribe,
   })
   const profilePanel = profile({ context, server, directory })
+  const openSession = async (sessionID: string) => {
+    await commands.executeCommand("kilo-code.v2.chat.focus")
+    await view.post({ type: "openSession", sessionID })
+  }
   const subagents = subagentPanels({
     context,
     server,
     diff: diffs,
     documents: () => documentsRef.current,
-    showParent: async (sessionID) => {
-      await commands.executeCommand("kilo-code.v2.chat.focus")
-      await view.post({ type: "openSession", sessionID })
-    },
+    showParent: openSession,
   })
   const marketplacePanel = marketplace({ context, server, directory })
   const chatTarget = createChatTarget({ view, agentManager })
   registerCodeActions(context, chatTarget)
   registerTerminalActions(context, chatTarget)
+  context.subscriptions.push(
+    tabs,
+    ...chatPlacement({ context, focus: chatTarget.focus }),
+    ...sessionsView({
+      context,
+      server,
+      directory,
+      open: openSession,
+      openInTab: (sessionID) => tabs.open(sessionID),
+      focusChat: chatTarget.focus,
+      chatVisible: view.visible,
+      current: sidebarSession,
+      onCurrent: onSidebarSession,
+    }),
+    commands.registerCommand("kilo-code.v2.openInTab", () => tabs.open()),
+    commands.registerCommand("kilo-code.v2.chatTab.newSession", () => {
+      tabs.postActive({ type: "command", name: "newSession" })
+      tabs.postActive({ type: "command", name: "focusPrompt" })
+    }),
+    commands.registerCommand("kilo-code.v2.chatTab.history", () =>
+      tabs.postActive({ type: "command", name: "history" }),
+    ),
+  )
   context.subscriptions.push(
     languages.registerCodeActionsProvider(
       { scheme: "file" },
@@ -519,6 +553,8 @@ export function activate(context: ExtensionContext) {
     commands.registerCommand("kilo-code.v2.newSession", async () => {
       await commands.executeCommand("kilo-code.v2.chat.focus")
       await view.post({ type: "command", name: "newSession" })
+      // The button may be in the Sessions view on the other side: the new composer takes the focus.
+      await view.post({ type: "command", name: "focusPrompt" })
     }),
     commands.registerCommand("kilo-code.v2.history", async () => {
       await commands.executeCommand("kilo-code.v2.chat.focus")

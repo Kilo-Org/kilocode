@@ -4,9 +4,18 @@
  */
 let current: string | undefined
 let tabs: (sessionId: string) => boolean = () => false
+const listeners = new Set<() => void>()
 
 export function setSidebarSession(sessionId: string | undefined): void {
+  if (current === sessionId) return
   current = sessionId
+  listeners.forEach((listener) => listener())
+}
+
+/** Calls `listener` when the sidebar chat shows another session. Returns the function that stops it. */
+export function onSidebarSession(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
 }
 
 export function sidebarSession(): string | undefined {

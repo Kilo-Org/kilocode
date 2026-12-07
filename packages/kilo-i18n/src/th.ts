@@ -224,4 +224,12 @@ export const dict = {
   "session.recap.label": "สรุป",
   "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
   "session.recap.dismiss": "ปิด",
+
+  // Activity Bar sessions sidebar (when chat lives in the Secondary Side Bar)
+  "sessions.sidebar.chatRight": "แชทอยู่ทางด้านขวา",
+  "sessions.sidebar.chatLeft": "แชทอยู่ทางด้านซ้าย",
+  "sessions.sidebar.empty": "เซสชันที่คุณเริ่มจะปรากฏที่นี่",
+  "sessions.sidebar.openChat": "โฟกัสที่แชท",
+  "sessions.sidebar.moveHere": "ย้ายมาที่นี่",
+  "sessions.sidebar.openInTab": "เปิดในแท็บ",
 }

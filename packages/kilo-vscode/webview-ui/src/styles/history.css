@@ -41,12 +41,23 @@ body.vscode-light
   align-items: center;
   align-self: stretch;
   width: 100%;
+  border-radius: 2px;
+}
+
+.session-list .session-row:has([data-slot="list-item"][data-selected="true"]),
+.session-list .session-row:has([data-slot="list-item"][data-active="true"]) {
+  background-color: var(--surface-interactive-base);
 }
 
 .session-list .session-row > [data-slot="list-item"] {
   flex: 1;
   min-width: 0;
   width: auto;
+}
+
+.session-list .session-row > [data-slot="list-item"][data-selected="true"],
+.session-list .session-row > [data-slot="list-item"][data-active="true"] {
+  background-color: transparent;
 }
 
 .session-list [data-slot="session-row-editor"] {
@@ -72,15 +83,33 @@ body.vscode-light
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  margin-left: 4px;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  margin-left: 0;
+  overflow: hidden;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s;
 }
 
 .session-list .session-row:hover [data-slot="session-row-action"],
 .session-list .session-row:focus-within [data-slot="session-row-action"],
 .session-list .session-row:has([data-slot="list-item"][data-active="true"]) [data-slot="session-row-action"] {
+  width: auto;
+  padding: revert;
+  margin-left: 2px;
+  overflow: visible;
   opacity: 1;
+  pointer-events: auto;
+}
+
+.session-list .session-row:hover [data-slot="session-row-action"]:last-child,
+.session-list .session-row:focus-within [data-slot="session-row-action"]:last-child,
+.session-list
+  .session-row:has([data-slot="list-item"][data-active="true"])
+  [data-slot="session-row-action"]:last-child {
+  margin-right: 4px;
 }
 
 .session-list-menu {
@@ -234,4 +263,152 @@ body.vscode-light
 .cloud-session-load-more-btn:hover {
   opacity: 1;
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.1));
+}
+
+/* Activity Bar Sessions Sidebar (paired with chat in Secondary Side Bar) */
+.sessions-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.sessions-sidebar-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sessions-sidebar-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 18px;
+  gap: 12px;
+}
+
+.sessions-sidebar-dock-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-weak-base, var(--vscode-widget-border, rgba(128, 128, 128, 0.25)));
+  background: var(--surface-raised-base, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.08)));
+  color: var(--text-base, var(--vscode-foreground));
+  font-family: inherit;
+  font-size: var(--kilo-font-size-12);
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+
+.sessions-sidebar-dock-pill:hover {
+  background: var(--surface-raised-base-hover, var(--vscode-list-hoverBackground));
+  border-color: var(--border-base, var(--vscode-focusBorder));
+}
+
+.sessions-sidebar-dock-pill:focus-visible,
+.sessions-sidebar-dock-btn:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.sessions-sidebar-empty-text {
+  margin: 0;
+  max-width: 220px;
+  font-size: var(--kilo-font-size-12);
+  line-height: 1.45;
+  color: var(--text-weak, var(--vscode-descriptionForeground));
+}
+
+.sessions-sidebar-empty-cta {
+  width: 100%;
+  max-width: 200px;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+.sessions-sidebar-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sessions-sidebar-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 4px;
+}
+
+.sessions-sidebar-new {
+  flex: 1;
+  justify-content: center;
+}
+
+.sessions-sidebar-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sessions-sidebar-body [data-slot="list-search-wrapper"] {
+  padding: 4px 10px 0;
+}
+
+.sessions-sidebar-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-weak-base, var(--vscode-sideBarSectionHeader-border, rgba(128, 128, 128, 0.2)));
+}
+
+.sessions-sidebar-dock-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--kilo-font-size-12);
+  color: var(--text-weak, var(--vscode-descriptionForeground));
+  text-align: left;
+  transition:
+    color 0.12s,
+    background 0.12s;
+}
+
+.sessions-sidebar-dock-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions-sidebar-dock-btn:hover {
+  color: var(--text-base, var(--vscode-foreground));
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.1));
+}
+
+.sessions-sidebar-move-btn {
+  flex-shrink: 0;
 }

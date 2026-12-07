@@ -12,7 +12,7 @@ code --install-extension kilocode.kilo-code-v2 --pre-release
 
 You can also install it from the Extensions view: open the extension, select the gear menu, then select **Install Pre-Release Version**.
 
-The preview requires VS Code 1.95 or later.
+The preview requires VS Code 1.106 or later.
 
 ## Run it next to Kilo Code v1
 
