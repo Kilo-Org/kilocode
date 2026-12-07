@@ -1,7 +1,9 @@
+import { resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
+import { AccountContextError } from "../permission/account-context-wire"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason } from "./wire"
 import { waitForAccount } from "./wait"
 
@@ -453,6 +455,7 @@ export type AccountClient = {
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
+  organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
   balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (
     grant: Grant,
@@ -668,7 +671,10 @@ export function client(
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
     await receive(policy.data, authorized)
     if (!authorized) {
-      throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+      throw new AccountError(
+        "Kilo did not authorize the selected organization for the signed-in account",
+        sub !== grant.sub ? "account_mismatch" : "denied",
+      )
     }
     return policy.data
   }
@@ -930,6 +936,22 @@ export function client(
     return { profile: { email, name }, expiresAt }
   }
 
+  async function organizations(grant: Grant, signal: AbortSignal, refresh?: boolean) {
+    const { access, expiresAt } = await scopedToken(grant, "profile", signal)
+    const result = await waitForAccount(
+      resolveClientContext({
+        origin: new URL(where.profile).origin,
+        token: access,
+        refresh,
+        fetch: (url, init) => request(url.href, { ...init, ...utsFetchOptions } satisfies BunFetchRequestInit),
+      }),
+      signal,
+    )
+    if (result.state.status === "available" && result.account !== grant.sub)
+      throw new AccountError("Unexpected Kilo profile identity", "account_mismatch")
+    return { ...result, expiresAt: Math.min(result.expiresAt, expiresAt) }
+  }
+
   async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
     return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
@@ -1159,6 +1181,7 @@ export function client(
     status,
     revoke,
     profile,
+    organizations,
     balance,
     gateway,
     autoRouting,
@@ -1180,7 +1203,7 @@ export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string }
+type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 
 async function loopback(
@@ -1219,12 +1242,26 @@ async function loopback(
       "Cache-Control": "no-store",
       Connection: "close",
     })
-    response.end(valid ? "Return to Kilo to finish signing in." : "Invalid Kilo sign-in callback.")
-    if (valid) {
-      consumed = true
-      if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
-      else if (error) callback.resolve({ kind: "error", error })
+    if (!valid) {
+      response.end("Invalid Kilo sign-in callback.")
+      return
     }
+    consumed = true
+    if (error) {
+      const blocked =
+        org !== undefined && error === "access_denied" && one("error_description") === "the account cannot authorize"
+      response.end(
+        blocked
+          ? "This account could not authorize the organization change. Return to Kilo for details."
+          : "Kilo authorization did not complete. Return to Kilo for details.",
+      )
+      callback.resolve({ kind: "error", error, blocked })
+      return
+    }
+    response.end(
+      org === undefined ? "Return to Kilo to finish signing in." : "Return to Kilo to finish changing organizations.",
+    )
+    if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
   })
   const listening = Promise.withResolvers<boolean>()
   server.once("error", () => listening.resolve(false))
@@ -1262,6 +1299,13 @@ async function loopback(
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
     if (result.kind === "error") {
+      if (result.blocked) {
+        throw new AccountContextError({
+          reason: "organization_access_blocked",
+          message:
+            "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+        })
+      }
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
       if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied", "denied")

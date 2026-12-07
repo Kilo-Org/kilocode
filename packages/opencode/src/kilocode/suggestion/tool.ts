@@ -6,6 +6,7 @@ import { Tool } from "../../tool/tool"
 import { Suggestion } from "./index"
 import { SessionStatus } from "../../session/status"
 import { SessionID } from "../../session/schema"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 
 const log = Log.create({ service: "tool.suggest" })
 
@@ -71,13 +72,16 @@ export const SuggestTool = Tool.define<typeof Params, Meta, Command.Service | Se
       parameters: Params,
       execute: (params, ctx) =>
         Effect.gen(function* () {
-          const promise = Suggestion.show({
-            sessionID: ctx.sessionID,
-            text: params.suggest,
-            actions: params.actions.map((a) => ({ ...a })),
-            blocking: false, // render above an active input; VS Code does the same
-            tool: ctx.callID ? { messageID: ctx.messageID, callID: ctx.callID } : undefined,
-          })
+          const promise = Suggestion.show(
+            {
+              sessionID: ctx.sessionID,
+              text: params.suggest,
+              actions: params.actions.map((a) => ({ ...a })),
+              blocking: false, // render above an active input; VS Code does the same
+              tool: ctx.callID ? { messageID: ctx.messageID, callID: ctx.callID } : undefined,
+            },
+            OptionalTelemetry.current(),
+          )
 
           const listener = () =>
             Suggestion.list().then((items: Suggestion.Request[]) => {
