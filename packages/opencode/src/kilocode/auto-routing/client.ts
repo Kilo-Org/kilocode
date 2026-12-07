@@ -40,5 +40,5 @@ export async function operation(): Promise<AutoRoutingOperation> {
         : url
     return serveAccount.autoRouting(version, target.href, init ?? {})
   }
-  return { version, fetch, organizationId: (await serveAccount.organization()) ?? undefined }
+  return { version, fetch, organizationId: (await serveAccount.selectedOrganization()) ?? undefined }
 }

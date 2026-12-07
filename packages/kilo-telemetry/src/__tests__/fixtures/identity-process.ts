@@ -12,6 +12,7 @@ globalThis.fetch = Object.assign(
 // Install the transport before importing the SDK, which captures fetch at import time.
 const { Telemetry } = await import("../../telemetry")
 const { Client } = await import("../../client")
+const { Identity } = await import("../../identity")
 
 const enabled = process.env.TEST_CONFIG_ENABLED !== "0"
 await Telemetry.init({
@@ -28,7 +29,11 @@ await Promise.all([
   Telemetry.updateIdentity("test-token", process.env.TEST_ORG),
 ])
 if (process.env.TEST_LOGIN) {
-  Telemetry.trackAuthSuccess("kilo")
+  Telemetry.trackAuthSuccess("kilo", {
+    ...Telemetry.neutral,
+    distinctId: Identity.getDistinctId(),
+    organization: Identity.getOrganizationId(),
+  })
   Telemetry.trackCliExit()
 } else {
   Telemetry.trackCliStart()

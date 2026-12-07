@@ -11,6 +11,7 @@ describe("formatTranscript", () => {
         directory: "/repo",
         title: "Export test",
         version: "1",
+        cost: 831.24,
         time: { created: 1_000, updated: 2_000 },
       } as never,
       [
@@ -22,10 +23,11 @@ describe("formatTranscript", () => {
           ],
         },
         {
-          info: { role: "assistant" },
+          info: { role: "assistant", cost: 417.29 },
           parts: [
-            { type: "tool", tool: "read" },
-            { type: "text", text: "Saved as Markdown." },
+            { type: "step-finish", cost: 319.18 },
+            { type: "tool", tool: "read", state: { output: "Unexported metadata $612.37" } },
+            { type: "text", text: "Saved as Markdown. The quoted item costs $5." },
           ],
         },
       ] as never,
@@ -34,8 +36,9 @@ describe("formatTranscript", () => {
     expect(text).toContain("# Export test")
     expect(text).toContain("**Session ID:** ses_123456789")
     expect(text).toContain("## User\n\nPlease export this.")
-    expect(text).toContain("## Assistant\n\n**Tool: read**\n\nSaved as Markdown.")
+    expect(text).toContain("## Assistant\n\n**Tool: read**\n\nSaved as Markdown. The quoted item costs $5.")
     expect(text).not.toContain("hidden")
+    expect(text).not.toMatch(/831\.24|417\.29|319\.18|612\.37/)
   })
 
   it("keeps an empty session export readable", () => {

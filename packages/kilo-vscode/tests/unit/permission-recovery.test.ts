@@ -138,6 +138,46 @@ describe("recoveryDirs", () => {
 })
 
 describe("handlePermissionResponse", () => {
+  it("refreshes a refused permission from its recorded route without resolving it", async () => {
+    const dir = "/workspace/.kilo/worktrees/feature"
+    const { fake, sdk, messages, queries, replies, permDirs } = ctx({
+      tracked: ["child"],
+      permsPerDir: { [dir]: [{ ...pending("p1", "child"), managed: { revision: 3 } }] },
+    })
+    permDirs.set("p1", dir)
+    const reply = sdk.permission.reply
+    sdk.permission.reply = async (args) => {
+      await reply(args)
+      return { data: false }
+    }
+
+    await handlePermissionResponse(fake, "p1", "child", "once", [], [])
+
+    expect(replies).toEqual([{ requestID: "p1", directory: dir, reply: "once", interactive: true }])
+    expect(queries).toEqual([dir])
+    expect(messages).toEqual([
+      { type: "permissionError", permissionID: "p1" },
+      expect.objectContaining({
+        type: "permissionRequest",
+        permission: expect.objectContaining({ id: "p1", managed: { revision: 3 } }),
+      }),
+    ])
+    expect(permDirs.get("p1")).toBe(dir)
+  })
+
+  it("removes a refused prompt when Core has independently cleared the request", async () => {
+    const dir = "/workspace/.kilo/worktrees/feature"
+    const { fake, sdk, messages, queries, permDirs } = ctx({ tracked: ["child"], permsPerDir: { [dir]: [] } })
+    permDirs.set("p1", dir)
+    sdk.permission.reply = async () => ({ data: false })
+
+    await handlePermissionResponse(fake, "p1", "child", "once", [], [])
+
+    expect(queries).toEqual([dir])
+    expect(messages).toEqual([{ type: "permissionError", permissionID: "p1", stale: true }])
+    expect(permDirs.has("p1")).toBe(false)
+  })
+
   it("falls back to the session directory when no permission directory is recorded", async () => {
     const { fake, messages, replies } = ctx({ tracked: ["child"] })
     const routed: PermissionContext = {
