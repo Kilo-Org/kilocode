@@ -1,7 +1,8 @@
 // kilocode_change - new file
 import { Telemetry, type ReviewCommand } from "@kilocode/kilo-telemetry"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 import { SessionNetwork } from "@/session/network"
-import type { SessionID } from "@/session/schema"
+import type { MessageID, SessionID } from "@/session/schema"
 import type { SessionStatus } from "@/session/status"
 import { MessageV2 } from "@/session/message-v2"
 import { isRecord } from "@/util/record"
@@ -128,7 +129,8 @@ export namespace KiloSessionProcessor {
    * Only fires if at least one token bucket is non-zero.
    */
   export function trackStep(input: {
-    sessionID: string
+    sessionID: SessionID
+    messageID: MessageID
     model: { providerID: string; id: string }
     tokens: { input: number; output: number; cache: { read: number; write: number } }
     cost: number
@@ -136,19 +138,24 @@ export namespace KiloSessionProcessor {
     telemetry?: ReviewTelemetry
   }) {
     const { tokens } = input
+    const permit = OptionalTelemetry.current()
+    OptionalTelemetry.message(input.sessionID, input.messageID, permit)
     if (tokens.input > 0 || tokens.output > 0 || tokens.cache.write > 0 || tokens.cache.read > 0) {
-      Telemetry.trackLlmCompletion({
-        taskId: input.sessionID,
-        ...(input.telemetry ?? {}),
-        apiProvider: input.model.providerID,
-        modelId: input.model.id,
-        inputTokens: tokens.input,
-        outputTokens: tokens.output,
-        cacheReadTokens: tokens.cache.read,
-        cacheWriteTokens: tokens.cache.write,
-        cost: input.cost,
-        completionTime: input.elapsed,
-      })
+      Telemetry.trackLlmCompletion(
+        {
+          taskId: input.sessionID,
+          ...(input.telemetry ?? {}),
+          apiProvider: input.model.providerID,
+          modelId: input.model.id,
+          inputTokens: tokens.input,
+          outputTokens: tokens.output,
+          cacheReadTokens: tokens.cache.read,
+          cacheWriteTokens: tokens.cache.write,
+          cost: input.cost,
+          completionTime: input.elapsed,
+        },
+        permit,
+      )
     }
   }
 
@@ -230,7 +237,10 @@ export namespace KiloSessionProcessor {
 
   // Dynamic import: app-runtime depends on this module, so a static import would
   // be circular; the annotated return type keeps the AppLayer type graph acyclic.
-  async function providerBaseURL(id: ProviderV2.ID | undefined, apiUrl: string | undefined): Promise<string | undefined> {
+  async function providerBaseURL(
+    id: ProviderV2.ID | undefined,
+    apiUrl: string | undefined,
+  ): Promise<string | undefined> {
     const url = (id ? await configured(id) : undefined) ?? apiUrl
     if (!url) return url
     // varsLoaders vars from resolveSDK are unreachable here; unexpanded names

@@ -230,6 +230,10 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "A aprovação automática está desativada. Clique para aprovar solicitações de permissão automaticamente.",
   "prompt.action.autoApprove.sandboxExcluded": "Solicitações de escalonamento da sandbox são sempre excluídas.",
+  "prompt.action.autoApprove.managed": "Sua organização exige aprovação manual. A configuração salva não foi alterada.",
+  "prompt.action.autoApprove.unavailable":
+    "A aprovação automática não está disponível até que seja possível verificar a política de permissões.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Sua organização não permite o modo sem restrições.",
   "prompt.action.enhanceDescription":
     "O botão 'Aprimorar prompt' ajuda a melhorar seu pedido fornecendo contexto adicional, esclarecimentos ou reformulações. Tente digitar um pedido aqui e clique no botão novamente para ver como funciona.",
   "prompt.action.indexing": "Configurações de indexação",
@@ -308,6 +312,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Isto executa todo o comando sem as restrições de sistema de arquivos e rede, apenas para este comando. O Git precisa gravar em .git, que é somente leitura na sandbox e fica fora da árvore de trabalho em um worktree vinculado. Regras de permissão do Bash e a aprovação automática nunca aprovam esta solicitação automaticamente.",
   "ui.permission.manageAutoApprove": "Gerenciar regras de aprovação automática",
+  "ui.permission.managedApproval": "Sua organização exige uma aprovação válida apenas para esta ação.",
   "ui.permission.reject": "Rejeitar",
   "ui.permission.feedbackPlaceholder": "Diga ao Kilo o que fazer de forma diferente",
   "ui.permission.feedbackHint": "Enter para rejeitar, Esc para cancelar",
@@ -453,6 +458,8 @@ export const dict = {
   "settings.providers.section.popular": "Provedores populares",
   "settings.providers.select.placeholder": "Selecionar provedor...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Sua organização restringe o uso de credenciais locais para inferência. Selecione um modelo da sua organização para este contexto.",
   "settings.providers.tag.environment": "Ambiente",
   "settings.providers.tag.config": "Configuração",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -666,10 +673,6 @@ export const dict = {
   "profile.unavailable": "Não foi possível carregar seu perfil do Kilo. O Kilo pode estar inacessível no momento.",
   "profile.stale": "Não foi possível atualizar seu perfil. Mostrando os últimos dados carregados.",
   "profile.action.login": "Entrar com Kilo Code",
-  "profile.reconnect.title": "Modo de conta do Kilo",
-  "profile.reconnect.description":
-    "Reconecte o Kilo para mover esta conta para o novo login seguro. Sua conta permanece a mesma.",
-  "profile.reconnect.action": "Reconectar o Kilo",
   "profile.reconnect.confirm.title": "Esta é a sua conta do Kilo?",
   "profile.reconnect.confirm.description":
     "O Kilo não conseguiu verificar a conta salva neste dispositivo, então verificou a conta com a qual você entrou. A aprovação mantém essa mesma conta.",
@@ -824,6 +827,7 @@ export const dict = {
   "session.costAlert.continue": "Continuar",
   "session.costAlert.question":
     "Esta sessão acabou de ultrapassar o limite de alerta por sessão de {{limit}} e custou {{cost}}. Continuar?",
+  "session.costAlert.question.hidden": "Esta sessão atingiu o limite de alerta de custo. Continuar?",
   "session.costAlert.stop": "Parar",
 
   "ui.sessionTurn.cancel": "Cancelar",
@@ -1357,6 +1361,15 @@ export const dict = {
   "settings.providers.notSet": "Não definido (usar padrão do servidor)",
   "dialog.model.notSet": "Não definido",
   "profile.personalAccount": "Conta pessoal",
+  "profile.policyOrganization": "Política da organização",
+  "profile.policyOrganization.hint":
+    "A organização selecionada define a política aplicada localmente e os modelos disponíveis no Kilo Gateway. O Kilo Gateway usa essa organização para as solicitações e a cobrança. O histórico hospedado não muda.",
+  "profile.policyOrganization.switchFailed": "Não foi possível confirmar a alteração da política da organização.",
+  "profile.policyOrganization.denied": "A alteração da política da organização não foi aprovada no seu navegador.",
+  "profile.policyOrganization.expired":
+    "O prazo para aprovar no navegador expirou. Tente alterar a política da organização novamente.",
+  "profile.policyOrganization.accountMismatch":
+    "Aprove a alteração no navegador usando a mesma conta Kilo que você usa no VS Code.",
   "profile.switchingAccount": "Trocando de conta…",
   "profile.unavailableAccount": "Conta indisponível",
   "profile.switchFailed": "Não foi possível confirmar a troca de conta.",

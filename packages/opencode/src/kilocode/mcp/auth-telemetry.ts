@@ -9,7 +9,7 @@
 // A server is identified only when its effective config matches a public marketplace method.
 
 import { Cause, Context, Effect, Exit } from "effect"
-import { Telemetry, type McpAuthCompletedProperties } from "@kilocode/kilo-telemetry"
+import { Telemetry, type McpAuthCompletedProperties, type TelemetryScope } from "@kilocode/kilo-telemetry"
 import * as Log from "@opencode-ai/core/util/log"
 import { fetchMcps } from "../marketplace/api"
 import { buildMcpEntry } from "../marketplace/mcp-entry"
@@ -373,13 +373,18 @@ function bounded(attribution: Promise<Attribution>) {
   return Promise.race([attribution, wait.promise]).finally(() => clearTimeout(timer))
 }
 
-async function emit(attempt: Attempt, exit: Exit.Exit<Result, unknown>, attribution: Promise<Attribution>) {
+async function emit(
+  attempt: Attempt,
+  exit: Exit.Exit<Result, unknown>,
+  attribution: Promise<Attribution>,
+  permit: TelemetryScope,
+) {
   if (attempt.done) return
   attempt.done = true
   const props = settle(attempt, exit)
   const attr = await bounded(attribution)
   try {
-    Telemetry.trackMcpAuthCompleted({ ...props, ...attr })
+    Telemetry.trackMcpAuthCompleted({ ...props, ...attr }, permit)
   } catch (err) {
     log.warn("mcp auth telemetry failed", { err })
   }
@@ -392,9 +397,12 @@ async function emit(attempt: Attempt, exit: Exit.Exit<Result, unknown>, attribut
 export function observe<A extends Result, E, R, R2>(
   run: (name: string, onAuthorization?: (url: string) => void, opts?: Options) => Effect.Effect<A, E, R>,
   lookup: (name: string) => Effect.Effect<Server, unknown, R2>,
+  authorize: () => Effect.Effect<TelemetryScope | null>,
 ) {
   return (name: string, onAuthorization?: (url: string) => void, opts?: Options) =>
     Effect.gen(function* () {
+      const permit = yield* authorize()
+      if (!permit?.current()) return yield* run(name, onAuthorization, opts)
       // A lookup failure only loses context, but any interrupt, even mixed with a failure, must
       // still abort the sign-in before an attempt is recorded.
       const server = yield* lookup(name).pipe(
@@ -417,11 +425,14 @@ export function observe<A extends Result, E, R, R2>(
         Effect.gen(function* () {
           yield* Effect.try({
             try: () =>
-              Telemetry.trackMcpAuthStarted({
-                schemaVersion: VERSION,
-                attemptId: attempt.id,
-                external: attempt.external,
-              }),
+              Telemetry.trackMcpAuthStarted(
+                {
+                  schemaVersion: VERSION,
+                  attemptId: attempt.id,
+                  external: attempt.external,
+                },
+                permit,
+              ),
             catch: (err) => err,
           }).pipe(
             Effect.tapError((err) => Effect.logWarning("mcp auth telemetry failed", { err })),
@@ -429,7 +440,7 @@ export function observe<A extends Result, E, R, R2>(
           )
           return yield* restore(run(name, onAuthorization, opts).pipe(Effect.provideService(Current, attempt))).pipe(
             // Queue the terminal event before the caller sees the result; never fails the sign-in.
-            Effect.onExit((exit) => Effect.promise(() => emit(attempt, exit, attribution))),
+            Effect.onExit((exit) => Effect.promise(() => emit(attempt, exit, attribution, permit))),
           )
         }),
       )

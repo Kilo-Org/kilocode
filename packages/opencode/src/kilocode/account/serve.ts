@@ -1,18 +1,23 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
+import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import {
   accountVersionStamp,
   enroll,
   localAccount,
   localAccountVersion,
   revokeAccount,
+  selectPolicyOrganization,
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
 import type { AccountStore } from "./store"
+import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy-presence"
 import {
   AccountError,
   environment,
+  managedFetch,
   type AccountClient,
   type Environment,
   type Grant,
@@ -21,6 +26,7 @@ import {
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
+import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 
 export interface HostedAccount {
   userID: string
@@ -94,6 +100,15 @@ export type PresenceSession = {
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
 const STORE_BUSY_RETRY_MS = 100
+const policies = createPolicyClient({ fetch: managedFetch, maxAge: 0 })
+const os =
+  process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : process.platform === "linux"
+        ? "linux"
+        : "other"
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -293,6 +308,8 @@ export function managedAccount(
             await revokeAccount(store, oauth, AbortSignal.timeout(40_000))
             throw fail("cancelled")
           }
+          // A verified managed publish retires a leftover legacy credential; the old value is never used.
+          if (legacyKiloPresent()) removeLegacyKiloAuth()
           const version = store.version()
           const projection = project(profile, version)
           cached = { lease: { version, grant, oauth }, projection, expiresAt }
@@ -365,6 +382,8 @@ export function managedAccount(
     check()
     if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
     check()
+    // Only a grant the issuer still proves active may retire a leftover legacy credential.
+    if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
@@ -435,6 +454,83 @@ export function managedAccount(
       }
     }
     return { state: failure("account_busy") }
+  }
+
+  async function profile(refresh: boolean, signal: AbortSignal) {
+    const result = await read(true)
+    if (!("profile" in result)) return result
+    const owner = state
+    const lease = cached?.lease
+    if (!lease || accountVersionStamp(lease.version ?? "") !== result.state.version) throw fail("account_busy")
+    const context = await lease.oauth.organizations(lease.grant, signal, refresh)
+    signal.throwIfAborted()
+    if (state !== owner || lease.version !== version()) throw fail("account_busy")
+    return { ...result, organization: lease.organization, context }
+  }
+
+  async function organization(org: string | null, open: (url: string) => Promise<unknown>, signal: AbortSignal) {
+    const owner = state
+    if (owner.phase !== "idle") throw fail("account_busy")
+    const check = () => {
+      signal.throwIfAborted()
+      if (state !== owner) throw fail("account_busy")
+    }
+    await selectPolicyOrganization(
+      run,
+      org,
+      () => undefined,
+      open,
+      signal,
+      async (oauth, grant, policy) => {
+        check()
+        const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
+        if (state.status !== "available")
+          throw new AccountContextError({ reason: state.reason, message: state.message })
+        if (Date.now() >= expiresAt) throw fail("unavailable")
+        if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
+          throw new AccountContextError({
+            reason: "locked_organization_access_blocked",
+            message: "Access to the required Kilo organization is blocked.",
+          })
+        if (state.lockedOrganizationId && state.lockedOrganizationId !== org)
+          throw new AccountContextError({
+            reason: "organization_locked",
+            message: "This account is restricted to its required organization.",
+          })
+        if (org === null && !state.hasPersonalAccount)
+          throw new AccountContextError({
+            reason: "personal_account_disabled",
+            message: "Personal account access is disabled.",
+          })
+        const enrollment = state.organizations.find((item) => item.id === org)
+        if (
+          org !== null &&
+          (!enrollment || (!state.lockedOrganizationId && !profile?.organizations?.some((item) => item.id === org)))
+        )
+          throw new AccountContextError({
+            reason: "organization_unknown",
+            message: "The selected organization is no longer available.",
+          })
+        if (policy) {
+          const { access: token, expiresAt, origin } = await oauth.policy(policy, signal)
+          const result = await waitForAccount(
+            policies.get({ origin, token, account: grant.sub, organization: policy.org, os }),
+            signal,
+          )
+          if (
+            Date.now() >= expiresAt ||
+            result.status !== "ok" ||
+            (enrollment?.managed && !result.entry.policy.managed)
+          )
+            throw new AccountContextError({
+              reason: "policy_unavailable",
+              message: "Could not verify the selected organization's policy. Try again.",
+            })
+        }
+        check()
+      },
+    )
+    return true
   }
 
   async function complete(attemptID: string): Promise<ReconnectCompletion | void> {
@@ -517,7 +613,13 @@ export function managedAccount(
     accountVersion: string,
     init: RequestInit,
     timeoutMs: number,
-    call: (grant: Grant, oauth: AccountClient, signal: AbortSignal, check: () => void) => Promise<Response>,
+    call: (
+      grant: Grant,
+      oauth: AccountClient,
+      organization: string | undefined,
+      signal: AbortSignal,
+      check: () => void,
+    ) => Promise<Response>,
   ): Promise<Response> {
     const owner = state
     const signal = init.signal ?? AbortSignal.timeout(timeoutMs)
@@ -527,20 +629,24 @@ export function managedAccount(
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
     const snapshot = cached
     if (status.state !== "signed_in" || status.version !== accountVersion || !snapshot) throw fail("inactive")
-    const { grant, oauth, version: stamp } = snapshot.lease
+    const { grant, oauth, organization, version: stamp } = snapshot.lease
     const check = () => {
       if (state !== owner || version() !== stamp || snapshot.projection.state.version !== accountVersion) {
         throw fail("inactive")
       }
     }
     check()
-    return call(grant, oauth, signal, check)
+    return call(grant, oauth, organization, signal, check)
   }
 
   function gateway(accountVersion: string, url: string, init: RequestInit, dispatchSignal?: () => AbortSignal) {
-    return dispatch(accountVersion, init, 300_000, (grant, oauth, signal, check) =>
-      oauth.gateway(grant, url, init, signal, check, dispatchSignal),
-    )
+    return dispatch(accountVersion, init, 300_000, (grant, oauth, organization, signal, check) => {
+      // Only the version-checked account selection can route the authenticated Gateway request.
+      const headers = new Headers(init.headers)
+      if (organization) headers.set(HEADER_ORGANIZATIONID, organization)
+      else headers.delete(HEADER_ORGANIZATIONID)
+      return oauth.gateway(grant, url, { ...init, headers }, signal, check, dispatchSignal)
+    })
   }
 
   async function autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
@@ -549,7 +655,7 @@ export function managedAccount(
         "Organization-scoped custom auto routing is not available in this account mode. Clear the selected organization to use personal routers.",
         "not_available_in_this_mode",
       )
-    return dispatch(accountVersion, init, 30_000, (grant, oauth, signal, check) =>
+    return dispatch(accountVersion, init, 30_000, (grant, oauth, _organization, signal, check) =>
       oauth.autoRouting(grant, url, init, signal, check),
     )
   }
@@ -838,9 +944,11 @@ export function managedAccount(
       return start(flow, reconnect)
     },
     read,
+    profile,
+    organization,
+    selectedOrganization,
     gateway,
     autoRouting,
-    organization: selectedOrganization,
     hostedAccount,
     liveConnectCredential,
     checkLiveConnectBinding,

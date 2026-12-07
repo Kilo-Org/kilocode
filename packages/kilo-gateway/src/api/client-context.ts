@@ -64,7 +64,8 @@ export type ClientContextResult = {
   expiresAt: number
 }
 
-type Input = { origin: string; token: string; scope?: string; refresh?: boolean }
+type Fetch = (url: URL, init: RequestInit) => Promise<Response>
+type Input = { origin: string; token: string; scope?: string; refresh?: boolean; fetch?: Fetch }
 type Entry = { token: string; result: ClientContextResult; deadline: number }
 type Flight = { token: string; abort: AbortController; result: Promise<ClientContextResult> }
 
@@ -91,9 +92,9 @@ function freeze<T>(value: T): T {
 }
 
 // Undefined signals a transient result; malformed or authoritative refusals do not retry.
-async function request(url: URL, headers: Headers, scope: string | undefined, abort: AbortSignal) {
+async function request(send: Fetch, url: URL, headers: Headers, scope: string | undefined, abort: AbortSignal) {
   try {
-    const response = await fetch(url, {
+    const response = await send(url, {
       headers,
       redirect: "manual",
       cache: "no-store",
@@ -219,13 +220,14 @@ export async function resolveClientContext(input: Input): Promise<ClientContextR
   const headers = new Headers({ Authorization: `Bearer ${input.token}`, Accept: "application/json" })
   if (scope !== undefined) headers.set(HEADER_ORGANIZATIONID, scope)
   const abort = new AbortController()
+  const send = input.fetch ?? fetch
   const result = Promise.resolve().then(async () => {
     if (abort.signal.aborted) return unavailable("context_unavailable")
-    const first = await request(endpoint, headers, scope, abort.signal)
+    const first = await request(send, endpoint, headers, scope, abort.signal)
     if (first) return first
     await sleep(100, undefined, { signal: abort.signal }).catch(() => undefined)
     if (abort.signal.aborted) return unavailable("context_unavailable")
-    return (await request(endpoint, headers, scope, abort.signal)) ?? unavailable("context_unavailable")
+    return (await request(send, endpoint, headers, scope, abort.signal)) ?? unavailable("context_unavailable")
   })
   const flight = { token, abort, result }
   flights.set(key, flight)

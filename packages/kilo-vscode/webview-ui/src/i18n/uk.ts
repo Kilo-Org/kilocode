@@ -230,6 +230,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Автоматичне схвалення вимкнено. Натисніть, щоб автоматично схвалювати запити дозволів.",
   "prompt.action.autoApprove.sandboxExcluded": "Запити на вихід із пісочниці завжди виключено.",
+  "prompt.action.autoApprove.managed":
+    "Ваша організація вимагає схвалення вручну. Збережене налаштування не змінилося.",
+  "prompt.action.autoApprove.unavailable":
+    "Автоматичне схвалення недоступне, доки не вдасться перевірити політику дозволів.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Ваша організація не дозволяє режим без обмежень.",
   "prompt.action.enhanceDescription":
     "Кнопка 'Покращити запит' допомагає вдосконалити ваш запит, надаючи додатковий контекст, уточнення або перефразування. Введіть запит тут і натисніть кнопку ще раз, щоб побачити, як це працює.",
   "prompt.action.sandbox.enable": "Увімкнути пісочницю",
@@ -306,6 +311,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Команда повністю виконується без обмежень файлової системи та мережі, лише для цієї команди. Git має записувати в .git, який доступний лише для читання в пісочниці та розташований поза робочим деревом у пов'язаному worktree. Правила дозволів Bash і автоматичне схвалення ніколи не схвалюють цей запит автоматично.",
   "ui.permission.manageAutoApprove": "Керувати правилами автоматичного схвалення",
+  "ui.permission.managedApproval": "Ваша організація вимагає одноразового схвалення цієї дії.",
   "ui.permission.reject": "Відхилити",
   "ui.permission.feedbackPlaceholder": "Скажіть Kilo, що зробити інакше",
   "ui.permission.feedbackHint": "Enter для відхилення, Esc для скасування",
@@ -451,6 +457,8 @@ export const dict = {
   "settings.providers.connected.empty": "Підключених провайдерів немає",
   "settings.providers.section.popular": "Популярні провайдери",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ваша організація обмежує використання локальних облікових даних для інференсу. Виберіть модель своєї організації для цього контексту.",
   "settings.providers.tag.environment": "Середовище",
   "settings.providers.tag.config": "Конфігурація",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -655,10 +663,6 @@ export const dict = {
   "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
   "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
   "profile.action.login": "Увійти через Kilo Code",
-  "profile.reconnect.title": "Режим облікового запису Kilo",
-  "profile.reconnect.description":
-    "Перепідключіть Kilo, щоб перевести цей обліковий запис на новий безпечний вхід. Обліковий запис залишиться тим самим.",
-  "profile.reconnect.action": "Перепідключити Kilo",
   "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",
@@ -809,6 +813,7 @@ export const dict = {
   "session.costAlert.continue": "Продовжити",
   "session.costAlert.question":
     "Ця сесія щойно перевищила поріг сповіщення для сесії {{limit}} і коштує {{cost}}. Продовжити?",
+  "session.costAlert.question.hidden": "Вартість цієї сесії досягла порога сповіщення. Продовжити?",
   "session.costAlert.stop": "Зупинити",
 
   "ui.sessionTurn.cancel": "Скасувати",
@@ -1313,6 +1318,15 @@ export const dict = {
   "dialog.model.notSet": "Не встановлено",
 
   "profile.personalAccount": "Особистий акаунт",
+  "profile.policyOrganization": "Політика організації",
+  "profile.policyOrganization.hint":
+    "Вибрана організація визначає, які правила діють локально та які моделі доступні в Kilo Gateway. Запити до Kilo Gateway та їх оплату прив’язано до цієї організації. Історія в хмарі не змінюється.",
+  "profile.policyOrganization.switchFailed": "Не вдалося підтвердити зміну політики організації.",
+  "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
+  "profile.policyOrganization.expired":
+    "Час на схвалення в браузері вичерпано. Спробуйте змінити політику організації ще раз.",
+  "profile.policyOrganization.accountMismatch":
+    "Схваліть зміну в браузері, використовуючи той самий акаунт Kilo, що й у VS Code.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/uk.ts
 
