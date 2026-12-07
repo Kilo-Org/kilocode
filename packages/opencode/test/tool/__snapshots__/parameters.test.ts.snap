@@ -144,7 +144,7 @@ exports[`tool parameters JSON Schema (wire shape) grep 1`] = `
       "type": "string",
     },
     "pattern": {
-      "description": "Pattern to search for in file contents (regex by default)",
+      "description": "Pattern to search for in file contents (regex by default). Put the search pattern in exactly \`pattern\`; do not use \`query\`, \`regex\`, or \`search\`.",
       "type": "string",
     },
   },

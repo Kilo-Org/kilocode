@@ -9,7 +9,12 @@ import DESCRIPTION from "./grep.txt"
 import * as Tool from "./tool"
 
 export const Parameters = Schema.Struct({
-  pattern: Schema.String.annotate({ description: "Pattern to search for in file contents (regex by default)" }), // kilocode_change
+  // kilocode_change start
+  pattern: Schema.String.annotate({
+    description:
+      "Pattern to search for in file contents (regex by default). Put the search pattern in exactly `pattern`; do not use `query`, `regex`, or `search`.",
+  }),
+  // kilocode_change end
   path: Schema.optional(Schema.String).annotate({
     description: "The directory to search in. Defaults to the current working directory.",
   }),
