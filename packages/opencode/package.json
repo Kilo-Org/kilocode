@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "7.8.43",
+  "version": "7.8.44",
   "name": "@kilocode/cli",
   "type": "module",
   "license": "MIT",

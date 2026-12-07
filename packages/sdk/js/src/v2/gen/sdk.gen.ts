@@ -2700,7 +2700,7 @@ export class Instance extends HeyApiClient {
   /**
    * Reload project
    *
-   * Atomically dispose and reboot every loaded instance of the project, reloading config, skills, agents, commands, and MCP prompts from disk. Returns 409 if any session in the project is actively running.
+   * Dispose and reboot the project's loaded instances, reload configuration from disk, and revalidate the current organization policy. Returns 409 while a session is running and 503 if the policy could not be refreshed.
    */
   public reload<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -7261,12 +7261,13 @@ export class Organization extends HeyApiClient {
   /**
    * Update Kilo Gateway organization
    *
-   * Switch to a different Kilo Gateway organization
+   * Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.
    */
   public set<ThrowOnError extends boolean = false>(
     parameters: {
       directory?: string
       workspace?: string
+      scope?: "policy"
       organizationId: string | null
     },
     options?: Options<never, ThrowOnError>,
@@ -7278,6 +7279,7 @@ export class Organization extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
             { in: "body", key: "organizationId" },
           ],
         },
@@ -7391,6 +7393,7 @@ export class Kilo extends HeyApiClient {
       directory?: string
       workspace?: string
       refresh?: boolean | "true" | "false"
+      scope?: "policy"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7402,6 +7405,7 @@ export class Kilo extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "refresh" },
+            { in: "query", key: "scope" },
           ],
         },
       ],
@@ -10708,6 +10712,10 @@ export class Telemetry extends HeyApiClient {
       properties?: {
         [key: string]: unknown
       }
+      target?: {
+        sessionID: string
+        messageID?: string
+      }
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10720,6 +10728,7 @@ export class Telemetry extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "event" },
             { in: "body", key: "properties" },
+            { in: "body", key: "target" },
           ],
         },
       ],

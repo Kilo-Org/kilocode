@@ -1,3 +1,5 @@
+import type { KiloProfileResponse } from "@kilocode/sdk/v2/types"
+
 // Kilo notification types (mirrored from kilo-gateway)
 export interface KilocodeNotificationAction {
   actionText: string
@@ -25,7 +27,7 @@ export interface KiloPassState {
   nextBillingAt?: string | null
 }
 
-export interface ProfileData {
+export interface ProfileData extends Pick<KiloProfileResponse, "policyOrganization"> {
   profile: {
     email: string
     name?: string
