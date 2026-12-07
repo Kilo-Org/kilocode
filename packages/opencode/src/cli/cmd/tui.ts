@@ -25,6 +25,7 @@ import {
 import type { RemoteExitBridgeClient } from "@/kilocode/cli/cmd/tui/remote-exit-bridge" // kilocode_change - runtime import deferred
 import type { Exit } from "@opencode-ai/tui/context/exit" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change - gates requests on worker readiness
+import { directFetch, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport" // kilocode_change - loopback authority and proxy-free transport
 
 declare global {
   const KILO_WORKER_PATH: string
@@ -456,8 +457,10 @@ export const TuiThreadCommand = cmd({
           }
         }
         const transport = {
-          url: listener?.url ?? "http://kilo.internal",
-          fetch: listener ? undefined : createWorkerFetch(client),
+          // A wildcard bind's authority fails the account peer check; the local SDK talks to loopback.
+          url: listener ? loopbackUrl(listener.url) : "http://kilo.internal",
+          // The private listener carries the worker's Basic credentials, so it never uses a proxy.
+          fetch: listener ? directFetch : createWorkerFetch(client),
           headers: auth.headers,
           events: !listener || managedAccount ? createEventSource(client) : undefined,
         }

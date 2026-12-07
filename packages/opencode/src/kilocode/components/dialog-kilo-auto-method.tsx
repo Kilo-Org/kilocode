@@ -74,6 +74,14 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         .catch(() => undefined)
       if (managedCallback.signal.aborted) return
       completed = result?.data === true
+      if (completed) {
+        // A signed-out TUI cached the signed-out provider catalog; reload it now that the account is
+        // active, matching the legacy branch below. A refresh failure must not turn success into failure.
+        await sdk.client.instance.dispose().catch(() => undefined)
+        await sync.bootstrap().catch((error) => {
+          console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
+        })
+      }
       toast.show(
         completed
           ? { variant: "success", message: "Signed in to your Kilo personal account" }

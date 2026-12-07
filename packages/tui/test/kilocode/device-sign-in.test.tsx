@@ -53,12 +53,18 @@ for (const outcome of [
     const callback = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
     const wire: { path: string; method: string; query: string | null; body: unknown; signal: AbortSignal }[] = []
+    const catalog = { lists: 0, disposed: 0 }
     const calls = createFetch((url) => {
-      if (url.pathname === "/provider")
+      if (url.pathname === "/provider") {
+        catalog.lists++
         return json({ all: [{ id: "kilo", name: "Kilo Gateway" }], default: {}, connected: [] })
+      }
       if (url.pathname === "/provider/auth")
         return json({ kilo: [{ type: "oauth", label: "Kilo Gateway (Device Authorization)" }] })
-      if (url.pathname === "/instance/dispose") return json(true)
+      if (url.pathname === "/instance/dispose") {
+        catalog.disposed++
+        return json(true)
+      }
       return undefined
     })
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
@@ -228,8 +234,11 @@ for (const outcome of [
         })
       }
       if (outcome === "approved") {
+        const before = { ...catalog }
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
+        // A signed-out TUI cached the signed-out catalog; a successful managed sign-in reloads it.
+        await wait(() => catalog.disposed > before.disposed && catalog.lists > before.lists)
         expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
       } else {
         if (outcome === "denied") {
