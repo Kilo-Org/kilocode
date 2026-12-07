@@ -303,8 +303,11 @@ export const TuiThreadCommand = cmd({
         )
         process.exitCode = 1
       }
-      // A daemon renders the remote server's account state, so --hostname is irrelevant to it.
-      if (unsupportedBind && !(await KiloTuiThreadDaemon.available())) {
+      // Resolve daemon attachment once: a daemon renders the server's account state, so --hostname is
+      // irrelevant to it. Without a daemon, refuse a bind that cannot host managed sign-in before a
+      // worktree is created, and never probe again after one exists.
+      const attachment = await KiloTuiThreadDaemon.resolve()
+      if (unsupportedBind && attachment.daemon === undefined) {
         rejectUnsupportedBind()
         return
       }
@@ -333,14 +336,9 @@ export const TuiThreadCommand = cmd({
         return
       }
       const cwd = Filesystem.resolve(process.cwd())
-      // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled
-      if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start })) return
-      // kilocode_change end
-      // kilocode_change start - the daemon may have exited since the early probe: stand alone or refuse
-      if (unsupportedBind) {
-        rejectUnsupportedBind()
-        return
-      }
+      // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled;
+      // the resolved attachment is reused so no second probe can race the worktree setup
+      if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start }, attachment)) return
       // kilocode_change end
       const auth = KiloTuiThreadDaemon.workerAuth(managedAccount) // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
       // kilocode_change start - propagate stable run metadata and an explicit worker role

@@ -170,17 +170,6 @@ export function createDialogProviderOptions() {
             if (index == null) return
             const method = methods[index]
             if (method.type === "oauth") {
-              // kilocode_change start - managed device sign-in needs a loopback peer; cancel/confirm are
-              // loopback-only, so an attached remote TUI must not start an attempt it cannot cancel.
-              if (providerID === "kilo" && !KiloProvider.isLoopbackUrl(sdk.url)) {
-                toast.show({
-                  variant: "error",
-                  message:
-                    "Managed Kilo sign-in needs a loopback server. Run `kilo account login` on the server host.",
-                })
-                return
-              }
-              // kilocode_change end
               let inputs: Record<string, string> | undefined
               if (method.prompts?.length) {
                 const value = await PromptsMethod({
@@ -196,6 +185,16 @@ export function createDialogProviderOptions() {
               const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
               const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
               if (providerID === "kilo") {
+                // The managed server refuses enrollment from a peer it cannot cancel or confirm for
+                // (a remote or port-forwarded attach). Point the user at the server host instead.
+                if (KiloProvider.isNotAvailableInThisMode(result.error)) {
+                  toast.show({
+                    variant: "error",
+                    message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+                  })
+                  dialog.clear()
+                  return
+                }
                 const attemptID = result.data?.attemptID
                 const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)
                 if (attemptID !== undefined || failure) {

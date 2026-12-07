@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { isManagedKiloFailure, isSignInInProgress } from "@/kilocode/cli/cmd/tui/component/managed-failure"
+import {
+  isManagedKiloFailure,
+  isNotAvailableInThisMode,
+  isSignInInProgress,
+} from "@/kilocode/cli/cmd/tui/component/managed-failure"
 
 // Mirrors AccountFailureReason in @/kilocode/account/wire. The module's `satisfies` turns a wire
 // change into a typecheck error; this list pins the runtime result for every canonical reason.
@@ -35,6 +39,14 @@ test("a legacy or malformed error stays on the legacy path", () => {
   expect(isManagedKiloFailure({ data: { reason: 1 } })).toBe(false)
   expect(isManagedKiloFailure(undefined)).toBe(false)
   expect(isManagedKiloFailure("rate_limited")).toBe(false)
+})
+
+test("a peer refusal is recognized for the server-host guidance", () => {
+  expect(isNotAvailableInThisMode({ data: { reason: "not_available_in_this_mode" } })).toBe(true)
+  expect(isNotAvailableInThisMode({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })).toBe(true)
+  expect(isNotAvailableInThisMode({ data: { reason: "invalid_request" } })).toBe(false)
+  expect(isNotAvailableInThisMode({ data: { message: "x" } })).toBe(false)
+  expect(isNotAvailableInThisMode(undefined)).toBe(false)
 })
 
 test("only sign_in_in_progress keeps the running attempt's dialog", () => {

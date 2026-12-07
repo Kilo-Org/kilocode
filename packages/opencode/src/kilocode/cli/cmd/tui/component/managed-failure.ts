@@ -44,6 +44,14 @@ export function isManagedKiloFailure(error: unknown): boolean {
 }
 
 /**
+ * The managed server refuses enrollment from a peer it cannot cancel or confirm for (a remote or
+ * port-forwarded attach). The host must run `kilo account login` instead.
+ */
+export function isNotAvailableInThisMode(error: unknown): boolean {
+  return failureReason(error) === "not_available_in_this_mode"
+}
+
+/**
  * The managed Kilo wire refuses an authorize request while another attempt owns the sign-in with
  * `sign_in_in_progress`. That refusal belongs to the new attempt, so the caller keeps the running
  * attempt's dialog instead of clearing the stack. The legacy wire never answers this way.

@@ -42,7 +42,8 @@ for (const outcome of [
   "delayed managed failure after another dialog opened",
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
-  "attached non-loopback sign-in refused",
+  "managed sign-in unavailable on this peer",
+  "managed callback unavailable on this peer",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
@@ -58,7 +59,8 @@ for (const outcome of [
       outcome === "approved with a late catalog refresh"
     const failedRefresh = outcome === "approved with a failed catalog refresh"
     const lateRefresh = outcome === "approved with a late catalog refresh"
-    const remoteAttached = outcome === "attached non-loopback sign-in refused"
+    const peerRefusedAuthorize = outcome === "managed sign-in unavailable on this peer"
+    const peerRefusedCallback = outcome === "managed callback unavailable on this peer"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
@@ -97,12 +99,18 @@ for (const outcome of [
         signal: request.signal,
       })
       if (url.pathname.endsWith("/authorize")) {
+        // The managed server refuses enrollment from a peer it cannot cancel for.
+        if (peerRefusedAuthorize)
+          return json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
         if (wire.filter((item) => item.path.endsWith("/authorize")).length > 1) {
           return json({ name: "BadRequest", data: { reason: "sign_in_in_progress" } }, { status: 400 })
         }
         return authorization.promise
       }
-      if (url.pathname.endsWith("/callback")) return callback.promise
+      if (url.pathname.endsWith("/callback"))
+        return peerRefusedCallback
+          ? json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
+          : callback.promise
       if (request.method === "DELETE") return json(true)
       if (url.pathname === "/kilo/profile") {
         return json({
@@ -153,7 +161,8 @@ for (const outcome of [
                   <KVProvider>
                     <ToastProvider>
                       <SDKProvider
-                        url={remoteAttached ? "http://192.168.1.10:4096" : "http://127.0.0.1:4096"}
+                        // The legacy server is remote: the client must not gate sign-in on its URL.
+                        url={legacy ? "http://192.168.1.10:4096" : "http://127.0.0.1:4096"}
                         directory={directory}
                         fetch={fetch}
                         events={eventSource()}
@@ -187,11 +196,11 @@ for (const outcome of [
     try {
       await wait(() => app.captureCharFrame().includes("Kilo Gateway"))
       app.mockInput.pressEnter()
-      if (remoteAttached) {
-        // An attached TUI on a non-loopback server cannot cancel or confirm managed enrollment,
-        // so it refuses before starting an attempt instead of leaving one pending.
-        await wait(() => app.captureCharFrame().includes("loopback server"))
-        expect(wire).toHaveLength(0)
+      if (peerRefusedAuthorize) {
+        // The server refused the attempt for this peer; the client surfaces it and starts nothing.
+        await wait(() => app.captureCharFrame().includes("Managed Kilo sign-in must"))
+        expect(wire).toHaveLength(1)
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
         return
       }
@@ -232,6 +241,18 @@ for (const outcome of [
           instructions: "Sign-in code",
         }),
       )
+      if (peerRefusedCallback) {
+        // The callback is refused for this peer; the dialog says so and tears the attempt down.
+        await wait(
+          () =>
+            wire.some((item) => item.method === "DELETE") &&
+            app.captureCharFrame().includes("Managed Kilo sign-in must"),
+        )
+        expect(wire.slice(0, 2).map((item) => item.method)).toEqual(["POST", "POST"])
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(1)
+        expect(exited).toBeUndefined()
+        return
+      }
       if (legacy) {
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Fixture Organization"))

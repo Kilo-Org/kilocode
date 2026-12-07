@@ -850,3 +850,60 @@ async function enrollWithLegacy(reconnect: boolean) {
     await rm(root, { recursive: true, force: true })
   }
 }
+
+linux(
+  "managed oauth refuses a peer whose Host cannot cancel or confirm",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "kilo-uts-oauth-peer-"))
+    let child: ReturnType<typeof serve> | undefined
+    try {
+      child = serve(root, {
+        KILO_API_URL: "http://127.0.0.1:1",
+        KILO_CLI_TOKEN_ISSUER: "uts",
+        KILO_CLI_MANAGED_ACCOUNT_WIRE: "1",
+        KILO_SERVER_PASSWORD: password,
+      })
+      const base = await listening(child.stdout)
+      // A forwarded 127.0.0.1:<localPort> reaches the server with a Host the socket cannot match.
+      const forged = { host: "127.0.0.1:1" }
+      const authorize = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/authorize",
+        "POST",
+        { method: 0 },
+        basic(password),
+        forged,
+      )
+      expect(authorize.status).toBe(400)
+      expect(await authorize.json()).toEqual({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+      const callback = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/callback",
+        "POST",
+        { method: 0, attemptID: "fixture" },
+        basic(password),
+        forged,
+      )
+      expect(callback.status).toBe(400)
+      expect(await callback.json()).toEqual({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+      // A real loopback peer is not refused by the peer check: validation runs and reports the body.
+      const loopback = await request(
+        base,
+        root,
+        "/provider/kilo/oauth/authorize",
+        "POST",
+        { method: 1 },
+        basic(password),
+      )
+      expect(loopback.status).toBe(400)
+      expect(await loopback.json()).toEqual({ name: "BadRequest", data: { reason: "invalid_request" } })
+    } finally {
+      child?.kill()
+      await child?.exited
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  20_000,
+)

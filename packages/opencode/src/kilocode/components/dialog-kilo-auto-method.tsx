@@ -15,6 +15,7 @@ import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
 import { DialogKiloOrganization } from "./dialog-kilo-organization.js"
 import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
+import { isNotAvailableInThisMode } from "@/kilocode/cli/cmd/tui/component/managed-failure"
 
 // These types are OpenCode-internal and imported at runtime
 type UseTheme = any
@@ -74,10 +75,16 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         .catch(() => undefined)
       if (managedCallback.signal.aborted) return
       completed = result?.data === true
+      const blocked = result?.error !== undefined && isNotAvailableInThisMode(result.error)
       toast.show(
         completed
           ? { variant: "success", message: "Signed in to your Kilo personal account" }
-          : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
+          : blocked
+            ? {
+                variant: "error",
+                message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+              }
+            : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
       )
       // Close this dialog before the refresh await. The user can open another dialog while the
       // refresh is pending, and a late clear must never close that one.

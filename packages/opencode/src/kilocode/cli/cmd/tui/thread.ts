@@ -64,13 +64,16 @@ export namespace KiloTuiThreadDaemon {
     }
   }
 
-  // Lets the CLI validate standalone-only options before it creates a worktree or spawns a worker.
-  export async function available() {
-    return (await DaemonClient.maybe()) !== undefined
+  /** Daemon attachment resolved once, so the caller can validate standalone-only options before
+   *  it creates a worktree and then attach without a second probe. */
+  export type AttachSource = { daemon: DaemonClient.Connection | undefined }
+
+  export async function resolve(): Promise<AttachSource> {
+    return { daemon: await DaemonClient.maybe() }
   }
 
-  export async function attach(input: Input) {
-    const daemon = await DaemonClient.maybe()
+  export async function attach(input: Input, source?: AttachSource) {
+    const daemon = source === undefined ? await DaemonClient.maybe() : source.daemon
     if (!daemon) return false
 
     const prompt = await input.input()
