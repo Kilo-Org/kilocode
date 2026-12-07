@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [v2]
     paths:
+      - package.json
       - .github/workflows/native-key-custody.yml
       - packages/kilo-cli/src/account/custody/**
       - packages/kilo-cli/test/account-custody/**
