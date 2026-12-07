@@ -6,6 +6,7 @@ import { KiloShutdown } from "@/kilocode/cli/shutdown"
 import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
+  ArenaCommand,
   AutoCommand,
   CheckinCommand,
   CloudCommand,
@@ -13,6 +14,7 @@ import {
   DaemonCommand,
   DevAliasCommand,
   DevSetupCommand,
+  GatewayCommand,
   KiloConsoleCommand,
   ProfileCommand,
   PromoCommand,
@@ -57,6 +59,8 @@ export namespace KiloCli {
       .command(CheckinCommand)
       .command(RankCommand)
       .command(PromoCommand)
+      .command(ArenaCommand)
+      .command(GatewayCommand)
       .command(RemoteCommand)
       .command(DaemonCommand)
       .command(ConfigCLICommand)

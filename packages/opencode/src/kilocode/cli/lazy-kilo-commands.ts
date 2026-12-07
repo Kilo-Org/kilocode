@@ -48,6 +48,18 @@ export const PromoCommand = lazy({
   load: async () => (await import("@/kilocode/cli/cmd/promo")).PromoCommand,
 })
 
+export const ArenaCommand = lazy({
+  command: "arena",
+  describe: "Kilo Arena: blind model battles, TTFT measurement, voting, and the Elo leaderboard",
+  load: async () => (await import("@/kilocode/cli/cmd/arena")).ArenaCommand,
+})
+
+export const GatewayCommand = lazy({
+  command: "gateway",
+  describe: "Kilo Gateway: routing tiers, rate limits, circuit breakers, and downgrade detection",
+  load: async () => (await import("@/kilocode/cli/cmd/gateway")).GatewayCommand,
+})
+
 export const AutoCommand = lazy({
   command: "auto",
   describe: "custom auto routers: register client models and run client evals",
