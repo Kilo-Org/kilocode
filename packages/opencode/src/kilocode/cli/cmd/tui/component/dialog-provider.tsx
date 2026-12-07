@@ -12,6 +12,7 @@ import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
 export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
 export { isManagedKiloFailure, isSignInInProgress } from "./managed-failure"
+export { isLoopbackUrl } from "../local-transport"
 
 // ---------------------------------------------------------------------------
 // Failed-state gutter/description helpers

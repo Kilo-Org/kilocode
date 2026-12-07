@@ -7,6 +7,21 @@
 // carries only `url`, so derive the loopback authority from it. A loopback bind is left alone; a
 // concrete non-loopback bind cannot reach loopback at all, so it is refused before startup.
 
+/** A host a client can reach over loopback. */
+export function isLoopbackHost(hostname: string): boolean {
+  if (hostname === "localhost" || hostname === "::1" || hostname === "[::1]") return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+}
+
+/** Whether the account server this client talks to is the local process. */
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    return isLoopbackHost(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Account mutations are loopback-only: `isLocalAccountPeer` requires a loopback socket address and
  * a matching `Host`. A wildcard bind (and reconnecting over its loopback authority) and a loopback
@@ -15,8 +30,7 @@
  */
 export function loopbackCapableBind(hostname: string): boolean {
   if (hostname === "0.0.0.0" || hostname === "::" || hostname === "[::]") return true
-  if (hostname === "localhost" || hostname === "::1" || hostname === "[::1]") return true
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  return isLoopbackHost(hostname)
 }
 
 export function loopbackUrl(bound: string): string {

@@ -170,6 +170,17 @@ export function createDialogProviderOptions() {
             if (index == null) return
             const method = methods[index]
             if (method.type === "oauth") {
+              // kilocode_change start - managed device sign-in needs a loopback peer; cancel/confirm are
+              // loopback-only, so an attached remote TUI must not start an attempt it cannot cancel.
+              if (providerID === "kilo" && !KiloProvider.isLoopbackUrl(sdk.url)) {
+                toast.show({
+                  variant: "error",
+                  message:
+                    "Managed Kilo sign-in needs a loopback server. Run `kilo account login` on the server host.",
+                })
+                return
+              }
+              // kilocode_change end
               let inputs: Record<string, string> | undefined
               if (method.prompts?.length) {
                 const value = await PromptsMethod({

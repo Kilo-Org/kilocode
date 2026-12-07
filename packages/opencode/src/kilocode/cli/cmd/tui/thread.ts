@@ -64,6 +64,11 @@ export namespace KiloTuiThreadDaemon {
     }
   }
 
+  // Lets the CLI validate standalone-only options before it creates a worktree or spawns a worker.
+  export async function available() {
+    return (await DaemonClient.maybe()) !== undefined
+  }
+
   export async function attach(input: Input) {
     const daemon = await DaemonClient.maybe()
     if (!daemon) return false

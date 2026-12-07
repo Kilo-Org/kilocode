@@ -88,6 +88,12 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         // dispose the instance: the callback already disposed it and that event resyncs the store.
         await sync.bootstrap({ fatal: false }).catch((error) => {
           console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
+          // The account is signed in; only the picker is stale. Say so, and give the user the one
+          // recovery step that reloads the provider/model catalog.
+          toast.show({
+            variant: "warning",
+            message: "Signed in, but the model catalog did not refresh. Restart the TUI to load your models.",
+          })
         })
       }
       return

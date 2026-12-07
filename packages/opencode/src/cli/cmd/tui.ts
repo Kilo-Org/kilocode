@@ -292,6 +292,24 @@ export const TuiThreadCommand = cmd({
       }
       // kilocode_change end
 
+      // kilocode_change start - validate the bind before creating a worktree or spawning the worker
+      const network = resolveNetworkOptionsNoConfig(args)
+      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
+      const managedAccount = !external
+      const unsupportedBind = external && !loopbackCapableBind(network.hostname)
+      const rejectUnsupportedBind = () => {
+        UI.error(
+          `Managed Kilo sign-in cannot cancel or confirm on ${network.hostname}. Use --hostname 127.0.0.1 or 0.0.0.0; \`kilo account login\` signs in without the TUI.`,
+        )
+        process.exitCode = 1
+      }
+      // A daemon renders the remote server's account state, so --hostname is irrelevant to it.
+      if (unsupportedBind && !(await KiloTuiThreadDaemon.available())) {
+        rejectUnsupportedBind()
+        return
+      }
+      // kilocode_change end
+
       // Resolve relative --project paths from PWD, then use the real cwd after
       // chdir so the thread and worker share the same directory key.
       // kilocode_change start - `--worktree <name>` creates/reuses a worktree; resuming
@@ -315,21 +333,12 @@ export const TuiThreadCommand = cmd({
         return
       }
       const cwd = Filesystem.resolve(process.cwd())
-      // kilocode_change start - the account is managed, so a standalone TUI needs a real authenticated loopback peer;
-      // explicit network options keep the listener the caller asked for
-      const network = resolveNetworkOptionsNoConfig(args)
-      const external = hasArg("--port") || hasArg("--hostname") || network.mdns === true
-      const managedAccount = !external
-      // kilocode_change end
       // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled
       if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start })) return
       // kilocode_change end
-      // kilocode_change start - managed sign-in can only cancel/confirm over a loopback peer
-      if (external && !loopbackCapableBind(network.hostname)) {
-        UI.error(
-          `Managed Kilo sign-in cannot cancel or confirm on ${network.hostname}. Use --hostname 127.0.0.1 or 0.0.0.0; \`kilo account login\` signs in without the TUI.`,
-        )
-        process.exitCode = 1
+      // kilocode_change start - the daemon may have exited since the early probe: stand alone or refuse
+      if (unsupportedBind) {
+        rejectUnsupportedBind()
         return
       }
       // kilocode_change end

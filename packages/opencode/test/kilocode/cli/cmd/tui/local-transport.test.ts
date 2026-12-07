@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { directFetch, loopbackCapableBind, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport"
+import { directFetch, isLoopbackHost, isLoopbackUrl, loopbackCapableBind, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport"
 
 test("a wildcard listener authority becomes its loopback authority", () => {
   // Account mutations require a loopback Host/socket pair, which a wildcard bind cannot produce.
@@ -26,6 +26,22 @@ test("only a wildcard or loopback bind can host managed sign-in", () => {
   expect(loopbackCapableBind("10.0.0.5")).toBe(false)
   expect(loopbackCapableBind("build.internal")).toBe(false)
   expect(loopbackCapableBind("")).toBe(false)
+})
+
+test("loopback hosts and the account server URL are recognized", () => {
+  for (const host of ["127.0.0.1", "127.10.20.30", "localhost", "::1", "[::1]"]) {
+    expect(isLoopbackHost(host), host).toBe(true)
+  }
+  for (const host of ["0.0.0.0", "::", "192.168.1.10", "kilo.example.com", ""]) {
+    expect(isLoopbackHost(host), host).toBe(false)
+  }
+  // An attached TUI must decide from the endpoint it talks to, not from a bind option.
+  expect(isLoopbackUrl("http://127.0.0.1:4096")).toBe(true)
+  expect(isLoopbackUrl("http://localhost:4096/x")).toBe(true)
+  expect(isLoopbackUrl("http://[::1]:4096")).toBe(true)
+  expect(isLoopbackUrl("http://192.168.1.10:4096")).toBe(false)
+  expect(isLoopbackUrl("https://kilo.example.com")).toBe(false)
+  expect(isLoopbackUrl("not a url")).toBe(false)
 })
 
 test("the private listener fetch connects directly with the SDK's long-request options", async () => {

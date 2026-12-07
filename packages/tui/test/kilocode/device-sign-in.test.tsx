@@ -42,6 +42,7 @@ for (const outcome of [
   "delayed managed failure after another dialog opened",
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
+  "attached non-loopback sign-in refused",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
@@ -57,6 +58,7 @@ for (const outcome of [
       outcome === "approved with a late catalog refresh"
     const failedRefresh = outcome === "approved with a failed catalog refresh"
     const lateRefresh = outcome === "approved with a late catalog refresh"
+    const remoteAttached = outcome === "attached non-loopback sign-in refused"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
@@ -150,7 +152,12 @@ for (const outcome of [
                 <ArgsProvider>
                   <KVProvider>
                     <ToastProvider>
-                      <SDKProvider url="http://test" directory={directory} fetch={fetch} events={eventSource()}>
+                      <SDKProvider
+                        url={remoteAttached ? "http://192.168.1.10:4096" : "http://127.0.0.1:4096"}
+                        directory={directory}
+                        fetch={fetch}
+                        events={eventSource()}
+                      >
                         <PermissionProvider>
                           <ProjectProvider>
                             <ExitProvider
@@ -180,6 +187,14 @@ for (const outcome of [
     try {
       await wait(() => app.captureCharFrame().includes("Kilo Gateway"))
       app.mockInput.pressEnter()
+      if (remoteAttached) {
+        // An attached TUI on a non-loopback server cannot cancel or confirm managed enrollment,
+        // so it refuses before starting an attempt instead of leaving one pending.
+        await wait(() => app.captureCharFrame().includes("loopback server"))
+        expect(wire).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
       await wait(() => wire.length === 1)
       expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", method: "POST", body: { method: 0 } })
       if (dismissal || legacy) {
@@ -251,9 +266,19 @@ for (const outcome of [
       if (approved) {
         const before = { ...catalog }
         callback.resolve(json(true))
-        await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
-        // A signed-out TUI cached the signed-out catalog; a successful managed sign-in reloads it.
-        await wait(() => catalog.lists > before.lists)
+        if (failedRefresh) {
+          // The failed refresh replaces the transient success toast with the warning, so wait for
+          // the durable outcome instead of racing the two toasts.
+          await wait(
+            () =>
+              catalog.lists > before.lists &&
+              app.captureCharFrame().includes("model catalog did not refresh"),
+          )
+        } else {
+          await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
+          // A signed-out TUI cached the signed-out catalog; a successful managed sign-in reloads it.
+          await wait(() => catalog.lists > before.lists)
+        }
         if (lateRefresh) {
           // The owned dialog closed before the refresh; another dialog opened during the pending
           // refresh must survive it.
