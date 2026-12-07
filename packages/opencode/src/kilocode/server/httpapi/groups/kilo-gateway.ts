@@ -14,6 +14,7 @@ import { AccountContextError, ClientContext, WorkDenied } from "@/kilocode/permi
 
 const root = "/kilo"
 const ContextQuery = Schema.Struct({ ...WorkspaceRoutingQueryFields, refresh: Schema.optional(QueryBoolean) })
+const Scope = Schema.optional(Schema.Literal("policy"))
 
 export const Organization = Schema.Struct({
   id: Schema.String,
@@ -45,6 +46,7 @@ export const ProfileWithBalance = Schema.Struct({
   balance: Schema.NullOr(Balance),
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
+  policyOrganization: Schema.optional(Schema.Literal(true)),
   accountVersion: Schema.optional(Schema.NullOr(Schema.String)),
   clientContext: Schema.optional(ClientContext),
   workDenied: Schema.optional(WorkDenied),
@@ -55,6 +57,7 @@ export const AuthStatus = Schema.Struct({
   type: Schema.optional(Schema.Literals(["api", "oauth"])),
   organizationId: Schema.optional(Schema.String),
   uts: Schema.optional(AccountState),
+  legacyAccount: Schema.optional(Schema.Boolean), // kilocode_change - Kilo auth entry presence only
   clientContext: Schema.optional(ClientContext),
   workDenied: Schema.optional(WorkDenied),
 })
@@ -223,7 +226,7 @@ export const KiloGatewayApi = HttpApi.make("kilo")
     HttpApiGroup.make("kilo")
       .add(
         HttpApiEndpoint.get("profile", KiloGatewayPaths.profile, {
-          query: ContextQuery,
+          query: Schema.Struct({ ...ContextQuery.fields, scope: Scope }),
           success: described(ProfileWithBalance, "Profile data"),
           error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, ManagedAccountApiError, AccountUnavailable],
         }).annotateMerge(
@@ -301,15 +304,22 @@ export const KiloGatewayApi = HttpApi.make("kilo")
           }),
         ),
         HttpApiEndpoint.post("organization", KiloGatewayPaths.organization, {
-          query: WorkspaceRoutingQuery,
+          query: { ...WorkspaceRoutingQueryFields, scope: Scope },
           payload: OrganizationBody,
           success: described(Schema.Boolean, "Organization updated successfully"),
-          error: [HttpApiError.BadRequest, HttpApiError.Unauthorized, AccountUnavailable, AccountContextError],
+          error: [
+            HttpApiError.BadRequest,
+            HttpApiError.Unauthorized,
+            HttpApiError.Forbidden,
+            AccountUnavailable,
+            AccountContextError,
+            ManagedAccountApiError,
+          ],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "kilo.organization.set",
             summary: "Update Kilo Gateway organization",
-            description: "Switch to a different Kilo Gateway organization",
+            description: "Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.",
           }),
         ),
         HttpApiEndpoint.get("cloudSessions", KiloGatewayPaths.cloudSessions, {

@@ -220,6 +220,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自動核准已啟用。權限請求將自動獲准。",
   "prompt.action.autoApprove.disabled": "自動核准已停用。點擊以自動核准權限請求。",
   "prompt.action.autoApprove.sandboxExcluded": "離開沙盒的提示一律被排除。",
+  "prompt.action.autoApprove.managed": "你的組織要求手動核准。已儲存的設定維持不變。",
+  "prompt.action.autoApprove.unavailable": "在驗證權限政策之前，無法使用自動核准。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "你的組織不允許使用「不受限制」模式。",
   "prompt.action.enhanceDescription":
     "「強化提示詞」按鈕可透過提供額外內容、說明或改寫來協助改善提示詞。試著在這裡輸入提示詞，再點選一次按鈕以了解其運作方式。",
   "prompt.action.sandbox.enable": "啟用沙盒",
@@ -287,6 +290,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "這會移除檔案系統和網路限制，執行整條命令，且僅限此命令。Git 必須寫入 .git，該路徑在沙盒中為唯讀，且在連結的 worktree 中位於該 worktree 之外。Bash 允許規則和自動核准永遠不會自動核准此提示。",
   "ui.permission.manageAutoApprove": "管理自動核准規則",
+  "ui.permission.managedApproval": "你的組織要求針對本次操作進行一次性核准。",
   "ui.permission.reject": "拒絕",
   "ui.permission.feedbackPlaceholder": "告訴 Kilo 應該如何修改",
   "ui.permission.feedbackHint": "按 Enter 拒絕，按 Esc 取消",
@@ -431,6 +435,8 @@ export const dict = {
   "settings.providers.section.popular": "熱門供應商",
   "settings.providers.select.placeholder": "選擇供應商...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "您的組織限制使用本機設定的認證資訊進行推論。請在目前的情境中選擇組織提供的模型。",
   "settings.providers.tag.environment": "環境",
   "settings.providers.tag.config": "設定",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -635,9 +641,6 @@ export const dict = {
   "profile.unavailable": "無法載入你的 Kilo 個人資料。Kilo 目前可能無法連線。",
   "profile.stale": "無法重新整理你的個人資料。正在顯示上次載入的資訊。",
   "profile.action.login": "使用 Kilo Code 登入",
-  "profile.reconnect.title": "Kilo 帳戶模式",
-  "profile.reconnect.description": "重新連接 Kilo，將此帳戶移轉到新的安全登入方式。你的帳戶保持不變。",
-  "profile.reconnect.action": "重新連接 Kilo",
   "profile.reconnect.confirm.title": "這是你的 Kilo 帳戶嗎？",
   "profile.reconnect.confirm.description":
     "Kilo 無法驗證此裝置上儲存的帳戶，因此檢查了你登入所用的帳戶。核准後將保留同一帳戶。",
@@ -748,6 +751,7 @@ export const dict = {
   "session.costAlert.header": "工作階段費用提醒",
   "session.costAlert.continue": "繼續",
   "session.costAlert.question": "此工作階段剛剛超過每工作階段提醒門檻 {{limit}}，目前費用為 {{cost}}。是否繼續？",
+  "session.costAlert.question.hidden": "此工作階段的費用已達提醒門檻。是否繼續？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "取消",
@@ -1225,6 +1229,13 @@ export const dict = {
   "settings.providers.notSet": "未設定（使用伺服器預設值）",
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人帳戶",
+  "profile.policyOrganization": "組織原則",
+  "profile.policyOrganization.hint":
+    "選取的組織決定本機套用的原則，以及 Kilo Gateway 中可使用的模型。Kilo Gateway 的請求和計費都歸屬於該組織。雲端歷程記錄維持不變。",
+  "profile.policyOrganization.switchFailed": "無法確認組織原則已變更。",
+  "profile.policyOrganization.denied": "組織原則變更未在瀏覽器中獲得核准。",
+  "profile.policyOrganization.expired": "瀏覽器中的核准要求已逾期。請再試一次變更組織原則。",
+  "profile.policyOrganization.accountMismatch": "請在瀏覽器中使用與 VS Code 相同的 Kilo 帳戶核准這項變更。",
   "profile.switchingAccount": "正在切換帳戶…",
   "profile.unavailableAccount": "無法使用的帳戶",
   "profile.switchFailed": "無法確認帳戶切換。",

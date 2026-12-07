@@ -114,7 +114,6 @@ const Harness = () => {
           profileData={server.profileData()}
           profileStatus={server.profileStatus()}
           deviceAuth={server.deviceAuth()}
-          reconnectAvailable={server.reconnectAvailable()}
           reconnectConfirm={server.reconnectConfirm()}
           onReconnect={server.startReconnect}
           onConfirmReconnect={server.confirmReconnect}
@@ -254,19 +253,21 @@ try {
 
   const managed = { name: "BadRequest", data: { reason: "rate_limited", retryAfterSeconds: 37 } }
 
-  // An eligible legacy account has no managed profile (the CLI answers 401), so Reconnect must render
-  // in the signed-out state too, not only over an existing profile.
-  await push({ type: "reconnectAvailability", available: true })
-  const eligible = root.querySelector('[data-testid="profile"]')?.textContent ?? ""
-  assert.equal(eligible.includes("Reconnect Kilo"), true, "Signed-out eligible users must see Reconnect Kilo")
+  await push({ type: "profileData", data: null })
+  const profile = root.querySelector('[data-testid="profile"]')
+  const buttons = () => [...(profile?.querySelectorAll("button") ?? [])]
+  const login = buttons().find((candidate) => candidate.textContent?.trim() === "Login with Kilo Code")
+  assert(login, "Legacy-only users must be offered a fresh sign-in")
+  assert.equal(profile?.textContent?.includes("Reconnect Kilo"), false)
+  login.click()
+  assert.deepEqual(posted.at(-1), { type: "login" })
+  await push({ type: "deviceAuthCancelled" })
 
   await push({
     type: "reconnectConfirmRequired",
     attemptID: "exact-confirm",
     account: { email: "verified@example.test" },
   })
-  const profile = root.querySelector('[data-testid="profile"]')
-  const buttons = () => [...(profile?.querySelectorAll("button") ?? [])]
   const confirm = buttons().find((candidate) => candidate.textContent?.trim().startsWith("Reconnect as"))
   assert(confirm, "the exact chooser must offer confirmation")
   confirm.click()

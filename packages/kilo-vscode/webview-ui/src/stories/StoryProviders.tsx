@@ -245,6 +245,7 @@ export function mockSessionValue(overrides?: {
     selectModel: noop,
     trackScopes: () => noop,
     costBreakdown: () => [],
+    showsUsageCosts: () => false,
     contextUsage: () => undefined,
     modelUsage: () => undefined,
     agents: () => [{ name: "code", description: "Code mode", mode: "primary" as const }],

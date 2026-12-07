@@ -1,23 +1,23 @@
 /**
  * AccountSwitcher component
- * Dropdown for switching between personal and organization accounts.
- * Placed in the welcome screen header, matching the legacy OrganizationSelector pattern.
- * Visible only when the user is logged in and belongs to at least one organization.
+ * Welcome header chooser for managed policy scope or legacy account selection.
  */
 
-import { Component, createSignal, createMemo, createEffect, For, Show, onCleanup } from "solid-js"
+import { Component, createSignal, createMemo, createEffect, createUniqueId, For, Show, onCleanup } from "solid-js"
+import { CardDescription } from "@kilocode/kilo-ui/card"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
 import { useServer } from "../../context/server"
 import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
 import { BalanceChip } from "./BalanceChip"
 import type { OrganizationSwitchResultMessage } from "../../types/messages"
+import { allowsPersonal, switchError } from "../profile/organization"
 
 /** One request lifecycle: idle, awaiting its correlated result, or failed with its target kept for retry. */
 type Switch =
   | { kind: "idle" }
-  | { kind: "switching"; requestID: string; target: string | null; origin: string | null }
-  | { kind: "failed"; message: string; target: string | null; origin: string | null }
+  | { kind: "switching"; requestID: string; target: string | null }
+  | { kind: "failed"; result: OrganizationSwitchResultMessage; target: string | null; origin: string | null }
 
 export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   const server = useServer()
@@ -25,12 +25,14 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
   const [current, setSwitch] = createSignal<Switch>({ kind: "idle" })
+  const hint = createUniqueId()
   let ref: HTMLDivElement | undefined
 
   const profile = () => server.profileData()
   const orgs = () => profile()?.profile.organizations ?? []
-  const personal = () => profile()?.profile.hasPersonalAccount !== false
-  /** The account context the platform is scoped to; `null` means personal. */
+  const policy = () => profile()?.policyOrganization === true
+  const personal = () => allowsPersonal(profile())
+  /** The profile's selected policy scope (or the legacy Gateway organization). */
   const active = () => profile()?.currentOrgId ?? null
   const visible = () => (!!profile() && (orgs().length > 0 || active() !== null)) || current().kind !== "idle"
 
@@ -39,16 +41,20 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   const label = createMemo(() => {
     const org = selected()
     if (org) return org.name
-    return language.t(active() === null ? "profile.personalAccount" : "profile.unavailableAccount")
+    return language.t(
+      active() === null && (!policy() || personal()) ? "profile.personalAccount" : "profile.unavailableAccount",
+    )
   })
 
   const failure = createMemo(() => {
     const state = current()
     if (state.kind !== "failed") return undefined
-    return state.message || language.t("profile.switchFailed")
+    return switchError(state.result, language.t, policy())
   })
 
+  const scope = () => `${language.t("profile.policyOrganization")}: ${label()}`
   const title = createMemo(() => {
+    if (policy()) return failure() ?? scope()
     if (current().kind === "switching") return language.t("profile.switchingAccount")
     const failed = failure()
     if (failed) return failed
@@ -62,11 +68,11 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   function settle(result: OrganizationSwitchResultMessage) {
     const state = current()
     if (state.kind !== "switching" || state.requestID !== result.requestID) return
-    if (result.ok) {
+    if (result.ok || result.cancelled) {
       setSwitch({ kind: "idle" })
       return
     }
-    setSwitch({ kind: "failed", message: result.error ?? "", target: state.target, origin: state.origin })
+    setSwitch({ kind: "failed", result, target: state.target, origin: active() })
   }
 
   const unsubscribe = vscode.onMessage((message) => {
@@ -83,11 +89,7 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
       if (current().kind !== "idle") setSwitch({ kind: "idle" })
       return
     }
-    // A failed attempt ends only when a later profile read shows an account
-    // other than the one it started from: a push that still reports the origin
-    // leaves the attempt unconfirmed, while any other account means the applied
-    // context moved on (here or in the other surface), so a stale alert and a
-    // redundant retry cannot survive.
+    // Clear a failure only if a later profile moves on from the selection shown at failure.
     const state = current()
     if (state.kind === "failed" && (message.data.currentOrgId ?? null) !== state.origin) setSwitch({ kind: "idle" })
   })
@@ -95,7 +97,7 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
 
   function submit(target: string | null) {
     const requestID = crypto.randomUUID()
-    setSwitch({ kind: "switching", requestID, target, origin: active() })
+    setSwitch({ kind: "switching", requestID, target })
     vscode.postMessage({ type: "setOrganization", organizationId: target, requestID })
   }
 
@@ -107,8 +109,18 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
 
   function retry() {
     const state = current()
-    if (state.kind !== "failed") return
+    if (state.kind !== "failed" || !canRetry()) return
     submit(state.target)
+  }
+
+  function canRetry() {
+    const state = current()
+    return (
+      state.kind === "failed" &&
+      (!policy() ||
+        (state.target !== active() &&
+          (state.target === null ? personal() : orgs().some((org) => org.id === state.target))))
+    )
   }
 
   // Close on Escape or outside click
@@ -135,91 +147,114 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   return (
     <Show when={visible()}>
       <div class={`account-switcher ${props.class ?? ""}`} ref={ref}>
-        <button
-          type="button"
-          class={`account-switcher-trigger ${busy() ? "account-switcher-switching" : ""}`}
-          onClick={() => setOpen((v) => !v)}
-          disabled={busy()}
-          aria-haspopup="listbox"
-          aria-expanded={open()}
-          aria-busy={busy()}
-          title={title()}
-        >
-          <span class="account-switcher-label">{label()}</span>
-          <BalanceChip class="account-switcher-balance" />
-          <span class="account-switcher-badges">
-            <Show when={selected() && !busy()}>
-              <span class="account-switcher-role">{selected()!.role.toUpperCase()}</span>
+        <div class="account-switcher-row">
+          <button
+            type="button"
+            class={`account-switcher-trigger ${busy() ? "account-switcher-switching" : ""}`}
+            onClick={() => setOpen((v) => !v)}
+            disabled={busy()}
+            aria-haspopup="listbox"
+            aria-expanded={open()}
+            aria-busy={busy()}
+            aria-label={policy() ? scope() : undefined}
+            title={title()}
+          >
+            <span class="account-switcher-label">{label()}</span>
+            <Show when={!policy()}>
+              <BalanceChip class="account-switcher-balance" />
             </Show>
-            <Show
-              when={busy()}
-              fallback={
-                <svg
-                  class={`account-switcher-chevron ${open() ? "open" : ""}`}
-                  viewBox="0 0 12 12"
-                  fill="none"
-                  stroke="rgb(156 163 175)"
-                  aria-hidden="true"
-                >
-                  <path d="M3 4.5L6 7.5L9 4.5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              }
-            >
-              <Spinner style={{ width: "12px", height: "12px" }} />
-            </Show>
-          </span>
-        </button>
+            <span class="account-switcher-badges">
+              <Show when={selected() && !busy()}>
+                <span class="account-switcher-role">{selected()!.role.toUpperCase()}</span>
+              </Show>
+              <Show
+                when={busy()}
+                fallback={
+                  <svg
+                    class={`account-switcher-chevron ${open() ? "open" : ""}`}
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    stroke="rgb(156 163 175)"
+                    aria-hidden="true"
+                  >
+                    <path d="M3 4.5L6 7.5L9 4.5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                }
+              >
+                <Spinner style={{ width: "12px", height: "12px" }} />
+              </Show>
+            </span>
+          </button>
+          <Show when={policy()}>
+            <BalanceChip class="account-switcher-balance" />
+          </Show>
+        </div>
 
         <Show when={failure()}>
           {(message) => (
             <div class="account-switcher-error" role="alert">
-              <span class="account-switcher-error-text">{message()}</span>
-              <button type="button" class="account-switcher-retry" onClick={retry}>
-                {language.t("common.retry")}
-              </button>
+              <span class="account-switcher-error-text" classList={{ "account-switcher-policy-error": policy() }}>
+                {message()}
+              </span>
+              <Show when={canRetry()}>
+                <button type="button" class="account-switcher-retry" onClick={retry}>
+                  {language.t("common.retry")}
+                </button>
+              </Show>
             </div>
           )}
         </Show>
 
         <Show when={open() && !busy()}>
-          <div class="account-switcher-dropdown" role="listbox" aria-label="Account">
-            <Show when={personal()}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={active() === null}
-                class="account-switcher-item"
-                onClick={() => pick(null)}
-              >
-                <span class="account-switcher-item-name">{language.t("profile.personalAccount")}</span>
-              </button>
+          <div class="account-switcher-dropdown">
+            <Show when={policy()}>
+              <CardDescription id={hint} class="account-switcher-hint">
+                {language.t("profile.policyOrganization.hint")}
+              </CardDescription>
             </Show>
-            <For each={orgs()}>
-              {(org) => (
+            <div
+              role="listbox"
+              aria-label={policy() ? language.t("profile.policyOrganization") : "Account"}
+              aria-describedby={policy() ? hint : undefined}
+            >
+              <Show when={personal()}>
                 <button
                   type="button"
                   role="option"
-                  aria-selected={active() === org.id}
+                  aria-selected={active() === null}
                   class="account-switcher-item"
-                  onClick={() => pick(org.id)}
+                  onClick={() => pick(null)}
                 >
-                  <span class="account-switcher-item-name">{org.name}</span>
-                  <span class="account-switcher-role">{org.role.toUpperCase()}</span>
+                  <span class="account-switcher-item-name">{language.t("profile.personalAccount")}</span>
                 </button>
-              )}
-            </For>
-            <Show when={active() !== null && !selected()}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={true}
-                class="account-switcher-item"
-                disabled
-                title={language.t("profile.unavailableAccount")}
-              >
-                <span class="account-switcher-item-name">{language.t("profile.unavailableAccount")}</span>
-              </button>
-            </Show>
+              </Show>
+              <For each={orgs()}>
+                {(org) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={active() === org.id}
+                    class="account-switcher-item"
+                    onClick={() => pick(org.id)}
+                  >
+                    <span class="account-switcher-item-name">{org.name}</span>
+                    <span class="account-switcher-role">{org.role.toUpperCase()}</span>
+                  </button>
+                )}
+              </For>
+              <Show when={!policy() && active() !== null && !selected()}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={true}
+                  class="account-switcher-item"
+                  disabled
+                  title={language.t("profile.unavailableAccount")}
+                >
+                  <span class="account-switcher-item-name">{language.t("profile.unavailableAccount")}</span>
+                </button>
+              </Show>
+            </div>
           </div>
         </Show>
       </div>

@@ -707,6 +707,7 @@ const layer = Layer.effect(
             })
             KiloSessionProcessor.trackStep({
               sessionID: ctx.sessionID,
+              messageID: ctx.assistantMessage.id,
               model: ctx.model,
               tokens: usage.tokens,
               cost: usage.cost,

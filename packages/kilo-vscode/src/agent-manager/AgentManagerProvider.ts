@@ -768,10 +768,18 @@ export class AgentManagerProvider implements Disposable {
     }
 
     if (m.type === "abort") {
-      this.host.capture("Agent Manager Session Stopped", {
-        source: PLATFORM,
-        sessionId: m.sessionID,
-      })
+      const state = this.getStateManager()
+      const session = state?.getSession(m.sessionID)
+      const directory = session?.worktreeId ? state?.getWorktree(session.worktreeId)?.path : undefined
+      const route = directory ?? this.panel?.sessions.getSessionDirectories().get(m.sessionID)
+      if (!route || this.panel?.sessions.isSessionRouteAmbiguous?.(m.sessionID)) return msg
+      this.host.capture(
+        "Agent Manager Session Stopped",
+        {
+          source: PLATFORM,
+        },
+        { id: m.sessionID, directory: route },
+      )
       return msg
     }
 
@@ -1120,7 +1128,7 @@ export class AgentManagerProvider implements Disposable {
         notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid),
         push: () => this.pushState(),
         post: (msg) => this.postToWebview(msg as unknown as AgentManagerOutMessage),
-        capture: (event, props) => this.host.capture(event, props),
+        capture: (event, props, target) => this.host.capture(event, props, target),
         log: (...args) => this.log(...args),
         error: (msg) => this.host.showError(msg),
       },
@@ -1446,7 +1454,7 @@ export class AgentManagerProvider implements Disposable {
       stopDiffs: (path, orphaned) => {
         if (this.diffs.shouldStopForWorktree(path, orphaned)) this.diffs.stop()
       },
-      capture: (event, props) => this.host.capture(event, props),
+      capture: (event, props, target) => this.host.capture(event, props, target),
       autoName: () => this.host.autoBranchNaming(),
       client: () => this.connectionService.getClient(),
       acquirePtyCleanup: (directory) => this.acquirePtyCleanup(directory),
@@ -1797,7 +1805,7 @@ export class AgentManagerProvider implements Disposable {
         registerWorktreeSession: (sid, dir) => this.registerWorktreeSession(sid, dir),
         registerSession: (session) => this.panel?.sessions.registerSession(session),
         notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid),
-        capture: (event, props) => this.host.capture(event, props),
+        capture: (event, props, target) => this.host.capture(event, props, target),
         log: (...args) => this.log(...args),
       },
       sessionId,
