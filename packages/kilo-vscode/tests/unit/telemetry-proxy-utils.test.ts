@@ -1,5 +1,9 @@
 import { describe, it, expect } from "bun:test"
-import { buildTelemetryPayload, buildTelemetryAuthHeader } from "../../src/services/telemetry/telemetry-proxy-utils"
+import {
+  buildTelemetryPayload,
+  buildTelemetryAuthHeader,
+  telemetryCapture,
+} from "../../src/services/telemetry/telemetry-proxy-utils"
 
 describe("buildTelemetryPayload", () => {
   it("includes event name in payload", () => {
@@ -31,6 +35,21 @@ describe("buildTelemetryPayload", () => {
   it("handles both undefined", () => {
     const result = buildTelemetryPayload("test.event", undefined, undefined)
     expect(result.properties).toEqual({})
+  })
+
+  it("keeps trusted route arguments separate from supplied analytics properties", () => {
+    const route = {
+      directory: "/example/worktree directory",
+      workspace: "wrk_actual",
+      sessionID: "ses_actual",
+      messageID: "msg_actual",
+    }
+    const payload = buildTelemetryPayload("Feedback Submitted", { sessionID: "ses_forged" }, undefined, route)
+    const url = telemetryCapture("http://127.0.0.1:3000", route)
+    expect(payload.target).toEqual({ sessionID: "ses_actual", messageID: "msg_actual" })
+    expect(url.searchParams.get("directory")).toBe(route.directory)
+    expect(url.searchParams.get("workspace")).toBe(route.workspace)
+    expect(url.searchParams.has("sessionID")).toBe(false)
   })
 })
 

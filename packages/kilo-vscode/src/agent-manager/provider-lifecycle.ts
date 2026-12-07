@@ -16,7 +16,7 @@ import { plan, type Start } from "./creation-plan"
 import { copyEnvFiles } from "./env-copy"
 import { runWorktreeSetupScript } from "./setup-script-task"
 import { broken } from "./worktree-reconcile"
-import type { PanelContext } from "./host"
+import type { Host, PanelContext } from "./host"
 
 export async function runLifecycleSetup(
   input: Parameters<typeof runWorktreeSetupScript>[0],
@@ -127,7 +127,7 @@ export interface LifecycleHost {
   clearRun: (worktreeId: string) => Promise<boolean>
   forgetName: (worktreeId: string) => void
   stopDiffs: (path: string, orphaned: ManagedSession[]) => void
-  capture: (event: string, props: Record<string, unknown>) => void
+  capture: Host["capture"]
   autoName: () => { enabled: boolean }
   client: () => KiloClient
   acquirePtyCleanup: (directory: string) => Promise<() => void>
@@ -228,14 +228,18 @@ export async function createLifecycleWorktree(
   host.sessions.register(session)
   timing.mark("ready")
   const span = timing.end()
-  host.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    worktreeId: created.worktree.id,
-    branch: created.result.branch,
-    durationMs: span.total,
-    ...span.phases,
-  })
+  host.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      worktreeId: created.worktree.id,
+      branch: created.result.branch,
+      durationMs: span.total,
+      ...span.phases,
+    },
+    session,
+  )
   host.log(`Created worktree ${created.worktree.id} with session ${session.id}`)
   return { session, ready }
 }
@@ -514,12 +518,16 @@ export async function addSessionToLifecycleWorktree(
     host.register(sessionId, worktree.path)
     host.push()
     host.post({ type: "agentManager.sessionAdded", sessionId, worktreeId })
-    host.capture("Agent Manager Session Started", {
-      source: PLATFORM,
-      sessionId,
-      worktreeId,
-      existing: true,
-    })
+    host.capture(
+      "Agent Manager Session Started",
+      {
+        source: PLATFORM,
+        sessionId,
+        worktreeId,
+        existing: true,
+      },
+      { id: sessionId, directory: worktree.path },
+    )
     host.log(`Added existing session ${sessionId} to worktree ${worktreeId}`)
     return null
   }
@@ -550,11 +558,15 @@ export async function addSessionToLifecycleWorktree(
   host.post({ type: "agentManager.sessionAdded", sessionId: session.id, worktreeId })
   host.sessions.register(session)
 
-  host.capture("Agent Manager Session Started", {
-    source: PLATFORM,
-    sessionId: session.id,
-    worktreeId,
-  })
+  host.capture(
+    "Agent Manager Session Started",
+    {
+      source: PLATFORM,
+      sessionId: session.id,
+      worktreeId,
+    },
+    session,
+  )
   host.log(`Added session ${session.id} to worktree ${worktreeId}`)
   return null
 }

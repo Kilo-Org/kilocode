@@ -227,6 +227,10 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Автоодобрение отключено. Нажмите, чтобы автоматически одобрять запросы разрешений.",
   "prompt.action.autoApprove.sandboxExcluded": "Запросы на выход из песочницы всегда исключены.",
+  "prompt.action.autoApprove.managed":
+    "Ваша организация требует ручного одобрения. Сохранённая настройка не изменилась.",
+  "prompt.action.autoApprove.unavailable": "Автоодобрение недоступно, пока не удастся проверить политику разрешений.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Ваша организация не разрешает режим без ограничений.",
   "prompt.action.indexing": "Настройки индексации",
   "prompt.action.enhanceDescription":
     "Кнопка 'Улучшить запрос' помогает сделать ваш запрос лучше, предоставляя дополнительный контекст, уточнения или переформулировку. Попробуйте ввести запрос и снова нажать кнопку, чтобы увидеть, как это работает.",
@@ -302,6 +306,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Команда целиком выполняется без ограничений файловой системы и сети, только для этой команды. Git должен записывать в .git, который доступен только для чтения в песочнице и находится вне рабочего дерева в связанном worktree. Правила разрешений Bash и автоодобрение никогда не одобряют этот запрос автоматически.",
   "ui.permission.manageAutoApprove": "Управление правилами автоодобрения",
+  "ui.permission.managedApproval": "Ваша организация требует разового одобрения этого действия.",
   "ui.permission.reject": "Отклонить",
   "ui.permission.feedbackPlaceholder": "Скажите Kilo, что сделать иначе",
   "ui.permission.feedbackHint": "Enter для отклонения, Esc для отмены",
@@ -488,6 +493,8 @@ export const dict = {
   "settings.providers.section.popular": "Популярные провайдеры",
   "settings.providers.select.placeholder": "Выберите провайдера...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ваша организация ограничивает использование локальных учётных данных для инференса. Выберите для этого контекста модель своей организации.",
   "settings.providers.tag.environment": "Среда",
   "settings.providers.tag.config": "Конфигурация",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -701,10 +708,6 @@ export const dict = {
   "profile.unavailable": "Не удалось загрузить ваш профиль Kilo. Возможно, Kilo сейчас недоступен.",
   "profile.stale": "Не удалось обновить ваш профиль. Показаны последние загруженные данные.",
   "profile.action.login": "Войти через Kilo Code",
-  "profile.reconnect.title": "Режим аккаунта Kilo",
-  "profile.reconnect.description":
-    "Переподключите Kilo, чтобы перевести этот аккаунт на новый безопасный вход. Аккаунт останется прежним.",
-  "profile.reconnect.action": "Переподключить Kilo",
   "profile.reconnect.confirm.title": "Это ваш аккаунт Kilo?",
   "profile.reconnect.confirm.description":
     "Kilo не удалось проверить аккаунт, сохранённый на этом устройстве, поэтому он проверил аккаунт, с которым вы вошли. После подтверждения останется тот же аккаунт.",
@@ -819,6 +822,7 @@ export const dict = {
   "session.costAlert.continue": "Продолжить",
   "session.costAlert.question":
     "Эта сессия только что превысила порог оповещения на сессию {{limit}} и стоит {{cost}}. Продолжить?",
+  "session.costAlert.question.hidden": "Стоимость этой сессии достигла порога оповещения. Продолжить?",
   "session.costAlert.stop": "Остановить",
 
   "ui.sessionTurn.cancel": "Отмена",
@@ -1341,6 +1345,15 @@ export const dict = {
   "settings.providers.notSet": "Не задано (использовать значение сервера по умолчанию)",
   "dialog.model.notSet": "Не задано",
   "profile.personalAccount": "Личный аккаунт",
+  "profile.policyOrganization": "Политика организации",
+  "profile.policyOrganization.hint":
+    "Выбранная организация определяет, какие правила действуют локально и какие модели доступны в Kilo Gateway. Запросы к Kilo Gateway и их оплата привязаны к этой организации. История в облаке не меняется.",
+  "profile.policyOrganization.switchFailed": "Не удалось подтвердить изменение политики организации.",
+  "profile.policyOrganization.denied": "Изменение политики организации не было одобрено в браузере.",
+  "profile.policyOrganization.expired":
+    "Время на одобрение в браузере истекло. Попробуйте изменить политику организации ещё раз.",
+  "profile.policyOrganization.accountMismatch":
+    "Одобрите изменение в браузере с тем же аккаунтом Kilo, что и в VS Code.",
   "profile.switchingAccount": "Переключение аккаунта…",
   "profile.unavailableAccount": "Недоступный аккаунт",
   "profile.switchFailed": "Не удалось подтвердить переключение аккаунта.",

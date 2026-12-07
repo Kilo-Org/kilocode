@@ -1,6 +1,6 @@
 import type { InstallMarketplaceItemOptions, MarketplaceItem } from "../marketplace"
 import type { FileAttachment } from "./parts"
-import type { MessageLoadMode } from "./sessions"
+import type { MessageLoadMode, SessionDollarTarget } from "./sessions"
 import type { PermissionFileDiff } from "./permissions"
 import type { ModelSelection, ProviderConfig } from "./providers"
 import type { Config } from "./config"
@@ -133,6 +133,11 @@ export interface RequestSessionModelUsageMessage {
   requestID: string
 }
 
+export type RequestSessionDollarsMessage = SessionDollarTarget & {
+  type: "requestSessionDollars"
+  requestID: string
+}
+
 export interface RequestCloudSessionsMessage {
   type: "requestCloudSessions"
   cursor?: string
@@ -147,6 +152,7 @@ export interface RequestGitRemoteUrlMessage {
 export interface RequestCloudSessionDataMessage {
   type: "requestCloudSessionData"
   sessionId: string
+  requestID: string
 }
 
 export interface ImportAndSendMessage {
@@ -231,11 +237,6 @@ export interface ReconnectKiloRequest {
 export interface ConfirmReconnectRequest {
   type: "confirmReconnect"
   attemptID: string
-}
-
-/** Ask whether this CLI/account may offer Reconnect Kilo. */
-export interface RequestReconnectAvailability {
-  type: "requestReconnectAvailability"
 }
 
 export interface SetOrganizationRequest {
@@ -459,7 +460,7 @@ export interface QuestionRejectRequest {
 export interface SessionCostAlertResponseRequest {
   type: "sessionCostAlertResponse"
   sessionID: string
-  limit: number
+  alertID: string
   response: "continue" | "stop"
 }
 
@@ -724,6 +725,7 @@ export interface TelemetryRequest {
   type: "telemetry"
   event: string
   properties?: Record<string, unknown>
+  target?: { sessionID: string; messageID?: string }
 }
 
 export interface SetTelemetryLevelRequest {
@@ -1543,10 +1545,12 @@ export interface BrowserTabOpenExternalMessage {
 
 export interface RequestAutoApproveStateMessage {
   type: "requestAutoApproveState"
+  sessionID?: string
 }
 
 export interface ToggleAutoApproveMessage {
   type: "toggleAutoApprove"
+  sessionID?: string
 }
 
 export interface RequestSandboxStatusMessage {
@@ -1797,6 +1801,7 @@ export type WebviewMessage =
   | LoadMessagesRequest
   | LoadSessionsRequest
   | RequestSessionModelUsageMessage
+  | RequestSessionDollarsMessage
   | RequestCloudSessionsMessage
   | RequestGitRemoteUrlMessage
   | LoginRequest
@@ -1821,7 +1826,6 @@ export type WebviewMessage =
   | CancelLoginRequest
   | ReconnectKiloRequest
   | ConfirmReconnectRequest
-  | RequestReconnectAvailability
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
