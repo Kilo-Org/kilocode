@@ -25,7 +25,7 @@ import {
 import type { RemoteExitBridgeClient } from "@/kilocode/cli/cmd/tui/remote-exit-bridge" // kilocode_change - runtime import deferred
 import type { Exit } from "@opencode-ai/tui/context/exit" // kilocode_change
 import { KiloRpc } from "@/kilocode/util/rpc" // kilocode_change - gates requests on worker readiness
-import { directFetch, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport" // kilocode_change - loopback authority and proxy-free transport
+import { directFetch, loopbackCapableBind, loopbackUrl } from "@/kilocode/cli/cmd/tui/local-transport" // kilocode_change - loopback authority and proxy-free transport
 
 declare global {
   const KILO_WORKER_PATH: string
@@ -323,6 +323,15 @@ export const TuiThreadCommand = cmd({
       // kilocode_change end
       // kilocode_change start - default TUI sessions attach to the daemon unless explicitly disabled
       if (await KiloTuiThreadDaemon.attach({ args, cwd, input: () => input(args.prompt), start })) return
+      // kilocode_change end
+      // kilocode_change start - managed sign-in can only cancel/confirm over a loopback peer
+      if (external && !loopbackCapableBind(network.hostname)) {
+        UI.error(
+          `Managed Kilo sign-in cannot cancel or confirm on ${network.hostname}. Use --hostname 127.0.0.1 or 0.0.0.0; \`kilo account login\` signs in without the TUI.`,
+        )
+        process.exitCode = 1
+        return
+      }
       // kilocode_change end
       const auth = KiloTuiThreadDaemon.workerAuth(managedAccount) // kilocode_change - protect TUI-owned HTTP routes from unauthenticated local callers
       // kilocode_change start - propagate stable run metadata and an explicit worker role

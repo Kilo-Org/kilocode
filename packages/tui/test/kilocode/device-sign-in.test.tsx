@@ -40,6 +40,8 @@ for (const outcome of [
   "managed dismissal without the client opt-in",
   "managed refusal without the client opt-in",
   "delayed managed failure after another dialog opened",
+  "approved with a failed catalog refresh",
+  "approved with a late catalog refresh",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
@@ -49,14 +51,26 @@ for (const outcome of [
       outcome === "dismissed before challenge" || outcome === "managed dismissal without the client opt-in"
     const refusal =
       outcome === "second refusal before the challenge" || outcome === "managed refusal without the client opt-in"
+    const approved =
+      outcome === "approved" ||
+      outcome === "approved with a failed catalog refresh" ||
+      outcome === "approved with a late catalog refresh"
+    const failedRefresh = outcome === "approved with a failed catalog refresh"
+    const lateRefresh = outcome === "approved with a late catalog refresh"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
+    const refreshGate = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
     const wire: { path: string; method: string; query: string | null; body: unknown; signal: AbortSignal }[] = []
     const catalog = { lists: 0, disposed: 0 }
+    let exited: unknown
     const calls = createFetch((url) => {
       if (url.pathname === "/provider") {
         catalog.lists++
+        // The refresh after sign-in is the second list; the first is the signed-out startup sync.
+        if (failedRefresh && catalog.lists > 1)
+          return json({ name: "UnknownError", data: { message: "catalog refresh failed" } }, { status: 500 })
+        if (lateRefresh && catalog.lists > 1) return refreshGate.promise
         return json({ all: [{ id: "kilo", name: "Kilo Gateway" }], default: {}, connected: [] })
       }
       if (url.pathname === "/provider/auth")
@@ -141,6 +155,7 @@ for (const outcome of [
                           <ProjectProvider>
                             <ExitProvider
                               exit={(error) => {
+                                exited = error
                                 throw error
                               }}
                             >
@@ -233,12 +248,26 @@ for (const outcome of [
           body: { method: 0, attemptID },
         })
       }
-      if (outcome === "approved") {
+      if (approved) {
         const before = { ...catalog }
         callback.resolve(json(true))
         await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
         // A signed-out TUI cached the signed-out catalog; a successful managed sign-in reloads it.
-        await wait(() => catalog.disposed > before.disposed && catalog.lists > before.lists)
+        await wait(() => catalog.lists > before.lists)
+        if (lateRefresh) {
+          // The owned dialog closed before the refresh; another dialog opened during the pending
+          // refresh must survive it.
+          app.mockInput.pressKey("o", { ctrl: true })
+          await wait(() => app.captureCharFrame().includes("Another dialog"))
+          refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
+        }
+        await app.flush()
+        if (lateRefresh) expect(app.captureCharFrame()).toContain("Another dialog")
+        // The dialog never disposes the instance: the callback already does, and a second dispose
+        // would start a competing fatal resync.
+        expect(catalog.disposed).toBe(before.disposed)
+        // A failed refresh must not exit the TUI.
+        expect(exited).toBeUndefined()
         expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
       } else {
         if (outcome === "denied") {
@@ -259,10 +288,11 @@ for (const outcome of [
       }
       await app.flush()
       expect(app.captureCharFrame()).not.toContain("Waiting for authorization")
-      if (outcome !== "approved") expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
+      if (!approved) expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
     } finally {
       authorization.resolve(json(null))
       callback.resolve(json(false))
+      refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
       app.renderer.destroy()
     }
   })

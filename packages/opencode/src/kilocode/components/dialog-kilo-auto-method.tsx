@@ -74,20 +74,22 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         .catch(() => undefined)
       if (managedCallback.signal.aborted) return
       completed = result?.data === true
-      if (completed) {
-        // A signed-out TUI cached the signed-out provider catalog; reload it now that the account is
-        // active, matching the legacy branch below. A refresh failure must not turn success into failure.
-        await sdk.client.instance.dispose().catch(() => undefined)
-        await sync.bootstrap().catch((error) => {
-          console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
-        })
-      }
       toast.show(
         completed
           ? { variant: "success", message: "Signed in to your Kilo personal account" }
           : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
       )
+      // Close this dialog before the refresh await. The user can open another dialog while the
+      // refresh is pending, and a late clear must never close that one.
       dialog.clear()
+      if (completed) {
+        // A signed-out TUI cached the signed-out provider catalog. A nonfatal bootstrap rebases
+        // providers and models on the new account. It must not exit the TUI, and it must not
+        // dispose the instance: the callback already disposed it and that event resyncs the store.
+        await sync.bootstrap({ fatal: false }).catch((error) => {
+          console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
+        })
+      }
       return
     }
 
