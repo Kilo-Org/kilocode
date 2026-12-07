@@ -11,6 +11,10 @@ function stalled(options?: { signal?: AbortSignal }) {
   })
 }
 
+function preview(sessionId: string, current = () => true) {
+  return { sessionId, requestID: "preview", directory: "/repo", scope: "account:1", current }
+}
+
 function context(sent: unknown[]) {
   return {
     client: {
@@ -80,7 +84,7 @@ describe("cloud session preview handler", () => {
     try {
       const sent: unknown[] = []
       const outcome = await Promise.race([
-        handleRequestCloudSessionData(context(sent), "cloud-session").then(() => "resolved" as const),
+        handleRequestCloudSessionData(context(sent), preview("cloud-session")).then(() => "resolved" as const),
         Bun.sleep(50).then(() => "still-pending" as const),
       ])
 
@@ -89,6 +93,7 @@ describe("cloud session preview handler", () => {
         {
           type: "cloudSessionImportFailed",
           cloudSessionId: "cloud-session",
+          requestID: "preview",
           error: "The operation timed out",
         },
       ])
@@ -128,7 +133,7 @@ describe("cloud session preview handler", () => {
       } as unknown as CloudSessionContext["client"],
     }
 
-    await handleRequestCloudSessionData(ctx, "cloud-session")
+    await handleRequestCloudSessionData(ctx, preview("cloud-session"))
 
     const loaded = sent.find(
       (m): m is { type: "cloudSessionDataLoaded"; messages: Array<{ id: string; parentID?: string }> } =>
@@ -136,6 +141,25 @@ describe("cloud session preview handler", () => {
     )
     expect(loaded?.messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
     expect(loaded?.messages.map((m) => m.parentID)).toEqual([undefined, "m1", undefined, "m3"])
+    expect(loaded).toMatchObject({ requestID: "preview", scope: "account:1" })
+  })
+
+  it("drops a completed export from a stale account or route", async () => {
+    const sent: unknown[] = []
+    const base = context(sent)
+    const result = Promise.withResolvers<unknown>()
+    let current = true
+    const client = {
+      kilo: { cloud: { session: { get: () => result.promise } } },
+    } as unknown as CloudSessionContext["client"]
+    const pending = handleRequestCloudSessionData(
+      { ...base, client },
+      preview("cloud-session", () => current),
+    )
+    current = false
+    result.resolve({ data: { info: { id: "cloud-session", title: "Old context" }, messages: [] } })
+    await pending
+    expect(sent).toEqual([])
   })
 
   it("reports a failure when the CLI import request stalls", async () => {

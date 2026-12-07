@@ -4357,6 +4357,12 @@ export type ConflictError = {
   resource?: string
 }
 
+export type ServiceUnavailableError = {
+  _tag: "ServiceUnavailableError"
+  message: string
+  service?: string
+}
+
 export type KiloWorkDenied = {
   reason: KiloAccountReason
   message: string
@@ -5073,12 +5079,6 @@ export type UpstreamError = {
   message: string
   service?: string
   status?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
-}
-
-export type ServiceUnavailableError = {
-  _tag: "ServiceUnavailableError"
-  message: string
-  service?: string
 }
 
 export type SessionHostPaymentRequiredError = {
@@ -17559,6 +17559,10 @@ export type InstanceReloadErrors = {
    * ConflictError
    */
   409: ConflictError
+  /**
+   * ServiceUnavailableError
+   */
+  503: ServiceUnavailableError
 }
 
 export type InstanceReloadError = InstanceReloadErrors[keyof InstanceReloadErrors]
@@ -17579,6 +17583,7 @@ export type KiloProfileData = {
     directory?: string
     workspace?: string
     refresh?: boolean | "true" | "false"
+    scope?: "policy"
   }
   url: "/kilo/profile"
 }
@@ -17626,6 +17631,7 @@ export type KiloProfileResponses = {
       nextBillingAt?: string | null
     } | null
     currentOrgId: string | null
+    policyOrganization?: true
     accountVersion?: string | null
     clientContext?: KiloClientContext
     workDenied?: KiloWorkDenied
@@ -17934,6 +17940,7 @@ export type KiloOrganizationSetData = {
   query?: {
     directory?: string
     workspace?: string
+    scope?: "policy"
   }
   url: "/kilo/organization"
 }
@@ -17944,13 +17951,13 @@ export type KiloOrganizationSetErrors = {
    */
   400: EffectHttpApiErrorBadRequest | InvalidRequestError
   /**
-   * KiloAccountUnavailable
+   * Forbidden | KiloAccountUnavailable
    */
-  403: KiloAccountUnavailable
+  403: EffectHttpApiErrorForbidden | KiloAccountUnavailable
   /**
-   * KiloAccountContextError
+   * KiloAccountContextError | KiloManagedAccountError
    */
-  409: KiloAccountContextError
+  409: KiloAccountContextError | KiloManagedAccountError
 }
 
 export type KiloOrganizationSetError = KiloOrganizationSetErrors[keyof KiloOrganizationSetErrors]
@@ -21709,6 +21716,10 @@ export type TelemetryCaptureData = {
     event: string
     properties?: {
       [key: string]: unknown
+    }
+    target?: {
+      sessionID: string
+      messageID?: string
     }
   }
   path?: never

@@ -44,6 +44,7 @@ import { KiloSessionEvent } from "@/kilocode/session/event"
 import { SessionExport } from "@/kilocode/session-export"
 import * as SessionVisibility from "@/kilocode/session/visibility"
 import * as SessionBilling from "@/kilocode/session/execution"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 import type { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import type { WorkBinding } from "@/kilocode/permission/managed-context"
 import { Auth } from "@/auth"
@@ -520,6 +521,13 @@ export interface Interface {
   readonly list: (input?: ListInput) => Effect.Effect<Info[]>
   readonly observeUsageScope: (id: SessionID) => Effect.Effect<void> // kilocode_change
   readonly admit: (id: SessionID) => Effect.Effect<WorkBinding | null, AccountContextError> // kilocode_change
+  // kilocode_change start - capture optional telemetry only for admitted work
+  readonly telemetry: (
+    id: SessionID,
+    binding: WorkBinding | null,
+    rev: string | undefined,
+  ) => ReturnType<typeof OptionalTelemetry.turn>
+  // kilocode_change end
   // kilocode_change start - session create metadata and sandbox inheritance extensions
   readonly listGlobal: (input?: GlobalListInput) => Effect.Effect<GlobalInfo[]>
   readonly create: (input?: {
@@ -689,6 +697,7 @@ export const layer: Layer.Layer<
 
       result.metadata = GoalState.project(result.id, result.metadata) // kilocode_change
       yield* events.publish(SessionV1.Event.Created, { sessionID: result.id, info: result })
+      if (!source) OptionalTelemetry.created(result.id) // kilocode_change
 
       return result
     })
@@ -1149,6 +1158,7 @@ export const layer: Layer.Layer<
     return Service.of({
       observeUsageScope: (id) => SessionVisibility.observe(id, storage, auth, config), // kilocode_change
       admit, // kilocode_change
+      telemetry: (id, binding, rev) => OptionalTelemetry.turn(auth, config, id, binding, rev), // kilocode_change
       list,
       listGlobal,
       create,

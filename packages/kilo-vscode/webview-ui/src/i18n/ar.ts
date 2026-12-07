@@ -223,6 +223,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "الموافقة التلقائية مفعلة. ستتم الموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.disabled": "الموافقة التلقائية معطلة. انقر للموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.sandboxExcluded": "تُستثنى دائماً مطالبات الخروج من البيئة المعزولة.",
+  "prompt.action.autoApprove.managed": "تشترط مؤسستك الموافقة اليدوية. لم يتغيّر إعدادك المحفوظ.",
+  "prompt.action.autoApprove.unavailable": "لا تتوفر الموافقة التلقائية حتى يتم التحقق من سياسة الأذونات.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "لا تسمح مؤسستك بالوضع غير المقيّد.",
   "prompt.action.enhanceDescription":
     "زر «حسّن الموجه» يطوّر موجهك بإضافة سياق أو توضيح أو إعادة صياغة. جرّب اكتب موجه هنا ثم اضغط الزر مرة ثانية وشوف النتيجة.",
   "prompt.action.sandbox.enable": "تفعيل sandbox",
@@ -297,6 +300,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "يُشغّل هذا الأمر بالكامل مع إزالة قيود نظام الملفات والشبكة، لهذا الأمر فقط. يجب أن يكتب Git في .git، وهو للقراءة فقط داخل البيئة المعزولة ويقع خارج شجرة العمل في worktree مرتبط. لا توافق قواعد سماح Bash والموافقة التلقائية على هذا الطلب تلقائياً أبداً.",
   "ui.permission.manageAutoApprove": "إدارة قواعد الموافقة التلقائية",
+  "ui.permission.managedApproval": "تشترط مؤسستك موافقة لمرة واحدة على هذا الإجراء.",
   "ui.permission.reject": "رفض",
   "ui.permission.feedbackPlaceholder": "أخبر Kilo بما يجب فعله بشكل مختلف",
   "ui.permission.feedbackHint": "Enter للرفض، Esc للإلغاء",
@@ -441,6 +445,8 @@ export const dict = {
   "settings.providers.section.popular": "الموفرون الشائعون",
   "settings.providers.select.placeholder": "اختر موفرًا...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "تقيّد مؤسستك استخدام بيانات الاعتماد المحلية للاستدلال. اختر نموذجًا من مؤسستك لهذا السياق.",
   "settings.providers.tag.environment": "البيئة",
   "settings.providers.tag.config": "التكوين",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -649,9 +655,6 @@ export const dict = {
   "profile.unavailable": "تعذّر تحميل ملفك الشخصي في Kilo. قد يتعذّر الوصول إلى Kilo حاليًا.",
   "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
-  "profile.reconnect.title": "وضع حساب Kilo",
-  "profile.reconnect.description": "أعد توصيل Kilo لنقل هذا الحساب إلى تسجيل الدخول الآمن الجديد. يبقى حسابك كما هو.",
-  "profile.reconnect.action": "إعادة توصيل Kilo",
   "profile.reconnect.confirm.title": "هل هذا حساب Kilo الخاص بك؟",
   "profile.reconnect.confirm.description":
     "تعذّر على Kilo التحقق من الحساب المحفوظ على هذا الجهاز، لذا تحقق من الحساب الذي سجّلت الدخول به. الموافقة تحافظ على الحساب نفسه.",
@@ -803,6 +806,7 @@ export const dict = {
   "session.costAlert.continue": "متابعة",
   "session.costAlert.question":
     "تجاوزت هذه الجلسة للتو حد التنبيه لكل جلسة البالغ {{limit}} وبلغت تكلفتها {{cost}}. هل تريد المتابعة؟",
+  "session.costAlert.question.hidden": "بلغت تكلفة هذه الجلسة حد التنبيه. هل تريد المتابعة؟",
   "session.costAlert.stop": "إيقاف",
 
   "ui.sessionTurn.cancel": "إلغاء",
@@ -1306,6 +1310,14 @@ export const dict = {
   "settings.providers.notSet": "غير محدد (استخدام الافتراضي)",
   "dialog.model.notSet": "غير محدد",
   "profile.personalAccount": "حساب شخصي",
+  "profile.policyOrganization": "سياسة المؤسسة",
+  "profile.policyOrganization.hint":
+    "تحدد المؤسسة المختارة السياسة المطبّقة محليًا والنماذج المتاحة في Kilo Gateway. يستخدم Kilo Gateway هذه المؤسسة للطلبات والفوترة. يبقى السجل المستضاف دون تغيير.",
+  "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
+  "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
+  "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",
+  "profile.policyOrganization.accountMismatch":
+    "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",
   "profile.unavailableAccount": "حساب غير متاح",
   "profile.switchFailed": "تعذّر تأكيد تبديل الحساب.",
