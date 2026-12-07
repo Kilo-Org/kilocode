@@ -37,7 +37,6 @@ const excluded = {
   "**/i18n/**": "Locale dictionaries",
   "**/locales/**": "Locale dictionaries",
   "**/translations/**": "Locale dictionaries",
-  "packages/kilo-vscode/src/services/autocomplete/continuedev/**": "Vendored Continue implementation",
   "**/examples/**": "Examples",
 }
 const ignored = Object.keys(excluded).map((pattern) => new Bun.Glob(pattern))

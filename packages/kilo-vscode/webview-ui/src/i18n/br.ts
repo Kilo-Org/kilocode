@@ -673,6 +673,11 @@ export const dict = {
   "profile.stale": "Não foi possível atualizar seu perfil. Mostrando os últimos dados carregados.",
   "profile.rateLimited": "Muitas tentativas de login. Tente novamente em {{seconds}} segundos.",
   "profile.action.login": "Entrar com Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Atualizar saldo",
   "profile.usage.title": "Planos e uso",
@@ -731,9 +736,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Disponibilize a pesquisa na web para modelos de todos os provedores.",
   "settings.checkpoints.title": "Pontos de Verificação",
   "settings.display.title": "Exibição",
-  "settings.autocomplete.title": "Autocompletar",
-  "settings.autocomplete.model.title": "Modelo de autocompletar",
-  "settings.autocomplete.model.description": "Selecione o modelo usado para preenchimento de código inline",
   "settings.notifications.title": "Notificações",
   "settings.context.title": "Contexto",
 
@@ -945,15 +947,6 @@ export const dict = {
 
   "common.add": "Adicionar",
 
-  "settings.autocomplete.autoTrigger.title": "Ativar completamento automático inline",
-  "settings.autocomplete.autoTrigger.description":
-    "Mostrar automaticamente sugestões de completamento inline ao digitar",
-  "settings.autocomplete.smartKeybinding.title": "Ativar atalho inteligente de tarefa inline",
-  "settings.autocomplete.smartKeybinding.description": "Usar um atalho inteligente para acionar tarefas inline",
-  "settings.autocomplete.chatAutocomplete.title": "Ativar autocompletar do chat",
-  "settings.autocomplete.chatAutocomplete.description": "Mostrar sugestões de autocompletar no campo de chat",
-  "settings.autocomplete.modelsHint":
-    "Para escolher qual modelo é usado para autocompletar, veja as configurações de Modelos.",
   "settings.notifications.sounds": "Sons",
   "settings.notifications.enable.title": "Ativar notificações sonoras",
   "settings.notifications.enable.description":
@@ -1339,7 +1332,7 @@ export const dict = {
 
   "settings.display.preview.title": "Prévia",
   "settings.display.presets.title": "Predefinições de exibição",
-  "settings.display.presets.description": "Altera as opções de exibição abaixo, não as permissões. Salve para aplicar.",
+  "settings.display.presets.description": "Altera as opções de exibição abaixo, não as permissões.",
   "settings.display.preview.model": "Modelo de exemplo",
   "settings.display.preview.prompt": "Remova os espaços extras da saudação e verifique os testes.",
   "settings.display.preview.reasoning":

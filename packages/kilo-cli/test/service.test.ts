@@ -1,5 +1,4 @@
 import { afterAll, expect, test } from "bun:test"
-import { fixture } from "@kilocode/gateway-core/testing"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -18,6 +17,7 @@ function hostEnv(root: string, bin: string, extra: Record<string, string> = {}) 
     {
       ...inherited,
       HOME: root,
+      LOCALAPPDATA: root,
       USERPROFILE: root,
       KILO_TEST_HOME: root,
       XDG_CACHE_HOME: path.join(root, "cache"),
@@ -70,10 +70,9 @@ function freePort() {
 // Service smoke for the host: the host entry runs the upstream `service` commands, the background service it
 // spawns is the host again (`serve --service`), and that server has the Kilo plugins. HOME and XDG are isolated.
 test("the background service the host starts is the host, with the Kilo plugins", async () => {
-  using backend = fixture()
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-host-service-")))
   const sup = await fakeSupervisor(root)
-  const cli = hostCli(hostEnv(root, sup.bin, { KILO_API_URL: backend.url }))
+  const cli = hostCli(hostEnv(root, sup.bin, { KILO_CLI_UTS_ENVIRONMENT: "development" }))
   try {
     // A free port, so the test does not meet another service on the default port.
     const port = freePort()
@@ -96,7 +95,9 @@ test("the background service the host starts is the host, with the Kilo plugins"
       await Bun.sleep(100)
       return plugins(remaining - 1)
     }
-    expect(await plugins()).toContainEqual(expect.objectContaining({ id: "kilocode.gateway", source: { type: "sdk" } }))
+    expect(await plugins()).toContainEqual(
+      expect.objectContaining({ id: "kilocode.gateway.managed", source: { type: "sdk" } }),
+    )
   } finally {
     await cli("service", "stop").catch(() => undefined)
     await rm(root, { recursive: true, force: true })

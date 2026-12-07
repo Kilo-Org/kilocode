@@ -672,6 +672,11 @@ export const dict = {
   "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
   "profile.rateLimited": "For mange påloggingsforsøk. Prøv igjen om {{seconds}} sekunder.",
   "profile.action.login": "Logg inn med Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
   "profile.usage.title": "Abonnementer og forbruk",
@@ -730,9 +735,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gjør nettsøk tilgjengelig for modeller fra alle leverandører.",
   "settings.checkpoints.title": "Kontrollpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofullfør",
-  "settings.autocomplete.model.title": "Autocomplete-modell",
-  "settings.autocomplete.model.description": "Velg modellen som brukes for inline kodefullføring",
   "settings.notifications.title": "Varslinger",
   "settings.context.title": "Kontekst",
 
@@ -900,14 +902,6 @@ export const dict = {
 
   "common.add": "Legg til",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk innebygd fullføring",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk innebygde fullføringsforslag ved skriving",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart innebygd oppgavetastbinding",
-  "settings.autocomplete.smartKeybinding.description": "Bruk en smart tastbinding for å utløse innebygde oppgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofullføring",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofullføringsforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For å velge hvilken modell som brukes til autofullføring, se Modellinnstillinger.",
   "settings.notifications.sounds": "Lyder",
   "settings.notifications.enable.title": "Aktiver lydvarsler",
   "settings.notifications.enable.description":
@@ -1323,7 +1317,7 @@ export const dict = {
 
   "settings.display.preview.title": "Forhåndsvisning",
   "settings.display.presets.title": "Visningsforhåndsinnstillinger",
-  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser. Lagre for å bruke.",
+  "settings.display.presets.description": "Endrer visningsalternativene nedenfor, ikke tillatelser.",
   "settings.display.preview.model": "Eksempelmodell",
   "settings.display.preview.prompt": "Fjern overflødige mellomrom fra hilsenen, og kontroller testene.",
   "settings.display.preview.reasoning":

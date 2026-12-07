@@ -38,6 +38,7 @@ const memoryCredentials = (initial: Credential.Info[] = []) => {
         if (row) rows.set(id, new Credential.Info({ ...row, ...updates }))
       }),
     remove: (id) => Effect.sync(() => void rows.delete(id)),
+    removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
   })
   return { rows, service }
 }

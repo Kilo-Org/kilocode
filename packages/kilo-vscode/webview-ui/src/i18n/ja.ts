@@ -705,6 +705,11 @@ export const dict = {
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
   "profile.rateLimited": "ログインの試行回数が多すぎます。{{seconds}}秒後にもう一度お試しください。",
   "profile.action.login": "Kilo Codeでログイン",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
   "profile.usage.title": "プランと使用状況",
@@ -763,9 +768,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "すべてのプロバイダーのモデルでウェブ検索を利用できるようにします。",
   "settings.checkpoints.title": "チェックポイント",
   "settings.display.title": "表示",
-  "settings.autocomplete.title": "オートコンプリート",
-  "settings.autocomplete.model.title": "オートコンプリートモデル",
-  "settings.autocomplete.model.description": "インラインでのコード補完に使用するモデルを選択します",
   "settings.notifications.title": "通知",
   "settings.context.title": "コンテキスト",
 
@@ -934,13 +936,6 @@ export const dict = {
 
   "common.add": "追加",
 
-  "settings.autocomplete.autoTrigger.title": "自動インライン補完を有効にする",
-  "settings.autocomplete.autoTrigger.description": "入力時にインライン補完の提案を自動的に表示",
-  "settings.autocomplete.smartKeybinding.title": "スマートインラインタスクキーバインドを有効にする",
-  "settings.autocomplete.smartKeybinding.description": "インラインタスクをトリガーするスマートキーバインドを使用",
-  "settings.autocomplete.chatAutocomplete.title": "チャットの自動補完を有効にする",
-  "settings.autocomplete.chatAutocomplete.description": "チャットテキストエリアに自動補完の提案を表示",
-  "settings.autocomplete.modelsHint": "オートコンプリートに使用するモデルを選択するには、モデル設定をご覧ください。",
   "settings.notifications.sounds": "サウンド",
   "settings.notifications.enable.title": "サウンド通知を有効にする",
   "settings.notifications.enable.description":
@@ -1317,8 +1312,7 @@ export const dict = {
 
   "settings.display.preview.title": "プレビュー",
   "settings.display.presets.title": "表示プリセット",
-  "settings.display.presets.description":
-    "下の表示オプションを変更します。権限は変更しません。適用するには保存してください。",
+  "settings.display.presets.description": "下の表示オプションを変更します。権限は変更しません。",
   "settings.display.preview.model": "サンプルモデル",
   "settings.display.preview.prompt": "挨拶から余分な空白を削除し、テストを確認してください。",
   "settings.display.preview.reasoning":

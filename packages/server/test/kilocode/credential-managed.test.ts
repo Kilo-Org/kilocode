@@ -2,6 +2,7 @@ import { expect } from "bun:test"
 import { Context, Deferred, Effect, Fiber, Layer, Option } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { Credential } from "@opencode/core/credential"
+import { Database } from "@opencode/core/database/database"
 import { Integration } from "@opencode/core/integration"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
@@ -126,5 +127,11 @@ it.live("keeps a managed integration's stored credentials out of the raw credent
     const renamed = yield* request("PATCH", `/api/credential/${stored.id}`, { label: "Renamed" })
     expect(renamed.status).toBe(204)
     expect((yield* request("GET", "/api/credential")).body.data[0]).toMatchObject({ id: stored.id, label: "Renamed" })
+
+    const { db } = Context.get(context, Database.Service)
+    yield* db.run("UPDATE credential SET value = '{' WHERE integration_id = 'managed-fixture'")
+    const afterMalformedLegacy = yield* request("GET", "/api/credential")
+    expect(afterMalformedLegacy.status).toBe(200)
+    expect(afterMalformedLegacy.body.data.map((entry: { id: string }) => entry.id)).toEqual([stored.id])
   }),
 )

@@ -14,6 +14,8 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Effect, Layer } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
+import { Location } from "@opencode/core/location"
+import { tempLocationLayer } from "../../core/test/fixture/location"
 import { KiloHost } from "../src/host"
 
 const it = testEffect(PluginTestLayer)
@@ -41,6 +43,7 @@ const runner = (
   LayerNode.compile(SessionRunnerModel.node, {
     replacements: [
       ...KiloHost.overrides,
+      Location.node.replace(tempLocationLayer),
       ModelResolver.node.replace(
         Layer.succeed(ModelResolver.Service, {
           resolve: resolver.resolve,

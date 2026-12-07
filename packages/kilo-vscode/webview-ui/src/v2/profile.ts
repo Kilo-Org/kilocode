@@ -5,61 +5,104 @@
 // cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
+import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
-import { accountAction, readProfile, type ProfileData, type ProfileStatus } from "./profile-account"
+import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
 
 export type { ProfileData, ProfileStatus }
 
 const KILO = "kilo"
 const POLL = 1000
+const OFFER_POLL = 2_000
+const CLEANUP_POLLS = 5
+const EXACT_SETTLEMENT_TIMEOUT = 10_000
 
-export type DeviceAuthStatus = "idle" | "initiating" | "pending" | "success" | "error" | "cancelled"
+type DeviceMode = "login" | "reconnect"
+type DeviceFlow = { flow: number; mode: DeviceMode }
+type ConnectResult = { attemptID: string; url: string; instructions: string; time: { expires: number } }
+type Challenge = { code?: string; verificationUrl: string; expires: number }
+type Held = DeviceFlow & { attemptID: string; confirmation: Integration.ManagedConfirmation }
+type HeldPhase = Held & { status: "held"; retry?: "confirm" | "status" }
+export type ReconnectSettlement = DeviceFlow & {
+  status: "settling"
+  attemptID: string
+  /** Who owns the stop: the user's Cancel, an expired attempt, or a transport recovery that never cancelled. */
+  reason: "stop" | "expired" | "recover"
+  /** The device challenge a transport recovery keeps so its pending card and poll can resume. */
+  challenge?: Challenge
+  step: "ready" | "deleting" | "checking" | "cleanup" | "checking-cleanup"
+}
+type DeviceAuthState =
+  | { status: "idle" }
+  | (DeviceFlow & { status: "initiating" })
+  | (DeviceFlow & { status: "stopping-connect" })
+  | (DeviceFlow & { status: "success" })
+  | (DeviceFlow & { status: "cancelled"; attemptID?: string })
+  | (DeviceFlow & { status: "pending"; attemptID: string; challenge: Challenge })
+  | HeldPhase
+  | (Held & { status: "confirming" })
+  | ReconnectSettlement
+  | (DeviceFlow & { status: "error"; error?: string; rateLimitedSeconds?: number })
 
-export type DeviceAuthState = {
-  status: DeviceAuthStatus
-  code?: string
-  verificationUrl?: string
-  expiresIn?: number
-  error?: string
-  /** A managed issuer throttle: render the localized "try again in N seconds" copy instead of `error`. */
-  rateLimitedSeconds?: number
+function live(
+  phase: DeviceAuthState,
+): phase is Extract<
+  DeviceAuthState,
+  { status: "initiating" | "stopping-connect" | "pending" | "held" | "confirming" | "settling" }
+> {
+  return (
+    phase.status === "initiating" ||
+    phase.status === "stopping-connect" ||
+    phase.status === "pending" ||
+    phase.status === "held" ||
+    phase.status === "confirming" ||
+    phase.status === "settling"
+  )
 }
 
-/** A JSON body value, or the object itself, without trusting an untyped field. */
-function bodyOf(value: unknown): unknown {
-  if (typeof value !== "object" || value === null) return undefined
-  if ("body" in value) return value.body
-  if ("data" in value) return value.data
-  return undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
-/** A parsed object from an already parsed value or a JSON string. */
-function parsed(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value === "string") {
-    try {
-      const result: unknown = JSON.parse(value)
-      return isRecord(result) ? result : undefined
-    } catch {
-      return undefined
-    }
+function eligible(status: KiloGatewayRpc.AuthStatus | undefined) {
+  if (status?.legacyAccount !== true) return false
+  const managed = status.uts
+  if (managed?.state === "signed_out") return managed.version === null
+  if (managed?.state !== "failed") return false
+  switch (managed.reason) {
+    case "account_mismatch":
+    case "cancelled":
+    case "denied":
+    case "expired":
+    case "rate_limited":
+      return true
+    default:
+      return false
   }
-  return isRecord(value) ? value : undefined
 }
 
-/** The numeric retryAfterSeconds field of an object, or undefined. */
-function retrySeconds(value: unknown): number | undefined {
-  if (typeof value !== "object" || value === null || !("retryAfterSeconds" in value)) return undefined
-  const seconds = value.retryAfterSeconds
-  return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : undefined
+function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
+  const managed = status?.uts
+  return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
-export function createProfile(v2: V2 = useV2()) {
+function isMissingAttempt(error: unknown, attemptID: string) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "IntegrationAttemptNotFoundError" &&
+    "attemptID" in error &&
+    error.attemptID === attemptID &&
+    "integrationID" in error &&
+    error.integrationID === KILO
+  )
+}
+
+export type DeviceAuthStatus = Extract<
+  DeviceAuthState,
+  { status: "initiating" | "success" | "cancelled" | "error" | "pending" }
+>["status"]
+
+export function createProfile(v2: V2 = useV2()): Profile {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -71,265 +114,700 @@ export function createProfile(v2: V2 = useV2()) {
   const [usage, setUsage] = createSignal<ProviderUsage.Info>()
   const [usageLoading, setUsageLoading] = createSignal(false)
   const [usageError, setUsageError] = createSignal<string>()
-  const state: {
-    attempt?: string
-    timer?: ReturnType<typeof setTimeout>
-    usage: number
-    profile: number
-    held: boolean
-    /** Supersedes a connect that has not returned yet, so Cancel/dispose can end its exact attempt. */
-    flow: number
-    /** A login request is in flight, including the window before connect names its attempt. */
-    pending: boolean
-    /** The last cancel still on the wire; a retry queues behind it so it cannot race `sign_in_in_progress`. */
-    settling?: Promise<void>
-    /** The connect request still in flight; a retry queues behind it before it enrolls its own attempt. */
-    connecting?: Promise<void>
-    /** The store's root is gone: a late read must not write into a disposed surface. */
-    disposed: boolean
-  } = { usage: 0, profile: 0, held: false, flow: 0, pending: false, disposed: false }
+  const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
+  const [offer, setOffer] = createSignal<number>()
+  let generation = 0
+  let readGeneration = 0
+  // Owner tokens for account observations: probes publish in dispatch order, and only while no later refresh
+  // has published; a refresh publishes only while its own read is current and nothing invalidated it.
+  let observation = 0
+  let applied = 0
+  let published = 0
+  let invalidated = 0
+  let issuer: "legacy" | "managed" | undefined
+  let refreshing: number | undefined
+  let visibility = 0
+  let visible = false
+  let watchingOffer = false
+  let observingOffer = false
+  let offerTimer: ReturnType<typeof setTimeout> | undefined
+  let usageGeneration = 0
+  let held = false
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let connecting: { flow: number; done: Promise<void> } | undefined
+  let cancelling: Promise<boolean> | undefined
+  let signingOut: Promise<void> | undefined
 
-  // Only the contract's `unauthorized` error means signed out; other failures are real errors.
-  const authStatus = () =>
-    rpc.authStatus({}, { location }).catch((error: { type?: string }) => {
-      if (error?.type === "unauthorized") return undefined
-      throw error
-    })
+  const authStatus = (options?: { signal?: AbortSignal }) => rpc.authStatus({}, { location, ...options })
+  // Whether this server connection carries the managed issuer, as its last successful account read showed.
+  const noteIssuer = (status: KiloGatewayRpc.AuthStatus) => {
+    issuer = status.uts === undefined ? "legacy" : "managed"
+  }
+  // A connection already known to be legacy sends the ordinary Connect without an unbounded preflight.
+  const preflight = async (mode: DeviceMode): Promise<KiloGatewayRpc.AuthStatus | undefined> => {
+    if (mode === "login" && issuer === "legacy") return undefined
+    return authStatus().then(
+      (value) => {
+        noteIssuer(value)
+        return value
+      },
+      (error: unknown) => {
+        // A rejected read on a known legacy connection still starts the ordinary Connect; an unknown mode never guesses.
+        if (mode !== "login" || issuer !== "legacy") throw error
+        return undefined
+      },
+    )
+  }
+  const hideOffer = () => {
+    setOffer(undefined)
+    // A reconnect notice is only meaningful while its offer is shown; never leave it standing alone.
+    if (profileStatus() === "reconnect") setProfileStatus(undefined)
+  }
+  const clearOffer = () => {
+    watchingOffer = false
+    hideOffer()
+    clearTimeout(offerTimer)
+    offerTimer = undefined
+  }
 
-  /** `guard`, when given, is re-checked before the read writes, so a superseded flow cannot publish into a newer one. */
-  const refresh = async (guard?: () => boolean) => {
-    // A superseded caller must not even claim a generation: bumping one here would discard the newer read
-    // that already owns the account, leaving it on the success state with nothing to show.
-    if (guard && !guard()) return false
-    // As usage: only the latest read writes, so an answer for an earlier account cannot replace a newer one.
-    const read = ++state.profile
+  const updateOffer = (current: KiloGatewayRpc.AuthStatus | undefined) => {
+    if (signingOut || auth().status !== "idle" || data() !== null) return clearOffer()
+    if (eligible(current)) {
+      watchingOffer = true
+      setOffer((previous) => previous ?? ++generation)
+    } else {
+      if (!watchingOffer || !managedBusy(current)) return clearOffer()
+      hideOffer()
+    }
+    scheduleOfferObservation()
+  }
+
+  const showSnapshot = (next: ProfileRead, current: KiloGatewayRpc.AuthStatus | undefined, phase: DeviceAuthState) => {
+    if (next.kind === "ok") {
+      setData(next.data)
+      setProfileStatus(undefined)
+      if ((phase.status === "cancelled" || phase.status === "error") && phase.mode === "login")
+        setAuth({ status: "idle" })
+    } else if (next.kind === "unavailable") {
+      const shown = data()
+      const version = current?.uts?.state === "signed_in" ? current.uts.version : undefined
+      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) setData(null)
+      setProfileStatus("unavailable")
+    } else {
+      setData(null)
+      setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
+    }
+    if (phase.status === "success") setAuth({ status: "idle" })
+    updateOffer(current)
+  }
+
+  const readSnapshot = async () => {
+    let current: KiloGatewayRpc.AuthStatus | undefined
     const next = await readProfile({
-      authStatus: () => rpc.authStatus({}, { location }),
+      authStatus: async () => {
+        current = undefined
+        current = await authStatus()
+        noteIssuer(current)
+        return current
+      },
       profile: () => rpc.profile({}, { location }),
       balance: () => rpc.balance({}, { location }),
       kiloPass: () => rpc.kiloPass({}, { location }),
     })
-    if (read !== state.profile || (guard && !guard())) return false
-    if (next.kind === "ok") {
-      setData(next.data)
-      setProfileStatus(undefined)
-      // The account is what the server has, so a committed sign-in shows even when this surface cancelled: its
-      // poll lost the race. A live device code is never cleared.
-      const current = auth().status
-      if (current === "success" || current === "cancelled" || current === "error") setAuth({ status: "idle" })
-      return true
-    }
-    if (next.kind === "unavailable") {
-      // Keep any previously loaded account visible with a stale notice; only clear the initial loading state.
-      if (data() === undefined) setData(null)
-      setProfileStatus("unavailable")
-      return false
-    }
-    setData(null)
-    setProfileStatus(next.kind === "expired" ? "expired" : undefined)
-    return false
+    return { next, current }
   }
 
-  // The OAuth attempt completes when the credential is saved, but the Gateway loads the new account after that, and
-  // reports it as signed out until the load ends with `provider.updated`. Other clients can also sign in or out or
-  // switch the team. So after each `provider.updated` of this directory, read the account again when it changed.
+  // All account display goes through this path, independently of which integration attempt completed.
+  const refresh = async (manual = false) => {
+    if (disposed || signingOut) return
+    const phase = auth()
+    if (live(phase)) return
+    const read = (refreshing = ++readGeneration)
+    const epoch = invalidated
+    // An explicit refresh owns publication over every probe dispatched before it.
+    if (manual) applied = ++observation
+    try {
+      const { next, current } = await readSnapshot()
+      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
+      published = read
+      showSnapshot(next, current, phase)
+    } finally {
+      if (refreshing === read) refreshing = undefined
+    }
+  }
+
+  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus) => {
+    const action = accountAction(data(), current, held, profileStatus())
+    held = action === "hold"
+    updateOffer(current)
+    if (action !== "refresh" && action !== "clear") {
+      // A newer managed transition can invalidate the incoming snapshot without changing the painted account.
+      const signedOut = current.uts?.state === "signed_out" && current.uts.version === null
+      const inactive = current.uts?.state === "failed" && current.uts.reason === "inactive"
+      if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
+      return
+    }
+    if (current.uts) setData(null)
+    loadUsage(true)
+    return refresh()
+  }
+
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return
+      hideOffer()
+      const phase = auth()
+      if (disposed || signingOut || live(phase)) return
+      // A newer observation owns the first publication too, even when there is no painted account to compare.
+      if (data() === undefined) return void refresh().catch(v2.report)
+      // A newer observation owns the account whenever it applies; a later probe alone does not supersede it,
+      // and a probe stays eligible across the refresh an earlier probe started until that refresh publishes.
+      const read = readGeneration
+      const token = ++observation
       void authStatus()
         .then((current) => {
-          const action = accountAction(data(), current, state.held, profileStatus())
-          state.held = action === "hold"
-          if (action !== "refresh" && action !== "clear") return
-          // As v1: a new account invalidates the cached usage.
-          loadUsage(true)
-          return refresh()
+          if (disposed || read < published || token <= applied || auth() !== phase || signingOut) return
+          applied = token
+          noteIssuer(current)
+          return applyAccountStatus(current)
         })
         .catch(v2.report)
     }),
   )
 
-  const stop = () => {
-    clearTimeout(state.timer)
-    const attempt = state.attempt
-    state.attempt = undefined
-    return attempt
+  // An external flow can displace an offer before settling without provider.updated. Follow it while visible.
+  function scheduleOfferObservation() {
+    if (disposed || !visible || !watchingOffer || observingOffer || offerTimer !== undefined) return
+    offerTimer = setTimeout(() => {
+      offerTimer = undefined
+      void observeOffer()
+    }, OFFER_POLL)
   }
 
-  const poll = (attempt: string) => {
-    void v2.api.integration.oauth
-      .status({ integrationID: KILO, attemptID: attempt, location })
-      .then((result) => {
-        if (state.attempt !== attempt) return
-        if (result.data.status === "pending") {
-          state.timer = setTimeout(() => poll(attempt), POLL)
+  async function observeOffer() {
+    if (disposed || !visible || !watchingOffer || observingOffer) return
+    if (refreshing === readGeneration) return scheduleOfferObservation()
+    const read = readGeneration
+    const token = ++observation
+    const showing = visibility
+    observingOffer = true
+    try {
+      const current = await authStatus()
+      if (disposed || showing !== visibility || read < published || token <= applied) return
+      applied = token
+      noteIssuer(current)
+      await applyAccountStatus(current)
+    } catch (error) {
+      if (!disposed && showing === visibility && read >= published && token > applied) v2.report(error)
+    } finally {
+      observingOffer = false
+      scheduleOfferObservation()
+    }
+  }
+
+  const oauth = v2.api.integration.oauth
+  const attempt = (attemptID: string) => ({ integrationID: KILO, attemptID, location })
+
+  const fail = (flow: DeviceFlow, extra: { error?: string; rateLimitedSeconds?: number } = {}) => {
+    setAuth({ status: "error", flow: flow.flow, mode: flow.mode, ...extra })
+  }
+
+  const complete = (flow: DeviceFlow) => {
+    // This proves the attempt completed, not the identity of the independently current account.
+    setAuth(flow.mode === "reconnect" ? { status: "idle" } : { status: "success", flow: flow.flow, mode: flow.mode })
+    loadUsage(true)
+    void refresh().catch(v2.report)
+  }
+
+  const refuse = (flow: DeviceFlow, result: Extract<Integration.AttemptStatus, { status: "failed" | "expired" }>) => {
+    fail(
+      flow,
+      flow.mode === "reconnect" ? {} : { error: result.status === "failed" ? result.message : "Authorization expired" },
+    )
+  }
+
+  // Show the exact hold a reconnect must approve; false when the reply cannot name the account.
+  const hold = (phase: DeviceFlow & { attemptID: string }, confirmation: Integration.ManagedConfirmation): boolean => {
+    if (typeof confirmation?.email !== "string" || typeof confirmation.displayName !== "string") return false
+    const { email, displayName, name } = confirmation
+    setAuth({
+      status: "held",
+      mode: phase.mode,
+      flow: phase.flow,
+      attemptID: phase.attemptID,
+      confirmation: { email, displayName, ...(typeof name === "string" && { name }) },
+    })
+    return true
+  }
+
+  const poll = async (pending: Extract<DeviceAuthState, { status: "pending" }>) => {
+    try {
+      const { data: result } = await oauth.status(attempt(pending.attemptID))
+      if (auth() !== pending) return
+      if (result.status === "pending") {
+        timer = setTimeout(() => void poll(pending), POLL)
+      } else if (result.status === "confirm") {
+        if (pending.mode !== "reconnect" || !hold(pending, result.confirmation)) {
+          void settle(pending.attemptID)
+          fail(pending)
           return
         }
-        if (result.data.status !== "complete") {
-          state.attempt = undefined
-          const error = result.data.status === "failed" ? result.data.message : "Authorization expired"
-          return void setAuth({ status: "error", error })
-        }
-        setAuth({ status: "success" })
-        // As v1: a new account invalidates the cached usage.
-        loadUsage(true)
-        // The attempt stays set until the refresh settles, so a failed refresh reaches the error state below.
-        return refresh().then(() => {
-          if (state.attempt === attempt) state.attempt = undefined
+      } else if (result.status === "complete") {
+        complete(pending)
+      } else if (result.status === "expired" && pending.mode === "reconnect") {
+        releaseExpired(pending)
+      } else if (result.status === "failed" || result.status === "expired") {
+        refuse(pending, result)
+      } else {
+        void settle(pending.attemptID)
+        fail(pending)
+      }
+    } catch (error) {
+      if (auth() !== pending) return
+      if (isMissingAttempt(error, pending.attemptID))
+        return fail(pending, pending.mode === "login" ? { error: text(error) } : {})
+      if (pending.mode === "reconnect") {
+        // A transport failure is not a refusal: keep the exact attempt and its challenge, and continue from its status.
+        return void recoverPoll({
+          status: "settling",
+          flow: pending.flow,
+          mode: pending.mode,
+          attemptID: pending.attemptID,
+          reason: "recover",
+          challenge: pending.challenge,
+          step: "ready",
         })
-      })
-      .catch((error: unknown) => {
-        if (state.attempt !== attempt) return
-        state.attempt = undefined
-        setAuth({ status: "error", error: text(error) })
-      })
+      }
+      void settle(pending.attemptID)
+      fail(pending, { error: text(error) })
+    }
+  }
+
+  const confirm = async (phase: HeldPhase) => {
+    const exact = attempt(phase.attemptID)
+    const confirming = { ...phase, status: "confirming" } as const
+    setAuth(confirming)
+    try {
+      if (phase.retry !== "status") {
+        const approval = await oauth.confirm({ ...exact, accept: true }).catch(() => undefined)
+        const current = auth()
+        const stoppingExact =
+          ((current.status === "settling" && current.reason === "stop") || current.status === "cancelled") &&
+          current.flow === phase.flow &&
+          current.attemptID === phase.attemptID
+        if (approval?.confirmationRequired === false && (current === confirming || stoppingExact))
+          return complete(phase)
+        if (current !== confirming) return
+      }
+      // A lost POST response is ambiguous. Check status is read-only and addresses this same attempt.
+      const { data: result } = await oauth.status(exact)
+      if (auth() !== confirming) return
+      switch (result.status) {
+        case "confirm":
+          setAuth({ ...phase, retry: "confirm" })
+          break
+        case "complete":
+          complete(phase)
+          break
+        case "expired":
+          releaseExpired(phase)
+          break
+        case "failed":
+          refuse(phase, result)
+          break
+        default:
+          setAuth({ ...phase, retry: "status" })
+      }
+    } catch (error) {
+      if (auth() !== confirming) return
+      if (isMissingAttempt(error, phase.attemptID)) fail(phase)
+      else setAuth({ ...phase, retry: "status" })
+    }
   }
 
   const loadUsage = (force: boolean) => {
-    // As v1: only the latest request writes, so a response for the previous account cannot replace the new one.
-    const generation = ++state.usage
+    const generation = ++usageGeneration
     setUsageLoading(true)
     setUsageError(undefined)
     void (force ? usageRpc.refresh({}, { location }) : usageRpc.get({}, { location }))
-      .then((result) => generation === state.usage && setUsage(result))
-      .catch((error: unknown) => generation === state.usage && setUsageError(text(error)))
-      .finally(() => generation === state.usage && setUsageLoading(false))
+      .then((result) => generation === usageGeneration && !disposed && setUsage(result))
+      .catch((error: unknown) => generation === usageGeneration && !disposed && setUsageError(text(error)))
+      .finally(() => generation === usageGeneration && !disposed && setUsageLoading(false))
   }
 
-  /** End one attempt and remember that request, so a retry waits for it instead of racing `sign_in_in_progress`. */
-  const settle = (attempt: string) => {
-    const request = v2.api.integration.oauth
-      .cancel({ integrationID: KILO, attemptID: attempt, location })
-      .catch(() => undefined)
-    state.settling = request
-    return request
+  // Queue a new connect behind cleanup of a prior exact attempt.
+  const settle = (attemptID: string, bounded = false) => {
+    const options = bounded ? { signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT) } : undefined
+    cancelling = oauth.cancel(attempt(attemptID), options).then(
+      () => true,
+      () => false,
+    )
+    return cancelling
   }
 
-  const cancel = () => {
-    const attempt = stop()
-    // A Cancel with nothing in flight has nothing to supersede: bumping the flow would drop the reconciliation an
-    // earlier Cancel already scheduled for a grant the server committed.
-    if (!state.pending && attempt === undefined) return
-    // A connect that has not returned owns no stored attempt yet; the new flow supersedes it so its
-    // resolution cancels the exact returned ID instead of publishing a challenge.
-    const flow = ++state.flow
-    state.pending = false
-    setAuth({ status: "cancelled" })
-    if (!attempt) return
-    void settle(attempt).then(() => {
-      // A grant that committed before this surface saw its poll is still signed in, and a managed settlement
-      // emits no `provider.updated`: read the account once the cancel ends so the card shows it instead of
-      // staying on "Login cancelled". A newer flow owns the card from here on.
-      if (state.disposed || flow !== state.flow) return
-      return refresh(() => flow === state.flow)
+  const checkRelease = async (phase: ReconnectSettlement, polls: number) => {
+    clearTimeout(timer)
+    const checking = { ...phase, step: "checking-cleanup" } as const
+    setAuth(checking)
+    // A stalled readiness read must not trap the panel; the way back is offered while it is bounded here.
+    const current = await authStatus({ signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT) }).catch(() => undefined)
+    if (auth() !== checking) return
+
+    // The integration DELETE and the managed store's asynchronous revocation have separate lifetimes.
+    if (eligible(current)) {
+      if (phase.reason === "expired") fail(phase)
+      else setAuth({ status: "cancelled", mode: phase.mode, flow: phase.flow, attemptID: phase.attemptID })
+      return
+    }
+    const waiting = { ...phase, step: "cleanup" } as const
+    setAuth(waiting)
+    if (polls > 0 && managedBusy(current)) {
+      timer = setTimeout(() => {
+        if (auth() === waiting) void checkRelease(waiting, polls - 1)
+      }, POLL)
+    }
+  }
+
+  const recoverSettlement = async (phase: ReconnectSettlement, release: boolean) => {
+    let checking = { ...phase, step: release ? "deleting" : "checking" } as const
+    setAuth(checking)
+    const released = release && (await settle(phase.attemptID, true))
+    if (auth() !== checking) return
+    if (phase.reason === "expired") {
+      if (released) await checkRelease(phase, CLEANUP_POLLS)
+      else setAuth({ ...phase, step: "ready" })
+      return
+    }
+
+    // A successful DELETE can be a no-op if the exact attempt committed. Only exact Confirm or status proves completion.
+    if (release) {
+      checking = { ...checking, step: "checking" }
+      setAuth(checking)
+    }
+    try {
+      const { data: result } = await oauth.status(attempt(phase.attemptID), {
+        signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT),
+      })
+      if (auth() !== checking) return
+      if (result.status === "complete") return complete(phase)
+      if (result.status === "failed" || (result.status === "expired" && released))
+        return checkRelease(phase, CLEANUP_POLLS)
+      if (result.status === "expired") return void setAuth({ ...phase, reason: "expired", step: "ready" })
+    } catch (error) {
+      if (auth() !== checking) return
+      if (isMissingAttempt(error, phase.attemptID)) return checkRelease(phase, CLEANUP_POLLS)
+    }
+    setAuth({ ...phase, step: "ready" })
+  }
+
+  // A transient poll error never cancelled this attempt, so its exact status continues the reconnect.
+  const recoverPoll = async (phase: ReconnectSettlement) => {
+    const checking = { ...phase, step: "checking" } as const
+    setAuth(checking)
+    try {
+      const { data: result } = await oauth.status(attempt(phase.attemptID), {
+        signal: AbortSignal.timeout(EXACT_SETTLEMENT_TIMEOUT),
+      })
+      if (auth() !== checking) return
+      if (result.status === "complete") return complete(phase)
+      if (result.status === "pending") {
+        // A live attempt resumes its own device card, and polls on the normal schedule rather than at settle speed.
+        if (!phase.challenge) return setAuth({ ...phase, step: "ready" })
+        const resumed = {
+          status: "pending",
+          flow: phase.flow,
+          mode: phase.mode,
+          attemptID: phase.attemptID,
+          challenge: phase.challenge,
+        } as const
+        setAuth(resumed)
+        timer = setTimeout(() => void poll(resumed), POLL)
+        return
+      }
+      if (result.status === "confirm") {
+        if (hold(phase, result.confirmation)) return
+        void settle(phase.attemptID, true)
+        return fail(phase)
+      }
+      if (result.status === "expired") return releaseExpired(phase)
+      if (result.status === "failed") return fail(phase)
+    } catch (error) {
+      if (auth() !== checking) return
+      if (isMissingAttempt(error, phase.attemptID)) return fail(phase)
+    }
+    setAuth({ ...phase, step: "ready" })
+  }
+
+  const releaseExpired = (phase: DeviceFlow & { attemptID: string }) => {
+    void recoverSettlement(
+      {
+        status: "settling",
+        mode: phase.mode,
+        flow: phase.flow,
+        attemptID: phase.attemptID,
+        reason: "expired",
+        step: "ready",
+      },
+      true,
+    )
+  }
+
+  const cancel = (flow: number, attemptID?: string) => {
+    const phase = auth()
+    if (!live(phase) || phase.status === "settling" || phase.status === "stopping-connect") return
+    const exact = "attemptID" in phase ? phase.attemptID : undefined
+    if (phase.flow !== flow || exact !== attemptID) return
+    clearTimeout(timer)
+    if (phase.mode === "reconnect" && exact !== undefined) {
+      void recoverSettlement(
+        { status: "settling", flow, mode: phase.mode, attemptID: exact, reason: "stop", step: "ready" },
+        true,
+      )
+      return
+    }
+    if (phase.mode === "reconnect" && connecting?.flow === flow) {
+      setAuth({ status: "stopping-connect", flow, mode: phase.mode })
+      return
+    }
+    const cancelled = { status: "cancelled", flow: phase.flow, mode: phase.mode } as const
+    setAuth(cancelled)
+    if (exact !== undefined)
+      void settle(exact)
+        .then(() => {
+          if (auth() === cancelled && cancelled.mode === "login") return refresh()
+        })
+        .catch(v2.report)
+  }
+
+  const cancelCurrent = () => {
+    const phase = auth()
+    if (phase.status !== "idle") cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
+  }
+
+  const projectConnect = (phase: DeviceFlow, result: ConnectResult | undefined) => {
+    // The generated Promise client does not validate response fields at runtime.
+    if (typeof result?.attemptID !== "string" || !result.attemptID.trim())
+      throw new Error("Kilo did not name the sign-in attempt.")
+    const currentPhase = auth()
+    if (currentPhase !== phase) {
+      if (currentPhase.status === "stopping-connect" && currentPhase.flow === phase.flow) {
+        void recoverSettlement(
+          { ...currentPhase, status: "settling", attemptID: result.attemptID, reason: "stop", step: "ready" },
+          true,
+        )
+      } else {
+        void settle(result.attemptID, phase.mode === "reconnect")
+      }
+      return
+    }
+    const challenge = readChallenge(result)
+    if (!challenge) {
+      void settle(result.attemptID, phase.mode === "reconnect")
+      throw new Error("Kilo did not return a sign-in challenge.")
+    }
+    const pending = { ...phase, status: "pending", attemptID: result.attemptID, challenge } as const
+    setAuth(pending)
+    void poll(pending)
+  }
+
+  const begin = (mode: DeviceMode) => {
+    if (disposed) return
+    cancelCurrent()
+    clearOffer()
+    ++readGeneration
+    setData(null)
+    setProfileStatus(undefined)
+    const phase = { status: "initiating", flow: ++generation, mode } as const
+    setAuth(phase)
+    void (async () => {
+      await connecting?.done
+      await cancelling
+      await signingOut
+      if (auth() !== phase) return
+      await v2.data.location.integration.sync()
+      if (auth() !== phase) return
+      const current = await preflight(mode)
+      if (auth() !== phase) return
+      const mayReconnect = current !== undefined && eligible(current)
+      if (mode === "reconnect" && !mayReconnect) {
+        fail(phase)
+        return
+      }
+      if (mode === "login" && current?.legacyAccount === true && current.uts !== undefined) {
+        setAuth({ status: "idle" })
+        if (mayReconnect) updateOffer(current)
+        else await refresh()
+        return
+      }
+      const method = v2.data.location.integration
+        .list()
+        ?.find((item) => item.id === KILO)
+        ?.methods.find((item) => item.type === "oauth" && (mode === "login" || item.id === "device"))
+      if (method?.type !== "oauth") throw new Error("Kilo Gateway sign-in is not available on this server.")
+      const request = oauth.connect({
+        integrationID: KILO,
+        location,
+        methodID: method.id,
+        ...(mode === "reconnect" ? { reconnect: true } : {}),
+      })
+      const owner = {
+        flow: phase.flow,
+        done: request.then(
+          () => undefined,
+          () => undefined,
+        ),
+      }
+      connecting = owner
+      const { data: result } = await request
+      if (connecting === owner) connecting = undefined
+      projectConnect(phase, result)
+    })().catch((error: unknown) => {
+      if (connecting?.flow === phase.flow) connecting = undefined
+      const currentPhase = auth()
+      if (currentPhase.status === "stopping-connect" && currentPhase.flow === phase.flow) {
+        setAuth({ ...currentPhase, status: "cancelled" })
+        return
+      }
+      if (auth() !== phase) return
+      const seconds = throttleCause(error)
+      if (seconds !== undefined) return fail(phase, { rateLimitedSeconds: seconds })
+      fail(phase, mode === "login" ? { error: text(error) } : {})
+      if (mode === "login") void refresh().catch(v2.report)
     })
   }
+
   onCleanup(() => {
-    state.disposed = true
-    cancel()
+    disposed = true
+    clearOffer()
+    clearTimeout(timer)
+    const phase = auth()
+    if (
+      live(phase) &&
+      "attemptID" in phase &&
+      (phase.status !== "settling" || phase.step === "ready" || phase.step === "checking")
+    )
+      void settle(phase.attemptID)
+    setAuth({ status: "idle" })
   })
 
   return {
     data,
     status: profileStatus,
     auth,
-    refresh: () => void refresh().catch(v2.report),
+    refresh: () => void refresh(true).catch(v2.report),
     usage,
     usageLoading,
     usageError,
+    cleanupRetrying,
+    retryLegacyCleanup() {
+      if (cleanupRetrying()) return
+      setCleanupRetrying(true)
+      // Retries only the legacy token removal a reconnect still owes; it never enrolls again. The refresh after
+      // it shows the warning again only while the server still reports the cleanup as pending.
+      void rpc["auth.retryLegacyCleanup"]({}, { location })
+        .catch(v2.report)
+        .then(() => refresh())
+        .catch(v2.report)
+        .finally(() => setCleanupRetrying(false))
+    },
     requestUsage: () => loadUsage(false),
     refreshUsage: () => loadUsage(true),
+    offer,
+    setVisible(next) {
+      if (visible === next) return
+      visible = next
+      ++visibility
+      if (visible) void observeOffer()
+      else {
+        clearTimeout(offerTimer)
+        offerTimer = undefined
+      }
+    },
     login() {
-      cancel()
-      // The retry owns a new generation: an idle cancel no longer advances the flow, and a reconciliation the
-      // previous cancel scheduled must not land in the retry that follows it.
-      const flow = ++state.flow
-      // Drop any stale signed-in profile (and supersede an in-flight mount refresh) so DeviceAuthCard shows immediately.
-      ++state.profile
-      setData(null)
-      state.pending = true
-      setAuth({ status: "initiating" })
-      void (async () => {
-        await v2.data.location.integration.sync()
-        if (flow !== state.flow) return
-        // An enrollment still on the wire owns the next attempt and the cancel that may end it, so a retry
-        // queues behind both instead of racing `sign_in_in_progress` with an attempt it has not named yet.
-        await state.connecting
-        if (flow !== state.flow) return
-        await state.settling
-        if (flow !== state.flow) return
-        const method = v2.data.location.integration
-          .list()
-          ?.find((item) => item.id === KILO)
-          ?.methods.find((item) => item.type === "oauth")
-        if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
-        const connect = v2.api.integration.oauth.connect({ integrationID: KILO, location, methodID: method.id })
-        state.connecting = connect.then(
-          () => undefined,
-          () => undefined,
-        )
-        const result = await connect
-        // Cancel or disposal that landed while connect was in flight owns this exact attempt: end it and
-        // publish nothing, so a late approval cannot reach the UI.
-        if (flow !== state.flow) {
-          void settle(result.data.attemptID)
-          return
-        }
-        state.pending = false
-        state.attempt = result.data.attemptID
-        setAuth({
-          status: "pending",
-          code: userCode(result.data.url, result.data.instructions),
-          verificationUrl: result.data.url,
-          expiresIn: Math.max(0, Math.round((result.data.time.expires - Date.now()) / 1000)),
-        })
-        poll(result.data.attemptID)
-      })().catch(async (error: unknown) => {
-        const seconds = throttleCause(error)
-        if (seconds !== undefined) {
-          if (flow !== state.flow) return
-          state.pending = false
-          setAuth({ status: "error", error: "", rateLimitedSeconds: seconds })
-          return
-        }
-        // A committed sign-in refuses a new enrollment as "already signed in": show the account that is there
-        // instead of an error the user can only repeat. `pending` stays set, so a Cancel during this read still
-        // owns the card and leaves the cancelled state.
-        const signedIn = await refresh(() => flow === state.flow).catch(() => false)
-        if (flow !== state.flow) return
-        state.pending = false
-        if (signedIn) {
-          // The committed account owns the card now, even though its enrollment request reported a failure.
-          setAuth({ status: "idle" })
-          return
-        }
-        setAuth({ status: "error", error: text(error) })
-      })
+      const phase = auth()
+      if ((phase.status !== "idle" && phase.mode === "reconnect") || offer() !== undefined) return
+      begin("login")
+    },
+    reconnect(offerID?: number) {
+      if (auth().status !== "idle") return
+      // Without an offer ID this is the fallback from a shown reconnect status: its preflight decides eligibility.
+      if (offerID === undefined) return begin("reconnect")
+      if (offer() === offerID) begin("reconnect")
+    },
+    retry(flow: number) {
+      const phase = auth()
+      if ((phase.status === "cancelled" || phase.status === "error") && phase.flow === flow) begin(phase.mode)
+    },
+    dismissReconnect(flow: number) {
+      const phase = auth()
+      if (phase.status === "idle" || phase.mode !== "reconnect" || phase.flow !== flow) return
+      if (phase.status === "stopping-connect") {
+        // The connect may still name an attempt: that late ID is released exactly, but this stop is never confirmed.
+        if (connecting?.flow === flow) connecting = undefined
+        clearTimeout(timer)
+        setAuth({ status: "idle" })
+        void refresh().catch(v2.report)
+        return
+      }
+      if (
+        phase.status !== "cancelled" &&
+        phase.status !== "error" &&
+        !(phase.status === "settling" && (phase.step === "cleanup" || phase.step === "checking-cleanup"))
+      )
+        return
+      clearTimeout(timer)
+      setAuth({ status: "idle" })
+      void refresh().catch(v2.report)
+    },
+    confirm(phase) {
+      if (phase.status === "held" && auth() === phase) void confirm(phase)
+    },
+    checkSettlement(phase) {
+      if (auth() !== phase) return
+      if (phase.step === "cleanup") void checkRelease(phase, CLEANUP_POLLS)
+      else if (phase.step === "ready" && phase.reason === "recover") void recoverPoll(phase)
+      else if (phase.step === "ready") void recoverSettlement(phase, false)
+    },
+    releaseSettlement(phase) {
+      if (auth() !== phase || phase.step !== "ready") return
+      // Pressing Cancel re-owns a recovery as the user's own cancellation; an expiry keeps its release.
+      void recoverSettlement({ ...phase, reason: phase.reason === "expired" ? "expired" : "stop" }, true)
     },
     cancel,
     logout() {
-      // Environment connections (KILO_API_KEY) are not credentials and stay signed in, as on v1.
-      void (async () => {
-        await v2.data.location.integration.sync()
-        // A managed UTS account is a server-owned grant, not a credential: only the gateway's auth.logout
-        // ends it (issuer revoke and key-store clear). `uts` is the additive opt-in discriminator.
-        // No fallback on a failed read: the legacy path must not run unless the status proved it lacks `uts`.
-        const managed = "uts" in (await rpc.authStatus({}, { location }))
-        if (managed) {
+      if (signingOut) return
+      clearOffer()
+      cancelCurrent()
+      setAuth({ status: "idle" })
+      ++readGeneration
+      // Environment connections are not credentials and stay signed in. A managed grant must use auth.logout.
+      signingOut = (async () => {
+        const current = await authStatus()
+        if (current.uts !== undefined) {
           await rpc["auth.logout"]({}, { location })
-          loadUsage(true)
-          await refresh()
-          return
+        } else {
+          await v2.data.location.integration.sync()
+          const credentials =
+            v2.data.location.integration
+              .list()
+              ?.find((item) => item.id === KILO)
+              ?.connections.flatMap((item) => (item.type === "credential" ? [item.id] : [])) ?? []
+          await Promise.all(credentials.map((id) => v2.api.credential.remove({ credentialID: id })))
         }
-        const credentials =
-          v2.data.location.integration
-            .list()
-            ?.find((item) => item.id === KILO)
-            ?.connections.flatMap((item) => (item.type === "credential" ? [item.id] : [])) ?? []
-        await Promise.all(credentials.map((id) => v2.api.credential.remove({ credentialID: id })))
-        loadUsage(true)
-        await refresh()
-      })().catch(v2.report)
+      })()
+        .catch((error: unknown) => {
+          v2.report(error)
+        })
+        .then(() => {
+          signingOut = undefined
+          if (disposed || auth().status !== "idle") return
+          loadUsage(true)
+          return refresh()
+        })
+        .catch((error: unknown) => {
+          v2.report(error)
+        })
     },
     setOrganization(organizationID: string | null) {
       // A failure still refreshes, so the selector shows the account that requests use.
@@ -344,13 +822,50 @@ export function createProfile(v2: V2 = useV2()) {
   }
 }
 
-export type Profile = ReturnType<typeof createProfile>
+export type Profile = {
+  data: () => ProfileData | null | undefined
+  status: () => ProfileStatus | undefined
+  auth: () => DeviceAuthState
+  refresh: () => void
+  usage: () => ProviderUsage.Info | undefined
+  usageLoading: () => boolean
+  usageError: () => string | undefined
+  cleanupRetrying: () => boolean
+  retryLegacyCleanup: () => void
+  requestUsage: () => void
+  refreshUsage: () => void
+  offer: () => number | undefined
+  setVisible: (visible: boolean) => void
+  login: () => void
+  reconnect: (offerID?: number) => void
+  retry: (flow: number) => void
+  confirm: (phase: HeldPhase) => void
+  checkSettlement: (phase: ReconnectSettlement) => void
+  releaseSettlement: (phase: ReconnectSettlement) => void
+  dismissReconnect: (flow: number) => void
+  cancel: (flow: number, attemptID?: string) => void
+  logout: () => void
+  setOrganization: (organizationID: string | null) => void
+}
 
-// The code a person types: the verification URL carries it (`?code=ABCD-1234`). The instructions name the device
-// code that the server polls with, so they are only the fallback, parsed as v1 did.
-function userCode(url: string, instructions: string) {
-  const code = URL.canParse(url) ? new URL(url).searchParams.get("code") : null
-  return code ?? instructions.match(/code:\s*(\S+)/i)?.[1]
+// The generated Promise client does not validate response fields. Keep only the user-facing challenge.
+function readChallenge(result: {
+  url: string
+  instructions: string
+  time: { expires: number }
+}): Challenge | undefined {
+  if (
+    typeof result.url !== "string" ||
+    typeof result.instructions !== "string" ||
+    !Number.isFinite(result.time?.expires)
+  )
+    return
+  const fromURL = URL.canParse(result.url) ? new URL(result.url).searchParams.get("code") : null
+  return {
+    code: fromURL ?? result.instructions.match(/code:\s*(\S+)/i)?.[1],
+    verificationUrl: result.url,
+    expires: result.time.expires,
+  }
 }
 
 function text(error: unknown) {
