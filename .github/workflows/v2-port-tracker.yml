@@ -26,6 +26,7 @@ on:
       - "packages/opencode/**"
   pull_request:
     paths:
+      - ".github/scripts/**"
       - ".github/v2-port/**"
       - ".github/workflows/v2-port-tracker.yml"
   workflow_dispatch:
@@ -58,13 +59,16 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" }
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Run v2-port tests
         run: for f in .github/v2-port/*.test.mjs; do echo "--- $f"; node "$f"; done
+
+      - name: Run the gateway mint tests
+        run: node --test .github/scripts/mint-ci-inference-token.test.mjs
 
   # One entry per merged PR: a push can carry several commits of one PR (rebase
   # merge) or several PRs (merge queue), and each PR must get one issue.
@@ -89,7 +93,7 @@ jobs:
           sparse-checkout: .github
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
@@ -115,11 +119,15 @@ jobs:
     concurrency:
       group: v2-port-${{ matrix.pr }}
       cancel-in-progress: false
+    # The inference step mints its gateway key through this environment
+    # (ci-kilocode-v2-port-tracker: push and workflow_dispatch on main).
+    environment: agent
     permissions:
       contents: read
       issues: write
       # issue.mjs posts the back-link comment on the source PR.
       pull-requests: write
+      id-token: write # the gateway mint
     steps:
       # The pushed main commit, or the dispatched ref for a manual replay; never PR code.
       - name: Checkout
@@ -131,7 +139,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
@@ -150,7 +158,8 @@ jobs:
           kilo --version
 
       # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it
-      # must not hold a credential that can write to the repository.
+      # must not hold a credential that can write to the repository, and the
+      # OIDC request is stripped from the CLI's environment below.
       #
       # Permissions are explicit denies rather than --auto. An inherited "ask"
       # default is auto-rejected headlessly, which aborts the whole run
@@ -160,8 +169,7 @@ jobs:
       - name: Draft the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           KILO_CONFIG_CONTENT: |
             {
               "permission": {
@@ -182,11 +190,23 @@ jobs:
           prompt="$(cat .github/v2-port/prompt.md)"
           attempt=1
           while :; do
-            if kilo run "$prompt" \
+            # The UTS key lives 600 s, so each attempt mints its own and is
+            # capped at 540 s; a retry never reuses the previous key.
+            mint_output="$RUNNER_TEMP/v2-port-mint-$attempt"
+            rm -f "$mint_output"
+            GITHUB_OUTPUT="$mint_output" bash .github/scripts/mint-ci-inference-token.sh
+            token=$(sed -n 's/^token=//p' "$mint_output")
+            rm -f "$mint_output"
+            if [ -z "$token" ]; then
+              echo "::error::the gateway mint returned no token"
+              exit 1
+            fi
+            if KILO_API_KEY="$token" timeout 540 env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+              kilo run "$prompt" \
               -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
               --dir "$GITHUB_WORKSPACE" \
               -f v2-port-out/pr.json -f v2-port-out/pr.diff \
-              2>&1 | node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
+              2>&1 | KILO_API_KEY="$token" node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
               break
             fi
             if [ "$attempt" -ge 2 ]; then
@@ -197,6 +217,7 @@ jobs:
             sleep 60
             attempt=$((attempt + 1))
           done
+          unset token
 
       - name: Create the tracking issue
         if: steps.gate.outputs.qualifies == 'true'
@@ -208,7 +229,7 @@ jobs:
 
       - name: Upload run artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: v2-port-out-${{ matrix.pr }}
           path: v2-port-out/

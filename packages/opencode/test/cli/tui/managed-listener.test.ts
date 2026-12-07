@@ -1,3 +1,4 @@
+// kilocode_change - new file
 import { expect, test } from "bun:test"
 import http from "node:http"
 import * as Log from "@opencode-ai/core/util/log"

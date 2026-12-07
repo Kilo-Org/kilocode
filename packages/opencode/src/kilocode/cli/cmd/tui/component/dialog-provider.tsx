@@ -41,7 +41,6 @@ export function isManagedKiloFailure(error: unknown): boolean {
   return typeof data.reason === "string" && MANAGED_FAILURE_REASONS[data.reason] === true
 }
 
-
 /**
  * The managed Kilo wire refuses an authorize request while another attempt owns the sign-in with
  * `sign_in_in_progress`. That refusal belongs to the new attempt, so the caller keeps the running

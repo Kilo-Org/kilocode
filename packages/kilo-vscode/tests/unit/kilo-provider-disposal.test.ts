@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import type { SessionStatus } from "@kilocode/sdk/v2/client"
+import * as vscode from "vscode"
 import { ProjectRouteService } from "../../src/agent-manager/project/route"
-import { claimAccount } from "../../src/kilo-provider/account-generation"
+import { claimAccount, cliAccountVersionIs } from "../../src/kilo-provider/account-generation"
 import { handleLogin, type AuthContext } from "../../src/kilo-provider/handlers/auth"
 
 // vscode mock is provided by the shared preload (tests/setup/vscode-mock.ts)
@@ -16,9 +17,10 @@ type Internals = {
   isWebviewReady: boolean
   webview: { postMessage: (message: unknown) => Promise<unknown> } | null
   trackedSessionIds: Set<string>
-  cancelLogin: () => void
-  loginCancel: Promise<void>
-  managedAttempt: string | undefined
+  cancelLogin: (attemptID?: string) => void
+  handleAccountAction: (type: string, attemptID?: string) => Promise<void>
+  handleProfileDataMessage: (message: { type: "refreshProfile" }) => Promise<boolean>
+  refreshLegacyLogin: () => Promise<void>
   sessionStatusMap: Map<string, SessionStatus["type"]>
   wakeupSessions: Set<string>
   retryAbortControllers: Map<string, AbortController>
@@ -48,6 +50,12 @@ type Internals = {
 /** One pending profile read the fixture owns, so a test can answer the reads in the order it needs. */
 type ProfileRead = { promise: Promise<{ data: unknown }>; resolve: (value: { data: unknown }) => void }
 
+function enrollmentTypes(messages: readonly Record<string, unknown>[]) {
+  return messages
+    .filter((msg) => msg.type !== "sessionDollarsInvalidated" && msg.type !== "providersReset")
+    .map((msg) => msg.type)
+}
+
 /** Wait for a state the fixture's own async flows reach; the rounds let a timer-backed step run. */
 async function until(condition: () => boolean) {
   for (let round = 0; round < 200; round++) {
@@ -67,14 +75,17 @@ function createFixture(options?: {
   dirs?: string[]
   routeService?: ProjectRouteService
   projectId?: string
+  service?: ConstructorParameters<typeof KiloProvider>[1]
   statuses?: (dir: string) => Promise<{ data: Record<string, SessionStatus> | null }>
   wakeups?: (dir: string) => Promise<{ data: Array<{ sessionID: string; pending: number }> }>
   permissions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
-  cancel?: () => Promise<unknown>
+  cancel?: (params: { attemptID: string }) => Promise<unknown>
   questions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   suggestions?: (dir: string) => Promise<{ data: Array<Record<string, unknown>> }>
   profile?: () => Promise<{ data: unknown }>
   authorize?: () => Promise<{ data: unknown }>
+  callback?: () => Promise<{ data: unknown }>
+  authStatus?: () => Promise<{ data: unknown }>
 }) {
   // The account generation is process-wide, so a sign-out left by another test must not hide this fixture's account.
   claimAccount()
@@ -113,22 +124,27 @@ function createFixture(options?: {
         authorize:
           options?.authorize ??
           (async () => ({ data: { url: "http://localhost/device", attemptID: "managed-attempt" } })),
-        callback: async () => ({ data: true }),
+        callback: options?.callback ?? (async () => ({ data: true })),
+        confirmKilo: async () => true,
         cancelKilo: options?.cancel ?? (async () => true),
       },
     },
     kilo: {
       profile: options?.profile ?? (async () => ({ data: null })),
+      authStatus: options?.authStatus ?? (async () => ({ data: undefined })),
     },
     config: {
       warnings: async () => ({ data: [] }),
     },
   }
   const noop = () => () => undefined
+  let activeClient: typeof client | null = client
+  const enrollmentListeners = new Set<() => void>()
   const service = {
     connect: async () => {},
-    getClient: () => client,
+    getClient: () => activeClient,
     getServerInfo: () => null,
+    getServerInstance: () => null,
     getServerConfig: () => ({ baseUrl: "http://127.0.0.1:9999", password: "test" }),
     getConnectionState: () => "connected" as const,
     getConnectionError: () => null,
@@ -147,6 +163,11 @@ function createFixture(options?: {
     onLanguageChanged: noop,
     onProfileChanged: noop,
     notifyProfileChanged: (message: unknown) => broadcasts.push(message),
+    onEnrollmentChanged: (listener: () => void) => {
+      enrollmentListeners.add(listener)
+      return () => enrollmentListeners.delete(listener)
+    },
+    notifyEnrollmentChanged: () => enrollmentListeners.forEach((listener) => listener()),
     onFavoritesChanged: noop,
     onModelSelectorExpandedChanged: noop,
     onClearPendingPrompts: noop,
@@ -161,7 +182,8 @@ function createFixture(options?: {
     recordQuestionDirectory: (id: string) => recordedQuestions.push(id),
     pruneQuestionDirectories: () => undefined,
   }
-  const provider = new KiloProvider({} as never, service as never, undefined, {
+  const sharedService = options?.service ?? (service as never)
+  const provider = new KiloProvider({} as never, sharedService, undefined, {
     rootDirectory: () => root,
     worktreeDirectories: () => worktrees,
     routeService: options?.routeService,
@@ -182,6 +204,11 @@ function createFixture(options?: {
   return {
     provider,
     internal,
+    service: sharedService,
+    client,
+    replaceClient: (replacement: typeof client | null) => {
+      activeClient = replacement
+    },
     messages,
     broadcasts,
     recordedPermissions,
@@ -193,6 +220,44 @@ function createFixture(options?: {
 }
 
 describe("KiloProvider disposal reconciliation", () => {
+  it("prompts for a fresh sign-in once across panels only when a legacy login remains", async () => {
+    const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
+    const action = spyOn(vscode.commands, "executeCommand").mockResolvedValue(undefined)
+    const reply = Promise.withResolvers<string | undefined>()
+    let status: unknown = { authenticated: false, legacyAccount: false, uts: { state: "signed_out" } }
+    const owner = createFixture({
+      authStatus: async () => ({ data: status }),
+      profile: async () => ({ data: undefined, response: new Response(null, { status: 401 }) }),
+    })
+    const viewer = createFixture({ service: owner.service })
+    const refresh = { type: "refreshProfile" } as const
+    try {
+      await owner.internal.handleProfileDataMessage(refresh)
+      expect(notice).not.toHaveBeenCalled()
+      status = { authenticated: true, type: "oauth", legacyAccount: true, uts: { state: "signed_in" } }
+      await owner.internal.handleProfileDataMessage(refresh)
+      expect(notice).not.toHaveBeenCalled()
+      status = { authenticated: false, legacyAccount: true, uts: { state: "signed_out" } }
+      notice.mockImplementation(() => reply.promise as ReturnType<typeof vscode.window.showInformationMessage>)
+      await Promise.all([
+        owner.internal.handleProfileDataMessage(refresh),
+        viewer.internal.handleProfileDataMessage(refresh),
+      ])
+      expect(notice).toHaveBeenCalledTimes(1)
+      expect(notice).toHaveBeenCalledWith(
+        "Your previous Kilo sign-in is no longer used. Sign in again to continue.",
+        "Open Kilo Profile",
+      )
+      reply.resolve("Open Kilo Profile")
+      await until(() => action.mock.calls.length > 0)
+      expect(action).toHaveBeenCalledWith("kilo-code.new.profileButtonClicked")
+    } finally {
+      reply.resolve(undefined)
+      notice.mockRestore()
+      action.mockRestore()
+    }
+  })
+
   it("broadcasts the committed profile from a cancelled login disposal", async () => {
     const requested = Promise.withResolvers<void>()
     const profile = Promise.withResolvers<{ data: unknown }>()
@@ -218,31 +283,178 @@ describe("KiloProvider disposal reconciliation", () => {
   })
 
   it("a second Cancel does not erase the retry's wait for the first cancellation", async () => {
-    const cancellation = Promise.withResolvers<unknown>()
-    let calls = 0
+    const deletion = Promise.withResolvers<void>()
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    let deletes = 0
     const fixture = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
       cancel: () => {
-        calls++
-        return cancellation.promise
+        deletes++
+        return deletion.promise
       },
     })
-    fixture.internal.managedAttempt = "attempt-1"
+    const first = fixture.internal.handleAccountAction("login")
+    await callbackEntered.promise
     fixture.internal.cancelLogin()
-    fixture.internal.cancelLogin() // no attempt remains, but the first CLI cancellation is still settling
+    fixture.internal.cancelLogin()
+    const retry = fixture.internal.handleAccountAction("login")
 
-    let settled = false
-    void fixture.internal.loginCancel.then(() => {
-      settled = true
-    })
-    await until(() => calls === 1)
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    expect(fixture.messages.filter((message) => message.type === "deviceAuthCancelled")).toHaveLength(2)
-
-    cancellation.resolve(true)
-    await fixture.internal.loginCancel
-    expect(settled).toBe(true)
+    await until(() => deletes === 1)
+    expect(authorizations).toBe(1)
+    deletion.resolve()
+    await until(() => authorizations === 2)
+    callback.resolve({ data: true })
+    await Promise.all([first, retry])
+    expect(deletes).toBe(1)
   })
+
+  it.each(["ordinary", "reconnect"])(
+    "waits for %s DELETE before suggesting sign-in on another surface",
+    async (flow) => {
+      const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
+      const stale = Promise.withResolvers<{ data: unknown }>()
+      const deletion = Promise.withResolvers<void>()
+      const deleteEntered = Promise.withResolvers<string>()
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      let statusCalls = 0
+      const owner = createFixture({
+        authStatus: async () => {
+          statusCalls++
+          if (statusCalls === (flow === "ordinary" ? 1 : 2)) return stale.promise
+          return eligible
+        },
+        cancel: ({ attemptID }) => {
+          deleteEntered.resolve(attemptID)
+          return deletion.promise
+        },
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+      })
+      const viewer = createFixture({ service: owner.service })
+      await owner.internal.initializeConnection()
+      await viewer.internal.initializeConnection()
+      const running = owner.internal.handleAccountAction(flow === "ordinary" ? "login" : "reconnectKilo")
+      await callbackEntered.promise
+      const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
+      try {
+        const inFlight = viewer.internal.refreshLegacyLogin()
+        owner.internal.cancelLogin(flow === "reconnect" ? "managed-attempt" : undefined)
+        expect(await deleteEntered.promise).toBe("managed-attempt")
+
+        const reopening = viewer.internal.refreshLegacyLogin()
+        stale.resolve({ data: { legacyAccount: true, uts: { state: "failed", reason: "cancelled", version: null } } })
+        await inFlight
+        expect(notice).not.toHaveBeenCalled()
+        expect(statusCalls).toBe(flow === "ordinary" ? 1 : 2)
+
+        deletion.resolve()
+        await reopening
+        expect(notice).toHaveBeenCalledTimes(1)
+      } finally {
+        stale.resolve(eligible)
+        deletion.resolve()
+        callback.resolve({ data: true })
+        await running
+        notice.mockRestore()
+      }
+    },
+    3_000,
+  )
+
+  it.each(["eligible", "refused"])(
+    "ignores a replaced client's %s preflight response",
+    async (answer) => {
+      const oldStatus = Promise.withResolvers<{ data: unknown }>()
+      const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      let oldAuthorizes = 0
+      const owner = createFixture({
+        authStatus: () => oldStatus.promise,
+        authorize: async () => {
+          oldAuthorizes++
+          throw new Error("retired client must not authorize")
+        },
+      })
+      const replacement = createFixture({
+        authStatus: async () => eligible,
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+      })
+      const previous = owner.internal.handleAccountAction("reconnectKilo")
+      owner.replaceClient(replacement.client)
+      const current = owner.internal.handleAccountAction("reconnectKilo")
+      await callbackEntered.promise
+      const published = owner.messages.slice()
+      oldStatus.resolve(answer === "eligible" ? eligible : { data: {} })
+      try {
+        await previous
+        expect(oldAuthorizes).toBe(0)
+        expect(enrollmentTypes(owner.messages)).toEqual(["deviceAuthStarted"])
+        expect(owner.messages).toEqual(published)
+      } finally {
+        owner.internal.cancelLogin("managed-attempt")
+        callback.resolve({ data: true })
+        await current
+      }
+    },
+    3_000,
+  )
+
+  it.each(["current", "superseded"])(
+    "reconciles a committed profile after Cancel only while %s",
+    async (ownership) => {
+      const callbackEntered = Promise.withResolvers<void>()
+      const callback = Promise.withResolvers<{ data: unknown }>()
+      const cancellation = Promise.withResolvers<void>()
+      const profileEntered = Promise.withResolvers<void>()
+      const profile = Promise.withResolvers<{ data: unknown }>()
+      const committed = { accountVersion: "cancel-race-version", profile: { email: "committed@example.test" } }
+      let statusReads = 0
+      const site = createFixture({
+        authStatus: async () => ({
+          data: { legacyAccount: true, uts: { state: statusReads++ === 0 ? "signed_out" : "signed_in" } },
+        }),
+        callback: () => {
+          callbackEntered.resolve()
+          return callback.promise
+        },
+        cancel: () => cancellation.promise,
+        profile: () => {
+          profileEntered.resolve()
+          return profile.promise
+        },
+      })
+      const running = site.internal.handleAccountAction("reconnectKilo")
+      await callbackEntered.promise
+      site.internal.cancelLogin("managed-attempt")
+      cancellation.resolve()
+      await profileEntered.promise
+      expect(site.broadcasts).toEqual([])
+      if (ownership === "superseded") claimAccount()
+      profile.resolve({ data: committed })
+      callback.resolve({ data: { displayName: "Late callback", confirmationRequired: false } })
+      await running
+      expect(site.broadcasts).toEqual(ownership === "current" ? [{ type: "profileData", data: committed }] : [])
+      if (ownership === "current") expect(cliAccountVersionIs(committed.accountVersion)).toBe(true)
+      expect(site.messages.filter((msg) => msg.type.startsWith("deviceAuth"))).toEqual([
+        expect.objectContaining({ type: "deviceAuthStarted" }),
+        { type: "deviceAuthCancelled" },
+      ])
+    },
+    3_000,
+  )
 
   it("drops a late profile from a sign-in a newer commit superseded", async () => {
     const reads: ProfileRead[] = []
@@ -625,5 +837,476 @@ describe("KiloProvider disposal reconciliation", () => {
     expect(calls).toBeGreaterThanOrEqual(2)
     expect(fixture.messages).toContainEqual({ type: "clearPendingPrompts" })
     expect(fixture.messages.filter((m) => m.type === "permissionRequest")).toEqual([])
+  })
+
+  it.each(["login", "reconnectKilo"])("blocks %s when timed-out cancellation has not settled", async (action) => {
+    const deletion = Promise.withResolvers<void>()
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    // The CLI can answer with an unavailable fallback even while its legacy marker is still present.
+    const unsettled = action === "login" ? { state: "pending" } : { state: "failed", reason: "unavailable" }
+    let status = unsettled
+    const fixture = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+      cancel: () => deletion.promise,
+      authStatus: async () => ({ data: { legacyAccount: true, uts: status } }),
+    })
+    const first = fixture.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
+      schedule(callback, delay === 10_000 ? 0 : delay),
+    )
+    try {
+      fixture.internal.cancelLogin()
+      const retry = fixture.internal.handleAccountAction(action)
+      await until(() => authorizations > 1 || fixture.messages.some((message) => message.type === "deviceAuthFailed"))
+      expect(authorizations).toBe(1)
+      expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
+      await retry
+
+      // A fresh positive status can reopen the gate even without a reply to DELETE.
+      status = { state: "signed_out" }
+      const settled = fixture.internal.handleAccountAction(action)
+      await until(() => authorizations === 2)
+      callback.resolve({ data: true })
+      await settled
+    } finally {
+      deadline.mockRestore()
+      deletion.resolve()
+      callback.resolve({ data: true })
+      await first
+    }
+  })
+
+  it("suggests signing in after a late DELETE ACK without notifying twice", async () => {
+    const deletion = Promise.withResolvers<void>()
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let statusReads = 0
+    let acknowledged = false
+    const fixture = createFixture({
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+      cancel: () => deletion.promise,
+      authStatus: async () => {
+        statusReads++
+        return { data: { legacyAccount: true, uts: { state: acknowledged ? "signed_out" : "pending" } } }
+      },
+    })
+    const viewer = createFixture({ service: fixture.service })
+    await fixture.internal.initializeConnection()
+    await viewer.internal.initializeConnection()
+    const first = fixture.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
+      schedule(callback, delay === 10_000 ? 0 : delay),
+    )
+    const notice = spyOn(vscode.window, "showInformationMessage").mockResolvedValue(undefined)
+    try {
+      fixture.internal.cancelLogin()
+      await until(() => statusReads >= 2)
+      expect(notice).not.toHaveBeenCalled()
+
+      acknowledged = true
+      deletion.resolve()
+      await until(() => statusReads >= 4 && notice.mock.calls.length > 0)
+      expect(notice).toHaveBeenCalledTimes(1)
+    } finally {
+      deadline.mockRestore()
+      deletion.resolve()
+      callback.resolve({ data: true })
+      await first
+      notice.mockRestore()
+    }
+  })
+
+  it.each(["acknowledged", "grace expired"])("bounds a stalled Sign In status read when %s", async (outcome) => {
+    const deletion = Promise.withResolvers<void>()
+    const originalCallback = Promise.withResolvers<{ data: unknown }>()
+    const retryCallback = Promise.withResolvers<{ data: unknown }>()
+    const firstCallback = Promise.withResolvers<void>()
+    const statusRead = Promise.withResolvers<void>()
+    const heldStatus = Promise.withResolvers<{ data: unknown }>()
+    let authorizations = 0
+    const fixture = createFixture({
+      cancel: () => deletion.promise,
+      authStatus: () => {
+        statusRead.resolve()
+        return heldStatus.promise
+      },
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        if (authorizations !== 1) return retryCallback.promise
+        firstCallback.resolve()
+        return originalCallback.promise
+      },
+    })
+    const first = fixture.internal.handleAccountAction("login")
+    await firstCallback.promise
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
+      schedule(callback, delay === 10_000 || (delay === 20_000 && outcome === "grace expired") ? 0 : delay),
+    )
+    fixture.internal.cancelLogin()
+    const retry = fixture.internal.handleAccountAction("login")
+    try {
+      await statusRead.promise
+      expect(authorizations).toBe(1)
+      if (outcome === "acknowledged") {
+        deletion.resolve()
+        await until(() => authorizations === 2)
+      } else {
+        await until(() => fixture.messages.some((message) => message.type === "deviceAuthFailed"))
+        expect(authorizations).toBe(1)
+      }
+    } finally {
+      deadline.mockRestore()
+      deletion.resolve()
+      originalCallback.resolve({ data: true })
+      retryCallback.resolve({ data: true })
+      heldStatus.resolve({ data: { legacyAccount: true, uts: { state: "pending" } } })
+      await Promise.all([first, retry])
+    }
+  })
+
+  it("starts a second reconnect after the idle CLI retains an issuer outage", async () => {
+    let authorizations = 0
+    const fixture = createFixture({
+      authStatus: async () => ({
+        data: {
+          legacyAccount: true,
+          uts: authorizations ? { state: "failed", reason: "unavailable", version: null } : { state: "signed_out" },
+        },
+      }),
+      authorize: async () => {
+        if (++authorizations === 1) throw new Error("Issuer HTTP 503")
+        return { data: { attemptID: "after-outage", url: "http://localhost/device" } }
+      },
+      callback: async () => ({
+        data: { displayName: "Recovered", account: { email: "fixture@example.test" }, confirmationRequired: true },
+      }),
+    })
+    await fixture.internal.handleAccountAction("reconnectKilo")
+    expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
+    await fixture.internal.handleAccountAction("reconnectKilo")
+    expect(fixture.messages).toContainEqual(
+      expect.objectContaining({ type: "reconnectConfirmRequired", attemptID: "after-outage" }),
+    )
+  })
+
+  it("recovers an automatic commit when the initial callback reply misses the device deadline", async () => {
+    const committed = { accountVersion: "automatic-version", profile: { email: "committed@example.test" } }
+    const lostReply = Promise.withResolvers<{ data: unknown }>()
+    const deleted: string[] = []
+    let profile: typeof committed | undefined
+    const fixture = createFixture({
+      authorize: async () => ({
+        data: { attemptID: "automatic", url: "http://localhost/device", expiresAt: Date.now() + 120_000 },
+      }),
+      authStatus: async () => ({ data: { legacyAccount: true, uts: { state: profile ? "signed_in" : "signed_out" } } }),
+      callback: () => {
+        profile = committed
+        return lostReply.promise
+      },
+      profile: async () => ({ data: profile }),
+      cancel: async ({ attemptID }) => deleted.push(attemptID),
+    })
+    const schedule = globalThis.setTimeout
+    const deadline = spyOn(globalThis, "setTimeout").mockImplementation((callback, delay) =>
+      schedule(callback, typeof delay === "number" && delay > 110_000 ? 0 : delay),
+    )
+    try {
+      await fixture.internal.handleAccountAction("reconnectKilo")
+      await until(() => fixture.broadcasts.length !== 0)
+      expect(deleted).toEqual(["automatic"])
+      expect(fixture.broadcasts).toEqual([{ type: "profileData", data: committed }])
+      expect(fixture.messages.filter((message) => message.type.startsWith("deviceAuth")).map((m) => m.type)).toEqual([
+        "deviceAuthStarted",
+        "deviceAuthFailed",
+        "deviceAuthCancelled",
+      ])
+    } finally {
+      deadline.mockRestore()
+      lostReply.resolve({ data: { displayName: "Committed", confirmationRequired: false } })
+    }
+  })
+
+  it.each(["eligible", "refused"])("ignores a cancelled preflight's late %s status on retry", async (answer) => {
+    const first = Promise.withResolvers<{ data: unknown }>()
+    const second = Promise.withResolvers<{ data: unknown }>()
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const eligible = { data: { legacyAccount: true, uts: { state: "signed_out" } } }
+    let reads = 0
+    let authorizations = 0
+    const fixture = createFixture({
+      authStatus: () => (++reads === 1 ? first.promise : second.promise),
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => callback.promise,
+    })
+    const cancelled = fixture.internal.handleAccountAction("reconnectKilo")
+    let finished = false
+    void cancelled.then(() => {
+      finished = true
+    })
+    await until(() => reads === 1)
+    fixture.internal.cancelLogin()
+    const retry = fixture.internal.handleAccountAction("reconnectKilo")
+    await until(() => reads === 2)
+    first.resolve(answer === "eligible" ? eligible : { data: {} })
+    try {
+      // The retired preflight must neither advance the old enrollment nor post an error on the retry's card.
+      await until(() => finished || authorizations !== 0)
+      expect(authorizations).toBe(0)
+      expect(fixture.messages).toEqual([{ type: "deviceAuthCancelled" }])
+      await cancelled
+      second.resolve(eligible)
+      await until(() => fixture.messages.some((message) => message.type === "deviceAuthStarted"))
+      expect(fixture.messages).toContainEqual(
+        expect.objectContaining({ type: "deviceAuthStarted", attemptID: "attempt-1" }),
+      )
+    } finally {
+      fixture.internal.cancelLogin()
+      second.resolve(eligible)
+      callback.resolve({ data: true })
+      await Promise.all([cancelled, retry])
+    }
+  })
+
+  it("settles the error card a lost settle reply left, without claiming that attempt succeeded", async () => {
+    const held = {
+      displayName: "Kept",
+      account: { email: "kept@example.test", name: "Kept" },
+      confirmationRequired: true,
+    }
+    const committed = { accountVersion: "kept-version", profile: { email: "kept@example.test" } }
+    let status: unknown = { legacyAccount: true, uts: { state: "signed_out" } }
+    let callbacks = 0
+    const fixture = createFixture({
+      authStatus: async () => ({ data: status }),
+      callback: async () => {
+        callbacks++
+        if (callbacks === 1) return { data: held }
+        throw new Error("proof response lost")
+      },
+      profile: async () => ({ data: committed }),
+    })
+
+    await fixture.internal.handleAccountAction("reconnectKilo")
+    expect(fixture.messages).toContainEqual(expect.objectContaining({ type: "reconnectConfirmRequired" }))
+    // The grant committed at the CLI, but the proof replay's reply is lost.
+    status = { legacyAccount: true, uts: { state: "signed_in", version: "kept-version" } }
+    await fixture.internal.handleAccountAction("confirmReconnect", "managed-attempt")
+    await until(() => fixture.messages.some((m) => m.type === "deviceAuthCancelled"))
+
+    expect(enrollmentTypes(fixture.messages)).toEqual([
+      "deviceAuthStarted",
+      "reconnectConfirmRequired",
+      "deviceAuthFailed",
+      "deviceAuthCancelled",
+    ])
+    expect(fixture.broadcasts).toEqual([{ type: "profileData", data: committed }])
+    expect(fixture.messages.some((m) => m.type === "deviceAuthComplete")).toBe(false)
+  })
+
+  it("settles the preflight card it owns when the client is replaced", async () => {
+    const pending = Promise.withResolvers<{ data: unknown }>()
+    const owner = createFixture({ authStatus: () => pending.promise })
+    const replacement = createFixture()
+
+    const running = owner.internal.handleAccountAction("reconnectKilo")
+    owner.replaceClient(replacement.client)
+    pending.resolve({ data: { legacyAccount: true, uts: { state: "signed_out" } } })
+    await running
+
+    // The preflight's answer is fenced, and the card it opened does not stay on the spinner.
+    expect(owner.messages).toContainEqual({ type: "deviceAuthCancelled" })
+    expect(owner.messages.some((m) => m.type === "deviceAuthStarted")).toBe(false)
+  })
+
+  it("refuses Confirm on a replaced client and releases the exact hold through the original transport", async () => {
+    let confirms = 0
+    const released: string[] = []
+    const owner = createFixture({
+      authStatus: async () => ({ data: { legacyAccount: true, uts: { state: "signed_out" } } }),
+      cancel: async ({ attemptID }) => released.push(attemptID),
+      callback: async () => ({
+        data: {
+          displayName: "Kept",
+          account: { email: "kept@example.test", name: "Kept" },
+          confirmationRequired: true,
+        },
+      }),
+    })
+    owner.client.provider.oauth.confirmKilo = async () => {
+      confirms++
+      return true
+    }
+
+    await owner.internal.handleAccountAction("reconnectKilo")
+    expect(owner.messages).toContainEqual(expect.objectContaining({ type: "reconnectConfirmRequired" }))
+    const replacement = createFixture()
+    owner.replaceClient(replacement.client)
+    await owner.internal.handleAccountAction("confirmReconnect", "managed-attempt")
+
+    expect(confirms).toBe(0)
+    expect(owner.messages).toContainEqual({ type: "deviceAuthCancelled" })
+    expect(released).toEqual(["managed-attempt"])
+  })
+})
+
+describe("enrollment gate ownership", () => {
+  it("a second panel cannot replace the CLI's in-flight start", async () => {
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    const owner = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+    })
+    await owner.internal.initializeConnection()
+    const first = owner.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    void other.internal.handleAccountAction("login")
+    await until(() => other.messages.some((message) => message.type === "deviceAuthFailed"))
+    // The pending start stays owned by the first panel, so the CLI sees one authorization and one owner.
+    expect(authorizations).toBe(1)
+    callback.resolve({ data: true })
+    await first
+  })
+
+  it("a replaced SDK client keeps the live CLI's pending start", async () => {
+    const callback = Promise.withResolvers<{ data: unknown }>()
+    const callbackEntered = Promise.withResolvers<void>()
+    let authorizations = 0
+    const owner = createFixture({
+      authorize: async () => ({ data: { attemptID: `attempt-${++authorizations}`, url: "http://localhost/device" } }),
+      callback: () => {
+        callbackEntered.resolve()
+        return callback.promise
+      },
+    })
+    await owner.internal.initializeConnection()
+    const first = owner.internal.handleAccountAction("login")
+    await callbackEntered.promise
+    // The service replaces its SDK object without restarting the CLI that still owns the enrollment.
+    owner.replaceClient({ ...owner.client })
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    void other.internal.handleAccountAction("login")
+    await until(() => other.messages.some((message) => message.type === "deviceAuthFailed"))
+    expect(authorizations).toBe(1)
+    callback.resolve({ data: true })
+    await first
+  })
+})
+
+/** Let queued microtasks and zero-delay timers run so an async flow reaches its next decision. */
+async function drain(rounds = 6) {
+  for (let round = 0; round < rounds; round++) {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    setTimeout(resolve, 0)
+    await promise
+  }
+}
+
+describe("enrollment gate across a transport reconnect", () => {
+  it("keeps the settlement gate while the same CLI's transport reconnects", async () => {
+    const authorize = Promise.withResolvers<{ data: unknown }>()
+    let authorizations = 0
+    let statusReads = 0
+    let settled = false
+    const owner = createFixture({
+      authorize: () => {
+        authorizations++
+        return authorize.promise
+      },
+      callback: async () => ({ data: true }),
+      authStatus: async () => {
+        statusReads++
+        return { data: { uts: { state: settled ? "signed_out" : "pending" } } }
+      },
+    })
+    await owner.internal.initializeConnection()
+    // The poll that gates a replacement runs on the process's own short delay; keep the test off the wall clock.
+    const schedule = globalThis.setTimeout
+    const poll = spyOn(globalThis, "setTimeout").mockImplementation((handle, delay) =>
+      schedule(handle, delay === 250 ? 0 : delay),
+    )
+    try {
+      const first = owner.internal.handleAccountAction("login")
+      await until(() => authorizations === 1)
+      // Cancel before the CLI names the attempt: only the settlement poll can prove the CLI is idle again.
+      owner.internal.cancelLogin()
+      authorize.resolve({ data: { attemptID: "attempt-1", url: "http://localhost/device" } })
+      await first
+      await until(() => statusReads >= 1)
+      // The SDK transport drops out while ServerManager keeps the same live CLI process.
+      owner.replaceClient(null)
+      await drain()
+      // The transport returns, but the CLI still reports the enrollment unsettled: the gate must keep holding.
+      owner.replaceClient(owner.client)
+      const next = createFixture({ service: owner.service })
+      await next.internal.initializeConnection()
+      const retry = next.internal.handleAccountAction("login")
+      await drain()
+      expect(authorizations).toBe(1)
+      // Only authoritative settlement releases the replacement.
+      settled = true
+      await until(() => authorizations === 2)
+      await retry
+    } finally {
+      poll.mockRestore()
+      owner.replaceClient(owner.client)
+      authorize.resolve({ data: { attemptID: "attempt-1", url: "http://localhost/device" } })
+    }
+  })
+
+  it("refuses a stale preflight when a cancellation now owns the CLI", async () => {
+    const status = Promise.withResolvers<{ data: unknown }>()
+    const authorize = Promise.withResolvers<{ data: unknown }>()
+    let authorizations = 0
+    let statusReads = 0
+    const owner = createFixture({
+      authorize: () => {
+        authorizations++
+        return authorize.promise
+      },
+      authStatus: () => {
+        statusReads++
+        return status.promise
+      },
+      callback: async () => ({ data: true }),
+    })
+    await owner.internal.initializeConnection()
+    // Reconnect reads status during preflight, so this panel stalls before it can claim the server.
+    const first = owner.internal.handleAccountAction("reconnectKilo")
+    await until(() => statusReads === 1)
+    // Another panel takes the pending slot, then cancels before the CLI names its attempt, claiming settlement.
+    const other = createFixture({ service: owner.service })
+    await other.internal.initializeConnection()
+    const otherRun = other.internal.handleAccountAction("login")
+    await until(() => authorizations === 1)
+    other.internal.cancelLogin()
+    // The stalled preflight wakes after the cancellation and must not start on the server it no longer owns.
+    status.resolve({ data: { legacyAccount: true, uts: { state: "signed_out" } } })
+    await drain()
+    expect(authorizations).toBe(1)
+    expect(owner.messages).toContainEqual(expect.objectContaining({ type: "deviceAuthFailed" }))
+    authorize.resolve({ data: { attemptID: "late-attempt", url: "http://localhost/device" } })
+    await Promise.all([first, otherRun])
   })
 })

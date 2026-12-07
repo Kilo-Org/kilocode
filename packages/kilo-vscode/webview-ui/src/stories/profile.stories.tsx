@@ -109,6 +109,8 @@ const render = (
         providerUsage={providerUsage}
         providerUsageError={error}
         deviceAuth={idleAuth}
+        onReconnect={noop}
+        onConfirmReconnect={noop}
         onLogin={noop}
       />
     </div>

@@ -30,7 +30,6 @@ import { ProfileCommand } from "./cli/cmd/profile"
 import { AutoCommand } from "./cli/cmd/auto"
 import { DaemonCommand } from "./cli/cmd/daemon"
 import { KiloConsoleCommand } from "./cli/cmd/console"
-import { CloudCommand } from "./cli/cmd/cloud"
 import { HelpCommand } from "./help-command"
 import { InstallationBuildKind } from "@opencode-ai/core/installation/version"
 
@@ -74,7 +73,6 @@ export const commands = [
   RemoteCommand,
   DaemonCommand,
   KiloConsoleCommand,
-  CloudCommand,
   DbCommand,
   ConfigCLICommand,
   ...dev,

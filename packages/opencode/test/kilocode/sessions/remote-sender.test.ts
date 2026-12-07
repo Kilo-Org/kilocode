@@ -3294,14 +3294,14 @@ describe("RemoteSender slash commands", () => {
     expect(flattened).not.toContain("token=")
   })
 
-  test("create_session returns a sanitized error and rolls back the session when the attach fails", async () => {
+  test("create_session keeps the new local session when its relay ownership is unconfirmed", async () => {
     const { conn, sent } = fakeConn()
     const logEntries: unknown[][] = []
     const removeCalls: string[] = []
     const sender = RemoteSender.create({
       conn,
       directory: "/tmp/process-default",
-      log: { ...nolog, error: (...args: unknown[]) => logEntries.push(args) },
+      log: { ...nolog, warn: (...args: unknown[]) => logEntries.push(args) },
       subscribe: fakeBus().subscribe,
       provide: async <R>(input: { directory: string; fn: () => R }) => input.fn(),
       session: {
@@ -3313,7 +3313,7 @@ describe("RemoteSender slash commands", () => {
         },
       },
       attachSession: async () => {
-        throw new Error("attach failed")
+        throw new Error("attach failed: credential=must-not-leak")
       },
     })
 
@@ -3328,53 +3328,16 @@ describe("RemoteSender slash commands", () => {
     await response.promise
     response.restore()
 
-    expect(sent).toEqual([{ type: "response", id: "req_spawn_failed", error: "failed to create session" }])
-    // The orphan rollback must have been attempted for the created session.
-    expect(removeCalls).toEqual(["ses_new"])
+    expect(sent).toEqual([
+      {
+        type: "response",
+        id: "req_spawn_failed",
+        error: "Remote ownership was not confirmed. The session was kept locally.",
+      },
+    ])
+    expect(removeCalls).toEqual([])
     expect(logEntries).toHaveLength(1)
-    expect(logEntries[0]?.[0]).toBe("create session failed")
-    const flattened = JSON.stringify(logEntries)
-    expect(flattened).not.toContain("must-not-leak")
-    expect(flattened).not.toContain("credential=")
-  })
-
-  test("create_session preserves the original attach error when the rollback itself fails", async () => {
-    const { conn, sent } = fakeConn()
-    const logEntries: unknown[][] = []
-    const sender = RemoteSender.create({
-      conn,
-      directory: "/tmp/process-default",
-      log: { ...nolog, error: (...args: unknown[]) => logEntries.push(args) },
-      subscribe: fakeBus().subscribe,
-      provide: async <R>(input: { directory: string; fn: () => R }) => input.fn(),
-      session: {
-        get: async (sessionID) => ({ id: sessionID, directory: "/workspace/project-a" }) as any,
-        children: async () => [],
-        create: async () => ({ id: SessionID.make("ses_new"), directory: "/workspace/project-a" }) as any,
-        remove: async () => {
-          throw new Error("cleanup secondary failure")
-        },
-      },
-      attachSession: async () => {
-        throw new Error("attach failed")
-      },
-    })
-
-    const response = expectResponse(conn, sent, "req_spawn_then_cleanup_fail")
-    sender.handle({
-      type: "command",
-      id: "req_spawn_then_cleanup_fail",
-      command: "create_session",
-      sessionId: "ses_current",
-      data: { protocolVersion: 1 },
-    })
-    await response.promise
-    response.restore()
-
-    // The caller sees the sanitized primary failure, not the cleanup error.
-    expect(sent).toEqual([{ type: "response", id: "req_spawn_then_cleanup_fail", error: "failed to create session" }])
-    const cleanupLog = logEntries.find((entry) => entry[0] === "create session cleanup failed")
-    expect(cleanupLog).toBeDefined()
+    expect(logEntries[0]?.[0]).toBe("create session kept locally")
     const flattened = JSON.stringify(logEntries)
     expect(flattened).not.toContain("must-not-leak")
     expect(flattened).not.toContain("credential=")

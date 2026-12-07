@@ -2,7 +2,7 @@ import { SessionV2 } from "@opencode-ai/core/session"
 import { DateTime, Effect, Stream } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
-import { SessionsCursor } from "@opencode-ai/protocol/groups/session"
+import { AccountContextError, PromptAccountContextError, SessionsCursor } from "@opencode-ai/protocol/groups/session" // kilocode_change
 import {
   ConflictError,
   InvalidCursorError,
@@ -154,6 +154,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 resume: ctx.payload.resume,
               })
               .pipe(
+                // kilocode_change start
+                Effect.catchIf(
+                  (error) => error instanceof AccountContextError,
+                  (error) => new PromptAccountContextError(error),
+                ),
+                // kilocode_change end
                 Effect.catchTag("Session.NotFoundError", (error) =>
                   Effect.fail(
                     new SessionNotFoundError({

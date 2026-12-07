@@ -20,6 +20,13 @@ import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
 type UseTheme = any
 type DialogModel = any
 
+/**
+ * The managed authorize reply names one exact attempt; the callback must carry it or the CLI refuses the attempt.
+ */
+export function managedCallbackInput(providerID: string, method: number, authorization: { attemptID?: string }) {
+  return { providerID, method, attemptID: authorization.attemptID }
+}
+
 interface KiloAutoMethodProps {
   index: number
   providerID: string
@@ -78,10 +85,9 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
 
     try {
       // Step 1: Poll for OAuth completion
-      const result = await sdk.client.provider.oauth.callback({
-        providerID: props.providerID,
-        method: props.index,
-      })
+      const result = await sdk.client.provider.oauth.callback(
+        managedCallbackInput(props.providerID, props.index, props.authorization),
+      )
 
       if (result.error) {
         dialog.clear()

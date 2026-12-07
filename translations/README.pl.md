@@ -124,7 +124,6 @@ Dowiedz się więcej o [agents i niestandardowych agents](https://kilo.ai/docs/c
 ### Co robi
 
 - **Generowanie kodu** z języka naturalnego, w wielu plikach.
-- **Autouzupełnianie inline** z sugestiami ghost-text i akceptacją przez Tab.
 - **Samokontrola**, dzięki której agent sprawdza i poprawia własną pracę.
 - **Sterowanie terminalem i przeglądarką** do uruchamiania poleceń i automatyzacji webu.
 - **Marketplace MCP** do znajdowania i podłączania serwerów MCP rozszerzających możliwości agenta.

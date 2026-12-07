@@ -616,7 +616,16 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       return body?.content?.["application/json"]?.schema
     }
 
-    const profile = response(KiloGatewayPaths.profile)?.properties
+    const context = {
+      clientContext: { $ref: "#/components/schemas/KiloClientContext" },
+      workDenied: { $ref: "#/components/schemas/KiloWorkDenied" },
+    }
+    const schema = response(KiloGatewayPaths.profile)
+    const profile = schema?.properties
+    expect(profile?.clientContext).toEqual(context.clientContext)
+    expect(profile?.workDenied).toEqual(context.workDenied)
+    expect(schema?.required).not.toContain("clientContext")
+    expect(schema?.required).not.toContain("workDenied")
     expect(profile?.balance).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.kiloPass).toEqual({ anyOf: [expect.objectContaining({ type: "object" }), { type: "null" }] })
     expect(profile?.profile?.properties?.selectedOrganizationId).toEqual({ type: "string" })
@@ -626,12 +635,13 @@ describe("Kilo PublicApi OpenAPI contract", () => {
     expect(profile?.currentOrgId).toEqual({ anyOf: [{ type: "string" }, { type: "null" }] })
 
     const auth = response(KiloGatewayPaths.authStatus)
-    const { uts, ...legacyAuth } = auth?.properties ?? {}
-    expect(legacyAuth).toEqual({
+    const { uts, ...fields } = auth?.properties ?? {}
+    expect(fields).toEqual({
       authenticated: { type: "boolean" },
       type: { type: "string", enum: ["api", "oauth"] },
       organizationId: { type: "string" },
-      legacyAccount: { type: "boolean" }, // kilocode_change - Kilo auth entry presence only
+      legacyAccount: { type: "boolean" },
+      ...context,
     })
     expect(auth?.required).toEqual(["authenticated"])
     expect(uts?.anyOf?.map((variant) => variant.properties?.state?.enum?.[0])).toEqual([

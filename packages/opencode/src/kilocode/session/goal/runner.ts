@@ -12,6 +12,7 @@ import { Permission } from "@/permission"
 import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { Session } from "@/session/session"
+import type { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import type { CommandInput, PromptInput } from "@/session/prompt"
 import { SessionRunState } from "@/session/run-state"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -207,7 +208,9 @@ export namespace Goal {
   }
 
   export function make(ops: {
-    create: (input: PromptInput) => Effect.Effect<Effect.Effect<SessionV1.WithParts>>
+    create: (
+      input: PromptInput,
+    ) => Effect.Effect<Effect.Effect<SessionV1.WithParts, AccountContextError>, AccountContextError>
     prompt: (input: PromptInput, ticket: KiloSessionControl.Ticket) => Effect.Effect<SessionV1.WithParts, unknown>
     cancel: (id: SessionID, preserve?: boolean) => Effect.Effect<void>
     control: {
@@ -584,6 +587,7 @@ export namespace Goal {
             return yield* Effect.fail(new Error("Keep the goal under 10,000 characters."))
           const admit = (replace: boolean) =>
             Effect.gen(function* () {
+              yield* sessions.admit(id)
               const session = yield* sessions.get(id).pipe(Effect.orDie)
               if (session.time.archived || session.revert) {
                 yield* Effect.fail(new Error("Restore this session before starting a goal."))
@@ -753,6 +757,7 @@ export namespace Goal {
       const arm = Effect.fn("Goal.arm")(function* (input: ArmInput) {
         yield* ensure()
         const id = input.sessionID
+        yield* sessions.admit(id)
         const session = yield* sessions.get(id).pipe(Effect.orDie)
         if (session.parentID) {
           return yield* Effect.fail(new Error("Start goals from the main session, not a delegated session."))

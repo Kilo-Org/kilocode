@@ -12,7 +12,6 @@ import { Heap } from "./cli/heap"
 import { KiloCli } from "@/kilocode/cli/setup" // kilocode_change
 import * as Log from "@opencode-ai/core/util/log" // kilocode_change
 import { ensureProcessMetadata } from "@opencode-ai/core/util/opencode-process" // kilocode_change
-import { usesManagedKiloAccount } from "@opencode-ai/core/kilocode/managed-account-mode" // kilocode_change
 // kilocode_change start - defer heavy command implementations until yargs selects them
 import {
   AcpCommand,
@@ -41,33 +40,24 @@ import {
 
 const args = hideBin(process.argv)
 
-// kilocode_change start - standalone account commands do not require the wire capability
-const issuer = process.env.KILO_CLI_TOKEN_ISSUER
-async function runAccountCommand(): Promise<never> {
-  // Keep the platform-specific account CLI out of the ordinary startup path.
-  const { runAccount } = await import("@/kilocode/account")
-  process.exit(await runAccount(args, "kilo"))
-}
-let managedTui = false
-if (issuer !== undefined && issuer !== "legacy") {
-  // Parse global options before deciding whether this is serve, account, or a potential TUI launch.
-  const command = Parser.detailed(args, {
+// kilocode_change start - standing account commands resolve by verb, never by an issuer or wire selector
+const command = () =>
+  Parser.detailed(args, {
     boolean: ["help", "h", "version", "v", "print-logs", "pure"],
     string: ["log-level"],
     alias: { help: ["h"], version: ["v"] },
     configuration: { "populate--": true },
   }).argv._[0]
-  const serverOrInfo =
-    issuer === "uts" &&
-    (command === "serve" || (args.length === 1 && ["--version", "-v", "--help", "-h"].includes(args[0])))
-  managedTui = usesManagedKiloAccount() && !serverOrInfo && command !== "account"
-  if (!serverOrInfo && !managedTui) await runAccountCommand()
+if (command() === "account") {
+  const { runAccount } = await import("@/kilocode/account")
+  const start = args.indexOf("account")
+  process.exit(await runAccount(start === -1 ? args : args.slice(start), "kilo"))
 }
 // kilocode_change end
 
 const metadata = ensureProcessMetadata("main") // kilocode_change - correlate logs across the CLI and TUI worker
 
-if (!managedTui && (await KiloCli.runner())) process.exit() // kilocode_change - run persistent process guardians before CLI bootstrap
+if (await KiloCli.runner()) process.exit() // kilocode_change - run persistent process guardians before CLI bootstrap
 
 function show(out: string) {
   const text = out.trimStart()
@@ -101,9 +91,6 @@ let cli = yargs(args) // kilocode_change
     type: "boolean",
   })
   .middleware(async (opts) => {
-    // kilocode_change start - only the default TUI command joins serve and account in managed mode
-    if (managedTui && opts._.length > 0) await runAccountCommand()
-    // kilocode_change end
     if (opts.printLogs) process.env.KILO_PRINT_LOGS = "1"
     if (opts.logLevel) process.env.KILO_LOG_LEVEL = opts.logLevel
     if (opts.pure) {

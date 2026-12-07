@@ -1,37 +1,24 @@
-import { spawn } from "node:child_process"
+import { loginFlow, openAccountBrowser } from "./browser"
+import { z } from "zod"
 import { AccountError } from "./uts"
-import { enroll, localAccount, revokeAccount } from "./local"
+import { enroll, localAccount, revokeAccount, selectPolicyOrganization } from "./local"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
-  if (process.env.KILO_CLI_TOKEN_ISSUER !== "uts") {
-    console.error("KILO_CLI_TOKEN_ISSUER must be legacy or uts.")
-    return 1
-  }
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | status | profile | logout"
+  const usage = "Usage: " + binary + " account login [--device] | select-organization <id> | status | profile | logout"
+  const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
   }
-  if (command === "account" && action === "models") {
-    console.error("Kilo account models is unavailable until the Gateway accepts scoped UTS credentials.")
-    return 1
-  }
   if (
     command !== "account" ||
     !action ||
-    !["login", "status", "profile", "logout"].includes(action) ||
+    !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
     rest.length ||
-    (option !== undefined && (action !== "login" || option !== "--device"))
+    (action === "select-organization" ? !org : option !== undefined && (action !== "login" || option !== "--device"))
   ) {
-    console.error(
-      "UTS is available for the personal account commands and serve; unset KILO_CLI_TOKEN_ISSUER for ordinary CLI features.",
-    )
     console.error(usage)
-    return 1
-  }
-  if (process.platform !== "linux") {
-    console.error("Kilo UTS account commands currently require Linux with Secret Service, gdbus, and secret-tool.")
     return 1
   }
   const cancel = new AbortController()
@@ -40,44 +27,43 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
+    if (org) {
+      await selectPolicyOrganization(
+        localAccount,
+        org,
+        () => console.log("Complete organization selection in your browser."),
+        openAccountBrowser,
+        signal,
+      )
+      console.log("Selected Kilo organization " + org)
+      return 0
+    }
     return await localAccount(async (store, oauth) => {
       if (action === "logout") {
-        await revokeAccount(store, oauth, signal)
-        console.log("Signed out of the Kilo personal account")
+        const result = await revokeAccount(store, oauth, signal)
+        if (result === "local_reset") {
+          console.log(
+            "Removed the local Kilo account. A missing credential prevented confirmation of all remote revocations.",
+          )
+        } else {
+          console.log("Signed out of the Kilo personal account")
+        }
         return 0
       }
       if (action === "login") {
-        const browser =
-          Boolean(
-          option !== "--device" &&
-          process.stdin.isTTY &&
-          process.stdout.isTTY &&
-          !process.env.SSH_CONNECTION &&
-          !process.env.SSH_TTY &&
-          (process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
-        )
         await enroll(
           store,
           oauth,
-          browser ? "browser" : "device",
+          loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY),
           (challenge) => {
             if (challenge.kind === "browser") console.log("Open " + challenge.url)
             else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
           },
-          (url) => {
-            const launched = Promise.withResolvers<void>()
-            const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
-            browser.once("error", launched.reject)
-            browser.once("spawn", () => {
-              browser.unref()
-              launched.resolve()
-            })
-            return launched.promise
-          },
+          openAccountBrowser,
           signal,
           async (grant) => {
-            await oauth.profile(grant, signal)
-            return { result: undefined, subject: grant.sub }
+            const validated = await oauth.profile(grant, signal)
+            return { result: validated.profile.email, subject: grant.sub }
           },
           true,
         )
@@ -86,7 +72,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
       const record = await store.read(signal)
       if (record?.phase === "revoking" || record?.phase === "verifying")
-        throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again", "revocation_pending")
+        throw new AccountError(
+          "Kilo sign-out is pending; run " + binary + " account logout again",
+          "revocation_pending",
+        )
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       if (action === "status") {

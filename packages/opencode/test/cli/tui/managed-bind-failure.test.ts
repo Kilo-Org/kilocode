@@ -1,3 +1,4 @@
+// kilocode_change - new file
 import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"

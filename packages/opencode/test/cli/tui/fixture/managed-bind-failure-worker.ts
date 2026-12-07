@@ -1,3 +1,4 @@
+// kilocode_change - new file
 import { KiloRpc } from "../../../../src/kilocode/util/rpc"
 
 KiloRpc.arm()
