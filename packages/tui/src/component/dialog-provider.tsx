@@ -185,16 +185,6 @@ export function createDialogProviderOptions() {
               const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
               const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
               if (providerID === "kilo") {
-                // The managed server refuses enrollment from a peer it cannot cancel or confirm for
-                // (a remote or port-forwarded attach). Point the user at the server host instead.
-                if (KiloProvider.isNotAvailableInThisMode(result.error)) {
-                  toast.show({
-                    variant: "error",
-                    message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
-                  })
-                  dialog.clear()
-                  return
-                }
                 const attemptID = result.data?.attemptID
                 const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)
                 if (attemptID !== undefined || failure) {
@@ -202,6 +192,17 @@ export function createDialogProviderOptions() {
                   // Cancel exactly the attempt this request produced; never the dialog of another one.
                   if (attemptID !== undefined && !current) {
                     KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
+                    return
+                  }
+                  // The managed server refuses enrollment from a peer it cannot cancel or confirm for
+                  // (a remote or port-forwarded attach). Point the user at the server host instead,
+                  // but only the picker that asked may be cleared.
+                  if (result.error && KiloProvider.isNotAvailableInThisMode(result.error)) {
+                    toast.show({
+                      variant: "error",
+                      message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+                    })
+                    if (current) dialog.clear()
                     return
                   }
                   // A managed failure belongs only to the request that was refused. Once the

@@ -40,6 +40,7 @@ for (const outcome of [
   "managed dismissal without the client opt-in",
   "managed refusal without the client opt-in",
   "delayed managed failure after another dialog opened",
+  "stale peer refusal after another dialog opened",
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
   "managed sign-in unavailable on this peer",
@@ -231,6 +232,20 @@ for (const outcome of [
         expect(app.captureCharFrame()).toContain("Another dialog")
         expect(app.captureCharFrame()).not.toContain("Connect a provider")
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        return
+      }
+      if (outcome === "stale peer refusal after another dialog opened") {
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        authorization.resolve(
+          json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 }),
+        )
+        await app.flush()
+        // The refusal belongs to the replaced picker: the newer dialog stays, and nothing is cancelled.
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(app.captureCharFrame()).not.toContain("Connect a provider")
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
         return
       }
       authorization.resolve(
