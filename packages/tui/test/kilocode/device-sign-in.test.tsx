@@ -51,6 +51,8 @@ for (const outcome of [
   "reconnect confirmation unknown then committed",
   "approved with unavailable organization context",
   "approved locked to the selected organization",
+  "approved with policy profile unavailable",
+  "approved with locked organization access blocked",
   "managed sign-in unavailable on this peer",
   "managed callback unavailable on this peer",
 ] as const) {
@@ -73,6 +75,8 @@ for (const outcome of [
     const orgDismissed = outcome === "organization switch dismissed while pending"
     const blockedContext = outcome === "approved with unavailable organization context"
     const lockedOrg = outcome === "approved locked to the selected organization"
+    const profileDown = outcome === "approved with policy profile unavailable"
+    const accessBlocked = outcome === "approved with locked organization access blocked"
     const unknownConfirm = outcome === "reconnect confirmation unknown then committed"
     const confirm =
       outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed" || unknownConfirm
@@ -165,7 +169,16 @@ for (const outcome of [
         })
       }
       if (request.method === "DELETE") return json(true)
-      if (url.pathname === "/kilo/organization") return orgDismissed ? orgGate.promise : json(true)
+      if (url.pathname === "/kilo/organization") {
+        if (!orgDismissed) return json(true)
+        // Like a real fetch under an aborted signal: the request never answers, it rejects,
+        // and the SDK surfaces that rejection as an { error } result.
+        const aborted = Promise.withResolvers<Response>()
+        const fail = () => aborted.reject(new DOMException("Aborted", "AbortError"))
+        if (request.signal.aborted) fail()
+        else request.signal.addEventListener("abort", fail, { once: true })
+        return aborted.promise
+      }
       if (url.pathname === "/kilo/profile") {
         if (gatedProfile) return profileGate.promise
         if (blockedContext)
@@ -176,6 +189,24 @@ for (const outcome of [
               status: "unavailable",
               reason: "context_unavailable",
               message: "Organization context is unavailable right now.",
+            },
+          })
+        if (profileDown)
+          return json({ name: "UnknownError", data: { message: "profile down" } }, { status: 500 })
+        if (accessBlocked)
+          return json({
+            profile: {
+              email: "test@example.invalid",
+              organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+              hasPersonalAccount: false,
+            },
+            currentOrgId: null,
+            clientContext: {
+              status: "available",
+              organizations: [{ id: "fixture-org", managed: true }],
+              hasPersonalAccount: false,
+              lockedOrganizationId: "fixture-org",
+              lockedOrganization: { name: "Fixture Organization", status: "access_blocked" },
             },
           })
         if (lockedOrg)
@@ -435,22 +466,25 @@ for (const outcome of [
         app.mockInput.pressKey("o", { ctrl: true })
         await wait(() => app.captureCharFrame().includes("Another dialog"))
         expect(call.signal.aborted).toBe(true)
-        orgGate.resolve(json(true))
-        // The committed switch still reconciles account state in the background.
+        // The aborted set surfaces as an { error } result; the account state still
+        // reconciles in the background, but nothing was proven committed, so no dispose.
         await wait(() => catalog.lists > before.lists)
         await app.flush()
         expect(app.captureCharFrame()).toContain("Another dialog")
-        expect(catalog.disposed).toBe(before.disposed + 1)
+        expect(catalog.disposed).toBe(before.disposed)
         expect(exited).toBeUndefined()
         return
       }
-      if (blockedContext || lockedOrg) {
+      if (blockedContext || lockedOrg || profileDown || accessBlocked) {
         callback.resolve(json(true))
-        await wait(() =>
-          app
-            .captureCharFrame()
-            .includes(blockedContext ? "Organization context is unavailable right now." : "Signed in to Fixture Organization"),
-        )
+        const expected = blockedContext
+          ? "Organization context is unavailable right now."
+          : lockedOrg
+            ? "Signed in to Fixture Organization"
+            : profileDown
+              ? "Could not load organization profile"
+              : "Access to your required organization is blocked"
+        await wait(() => app.captureCharFrame().includes(expected))
         expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
         expect(app.captureCharFrame()).not.toContain("Select Account")
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)

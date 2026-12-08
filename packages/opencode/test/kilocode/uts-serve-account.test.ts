@@ -1104,6 +1104,31 @@ test("a superseded profile response cannot republish a revoked grant", async () 
   expect(counts.profile).toBe(1)
 })
 
+test("a balance read in flight cannot outlive a concurrent revocation", async () => {
+  const { account, store, issuer, counts } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  expect((await account.read()).state).toEqual(signedIn)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.balance = async () => {
+    counts.balance++
+    entered.resolve()
+    await release.promise
+    return { balance: 17, isDepleted: false }
+  }
+  const gated = account.read(true)
+  await entered.promise
+  issuer.status = async () => {
+    counts.status++
+    return false
+  }
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  release.resolve()
+  expect(await gated).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.balance).toBe(1)
+})
+
 test("a throttled introspection backoff is preserved across reads", async () => {
   const { account, store, issuer, counts, clock } = fixture()
   store.verify(grant.sub)

@@ -156,9 +156,13 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       const orgs = profile?.organizations ?? []
       const context = res?.data?.clientContext
       const blocked = context && context.status !== "available" ? context : undefined
+      const accessBlocked =
+        context?.status === "available" &&
+        context.lockedOrganizationId !== null &&
+        context.lockedOrganization.status === "access_blocked"
       const locked =
         orgs.length === 1 && profile?.hasPersonalAccount === false && res?.data?.currentOrgId === orgs.at(0)?.id
-      if (profile && orgs.length > 0 && !locked && !blocked) {
+      if (profile && orgs.length > 0 && !locked && !blocked && !accessBlocked) {
         if (!owns()) {
           void refresh()
           return
@@ -180,11 +184,23 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       }
       const note = blocked
         ? { variant: "error" as const, message: blocked.message }
-        : locked
-          ? { variant: "success" as const, message: `Signed in to ${orgs.at(0)?.name}` }
-          : profile?.hasPersonalAccount === false
-            ? { variant: "error" as const, message: "Personal account access is disabled." }
-            : { variant: "success" as const, message: "Signed in to your Kilo personal account" }
+        : accessBlocked
+          ? { variant: "error" as const, message: "Access to your required organization is blocked." }
+          : locked
+            ? { variant: "success" as const, message: `Signed in to ${orgs.at(0)?.name}` }
+            : !profile
+              ? {
+                  variant: "warning" as const,
+                  message: "Signed in to Kilo. Could not load organization profile — run /profile to retry.",
+                }
+              : profile.hasPersonalAccount === false
+                ? { variant: "error" as const, message: "Personal account access is disabled." }
+                : profile.hasPersonalAccount === true
+                  ? { variant: "success" as const, message: "Signed in to your Kilo personal account" }
+                  : {
+                      variant: "warning" as const,
+                      message: "Signed in to Kilo. Could not load organization profile — run /profile to retry.",
+                    }
       toast.show(note)
       if (!owns()) {
         await refresh()

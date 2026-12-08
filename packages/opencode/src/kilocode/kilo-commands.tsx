@@ -301,6 +301,17 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                       { signal },
                     )
                     if (result.data !== true) {
+                      const err = result.error
+                      const ambiguous =
+                        signal.aborted ||
+                        (err instanceof DOMException && err.name === "AbortError") ||
+                        (typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending") ||
+                        result.response === undefined ||
+                        result.response.status >= 500
+                      if (signal.aborted || ambiguous) {
+                        void sync.bootstrap({ fatal: false }).catch(() => undefined)
+                        refreshBalance()
+                      }
                       if (!signal.aborted)
                         toast.show({
                           message: result.error?.message || "Failed to switch team",

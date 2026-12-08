@@ -55,6 +55,10 @@ function hasForeignV2Schema(db: Database): boolean {
   return isForeignV2Row(db.query("SELECT * FROM account WHERE id = 1").get())
 }
 
+function openReadonly(path: string) {
+  return new Database(path, { readonly: true })
+}
+
 function accountVersion(row: unknown): string | null {
   if (isForeignV2Row(row)) return null
   const { handle, revoking } = Metadata.parse(row)
@@ -122,7 +126,7 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
       throw new AccountError("Kilo account metadata is not private", "store_unavailable")
     }
   }
-  using metadata = new Database(file, { readonly: true })
+  using metadata = openReadonly(file)
   if (hasForeignV2Schema(metadata)) return null
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
@@ -154,7 +158,7 @@ async function quarantineForeignMetadata(path: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!stat?.isFile() || stat.size === 0) return
   const foreign = (() => {
-    using db = new Database(path, { readonly: true })
+    using db = openReadonly(path)
     return hasForeignV2Schema(db)
   })()
   if (!foreign) return

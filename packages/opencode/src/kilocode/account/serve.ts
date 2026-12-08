@@ -467,8 +467,17 @@ export function managedAccount(
         if (!includeBalance) return snapshot.projection
         const { grant, oauth, version: leaseVersion } = snapshot.lease
         const { expiresAt } = snapshot
+        const generation = flightGeneration
+        const expected = snapshot
         const check = () => {
-          if (owner !== state || leaseVersion !== version() || expiresAt <= now()) throw staleRead
+          if (
+            owner !== state ||
+            leaseVersion !== version() ||
+            expiresAt <= now() ||
+            cached !== expected ||
+            flightGeneration !== generation
+          )
+            throw staleRead
         }
         const balance = await oauth.balance(grant, AbortSignal.timeout(25_000), check)
         check()
@@ -496,11 +505,17 @@ export function managedAccount(
     const result = await read(true, refresh)
     if (!("profile" in result)) return result
     const owner = state
-    const lease = cached?.lease
+    const snapshot = cached
+    const lease = snapshot?.lease
     if (!lease || accountVersionStamp(lease.version ?? "") !== result.state.version) throw fail("account_busy")
+    const generation = flightGeneration
     const context = await lease.oauth.organizations(lease.grant, signal, refresh)
     signal.throwIfAborted()
-    if (state !== owner || lease.version !== version()) throw fail("account_busy")
+    if (state !== owner || lease.version !== version() || cached !== snapshot || flightGeneration !== generation) {
+      const again = await read(true, refresh)
+      if (!("profile" in again)) return again
+      throw fail("account_busy")
+    }
     return { ...result, organization: lease.organization, context }
   }
 

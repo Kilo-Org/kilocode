@@ -66,6 +66,18 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
             { signal: cancel.signal },
           )
           if (result.data !== true) {
+            // The SDK returns { error } (it does not throw) for fetch aborts, transport
+            // failures, and post-commit revocation-pending answers. Those outcomes are
+            // ambiguous — the switch may have committed — so reconcile in the background
+            // without touching the dialog stack.
+            const err = result.error
+            const ambiguous =
+              cancel.signal.aborted ||
+              (err instanceof DOMException && err.name === "AbortError") ||
+              (typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending") ||
+              result.response === undefined ||
+              result.response.status >= 500
+            if (closed || ambiguous) void sync.bootstrap({ fatal: false }).catch(() => undefined)
             if (!closed)
               toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
             return
