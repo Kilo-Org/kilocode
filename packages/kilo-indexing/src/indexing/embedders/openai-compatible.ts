@@ -94,21 +94,22 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     this.apiKey = apiKey?.trim() || undefined
 
     const defaults = new Headers(options.headers)
-    this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+    const transport = options.fetch
+    this.fetchImpl = transport ?? ((input, init) => globalThis.fetch(input, init))
+    // A keyless endpoint still sees the SDK's `Bearer EMPTY`/`api-key` headers unless the transport strips them.
+    // Composed around whatever transport was supplied, so a guarded transport keeps its per-request policy check.
+    const strip: EmbedderFetch = async (input, init) => {
+      const headers = new Headers(init?.headers)
+      if (!defaults.has("authorization")) headers.delete("authorization")
+      if (!defaults.has("api-key")) headers.delete("api-key")
+      const next = { ...init, headers: Object.fromEntries(headers) }
+      return (transport ?? globalThis.fetch)(input, next)
+    }
     this.embeddingsClient = new OpenAI({
       baseURL: baseUrl,
       apiKey: this.apiKey ?? "EMPTY",
       defaultHeaders: options.headers,
-      fetch:
-        options.fetch ??
-        (this.apiKey
-          ? undefined
-          : async (input, init) => {
-              const headers = new Headers(init?.headers)
-              if (!defaults.has("authorization")) headers.delete("authorization")
-              if (!defaults.has("api-key")) headers.delete("api-key")
-              return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
-            }),
+      fetch: this.apiKey ? transport : strip,
     })
 
     this.defaultModelId = modelId || getDefaultModelId("openai-compatible")

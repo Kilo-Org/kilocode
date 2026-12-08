@@ -36,6 +36,10 @@ import { wasmDirectory } from "./tree-sitter"
  */
 const UNSETTLED: OrganizationPolicySnapshot = { state: "unavailable", organizationID: null, accountVersion: null }
 
+/** A transient policy failure revalidates after this long, doubling up to the cap while the endpoint stays down. */
+const POLICY_RETRY_INITIAL_MS = 1_000
+const POLICY_RETRY_MAX_MS = 60_000
+
 /** The policy this Location may enforce now; a signed-in account without a settled one is unverified. */
 function settledPolicy(directory: string, account: KiloGatewayAccounts.Identity | undefined) {
   return organizationPolicyState(directory) ?? (account ? UNSETTLED : { state: "personal" as const })
@@ -173,12 +177,12 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       },
       // Every third-party embedding dispatch rechecks the live policy through the worker: an out-of-process
       // `kilo account select-organization` writes the shared store without an in-process event, so the engine
-      // must revalidate before it sends the next batch of source text.
+      // must revalidate before it sends the next batch of source text. A guarded worker is a third-party embedder
+      // by construction (only those start one), so the answer never consults the current config: a switch to the
+      // managed `kilo` embedder cannot re-authorize an already running third-party worker.
       verify: async () => {
-        const cfg = await Effect.runPromise(indexing())
-        const account = await identity(directory)
         const snapshot = await Effect.runPromise(refreshOrganizationPolicy(directory))
-        return !blockedByPolicy(cfg, snapshot, account)
+        return !byokBlocked(snapshot)
       },
       // The `kilo` embedder runs on the Location's Gateway account, read through the account registry: a
       // managed (UTS) account demand-mints its Gateway bearer per engine start, a legacy account hands over
@@ -327,12 +331,17 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
     // A published policy is a live restriction: restart now so a newly forbidden embedder stops (a consenting
     // VS Code project included) and a lifted one starts again. A verified policy also stops authorizing at
     // `expiresAt` without a new publication, so a timer revalidates and restarts the engine at that instant.
+    // Closing the Location must cancel every queued restart and timer: a refresh that was in flight at close
+    // would otherwise rearm the timer and restart a disposed engine.
+    let disposed = false
     let restarts: Promise<unknown> = Promise.resolve()
     const restartForPolicy = () => {
       restarts = restarts
-        .then(() => runtime.restart())
+        .then(() => (disposed ? undefined : runtime.restart()))
         .catch(() => undefined)
-        .then(() => refreshTools())
+        .then(() => {
+          if (!disposed) refreshTools()
+        })
       return restarts
     }
     // A sign-out or organization switch settles as an account change: restart at once so the worker drops the
@@ -344,10 +353,48 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
 
     let expiry: ReturnType<typeof setTimeout> | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let retryDelay = POLICY_RETRY_INITIAL_MS
+    const clearExpiry = () => {
+      if (expiry) {
+        clearTimeout(expiry)
+        expiry = undefined
+      }
+    }
+    const clearRetry = () => {
+      if (retry) {
+        clearTimeout(retry)
+        retry = undefined
+      }
+    }
+    // An unverified policy after a transient failure must not stop indexing forever: a bounded backoff
+    // revalidates until the endpoint recovers, and any settled snapshot resets the delay.
+    const scheduleRetry = () => {
+      if (disposed) return
+      const delay = retryDelay
+      retryDelay = Math.min(retryDelay * 2, POLICY_RETRY_MAX_MS)
+      retry = setTimeout(() => {
+        retry = undefined
+        void Effect.runPromise(refreshOrganizationPolicy(directory))
+          .catch(() => organizationPolicyState(directory))
+          .then((snapshot) => {
+            if (disposed) return
+            rearm(snapshot)
+            return restartForPolicy()
+          })
+      }, delay)
+    }
     const rearm = (settled = organizationPolicyState(directory)) => {
-      if (expiry) clearTimeout(expiry)
-      expiry = undefined
-      const at = settled && (settled.state === "active" || settled.state === "disabled") ? settled.expiresAt : undefined
+      if (disposed) return
+      clearExpiry()
+      clearRetry()
+      if (!settled) return
+      if (settled.state === "unavailable") {
+        scheduleRetry()
+        return
+      }
+      retryDelay = POLICY_RETRY_INITIAL_MS
+      const at = settled.state === "active" || settled.state === "disabled" ? settled.expiresAt : undefined
       if (at === undefined) return
       const delay = at - Date.now()
       // Already expired: the publication that observed it settled a new snapshot, which rearm follows instead.
@@ -359,6 +406,7 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         void Effect.runPromise(refreshOrganizationPolicy(directory))
           .catch(() => organizationPolicyState(directory))
           .then((snapshot) => {
+            if (disposed) return
             rearm(snapshot)
             return restartForPolicy()
           })
@@ -370,8 +418,10 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
     })
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        disposed = true
         unsubscribePolicy()
-        clearTimeout(expiry)
+        clearExpiry()
+        clearRetry()
       }),
     )
     rearm()

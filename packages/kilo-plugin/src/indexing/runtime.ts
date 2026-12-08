@@ -239,6 +239,7 @@ type Boot = {
 export class Runtime {
   private boot: Boot | undefined
   private project: string | undefined
+  private closed = false
 
   constructor(private readonly host: Host) {
     live.add(this)
@@ -462,8 +463,10 @@ export class Runtime {
         if (hit.disposed) return
         const remint = host.remint
         // The managed Gateway embedder is the policy's own transport and stays exempt. Every third-party embedder
-        // rechecks the live policy through the host before each dispatch.
+        // rechecks the live policy through the host before each dispatch. The check is bound to this engine
+        // instance: a superseded worker that still holds a pending policy request answers false at once.
         const verify = cfgInput.kiloRemint === true ? undefined : host.verify
+        const live = verify && (() => (disposed ? Promise.resolve(false) : verify()))
         const engine = IndexingWorker.create(dir, host.root, {
           status,
           telemetry,
@@ -473,7 +476,7 @@ export class Runtime {
           // The worker remints its managed Gateway bearer at every embedding request through the identity the
           // engine started under, so a long scan never rides an expired mint or another account's bearer.
           ...(bound && remint ? { mint: () => remint(bound) } : {}),
-          ...(verify ? { verify } : {}),
+          ...(live ? { verify: live } : {}),
         })
         base.engine = engine
         // A reminting worker starts on a placeholder, never on the live bearer: no captured token can leak out
@@ -481,7 +484,7 @@ export class Runtime {
         box.status = await engine.init(
           cfgInput.kiloRemint === true
             ? { ...cfgInput, kiloApiKey: "managed-account" }
-            : { ...cfgInput, ...(verify ? { policyCheck: true } : {}) },
+            : { ...cfgInput, ...(live ? { policyCheck: true } : {}) },
           baseline,
         )
         base.initialized = true
@@ -521,6 +524,8 @@ export class Runtime {
 
   /** Stop the engine and start again from the current settings and consent. */
   async restart() {
+    // A queued policy restart can outlive the Location; a disposed runtime never starts another worker.
+    if (this.closed) return
     const previous = this.boot
     this.boot = undefined
     if (previous) {
@@ -582,6 +587,7 @@ export class Runtime {
   }
 
   async dispose() {
+    this.closed = true
     live.delete(this)
     const previous = this.boot
     this.boot = undefined

@@ -330,6 +330,20 @@ test.each([
   })
 }, 30_000)
 
+// Windows can hold the SQLite store handle for a moment after shutdown: Bun's finalizer runs on a later
+// collection, so force one between attempts instead of failing the test's cleanup with EBUSY.
+async function removeDirectory(directory: string, retries = 30): Promise<void> {
+  try {
+    await rm(directory, { recursive: true, force: true })
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined
+    if (retries === 0 || (code !== "EBUSY" && code !== "EPERM")) throw error
+    Bun.gc(true)
+    await Bun.sleep(50)
+    return removeDirectory(directory, retries - 1)
+  }
+}
+
 async function isolated(url: string, body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-gateway-usage-"))
   const variables = {
@@ -445,8 +459,7 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
     intercept.mockRestore()
     apply(previous)
     await drainAccountMaintenance()
-    // Windows can still hold a store handle for a moment after shutdown; retry before failing the cleanup.
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    await removeDirectory(directory)
   }
 }
 

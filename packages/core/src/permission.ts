@@ -131,7 +131,9 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pe
 interface Pending {
   readonly request: Request
   readonly agent?: Agent.ID
-  readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError>
+  // kilocode_change start - a policy recheck can reject an answered "always" prompt with BlockedError.
+  readonly deferred: Deferred.Deferred<void, DeclinedError | CorrectedError | BlockedError>
+  // kilocode_change end
 }
 
 const layer = Layer.effect(
@@ -248,7 +250,7 @@ const layer = Layer.effect(
     const create = (request: Request, agent?: Agent.ID) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
-          const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError>()
+          const deferred = yield* Deferred.make<void, DeclinedError | CorrectedError | BlockedError>() // kilocode_change
           const item = { request, agent, deferred }
           if (closed) {
             yield* Deferred.fail(deferred, new DeclinedError())
@@ -370,6 +372,26 @@ const layer = Layer.effect(
           }
 
           if (input.reply === "always" && existing.request.save?.length) {
+            // kilocode_change start - the prompt was answered against the policy as it stood then. A switch,
+            // expiry or a live policy that changed while it was pending must deny the call now, before the
+            // project-wide rule is persisted and before other pending requests are released under it.
+            const settled = yield* evaluateInput({ ...existing.request, agent: existing.agent }).pipe(
+              Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
+            )
+            if (settled?.effect === "deny") {
+              yield* Deferred.fail(
+                existing.deferred,
+                new BlockedError({
+                  rules: relevant(existing.request, settled.rules),
+                  permission: existing.request.action,
+                  resources: existing.request.resources,
+                  reason: settled.message,
+                }),
+              )
+              pending.delete(input.requestID)
+              return
+            }
+            // kilocode_change end
             yield* saved.add({
               projectID: location.project.id,
               action: existing.request.action,

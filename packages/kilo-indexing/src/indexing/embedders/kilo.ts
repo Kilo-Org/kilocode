@@ -2,6 +2,7 @@ import { HEADER_FEATURE, HEADER_ORGANIZATIONID, resolveKiloGatewayBaseUrl } from
 import { MAX_ITEM_TOKENS } from "../constants"
 import type { EmbedderInfo, EmbeddingResponse, IEmbedder } from "../interfaces/embedder"
 import { EMBEDDING_MODEL_UNAVAILABLE, isAccountWideValidationError } from "../shared/validation-helpers"
+import type { PolicyGuard } from "../shared/policy-guard"
 import { Log } from "../../util/log"
 import { OpenAICompatibleEmbedder, type EmbedderFetch } from "./openai-compatible"
 
@@ -34,6 +35,8 @@ export class KiloEmbedder implements IEmbedder {
     dimensions?: number
     /** The base URL is the managed Gateway base: use it verbatim, without the legacy `/api/gateway` rewrite. */
     pinned?: boolean
+    /** A live organization-policy check before every outbound attempt; a client-key Kilo embedder is BYOK. */
+    guard?: PolicyGuard
   }) {
     if (!input.apiKey && !input.tokenProvider) throw new Error("Kilo API key is required for embedding.")
 
@@ -50,7 +53,7 @@ export class KiloEmbedder implements IEmbedder {
     // Every embedding HTTP request remints its bearer through the provider and overwrites whatever static
     // key the client was constructed with. A mint that answers nothing FAILS the request: falling back to the
     // static key would send a bearer the managed account already replaced (or a placeholder) instead.
-    const transport: EmbedderFetch | undefined = provider
+    const reminting: EmbedderFetch | undefined = provider
       ? async (request, init) => {
           const token = await provider().catch(() => undefined)
           if (!token) throw new Error("The Kilo Gateway bearer is unavailable for this embedding request.")
@@ -62,6 +65,15 @@ export class KiloEmbedder implements IEmbedder {
       : input.pinned
         ? refusing
         : undefined
+    // A client-key Kilo embedder is BYOK: its own transport checks the live policy before every attempt (a
+    // second batch or retry included), while the managed account's pinned transport stays exempt.
+    const guard = input.guard
+    const transport: EmbedderFetch | undefined = guard
+      ? async (request, init) => {
+          await guard()
+          return (reminting ?? globalThis.fetch)(request, init)
+        }
+      : reminting
 
     this.embedder = new OpenAICompatibleEmbedder(
       (input.pinned ? pinnedBase(input.baseUrl) : undefined) ??

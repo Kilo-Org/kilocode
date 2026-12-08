@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 206,
-    "markedLines": 5263,
+    "markedLines": 5287,
     "unmarkedLines": 889,
     "deletedFiles": 0
   },
@@ -609,7 +609,7 @@
     },
     "packages/core/src/permission.ts": {
       "rung": 3,
-      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval."
+      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending."
     },
     "packages/plugin/src/effect/permission.ts": {
       "rung": 3,

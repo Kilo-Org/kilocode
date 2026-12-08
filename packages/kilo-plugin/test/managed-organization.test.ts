@@ -978,6 +978,125 @@ describe("organization permission policy", () => {
     }),
   )
 
+  permissionIt.live("rejects an always reply after a switch without persisting or releasing its rule", () =>
+    Effect.gen(function* () {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const id = new URL(request.url).pathname.split("/").at(-3) ?? orgA
+          if (id === orgB)
+            return Response.json(
+              {
+                ...policyDocument(orgB),
+                policy: {
+                  ...policyDocument(orgB).policy,
+                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                },
+              },
+              { headers: { etag: '"policy-always-b"' } },
+            )
+          return Response.json(policyDocument(id), { headers: { etag: '"policy-always-a"' } })
+        },
+      })
+      const sessionID = Session.ID.make("ses_org_always")
+      let organization = orgA
+      let status: ManagedAccountController["status"] = async () => ({
+        state: "signed_in",
+        displayName: "Fixture",
+        version: "v-org-a",
+      })
+      const account = controller({
+        status: (signal) => status(signal),
+        organization: async () => organization,
+        policyToken: async () => ({
+          access: "policy-token",
+          expiresAt: Date.now() + 60_000,
+          origin: server.url.origin,
+          organization,
+          accountVersion: organization === orgA ? "v-org-a" : "v-org-b",
+        }),
+      })
+      try {
+        const site = policyContext(approvalDirectory)
+        yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        )
+        expect(organizationPolicySnapshot(approvalDirectory)).toMatchObject({ state: "active", organizationID: orgA })
+        const evaluate = site.hooks.at(0)
+        if (!evaluate) throw new Error("expected a permission evaluate hook")
+        yield* (yield* PluginHooks.Service).register("permission", "evaluate", evaluate as never)
+
+        const { db } = yield* Database.Service
+        yield* db
+          .insert(ProjectTable)
+          .values({ id: Project.ID.global, worktree: AbsolutePath.make("/tmp"), sandboxes: [] })
+          .onConflictDoNothing()
+          .run()
+          .pipe(Effect.orDie)
+        yield* db
+          .insert(SessionTable)
+          .values({
+            id: sessionID,
+            project_id: Project.ID.global,
+            slug: "test",
+            directory: "/tmp",
+            title: "test",
+            version: "test",
+            agent: Agent.ID.make("test"),
+          })
+          .onConflictDoNothing()
+          .run()
+          .pipe(Effect.orDie)
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("test"), (agent) => {
+            agent.permissions = []
+          }),
+        )
+
+        const permission = yield* Permission.Service
+        const first = Permission.ID.create("per_org_always")
+        const second = Permission.ID.create("per_org_follower")
+        const source = { type: "tool" as const, messageID: "msg_org_always", id: "call_org_always" }
+        const firstFiber = yield* permission
+          .assert({
+            id: first,
+            sessionID,
+            action: "webfetch",
+            resources: ["example.test"],
+            save: ["example.test"],
+            source,
+          })
+          .pipe(Effect.forkScoped)
+        const secondFiber = yield* permission
+          .assert({ id: second, sessionID, action: "webfetch", resources: ["example.test"], source })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && (yield* permission.list()).length < 2; attempt++)
+          yield* Effect.sleep(10)
+        expect((yield* permission.list()).map((request) => request.id)).toEqual([first, second])
+
+        // An out-of-process switch: org B's policy denies the action the prompt was raising. No event fires.
+        organization = orgB
+        status = async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org-b" })
+        yield* permission.reply({ requestID: first, reply: "always" })
+
+        const exit = yield* Fiber.await(firstFiber)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toBeInstanceOf(Permission.BlockedError)
+        // The rule was never persisted and its sibling prompt was not released under it.
+        const saved = yield* PermissionSaved.Service
+        expect(yield* saved.list({ projectID: Project.ID.global })).toEqual([])
+        expect(yield* permission.get(second)).toBeDefined()
+        expect(secondFiber.pollUnsafe()).toBeUndefined()
+        expect(organizationPolicySnapshot(approvalDirectory)).toMatchObject({ state: "active", organizationID: orgB })
+        yield* permission.reply({ requestID: second, reply: "reject" })
+      } finally {
+        server.stop(true)
+      }
+    }),
+  )
+
   it.effect("classifies the interpreter a shell evaluation runs under, including Windows paths", () =>
     Effect.sync(() => {
       const kind = (shell: string) => shellKind({ metadata: { shell } } as never)

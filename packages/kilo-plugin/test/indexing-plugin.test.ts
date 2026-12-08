@@ -13,6 +13,7 @@ import path from "node:path"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import {
+  byokBlocked,
   KiloOrganizationPolicyPlugin,
   organizationPolicyState,
   type OrganizationPolicySnapshot,
@@ -45,15 +46,12 @@ type Editor = {
 // The plugin against a stand-in plugin context: one config document, a fake engine, and a tool editor that records
 // what the tool transform adds and how it changes glob and grep.
 async function run(
-  indexing: KiloConfigPolicy.Info["indexing"],
+  indexing: KiloConfigPolicy.Info["indexing"] | (() => KiloConfigPolicy.Info["indexing"]),
   location?: string,
   provider?: KiloGatewayAccounts.Provider,
   settle?: () => Promise<void>,
   onStatus?: (status: IndexingStatus) => void,
-) {
-  const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
-  dirs.push(directory)
-  IndexingWorker.override(() => ({
+  worker: (hooks: IndexingWorker.Hooks) => IndexingWorker.Driver = () => ({
     init: async () => ({
       state: "Complete",
       message: "Index up-to-date.",
@@ -63,7 +61,11 @@ async function run(
     }),
     search: async () => [],
     dispose: async () => {},
-  }))
+  }),
+) {
+  const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
+  dirs.push(directory)
+  IndexingWorker.override((_directory, _root, hooks) => worker(hooks))
   const unregister = provider
     ? KiloGatewayAccounts.register(directory, provider)
     : KiloGatewayAccounts.register(directory, () => undefined)
@@ -81,7 +83,13 @@ async function run(
     return { ...state, apply: () => (transforms.forEach((fn) => fn(api)), state) }
   }
   const config = {
-    entries: () => Effect.succeed([new Document({ type: "document", info: new KiloConfigPolicy.Info({ indexing }) })]),
+    entries: () =>
+      Effect.succeed([
+        new Document({
+          type: "document",
+          info: new KiloConfigPolicy.Info({ indexing: typeof indexing === "function" ? indexing() : indexing }),
+        }),
+      ]),
     changes: () => Stream.empty,
   } as unknown as Config.Interface
   const ctx = {
@@ -520,4 +528,233 @@ test("revalidates the policy at its expiry and disables indexing when it forbids
   expect(hits.length).toBeGreaterThanOrEqual(2)
   expect(statuses.at(-1)?.state).toBe("Disabled")
   expect(settled).toMatchObject({ state: "active", flags: { disableClientByok: true } })
+})
+
+const completeStatus: IndexingStatus = {
+  state: "Complete",
+  message: "Index up-to-date.",
+  processedFiles: 0,
+  totalFiles: 0,
+  percent: 100,
+}
+
+/** The `indexing` key of one Location config document that a test can change between reads. */
+type MutableIndexing = { current: KiloConfigPolicy.Info["indexing"] }
+
+test("a guarded worker authorizes against the live policy, not a config that switched to the managed embedder", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-guard-")))
+  dirs.push(directory)
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: policyOrganization,
+          revision: 0,
+          max_age_seconds: 300,
+          managed: true,
+          policy: {},
+        },
+        { headers: { etag: '"policy-guard"' } },
+      )
+    },
+  })
+  const started = Promise.withResolvers<void>()
+  const state: MutableIndexing = { current: { enabled: true, provider: "ollama" } }
+  let hooks: IndexingWorker.Hooks | undefined
+  const provider: KiloGatewayAccounts.Provider = {
+    read: () =>
+      Effect.succeed({
+        server: server.url.origin,
+        baseURL: `${server.url.origin}/api/v1`,
+        organizationID: null,
+        key: "managed-version",
+        managed: true,
+      }),
+    mint: (purpose) => Effect.succeed(purpose === "gateway" ? "managed-token" : undefined),
+  }
+  const active = () => {
+    const live = organizationPolicyState(directory)
+    if (live?.state !== "active") throw new Error("expected an active policy")
+    return live
+  }
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+            Effect.provideService(ManagedAccount, policyAccount(server.url.origin)),
+          )
+          expect(organizationPolicyState(directory)).toMatchObject({
+            state: "active",
+            flags: { disableClientByok: false },
+          })
+          yield* Effect.promise(() =>
+            run(
+              () => state.current,
+              directory,
+              provider,
+              async () => {
+                await started.promise
+                if (!hooks) throw new Error("expected a guarded indexing worker")
+                expect(await hooks.verify?.()).toBe(true)
+                // The running worker is a third-party embedder. The config switches to the managed Kilo embedder
+                // while the live policy starts forbidding client BYOK without an in-process publication.
+                state.current = { enabled: true, provider: "kilo" }
+                const live = active()
+                Object.assign(live, { flags: { ...live.flags, disableClientByok: true } })
+                expect(byokBlocked(live)).toBe(true)
+                // The old third-party worker stays forbidden: its own embedder decides, not the new config.
+                expect(await hooks.verify?.()).toBe(false)
+              },
+              undefined,
+              (captured) => {
+                hooks = captured
+                started.resolve()
+                return { init: async () => completeStatus, search: async () => [], dispose: async () => {} }
+              },
+            ),
+          )
+          // Closed while the policy permits again: a superseded worker generation is rejected on its own.
+          const live = active()
+          Object.assign(live, { flags: { ...live.flags, disableClientByok: false } })
+          expect(yield* Effect.promise(() => hooks?.verify?.() ?? Promise.resolve(false))).toBe(false)
+        }),
+      ),
+    )
+  } finally {
+    server.stop(true)
+  }
+})
+
+test("closing the Location during an expiry refresh neither rearms the timer nor restarts a worker", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-close-")))
+  dirs.push(directory)
+  const reached = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const hits: string[] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch() {
+      hits.push("policy")
+      const body = Response.json(
+        {
+          schema_version: 1,
+          organization_id: policyOrganization,
+          revision: 0,
+          max_age_seconds: 1,
+          managed: true,
+          policy: {},
+        },
+        { headers: { etag: `"policy-close-${hits.length}"` } },
+      )
+      if (hits.length !== 2) return body
+      reached.resolve()
+      await gate.promise
+      return body
+    },
+  })
+  let inits = 0
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+            Effect.provideService(ManagedAccount, policyAccount(server.url.origin)),
+          )
+          yield* Effect.promise(() =>
+            run(
+              { enabled: true, provider: "ollama" },
+              directory,
+              undefined,
+              () => reached.promise,
+              undefined,
+              () => ({
+                init: async () => {
+                  inits++
+                  return completeStatus
+                },
+                search: async () => [],
+                dispose: async () => {},
+              }),
+            ),
+          )
+          // The indexing plugin's scope is now closed while the expiry refresh is still in flight.
+          gate.resolve()
+          // Past the policy's one-second age: a rearmed timer would read again and a queued restart would start
+          // a second worker after disposal.
+          yield* Effect.sleep(1_300)
+          expect(hits).toHaveLength(2)
+          expect(inits).toBe(1)
+        }),
+      ),
+    )
+  } finally {
+    server.stop(true)
+  }
+})
+
+test("retries a transient policy failure at expiry and resumes indexing once the endpoint recovers", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-retry-")))
+  dirs.push(directory)
+  const hits: string[] = []
+  const resumed = Promise.withResolvers<void>()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      hits.push("policy")
+      if (hits.length === 2) return new Response(null, { status: 503 })
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: policyOrganization,
+          revision: 0,
+          max_age_seconds: 1,
+          managed: true,
+          policy: {},
+        },
+        { headers: { etag: `"policy-retry-${hits.length}"` } },
+      )
+    },
+  })
+  let inits = 0
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+            Effect.provideService(ManagedAccount, policyAccount(server.url.origin)),
+          )
+          yield* Effect.promise(() =>
+            run(
+              { enabled: true, provider: "ollama" },
+              directory,
+              undefined,
+              // A transient failure publishes `unavailable`, whose restart keeps indexing disabled without
+              // starting a worker; the backoff retry must revalidate and start it again.
+              () => resumed.promise,
+              undefined,
+              () => ({
+                init: async () => {
+                  inits++
+                  if (inits === 2) resumed.resolve()
+                  return completeStatus
+                },
+                search: async () => [],
+                dispose: async () => {},
+              }),
+            ),
+          )
+        }),
+      ),
+    )
+  } finally {
+    server.stop(true)
+  }
+  expect(hits.length).toBeGreaterThanOrEqual(3)
+  expect(inits).toBe(2)
 })

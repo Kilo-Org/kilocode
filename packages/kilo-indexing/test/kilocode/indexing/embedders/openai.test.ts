@@ -5,11 +5,12 @@ import {
   REMOTE_EMBEDDER_VALIDATION_MAX_RETRIES,
   REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
 } from "../../../../src/indexing/constants"
-import { mockEmbeddingsCreate, openAIMockFactory } from "./__helpers__/openai-mock"
+import { mockEmbeddingsCreate, openAIMockFactory, setOpenAIConstructorHook } from "./__helpers__/openai-mock"
 
 mock.module("openai", openAIMockFactory)
 
 import { OpenAiEmbedder } from "../../../../src/indexing/embedders/openai"
+import { guardedFetch } from "../../../../src/indexing/shared/policy-guard"
 
 describe("OpenAiEmbedder", () => {
   let embedder: OpenAiEmbedder
@@ -32,6 +33,27 @@ describe("OpenAiEmbedder", () => {
     test("should use default model if not specified", () => {
       const embedderWithDefaultModel = new OpenAiEmbedder("test-api-key")
       expect(embedderWithDefaultModel).toBeDefined()
+    })
+
+    test("routes every SDK attempt through the guarded transport", async () => {
+      let request: ((input: string | URL | Request, init?: RequestInit) => Promise<Response>) | undefined
+      setOpenAIConstructorHook((config) => {
+        request = config.fetch
+      })
+      try {
+        new OpenAiEmbedder(
+          "test-api-key",
+          "text-embedding-3-small",
+          guardedFetch(async () => {
+            throw new Error("Codebase indexing is disabled by your organization's policy.")
+          }),
+        )
+      } finally {
+        setOpenAIConstructorHook(undefined)
+      }
+      if (!request) throw new Error("Missing guarded OpenAI transport")
+      // The SDK calls this transport per attempt, including its own retries.
+      await expect(request("https://api.openai.com/v1/embeddings")).rejects.toThrow("organization's policy")
     })
   })
 

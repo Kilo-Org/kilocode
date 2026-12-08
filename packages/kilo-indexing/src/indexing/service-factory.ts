@@ -36,6 +36,7 @@ import {
   REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
 } from "./constants"
 import { Log } from "../util/log"
+import { guardedFetch, type PolicyGuard } from "./shared/policy-guard"
 import type { IgnoreMatcher } from "./shared/load-ignore"
 
 const log = Log.create({ service: "indexing-factory" })
@@ -93,10 +94,11 @@ export class CodeIndexServiceFactory {
     const provider = config.embedderProvider
     const create = embedderFactories.get(provider)
     if (!create) throw new Error(`Unsupported embedder provider: ${provider}`)
-    const embedder = create(config)
     // A live organization-policy check runs before every third-party dispatch: an out-of-process account switch
     // writes the shared store without an in-process event, so the engine must not keep sending source text under
-    // the policy it started with.
+    // the policy it started with. The transport carries the check to the network-send boundary (every batch and
+    // every retry); GuardedEmbedder adds one dispatch-level check before the embedder splits its own batches.
+    const embedder = create(config, config.verifyByok)
     return config.verifyByok ? new GuardedEmbedder(embedder, config.verifyByok) : embedder
   }
 
@@ -286,7 +288,7 @@ class GuardedEmbedder implements IEmbedder {
 
 const embedderFactories = new Map(
   Object.entries({
-    kilo(config) {
+    kilo(config, guard) {
       if (!config.kiloOptions?.apiKey && !config.kiloOptions?.tokenProvider)
         throw new Error("Kilo API key is required for embedding.")
       if (!config.modelId) throw new Error("Kilo embedding model is required.")
@@ -298,44 +300,54 @@ const embedderFactories = new Map(
         pinned: config.kiloOptions.pinned,
         modelId: config.modelId,
         dimensions: config.modelDimension,
+        ...(guard ? { guard } : {}),
       })
     },
-    openai(config) {
+    openai(config, guard) {
       if (!config.openAiOptions?.apiKey) throw new Error("OpenAI API key is required for embedding.")
-      return new OpenAiEmbedder(config.openAiOptions.apiKey, config.modelId)
+      return new OpenAiEmbedder(config.openAiOptions.apiKey, config.modelId, guard && guardedFetch(guard))
     },
-    ollama(config) {
+    ollama(config, guard) {
       if (!config.ollamaOptions?.baseUrl) throw new Error("Ollama base URL is required for embedding.")
-      return new CodeIndexOllamaEmbedder(config.ollamaOptions.baseUrl, config.modelId, config.modelDimension)
+      return new CodeIndexOllamaEmbedder(
+        config.ollamaOptions.baseUrl,
+        config.modelId,
+        config.modelDimension,
+        guard && guardedFetch(guard),
+      )
     },
-    "openai-compatible"(config) {
+    "openai-compatible"(config, guard) {
       if (!config.openAiCompatibleOptions?.baseUrl) throw new Error("OpenAI-compatible base URL is required.")
       return new OpenAICompatibleEmbedder(
         config.openAiCompatibleOptions.baseUrl,
         config.openAiCompatibleOptions.apiKey,
         config.modelId,
         undefined,
-        { dimensions: config.modelDimension },
+        { dimensions: config.modelDimension, ...(guard ? { fetch: guardedFetch(guard) } : {}) },
       )
     },
-    gemini(config) {
+    gemini(config, guard) {
       if (!config.geminiOptions?.apiKey) throw new Error("Gemini API key is required for embedding.")
-      return new GeminiEmbedder(config.geminiOptions.apiKey, config.modelId)
+      return new GeminiEmbedder(config.geminiOptions.apiKey, config.modelId, guard && guardedFetch(guard))
     },
-    mistral(config) {
+    mistral(config, guard) {
       if (!config.mistralOptions?.apiKey) throw new Error("Mistral API key is required for embedding.")
-      return new MistralEmbedder(config.mistralOptions.apiKey, config.modelId)
+      return new MistralEmbedder(config.mistralOptions.apiKey, config.modelId, guard && guardedFetch(guard))
     },
-    "vercel-ai-gateway"(config) {
+    "vercel-ai-gateway"(config, guard) {
       if (!config.vercelAiGatewayOptions?.apiKey)
         throw new Error("Vercel AI Gateway API key is required for embedding.")
-      return new VercelAiGatewayEmbedder(config.vercelAiGatewayOptions.apiKey, config.modelId)
+      return new VercelAiGatewayEmbedder(
+        config.vercelAiGatewayOptions.apiKey,
+        config.modelId,
+        guard && guardedFetch(guard),
+      )
     },
-    bedrock(config) {
+    bedrock(config, guard) {
       if (!config.bedrockOptions?.region) throw new Error("Bedrock region is required for embedding.")
-      return new BedrockEmbedder(config.bedrockOptions.region, config.bedrockOptions.profile, config.modelId)
+      return new BedrockEmbedder(config.bedrockOptions.region, config.bedrockOptions.profile, config.modelId, guard)
     },
-    openrouter(config) {
+    openrouter(config, guard) {
       if (!config.openRouterOptions?.apiKey) throw new Error("OpenRouter API key is required for embedding.")
       return new OpenRouterEmbedder(
         config.openRouterOptions.apiKey,
@@ -343,11 +355,12 @@ const embedderFactories = new Map(
         undefined,
         config.openRouterOptions.specificProvider,
         config.modelDimension,
+        guard && guardedFetch(guard),
       )
     },
-    voyage(config) {
+    voyage(config, guard) {
       if (!config.voyageOptions?.apiKey) throw new Error("Voyage API key is required for embedding.")
-      return new VoyageEmbedder(config.voyageOptions.apiKey, config.modelId)
+      return new VoyageEmbedder(config.voyageOptions.apiKey, config.modelId, guard && guardedFetch(guard))
     },
-  } satisfies Record<EmbedderProvider, (config: CodeIndexConfig) => IEmbedder>),
+  } satisfies Record<EmbedderProvider, (config: CodeIndexConfig, guard?: PolicyGuard) => IEmbedder>),
 )

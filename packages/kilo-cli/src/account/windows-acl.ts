@@ -15,8 +15,9 @@ function nativePath(path: string) {
   return Buffer.from(win32.toNamespacedPath(path) + "\0", "utf16le")
 }
 
-function notPrivate(): never {
-  throw new AccountError("Kilo account store is not private")
+// The native statuses and reasons are diagnostics only: no path, SID, or credential value reaches the message.
+function notPrivate(detail?: string): never {
+  throw new AccountError(detail ? `Kilo account store is not private (${detail})` : "Kilo account store is not private")
 }
 
 function loadWindowsAcl() {
@@ -91,21 +92,22 @@ function loadWindowsAcl() {
   function verify(handle: bigint) {
     const sid = user.readBigUInt64LE()
     const result = Buffer.alloc(32)
-    if (!sid || api.GetSecurityInfo(handle, SE_FILE_OBJECT, SECURITY_INFORMATION, ptr(result), null,
-      ptr(result, 8), null, ptr(result, 16)) !== 0) notPrivate()
+    const security = api.GetSecurityInfo(handle, SE_FILE_OBJECT, SECURITY_INFORMATION, ptr(result), null,
+      ptr(result, 8), null, ptr(result, 16))
+    if (!sid || security !== 0) notPrivate(`GetSecurityInfo=${security} sid=${sid !== 0n}`)
     const descriptor = result.readBigUInt64LE(16)
     try {
       if (!api.GetSecurityDescriptorControl(descriptor, ptr(result, 24), ptr(result, 28)) ||
-          !(result.readUInt16LE(24) & SE_DACL_PROTECTED)) notPrivate()
+          !(result.readUInt16LE(24) & SE_DACL_PROTECTED)) notPrivate("daclNotProtected")
       const owner = result.readBigUInt64LE()
       const dacl = result.readBigUInt64LE(8)
-      if (!owner || !dacl || !api.EqualSid(owner, sid)) notPrivate()
+      if (!owner || !dacl || !api.EqualSid(owner, sid)) notPrivate("ownerMismatch")
       const count = read.u16(dacl, 4)
-      if (!count) notPrivate()
+      if (!count) notPrivate("daclEmpty")
       for (let i = 0; i < count; i++) {
-        if (!api.GetAce(dacl, i, ptr(result, 24))) notPrivate()
+        if (!api.GetAce(dacl, i, ptr(result, 24))) notPrivate(`GetAce index=${i}`)
         const ace = result.readBigUInt64LE(24)
-        if (!ace || read.u8(ace) > 1 || !api.EqualSid(ace + 8n, sid)) notPrivate()
+        if (!ace || read.u8(ace) > 1 || !api.EqualSid(ace + 8n, sid)) notPrivate(`aceMismatch index=${i}`)
       }
     } finally {
       kernel.symbols.LocalFree(descriptor)
@@ -143,12 +145,14 @@ function loadWindowsAcl() {
     if (status === -1073741771) {
       throw Object.assign(new AccountError("Kilo account store already exists"), { code: "EEXIST" })
     }
-    if (status < 0) notPrivate()
+    if (status < 0) notPrivate(`NtCreateFile status=0x${(status >>> 0).toString(16)} create=${create} dir=${directory}`)
     const handle = result.readBigInt64LE()
     try {
       const tag = Buffer.alloc(8)
-      if (k.GetFileType(handle) !== 1 || !k.GetFileInformationByHandleEx(handle, 9, ptr(tag), tag.length) ||
-          (tag.readUInt32LE() & 0x400)) notPrivate()
+      const type = k.GetFileType(handle)
+      const info = k.GetFileInformationByHandleEx(handle, 9, ptr(tag), tag.length)
+      if (type !== 1 || !info || (tag.readUInt32LE() & 0x400))
+        notPrivate(`fileType=${type} info=${info} attr=0x${tag.readUInt32LE().toString(16)}`)
       return fn(handle)
     } finally {
       k.CloseHandle(handle)
@@ -159,7 +163,7 @@ function loadWindowsAcl() {
     const absolute = win32.resolve(path)
     if (!/^[a-z]:\\./i.test(absolute) || absolute.slice(2).includes(":")) notPrivate()
     const drive = k.CreateFileW(ptr(nativePath(absolute.slice(0, 3))), 0xa0, 7, null, 3, 0x02200000, null)
-    if (drive === -1n) notPrivate()
+    if (drive === -1n) notPrivate(`CreateFileW err=${k.GetLastError()}`)
     try {
       return usingFile(absolute.slice(3), drive, true, READ_CONTROL | 0x21, establishNew, (handle) => {
         verify(handle)
