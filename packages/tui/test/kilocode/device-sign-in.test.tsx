@@ -495,7 +495,7 @@ for (const outcome of [
         const before = { ...catalog }
         app.mockInput.pressEnter()
         const expected = pendingCommitted
-          ? "revocation pending"
+          ? "previous grant revocation"
           : "Could not confirm"
         await wait(() => app.captureCharFrame().includes(expected))
         expect(app.captureCharFrame()).not.toContain("Failed to set organization")
