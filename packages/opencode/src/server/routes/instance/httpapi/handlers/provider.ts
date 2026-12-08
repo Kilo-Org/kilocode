@@ -167,6 +167,11 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       const body = yield* Effect.orDie(ctx.request.text)
       // kilocode_change start
       if (isKiloAuthKey(ctx.params.providerID)) {
+        // Enrollment, cancellation and confirmation all act on the server host's credential store,
+        // so only a loopback peer may start one; a remote or port-forwarded attach must sign in there.
+        if (!isLocalAccountPeer(ctx.request)) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+        }
         const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(OAuthAuthorizeInput))(body).pipe(
           Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })),
         )
@@ -219,6 +224,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
     }) {
       // kilocode_change start
       if (isKiloAuthKey(ctx.params.providerID)) {
+        // Matching the cancel/confirm guards: a remote peer may never complete an enrollment here.
+        if (!isLocalAccountPeer(yield* HttpServerRequest.HttpServerRequest)) {
+          return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } })
+        }
         if (ctx.payload.method !== 0 || ctx.payload.code !== undefined || !ctx.payload.attemptID) {
           return yield* new ProviderAuthApiError({ name: "BadRequest", data: { reason: "invalid_request" } })
         }
