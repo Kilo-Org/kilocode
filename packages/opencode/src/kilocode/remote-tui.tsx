@@ -6,6 +6,7 @@
 
 import type { Event } from "@kilocode/sdk/v2"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { useToast } from "@tui/ui/toast"
 
 type Status = {
   enabled: boolean
@@ -25,6 +26,7 @@ export function RemoteIndicator(props: {
   }
 }) {
   const [status, setStatus] = createSignal<Status | null>(null)
+  const toast = useToast()
 
   onMount(() => {
     void props.sdk.client.remote
@@ -33,7 +35,12 @@ export function RemoteIndicator(props: {
         if (res.data) setStatus(res.data)
       })
       .catch(() => undefined)
-    const off = props.event.on("kilo-sessions.remote-status-changed", (evt) => setStatus(evt.properties))
+    const off = props.event.on("kilo-sessions.remote-status-changed", ({ properties }) => {
+      setStatus(properties)
+      if (properties.notice) {
+        toast.show({ message: properties.notice, variant: "error" })
+      }
+    })
     onCleanup(off)
   })
 

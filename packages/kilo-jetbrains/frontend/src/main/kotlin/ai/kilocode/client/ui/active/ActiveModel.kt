@@ -191,12 +191,8 @@ internal interface ActiveItem {
     val progress: String? get() = null
     /** Extra text matched by the filter field in addition to [title]; null matches title only. */
     val search: String? get() = null
-
-    /**
-     * Paints the selection background even when the row is not selected, and leaves it unchanged
-     * under the pointer. Structural rows such as section headers use this instead of hover feedback.
-     */
-    val alwaysSelected: Boolean get() = false
+    /** Keep the inactive selection fill on a tree header, independent of hover or selection. */
+    val fixedBackdrop: Boolean get() = false
 
     /** Next frame delay for visible AnimationIcon glyphs; return null to leave the shared clock. */
     @RequiresEdt

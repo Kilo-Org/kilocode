@@ -9,6 +9,8 @@ import { Project } from "../../project/project"
 import { AppRuntime } from "../../effect/app-runtime"
 import { eq } from "drizzle-orm"
 import { Effect } from "effect"
+import { Storage } from "@/storage/storage"
+import * as Visibility from "@/kilocode/session/visibility"
 
 const key = (input: unknown) => [input] as never
 const target = (input: unknown) => input as never
@@ -35,6 +37,7 @@ export namespace SessionImportService {
           .where(eq(target(SessionTable.id), input.id))
           .get()
         if (row && !input.force) return { ok: true, id: input.id, skipped: true }
+        yield* Visibility.forget(yield* Storage.Service, SessionID.make(input.id))
 
         if (row && input.force)
           yield* db

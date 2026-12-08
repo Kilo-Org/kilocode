@@ -2,19 +2,26 @@ import z from "zod"
 import path from "path"
 import { realpathSync } from "node:fs"
 import { Effect, Schema } from "effect"
-import { type IndexingTelemetryEvent, type VectorStoreSearchResult } from "@kilocode/kilo-indexing/engine"
+import {
+  KILO_INDEXING_FEATURE,
+  type IndexingConfigInput,
+  type IndexingTelemetryEvent,
+  type VectorStoreSearchResult,
+} from "@kilocode/kilo-indexing/engine"
+import { EmbeddingProblem } from "@kilocode/kilo-indexing/embedding-problem"
 import { toIndexingConfigInput, type IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { hasIndexingPlugin } from "@kilocode/kilo-indexing/detect"
 import { IndexingStatus, disabledIndexingStatus } from "@kilocode/kilo-indexing/status"
-import { Telemetry } from "@kilocode/kilo-telemetry"
-import { fetchKiloEmbeddingModelCatalog } from "@kilocode/kilo-gateway"
+import { Telemetry, type TelemetryScope } from "@kilocode/kilo-telemetry"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
+import { fetchKiloEmbeddingModelCatalog, HEADER_FEATURE, resolveKiloGatewayBaseUrl } from "@kilocode/kilo-gateway"
 import { allowed, message } from "@opencode-ai/core/kilocode/fff"
 import { Instance } from "@/kilocode/instance"
 import { Bus } from "@/bus"
 import { Config } from "@/config/config"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Auth } from "@/auth"
-import { makeRuntime } from "@/effect/run-service"
+import { InstanceRef } from "@/effect/instance-ref"
 import { registerDisposer } from "@/effect/instance-registry"
 import { Global } from "@opencode-ai/core/global"
 import * as Log from "@opencode-ai/core/util/log"
@@ -26,11 +33,16 @@ import { indexingWarningKey, type IndexingWarning } from "./indexing-warning"
 import { IndexingWorker } from "./indexing-worker-client"
 import { LanceDBRuntime } from "./lancedb"
 import { ValkeyRuntime } from "./valkey"
-import { indexingWithKiloDefault, resolveKiloIndexingAuth, type KiloIndexingAuth } from "./indexing-auth"
+import { indexingWithKiloDefault, type KiloIndexingAuth } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
+import * as ManagedInference from "@/kilocode/provider/managed-inference"
+import { serveAccount } from "@/kilocode/account/serve"
+import { AccountError, GatewayReauthorizationRequired } from "@/kilocode/account/uts"
+import { waitForAccount } from "@/kilocode/account/wait"
+import { MAX_RETRY_AFTER_SECONDS } from "@/kilocode/account/wire"
+import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 
 const log = Log.create({ service: "kilocode-indexing" })
-const auth = makeRuntime(Auth.Service, Auth.defaultLayer)
 const consent = new Map<string, boolean>()
 const missing = () => disabledIndexingStatus("Indexing plugin is not enabled for this workspace.")
 const noWorkspace = () =>
@@ -38,6 +50,71 @@ const noWorkspace = () =>
 const unsafeRoot = () => disabledIndexingStatus(message)
 const noConsent = () =>
   disabledIndexingStatus("Codebase indexing is disabled until you enable it for this project in Kilo Settings.")
+const signIn = "Sign in to Kilo to use codebase indexing. Run `kilo account login`."
+const reconnect = "Reconnect to Kilo to use codebase indexing. Run `kilo account logout`, then `kilo account login`."
+const ACCOUNT_CHECK_MS = 1_000
+const CATALOG_TIMEOUT_MS = 10_000
+const EMBEDDING_PREPARATION_TIMEOUT_MS = 25_000
+const EMBEDDING_REQUEST_TIMEOUT_MS = 600_000
+
+function accountProblem(err: unknown) {
+  if (err instanceof EmbeddingProblem) return err
+  if (err instanceof GatewayReauthorizationRequired) return new EmbeddingProblem(reconnect)
+  if (err instanceof ManagedInference.ManagedInferenceError) return new EmbeddingProblem(err.message)
+  if (err instanceof AccountError) {
+    switch (err.reason) {
+      case "inactive":
+      case "reconnect_required":
+      case "revocation_pending":
+        return new EmbeddingProblem(reconnect)
+      case "rate_limited":
+        return new EmbeddingProblem(
+          "Kilo is temporarily limiting requests. Codebase indexing will retry.",
+          err.retryAfterSeconds ?? 1,
+        )
+      case "unavailable":
+      case "account_busy":
+      case "store_unavailable":
+        return new EmbeddingProblem(
+          "Kilo is temporarily unavailable. Codebase indexing will retry.",
+          err.retryAfterSeconds ?? 1,
+        )
+      default:
+        return new EmbeddingProblem("Kilo refused to authorize codebase indexing. Check your account and settings.")
+    }
+  }
+  return new EmbeddingProblem("Kilo is temporarily unavailable. Codebase indexing will retry.", 1)
+}
+
+type IndexingAccount = { version: string } | { disabled?: true; problem: EmbeddingProblem }
+
+async function readIndexingAccount(): Promise<IndexingAccount> {
+  try {
+    const { state } = await serveAccount.read()
+    if (state.state === "signed_in") return { version: state.version }
+    if (state.state === "signed_out") return { disabled: true, problem: new EmbeddingProblem(signIn) }
+    if (state.state === "pending") {
+      return { disabled: true, problem: new EmbeddingProblem("Kilo sign-in is in progress.") }
+    }
+    return { problem: accountProblem(new AccountError("", state.reason, state.retryAfterSeconds)) }
+  } catch (err) {
+    return { problem: accountProblem(err) }
+  }
+}
+
+function accountRevision() {
+  try {
+    return serveAccount.revision()
+  } catch {
+    return undefined
+  }
+}
+
+function retrySeconds(value?: string) {
+  if (!value) return 1
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1_000)
+  return Math.max(1, Math.min(MAX_RETRY_AFTER_SECONDS, seconds || 1))
+}
 
 export const IndexingModelError = NamedError.create("IndexingModelError", {
   model: Schema.String,
@@ -84,26 +161,53 @@ function pending(): z.infer<typeof IndexingStatus> {
   }
 }
 
-async function kiloAuth(cfg: Config.Info): Promise<KiloIndexingAuth> {
-  const info = await auth.runPromise((svc) => svc.get("kilo"))
-  return resolveKiloIndexingAuth({ config: cfg, auth: info })
+function kiloAuth(): KiloIndexingAuth {
+  return { managed: true }
 }
 
-function enrichKilo(input: ReturnType<typeof toIndexingConfigInput>, auth: KiloIndexingAuth) {
+function enrichKilo(input: IndexingConfigInput, auth: KiloIndexingAuth) {
   if (input.embedderProvider !== "kilo") return input
-
-  return {
-    ...input,
-    kiloApiKey: input.kiloApiKey ?? auth.apiKey,
-    kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
-    kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
-  }
+  if (auth.managed) return { ...input, kiloApiKey: undefined, kiloBaseUrl: undefined, kiloOrganizationId: undefined }
+  return input
 }
 
-async function model(input: ReturnType<typeof toIndexingConfigInput>, auth: KiloIndexingAuth) {
+function embedding(input: IndexingConfigInput) {
+  if (input.embedderProvider === "kilo") {
+    const url = resolveKiloGatewayBaseUrl({ baseURL: input.kiloBaseUrl, token: input.kiloApiKey })
+    return ManagedInference.kilo(input.kiloApiKey, input.kiloOrganizationId, URL.parse(url))
+  }
+  if (input.embedderProvider === "ollama")
+    return {
+      local: ManagedInference.endpointCredential(input.ollamaBaseUrl ? URL.parse(input.ollamaBaseUrl) : undefined),
+    }
+  if (input.embedderProvider === "openai-compatible")
+    return {
+      local:
+        !!input.openAiCompatibleApiKey?.trim() ||
+        ManagedInference.endpointCredential(
+          input.openAiCompatibleBaseUrl ? URL.parse(input.openAiCompatibleBaseUrl) : undefined,
+        ),
+    }
+  return { local: true }
+}
+
+async function model(input: IndexingConfigInput, managedBaseURL?: string, signal?: AbortSignal) {
   if (input.embedderProvider !== "kilo" || !input.enabled) return input
 
-  const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: auth.baseUrl, token: auth.apiKey })
+  const catalog = await fetchKiloEmbeddingModelCatalog(
+    managedBaseURL
+      ? {
+          managedBaseURL,
+          signal,
+          attempts: 1,
+          onError(issue) {
+            const status = issue.status
+            const retry = status === undefined || status === 408 || status === 425 || status === 429 || status >= 500
+            throw new EmbeddingProblem(issue.message, retry ? retrySeconds(issue.retryAfter) : undefined)
+          },
+        }
+      : { baseURL: input.kiloBaseUrl, token: input.kiloApiKey },
+  )
 
   if (input.modelId) {
     const id = catalog.aliases[input.modelId] ?? input.modelId
@@ -138,75 +242,90 @@ async function model(input: ReturnType<typeof toIndexingConfigInput>, auth: Kilo
   }
 }
 
-function trackTelemetry(event: IndexingTelemetryEvent): void {
+function trackTelemetry(event: IndexingTelemetryEvent, permit: TelemetryScope): void {
   if (event.type === "started") {
-    Telemetry.trackIndexingStarted({
-      trigger: event.trigger,
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-    })
+    Telemetry.trackIndexingStarted(
+      {
+        trigger: event.trigger,
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "completed") {
-    Telemetry.trackIndexingCompleted({
-      trigger: event.trigger,
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-      filesIndexed: event.filesIndexed,
-      filesDiscovered: event.filesDiscovered,
-      totalBlocks: event.totalBlocks,
-      batchErrors: event.batchErrors,
-    })
+    Telemetry.trackIndexingCompleted(
+      {
+        trigger: event.trigger,
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        filesIndexed: event.filesIndexed,
+        filesDiscovered: event.filesDiscovered,
+        totalBlocks: event.totalBlocks,
+        batchErrors: event.batchErrors,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "file_count") {
-    Telemetry.trackIndexingFileCount({
-      source: event.source,
-      mode: event.mode,
-      provider: event.provider,
-      vectorStore: event.vectorStore,
-      modelId: event.modelId,
-      discovered: event.discovered,
-      candidate: event.candidate,
-    })
+    Telemetry.trackIndexingFileCount(
+      {
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        discovered: event.discovered,
+        candidate: event.candidate,
+      },
+      permit,
+    )
     return
   }
 
   if (event.type === "batch_retry") {
-    Telemetry.trackIndexingBatchRetry({
+    Telemetry.trackIndexingBatchRetry(
+      {
+        source: event.source,
+        mode: event.mode,
+        provider: event.provider,
+        vectorStore: event.vectorStore,
+        modelId: event.modelId,
+        attempt: event.attempt,
+        maxRetries: event.maxRetries,
+        batchSize: event.batchSize,
+        error: event.error,
+      },
+      permit,
+    )
+    return
+  }
+
+  Telemetry.trackIndexingError(
+    {
       source: event.source,
+      trigger: event.trigger,
       mode: event.mode,
       provider: event.provider,
       vectorStore: event.vectorStore,
       modelId: event.modelId,
-      attempt: event.attempt,
-      maxRetries: event.maxRetries,
-      batchSize: event.batchSize,
+      location: event.location,
       error: event.error,
-    })
-    return
-  }
-
-  Telemetry.trackIndexingError({
-    source: event.source,
-    trigger: event.trigger,
-    mode: event.mode,
-    provider: event.provider,
-    vectorStore: event.vectorStore,
-    modelId: event.modelId,
-    location: event.location,
-    error: event.error,
-    retryCount: event.retryCount,
-    maxRetries: event.maxRetries,
-  })
+      retryCount: event.retryCount,
+      maxRetries: event.maxRetries,
+    },
+    permit,
+  )
 }
 
 export namespace KiloIndexing {
@@ -237,6 +356,14 @@ export namespace KiloIndexing {
     reject(err: unknown): void
     entry?: Entry
     disposed?: boolean
+    controller: AbortController
+    managed?: {
+      revision?: string
+      attempt: number
+      problem?: EmbeddingProblem
+      retryAt?: number
+      timer?: ReturnType<typeof setTimeout>
+    }
   }
 
   export const Event = IndexingEvent
@@ -266,8 +393,32 @@ export namespace KiloIndexing {
     return entry
   }
 
-  const boot = async (hit: Cache): Promise<Entry> => {
-    const dir = Instance.directory
+  function rememberProblem(managed: NonNullable<Cache["managed"]>, problem: EmbeddingProblem) {
+    const seconds = problem.retryAfterSeconds
+    const retryAt =
+      seconds === undefined
+        ? undefined
+        : performance.now() + Math.max(seconds * 1_000, Math.min(30_000, 1_000 * 2 ** managed.attempt))
+    if (managed.problem && (managed.retryAt ?? Infinity) >= (retryAt ?? Infinity)) return false
+    managed.problem = problem
+    managed.retryAt = retryAt
+    return true
+  }
+
+  const boot = async (hit: Cache, attempt: number): Promise<Entry> => {
+    const instance = Instance.current
+    const rev = OptionalTelemetry.revision()
+    const permit =
+      rev === undefined
+        ? Promise.resolve(null)
+        : AppRuntime.runPromise(
+            Effect.gen(function* () {
+              const auth = yield* Auth.Service
+              const cfg = yield* Config.Service
+              return yield* OptionalTelemetry.account(auth, cfg, rev)
+            }).pipe(Effect.provideService(InstanceRef, instance)),
+          ).catch(() => null)
+    const dir = instance.directory
     if (process.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
       return track(hit, await inert(() => noWorkspace()))
     }
@@ -297,20 +448,128 @@ export namespace KiloIndexing {
 
     log.info("initializing project indexing", { workspacePath: dir, baselineDirectory: baseline })
     const root = path.join(Global.Path.state, "indexing")
-    const auth = await kiloAuth(cfg)
+    const auth = kiloAuth()
     const globalConfig = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
     const global = globalConfig.indexing
     const merged = indexingWithKiloDefault({ ...global, ...cfg.indexing }, auth) ?? {}
-    let cfgInput: Awaited<ReturnType<typeof model>>
+    const indexingConfig = input(
+      { ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled },
+      global,
+    )
+    const resolved = enrichKilo(indexingConfig, auth)
+    const managedBaseURL =
+      resolved.enabled && auth.managed && resolved.embedderProvider === "kilo" ? gatewayBase() : undefined
+    const authorize = async () => {
+      await AppRuntime.runPromise(
+        Effect.gen(function* () {
+          const auth = yield* Auth.Service
+          const config = yield* Config.Service
+          const credential = managedBaseURL ? ManagedInference.gateway(undefined, undefined, true) : embedding(resolved)
+          yield* ManagedInference.check(auth, config)({ credential })
+        }).pipe(Effect.provideService(InstanceRef, instance)),
+      )
+    }
+    let cfgInput: IndexingConfigInput
+    let transport: IndexingWorker.Transport = { beforeEmbedding: authorize }
+    const lifetime = hit.controller.signal
+    let catalogDeadline: AbortSignal | undefined
     try {
+      if (managedBaseURL) {
+        const managed: NonNullable<Cache["managed"]> = { revision: accountRevision(), attempt }
+        hit.managed = managed
+        const account = await readIndexingAccount()
+        if ("problem" in account) {
+          const { problem } = account
+          rememberProblem(managed, problem)
+          return track(
+            hit,
+            await inert(() => (account.disabled ? disabledIndexingStatus(problem.message) : failed(problem))),
+          )
+        }
+        const endpoint = managedBaseURL.replace(/\/$/, "") + "/embeddings"
+        const capture = (err: unknown) => {
+          const problem = accountProblem(err)
+          if (!lifetime.aborted && rememberProblem(managed, problem)) status(failed(problem))
+          return problem
+        }
+        const checkCurrent = () => {
+          lifetime.throwIfAborted()
+          const revision = accountRevision()
+          if (revision === undefined) throw capture(new AccountError("", "store_unavailable"))
+          if (revision !== managed.revision) throw capture(new EmbeddingProblem(reconnect))
+          if (managed.problem) throw managed.problem
+        }
+        transport = {
+          checkCurrent,
+          async managed(body, worker, validationTimeoutMs) {
+            checkCurrent()
+            const request = AbortSignal.any(
+              validationTimeoutMs === undefined
+                ? [lifetime, worker]
+                : [lifetime, worker, AbortSignal.timeout(validationTimeoutMs)],
+            )
+            const preparation = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_PREPARATION_TIMEOUT_MS)])
+            let receiving = request
+            try {
+              preparation.throwIfAborted()
+              await waitForAccount(authorize(), preparation)
+              preparation.throwIfAborted()
+              const response = await serveAccount.gateway(
+                account.version,
+                endpoint,
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", [HEADER_FEATURE]: KILO_INDEXING_FEATURE },
+                  body,
+                  signal: preparation,
+                },
+                () => {
+                  checkCurrent()
+                  receiving = AbortSignal.any([request, AbortSignal.timeout(EMBEDDING_REQUEST_TIMEOUT_MS)])
+                  return receiving
+                },
+              )
+              if (!response.ok && response.status !== 400 && response.status !== 422) {
+                void response.body?.cancel().catch(() => {})
+                if (response.status === 401 || response.status === 403) throw new EmbeddingProblem(reconnect)
+                if (
+                  response.status === 408 ||
+                  response.status === 425 ||
+                  response.status === 429 ||
+                  response.status >= 500
+                ) {
+                  throw new EmbeddingProblem(
+                    "Kilo embeddings are temporarily unavailable. Codebase indexing will retry.",
+                    retrySeconds(response.headers.get("Retry-After") ?? undefined),
+                  )
+                }
+                throw new EmbeddingProblem(
+                  "Kilo refused the embedding request. Check your account and indexing settings.",
+                )
+              }
+              const data = response.body === null ? null : await response.arrayBuffer()
+              receiving.throwIfAborted()
+              return { status: response.status, body: data }
+            } catch (err) {
+              worker.throwIfAborted()
+              throw capture(err)
+            }
+          },
+        }
+        catalogDeadline = AbortSignal.timeout(CATALOG_TIMEOUT_MS)
+      } else if (resolved.enabled && resolved.embedderProvider === "kilo") {
+        await authorize()
+      }
       cfgInput = await model(
-        enrichKilo(
-          input({ ...merged, enabled: process.env["KILO_PLATFORM"] === "vscode" ? true : merged.enabled }, global),
-          auth,
-        ),
-        auth,
+        resolved,
+        managedBaseURL,
+        catalogDeadline ? AbortSignal.any([lifetime, catalogDeadline]) : undefined,
       )
     } catch (err) {
+      if (!lifetime.aborted && catalogDeadline?.aborted) {
+        err = new EmbeddingProblem("Loading Kilo embedding models timed out. Codebase indexing will retry.", 1)
+      }
+      if (hit.managed && err instanceof EmbeddingProblem) rememberProblem(hit.managed, err)
       log.warn("indexing model resolution failed", { err })
       return track(hit, await inert(() => failed(err)))
     }
@@ -379,7 +638,11 @@ export namespace KiloIndexing {
     })
     const telemetry = Instance.bind((event: IndexingTelemetryEvent) => {
       if (disposed) return
-      trackTelemetry(event)
+      void permit
+        .then((scope) => {
+          if (!disposed && scope?.current()) trackTelemetry(event, scope)
+        })
+        .catch((err) => log.warn("indexing telemetry failed", { err }))
     })
     const warning = Instance.bind((item: IndexingWarning) => {
       if (disposed) return
@@ -439,9 +702,21 @@ export namespace KiloIndexing {
     ])
       .then(async () => {
         if (hit.disposed) return
-        const engine = IndexingWorker.create(dir, root, { status, telemetry, warning, log: output, failure })
+        const engine = IndexingWorker.create(dir, root, {
+          status: (next) => {
+            if (hit.managed?.problem) return
+            if (next.state === "Complete" && hit.managed) hit.managed.attempt = 0
+            status(next)
+          },
+          telemetry,
+          warning,
+          log: output,
+          failure,
+          transport,
+        })
         base.engine = engine
-        box.status = await engine.init(cfgInput, baseline)
+        const initialized = await engine.init(cfgInput, baseline)
+        if (!hit.managed?.problem) box.status = initialized
         base.initialized = true
       })
       .then(
@@ -474,44 +749,73 @@ export namespace KiloIndexing {
     return base
   }
 
-  const hit = () => {
-    const dir = Instance.directory
-    const existing = cache.get(dir)
-    if (existing) return existing
+  function retire(hit: Cache) {
+    hit.disposed = true
+    hit.controller.abort()
+    clearTimeout(hit.managed?.timer)
+    return hit.entry?.dispose()
+  }
 
+  function watch(dir: string, hit: Cache) {
+    const managed = hit.managed
+    if (!managed || hit.disposed) return
+    const remaining = managed.retryAt === undefined ? ACCOUNT_CHECK_MS : managed.retryAt - performance.now()
+    managed.timer = setTimeout(
+      Instance.bind(async () => {
+        if (hit.disposed) return
+        const revision = accountRevision()
+        const changed = revision !== undefined && revision !== managed.revision
+        if (!changed && (managed.retryAt === undefined || performance.now() < managed.retryAt)) {
+          watch(dir, hit)
+          return
+        }
+        const replacement = start(dir, changed ? 0 : Math.min(managed.attempt + 1, 5), retire(hit))
+        await replacement.promise
+          .then((entry) => entry.publish())
+          .catch((err) => log.error("failed to rebuild indexing", { err }))
+      }),
+      Math.max(0, Math.min(remaining, ACCOUNT_CHECK_MS)),
+    )
+    managed.timer.unref()
+  }
+
+  function start(dir: string, attempt = 0, retiring?: Promise<void>) {
     const gate = Promise.withResolvers<Entry>()
-    const next = {
+    void gate.promise.catch(() => {})
+    const next: Cache = {
       ready: gate.promise,
       resolve: gate.resolve,
       reject: gate.reject,
-    } as Cache
-    next.promise = boot(next)
-      .then(async (entry) => {
-        if (next.disposed) {
-          await entry.dispose()
-          return entry
-        }
-        next.entry = entry
-        return entry
-      })
-      .catch((err) => {
-        next.reject(err)
-        if (cache.get(dir) === next) cache.delete(dir)
-        throw err
-      })
+      controller: new AbortController(),
+      promise: Promise.resolve(retiring)
+        .then(Instance.bind(() => boot(next, attempt)))
+        .then(
+          Instance.bind(async (entry) => {
+            if (next.disposed) await entry.dispose()
+            else watch(dir, next)
+            return entry
+          }),
+        )
+        .catch((err) => {
+          next.reject(err)
+          if (cache.get(dir) === next) cache.delete(dir)
+          throw err
+        }),
+    }
     cache.set(dir, next)
     return next
+  }
+
+  const hit = () => {
+    const dir = Instance.directory
+    return cache.get(dir) ?? start(dir)
   }
 
   registerDisposer(async (dir) => {
     const hit = cache.get(dir)
     cache.delete(dir)
     projects.delete(dir)
-    if (hit) hit.disposed = true
-    if (hit?.entry) {
-      await hit.entry.dispose()
-      return
-    }
+    if (hit) await retire(hit)
   })
 
   export async function init() {
@@ -533,8 +837,7 @@ export namespace KiloIndexing {
     for (const [path, hit] of hits) {
       cache.delete(path)
       projects.delete(path)
-      hit.disposed = true
-      await hit.entry?.dispose()
+      await retire(hit)
     }
   }
 
@@ -552,17 +855,7 @@ export namespace KiloIndexing {
   }
 
   export async function models() {
-    try {
-      const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
-      const auth = await kiloAuth(cfg)
-      const catalog = await fetchKiloEmbeddingModelCatalog({ baseURL: auth.baseUrl, token: auth.apiKey })
-      if (catalog.models.length > 0 || (!auth.baseUrl && !auth.apiKey)) return catalog
-      const fallback = await fetchKiloEmbeddingModelCatalog()
-      return fallback.models.length > 0 ? fallback : catalog
-    } catch (err) {
-      log.warn("falling back to public Kilo embedding model catalog", { err })
-      return fetchKiloEmbeddingModelCatalog()
-    }
+    return fetchKiloEmbeddingModelCatalog()
   }
 
   export async function warnings(): Promise<IndexingWarning[]> {
@@ -585,9 +878,11 @@ export namespace KiloIndexing {
   }
 
   export async function search(query: string, directoryPrefix?: string): Promise<VectorStoreSearchResult[]> {
-    const entry = await hit().promise
+    const current = hit()
+    const entry = await current.promise
     entry.scope(WorkspaceContext.workspaceID)
     if (!entry.initialized || entry.current().state === "Disabled" || !entry.engine) return []
+    if (current.managed?.problem) throw current.managed.problem
     return entry.engine.search(query, directoryPrefix)
   }
 }

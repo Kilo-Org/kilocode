@@ -124,7 +124,6 @@ Mehr erfahren über [Agents und benutzerdefinierte Agents](https://kilo.ai/docs/
 ### Funktionen
 
 - **Codegenerierung** aus natürlicher Sprache über mehrere Dateien hinweg.
-- **Inline-Autocomplete** mit Ghost-Text-Vorschlägen und Tab zum Übernehmen.
 - **Selbstprüfung**, damit der Agent seine eigene Arbeit prüft und korrigiert.
 - **Terminal- und Browsersteuerung**, um Befehle auszuführen und das Web zu automatisieren.
 - **MCP-Marktplatz**, um MCP-Server zu finden und einzubinden, die den Agent erweitern.

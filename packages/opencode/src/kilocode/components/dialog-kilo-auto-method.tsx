@@ -5,7 +5,7 @@
  * before completing authentication.
  */
 
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { TextAttributes } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { useDialog } from "@tui/ui/dialog"
@@ -14,21 +14,32 @@ import { useToast } from "@tui/ui/toast"
 import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
 import { DialogKiloOrganization } from "./dialog-kilo-organization.js"
+import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
+import { isNotAvailableInThisMode } from "@/kilocode/cli/cmd/tui/component/managed-failure"
 
 // These types are OpenCode-internal and imported at runtime
-type UseSDK = any
 type UseTheme = any
-type ProviderAuthAuthorization = any
 type DialogModel = any
+
+/**
+ * The managed authorize reply names one exact attempt; the callback must carry it or the CLI refuses the attempt.
+ */
+export function managedCallbackInput(providerID: string, method: number, authorization: { attemptID?: string }) {
+  return { providerID, method, attemptID: authorization.attemptID }
+}
 
 interface KiloAutoMethodProps {
   index: number
   providerID: string
   title: string
   authorization: ProviderAuthAuthorization
-  useSDK: () => UseSDK
+  useSDK: () => { readonly client: KiloClient }
   useTheme: () => UseTheme
   DialogModel: DialogModel
+}
+
+export function cancelKiloDeviceAuthorization(client: KiloClient, attemptID: string) {
+  void client.provider.oauth.cancelKilo({ attemptID }, { signal: AbortSignal.timeout(5_000) }).catch(() => {})
 }
 
 export function KiloAutoMethod(props: KiloAutoMethodProps) {
@@ -38,7 +49,15 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   const sync = useSync()
   const toast = useToast()
   const [status, setStatus] = createSignal<"waiting" | "fetching" | "error">("waiting")
-  const [tokenForOrgSelection, setTokenForOrgSelection] = createSignal<string | null>(null)
+  const attemptID = props.authorization.attemptID
+  const managedCallback = attemptID ? new AbortController() : undefined
+  let completed = false
+
+  onCleanup(() => {
+    if (!attemptID || !managedCallback || completed) return
+    managedCallback.abort()
+    cancelKiloDeviceAuthorization(sdk.client, attemptID)
+  })
 
   useKeyboard((evt: any) => {
     if (evt.name === "c" && !evt.ctrl && !evt.meta) {
@@ -50,12 +69,48 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   })
 
   onMount(async () => {
+    if (attemptID && managedCallback) {
+      const result = await sdk.client.provider.oauth
+        .callback({ providerID: props.providerID, method: props.index, attemptID }, { signal: managedCallback.signal })
+        .catch(() => undefined)
+      if (managedCallback.signal.aborted) return
+      completed = result?.data === true
+      const blocked = result?.error !== undefined && isNotAvailableInThisMode(result.error)
+      toast.show(
+        completed
+          ? { variant: "success", message: "Signed in to your Kilo personal account" }
+          : blocked
+            ? {
+                variant: "error",
+                message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+              }
+            : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
+      )
+      // Close this dialog before the refresh await. The user can open another dialog while the
+      // refresh is pending, and a late clear must never close that one.
+      dialog.clear()
+      if (completed) {
+        // A signed-out TUI cached the signed-out provider catalog. A nonfatal bootstrap rebases
+        // providers and models on the new account. It must not exit the TUI, and it must not
+        // dispose the instance: the callback already disposed it and that event resyncs the store.
+        await sync.bootstrap({ fatal: false }).catch((error) => {
+          console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
+          // The account is signed in; only the picker is stale. Say so, and give the user the one
+          // recovery step that reloads the provider/model catalog.
+          toast.show({
+            variant: "warning",
+            message: "Signed in, but the model catalog did not refresh. Restart the TUI to load your models.",
+          })
+        })
+      }
+      return
+    }
+
     try {
       // Step 1: Poll for OAuth completion
-      const result = await sdk.client.provider.oauth.callback({
-        providerID: props.providerID,
-        method: props.index,
-      })
+      const result = await sdk.client.provider.oauth.callback(
+        managedCallbackInput(props.providerID, props.index, props.authorization),
+      )
 
       if (result.error) {
         dialog.clear()

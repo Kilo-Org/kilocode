@@ -1,6 +1,12 @@
 import * as vscode from "vscode"
 import { TelemetryEventName, type TelemetryPropertiesProvider } from "./types"
-import { buildTelemetryPayload, buildTelemetryAuthHeader } from "./telemetry-proxy-utils"
+import {
+  buildTelemetryPayload,
+  buildTelemetryAuthHeader,
+  telemetryCapture,
+  type TelemetryRoute,
+} from "./telemetry-proxy-utils"
+import { accountScope } from "../../kilo-provider/account-generation"
 
 /**
  * Singleton proxy that captures telemetry events and forwards them to the CLI
@@ -24,9 +30,8 @@ export class TelemetryProxy {
     return (TelemetryProxy.singleton ??= new TelemetryProxy())
   }
 
-  static capture(event: TelemetryEventName, properties?: Record<string, unknown>) {
-    console.log("[telemetry]", event, properties ?? "")
-    TelemetryProxy.getInstance().capture(event, properties)
+  static capture(event: string, properties?: Record<string, unknown>, route?: TelemetryRoute) {
+    TelemetryProxy.getInstance().capture(event, properties, route)
   }
 
   /**
@@ -48,22 +53,40 @@ export class TelemetryProxy {
    * Fire-and-forget capture. Enriches with provider properties, then POSTs to CLI.
    * Check the editor opt-out immediately while the CLI also applies its own consent checks.
    */
-  capture(event: TelemetryEventName, properties?: Record<string, unknown>) {
+  capture(event: string, properties?: Record<string, unknown>, route?: TelemetryRoute) {
     if (!vscode.env.isTelemetryEnabled || !this.url || !this.password) return
+    if (!route && event === TelemetryEventName.FEEDBACK_SUBMITTED) return
+    const scope = route ? accountScope() : undefined
+    if (route && scope === undefined) return
 
-    const built = buildTelemetryPayload(event, properties, this.provider?.getTelemetryProperties())
-    if (!built) return
-    const payload = JSON.stringify(built)
-    const auth = buildTelemetryAuthHeader(this.password)
+    const payload = JSON.stringify(
+      buildTelemetryPayload(event, properties, this.provider?.getTelemetryProperties(), route),
+    )
+    const url = this.url
+    const password = this.password
+    const revision = this.revision
 
-    fetch(`${this.url}/telemetry/capture`, {
-      method: "POST",
-      headers: {
-        Authorization: auth,
-        "Content-Type": "application/json",
-      },
-      body: payload,
-    }).catch((err) => console.error("[Kilo New] Telemetry capture failed:", err))
+    void this.pending
+      .then(async () => {
+        if (
+          !vscode.env.isTelemetryEnabled ||
+          revision !== this.revision ||
+          url !== this.url ||
+          password !== this.password
+        )
+          return
+        if (route && scope !== accountScope()) return
+        await fetch(telemetryCapture(url, route), {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            Authorization: buildTelemetryAuthHeader(password),
+            "Content-Type": "application/json",
+          },
+          body: payload,
+        })
+      })
+      .catch((err) => console.error("[Kilo New] Telemetry capture failed:", err))
   }
 
   setHostEnabled(enabled: boolean) {
@@ -95,12 +118,16 @@ export class TelemetryProxy {
    * `experimental.openTelemetry` and applies it to the running telemetry client.
    */
   async setLevel(enabled: boolean): Promise<boolean | null> {
-    const value = await this.read(await this.request("/telemetry/level", enabled))
-    if (value !== null) {
-      this.revision++
-      this.change.fire()
-    }
-    return value
+    const url = this.url
+    const password = this.password
+    const next = this.pending.then(async () => {
+      if (url !== this.url || password !== this.password) return null
+      return this.read(await this.request("/telemetry/level", enabled))
+    })
+    this.pending = next.then(() => undefined)
+    this.revision++
+    this.change.fire()
+    return next
   }
 
   private async request(path: string, enabled?: boolean): Promise<Response | null> {

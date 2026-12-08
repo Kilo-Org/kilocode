@@ -6,7 +6,19 @@ import type {
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { zeroID } from "@opencode-ai/core/kilocode/zero-id"
 import { withTimeout } from "@/util/timeout"
-import type { Event, Log, Message, Request, Result } from "./indexing-worker-protocol"
+import {
+  decodeError,
+  encodeError,
+  type Embedding,
+  type EmbeddingOutcome,
+  type EmbeddingReply,
+  type EmbeddingResponse,
+  type Event,
+  type Log,
+  type Message,
+  type Request,
+  type Result,
+} from "./indexing-worker-protocol"
 import type { IndexingWarning } from "./indexing-warning"
 
 declare global {
@@ -14,12 +26,20 @@ declare global {
 }
 
 export namespace IndexingWorker {
+  export type Transport =
+    | { beforeEmbedding(): Promise<void> }
+    | {
+        managed(body: string, signal: AbortSignal, validationTimeoutMs?: number): Promise<EmbeddingResponse>
+        checkCurrent(): void
+      }
+
   export type Hooks = {
     status(status: IndexingStatus): void
     telemetry(event: IndexingTelemetryEvent): void
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
+    transport?: Transport
   }
 
   export type Driver = {
@@ -33,6 +53,7 @@ export namespace IndexingWorker {
   type Host = Driver & {
     use(hooks: Hooks): void
     event(message: Event): void
+    embedding(message: Embedding, send: (result: EmbeddingOutcome) => void): Promise<void>
     fail(err: unknown): void
   }
 
@@ -51,6 +72,8 @@ export namespace IndexingWorker {
 
   const pool = new Map<string, Host>()
   let shared: Channel | undefined
+
+  const stale = "Indexing configuration is no longer current."
 
   const channel = () => {
     if (shared && !shared.stopped) return shared
@@ -80,6 +103,20 @@ export namespace IndexingWorker {
 
     state.task.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data
+      if (message.type === "embedding") {
+        const host = state.hosts.get(message.key)
+        const send = (result: EmbeddingOutcome) => {
+          if (state.stopped) return
+          const reply: EmbeddingReply = { type: "embedding-reply", id: message.id, ...result }
+          state.task.postMessage(reply, result.ok && result.response?.body ? [result.response.body] : [])
+        }
+        if (!host) {
+          send({ ok: false, error: encodeError(new Error(stale)) })
+          return
+        }
+        void host.embedding(message, send).catch((err) => send({ ok: false, error: encodeError(err) }))
+        return
+      }
       if (message.type === "event") {
         if (message.key) {
           state.hosts.get(message.key)?.event(message)
@@ -96,7 +133,7 @@ export namespace IndexingWorker {
         request.resolve(message)
         return
       }
-      request.reject(new Error(message.error))
+      request.reject(decodeError(message.error))
     }
     state.task.onerror = (event) => fail(event.error ?? new Error(event.message))
     state.task.addEventListener("close", () => fail(new Error("Indexing worker exited.")))
@@ -128,6 +165,8 @@ export namespace IndexingWorker {
     const state = channel()
     let active = true
     let callbacks = hooks
+    let generation: string | undefined
+    let lifetime = new AbortController()
 
     const host: Host = {
       use(next) {
@@ -142,13 +181,35 @@ export namespace IndexingWorker {
         if (message.event === "warning") callbacks.warning(message.data)
         if (message.event === "log") callbacks.log(message.data)
       },
+      async embedding(message, send) {
+        const check = () => {
+          if (!active || message.generation !== generation || state.hosts.get(key) !== host) throw new Error(stale)
+        }
+        check()
+        const transport = callbacks.transport
+        if (message.body === undefined) {
+          if (transport && "beforeEmbedding" in transport) await transport.beforeEmbedding()
+          check()
+          send({ ok: true })
+          return
+        }
+        if (!transport || !("managed" in transport)) throw new Error("Managed indexing transport is unavailable.")
+        const response = await transport.managed(message.body, lifetime.signal, message.validationTimeoutMs)
+        check()
+        transport.checkCurrent()
+        send({ ok: true, response })
+      },
       fail(err) {
         if (!active) return
         active = false
+        lifetime.abort()
         callbacks.failure(err)
       },
       init(config, baselineDirectory) {
+        lifetime.abort()
+        lifetime = new AbortController()
         active = true
+        generation = crypto.randomUUID()
         state.hosts.set(key, host)
         return call(
           state,
@@ -163,6 +224,8 @@ export namespace IndexingWorker {
               baselineDirectory,
               lancedbPath: process.env.KILO_LANCEDB_PATH,
               valkeyPath: process.env.KILO_VALKEY_GLIDE_PATH,
+              managed: !!callbacks.transport && "managed" in callbacks.transport,
+              generation,
             },
           },
           (message) => {
@@ -180,6 +243,7 @@ export namespace IndexingWorker {
       async dispose() {
         if (!active || state.stopped) return
         active = false
+        lifetime.abort()
         if (state.hosts.get(key) === host) state.hosts.delete(key)
         if (pool.get(key) === host) pool.delete(key)
         try {

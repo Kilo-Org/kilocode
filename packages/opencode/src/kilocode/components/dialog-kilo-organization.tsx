@@ -49,9 +49,13 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
           const orgId = option.value
 
           // Update auth to include organization ID using server endpoint
-          await sdk.client.kilo.organization.set({
+          const result = await sdk.client.kilo.organization.set({
             organizationId: orgId,
           })
+          if (result.data !== true) {
+            toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
+            return
+          }
 
           // Refresh provider state to reload with new organization context
           await sdk.client.instance.dispose()
@@ -61,12 +65,7 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
           dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") return
-          console.warn("Failed to set organization:", error)
-          toast.show({
-            message: "Failed to set organization; continuing with current account",
-            variant: "warning",
-          })
-          dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
+          toast.show({ message: "Could not complete organization selection", variant: "error" })
         }
       }}
     />

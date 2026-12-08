@@ -78,7 +78,7 @@ export class CodeIndexConfigManager {
   private scannerMaxBatchRetries?: number
   private fileExtensions: string[] = resolveFileExtensions(undefined)
 
-  constructor(input: IndexingConfigInput) {
+  constructor(input: IndexingConfigInput, private readonly managedKilo = false) {
     this.applyInput(input)
   }
 
@@ -116,9 +116,10 @@ export class CodeIndexConfigManager {
       this.modelDimension = undefined
     }
 
-    this.kiloOptions = input.kiloApiKey
-      ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
-      : undefined
+    this.kiloOptions =
+      !this.managedKilo && input.kiloApiKey
+        ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
+        : undefined
     this.openAiOptions = input.openAiKey ? { apiKey: input.openAiKey } : undefined
     const url = input.ollamaBaseUrl ?? (input.embedderProvider === "ollama" ? "http://localhost:11434" : undefined)
     this.ollamaOptions = url ? { baseUrl: url, modelId: input.modelId } : undefined
@@ -180,7 +181,7 @@ export class CodeIndexConfigManager {
     })()
 
     if (provider === "kilo")
-      return !!(this.kiloOptions?.apiKey && this.modelId && this.currentModelDimension && hasStore)
+      return !!((this.managedKilo || this.kiloOptions?.apiKey) && this.modelId && this.currentModelDimension && hasStore)
     if (provider === "openai") return !!(this.openAiOptions?.apiKey && hasStore)
     if (provider === "ollama") return !!(this.ollamaOptions?.baseUrl && hasStore)
     if (provider === "openai-compatible") return !!(this.openAiCompatibleOptions?.baseUrl && hasStore)

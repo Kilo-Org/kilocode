@@ -518,7 +518,9 @@ export async function distribution(input: {
     ok: report.ok,
     missing: report.missing,
   })
-  Policy.gate({ label: `cli distribution evidence for ${manifest.version}`, issues: report.issues })
+  // The release is published right after this, so an exit code would come too late: stop now
+  // when enforcing. Advisory mode only reports.
+  Policy.block({ label: `cli distribution evidence for ${manifest.version}`, issues: report.issues })
 
   return {
     manifest,
@@ -536,20 +538,76 @@ export const CHECKSUMS = "kilo-cli-SHA256SUMS"
  * still advisory, and block the release once `SBOM_ENFORCE` is set.
  */
 export async function evidence(input: { dir: string; release: Release; expected: number }) {
-  const manifest = await archives(input)
-  const sums = path.join(input.dir, CHECKSUMS)
-  await Bun.write(sums, await Manifest.checksums({ manifest, dir: input.dir }))
+  return seal({ dir: input.dir, manifest: await archives(input) })
+}
 
-  const report = await Manifest.verify({ manifest, dir: input.dir })
+/**
+ * Packages `script/build.ts` installs for every platform before it describes the
+ * archives. Describing an archive for another platform reads the licences of its
+ * native packages, so a later description must install the same set first.
+ */
+export const CROSS_PLATFORM = ["@opentui/core", "@parcel/watcher", "@ff-labs/fff-bun"]
+
+/** Append evidence for the signed zips without recreating the Linux evidence. */
+export async function signed(input: { dir: string; zips: string; digests: Map<string, string>; release: Release }) {
+  const file = path.join(input.dir, Manifest.name("cli"))
+  const manifest = await Manifest.read(file)
+  const entries = [...manifest.entries]
+  const names = (await fs.promises.readdir(input.zips)).sort()
+  const recorded = [...input.digests.keys()].sort()
+  if (names.join("\n") !== recorded.join("\n")) {
+    throw new Error(`Expected signed zips [${recorded.join(", ")}], found [${names.join(", ")}]`)
+  }
+
+  const lock = await Deps.load(path.join(repo, "bun.lock"))
+  for (const name of names) {
+    const zip = path.join(input.zips, name)
+    const sha256 = await Artifact.digest(zip)
+    if (sha256 !== input.digests.get(name)) {
+      throw new Error(`${name} has digest ${sha256}; the signer recorded ${input.digests.get(name)}`)
+    }
+    try {
+      const result = await archive({
+        file: zip,
+        target: target(name.replace(/^kilo-/, "").replace(/\.zip$/, "")),
+        release: input.release,
+        lock,
+      })
+      await fs.promises.copyFile(result.sidecar, path.join(input.dir, result.entry.sbom))
+      await fs.promises.rm(result.sidecar)
+      entries.push(result.entry)
+      console.log(`sbom: signed ${name} -> ${result.entry.sbom}`)
+    } catch (err) {
+      console.error(`sbom: could not describe signed ${name}`, err)
+      entries.push({
+        artifact: name,
+        sha256,
+        error: `SBOM generation failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  }
+
+  const next = { ...manifest, expected: manifest.expected + recorded.length, entries }
+  await Manifest.write(file, next)
+  return seal({ dir: input.dir, manifest: next })
+}
+
+/** Write the checksum file beside a written CLI manifest, then report and gate its coverage. */
+async function seal(input: { dir: string; manifest: Manifest.Manifest }) {
+  const { dir, manifest } = input
+  const sums = path.join(dir, CHECKSUMS)
+  await Bun.write(sums, await Manifest.checksums({ manifest, dir }))
+
+  const report = await Manifest.verify({ manifest, dir })
   await Policy.summary({ product: "cli", expected: manifest.expected, ok: report.ok, missing: report.missing })
   Policy.gate({ label: `cli evidence for ${manifest.version}`, issues: report.issues })
 
   return {
     manifest,
     files: [
-      path.join(input.dir, Manifest.name("cli")),
+      path.join(dir, Manifest.name("cli")),
       sums,
-      ...manifest.entries.flatMap((entry) => (entry.sbom ? [path.join(input.dir, entry.sbom)] : [])),
+      ...manifest.entries.flatMap((entry) => (entry.sbom ? [path.join(dir, entry.sbom)] : [])),
     ],
   }
 }

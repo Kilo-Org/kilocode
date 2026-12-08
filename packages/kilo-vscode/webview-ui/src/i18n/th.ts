@@ -226,6 +226,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "เปิดใช้การอนุมัติอัตโนมัติแล้ว คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ",
   "prompt.action.autoApprove.disabled": "ปิดใช้การอนุมัติอัตโนมัติแล้ว คลิกเพื่ออนุมัติคำขอสิทธิ์โดยอัตโนมัติ",
   "prompt.action.autoApprove.sandboxExcluded": "พร้อมท์การออกจากแซนด์บ็อกซ์จะถูกยกเว้นเสมอ",
+  "prompt.action.autoApprove.managed": "องค์กรของคุณกำหนดให้อนุมัติด้วยตนเอง การตั้งค่าที่บันทึกไว้ไม่เปลี่ยนแปลง",
+  "prompt.action.autoApprove.unavailable": "การอนุมัติอัตโนมัติจะใช้งานไม่ได้จนกว่าจะตรวจสอบนโยบายสิทธิ์ได้",
+  "prompt.action.autoApprove.unrestrictedBlocked": "องค์กรของคุณไม่อนุญาตให้ใช้โหมดไม่จำกัด",
   "prompt.action.enhanceDescription":
     "ปุ่ม 'ปรับปรุงพรอมต์' ช่วยปรับปรุงพรอมต์ของคุณโดยให้บริบทเพิ่มเติม ชี้แจง หรือเขียนใหม่ ลองพิมพ์พรอมต์ที่นี่และคลิกปุ่มอีกครั้งเพื่อดูว่ามันทำงานอย่างไร",
   "prompt.action.indexing": "การตั้งค่าการสร้างดัชนี",
@@ -302,6 +305,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "การดำเนินการนี้จะรันคำสั่งทั้งหมดโดยไม่มีการจำกัดระบบไฟล์และเครือข่าย สำหรับคำสั่งนี้เท่านั้น Git ต้องเขียนลงใน .git ซึ่งเป็นแบบอ่านอย่างเดียวในแซนด์บ็อกซ์ และอยู่นอก worktree สำหรับ worktree ที่เชื่อมโยง กฎอนุญาตของ Bash และการอนุมัติอัตโนมัติจะไม่อนุมัติพร้อมท์นี้โดยอัตโนมัติ",
   "ui.permission.manageAutoApprove": "จัดการกฎการอนุมัติอัตโนมัติ",
+  "ui.permission.managedApproval": "องค์กรของคุณกำหนดให้ใช้การอนุมัติแบบครั้งเดียวสำหรับการดำเนินการนี้",
   "ui.permission.reject": "ปฏิเสธ",
   "ui.permission.feedbackPlaceholder": "บอก Kilo ว่าควรทำต่างออกไปอย่างไร",
   "ui.permission.feedbackHint": "Enter เพื่อปฏิเสธ, Esc เพื่อยกเลิก",
@@ -492,6 +496,8 @@ export const dict = {
   "settings.providers.section.popular": "ผู้ให้บริการยอดนิยม",
   "settings.providers.select.placeholder": "เลือกผู้ให้บริการ...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "องค์กรของคุณจำกัดการใช้ข้อมูลรับรองในเครื่องสำหรับการอนุมาน โปรดเลือกโมเดลขององค์กรสำหรับบริบทนี้",
   "settings.providers.tag.environment": "สภาพแวดล้อม",
   "settings.providers.tag.config": "กำหนดค่า",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -681,6 +687,7 @@ export const dict = {
   "deviceAuth.status.waiting": "กำลังรอการอนุญาต...",
   "deviceAuth.status.success": "เข้าสู่ระบบสำเร็จ!",
   "deviceAuth.status.failed": "เข้าสู่ระบบล้มเหลว",
+  "deviceAuth.error.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{delay}}",
   "deviceAuth.error.detailsTitle": "รายละเอียดข้อผิดพลาดการเข้าสู่ระบบ",
   "deviceAuth.status.cancelled": "ยกเลิกการเข้าสู่ระบบ",
   "deviceAuth.action.tryAgain": "ลองอีกครั้ง",
@@ -694,7 +701,16 @@ export const dict = {
 
   "profile.title": "โปรไฟล์",
   "profile.notLoggedIn": "ยังไม่ได้เข้าสู่ระบบ",
+  "profile.expired": "การเข้าสู่ระบบ Kilo ของคุณหมดอายุหรือถูกเพิกถอน โปรดเข้าสู่ระบบอีกครั้งเพื่อดำเนินการต่อ",
+  "profile.unavailable": "ไม่สามารถโหลดโปรไฟล์ Kilo ของคุณได้ ขณะนี้อาจไม่สามารถเชื่อมต่อ Kilo ได้",
+  "profile.stale": "ไม่สามารถรีเฟรชโปรไฟล์ของคุณได้ กำลังแสดงข้อมูลที่โหลดล่าสุด",
   "profile.action.login": "เข้าสู่ระบบด้วย Kilo Code",
+  "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
+  "profile.reconnect.confirm.description":
+    "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",
+  "profile.reconnect.confirm.account": "เชื่อมต่อใหม่ในชื่อ {account}",
+  "profile.reconnect.cancel": "ยกเลิก",
+  "deviceAuth.title.reconnect": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",
@@ -754,9 +770,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "ทำให้โมเดลจากผู้ให้บริการทั้งหมดใช้การค้นหาเว็บได้",
   "settings.checkpoints.title": "จุดตรวจสอบ",
   "settings.display.title": "การแสดงผล",
-  "settings.autocomplete.title": "เติมข้อความอัตโนมัติ",
-  "settings.autocomplete.model.title": "โมเดล Autocomplete",
-  "settings.autocomplete.model.description": "เลือกโมเดลที่ใช้สำหรับการเติมโค้ดแบบอินไลน์ (inline completions)",
   "settings.notifications.title": "การแจ้งเตือน",
   "settings.context.title": "บริบท",
 
@@ -804,6 +817,7 @@ export const dict = {
   "session.costAlert.continue": "ดำเนินการต่อ",
   "session.costAlert.question":
     "เซสชันนี้เพิ่งเกินเกณฑ์แจ้งเตือนต่อเซสชันของคุณที่ {{limit}} และมีค่าใช้จ่าย {{cost}} ต้องการดำเนินการต่อหรือไม่?",
+  "session.costAlert.question.hidden": "ค่าใช้จ่ายของเซสชันนี้ถึงเกณฑ์แจ้งเตือนแล้ว ต้องการดำเนินการต่อหรือไม่?",
   "session.costAlert.stop": "หยุด",
 
   "ui.sessionTurn.cancel": "ยกเลิก",
@@ -812,6 +826,8 @@ export const dict = {
 
   "dialog.model.noProviders": "ไม่มีผู้ให้บริการ",
   "dialog.model.unavailable": "ไม่สามารถใช้โมเดล Kilo ได้",
+  "dialog.model.selectedUnavailable":
+    "ไม่สามารถใช้ {{model}} ({{provider}}) ได้ โปรดเชื่อมต่อผู้ให้บริการอีกครั้งหรือเลือกโมเดลอื่น",
   "dialog.model.loadFailed": "ไม่สามารถโหลดผู้ให้บริการสำหรับโปรเจกต์นี้ได้",
 
   "prompt.placeholder.connecting": "กำลังเชื่อมต่อกับเซิร์ฟเวอร์...",
@@ -887,13 +903,6 @@ export const dict = {
 
   "common.add": "เพิ่ม",
 
-  "settings.autocomplete.autoTrigger.title": "เปิดใช้งานการเติมอัตโนมัติแบบอินไลน์",
-  "settings.autocomplete.autoTrigger.description": "แสดงข้อเสนอแนะการเติมอัตโนมัติระหว่างพิมพ์",
-  "settings.autocomplete.smartKeybinding.title": "เปิดใช้งานปุ่มลัดงานอินไลน์อัจฉริยะ",
-  "settings.autocomplete.smartKeybinding.description": "ใช้ปุ่มลัดอัจฉริยะสำหรับงานอินไลน์",
-  "settings.autocomplete.chatAutocomplete.title": "เปิดใช้งานเติมอัตโนมัติแชท",
-  "settings.autocomplete.chatAutocomplete.description": "แสดงข้อเสนอแนะเติมอัตโนมัติในช่องแชท",
-  "settings.autocomplete.modelsHint": "เลือกโมเดลที่ใช้สำหรับการเติมอัตโนมัติได้ที่การตั้งค่าโมเดล",
   "settings.notifications.sounds": "เสียง",
   "settings.notifications.enable.title": "เปิดใช้การแจ้งเตือนด้วยเสียง",
   "settings.notifications.enable.description":
@@ -1314,6 +1323,14 @@ export const dict = {
   "settings.providers.notSet": "ไม่ได้ตั้งค่า (ใช้ค่าเริ่มต้นของเซิร์ฟเวอร์)",
   "dialog.model.notSet": "ไม่ได้ตั้งค่า",
   "profile.personalAccount": "บัญชีส่วนตัว",
+  "profile.policyOrganization": "นโยบายองค์กร",
+  "profile.policyOrganization.hint":
+    "องค์กรที่เลือกจะกำหนดนโยบายที่ใช้ในเครื่องและโมเดลที่ใช้ได้ใน Kilo Gateway โดย Kilo Gateway จะใช้ขอบเขตขององค์กรนั้นสำหรับคำขอและการเรียกเก็บเงิน ประวัติบนคลาวด์จะไม่เปลี่ยนแปลง",
+  "profile.policyOrganization.switchFailed": "ยืนยันการเปลี่ยนนโยบายองค์กรไม่สำเร็จ",
+  "profile.policyOrganization.denied": "การเปลี่ยนนโยบายองค์กรไม่ได้รับอนุมัติในเบราว์เซอร์ของคุณ",
+  "profile.policyOrganization.expired": "หมดเวลาอนุมัติในเบราว์เซอร์แล้ว ลองเปลี่ยนนโยบายองค์กรอีกครั้ง",
+  "profile.policyOrganization.accountMismatch":
+    "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
   "profile.unavailableAccount": "บัญชีที่ใช้ไม่ได้",
   "profile.switchFailed": "ยืนยันการสลับบัญชีไม่สำเร็จ",

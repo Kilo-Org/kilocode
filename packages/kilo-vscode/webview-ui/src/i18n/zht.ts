@@ -220,6 +220,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自動核准已啟用。權限請求將自動獲准。",
   "prompt.action.autoApprove.disabled": "自動核准已停用。點擊以自動核准權限請求。",
   "prompt.action.autoApprove.sandboxExcluded": "離開沙盒的提示一律被排除。",
+  "prompt.action.autoApprove.managed": "你的組織要求手動核准。已儲存的設定維持不變。",
+  "prompt.action.autoApprove.unavailable": "在驗證權限政策之前，無法使用自動核准。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "你的組織不允許使用「不受限制」模式。",
   "prompt.action.enhanceDescription":
     "「強化提示詞」按鈕可透過提供額外內容、說明或改寫來協助改善提示詞。試著在這裡輸入提示詞，再點選一次按鈕以了解其運作方式。",
   "prompt.action.sandbox.enable": "啟用沙盒",
@@ -287,6 +290,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "這會移除檔案系統和網路限制，執行整條命令，且僅限此命令。Git 必須寫入 .git，該路徑在沙盒中為唯讀，且在連結的 worktree 中位於該 worktree 之外。Bash 允許規則和自動核准永遠不會自動核准此提示。",
   "ui.permission.manageAutoApprove": "管理自動核准規則",
+  "ui.permission.managedApproval": "你的組織要求針對本次操作進行一次性核准。",
   "ui.permission.reject": "拒絕",
   "ui.permission.feedbackPlaceholder": "告訴 Kilo 應該如何修改",
   "ui.permission.feedbackHint": "按 Enter 拒絕，按 Esc 取消",
@@ -431,6 +435,8 @@ export const dict = {
   "settings.providers.section.popular": "熱門供應商",
   "settings.providers.select.placeholder": "選擇供應商...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "您的組織限制使用本機設定的認證資訊進行推論。請在目前的情境中選擇組織提供的模型。",
   "settings.providers.tag.environment": "環境",
   "settings.providers.tag.config": "設定",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -617,6 +623,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授權中...",
   "deviceAuth.status.success": "登入成功！",
   "deviceAuth.status.failed": "登入失敗",
+  "deviceAuth.error.rateLimited": "登入嘗試次數過多。請在 {{delay}}後重試。",
   "deviceAuth.error.detailsTitle": "登入錯誤詳細資訊",
   "deviceAuth.status.cancelled": "登入已取消",
   "deviceAuth.action.tryAgain": "重試",
@@ -630,7 +637,16 @@ export const dict = {
 
   "profile.title": "個人資料",
   "profile.notLoggedIn": "尚未登入",
+  "profile.expired": "你的 Kilo 登入已過期或已被撤銷。請重新登入以繼續。",
+  "profile.unavailable": "無法載入你的 Kilo 個人資料。Kilo 目前可能無法連線。",
+  "profile.stale": "無法重新整理你的個人資料。正在顯示上次載入的資訊。",
   "profile.action.login": "使用 Kilo Code 登入",
+  "profile.reconnect.confirm.title": "這是你的 Kilo 帳戶嗎？",
+  "profile.reconnect.confirm.description":
+    "Kilo 無法驗證此裝置上儲存的帳戶，因此檢查了你登入所用的帳戶。核准後將保留同一帳戶。",
+  "profile.reconnect.confirm.account": "以 {account} 重新連接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新連接你的 Kilo 帳戶",
   "profile.balance.title": "餘額",
   "profile.balance.refresh": "重新整理餘額",
   "profile.usage.title": "方案與用量",
@@ -690,9 +706,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "讓所有供應商的模型都可使用網頁搜尋。",
   "settings.checkpoints.title": "檢查點",
   "settings.display.title": "顯示",
-  "settings.autocomplete.title": "自動完成",
-  "settings.autocomplete.model.title": "自動補全模型",
-  "settings.autocomplete.model.description": "選擇用於內聯程式碼補全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -738,6 +751,7 @@ export const dict = {
   "session.costAlert.header": "工作階段費用提醒",
   "session.costAlert.continue": "繼續",
   "session.costAlert.question": "此工作階段剛剛超過每工作階段提醒門檻 {{limit}}，目前費用為 {{cost}}。是否繼續？",
+  "session.costAlert.question.hidden": "此工作階段的費用已達提醒門檻。是否繼續？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "取消",
@@ -746,6 +760,7 @@ export const dict = {
 
   "dialog.model.noProviders": "沒有供應商",
   "dialog.model.unavailable": "Kilo 模型無法使用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）無法使用。請重新連線至供應商或選擇其他模型。",
   "dialog.model.loadFailed": "無法載入此專案的供應商。",
 
   "prompt.placeholder.connecting": "正在連線至伺服器...",
@@ -819,13 +834,6 @@ export const dict = {
 
   "common.add": "新增",
 
-  "settings.autocomplete.autoTrigger.title": "啟用自動內嵌補全",
-  "settings.autocomplete.autoTrigger.description": "在您輸入時自動顯示內嵌補全建議",
-  "settings.autocomplete.smartKeybinding.title": "啟用智慧內嵌任務快捷鍵",
-  "settings.autocomplete.smartKeybinding.description": "使用智慧快捷鍵觸發內嵌任務",
-  "settings.autocomplete.chatAutocomplete.title": "啟用聊天文字方塊自動補全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文字方塊中顯示自動補全建議",
-  "settings.autocomplete.modelsHint": "若要選擇用於自動補全的模型，請參閱模型設定。",
   "settings.notifications.sounds": "聲音",
   "settings.notifications.enable.title": "啟用聲音通知",
   "settings.notifications.enable.description": "在工作階段完成、遇到錯誤或需要你輸入時播放聲音",
@@ -1221,6 +1229,13 @@ export const dict = {
   "settings.providers.notSet": "未設定（使用伺服器預設值）",
   "dialog.model.notSet": "未設定",
   "profile.personalAccount": "個人帳戶",
+  "profile.policyOrganization": "組織原則",
+  "profile.policyOrganization.hint":
+    "選取的組織決定本機套用的原則，以及 Kilo Gateway 中可使用的模型。Kilo Gateway 的請求和計費都歸屬於該組織。雲端歷程記錄維持不變。",
+  "profile.policyOrganization.switchFailed": "無法確認組織原則已變更。",
+  "profile.policyOrganization.denied": "組織原則變更未在瀏覽器中獲得核准。",
+  "profile.policyOrganization.expired": "瀏覽器中的核准要求已逾期。請再試一次變更組織原則。",
+  "profile.policyOrganization.accountMismatch": "請在瀏覽器中使用與 VS Code 相同的 Kilo 帳戶核准這項變更。",
   "profile.switchingAccount": "正在切換帳戶…",
   "profile.unavailableAccount": "無法使用的帳戶",
   "profile.switchFailed": "無法確認帳戶切換。",

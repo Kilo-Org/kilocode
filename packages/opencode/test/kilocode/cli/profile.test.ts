@@ -47,7 +47,7 @@ describe("profile CLI formatting", () => {
     })
   })
 
-  test("writes human output to stdout", async () => {
+  test("writes human output for the managed account", async () => {
     const logs: string[] = []
     const write = process.stdout.write
 
@@ -59,9 +59,11 @@ describe("profile CLI formatting", () => {
     try {
       await handle({
         json: false,
-        getAuth: async () => ({ type: "oauth", refresh: "refresh", access: "token", expires: 1 }),
-        getProfile: async () => ({ email: "one@example.com", name: "User One" }),
-        getBalance: async () => ({ balance: 4 }),
+        read: async () => ({
+          state: { state: "signed_in" },
+          profile: { email: "one@example.com", name: "User One" },
+          balance: 4,
+        }),
       })
     } finally {
       process.stdout.write = write
@@ -70,22 +72,37 @@ describe("profile CLI formatting", () => {
     expect(logs.join("")).toBe("Name: User One\nEmail: one@example.com\nTeam: Personal\nBalance: $4.00\n")
   })
 
-  test("handles profile fetch errors without throwing", async () => {
+  test("refuses a signed-out account", async () => {
     const errors: string[] = []
     const codes: number[] = []
 
     await handle({
       json: false,
+      read: async () => ({ state: { state: "signed_out" } }),
       error: (msg) => errors.push(msg),
       exit: (code) => codes.push(code),
-      getAuth: async () => ({ type: "oauth", refresh: "refresh", access: "token", expires: 1 }),
-      getProfile: async () => {
-        throw new Error("Invalid token")
-      },
-      getBalance: async () => ({ balance: 4 }),
     })
 
-    expect(errors).toEqual(["Invalid token"])
+    expect(errors).toEqual(["Not signed in to Kilo. Run `kilo account login` to sign in."])
+    expect(codes).toEqual([1])
+  })
+
+  test("reports a failed account read without throwing", async () => {
+    const errors: string[] = []
+    const codes: number[] = []
+
+    await handle({
+      json: false,
+      read: async () => {
+        throw new Error("account store is unavailable")
+      },
+      error: (msg) => errors.push(msg),
+      exit: (code) => codes.push(code),
+    })
+
+    expect(errors).toEqual([
+      "Could not load your Kilo profile, try again later (account store is unavailable)",
+    ])
     expect(codes).toEqual([1])
   })
 })

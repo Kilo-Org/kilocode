@@ -1,3 +1,4 @@
+import { CloudAuth } from "@/kilocode/cloud/auth"
 import type { FailureCode, NativeRequest } from "@/kilocode/session-hosting/types"
 import { isNativePath } from "@/kilocode/session-hosting/native-routes"
 import { errorCode } from "@/kilocode/session-hosting/response"
@@ -44,7 +45,7 @@ export type Failure = "unknown" | "expired" | "disposed" | "unavailable" | "too_
 export type Plan =
   | { readonly type: "local"; readonly directory: string }
   | { readonly type: "route"; readonly entry: Attachments.Entry }
-  | { readonly type: "fail"; readonly reason: Failure }
+  | { readonly type: "fail"; readonly reason: Failure | "organization_sign_in_required" }
 
 export type Routed = Extract<Plan, { type: "route" | "fail" }>
 
@@ -121,19 +122,23 @@ export function resolve(
     if (found.kind !== "found") return { type: "fail", reason: found.kind } satisfies Plan
     const entry = found.entry
     if (entry.expiresAt <= Date.now()) {
-      const attached = yield* entry.provider
+      const renewed = yield* entry.provider
         .attach({
           id: entry.session,
           ...(entry.organizationID ? { organizationID: entry.organizationID } : {}),
         })
         .pipe(
+          Effect.map((attached) => ({ expiresAt: attached.expiresAt })),
           Effect.catch((error) => {
             if (error.code === "not_found") invalidate(entry, store)
-            return Effect.succeed(undefined)
+            // The organization refusal keeps its remedy; any other renewal failure is an unavailable session.
+            return Effect.succeed({
+              reason: error.code === "organization_sign_in_required" ? error.code : ("unavailable" as const),
+            })
           }),
         )
-      if (!attached) return { type: "fail", reason: "unavailable" } satisfies Plan
-      store.renew(entry, { expiresAt: attached.expiresAt })
+      if ("reason" in renewed) return { type: "fail", reason: renewed.reason } satisfies Plan
+      store.renew(entry, renewed)
     } else {
       store.renew(entry, { expiresAt: entry.expiresAt })
     }
@@ -175,7 +180,7 @@ export function respond(plan: Routed, request: ServerRequest): Effect.Effect<Htt
       }),
       Effect.catch((error) => {
         if (error.code === "not_found") invalidate(plan.entry)
-        return Effect.succeed(failure(error.code))
+        return Effect.succeed(failure(error.code, error.status))
       }),
     )
   })
@@ -268,6 +273,7 @@ const STATUS: Record<Failure | FailureCode, number> = {
   not_found: 404,
   invalid_response: 502,
   rejected: 409,
+  organization_sign_in_required: 400,
   unknown_provider: 503,
   worktree_dirty: 409,
   branch_detached: 409,
@@ -300,6 +306,7 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   not_found: "Hosted session was not found",
   invalid_response: "Hosted session returned an invalid response",
   rejected: "Hosted session rejected this request",
+  organization_sign_in_required: CloudAuth.ORGANIZATION_SIGN_IN_REQUIRED,
   unknown_provider: "Session host provider is not registered",
   worktree_dirty: "The worktree has uncommitted changes",
   branch_detached: "HEAD is detached",
@@ -318,10 +325,14 @@ const MESSAGE: Record<Failure | FailureCode, string> = {
   operation_key_reuse_mismatch: "This operation key was used for a different request",
 }
 
-function failure(reason: Failure | FailureCode) {
+function failure(reason: Failure | FailureCode, status = STATUS[reason]) {
   return HttpServerResponse.jsonUnsafe(
-    { error: "KILO_SESSION_ATTACHMENT", code: reason, message: MESSAGE[reason] },
-    { status: STATUS[reason] },
+    {
+      error: "KILO_SESSION_ATTACHMENT",
+      code: reason,
+      message: reason === "unauthorized" && status === 403 ? "You do not have access to this hosted session" : MESSAGE[reason],
+    },
+    { status },
   )
 }
 
