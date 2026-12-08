@@ -450,9 +450,12 @@ export namespace KiloSessionProcessor {
     reasoning: boolean
     tool: boolean
     usage: boolean
-    framed?: boolean
+    framed: boolean
   }) {
-    if (input.framed && !input.tool && input.finish === "stop") return true
+    // A tool call opened and then ended "stop" before its arguments arrived: the
+    // request never ran. Retry it, but only while nothing reached the user —
+    // partial visible text is settled as-is so the transcript never loses output.
+    if (input.framed && !input.tool && !input.text && input.finish === "stop") return true
     if (input.finish !== undefined && input.finish !== "unknown") return false
     if (input.text || input.tool) return false
     // Reasoning without text or tools has no actionable output. Retry it through
