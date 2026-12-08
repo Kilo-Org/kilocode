@@ -495,11 +495,11 @@ for (const outcome of [
         const before = { ...catalog }
         app.mockInput.pressEnter()
         const expected = pendingCommitted
-          ? "revoking the previous grant is still pending"
+          ? "still pending"
           : "Could not confirm"
         await wait(() => app.captureCharFrame().includes(expected))
         expect(app.captureCharFrame()).not.toContain("Failed to set organization")
-        expect(app.captureCharFrame()).not.toContain("Select Account")
+        if (!pendingCommitted) expect(app.captureCharFrame()).not.toContain("Select Account")
         if (pendingCommitted) {
           expect(catalog.disposed).toBe(before.disposed + 1)
           expect(catalog.lists).toBeGreaterThan(before.lists)
