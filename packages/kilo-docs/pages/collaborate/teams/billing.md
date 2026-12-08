@@ -118,6 +118,15 @@ Once saved, your initial top-up will be processed immediately to verify your pay
 
 Owners can set spend alerts in the spend view, on the web or in the mobile app, to be notified when spending crosses a limit or when an hour runs far above the usual rate. Spending includes Cloud Agent compute charges as well as model inference. Alerts go by email or mobile push to the scope's recipients: your billing contacts for a personal account, or the alert's creator, the organization's owners, and members holding the `billing_manager` role for an organization. See [Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts) for how to configure them.
 
+## Billing details
+
+Organization owners and billing managers can manage an organization's legal name, billing address, and tax IDs directly in Kilo, from the **Billing details** card on the organization's payment details page. This does not require an active subscription, so sub-organizations without their own subscription can update their details too instead of filing a support ticket.
+
+- **Legal name and address** — Shown on invoices and receipts. Edit the fields and select **Save**.
+- **Tax IDs** — Add a tax ID by choosing a type and entering its value, or remove an existing one. Kilo validates the ID against the selected type and enforces Stripe's limit of five tax IDs per customer. Removing a tax ID first verifies that it belongs to the organization's billing account.
+
+Parent organization owners and billing managers can manage a sub-organization's billing details through inherited access, even without a direct membership in that sub-organization. Each change is recorded in the organization's audit log, and plain members cannot open the payment details page.
+
 ## Invoices
 
 Invoices for any payment on the Kilo Code platform, for seats or credits, will be available in the Invoices tab.

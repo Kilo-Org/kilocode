@@ -64,6 +64,7 @@ Organization reviews use the organization as the owner. A member's personal bala
 5. Choose which **repositories** should receive automatic reviews.
 6. Optionally select **Focus Areas** such as security, performance, bugs, style, testing, or documentation.
 7. Optionally enable **Use REVIEW.md** and add a `REVIEW.md` file at the repository root to shape how the agent reviews your code.
+8. Optionally enable **Auto-resolve fixed threads** so Kilo resolves its own review threads when a later review confirms the issue is fixed.
 
 Once configured, the Review Agent runs automatically on PR/MR events. For platform-specific setup, see:
 
@@ -129,6 +130,14 @@ Each sub-agent must stay read-only, must not post comments, and must return find
 ```
 
 `REVIEW.md` can change review policy and sub-agent usage, but it cannot override Kilo's hard safety constraints, read-only mode, non-interactive execution, platform API instructions, diff-line rules, duplicate-comment rules, or output formatting requirements.
+
+## Resolving fixed threads
+
+By default, Kilo leaves its inline review comments open after you push a fix. Reviewers then resolve each one by hand, and an issue you fixed looks the same as one you ignored.
+
+Turn on **Auto-resolve fixed threads** in Code Reviews settings to close the loop automatically. When a later automatic review confirms that a specific finding Kilo made is fixed, Kilo resolves that one thread. Only threads Kilo opened are eligible, and a thread stays open when it has replies, when someone other than Kilo opened it, or when there is not enough evidence that the fix addresses the finding.
+
+This setting is off by default, applies to both personal and organization configurations, and works on GitHub and GitLab. It uses the same provider connection that publishes your reviews, so it needs no extra credential.
 
 ## Local Code Reviews
 

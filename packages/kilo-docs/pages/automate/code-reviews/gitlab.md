@@ -37,6 +37,7 @@ Once connected, return here to configure the Review Agent.
    - **Repository Selection** — All repositories or select specific ones
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
    - **Use REVIEW.md** — Load repository-specific review guidance, including sub-agent usage, from the base branch
+   - **Auto-resolve fixed threads** — Resolve Kilo's review threads automatically when a later review confirms the issue is fixed
 4. Click **Save Configuration**
 
 When you select repositories, Kilo **automatically creates webhooks** on each project.

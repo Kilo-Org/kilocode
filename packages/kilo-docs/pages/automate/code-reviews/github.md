@@ -40,6 +40,7 @@ The GitHub App requests the following permissions:
    - **Repository Selection** — All repositories or select specific ones
    - **Focus Areas** — Security, performance, bugs, style, testing, documentation
    - **Use REVIEW.md** — Load repository-specific review guidance, including sub-agent usage, from the base branch
+   - **Auto-resolve fixed threads** — Resolve Kilo's review threads automatically when a later review confirms the issue is fixed
 4. Click **Save Configuration**
 
 ### Step 3: Open a Pull Request
@@ -78,6 +79,10 @@ When a review triggers:
 - **Selected repositories** — Only repos you choose in the configuration
 
 The repository list is synced from GitHub and can be refreshed from the configuration page.
+
+### Sharing one installation across sub-organizations
+
+For Enterprise organizations, a parent can assign repositories from one GitHub App installation to sibling sub-organizations so each reviews its own repositories. See [Share Code Review across sub-organizations](/docs/collaborate/enterprise/sub-organizations#share-code-review-across-sub-organizations).
 
 ### Per-repository overrides
 

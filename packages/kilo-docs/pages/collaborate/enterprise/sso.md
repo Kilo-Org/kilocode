@@ -62,13 +62,29 @@ After enabling SSO:
 - Manage team access and roles from the **[Organization](/docs/collaborate/adoption-dashboard/overview)** tab.
 - View user activity across the team in the **[Audit Logs](/docs/collaborate/enterprise/audit-logs)** tab
 
+## Manage SSO domains
+
+An organization can claim more than one SSO domain. This lets people on a second company domain sign in with SSO instead of being found by WorkOS discovery and then refused because their address does not match the single configured domain. Invitations, seat assignment, and Directory Sync provisioning accept any domain the organization has claimed. A domain can belong to only one organization's SSO policy, and an organization can claim up to 100 domains.
+
+Manage the list from the organization's SSO card in the admin portal: add every domain your organization uses, and remove domains you no longer need. Removal asks for confirmation.
+
 ## Directory Sync (SCIM)
 
 Alongside SSO, Kilo Enterprise supports directory sync (SCIM) through WorkOS. When Directory Sync is enabled for your organization, Kilo applies WorkOS Directory Sync events so your identity provider drives provisioning instead of you inviting each person by hand. A directory group maps to a sub-organization, and a person's group memberships add or remove their access to match.
 
 Creating, updating, reactivating, or deactivating a user in your IdP, and changing group membership, are applied automatically. As with SSO, the Kilo team configures Directory Sync in WorkOS for your organization. See [Sub-organizations](/docs/collaborate/enterprise/sub-organizations) for how provisioned sub-organizations are managed.
 
-Before Kilo provisions or binds an account for a directory user, Kilo accepts the user's email domain when it matches your organization's SSO policy domain or is a domain your WorkOS organization reports as verified. Kilo requires DNS verification: a domain verified manually in the WorkOS dashboard is not accepted, because a manual tick does not prove your organization controls the domain, and binding can take over an account someone already holds. A directory user whose address uses any other domain is refused — Kilo neither creates an account nor takes over a pre-existing one. Because only one domain can be the SSO policy domain, the verified-domain check lets a single directory provision people across every mail domain your organization routes through it.
+Before Kilo provisions or binds an account for a directory user, Kilo accepts the user's email domain when it matches one of your organization's SSO policy domains or is a domain your WorkOS organization reports as verified. Kilo requires DNS verification: a domain verified manually in the WorkOS dashboard is not accepted, because a manual tick does not prove your organization controls the domain, and binding can take over an account someone already holds. A directory user whose address uses any other domain is refused — Kilo neither creates an account nor takes over a pre-existing one. Your organization can claim multiple SSO policy domains, and the verified-domain check covers any remaining mail domain your organization routes through the directory.
+
+### Adopt an organization that already uses SSO
+
+If your organization configured SSO before Directory Sync, Kilo can adopt the existing organization instead of creating a duplicate. When Directory Sync activates, Kilo matches an existing organization by its stored link to the WorkOS organization, or by a uniquely DNS-verified WorkOS domain that matches one of the organization's SSO domains. The matched organization must be live, have no parent, and not already be bound to a directory. If more than one organization matches, Kilo refuses the adoption and reports a conflict instead of creating a duplicate root organization.
+
+An adopted organization is not deleted when Directory Sync is disconnected. Disconnecting, or deleting a directory group, only releases the organization's directory bindings; it does not remove the organization, its members, or its SSO configuration. Organizations that Kilo created from the directory still retire as before.
+
+### Bind an existing sub-organization to a directory group
+
+Admins can bind an existing sub-organization to a directory group from the admin portal's organization hierarchy management, so the group updates that sub-organization instead of creating a new one. A manually bound sub-organization is treated like an adopted one: removing the binding releases it without deleting the organization. Admins can open Directory Sync setup from the organization's SSO card in the admin portal.
 
 ## Signing in with SSO
 

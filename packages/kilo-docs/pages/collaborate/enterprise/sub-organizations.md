@@ -91,6 +91,19 @@ Use **Permissions** to identify sub-organizations without an independent Owner, 
 
 {% image src="/docs/img/enterprise/sub-organizations-models.webp" alt="Sub-organization Models section comparing configured model and provider policies" width="100%" caption="Review independent model policy for the parent and each sub-organization." /%}
 
+## Share Code Review across sub-organizations
+
+A GitHub App installation has one **workflow holder**: the organization that owns the installation's Code Review workflow. By default, only that organization runs Code Reviews on the installation's repositories, so sibling sub-organizations cannot share one GitHub account for reviews.
+
+The workflow holder's family — the holder, its parent, and the parent's live direct sub-organizations — can split Code Reviews per repository:
+
+1. The workflow holder assigns each repository from the installation to an organization in the family, from the organization's **Integrations** page.
+2. The assigned organization enables **AI Code Review** in its Code Reviews settings and selects the repositories assigned to it. Its repository picker lists only those assigned repositories.
+
+Each pull request is reviewed exactly once, by the organization the repository is assigned to, using that organization's integration and Code Review configuration. Unassigned repositories keep their previous behavior. If the assigned organization's GitHub connection is unhealthy or the organization leaves the holder's family, Kilo skips the review instead of falling back to the holder.
+
+An organization that shares the installation this way can enable Code Reviews only. Its Slack, Cloud Agent, and Security Agent integrations stay unavailable from that link, and connecting the shared installation does not require the separate shared-installation allowlist that other cross-organization links need.
+
 ## Recommended setup
 
 - Give every sub-organization at least one direct Owner. Inherited parent access does not replace independent ownership.
