@@ -52,6 +52,12 @@ The agent can also add or remove conda channels for you, but only named channels
 
 Conda needs at least one channel to install from. An empty selection in the **Channels** control can fall back to your configured channels. If none are configured or supplied, the install fails with *No conda channels are configured, so there is nothing to install from.* Select a channel, ask the agent to use Anaconda's `defaults` channel, or add one to your conda settings.
 
+If your organization's package policy blocks a package, Kilo Desktop says so instead of reporting a generic failure. It lists each blocked package and version, the policy and organization, and the reason the policy gives. Choose a different version or package, or ask your organization's administrator. **Dependency conflict under your organization's policy** means the policy may have removed a package the change depends on.
+
+Some channels need an Anaconda account. If you're signed out, or your account can't use a channel, select **Sign in to Anaconda** in the error and try again. If you're signed in and still refused, your sign-in may have expired or your account may not have access; ask your organization's administrator.
+
+The same explanations appear in the chat when an install the agent runs is blocked, as a card with **Sign in to Anaconda** when signing in would help. The agent doesn't try to get around a policy by switching channels or installing with pip.
+
 ## Browse your conda environments
 
 The page lists existing conda environments by **name** and **prefix** (the full path on disk). Search by name or path and sort the list. Named environments have an {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} actions menu for **Clone** or **Delete**. Deleting an environment is irreversible. Select a row to work with its packages.
@@ -96,7 +102,7 @@ Review the **Dependency changes** preview for upgrades, downgrades, additions, r
 
 When you select packages, you choose which channels they install from with the {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Channels** control:
 
-- **conda-forge** — community-maintained, open-source.
 - **Anaconda** (**Main**) — secure, vetted packages hosted by Anaconda.
+- **conda-forge** — community-maintained, open-source.
 
-Eligible custom channels from your conda settings are listed too; recognized Anaconda channels are grouped under **Anaconda**. Offered channels are selected by default. Review your sources before installing packages.
+Eligible custom channels from your conda settings are listed after these; recognized Anaconda channels are grouped under **Anaconda**. Offered channels are selected by default. Channels are used in the order shown: when more than one selected channel has a package, conda installs it from the channel listed first. Turning a channel off and on again keeps its place. Review your sources before installing packages.
