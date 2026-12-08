@@ -25,3 +25,9 @@ exit 0 — the client then behaves exactly as it does today, and the response is
 Files: `check.ts` (client), `server-listing.json` + `server-facts.json` (host side, contract
 H1-H4), `grammar.v0.paths.tsv` (the v0 grammar a fuller checker validates keys against).
 Spec: https://github.com/0xCopy/models-metadata
+
+## Generated from Arazzo
+
+`effective.json` is generated, not hand-written: `scripts/resolve.py` in the spec repo resolves
+the `openrouter` workflow of `arazzo/claude-sonnet-5.5/arazzo.json` statically (facts documents
+only, no network) into the merged layers a client adapter reads first (`jq '.effective.limit' effective.json`).
