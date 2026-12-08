@@ -228,4 +228,11 @@ export const dict = {
   "session.recap.label": "Oppsummering",
   "session.recap.generating": "Oppsummerer hvor du slapp…",
   "session.recap.dismiss": "Avvis",
+
+  // Side question (/btw)
+  "session.btw.description": "Still et sidespørsmål uten å legge det til i samtalen",
+  "session.btw.generating": "Tenker…",
+  "session.btw.empty": "Ingen svar ble returnert.",
+  "session.btw.copy": "Kopier svar",
+  "session.btw.dismiss": "Avvis",
 }

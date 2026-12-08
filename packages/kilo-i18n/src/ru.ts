@@ -232,4 +232,11 @@ export const dict = {
   "session.recap.label": "Сводка",
   "session.recap.generating": "Подводим итог, на чём вы остановились…",
   "session.recap.dismiss": "Закрыть",
+
+  // Side question (/btw)
+  "session.btw.description": "Задать побочный вопрос, не добавляя его в беседу",
+  "session.btw.generating": "Думаю…",
+  "session.btw.empty": "Ответ не получен.",
+  "session.btw.copy": "Копировать ответ",
+  "session.btw.dismiss": "Закрыть",
 }

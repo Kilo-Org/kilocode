@@ -232,4 +232,11 @@ export const dict = {
   "session.recap.label": "Podsumowanie",
   "session.recap.generating": "Podsumowywanie, na czym skończyłeś…",
   "session.recap.dismiss": "Odrzuć",
+
+  // Side question (/btw)
+  "session.btw.description": "Zadaj pytanie poboczne bez dodawania go do rozmowy",
+  "session.btw.generating": "Myślę…",
+  "session.btw.empty": "Nie zwrócono odpowiedzi.",
+  "session.btw.copy": "Kopiuj odpowiedź",
+  "session.btw.dismiss": "Odrzuć",
 }

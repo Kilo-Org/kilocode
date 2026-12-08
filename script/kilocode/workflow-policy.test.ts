@@ -20,6 +20,10 @@ const hostedRunners: Record<string, { label: string; reason: string }> = {
     label: "macos-15-intel",
     reason: "No native Intel macOS runner on Blacksmith",
   },
+  "native-key-custody.yml:proof:arm64": {
+    label: "windows-11-arm",
+    reason: "No native Windows ARM64 runner on Blacksmith",
+  },
 }
 
 type Permissions = Record<string, string> | "read-all" | "write-all"

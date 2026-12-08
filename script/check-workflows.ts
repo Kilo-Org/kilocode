@@ -36,6 +36,8 @@ const active = new Set([
   "kilo-v2-publish.yml",
   // Kilo: v2 lane (this guard).
   "kilo-v2.yml",
+  // Kilo: native Keychain and Windows Credential Manager/CNG contracts.
+  "native-key-custody.yml",
 ])
 
 // Upstream workflows that Kilo removed: they act outside Kilo CI, or they never trigger on Kilo branches.
