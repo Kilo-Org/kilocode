@@ -140,7 +140,10 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         },
       },
 
-      // /profile command
+      // /profile command. Deliberately not gated on the model catalog: it is the recovery
+      // path the sign-in flow points at when the organization profile could not load, which
+      // is exactly when "kilo" may be absent from connected. The handler already turns a
+      // signed-out 401 into sign-in guidance.
       {
         name: "kilo.profile",
         title: "Profile",
@@ -148,8 +151,6 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         category: "Kilo",
         slashName: "profile",
         slashAliases: ["me", "whoami"],
-        enabled: isKiloConnected(),
-        hidden: !isKiloConnected(),
         run: async () => {
           try {
             if (sync.data.config.privacy_mode === true || sync.data.globalConfig.privacy_mode === true) {
