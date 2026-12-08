@@ -289,13 +289,18 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 organizations={profile.organizations!}
                 currentOrgId={currentOrgId}
                 hasPersonalAccount={profile.hasPersonalAccount !== false}
-                onSelect={async (orgId) => {
+                onSelect={async (orgId, signal) => {
                   try {
-                    // Switch to team immediately using server endpoint
-                    const result = await sdk.client.kilo.organization.set({
-                      organizationId: orgId,
-                      scope: "policy",
-                    })
+                    // Switch to team immediately using server endpoint. The picker's signal
+                    // aborts when it closes, cancelling an uncommitted switch.
+                    const result = await sdk.client.kilo.organization.set(
+                      {
+                        organizationId: orgId,
+                        scope: "policy",
+                      },
+                      { signal },
+                    )
+                    if (signal.aborted) return
                     if (result.data !== true) {
                       toast.show({
                         message: result.error?.message || "Failed to switch team",
@@ -306,7 +311,9 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
 
                     // Refresh provider state to reload models with new organization context
                     await sdk.client.instance.dispose()
+                    if (signal.aborted) return
                     await sync.bootstrap()
+                    if (signal.aborted) return
 
                     // Update the sidebar balance immediately for the newly selected account
                     refreshBalance()
@@ -325,6 +332,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     dialog.clear()
                   } catch (error) {
                     if (error instanceof DOMException && error.name === "AbortError") return
+                    if (signal.aborted) return
                     toast.show({
                       message: "Failed to switch team",
                       variant: "error",

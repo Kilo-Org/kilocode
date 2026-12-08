@@ -109,6 +109,7 @@ class MockCliServer : AutoCloseable {
     @Volatile var authPutStatus = 200
     @Volatile var disposeStatus = 200
     @Volatile var organizationSetStatus = 200
+    @Volatile var organizationSetResponseBody = "true"
     @Volatile var lastAuthorizeBody: String? = null
     @Volatile var lastCallbackBody: String? = null
     @Volatile var lastAuthPutBody: String? = null
@@ -705,7 +706,7 @@ class MockCliServer : AutoCloseable {
                     if (!path.contains("scope=policy")) {
                         respond(output, 403, """{"error":"not_available_in_this_mode"}""")
                     } else {
-                        respond(output, organizationSetStatus, "true")
+                        respond(output, organizationSetStatus, organizationSetResponseBody)
                     }
                 }
                 path == "/global/event" -> handleSse(output, latch)

@@ -44,6 +44,8 @@ for (const outcome of [
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
   "approved with organizations",
+  "approved organizations while another dialog opened",
+  "organization switch dismissed while pending",
   "reconnect confirmation approved",
   "reconnect confirmation dismissed",
   "managed sign-in unavailable on this peer",
@@ -64,12 +66,16 @@ for (const outcome of [
     const failedRefresh = outcome === "approved with a failed catalog refresh"
     const lateRefresh = outcome === "approved with a late catalog refresh"
     const orgs = outcome === "approved with organizations"
+    const gatedProfile = outcome === "approved organizations while another dialog opened"
+    const orgDismissed = outcome === "organization switch dismissed while pending"
     const confirm = outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed"
     const peerRefusedAuthorize = outcome === "managed sign-in unavailable on this peer"
     const peerRefusedCallback = outcome === "managed callback unavailable on this peer"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
+    const profileGate = Promise.withResolvers<Response>()
+    const orgGate = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
     const wire: { path: string; method: string; query: string | null; scope: string | null; body: unknown; signal: AbortSignal }[] = []
     const catalog = { lists: 0, disposed: 0 }
@@ -85,6 +91,8 @@ for (const outcome of [
       }
       if (url.pathname === "/provider/auth")
         return json({ kilo: [{ type: "oauth", label: "Kilo Gateway (Device Authorization)" }] })
+      if (url.pathname === "/kilo/auth-status")
+        return json({ authenticated: false, legacyAccount: confirm })
       if (url.pathname === "/instance/dispose") {
         catalog.disposed++
         return json(true)
@@ -114,10 +122,25 @@ for (const outcome of [
         }
         return authorization.promise
       }
-      if (url.pathname.endsWith("/callback"))
-        return peerRefusedCallback
-          ? json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
-          : callback.promise
+      if (url.pathname.endsWith("/callback")) {
+        if (peerRefusedCallback)
+          return json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
+        if (confirm) {
+          // The fixture server only holds a grant for confirmation when the client actually
+          // asked for a reconnect; an ordinary enrollment completes as `true`.
+          const auth = wire.find((item) => item.path.endsWith("/authorize"))
+          const reconnected =
+            typeof auth?.body === "object" && auth?.body !== null && "reconnect" in auth.body && auth.body.reconnect === true
+          return reconnected
+            ? json({
+                displayName: "Fixture",
+                account: { email: "test@example.invalid", name: "Fixture" },
+                confirmationRequired: true,
+              })
+            : json(true)
+        }
+        return callback.promise
+      }
       if (url.pathname.endsWith("/confirm"))
         return json({
           displayName: "Fixture",
@@ -125,13 +148,14 @@ for (const outcome of [
           confirmationRequired: false,
         })
       if (request.method === "DELETE") return json(true)
-      if (url.pathname === "/kilo/organization") return json(true)
+      if (url.pathname === "/kilo/organization") return orgDismissed ? orgGate.promise : json(true)
       if (url.pathname === "/kilo/profile") {
+        if (gatedProfile) return profileGate.promise
         return json({
           profile: {
             email: "test@example.invalid",
             organizations:
-              legacy || orgs ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+              legacy || orgs || orgDismissed ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
             hasPersonalAccount: true,
           },
           currentOrgId: null,
@@ -307,7 +331,7 @@ for (const outcome of [
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         return
       }
-      if (!dismissal) {
+      if (!dismissal && !confirm) {
         await wait(() => wire.length === 2 && app.captureCharFrame().includes("Waiting for authorization"))
         expect(wire[1]).toMatchObject({
           path: "/provider/kilo/oauth/callback",
@@ -332,15 +356,52 @@ for (const outcome of [
         expect(exited).toBeUndefined()
         return
       }
-      if (confirm) {
-        callback.resolve(
+      if (gatedProfile) {
+        const before = { ...catalog }
+        callback.resolve(json(true))
+        await wait(() => wire.some((item) => item.path === "/kilo/profile"))
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        profileGate.resolve(
           json({
-            displayName: "Fixture",
-            account: { email: "test@example.invalid", name: "Fixture" },
-            confirmationRequired: true,
+            profile: {
+              email: "test@example.invalid",
+              organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+              hasPersonalAccount: true,
+            },
+            currentOrgId: null,
           }),
         )
-        // The held identity is shown for confirmation instead of failing the sign-in.
+        // The catalog refresh still finishes in the background, but the late continuation
+        // must not replace the dialog the user opened while the profile was loading.
+        await wait(() => catalog.lists > before.lists)
+        await app.flush()
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        expect(wire.some((item) => item.path === "/kilo/organization")).toBe(false)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (orgDismissed) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        const disposed = catalog.disposed
+        app.mockInput.pressEnter()
+        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
+        const call = wire.find((item) => item.path === "/kilo/organization")!
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        expect(call.signal.aborted).toBe(true)
+        orgGate.resolve(json(true))
+        await app.flush()
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(catalog.disposed).toBe(disposed)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (confirm) {
+        // Only an explicit reconnect request is held for confirmation by the fixture server.
+        expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", body: { method: 0, reconnect: true } })
         await wait(() => app.captureCharFrame().includes("Sign in as test@example.invalid"))
         expect(app.captureCharFrame()).not.toContain("Kilo sign-in failed")
         if (outcome === "reconnect confirmation dismissed") {
@@ -421,6 +482,8 @@ for (const outcome of [
       authorization.resolve(json(null))
       callback.resolve(json(false))
       refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
+      profileGate.resolve(json({ profile: { email: "test@example.invalid", organizations: [] }, currentOrgId: null }))
+      orgGate.resolve(json(true))
       app.renderer.destroy()
     }
   })

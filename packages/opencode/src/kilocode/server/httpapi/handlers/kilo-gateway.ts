@@ -95,11 +95,8 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
 
     const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* (ctx: { query: { refresh?: boolean } }) {
       const result = yield* managedAccountOperation(async (account) => {
-        const { state: uts } = await account.read(false, ctx.query.refresh === true)
-        if (uts.state !== "signed_in") return { state: uts, organization: undefined }
-        // The stored policy selection is a local read; a busy store must not fail the status.
-        const organization = await account.selectedOrganization().catch(() => undefined)
-        return { state: uts, organization }
+        const read = await account.read(false, ctx.query.refresh === true)
+        return { state: read.state, organization: "profile" in read ? read.organization : undefined }
       }).pipe(
         Effect.orElseSucceed(() => ({
           state: { state: "failed", reason: "unavailable" } as const,

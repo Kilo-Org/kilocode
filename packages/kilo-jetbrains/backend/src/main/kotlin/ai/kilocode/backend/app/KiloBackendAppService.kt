@@ -1582,7 +1582,13 @@ class KiloBackendAppService private constructor(
         withContext(Dispatchers.IO) {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Organization switch failed: HTTP ${response.code} ${response.message}")
+                    val text = response.body.string()
+                    val failure = responseFailure(response.code, response.message, text)
+                    logFailure("Organization switch failed", failure)
+                    // A managed refusal (409) carries its human-readable reason in the body's
+                    // `message` member; surface that instead of the bare status line.
+                    val detail = organizationRefusalMessage(text) ?: failure.message
+                    throw LoadFailure(LoadError("organization", response.code, detail))
                 }
             }
         }
@@ -1606,6 +1612,12 @@ class KiloBackendAppService private constructor(
         if (fast) server.closeForShutdown() else server.dispose()
     }
 }
+
+/** The `message` member of a structured CLI refusal body, or null when the body carries none. */
+internal fun organizationRefusalMessage(body: String): String? = runCatching {
+    val member = (Json.parseToJsonElement(body) as? JsonObject)?.get("message") as? JsonPrimitive
+    member?.contentOrNull?.takeIf { it.isNotBlank() }
+}.getOrNull()
 
 private fun summary(patch: ConfigPatchDto): String {
     val values = patch.values.keys.sorted().joinToString(",").ifEmpty { "none" }

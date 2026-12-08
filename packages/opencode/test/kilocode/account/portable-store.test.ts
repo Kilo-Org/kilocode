@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { chmod, link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
@@ -220,6 +220,64 @@ for (const platform of ["macOS", "Windows"] as const) {
     }
   })
 }
+
+test.if(process.platform !== "win32")("pre-isolation v2 metadata recovers to a clean signed-out store", async () => {
+  const seed = async (dir: string, handle: string | null, revoking: number, backend: string) => {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const file = join(dir, "development.keyring.sqlite")
+    const db = new Database(file)
+    db.exec(
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
+        "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
+        "CREATE TABLE policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;",
+    )
+    db.run("INSERT INTO account (id, handle, revoking, verified_sub, backend) VALUES (1, ?, ?, ?, ?)", [
+      handle,
+      revoking,
+      "foreign-subject",
+      backend,
+    ])
+    db.run("INSERT INTO retired (handle, confirmed, checked, backend) VALUES (?, 1, 0, 'mac-keychain')", [randomUUID()])
+    db.run("INSERT INTO retired (handle, confirmed, checked, backend) VALUES (?, 1, 0, 'native')", [randomUUID()])
+    db.run("INSERT INTO policy_revocations (handle, backend, stored) VALUES (?, 'keyring', 1)", [randomUUID()])
+    db.close()
+    await chmod(file, 0o600)
+    return file
+  }
+  const rows = (file: string, table: string) => {
+    using db = new Database(file, { readonly: true })
+    return db.query<{ backend: string | null }, []>(`SELECT backend FROM ${table}`).all()
+  }
+
+  for (const [handle, revoking, backend] of [
+    [null, 0, "keyring"],
+    [randomUUID(), 2, "mac-keychain"],
+  ] as const) {
+    const { root, dir } = await privateStore("kilo-uts-foreign-")
+    try {
+      const file = await seed(dir, handle, revoking, backend)
+      expect(accountStoreVersion(dir, "development")).toBeNull()
+      await withAccountStore(
+        dir,
+        "development",
+        async (store) => {
+          expect(await store.read()).toBeUndefined()
+          expect(store.version()).toBeNull()
+          await store.write(enrolling)
+          expect(await store.read()).toEqual(enrolling)
+        },
+        fileCredentials(dir),
+      )
+      expect(accountStoreVersion(dir, "development")).not.toBeNull()
+      // Foreign retired/revocation rows are gone; the v1-native retired row survives.
+      expect(rows(file, "retired").every((row) => row.backend !== "mac-keychain")).toBe(true)
+      expect(rows(file, "retired").some((row) => row.backend === "native")).toBe(true)
+      expect(rows(file, "policy_revocations")).toEqual([])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+})
 
 test("Windows launches the full authorization URL within a balanced STA", () => {
   const url = "https://issuer.example.invalid/authorize?state=a&redirect_uri=http%3A%2F%2F127.0.0.1%3A8080%2Fcallback"

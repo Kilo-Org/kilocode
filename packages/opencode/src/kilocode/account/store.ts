@@ -25,7 +25,24 @@ const Metadata = z.object({
   backend: z.enum(["native", "file"]).nullable().default(null),
 })
 
+const foreignBackends: string[] = ["keyring", "mac-keychain", "windows-credential-manager"]
+
+/**
+ * A metadata row written by a pre-isolation v2 preview build, which shared this file but wrote
+ * backend names and revoking values v1 never writes. Valid v1 rows (backend null, "native", or
+ * "file", and revoking 0 or 1) never match.
+ */
+function isForeignV2Row(row: unknown): boolean {
+  const parsed = z
+    .looseObject({ id: z.unknown().optional(), backend: z.unknown().optional(), revoking: z.unknown().optional() })
+    .safeParse(row)
+  if (!parsed.success || parsed.data.id !== 1) return false
+  const { backend, revoking } = parsed.data
+  return (typeof backend === "string" && foreignBackends.includes(backend)) || revoking === 2 || revoking === 3
+}
+
 function accountVersion(row: unknown): string | null {
+  if (isForeignV2Row(row)) return null
   const { handle, revoking } = Metadata.parse(row)
   return handle && revoking ? `revoking:${handle}` : handle
 }
@@ -170,6 +187,14 @@ export async function withAccountStore<T>(
     }
     if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()) {
       metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
+    }
+    // A pre-isolation v2 preview may have left metadata this store cannot parse. Under the lock,
+    // drop its retired/revocation rows unconditionally, and reset a foreign account pointer to
+    // signed-out so v1 can enroll fresh instead of failing on every open.
+    metadata.run("DELETE FROM retired WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+    metadata.run("DELETE FROM policy_revocations WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+    if (isForeignV2Row(metadata.query("SELECT * FROM account WHERE id = 1").get())) {
+      metadata.run("UPDATE account SET handle = NULL, revoking = 0, verified_sub = NULL, backend = NULL WHERE id = 1")
     }
     let factory = native
     let backendName: AccountBackend | null = null

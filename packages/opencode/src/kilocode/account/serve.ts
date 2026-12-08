@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
-import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import {
   accountVersionStamp,
   enroll,
@@ -9,6 +8,7 @@ import {
   localAccountVersion,
   revokeAccount,
   selectPolicyOrganization,
+  verifyOrganizationSelection,
   type LocalAccount,
   type LogoutOutcome,
 } from "./local"
@@ -17,7 +17,6 @@ import { legacyKiloPresent, removeLegacyKiloAuth } from "./legacy-presence"
 import {
   AccountError,
   environment,
-  managedFetch,
   type AccountClient,
   type Environment,
   type Grant,
@@ -26,7 +25,6 @@ import {
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
-import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 
 export interface HostedAccount {
   userID: string
@@ -57,7 +55,7 @@ type Completion = SignedIn | Failed
 
 type AccountRead =
   | { state: Exclude<AccountState, SignedInState> }
-  | { state: SignedIn; profile: PersonalProfile; balance?: number }
+  | { state: SignedIn; profile: PersonalProfile; balance?: number; organization?: string }
 
 type FlowState =
   | {
@@ -91,6 +89,7 @@ type Snapshot = {
   projection: Extract<AccountRead, { state: SignedIn }>
   expiresAt: number
 }
+type Flight = { owner: FlowState; version: string | null; force: boolean; result: Promise<Snapshot | AccountRead> }
 export type PresenceSession = {
   signal: AbortSignal
   isCurrent: () => boolean
@@ -100,15 +99,6 @@ export type PresenceSession = {
 const staleRead = Symbol("stale managed account read")
 const STORE_READ_WAIT_MS = 3_000
 const STORE_BUSY_RETRY_MS = 100
-const policies = createPolicyClient({ fetch: managedFetch, maxAge: 0 })
-const os =
-  process.platform === "darwin"
-    ? "macos"
-    : process.platform === "win32"
-      ? "windows"
-      : process.platform === "linux"
-        ? "linux"
-        : "other"
 
 export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
@@ -122,11 +112,15 @@ function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Fail
   return { state: "failed", reason, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) }
 }
 
-function project(profile: PersonalProfile, stamp: string | null): Snapshot["projection"] {
+function project(profile: PersonalProfile, stamp: string | null, organization?: string): Snapshot["projection"] {
   if (stamp === null) throw fail("store_unavailable")
   // Keep the native record handle private; the public version is only for equality checks.
   const version = accountVersionStamp(stamp)
-  return { state: { state: "signed_in", displayName: profile.name ?? profile.email, version }, profile }
+  return {
+    state: { state: "signed_in", displayName: profile.name ?? profile.email, version },
+    profile,
+    ...(organization ? { organization } : {}),
+  }
 }
 
 export function ingestOwnerId(env: Environment, subject: string) {
@@ -165,7 +159,8 @@ export function managedAccount(
   let hostedLease:
     | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
     | undefined
-  let refreshing: { owner: FlowState; version: string | null; result: Promise<Snapshot | AccountRead> } | undefined
+  let refreshing: Flight | undefined
+  let throttled: { stamp: string | null; until: number } | undefined
   let storeReadReleased: Promise<void> | undefined
   let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
 
@@ -356,7 +351,22 @@ export function managedAccount(
     return challenge.promise
   }
 
-  async function load(owner: Extract<FlowState, { phase: "idle" }>): Promise<Snapshot | AccountRead> {
+  function startFlight(owner: Extract<FlowState, { phase: "idle" }>, stamp: string | null, force: boolean): Flight {
+    let created: Flight | undefined
+    const result = load(owner, () => created !== undefined && refreshing === created)
+    created = { owner, version: stamp, force, result }
+    refreshing = created
+    const clear = () => {
+      if (refreshing === created) refreshing = undefined
+    }
+    void result.then(clear, clear)
+    return created
+  }
+
+  async function load(
+    owner: Extract<FlowState, { phase: "idle" }>,
+    current: () => boolean,
+  ): Promise<Snapshot | AccountRead> {
     const signal = AbortSignal.timeout(40_000)
     const local = await coordinateStoreRead(() => {
       if (owner !== state) throw staleRead
@@ -377,17 +387,23 @@ export function managedAccount(
     const { grant } = local.record
     const { oauth } = local
     const check = () => {
-      if (owner !== state || local.version !== version()) throw staleRead
+      if (owner !== state || local.version !== version() || !current()) throw staleRead
     }
     check()
-    if (!(await oauth.status(grant, signal))) return { state: failure("inactive") }
+    if (!(await oauth.status(grant, signal))) {
+      // The grant is dead at the issuer: its scoped tokens must never be served again, even
+      // when this process held no snapshot for them.
+      oauth.forget(grant.sid)
+      if (local.record.policy) oauth.forget(local.record.policy.sid)
+      return { state: failure("inactive") }
+    }
     check()
     // Only a grant the issuer still proves active may retire a leftover legacy credential.
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     return {
       lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
-      projection: project(profile, local.version),
+      projection: project(profile, local.version, local.record.policy?.org),
       expiresAt,
     }
   }
@@ -410,29 +426,36 @@ export function managedAccount(
       try {
         stamp = version()
         if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
-        // A refresh must revalidate against the issuer: drop the cached failure, snapshot, and
-        // scoped tokens so the reload introspects the grant and mints fresh tokens.
         const force = refresh && retry === 0
+        let snapshot = cached
+        if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
+        const hit = snapshot?.lease.version === stamp && snapshot.expiresAt > now() ? snapshot : undefined
+        if (throttled?.stamp === stamp && now() < throttled.until) {
+          if (!force && !includeBalance && hit) return hit.projection
+          return { state: failure("rate_limited", Math.max(1, Math.ceil((throttled.until - now()) / 1000))) }
+        }
         if (owner.failure?.stamp === stamp && !force) return { state: owner.failure.result }
         if (owner.failure) delete owner.failure
-        let snapshot = cached
-        if (snapshot && (snapshot.lease.version !== stamp || force)) snapshot.lease.oauth.forget()
-        if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now() || force) {
-          cached = undefined
-          if (refreshing?.owner !== owner || refreshing.version !== stamp) {
-            const current = { owner, version: stamp, result: load(owner) }
-            refreshing = current
-            const clear = () => {
-              if (refreshing === current) refreshing = undefined
-            }
-            void current.result.then(clear, clear)
-          }
-          const loaded = await refreshing.result
+        if (!hit || force) {
+          // A forced read never joins a flight started before it: that flight's introspection may
+          // have begun before a revocation. The newer flight supersedes it, and the older one
+          // settles as stale instead of publishing its snapshot.
+          const existing = refreshing
+          const flight =
+            existing && existing.owner === owner && existing.version === stamp && (existing.force || !force)
+              ? existing
+              : startFlight(owner, stamp, force)
+          const loaded = await flight.result
           if (owner !== state || stamp !== version()) continue
-          if (!("lease" in loaded)) return loaded
+          if (refreshing !== undefined && refreshing !== flight) continue
+          if (!("lease" in loaded)) {
+            if (cached?.lease.version === stamp) cached = undefined
+            return loaded
+          }
           if (loaded.lease.version !== stamp || loaded.expiresAt <= now()) continue
+          throttled = undefined
           cached = snapshot = loaded
-        }
+        } else snapshot = hit
         if (!includeBalance) return snapshot.projection
         const { grant, oauth, version: leaseVersion } = snapshot.lease
         const { expiresAt } = snapshot
@@ -453,6 +476,8 @@ export function managedAccount(
         }
         const failure = accountFailure(error)
         if (failure.reason === "inactive") cached = undefined
+        if (failure.reason === "rate_limited" && stamp !== undefined)
+          throttled = { stamp, until: now() + (failure.retryAfterSeconds ?? 60) * 1000 }
         return { state: failure }
       }
     }
@@ -484,54 +509,7 @@ export function managedAccount(
       () => undefined,
       open,
       signal,
-      async (oauth, grant, policy) => {
-        check()
-        const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
-        if (state.status !== "available")
-          throw new AccountContextError({ reason: state.reason, message: state.message })
-        if (Date.now() >= expiresAt) throw fail("unavailable")
-        if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
-          throw new AccountContextError({
-            reason: "locked_organization_access_blocked",
-            message: "Access to the required Kilo organization is blocked.",
-          })
-        if (state.lockedOrganizationId && state.lockedOrganizationId !== org)
-          throw new AccountContextError({
-            reason: "organization_locked",
-            message: "This account is restricted to its required organization.",
-          })
-        if (org === null && !state.hasPersonalAccount)
-          throw new AccountContextError({
-            reason: "personal_account_disabled",
-            message: "Personal account access is disabled.",
-          })
-        const enrollment = state.organizations.find((item) => item.id === org)
-        if (
-          org !== null &&
-          (!enrollment || (!state.lockedOrganizationId && !profile?.organizations?.some((item) => item.id === org)))
-        )
-          throw new AccountContextError({
-            reason: "organization_unknown",
-            message: "The selected organization is no longer available.",
-          })
-        if (policy) {
-          const { access: token, expiresAt, origin } = await oauth.policy(policy, signal)
-          const result = await waitForAccount(
-            policies.get({ origin, token, account: grant.sub, organization: policy.org, os }),
-            signal,
-          )
-          if (
-            Date.now() >= expiresAt ||
-            result.status !== "ok" ||
-            (enrollment?.managed && !result.entry.policy.managed)
-          )
-            throw new AccountContextError({
-              reason: "policy_unavailable",
-              message: "Could not verify the selected organization's policy. Try again.",
-            })
-        }
-        check()
-      },
+      verifyOrganizationSelection(org, signal, check),
     )
     return true
   }

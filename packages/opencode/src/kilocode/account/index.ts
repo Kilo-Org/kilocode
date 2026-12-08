@@ -1,7 +1,8 @@
+import { AccountContextError } from "../permission/account-context-wire"
 import { loginFlow, openAccountBrowser } from "./browser"
 import { z } from "zod"
 import { AccountError } from "./uts"
-import { enroll, localAccount, revokeAccount, selectPolicyOrganization } from "./local"
+import { enroll, localAccount, revokeAccount, selectPolicyOrganization, verifyOrganizationSelection } from "./local"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -38,6 +39,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         () => console.log("Complete organization selection in your browser."),
         openAccountBrowser,
         signal,
+        verifyOrganizationSelection(org ?? null, signal),
       )
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0
@@ -96,6 +98,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     })
   } catch (error) {
     if (cancel.signal.aborted) console.error("Kilo account operation cancelled")
+    else if (error instanceof AccountContextError) console.error(error.message)
     else if (error instanceof AccountError) console.error(error.message)
     else console.error("Kilo account operation failed; check the connection and account store, then retry.")
     return 1

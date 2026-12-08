@@ -5,6 +5,7 @@
  * Pre-selects the first organization by default.
  */
 
+import { onCleanup } from "solid-js"
 import { useDialog } from "@tui/ui/dialog"
 import { useSync } from "@tui/context/sync"
 import { useToast } from "@tui/ui/toast"
@@ -32,6 +33,14 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
   const sync = useSync()
   const sdk = props.useSDK()
   const toast = useToast()
+  // Closing this picker cancels its switch: the abort drops the request before the server
+  // commits, and the closed flag keeps a late continuation from replacing a newer dialog.
+  const cancel = new AbortController()
+  let closed = false
+  onCleanup(() => {
+    closed = true
+    cancel.abort()
+  })
 
   // Get formatted options with current markers
   const options = getOrganizationOptions(props.organizations, undefined, props.hasPersonalAccount !== false)
@@ -49,10 +58,14 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
           const orgId = option.value
 
           // Update auth to include organization ID using server endpoint
-          const result = await sdk.client.kilo.organization.set({
-            organizationId: orgId,
-            scope: "policy",
-          })
+          const result = await sdk.client.kilo.organization.set(
+            {
+              organizationId: orgId,
+              scope: "policy",
+            },
+            { signal: cancel.signal },
+          )
+          if (closed || cancel.signal.aborted) return
           if (result.data !== true) {
             toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
             return
@@ -60,12 +73,15 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
 
           // Refresh provider state to reload with new organization context
           await sdk.client.instance.dispose()
+          if (closed) return
           await sync.bootstrap()
+          if (closed) return
 
           // Proceed to model selection
           dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") return
+          if (closed) return
           toast.show({ message: "Could not complete organization selection", variant: "error" })
         }
       }}

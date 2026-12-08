@@ -54,6 +54,11 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   const managedCallback = attemptID ? new AbortController() : undefined
   let completed = false
   let held = false
+  // The stack entry this dialog owns. A late continuation may only clear or replace the dialog
+  // while that entry is still on top; after the confirm handoff the confirm dialog clears
+  // itself, so an empty stack is the owned state until the user opens something else.
+  let mine: (typeof dialog.stack)[number] | undefined
+  const owns = () => (held ? dialog.stack.length === 0 : dialog.stack.at(-1) === mine)
 
   onCleanup(() => {
     if (!attemptID || !managedCallback || completed || held) return
@@ -71,6 +76,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   })
 
   onMount(async () => {
+    mine = dialog.stack.at(-1)
     if (attemptID && managedCallback) {
       const result = await sdk.client.provider.oauth
         .callback({ providerID: props.providerID, method: props.index, attemptID }, { signal: managedCallback.signal })
@@ -107,7 +113,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
               }
             : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
         )
-        dialog.clear()
+        if (owns()) dialog.clear()
         return
       }
       // A signed-out TUI cached the signed-out provider catalog. A nonfatal bootstrap rebases
@@ -130,7 +136,12 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       const locked =
         orgs.length === 1 && profile?.hasPersonalAccount === false && res?.data?.currentOrgId === orgs.at(0)?.id
       if (profile && orgs.length > 0 && !locked) {
+        if (!owns()) {
+          void refresh()
+          return
+        }
         await refresh()
+        if (!owns()) return
         dialog.replace(() => (
           <DialogKiloOrganization
             organizations={orgs}
@@ -145,6 +156,10 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         return
       }
       toast.show({ variant: "success", message: "Signed in to your Kilo personal account" })
+      if (!owns()) {
+        await refresh()
+        return
+      }
       // Close this dialog before the refresh await. The user can open another dialog while the
       // refresh is pending, and a late clear must never close that one.
       dialog.clear()
@@ -159,7 +174,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       )
 
       if (result.error) {
-        dialog.clear()
+        if (owns()) dialog.clear()
         return
       }
 
@@ -182,6 +197,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         // Bootstrap first to ensure sync is up to date
         await sdk.client.instance.dispose()
         await sync.bootstrap()
+        if (!owns()) return
 
         dialog.replace(() => (
           <DialogKiloOrganization
@@ -198,6 +214,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         // No organizations - proceed with personal account
         await sdk.client.instance.dispose()
         await sync.bootstrap()
+        if (!owns()) return
         dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
       }
     } catch (error) {
@@ -222,7 +239,7 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         if (e instanceof DOMException && e.name === "AbortError") return
         console.warn("Failed to reset state during fallback:", e)
       }
-      dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
+      if (owns()) dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
     }
   })
 
