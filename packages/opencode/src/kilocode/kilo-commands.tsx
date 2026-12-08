@@ -303,12 +303,59 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     )
                     if (result.data !== true) {
                       const err = result.error
+                      const pendingRevocation =
+                        typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending"
                       const ambiguous =
                         signal.aborted ||
                         (err instanceof DOMException && err.name === "AbortError") ||
-                        (typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending") ||
+                        pendingRevocation ||
                         result.response === undefined ||
                         result.response.status >= 500
+                      if (!signal.aborted && ambiguous) {
+                        const status = await sdk.client.kilo.authStatus().catch(() => undefined)
+                        const committed =
+                          status?.data?.authenticated === true &&
+                          (status.data.organizationId ?? null) === (orgId ?? null)
+                        if (committed) {
+                          await sdk.client.instance.dispose()
+                          await sync.bootstrap({ fatal: false }).catch(() => undefined)
+                          refreshBalance()
+                          if (!signal.aborted) {
+                            const teamName = orgId
+                              ? profile.organizations!.find((o: Organization) => o.id === orgId)?.name
+                              : "Personal"
+                            toast.show(
+                              pendingRevocation
+                                ? {
+                                    variant: "warning",
+                                    message: "Switched organization; revoking the previous grant is still pending.",
+                                  }
+                                : { variant: "success", message: `Switched to: ${teamName}` },
+                            )
+                            dialog.clear()
+                          }
+                          return
+                        }
+                        void sync.bootstrap({ fatal: false }).catch(() => undefined)
+                        refreshBalance()
+                        if (status?.data?.authenticated === true && !pendingRevocation) {
+                          if (!signal.aborted)
+                            toast.show({
+                              message: result.error?.message || "Failed to switch team",
+                              variant: "error",
+                            })
+                          return
+                        }
+                        if (!signal.aborted) {
+                          toast.show({
+                            variant: "warning",
+                            message:
+                              "Could not confirm whether the organization switch completed. Account state is refreshing.",
+                          })
+                          dialog.clear()
+                        }
+                        return
+                      }
                       if (signal.aborted || ambiguous) {
                         void sync.bootstrap({ fatal: false }).catch(() => undefined)
                         refreshBalance()

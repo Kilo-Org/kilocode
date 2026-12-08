@@ -51,6 +51,8 @@ for (const outcome of [
   "reconnect confirmation unknown then committed",
   "approved with unavailable organization context",
   "approved locked to the selected organization",
+  "organization switch revocation pending but committed",
+  "organization switch unknown outcome",
   "approved with policy profile unavailable",
   "approved with locked organization access blocked",
   "managed sign-in unavailable on this peer",
@@ -77,6 +79,8 @@ for (const outcome of [
     const lockedOrg = outcome === "approved locked to the selected organization"
     const profileDown = outcome === "approved with policy profile unavailable"
     const accessBlocked = outcome === "approved with locked organization access blocked"
+    const pendingCommitted = outcome === "organization switch revocation pending but committed"
+    const unknownSwitch = outcome === "organization switch unknown outcome"
     const unknownConfirm = outcome === "reconnect confirmation unknown then committed"
     const confirm =
       outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed" || unknownConfirm
@@ -89,7 +93,7 @@ for (const outcome of [
     const orgGate = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
     const wire: { path: string; method: string; query: string | null; scope: string | null; body: unknown; signal: AbortSignal }[] = []
-    const seen = { callbacks: 0 }
+    const seen = { callbacks: 0, orgSet: false }
     const catalog = { lists: 0, disposed: 0 }
     let exited: unknown
     const calls = createFetch((url) => {
@@ -103,8 +107,15 @@ for (const outcome of [
       }
       if (url.pathname === "/provider/auth")
         return json({ kilo: [{ type: "oauth", label: "Kilo Gateway (Device Authorization)" }] })
-      if (url.pathname === "/kilo/auth-status")
-        return json({ authenticated: false, legacyAccount: confirm })
+      if (url.pathname === "/kilo/auth-status") {
+        if (unknownSwitch && seen.orgSet)
+          return json({ name: "UnknownError", data: { message: "status down" } }, { status: 500 })
+        return json({
+          authenticated: seen.orgSet,
+          legacyAccount: confirm,
+          ...(seen.orgSet && pendingCommitted ? { organizationId: "fixture-org" } : {}),
+        })
+      }
       if (url.pathname === "/instance/dispose") {
         catalog.disposed++
         return json(true)
@@ -170,6 +181,9 @@ for (const outcome of [
       }
       if (request.method === "DELETE") return json(true)
       if (url.pathname === "/kilo/organization") {
+        seen.orgSet = true
+        if (pendingCommitted) return json({ error: "revocation_pending" }, { status: 409 })
+        if (unknownSwitch) return json({ name: "UnknownError", data: { message: "boom" } }, { status: 500 })
         if (!orgDismissed) return json(true)
         // Like a real fetch under an aborted signal: the request never answers, it rejects,
         // and the SDK surfaces that rejection as an { error } result.
@@ -229,7 +243,7 @@ for (const outcome of [
           profile: {
             email: "test@example.invalid",
             organizations:
-              legacy || orgs || orgDismissed ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+              legacy || orgs || orgDismissed || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
             hasPersonalAccount: true,
           },
           currentOrgId: null,
@@ -472,6 +486,29 @@ for (const outcome of [
         await app.flush()
         expect(app.captureCharFrame()).toContain("Another dialog")
         expect(catalog.disposed).toBe(before.disposed)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (pendingCommitted || unknownSwitch) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        const before = { ...catalog }
+        app.mockInput.pressEnter()
+        const expected = pendingCommitted
+          ? "revoking the previous grant is still pending"
+          : "Could not confirm"
+        await wait(() => app.captureCharFrame().includes(expected))
+        expect(app.captureCharFrame()).not.toContain("Failed to set organization")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        if (pendingCommitted) {
+          expect(catalog.disposed).toBe(before.disposed + 1)
+          expect(catalog.lists).toBeGreaterThan(before.lists)
+        } else {
+          await wait(() => catalog.lists > before.lists)
+          expect(catalog.disposed).toBe(before.disposed)
+          expect(app.captureCharFrame()).toContain("Account state is refreshing")
+        }
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
         return
       }
