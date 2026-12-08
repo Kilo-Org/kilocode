@@ -2,36 +2,79 @@ import { generateKeyPairSync } from "node:crypto"
 import { createInterface } from "node:readline/promises"
 import { z } from "zod"
 import { loginFlow, openAccountBrowser } from "./browser"
-import { AccountError, client, type PolicyGrant } from "./uts"
+import { AccountError, client, type Grant, type PolicyGrant } from "./uts"
 import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
 import { createManagedAccount, ManagedAccountError } from "./managed"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
-export async function runAccount(args: string[], binary: string): Promise<number> {
-  const [command, action, option, ...rest] = args
-  const usage =
+const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
+type AccountAction = (typeof ACTIONS)[number]
+type ParsedArgs =
+  | { kind: "help" }
+  | { kind: "invalid" }
+  | { kind: "run"; action: AccountAction; option: string | undefined; org: string | undefined; personal: boolean }
+
+function usageFor(binary: string) {
+  return (
     "Usage: " +
     binary +
     " account login [--device] | select-organization <id>|personal | status | profile | balance | models | logout"
+  )
+}
+
+function validOption(action: string, option: string | undefined, org: string | undefined, personal: boolean) {
+  if (action === "select-organization") return Boolean(org || personal)
+  return option === undefined || (action === "login" && option === "--device")
+}
+
+function parseAccountArgs(args: string[]): ParsedArgs {
+  const [command, rawAction, option, ...rest] = args
+  if (command === "account" && (rawAction === "--help" || rawAction === "-h") && option === undefined)
+    return { kind: "help" }
+  const action = ACTIONS.find((item) => item === rawAction)
   const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
-  if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
+  if (command !== "account" || !action || rest.length) return { kind: "invalid" }
+  if (!validOption(action, option, org, personal)) return { kind: "invalid" }
+  return { kind: "run", action, option, org, personal }
+}
+
+function reportAccountError(error: unknown, binary: string, cancelled: boolean) {
+  if (cancelled) {
+    console.error("Kilo account operation cancelled")
+    return
+  }
+  if (error instanceof ManagedAccountError) {
+    console.error(managedErrorMessage(error, binary))
+    return
+  }
+  if (error instanceof AccountError) {
+    console.error(error.message)
+    return
+  }
+  console.error("Kilo account operation failed; check the connection and account store, then retry.")
+}
+
+function managedErrorMessage(error: ManagedAccountError, binary: string) {
+  if (error.reason === "inactive") return "Sign in to your Kilo account before selecting an organization"
+  if (error.reason === "revocation_pending")
+    return "Kilo organization revocation is pending; run " + binary + " account logout"
+  return "Kilo organization selection failed (" + error.reason + ")"
+}
+
+export async function runAccount(args: string[], binary: string): Promise<number> {
+  const usage = usageFor(binary)
+  const parsed = parseAccountArgs(args)
+  if (parsed.kind === "help") {
     console.log(usage)
     return 0
   }
-  if (
-    command !== "account" ||
-    !action ||
-    !["login", "select-organization", "status", "profile", "balance", "models", "logout"].includes(action) ||
-    rest.length ||
-    (action === "select-organization"
-      ? !org && !personal
-      : option !== undefined && (action !== "login" || option !== "--device"))
-  ) {
+  if (parsed.kind === "invalid") {
     console.error(usage)
     return 1
   }
+  const { action, option, org } = parsed
   const cancel = new AbortController()
   const abort = () => cancel.abort()
   process.once("SIGINT", abort)
@@ -59,23 +102,26 @@ export async function runAccount(args: string[], binary: string): Promise<number
       if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
       const grant = record?.phase === "active" ? record.grant : undefined
       if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
-      if (action === "status") {
-        if (!(await oauth.status(grant, signal)))
-          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
-        console.log("Signed in to the Kilo personal account")
-        return 0
-      }
-      const payload = JSON.stringify(
-        action === "balance"
-          ? await oauth.balance(grant, signal)
-          : action === "models"
-            ? await oauth.models(grant, signal)
-            : await oauth.profile(grant, signal),
-      )
+      if (action === "status") return checkStatus(grant)
+      const payload = JSON.stringify(await readPayload(grant))
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise
       return 0
+
+      async function checkStatus(activeGrant: Grant) {
+        if (!(await oauth.status(activeGrant, signal)))
+          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
+        console.log("Signed in to the Kilo personal account")
+        return 0
+      }
+
+      async function readPayload(activeGrant: Grant) {
+        const selectedOrg = record?.phase === "active" ? record.policy?.org : undefined
+        if (action === "balance") return oauth.balance(activeGrant, signal)
+        if (action === "models") return oauth.models(activeGrant, signal, selectedOrg)
+        return oauth.profile(activeGrant, signal)
+      }
 
       async function signOut() {
         if (!record) {
@@ -223,17 +269,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
       }
     })
   } catch (error) {
-    if (cancel.signal.aborted) console.error("Kilo account operation cancelled")
-    else if (error instanceof ManagedAccountError)
-      console.error(
-        error.reason === "inactive"
-          ? "Sign in to your Kilo account before selecting an organization"
-          : error.reason === "revocation_pending"
-            ? "Kilo organization revocation is pending; run " + binary + " account logout"
-            : "Kilo organization selection failed (" + error.reason + ")",
-      )
-    else if (error instanceof AccountError) console.error(error.message)
-    else console.error("Kilo account operation failed; check the connection and account store, then retry.")
+    reportAccountError(error, binary, cancel.signal.aborted)
     return 1
   } finally {
     process.removeListener("SIGINT", abort)

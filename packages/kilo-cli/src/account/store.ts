@@ -94,6 +94,11 @@ export async function drainAccountMaintenance() {
   await Promise.all(scheduledFileCleanup.values())
 }
 
+// One construction site for the account databases; every open below goes through it.
+function openDatabase(path: string, options?: ConstructorParameters<typeof Database>[1]): Database {
+  return new Database(path, options)
+}
+
 export async function accountMetadata(dir: string, env: Environment): Promise<AccountMetadata> {
   const stat = await lstat(dir).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
@@ -118,7 +123,7 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   } finally {
     await descriptor.close()
   }
-  using metadata = new Database(file, { readonly: true })
+  using metadata = openDatabase(file, { readonly: true })
   metadata.run("PRAGMA busy_timeout = 1000")
   return decodeMetadata(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
@@ -135,7 +140,7 @@ export async function withAccountStore<T>(
   const selected = backendOverride ?? (keys ? "keyring" : undefined)
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
-  using lock = new Database(lockPath)
+  using lock = openDatabase(lockPath)
   try {
     lock.run("BEGIN IMMEDIATE")
   } catch (error) {
@@ -148,7 +153,7 @@ export async function withAccountStore<T>(
     // Keep the lifetime lock separate from metadata so pointer commits never release it.
     const metadataPath = join(dir, env + ".keyring.sqlite")
     await protect(metadataPath)
-    using metadata = new Database(metadataPath)
+    using metadata = openDatabase(metadataPath)
     metadata.exec("PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, legacy_cleanup TEXT) STRICT;" +
@@ -217,16 +222,16 @@ async function retryRetiredFiles(
   files: FileKeyring,
   signal: AbortSignal,
 ) {
-  using metadata = new Database(metadataPath, { create: false, readwrite: true })
+  using metadata = openDatabase(metadataPath, { create: false, readwrite: true })
   if (!metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get()) return
   const retirementPath = join(dir, env + ".retire.sqlite")
   await protect(retirementPath)
   signal.throwIfAborted()
-  using retirement = new Database(retirementPath)
+  using retirement = openDatabase(retirementPath)
   retirement.run("BEGIN IMMEDIATE")
   let handles: string[]
   {
-    using account = new Database(accountPath, { create: false, readwrite: true })
+    using account = openDatabase(accountPath, { create: false, readwrite: true })
     account.run("BEGIN IMMEDIATE")
     // An unpublished handle is abandoned only once no writer can still publish it. Handles are never reused.
     const candidates = metadata
@@ -372,7 +377,7 @@ function credentialStore(
       const { sid, refresh } = policy
       // The credential journal uses short metadata writes, independent of the lifetime account lock, so an
       // in-flight browser authorization can journal its grant before any publish attempts the store lock.
-      using journal = new Database(metadataPath, { readwrite: true, create: false })
+      using journal = openDatabase(metadataPath, { readwrite: true, create: false })
       journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
       const backend = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
       const inserted = journal.run(

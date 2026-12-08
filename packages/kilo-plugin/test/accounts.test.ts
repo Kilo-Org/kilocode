@@ -134,3 +134,61 @@ test("a failing provider reads as no account and mints nothing, never as an erro
   expect(await Effect.runPromise(KiloGatewayAccounts.info(dir))).toBeUndefined()
   unregister()
 })
+
+test("info rejects a mid-flight organization or account change instead of returning a mixed tuple", async () => {
+  const dir = directory()
+  let current = info("org-1")
+  // This provider ignores `expected` and flips the selected organization while the mint is in flight: the
+  // registry's own before/after identity checks must still keep the new bearer away from the old identity.
+  const unregister = KiloGatewayAccounts.register(dir, {
+    read: () => Effect.sync(() => KiloGatewayAccounts.identity(current)),
+    mint: () =>
+      Effect.sync(() => {
+        current = info("org-2")
+        return "bearer-for-org-2"
+      }),
+  })
+  expect(await Effect.runPromise(KiloGatewayAccounts.info(dir))).toBeUndefined()
+
+  // An identity-bound mint against the organization that is no longer selected mints nothing at all.
+  const stale = KiloGatewayAccounts.mint(dir, "gateway", {
+    key: KiloGatewayAccounts.identity(current).key,
+    organizationID: "org-1",
+  })
+  expect(await Effect.runPromise(stale)).toBeUndefined()
+  unregister()
+
+  // The same holds when the account itself (its identity key) changes mid-mint.
+  const dir2 = directory()
+  let account: TestAccount = { ...info(null), token: "first-account-token" }
+  const unregister2 = KiloGatewayAccounts.register(dir2, {
+    read: () => Effect.sync(() => KiloGatewayAccounts.identity(account)),
+    mint: () =>
+      Effect.sync(() => {
+        account = { ...info(null), token: "second-account-token" }
+        return "bearer-for-second-account"
+      }),
+  })
+  expect(await Effect.runPromise(KiloGatewayAccounts.info(dir2))).toBeUndefined()
+  unregister2()
+})
+
+test("an identity-bound mint hands the expected identity to the provider", async () => {
+  const dir = directory()
+  const seen: (KiloGatewayAccounts.Expected | undefined)[] = []
+  const account = info("org-7")
+  const unregister = KiloGatewayAccounts.register(dir, {
+    read: () => Effect.sync(() => KiloGatewayAccounts.identity(account)),
+    mint: (_purpose, expected) =>
+      Effect.sync(() => {
+        seen.push(expected)
+        return expected?.organizationID === "org-7" ? "bound-bearer" : undefined
+      }),
+  })
+  expect(await Effect.runPromise(KiloGatewayAccounts.info(dir, "pages"))).toMatchObject({
+    token: "bound-bearer",
+    organizationID: "org-7",
+  })
+  expect(seen).toEqual([{ key: KiloGatewayAccounts.identity(account).key, organizationID: "org-7" }])
+  unregister()
+})

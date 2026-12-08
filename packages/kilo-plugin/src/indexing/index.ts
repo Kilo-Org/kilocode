@@ -11,6 +11,7 @@ import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { Effect, Option, Stream, type Scope } from "effect"
 import { KiloGatewayAccounts } from "../gateway/accounts"
+import { organizationPolicySnapshot, type OrganizationPolicySnapshot } from "../gateway/organization-policy"
 import { ensure } from "./lancedb"
 import { primaryWorktree } from "./primary-worktree"
 import { IndexingRuntime } from "./runtime"
@@ -21,6 +22,40 @@ import { wasmDirectory } from "./tree-sitter"
 // The codebase indexing plugin: one engine per Location in the indexing worker, the
 // `kilocode.indexing` RPC (status, warnings, VS Code consent, status and warning events) and the `semantic_search`
 // tool. The `indexing` config key comes from the Location config; the `kilo` embedder uses the Gateway account.
+/**
+ * The `indexing` config the engine may actually run. While the organization policy is unverified
+ * (`unavailable`/expired) or forbids client BYOK, a non-Kilo embedder never runs. And a bearer minted from
+ * the managed Gateway account is pinned to that account's own gateway base: while the engine would fall back
+ * to the account token (no `kilo.apiKey` of the user's own), a configured `kilo.baseUrl` is replaced, so the
+ * managed bearer can never be sent to a user-configured origin. A user's own `kilo.apiKey` keeps their URL —
+ * the managed bearer is not used with it.
+ */
+export function effectiveIndexingConfig(
+  config: IndexingConfig | undefined,
+  policy: OrganizationPolicySnapshot,
+  account: KiloGatewayAccounts.Identity | undefined,
+  now = Date.now(),
+): IndexingConfig | undefined {
+  if (!config) return config
+  const provider = config.provider ?? "openai"
+  const blocked =
+    policy.state === "unavailable" ||
+    ((policy.state === "active" || policy.state === "disabled") &&
+      policy.expiresAt !== undefined &&
+      now >= policy.expiresAt) ||
+    (policy.state === "active" && policy.flags.disableClientByok)
+  if (blocked && provider !== "kilo") return { ...config, enabled: false }
+  if (provider !== "kilo" || !account || config.kilo?.apiKey) return config
+  return {
+    ...config,
+    kilo: {
+      ...config.kilo,
+      baseUrl: account.baseURL,
+      ...(account.organizationID ? { organizationId: account.organizationID } : {}),
+    },
+  }
+}
+
 export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope.Scope>({
   id: "kilocode.indexing",
   effect: Effect.fn("KiloIndexingPlugin")(function* (ctx) {
@@ -83,8 +118,14 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       root: path.join(global.state, "indexing"),
       config: async () => {
         const cfg = await Effect.runPromise(indexing())
-        state.enabled = cfg?.enabled
-        return cfg
+        const found = await Effect.runPromise(KiloGatewayAccounts.read(directory)).catch(() => undefined)
+        const effective = effectiveIndexingConfig(
+          cfg,
+          organizationPolicySnapshot(directory),
+          found?.state === "signed_in" ? found.account : undefined,
+        )
+        state.enabled = effective?.enabled
+        return effective
       },
       // The `kilo` embedder runs on the Location's Gateway account, read through the account registry: a
       // managed (UTS) account demand-mints its Gateway bearer per engine start, a legacy account hands over
@@ -195,5 +236,16 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       Effect.ignore,
       Effect.forkScoped,
     )
+
+    // A sign-out or organization switch settles as an account change: restart at once so the worker drops the
+    // previous account's bearer and organization, and the next engine start demand-mints for the new account
+    // (the embedder itself is constructed per engine start, so a restart is its remint boundary).
+    const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => {
+      void runtime
+        .restart()
+        .catch(() => undefined)
+        .then(() => refreshTools())
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
   }),
 })

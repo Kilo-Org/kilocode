@@ -1,8 +1,49 @@
 import { KiloClientContext } from "@kilocode/gateway-core"
-import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
-import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
+import {
+  AccountError,
+  EnvironmentSchema,
+  environment,
+  gatewayBaseURL,
+  location,
+  managedApiBase,
+  managedAutoRoutingBase,
+  managedGatewayBase,
+  type Environment,
+} from "./uts-endpoints"
+import {
+  AUTO_ROUTING_READ_SCOPE,
+  AUTO_ROUTING_WORKER_SCOPES,
+  AUTO_ROUTING_WRITE_SCOPE,
+  autoRoutingDestination as resolveAutoRoutingDestination,
+  isWorkerPurpose,
+  type AutoRoutingPurpose,
+} from "./uts-auto-routing"
+import { loopback, type AuthorizationCode, type Display } from "./uts-loopback"
+import {
+  OAuthError,
+  boundedRetry,
+  checked,
+  devicePollInterval,
+  json,
+  retryAfter,
+  retryUnavailable,
+  signer,
+  type Wait,
+} from "./uts-transport"
+
+export {
+  AccountError,
+  environment,
+  gatewayBaseURL,
+  managedApiBase,
+  managedAutoRoutingBase,
+  managedGatewayBase,
+  type Environment,
+}
+export { AUTO_ROUTING_READ_SCOPE, AUTO_ROUTING_WORKER_SCOPES, AUTO_ROUTING_WRITE_SCOPE, type AutoRoutingPurpose }
+export type { Display }
 
 export type ClientContextResult = KiloClientContext.ClientContextResult
 export type ClientContextState = KiloClientContext.ClientContextState
@@ -10,26 +51,14 @@ export type ClientContextReason = KiloClientContext.ClientContextReason
 export type ClientContextProfile = KiloClientContext.Profile
 
 const CLIENT = "kilo-cli"
-const LOOPBACK = "127.0.0.1"
-const CALLBACK = "/callback"
-const SIGN_IN_TIMEOUT = 600_000
 const HTTP_TIMEOUT = 10_000
 export const PROFILE_SCOPE = "kilo-api:profile.read"
 export const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
-export const AUTO_ROUTING_READ_SCOPE = "kilo-api:auto-routing.read"
-export const AUTO_ROUTING_WRITE_SCOPE = "kilo-api:auto-routing.write"
 const AUTO_ROUTING_AUDIENCE = "kilo-api"
 const AUTO_ROUTING_WORKER_AUDIENCE = "auto-routing"
-export const AUTO_ROUTING_WORKER_SCOPES = {
-  decide: "auto-routing:custom-router.decide",
-  evalPlan: "auto-routing:custom-router.eval-plan",
-  evalCase: "auto-routing:custom-router.eval-case",
-  evalResult: "auto-routing:custom-router.eval-result",
-} as const
-export type AutoRoutingPurpose = "read" | "write" | keyof typeof AUTO_ROUTING_WORKER_SCOPES
 const AUTO_ROUTING_GRANT_SCOPE = [
   AUTO_ROUTING_READ_SCOPE,
   AUTO_ROUTING_WRITE_SCOPE,
@@ -49,106 +78,7 @@ const autoRoutingTargets: Record<AutoRoutingPurpose, { scope: string; audience: 
   evalResult: { scope: AUTO_ROUTING_WORKER_SCOPES.evalResult, audience: AUTO_ROUTING_WORKER_AUDIENCE },
 }
 const JWT = z.string().regex(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/)
-const locations = {
-  production: {
-    issuer: "https://uts.kiloapps.io",
-    profile: "https://app.kilo.ai/api/profile",
-    api: "https://api.kilo.ai",
-    gateway: "https://ai-gateway.kilo.ai/api/v1",
-  },
-  staging: {
-    issuer: "https://uts-staging.kiloapps.io",
-    profile: "https://staging-app.kilo.ai/api/profile",
-    api: "https://staging-app.kilo.ai",
-    gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
-  },
-} as const
-const Environment = z.enum(["production", "staging", "development"])
-export type Environment = z.infer<typeof Environment>
-export function environment(input: string | undefined): Environment {
-  const parsed = Environment.safeParse(input ?? "production")
-  if (!parsed.success) throw new AccountError("Invalid KILO_CLI_UTS_ENVIRONMENT")
-  return parsed.data
-}
-
-/**
- * The development endpoints are loopback-only and may be moved to private ports by the owner of the process, so a
- * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
- */
-function development(source: Readonly<Record<string, string | undefined>> = process.env) {
-  const loopback = (value: string | undefined, fallback: string, kind: "issuer" | "profile" | "gateway") => {
-    if (value === undefined) return fallback
-    const invalid = (): never => {
-      throw new AccountError("Invalid development endpoint override")
-    }
-    if (value !== value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid()
-    const url = URL.parse(value)
-    if (url === null) return invalid()
-    if (
-      url.protocol !== "http:" ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    ) {
-      invalid()
-    }
-    const pathname = url.pathname.replace(/\/+$/, "")
-    if (kind === "issuer" && pathname !== "") invalid()
-    if (kind === "gateway" && pathname !== "/api/v1" && !pathname.startsWith("/api/v1/")) invalid()
-    return url.origin + pathname
-  }
-  return {
-    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800", "issuer"),
-    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile", "profile"),
-    api: loopback(source.KILO_API_URL, "http://localhost:3000", "issuer"),
-    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1", "gateway"),
-  }
-}
-
-function location(env: Environment, source?: Readonly<Record<string, string | undefined>>) {
-  return env === "development" ? development(source) : locations[env]
-}
-
-export function gatewayBaseURL(env: Environment, source?: Readonly<Record<string, string | undefined>>): string {
-  return location(env, source).gateway
-}
-
-export function managedGatewayBase(env: Environment, source?: Readonly<Record<string, string | undefined>>): string {
-  return gatewayBaseURL(env, source)
-}
-
-/** The Kilo API REST origin the managed bearer may target for account operations. */
-export function managedApiBase(env: Environment, source?: Readonly<Record<string, string | undefined>>): string {
-  return new URL(location(env, source).api).origin
-}
-
-/** The public auto-routing Worker origin a managed bearer may target. Staging has no receiver. */
-export function managedAutoRoutingBase(
-  env: Environment,
-  source: Readonly<Record<string, string | undefined>> = process.env,
-): string | undefined {
-  if (env === "staging") return undefined
-  // Production stays pinned: an inherited override must never redirect a production bearer.
-  if (env === "production") return "https://auto-routing.kiloapps.io"
-  const configured = source.KILO_AUTO_ROUTING_URL?.trim()
-  const url = URL.parse(configured || "http://localhost:8810")
-  if (
-    url === null ||
-    url.protocol !== "http:" ||
-    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  )
-    throw new AccountError("Invalid development auto-routing endpoint")
-  return url.origin
-}
-
-export class AccountError extends Error {}
+const Environment = EnvironmentSchema
 
 /** One Gateway access token, opaque to its holder; identity lets an eviction target exactly this mint. */
 export type GatewayMint = {
@@ -278,104 +208,9 @@ const ErrorResponse = z.object({
   ]),
 })
 
-class OAuthError extends AccountError {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    readonly retryAfter: number,
-  ) {
-    super(
-      status === 503 && code === "temporarily_unavailable"
-        ? "Kilo sign-in is temporarily unavailable; try again later"
-        : "Kilo sign-in request failed (HTTP " + status + ", " + code + ")",
-    )
-  }
-}
-
-function boundedRetry(ms: number) {
-  const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
-  return Math.min(Math.max(seconds, 1), 600)
-}
-
-function devicePollInterval(error: OAuthError, interval: number) {
-  const { status, code } = error
-  if (status === 400 && code === "access_denied") throw new AccountError("Kilo device sign-in was denied")
-  if (status === 400 && code === "expired_token") throw new AccountError("Kilo device code expired")
-  if ((status === 400 || status === 429) && code === "slow_down") return interval + 5000
-  if ((status === 400 && code === "authorization_pending") || (status === 503 && code === "temporarily_unavailable")) {
-    return interval
-  }
-  throw error
-}
-
-function checked<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
-  const result = schema.safeParse(data)
-  if (!result.success) throw new AccountError("Invalid response from Kilo")
-  return result.data
-}
-
-async function json(response: Response): Promise<unknown> {
-  return response.json().catch(() => {
-    throw new AccountError("Invalid response from Kilo")
-  })
-}
-
-function digest(value: string) {
-  return createHash("sha256").update(value).digest("base64url")
-}
-
-function signer(key: string) {
-  const privateKey = createPrivateKey({ key: Buffer.from(key, "base64url"), type: "pkcs8", format: "der" })
-  const pub = createPublicKey(privateKey).export({ format: "jwk" })
-  if (pub.kty !== "EC" || pub.crv !== "P-256" || !pub.x || !pub.y) throw new AccountError("Invalid Kilo device key")
-  const jwk = { crv: pub.crv, kty: pub.kty, x: pub.x, y: pub.y }
-  const encode = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url")
-  const header = encode({ typ: "dpop+jwt", alg: "ES256", jwk })
-  return {
-    jkt: digest(JSON.stringify(jwk)),
-    proof(url: string) {
-      const input =
-        header + "." + encode({ htu: url, htm: "POST", iat: Math.floor(Date.now() / 1000), jti: randomUUID() })
-      return (
-        input +
-        "." +
-        sign("sha256", Buffer.from(input), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")
-      )
-    },
-  }
-}
-
 function tokenParams(fields: Record<string, string>, target = profileTarget) {
   return new URLSearchParams({ ...fields, scope: target.scope, resource: `urn:kilo:service:${target.audience}` })
 }
-
-function retryAfter(value: string | null) {
-  if (!value) return 0
-  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
-  return Number.isNaN(ms) ? 0 : Math.max(0, ms)
-}
-
-async function retryUnavailable<T>(run: () => Promise<T>, deadline: number, signal: AbortSignal, wait: Wait) {
-  for (let retries = 0; ; retries++) {
-    signal.throwIfAborted()
-    try {
-      return await run()
-    } catch (error) {
-      if (
-        !(error instanceof OAuthError) ||
-        error.status !== 503 ||
-        error.code !== "temporarily_unavailable" ||
-        retries === 2
-      )
-        throw error
-      const delay = Math.max(1000 * (retries + 1), error.retryAfter)
-      if (delay >= deadline - Date.now()) throw error
-      await wait(delay, signal)
-    }
-  }
-}
-
-type Wait = (ms: number, signal: AbortSignal) => Promise<void>
 export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
@@ -789,6 +624,8 @@ export function client(
   }
 
   async function autoRoutingToken(grant: Grant, purpose: AutoRoutingPurpose, signal: AbortSignal) {
+    if (isWorkerPurpose(purpose) && managedAutoRoutingBase(env, source) === undefined)
+      throw new AccountError("Auto-routing is not available in this environment")
     const token = await accessToken(grant, purpose, signal)
     if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
       throw new AccountError("Unexpected Kilo grant binding")
@@ -814,6 +651,42 @@ export function client(
     return checked(Catalog, await json(response)).data.map((model) => model.id)
   }
 
+  // One purpose-scoped request: mint, re-verify the caller's generation fence, send with only the minted
+  // bearer (never a caller-supplied credential), then fence again before the response is handed back.
+  async function authorizedRequest(
+    grant: Grant,
+    purpose: Destination,
+    url: URL,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void | Promise<void>,
+    invalidateOnRefusal: boolean,
+  ) {
+    const token = await accessToken(grant, purpose, signal)
+    signal.throwIfAborted()
+    await check()
+    const headers = new Headers(init.headers)
+    headers.delete("x-api-key")
+    headers.delete("proxy-authorization")
+    headers.delete("cookie")
+    headers.set("Authorization", `Bearer ${token.access}`)
+    const response = await request(url.href, {
+      ...init,
+      headers,
+      redirect: "error",
+      signal,
+      ...secureFetch,
+    } satisfies BunFetchRequestInit)
+    try {
+      await check()
+    } catch (error) {
+      void response.body?.cancel().catch(() => undefined)
+      throw error
+    }
+    if (invalidateOnRefusal && (response.status === 401 || response.status === 403)) invalidate(grant, token)
+    return response
+  }
+
   async function gateway(
     grant: Grant,
     input: string,
@@ -830,66 +703,11 @@ export function client(
     ) {
       throw new AccountError("Kilo Gateway request has an unexpected destination")
     }
-    const token = await accessToken(grant, "gateway", signal)
-    signal.throwIfAborted()
-    await check()
-    const headers = new Headers(init.headers)
-    headers.delete("x-api-key")
-    headers.delete("proxy-authorization")
-    headers.delete("cookie")
-    headers.set("Authorization", `Bearer ${token.access}`)
-    const response = await request(url.href, {
-      ...init,
-      headers,
-      redirect: "error",
-      signal,
-      ...secureFetch,
-    } satisfies BunFetchRequestInit)
-    try {
-      await check()
-    } catch (error) {
-      void response.body?.cancel().catch(() => undefined)
-      throw error
-    }
-    if (response.status === 401 || response.status === 403) invalidate(grant, token)
-    return response
-  }
-
-  function onlyQuery(url: URL, keys: readonly string[]) {
-    return (
-      [...url.searchParams.keys()].every((item) => keys.includes(item)) &&
-      keys.every((item) => url.searchParams.getAll(item).length <= 1)
-    )
+    return authorizedRequest(grant, "gateway", url, init, signal, check, true)
   }
 
   function autoRoutingDestination(url: URL, method: string): AutoRoutingPurpose | undefined {
-    if (url.username || url.password || url.hash) return undefined
-    if (url.origin === new URL(where.api).origin) {
-      if (url.pathname === "/api/auto-routing/custom-routers" && !url.search)
-        return method === "GET" ? "read" : method === "POST" || method === "DELETE" ? "write" : undefined
-      if (url.pathname === "/api/auto-routing/platform-measurements" && method === "GET" && onlyQuery(url, ["router"]))
-        return "read"
-      if (
-        /^\/api\/auto-routing\/custom-routers\/[^/]+\/[^/]+\/client-entries$/.test(url.pathname) &&
-        (method === "POST" || (method === "DELETE" && onlyQuery(url, ["provider", "model"])))
-      )
-        return method === "POST" && url.search ? undefined : "write"
-      return undefined
-    }
-    const base = managedAutoRoutingBase(env, source)
-    if (!base || url.origin !== base || method !== "POST" || url.search) return undefined
-    switch (url.pathname) {
-      case "/v1/decide":
-        return "decide"
-      case "/v1/eval/plan":
-        return "evalPlan"
-      case "/v1/eval/case":
-        return "evalCase"
-      case "/v1/eval/result":
-        return "evalResult"
-      default:
-        return undefined
-    }
+    return resolveAutoRoutingDestination(url, method, new URL(where.api).origin, managedAutoRoutingBase(env, source))
   }
 
   async function autoRouting(
@@ -905,28 +723,7 @@ export function client(
       if (!managedAutoRoutingBase(env, source)) throw new AccountError("Auto routing is unavailable in staging")
       throw new AccountError("Kilo auto routing request has an unexpected destination")
     }
-    const token = await accessToken(grant, destination, signal)
-    signal.throwIfAborted()
-    await check()
-    const headers = new Headers(init.headers)
-    headers.delete("x-api-key")
-    headers.delete("proxy-authorization")
-    headers.delete("cookie")
-    headers.set("Authorization", `Bearer ${token.access}`)
-    const response = await request(url.href, {
-      ...init,
-      headers,
-      redirect: "error",
-      signal,
-      ...secureFetch,
-    } satisfies BunFetchRequestInit)
-    try {
-      await check()
-    } catch (error) {
-      void response.body?.cancel().catch(() => undefined)
-      throw error
-    }
-    return response
+    return authorizedRequest(grant, destination, url, init, signal, check, false)
   }
 
   async function authorizeGateway(
@@ -953,6 +750,7 @@ export function client(
     request.headers.delete("proxy-authorization")
     request.headers.delete("cookie")
     if (organization) request.headers.set(ORGANIZATION_HEADER, organization)
+    else request.headers.delete(ORGANIZATION_HEADER)
     request.headers.set("Authorization", `Bearer ${token.access}`)
     return token
   }
@@ -1005,120 +803,5 @@ export function client(
     organizations: clientContext,
     invalidate,
     forget,
-  }
-}
-
-export type Display = (
-  challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
-) => void
-
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
-type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
-
-async function loopback(
-  issuer: string,
-  scope: string,
-  jkt: string,
-  display: Display,
-  open: (url: string) => Promise<unknown>,
-  signal: AbortSignal,
-  org?: string,
-): Promise<AuthorizationCode | undefined> {
-  const state = randomBytes(32).toString("base64url")
-  const verifier = randomBytes(32).toString("base64url")
-  const callback = Promise.withResolvers<Callback>()
-  let consumed = false
-  let host = ""
-  const server = createServer((request, response) => {
-    const params = request.url?.startsWith(CALLBACK + "?")
-      ? new URLSearchParams(request.url.slice(CALLBACK.length + 1))
-      : undefined
-    const one = (name: string) => (params?.getAll(name).length === 1 ? params.get(name) : undefined)
-    const code = one("code")
-    const error = one("error")
-    const matches =
-      !consumed &&
-      request.method === "GET" &&
-      request.headers.host === host &&
-      one("state") === state &&
-      one("iss") === issuer
-    const valid =
-      matches &&
-      ((code && /^[A-Za-z0-9_-]+$/.test(code) && !params?.has("error")) ||
-        (error && /^[a-z_]+$/.test(error) && !params?.has("code")))
-    response.writeHead(valid ? 200 : 400, {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store",
-      Connection: "close",
-    })
-    if (!valid) {
-      response.end("Invalid Kilo sign-in callback.")
-      return
-    }
-    consumed = true
-    if (error) {
-      const blocked =
-        org !== undefined && error === "access_denied" && one("error_description") === "the account cannot authorize"
-      response.end(
-        blocked
-          ? "This account could not authorize the organization change. Return to Kilo for details."
-          : "Kilo authorization did not complete. Return to Kilo for details.",
-      )
-      callback.resolve({ kind: "error", error, blocked })
-      return
-    }
-    response.end(
-      org === undefined ? "Return to Kilo to finish signing in." : "Return to Kilo to finish changing organizations.",
-    )
-    if (code) callback.resolve({ kind: "code", code, receivedAt: Date.now() })
-  })
-  const listening = Promise.withResolvers<boolean>()
-  server.once("error", () => listening.resolve(false))
-  server.listen(0, LOOPBACK, () => listening.resolve(true))
-  if (!(await listening.promise)) return undefined
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(SIGN_IN_TIMEOUT)])
-  try {
-    const address = server.address()
-    if (!address || typeof address === "string") throw new AccountError("Kilo callback listener has no port")
-    host = LOOPBACK + ":" + address.port
-    const redirect = "http://" + host + CALLBACK
-    const params = new URLSearchParams({
-      scope,
-      client_id: CLIENT,
-      response_type: "code",
-      redirect_uri: redirect,
-      state,
-      code_challenge: digest(verifier),
-      code_challenge_method: "S256",
-      dpop_jkt: jkt,
-    })
-    if (org) params.set("org", org)
-    const url = issuer + "/authorize?" + params.toString()
-    display({ kind: "browser", url })
-    const ready = Promise.withResolvers<Callback | undefined>()
-    const abort = () =>
-      ready.reject(new AccountError(signal.aborted ? "Kilo sign-in cancelled" : "Kilo browser sign-in expired"))
-    if (deadline.aborted) abort()
-    else {
-      deadline.addEventListener("abort", abort, { once: true })
-      void callback.promise.then(ready.resolve)
-      void open(url).catch(() => ready.resolve(undefined))
-    }
-    const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
-    if (!result) return undefined
-    if (result.kind === "error") {
-      if (result.blocked)
-        throw new AccountError(
-          "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
-        )
-      if (result.error === "temporarily_unavailable")
-        throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
-      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied")
-      throw new AccountError("Kilo browser sign-in was refused")
-    }
-    return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }
-  } finally {
-    server.close()
-    server.closeAllConnections()
   }
 }

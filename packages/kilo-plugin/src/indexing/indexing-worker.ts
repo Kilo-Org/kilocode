@@ -13,6 +13,25 @@ type Entry = {
 const managers = new Map<string, Entry>()
 const context = new AsyncLocalStorage<string>()
 const queues = new Map<string, Promise<void>>()
+// Fresh managed Gateway bearers the host mints for this worker, by mint-request id. A mint never blocks
+// an embedding request for long: past the timeout the embedder falls back to its starting bearer.
+const mints = new Map<number, (token: string | undefined) => void>()
+let mintID = 0
+
+function requestMint(key: string): Promise<string | undefined> {
+  const id = ++mintID
+  const { promise, resolve } = Promise.withResolvers<string | undefined>()
+  const timer = setTimeout(() => {
+    mints.delete(id)
+    resolve(undefined)
+  }, 10_000)
+  mints.set(id, (token) => {
+    clearTimeout(timer)
+    resolve(token)
+  })
+  postMessage({ type: "mint-request", id, key })
+  return promise
+}
 
 function send(message: Result | Event) {
   postMessage(message)
@@ -61,12 +80,24 @@ async function init(request: Extract<Request, { method: "init" }>) {
     send({ type: "event", key: request.key, event: "telemetry", data })
   })
   managers.set(request.key, { manager, progress, telemetry })
-  await manager.initialize(request.input.config)
+  // A managed Gateway bearer expires minutes after the engine starts; remint it from the host at every
+  // embedding request. Only an account-minted key remints — a user's own `kilo.apiKey` stays static.
+  const config = request.input.config
+  if (config.embedderProvider === "kilo" && config.kiloRemint) {
+    config.kiloTokenProvider = () => requestMint(request.key)
+  }
+  await manager.initialize(config)
   send({ type: "result", id: request.id, method: "init", ok: true, value: status.normalizeIndexingStatus(manager) })
 }
 
 async function handle(request: Request) {
   try {
+    if (request.method === "mint-result") {
+      mints.get(request.input.mintID)?.(request.input.token)
+      mints.delete(request.input.mintID)
+      send({ type: "result", id: request.id, method: "mint-result", ok: true, value: undefined })
+      return
+    }
     if (request.method === "dispose") {
       await dispose(request.key)
       send({ type: "result", id: request.id, method: "dispose", ok: true, value: undefined })
@@ -90,6 +121,11 @@ async function handle(request: Request) {
 
 onmessage = (event: MessageEvent<Request>) => {
   const request = event.data
+  // A mint answer must never queue behind the init or search whose embedding request is waiting on it.
+  if (request.method === "mint-result") {
+    void context.run(request.key, () => handle(request))
+    return
+  }
   const prior = queues.get(request.key) ?? Promise.resolve()
   const task = prior.then(() => context.run(request.key, () => handle(request)))
   const queued = task.finally(() => {

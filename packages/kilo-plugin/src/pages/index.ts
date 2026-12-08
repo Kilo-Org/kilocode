@@ -62,6 +62,44 @@ export const KiloPagesPlugin = define<Scope.Scope>({
       if (!setting) return { state: "disabled", reason: "user" } satisfies Snapshot
       if (PagesConfig.manual(entries)) return { state: "manual" } satisfies Snapshot
     })
+    const dropHeld = () => {
+      if (!held) return
+      PagesToken.drop(held, deployment)
+      held = undefined
+      heldKey = undefined
+    }
+
+    // A token that is valid or simply expired does not need a mint now: the transport mints on demand. Neither
+    // branch mints a gateway bearer, so a settled load of an unchanged account costs no credential work.
+    const reusable = (force: boolean, sameIdentity: boolean) => {
+      if (force || !sameIdentity || !held) return undefined
+      const cached = PagesToken.peek(held, deployment).kind
+      if (registered && (cached === "valid" || cached === "none")) return current
+      if (current.state === "retrying" && (current.retryAt ?? 0) > Date.now()) return current
+      return undefined
+    }
+
+    // The legacy account shape for one identity, from a bearer bound to that identity: an account or
+    // organization change mid-mint drops the bearer instead of pairing it with this identity's server.
+    const mintAccount = (identity: KiloGatewayAccounts.Identity) =>
+      Effect.gen(function* () {
+        const bearer = yield* KiloGatewayAccounts.mint(directory, "pages", {
+          key: identity.key,
+          organizationID: identity.organizationID,
+        })
+        if (!bearer) return undefined
+        const account: KiloAccount.Info = {
+          token: bearer,
+          server: identity.server,
+          baseURL: identity.baseURL,
+          organizationID: identity.organizationID,
+        }
+        // A rotated bearer keys a new Pages token slot, exactly like a legacy token refresh always did.
+        const same = held !== undefined && PagesToken.key(held, deployment) === PagesToken.key(account, deployment)
+        if (!same) dropHeld()
+        return { account, same }
+      })
+
 
     const evaluate = (force: boolean) =>
       Effect.gen(function* () {
@@ -71,34 +109,14 @@ export const KiloPagesPlugin = define<Scope.Scope>({
         const found = yield* KiloGatewayAccounts.read(directory)
         if (found.state !== "signed_in") return { state: found.state } satisfies Snapshot
         const identity = found.account
-        const heldAccount = held
-        const sameIdentity = heldAccount !== undefined && heldKey === identity.key
+        const sameIdentity = held !== undefined && heldKey === identity.key
         // A different credential is a different account: forget the previous one's token, refusal and backoff now.
-        if (heldAccount && !sameIdentity) {
-          PagesToken.drop(heldAccount, deployment)
-          held = undefined
-          heldKey = undefined
-        }
-        const cached = sameIdentity ? PagesToken.peek(heldAccount, deployment).kind : undefined
-        // A token that is valid or simply expired does not need a mint now: the transport mints on demand. Neither
-        // branch mints a gateway bearer, so a settled load of an unchanged account costs no credential work.
-        if (!force && sameIdentity && registered && (cached === "valid" || cached === "none")) return current
-        if (!force && sameIdentity && current.state === "retrying" && (current.retryAt ?? 0) > Date.now()) return current
-        const bearer = yield* KiloGatewayAccounts.mint(directory, "pages")
-        if (!bearer) return { state: "signed_out" } satisfies Snapshot
-        const account: KiloAccount.Info = {
-          token: bearer,
-          server: identity.server,
-          baseURL: identity.baseURL,
-          organizationID: identity.organizationID,
-        }
-        // A rotated bearer keys a new Pages token slot, exactly like a legacy token refresh always did.
-        const same = held !== undefined && PagesToken.key(held, deployment) === PagesToken.key(account, deployment)
-        if (held && !same) {
-          PagesToken.drop(held, deployment)
-          held = undefined
-          heldKey = undefined
-        }
+        if (!sameIdentity) dropHeld()
+        const reuse = reusable(force, sameIdentity)
+        if (reuse) return reuse
+        const minted = yield* mintAccount(identity)
+        if (!minted) return { state: "signed_out" } satisfies Snapshot
+        const { account, same } = minted
         const failure = yield* PagesToken.get({ account, deployment, version: ctx.app.version }).pipe(
           Effect.match({ onSuccess: () => undefined, onFailure: (failure) => failure }),
         )
@@ -126,11 +144,7 @@ export const KiloPagesPlugin = define<Scope.Scope>({
         const key = ready && held ? PagesToken.key(held, deployment) : undefined
         // The connection belongs to the previous account: remove and add the entry so Pages starts a new session.
         const rekey = ready && registered && connectedKey !== undefined && connectedKey !== key
-        if (!ready && held) {
-          PagesToken.drop(held, deployment)
-          held = undefined
-          heldKey = undefined
-        }
+        if (!ready) dropHeld()
         current = next
         connectedKey = key
         if (rekey) {

@@ -78,6 +78,9 @@ function enrichKilo(input: Input, auth: KiloIndexingAuth) {
   return {
     ...input,
     kiloApiKey: input.kiloApiKey ?? auth.apiKey,
+    // Only a bearer the account minted for this engine start remints per request in the worker; a user's
+    // own configured key is a static credential and stays exactly as configured.
+    kiloRemint: input.kiloApiKey === undefined && auth.apiKey !== undefined,
     kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
     kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
   }
@@ -414,7 +417,16 @@ export class Runtime {
       .lancedb(cfgInput.vectorStoreProvider)
       .then(async () => {
         if (hit.disposed) return
-        const engine = IndexingWorker.create(dir, host.root, { status, telemetry, warning, log: output, failure })
+        const engine = IndexingWorker.create(dir, host.root, {
+          status,
+          telemetry,
+          warning,
+          log: output,
+          failure,
+          // The worker remints its managed Gateway bearer at every embedding request through the same
+          // account read that started the engine, so a long scan never rides an expired mint.
+          mint: async () => (await host.auth()).apiKey,
+        })
         base.engine = engine
         box.status = await engine.init(cfgInput, baseline)
         base.initialized = true

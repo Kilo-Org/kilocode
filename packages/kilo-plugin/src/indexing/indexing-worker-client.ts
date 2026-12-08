@@ -14,6 +14,8 @@ export namespace IndexingWorker {
     warning(warning: IndexingWarning): void
     log(event: Log): void
     failure(err: unknown): void
+    /** A fresh managed Gateway bearer for one embedding request; absent answers every mint with none. */
+    mint?(): Promise<string | undefined>
   }
 
   export type Driver = {
@@ -28,12 +30,14 @@ export namespace IndexingWorker {
     use(hooks: Hooks): void
     event(message: Event): void
     fail(err: unknown): void
+    mint(): Promise<string | undefined>
   }
 
   type Outgoing =
     | Omit<Extract<Request, { method: "init" }>, "id">
     | Omit<Extract<Request, { method: "search" }>, "id">
     | Omit<Extract<Request, { method: "dispose" }>, "id">
+    | Omit<Extract<Request, { method: "mint-result" }>, "id">
 
   type Channel = {
     task: Worker
@@ -73,6 +77,25 @@ export namespace IndexingWorker {
 
     state.task.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data
+      if (message.type === "mint-request") {
+        // The worker remints its managed Gateway bearer at the embedding-request boundary; answer out of
+        // band so the mint never waits on the request queue the embedding call itself occupies.
+        const host = state.hosts.get(message.key)
+        void Promise.resolve(host?.mint()).then(
+          (token) => {
+            if (state.stopped) return
+            state.task.postMessage({
+              type: "request",
+              id: state.id++,
+              key: message.key,
+              method: "mint-result",
+              input: { mintID: message.id, token },
+            } satisfies Request)
+          },
+          () => undefined,
+        )
+        return
+      }
       if (message.type === "event") {
         if (message.key) {
           state.hosts.get(message.key)?.event(message)
@@ -139,6 +162,10 @@ export namespace IndexingWorker {
         if (!active) return
         active = false
         callbacks.failure(err)
+      },
+      mint() {
+        if (!active || !callbacks.mint) return Promise.resolve(undefined)
+        return callbacks.mint().catch(() => undefined)
       },
       init(config, baselineDirectory) {
         active = true

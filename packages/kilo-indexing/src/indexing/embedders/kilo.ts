@@ -3,24 +3,33 @@ import { MAX_ITEM_TOKENS } from "../constants"
 import type { EmbedderInfo, EmbeddingResponse, IEmbedder } from "../interfaces/embedder"
 import { EMBEDDING_MODEL_UNAVAILABLE, isAccountWideValidationError } from "../shared/validation-helpers"
 import { Log } from "../../util/log"
-import { OpenAICompatibleEmbedder } from "./openai-compatible"
+import { OpenAICompatibleEmbedder, type EmbedderFetch } from "./openai-compatible"
 
 const log = Log.create({ service: "embedder-kilo" })
 
 export const KILO_INDEXING_FEATURE = "managed-indexing"
+
+/**
+ * How the embedder gets its Gateway bearer: a static key, a provider that mints a fresh one, or both (the
+ * static key is then only the fallback a failed mint leaves in place). A managed (UTS) account's bearer
+ * lives minutes, so a long-running engine must remint at the request boundary instead of holding the
+ * bearer it started with.
+ */
+export type KiloTokenProvider = () => Promise<string | undefined>
 
 export class KiloEmbedder implements IEmbedder {
   private readonly embedder: OpenAICompatibleEmbedder
   private readonly model: string
 
   constructor(input: {
-    apiKey: string
+    apiKey?: string
+    tokenProvider?: KiloTokenProvider
     baseUrl?: string
     organizationId?: string
     modelId?: string
     dimensions?: number
   }) {
-    if (!input.apiKey) throw new Error("Kilo API key is required for embedding.")
+    if (!input.apiKey && !input.tokenProvider) throw new Error("Kilo API key is required for embedding.")
 
     if (!input.modelId) throw new Error("Kilo embedding model is required.")
     this.model = input.modelId
@@ -28,13 +37,26 @@ export class KiloEmbedder implements IEmbedder {
       [HEADER_FEATURE]: KILO_INDEXING_FEATURE,
       ...(input.organizationId ? { [HEADER_ORGANIZATIONID]: input.organizationId } : {}),
     }
+    const provider = input.tokenProvider
+    // Every embedding HTTP request remints its bearer through the provider and overwrites whatever static
+    // key the client was constructed with; a mint that answers nothing leaves the static key untouched.
+    const reminting: EmbedderFetch | undefined = provider
+      ? async (request, init) => {
+          const token = await provider().catch(() => undefined)
+          if (!token) return globalThis.fetch(request, init)
+          const next = new Headers(init?.headers ?? (request instanceof Request ? request.headers : undefined))
+          next.set("authorization", `Bearer ${token}`)
+          next.delete("api-key")
+          return globalThis.fetch(request, { ...init, headers: next })
+        }
+      : undefined
 
     this.embedder = new OpenAICompatibleEmbedder(
       resolveKiloGatewayBaseUrl({ baseURL: input.baseUrl, token: input.apiKey }),
-      input.apiKey,
+      input.apiKey ?? "managed-account",
       this.model,
       MAX_ITEM_TOKENS,
-      { headers, dimensions: input.dimensions, embedderType: "kilo" },
+      { headers, dimensions: input.dimensions, embedderType: "kilo", ...(reminting ? { fetch: reminting } : {}) },
     )
   }
 
@@ -79,7 +101,8 @@ export type KiloEmbeddingModelProbe = {
 
 /** Check one catalog model against the Gateway, so a stale catalog default can be replaced before the engine starts. */
 export async function probeKiloEmbeddingModel(input: {
-  apiKey: string
+  apiKey?: string
+  tokenProvider?: KiloTokenProvider
   baseUrl?: string
   organizationId?: string
   modelId: string

@@ -8,7 +8,14 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, type ClientContextResult, type Grant, type PolicyGrant } from "../src/account/uts"
+import {
+  AccountError,
+  AutoRoutingReauthorizationRequired,
+  type ClientContextResult,
+  type Grant,
+  type PolicyGrant,
+} from "../src/account/uts"
+import { openAccountBrowser } from "../src/account/browser"
 import type { LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
@@ -26,6 +33,10 @@ class MemoryStore implements AccountStore {
   record: StoredAccountRecord | undefined
   pointer: string | null = null
   revoking = false
+  legacyCleanup: LegacyCleanup | null = null
+  lastLegacyCleanup: LegacyCleanup | undefined
+  recovery: "complete" | "incomplete" | "missing" = "complete"
+  cleared = false
   policies = new Map<string, { refresh: string; publicationVersion?: string }>()
 
   async metadata() {
@@ -33,7 +44,7 @@ class MemoryStore implements AccountStore {
       handle: this.pointer,
       revoking: this.revoking,
       accountId: this.record?.phase === "active" ? this.record.grant.sub : null,
-      legacyCleanup: null as LegacyCleanup | null,
+      legacyCleanup: this.legacyCleanup,
     }
   }
 
@@ -54,14 +65,17 @@ class MemoryStore implements AccountStore {
     return this.record
   }
 
-  async write(record: StoredAccountRecord) {
+  async write(record: StoredAccountRecord, _signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
+    this.lastLegacyCleanup = legacyCleanup
+    this.legacyCleanup = legacyCleanup ?? null
     return this.pointer
   }
 
   async clear() {
+    this.cleared = true
     this.record = undefined
     this.pointer = null
     this.revoking = false
@@ -93,7 +107,7 @@ class MemoryStore implements AccountStore {
       grants.push({ sid, refresh: entry.refresh })
     }
     if (active) grants.push(active)
-    return { grants, recovery: "complete" as const, failed: false }
+    return { grants, recovery: this.recovery, failed: false }
   }
 
   seed(record: StoredAccountRecord) {
@@ -107,7 +121,14 @@ function setup() {
   const store = new MemoryStore()
   const revoked: string[] = []
   const issued: PolicyGrant[] = []
-  const state: { denied: boolean; context?: ClientContextResult; policyOrigin?: string } = { denied: false }
+  const state: {
+    denied: boolean
+    context?: ClientContextResult
+    contexts: ClientContextResult[]
+    policyOrigin?: string
+    open?: (url: string) => Promise<unknown>
+    autoRoutingReauthorize: boolean
+  } = { denied: false, contexts: [], autoRoutingReauthorize: false }
   const oauth: AccountClient = {
     async acquire() {
       throw new AccountError("unused fixture acquire")
@@ -131,7 +152,8 @@ function setup() {
       revoked.push(refresh)
     },
     forget() {},
-    async acquirePolicy(org, grant, display, _open, acquireSignal, receive) {
+    async acquirePolicy(org, grant, display, open, acquireSignal, receive) {
+      state.open = open
       acquireSignal.throwIfAborted()
       const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
       issued.push(policy)
@@ -141,12 +163,17 @@ function setup() {
         throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
       return policy
     },
+    async autoRoutingToken() {
+      if (state.autoRoutingReauthorize) throw new AutoRoutingReauthorizationRequired()
+      return { access: "fixture-auto-routing", expiresAt: Date.now() + 60_000 }
+    },
   }
-  // The issuer-context reads exist only while a test installs one, so the older selection tests keep exercising
-  // a driver without the read exactly as before.
   Object.defineProperty(oauth, "organizations", {
     configurable: true,
-    get: () => (state.context ? async () => state.context! : undefined),
+    get: () =>
+      state.context || state.contexts.length
+        ? async () => (state.contexts.length ? state.contexts.shift()! : state.context!)
+        : undefined,
   })
   Object.defineProperty(oauth, "policy", {
     configurable: true,
@@ -341,4 +368,102 @@ test("a managed organization whose policy does not verify as managed is revoked 
   expect(revoked).toEqual([issued[0]!.refresh])
   expect(store.record).toEqual({ phase: "active", grant })
   expect(await account.organization()).toBeNull()
+})
+
+test("setOrganization opens the account browser by default when no interaction is given", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  await account.setOrganization(randomUUID(), signal)
+  expect(state.open).toBe(openAccountBrowser)
+})
+
+test("eligibility lost during browser authorization revokes the issued grant and publishes nothing", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  const locked = randomUUID()
+  store.seed({ phase: "active", grant })
+  state.contexts = [
+    issuerContext({ enrolled: [{ id: org, managed: false }] }),
+    issuerContext({ enrolled: [{ id: org, managed: false }, { id: locked, managed: true }], locked }),
+  ]
+  await expect(account.setOrganization(org, signal)).rejects.toMatchObject({ reason: "denied" })
+  expect(revoked).toContain(issued[0]!.refresh)
+  expect(store.record).toEqual({ phase: "active", grant })
+  expect(await account.organization()).toBeNull()
+})
+
+test("publishing an organization preserves pending legacy cleanup", async () => {
+  const { store, account } = setup()
+  const cleanup = { database: "/tmp/fixture-legacy.db", ids: ["legacy-row"] }
+  store.seed({ phase: "active", grant: grantFor() })
+  store.legacyCleanup = cleanup
+  await account.setOrganization(randomUUID(), signal)
+  expect(store.lastLegacyCleanup).toEqual(cleanup)
+  expect((await store.metadata()).legacyCleanup).toEqual(cleanup)
+})
+
+test("logout refuses to clear when policy revocation recovery is incomplete", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: randomUUID() }
+  store.seed({ phase: "active", grant, policy })
+  store.recovery = "incomplete"
+  await expect(account.logout(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
+  expect(store.cleared).toBe(false)
+  expect(store.pointer).not.toBeNull()
+})
+
+test("a committed organization switch returns revocationPending instead of hiding the commit", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  const previous: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: randomUUID() }
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: previous })
+  state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  store.recovery = "incomplete"
+  const result = await account.setOrganization(org, signal)
+  expect(result.organization).toBe(org)
+  expect(result.accountVersion).toEqual(expect.any(String))
+  expect(result.revocationPending).toBe(true)
+  expect(store.record?.phase === "active" ? store.record.policy?.org : undefined).toBe(org)
+})
+
+test("statusSnapshot pairs the organization with the same account version", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
+  store.seed({ phase: "active", grant, policy })
+  const version = (await account.profile(signal)).accountVersion
+  await expect(account.statusSnapshot(signal)).resolves.toMatchObject({
+    state: "signed_in",
+    version,
+    organizationID: org,
+  })
+})
+
+test("organizations fetches the profile under the same fence when the context omits it", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
+  store.seed({ phase: "active", grant, policy })
+  const context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  state.context = { state: context.state, account: context.account, expiresAt: context.expiresAt }
+  const result = await account.organizations(undefined, signal)
+  expect(result.profile).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+  expect(result.organizationID).toBe(org)
+  expect(result.selectedOrganizationId).toBe(org)
+  expect(result.accountVersion).toEqual(expect.any(String))
+})
+
+test("auto-routing reauthorization keeps its reason and recovery message", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  state.autoRoutingReauthorize = true
+  const version = (await account.profile(signal)).accountVersion
+  const error = await account.autoRoutingToken(version, "decide", signal).catch((value: unknown) => value)
+  expect(error).toMatchObject({ reason: "reauthorize_required" })
+  expect(error instanceof Error ? error.message : "").toContain("kilo account logout")
 })

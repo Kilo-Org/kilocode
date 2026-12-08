@@ -5,13 +5,19 @@ import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Effect, Option, Stream, type Scope } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
-import { ManagedAccount } from "./managed"
+import { ManagedAccount, type ManagedOrganizations } from "./managed"
 
 // The organization permission policy of the managed account (v1 `managed-context.ts`): while an organization is
 // selected, its member policy is read from `/api/organizations/<id>/policy/permission` with a
 // `kilo-api:permission-policy.read` bearer the driver mints from the policy grant, and enforced at the
 // permission boundary. This plugin is credentialless like the rest of the managed surface: it only ever holds
 // the short-lived mint the driver hands it for one policy read.
+//
+// Failing closed is the default, not an error path: `personal` is published only for an explicit sign-out or a
+// personal account the issuer context verifies as eligible (available, no locked organization, a personal
+// account exists). Every unknown — a pending or failed status, a thrown status/organization read, a locked or
+// org-only account that has not selected its organization, an unverifiable or expired policy — publishes
+// `unavailable`, which denies tool work and removes every non-Kilo (BYOK) provider until a policy verifies.
 
 export interface OrganizationPolicyFlags {
   readonly disableAutoApprove: boolean
@@ -21,12 +27,14 @@ export interface OrganizationPolicyFlags {
 }
 
 /**
- * What one Location knows about its organization policy. `personal` imposes nothing. `unavailable` is an
- * organization whose policy could not be verified: work under it fails closed, exactly as on v1.
+ * What one Location knows about its organization policy. `personal` imposes nothing and is only ever a verified
+ * personal account (or an explicit sign-out). `unavailable` means policy could not be verified for the current
+ * signed-in state: work under it fails closed, exactly as on v1. Its organization/version are `null` while the
+ * blocking organization is not known yet (for example a locked account before its context loads).
  */
 export type OrganizationPolicySnapshot =
   | { readonly state: "personal" }
-  | { readonly state: "unavailable"; readonly organizationID: string; readonly accountVersion: string }
+  | { readonly state: "unavailable"; readonly organizationID: string | null; readonly accountVersion: string | null }
   | {
       readonly state: "active" | "disabled"
       readonly organizationID: string
@@ -35,6 +43,10 @@ export type OrganizationPolicySnapshot =
       readonly flags: OrganizationPolicyFlags
       /** Whether unattended/auto-approve style work stays allowed (`unrestricted_mode` and `disable_auto_approve`). */
       readonly unrestricted: boolean
+      /** When the cloud last validated this policy document. */
+      readonly validatedAt?: number
+      /** `min(token expiry, validatedAt + max_age_seconds)`: at or after it the snapshot no longer authorizes. */
+      readonly expiresAt?: number
     }
 
 const snapshots = new Map<string, OrganizationPolicySnapshot>()
@@ -54,10 +66,42 @@ export function flagsOf(policy: KiloPermissionPolicy.MemberPolicy): Organization
   }
 }
 
+// v2 renamed the tools the cloud policy still names by their v1 ids: the shell tool is `shell` here and `bash`
+// in the policy document (its shell profiles only apply to tool `bash`), and the subagent tool is `subagent`
+// here and `task` there. Every other v2 tool plugin keeps its v1 name.
+const POLICY_TOOL: Readonly<Record<string, string>> = { shell: "bash", subagent: "task" }
+const V2_TOOLS: Readonly<Record<string, readonly string[]>> = { bash: ["shell", "bash"], task: ["subagent", "task"] }
+
+/** The cloud policy tool name for a v2 permission action. */
+export function policyTool(action: string): string {
+  return POLICY_TOOL[action] ?? action
+}
+
+/**
+ * The shell profile a `shell` evaluation runs under. Tool metadata naming the shell wins; otherwise the
+ * platform decides (PowerShell on Windows, a POSIX shell elsewhere), and a platform with neither is
+ * `unsupported`, which the policy evaluator denies whenever a shell profile is configured.
+ */
+export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPermissionPolicy.PolicyShell["kind"] {
+  const named = [event.metadata?.shell, event.metadata?.shellKind, event.metadata?.shell_kind].find(
+    (value) => typeof value === "string" && value.length > 0,
+  )
+  if (typeof named === "string") {
+    const name = named.toLowerCase()
+    if (name.includes("powershell") || name.includes("pwsh")) return "powershell"
+    if (name.includes("bash") || name.includes("zsh") || /(^|\/)sh$/.test(name)) return "bash"
+    return "unsupported"
+  }
+  if (process.platform === "win32") return "powershell"
+  if (process.platform === "darwin" || process.platform === "linux") return "bash"
+  return "unsupported"
+}
+
 /**
  * The member policy as v2 `ManagedPolicy` statements (`tool.use` deny rules), for consumers that speak that
  * seam. `ask` has no statement form, so only denies project here; the permission hook below applies the full
- * allow/ask/deny decision through `KiloPermissionPolicy.decide`.
+ * allow/ask/deny decision through `KiloPermissionPolicy.decide`. A cloud `bash`/`task` deny projects onto both
+ * the v2 action (`shell`/`subagent`) and the cloud name, so no consumer spelling slips past it.
  */
 export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPolicy.Info[] {
   if (!policy.managed) return []
@@ -66,23 +110,22 @@ export function statements(policy: KiloPermissionPolicy.MemberPolicy): ConfigPol
     resource: `${tool}:${resource}`,
     effect: "deny",
   })
+  const denies = (tool: string, resources: readonly string[]) =>
+    (V2_TOOLS[tool] ?? [tool]).flatMap((name) => resources.map((resource) => deny(name, resource)))
   return (policy.policy.agent_permissions?.layers ?? []).flatMap((layer) => {
-    const tools = Object.entries(layer.tools ?? {}).flatMap(([tool, rule]) =>
-      typeof rule === "string"
-        ? rule === "deny"
-          ? [deny(tool, "*")]
-          : []
-        : [
-            ...rule.rules.filter((item) => item.action === "deny").map((item) => deny(tool, item.pattern)),
-            ...(rule.fallback === "deny" ? [deny(tool, "*")] : []),
-          ],
-    )
+    const tools = Object.entries(layer.tools ?? {}).flatMap(([tool, rule]) => {
+      if (typeof rule === "string") return rule === "deny" ? denies(tool, ["*"]) : []
+      return denies(tool, [
+        ...rule.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
+        ...(rule.fallback === "deny" ? ["*"] : []),
+      ])
+    })
     const shell = Object.values(layer.shell ?? {}).flatMap((profile) =>
       profile
-        ? [
-            ...profile.rules.filter((item) => item.action === "deny").map((item) => deny("bash", item.pattern)),
-            ...(profile.fallback === "deny" ? [deny("bash", "*")] : []),
-          ]
+        ? denies("bash", [
+            ...profile.rules.filter((item) => item.action === "deny").map((item) => item.pattern),
+            ...(profile.fallback === "deny" ? ["*"] : []),
+          ])
         : [],
     )
     return [...tools, ...shell]
@@ -93,27 +136,35 @@ const deniedMessage = "Blocked by your organization's policy"
 const unavailableMessage = "Your organization's policy could not be verified, so this action is blocked."
 
 /** Apply one settled snapshot to a permission evaluation. Only ever restricts: a policy `allow` never widens a deny decided elsewhere. */
-export function evaluate(snapshot: OrganizationPolicySnapshot, event: PermissionEvaluation) {
+export function evaluate(snapshot: OrganizationPolicySnapshot, event: PermissionEvaluation, now = Date.now()) {
   if (snapshot.state === "personal") return
-  if (snapshot.state === "unavailable") {
+  if (snapshot.state === "unavailable" || (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt)) {
     event.effect = "deny"
     event.message = unavailableMessage
     return
   }
   if (snapshot.state === "disabled") return
   if (event.effect === "deny") return
+  const tool = policyTool(event.action)
   const decision = KiloPermissionPolicy.decide(
     snapshot.policy,
     {
-      tool: event.action,
+      tool,
       resources: event.resources,
-      ...(event.action === "bash"
-        ? { shell: { kind: "bash" as const, commands: event.resources, uncertain: event.resources.length === 0 } }
+      ...(tool === "bash"
+        ? { shell: { kind: shellKind(event), commands: event.resources, uncertain: event.resources.length === 0 } }
         : {}),
     },
     Wildcard.match,
   )
   if (decision === "deny") {
+    event.effect = "deny"
+    event.message = deniedMessage
+    return
+  }
+  // Nobody is present to answer an `ask`: left as `ask`, the unattended rules could promote it back to `allow`,
+  // so an approval-requiring policy denies outright instead of asking no one.
+  if (event.unattended !== undefined && (decision === "ask" || (!snapshot.unrestricted && decision !== "allow"))) {
     event.effect = "deny"
     event.message = deniedMessage
     return
@@ -138,6 +189,47 @@ const policyOs =
 
 const client = KiloPermissionPolicy.createPolicyClient()
 
+/** One driver call as a settled outcome, so a throw is told apart from a legitimate empty answer. */
+function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
+  return Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
+    Effect.match({
+      onFailure: () => ({ ok: false as const }),
+      onSuccess: (value) => ({ ok: true as const, value }),
+    }),
+  )
+}
+
+/**
+ * Whether the issuer client context carried on the organizations answer (`context` on the CLI driver)
+ * verifies a personal account: available, no locked organization, a personal account exists.
+ * `undefined` when the driver carries no such context and the typed fields decide alone.
+ */
+function contextAllowsPersonal(orgs: ManagedOrganizations): boolean | undefined {
+  if (orgs.context !== undefined) {
+    const state = orgs.context.state
+    return (
+      state.status === "available" &&
+      (state.lockedOrganizationId === undefined || state.lockedOrganizationId === null) &&
+      state.lockedOrganization === undefined &&
+      (state.hasPersonalAccount === undefined || state.hasPersonalAccount === true)
+    )
+  }
+  const raw: unknown = orgs
+  if (typeof raw !== "object" || raw === null || !("clientContext" in raw)) return undefined
+  const context: unknown = raw.clientContext
+  const state: unknown =
+    typeof context === "object" && context !== null && "state" in context ? context.state : context
+  if (typeof state !== "object" || state === null) return false
+  return (
+    "status" in state &&
+    state.status === "available" &&
+    "lockedOrganizationId" in state &&
+    state.lockedOrganizationId === null &&
+    "hasPersonalAccount" in state &&
+    state.hasPersonalAccount === true
+  )
+}
+
 export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
   id: "kilocode.gateway.organization-policy",
   effect: Effect.fn(function* (ctx) {
@@ -147,6 +239,9 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     const directory = ctx.location.directory
     const run = Effect.runForkWith(yield* Effect.context<never>())
     let current: OrganizationPolicySnapshot = organizationPolicySnapshot(directory)
+    // Fences every in-flight load: bumped when a load starts (sign-in, sign-out, organization or account switch
+    // all arrive as a fresh load) and on teardown, so a completion from a superseded generation never publishes.
+    let generation = 0
     let loading: string | undefined
 
     const publish = (next: OrganizationPolicySnapshot) =>
@@ -154,80 +249,146 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         const changed = JSON.stringify(current) !== JSON.stringify(next)
         current = next
         snapshots.set(directory, next)
-        // A newly applied (or lifted) BYOK restriction reshapes the provider inventory.
+        // A newly applied (or lifted) BYOK restriction reshapes the provider inventory before work continues.
         if (changed) yield* ctx.provider.reload()
       })
 
-    const load = Effect.gen(function* () {
-      const status = yield* Effect.tryPromise({
-        try: (signal) => account.status(signal),
-        catch: (error) => error,
-      }).pipe(Effect.orElseSucceed(() => undefined))
-      if (status?.state !== "signed_in" || status.version === undefined) return yield* publish({ state: "personal" })
-      const accountVersion = status.version
-      const organizationID = account.organization
-        ? yield* Effect.tryPromise({ try: () => account.organization!(), catch: (error) => error }).pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null
-      if (!organizationID) return yield* publish({ state: "personal" })
-      if (
-        current.state !== "personal" &&
-        current.organizationID === organizationID &&
-        current.accountVersion === accountVersion
-      )
-        return
-      const key = `${organizationID}:${accountVersion}`
-      if (loading === key) return
-      loading = key
-      // Fail closed from the moment the organization is known until its policy verifies.
-      yield* publish({ state: "unavailable", organizationID, accountVersion })
-      const mint = account.policyToken
-      const token = mint
-        ? yield* Effect.tryPromise({ try: (signal) => mint(signal), catch: (error) => error }).pipe(
-            Effect.orElseSucceed(() => undefined),
-          )
-        : undefined
-      const result = token
-        ? yield* Effect.promise(() =>
-            client.get(
-              {
-                origin: token.origin,
-                organization: token.organization,
-                account: token.accountVersion,
-                token: token.access,
-                os: policyOs,
-                grantVersion: token.accountVersion,
-              },
-              () => Promise.resolve(loading === key),
-              true,
-            ),
-          )
-        : undefined
-      if (loading !== key) return
-      loading = undefined
-      if (
-        !result ||
-        result.status !== "ok" ||
-        Date.now() >= result.entry.validatedAt + result.entry.policy.max_age_seconds * 1000
-      )
-        return yield* publish({ state: "unavailable", organizationID, accountVersion })
-      const policy = result.entry.policy
-      const flags = flagsOf(policy)
-      yield* publish({
-        state: policy.managed ? "active" : "disabled",
-        organizationID,
-        accountVersion,
-        policy,
-        flags,
-        unrestricted: KiloPermissionPolicy.unrestricted(policy) && !flags.disableAutoApprove,
+    const failClosed = (organizationID: string | null, accountVersion: string | null) =>
+      publish({ state: "unavailable", organizationID, accountVersion })
+
+    const keep = () =>
+      current.state === "personal"
+        ? { organizationID: null, accountVersion: null }
+        : { organizationID: current.organizationID, accountVersion: current.accountVersion }
+
+    // A selected personal account (`organizationID === null`) is `personal` only when the issuer context
+    // verifies it: a locked, access-blocked, conflicted or org-only account fails closed until its required
+    // organization is selected and that organization's policy verifies.
+    const verifyPersonal = (gen: number, accountVersion: string) =>
+      Effect.gen(function* () {
+        if (!account.organizations) return yield* failClosed(null, accountVersion)
+        const found = yield* attempt((signal) => account.organizations!(false, signal))
+        if (gen !== generation) return
+        if (!found.ok) return yield* failClosed(null, accountVersion)
+        const orgs = found.value
+        if (orgs.accountVersion !== accountVersion) return yield* failClosed(null, accountVersion)
+        // The two reads disagree about the selection: trust neither and fail closed on the named organization.
+        if (orgs.selectedOrganizationId) return yield* failClosed(orgs.selectedOrganizationId, accountVersion)
+        if (contextAllowsPersonal(orgs) === false)
+          return yield* failClosed(orgs.lockedOrganizationId, accountVersion)
+        if (orgs.lockedOrganizationId !== null) return yield* failClosed(orgs.lockedOrganizationId, accountVersion)
+        if (orgs.hasPersonalAccount !== true)
+          return yield* failClosed(orgs.organizations[0]?.id ?? null, accountVersion)
+        yield* publish({ state: "personal" })
       })
+
+    // The selection still live after an async policy read, so a token or policy minted for a superseded
+    // organization/account generation is never published as the current one.
+    const stillLive = (organizationID: string, accountVersion: string) =>
+      Effect.gen(function* () {
+        const status = yield* attempt((signal) => account.status(signal))
+        if (!status.ok || status.value.state !== "signed_in" || status.value.version !== accountVersion) return false
+        if (!account.organization) return false
+        const selected = yield* attempt(() => account.organization!())
+        return selected.ok && selected.value === organizationID
+      })
+
+    // One verified policy read for a fenced generation: the snapshot it settles on, `unavailable` on every
+    // failure to prove the token and the policy still belong to the live selection.
+    const fetchSnapshot = (gen: number, key: string, organizationID: string, accountVersion: string) =>
+      Effect.gen(function* () {
+        const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
+        if (!account.policyToken) return blocked
+        const minted = yield* attempt((signal) => account.policyToken!(signal))
+        if (gen !== generation || !minted.ok) return blocked
+        const token = minted.value
+        if (
+          token.organization !== organizationID ||
+          token.accountVersion !== accountVersion ||
+          Date.now() >= token.expiresAt
+        )
+          return blocked
+        const result = yield* Effect.promise(() =>
+          client.get(
+            {
+              origin: token.origin,
+              organization: token.organization,
+              account: token.accountVersion,
+              token: token.access,
+              os: policyOs,
+              grantVersion: token.accountVersion,
+            },
+            () => Promise.resolve(gen === generation && loading === key),
+            true,
+          ),
+        )
+        if (gen !== generation) return blocked
+        if (!(yield* stillLive(organizationID, accountVersion))) return blocked
+        if (!result || result.status !== "ok") return blocked
+        const policy = result.entry.policy
+        const validatedAt = result.entry.validatedAt
+        const expiresAt = Math.min(token.expiresAt, validatedAt + policy.max_age_seconds * 1000)
+        if (Date.now() >= expiresAt) return blocked
+        const flags = flagsOf(policy)
+        const settled: OrganizationPolicySnapshot = {
+          state: policy.managed ? "active" : "disabled",
+          organizationID,
+          accountVersion,
+          policy,
+          flags,
+          unrestricted: KiloPermissionPolicy.unrestricted(policy) && !flags.disableAutoApprove,
+          validatedAt,
+          expiresAt,
+        }
+        return settled
+      })
+
+    const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
+      Effect.gen(function* () {
+        const fresh =
+          (current.state === "active" || current.state === "disabled") &&
+          current.organizationID === organizationID &&
+          current.accountVersion === accountVersion &&
+          (current.expiresAt === undefined || Date.now() < current.expiresAt)
+        // `unavailable` never short-circuits: every load may retry it. A verified snapshot serves until expiry.
+        if (fresh) return
+        const key = `${organizationID}:${accountVersion}`
+        if (loading === key) return
+        loading = key
+        // Fail closed from the moment the organization is known until its policy verifies.
+        yield* failClosed(organizationID, accountVersion)
+        const next = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
+        if (gen !== generation) return
+        loading = undefined
+        yield* publish(next)
+      })
+
+    const load = Effect.gen(function* () {
+      const gen = ++generation
+      loading = undefined
+      const found = yield* attempt((signal) => account.status(signal))
+      if (gen !== generation) return
+      if (!found.ok) return yield* failClosed(keep().organizationID, keep().accountVersion)
+      const status = found.value
+      // Only an explicit sign-out is `personal` without further verification.
+      if (status.state === "signed_out") return yield* publish({ state: "personal" })
+      if (status.state !== "signed_in" || status.version === undefined)
+        return yield* failClosed(keep().organizationID, keep().accountVersion)
+      const accountVersion = status.version
+      if (!account.organization) return yield* failClosed(null, accountVersion)
+      const selected = yield* attempt(() => account.organization!())
+      if (gen !== generation) return
+      if (!selected.ok) return yield* failClosed(null, accountVersion)
+      if (selected.value === null) return yield* verifyPersonal(gen, accountVersion)
+      yield* loadPolicy(gen, selected.value, accountVersion)
     }).pipe(Effect.catchCause(() => Effect.void))
 
     yield* load
     const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        generation++
+        loading = undefined
         unsubscribe()
         if (snapshots.get(directory) === current) snapshots.delete(directory)
       }),
@@ -238,9 +399,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       Effect.forkScoped,
     )
 
-    // `disable_client_byok`: only the Kilo Gateway may serve inference (v1 `managed-inference.ts`).
+    // While policy is unverified (`unavailable` or expired) or `disable_client_byok` applies, only the Kilo
+    // Gateway may serve inference (v1 `managed-inference.ts`): every non-Kilo provider leaves the inventory,
+    // and `publish` reloads providers synchronously on every state change so none can serve in between.
     yield* ctx.provider.transform((editor) => {
-      if (current.state !== "active" || !current.flags.disableClientByok) return
+      const blocked =
+        current.state === "unavailable" ||
+        ((current.state === "active" || current.state === "disabled") &&
+          current.expiresAt !== undefined &&
+          Date.now() >= current.expiresAt) ||
+        (current.state === "active" && current.flags.disableClientByok)
+      if (!blocked) return
       for (const record of editor.list()) {
         if (record.provider.id !== "kilo") editor.remove(record.provider.id)
       }

@@ -41,9 +41,7 @@ import { KiloGatewayAccounts } from "../gateway/accounts"
 type Item = BrowserPermission.Item
 
 /** The policy cache key: one gateway answering for another's organization is not the same policy. */
-export function policyKey(server: string, organizationID: string) {
-  return `${server}:${organizationID}`
-}
+export const policyKey = (server: string, organizationID: string) => `${server}:${organizationID}`
 
 /** How long an organization policy is reused before the cloud is asked again. */
 const POLICY_TTL = 60_000
@@ -60,17 +58,19 @@ function policy(directory: string, endpoint?: string) {
     const account = found.account
     const id = account.organizationID
     if (!id) return undefined
-    const key = policyKey(account.baseURL, id)
+    // Browser policy lives on the Kilo API (`account.server`), not the AI gateway the inference baseURL names.
+    const key = policyKey(account.server, id)
     const cached = policies.get(key)
     if (cached && cached.expires > Date.now()) return cached.value
-    // The bearer is minted only on a cache miss: a managed account has no static token to read.
-    const token = yield* KiloGatewayAccounts.mint(directory, "browser-policy")
+    // The bearer is minted only on a cache miss: a managed account has no static token to read. The mint is
+    // bound to the identity read above, so it can never be paired with another account's organization.
+    const token = yield* KiloGatewayAccounts.mint(directory, "browser-policy", { key: account.key, organizationID: id })
     if (!token) return undefined
     const value = yield* KiloBrowserPolicy.get({
-      server: account.baseURL,
+      server: account.server,
       token,
       organizationID: id,
-      ...(endpoint ? { endpoint } : { endpoint: account.baseURL }),
+      endpoint: endpoint ?? account.server,
     })
     policies.set(key, { value, expires: Date.now() + POLICY_TTL })
     return value
@@ -97,9 +97,8 @@ export function grantsFor(session: string) {
   return created
 }
 
-function textOf(result: CallResult) {
-  return result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n")
-}
+const textOf = (result: CallResult) =>
+  result.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n\n")
 
 /**
  * Model-facing failures: a tool error the model can act on, never a transport state. An unavailable backend keeps its
@@ -235,14 +234,9 @@ export function authorize(
 }
 
 /** Clear every remembered grant. The test seam for this module-level cache. */
-export function resetGrants() {
-  GRANTS.clear()
-}
-
+export const resetGrants = () => GRANTS.clear()
 /** Release a session's grants when it is deleted. */
-export function forgetGrants(session: string) {
-  GRANTS.delete(session)
-}
+export const forgetGrants = (session: string) => void GRANTS.delete(session)
 
 /** The note that says the action already ran and only reading its page was refused. */
 export function withheldRefusal(origin: string): string {
@@ -883,16 +877,25 @@ export const KiloBrowserToolsPlugin = define<BrowserHub.Service | Scope.Scope>({
       live.browser = yield* settings(config)
       live.organization = yield* policy(ctx.location.directory)
     })
+    // Built lazily: the reload only reaches `ctx.tool` and `ctx.skill` when a config edit or an account change
+    // actually fires it, so plugin start never depends on the reload seams.
+    const reload = read.pipe(
+      Effect.andThen(Effect.suspend(() => ctx.tool.reload())),
+      Effect.andThen(Effect.suspend(() => ctx.skill.reload())),
+      Effect.catchCause((cause) => Effect.logError("failed to reload the browser tools", { cause })),
+    )
     yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
-      Stream.runForEach(() =>
-        read.pipe(
-          Effect.andThen(ctx.tool.reload()),
-          Effect.andThen(ctx.skill.reload()),
-          Effect.catchCause((cause) => Effect.logError("failed to reload the browser tools", { cause })),
-        ),
-      ),
+      Stream.runForEach(() => reload),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // An organization switch or sign-out settles as an account change, not a config edit: drop every cached
+    // policy and rebuild at once, so `browserControl` enforcement never lags the account it belongs to.
+    const fork = Effect.runForkWith(yield* Effect.context<never>())
+    const unsubscribe = KiloGatewayAccounts.subscribe(ctx.location.directory, () => {
+      policies.clear()
+      fork(reload)
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
     yield* read
 
     // What a settings editor shows before it offers a backend: whether the Playwright one has a browser to start, the

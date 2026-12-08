@@ -61,6 +61,27 @@ export function route(event: Route, input: RouteInput) {
   }).pipe(Effect.orDie)
 }
 
+/**
+ * The `onClient` of one Gateway plugin: the first client pick a provider serves installs the response
+ * stamp for that provider (through the caller's scoped `register`), and later picks reuse it, so providers
+ * that never serve a client pick keep the plain request path.
+ */
+export function stampOnce<E>(
+  routes: RouteInput["routes"],
+  register: (
+    providerID: string,
+    handler: (event: SessionHooks["http.response"]) => Effect.Effect<void>,
+  ) => Effect.Effect<void, E>,
+) {
+  const stamped = new Set<string>()
+  return (providerID: string) =>
+    stamped.has(providerID)
+      ? Effect.void
+      : Effect.sync(() => stamped.add(providerID)).pipe(
+          Effect.andThen(register(providerID, (event) => Effect.sync(() => stamp(event, routes)))),
+        )
+}
+
 // A client pick runs on the owner's own provider, so the served model cannot come from a Gateway response. As on v1,
 // record the model the provider reports, else the routed model: stamp it on the usage, as the Gateway stream does, so
 // the step stores it as the routed model.

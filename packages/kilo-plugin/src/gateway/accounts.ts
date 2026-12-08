@@ -40,16 +40,24 @@ export type State =
   | { readonly state: "signed_out" }
   | { readonly state: "signed_in"; readonly account: Identity }
 
+/** The identity a consumer already read, which a mint must still belong to when it lands. */
+export interface Expected {
+  readonly key: string
+  readonly organizationID: string | null
+}
+
 /**
  * An account provider, registered per Location by the plugin that owns the credential. Both members must be total:
  * a failed or defecting `read`/`mint` is read by the registry as "no account" / "no bearer", never as an error a
  * consumer has to handle. `read` must not mint — consumers call it to learn the identity and organization cheaply.
+ * `mint` receives the identity the consumer read (`expected`) when it has one and must answer `undefined` when the
+ * account or organization no longer matches it, so a bearer is never paired with another identity's server or org.
  * `peek` is only for a provider that already holds a static credential (the legacy Gateway login); it backs the
  * synchronous `get` snapshot. A managed provider omits it, because it cannot mint synchronously.
  */
 export interface Provider {
   readonly read: () => Effect.Effect<Identity | undefined>
-  readonly mint: (purpose: Purpose) => Effect.Effect<string | undefined>
+  readonly mint: (purpose: Purpose, expected?: Expected) => Effect.Effect<string | undefined>
   readonly peek?: () => KiloAccount.Info | undefined
 }
 
@@ -69,10 +77,18 @@ export function identity(account: KiloAccount.Info): Identity {
   }
 }
 
+const matches = (account: Identity | undefined, expected?: Expected) =>
+  expected === undefined ||
+  (account !== undefined && account.key === expected.key && account.organizationID === expected.organizationID)
+
 function adapt(read: () => KiloAccount.Info | undefined): Provider {
   return {
     read: () => Effect.sync(() => read()).pipe(Effect.map((account) => (account ? identity(account) : undefined))),
-    mint: () => Effect.sync(() => read()?.token),
+    mint: (_purpose, expected) =>
+      Effect.sync(() => {
+        const account = read()
+        return account && matches(identity(account), expected) ? account.token : undefined
+      }),
     peek: read,
   }
 }
@@ -109,28 +125,59 @@ export function read(directory: string): Effect.Effect<State> {
 
 /**
  * A bearer for one Kilo API call, demand-minted by the Location's provider and never cached here. `undefined`
- * when there is no provider, no account, or the provider cannot mint.
+ * when there is no provider, no account, or the provider cannot mint. With `expected`, the identity is verified
+ * before and after the mint as well as inside the provider, so an account or organization change mid-mint drops
+ * the bearer instead of pairing it with the identity the consumer read earlier.
  */
-export function mint(directory: string, purpose: Purpose = "gateway"): Effect.Effect<string | undefined> {
+export function mint(
+  directory: string,
+  purpose: Purpose = "gateway",
+  expected?: Expected,
+): Effect.Effect<string | undefined> {
   const entry = entries.get(directory)
   if (!entry) return Effect.succeed<string | undefined>(undefined)
-  return Effect.suspend(() => entry.provider.mint(purpose)).pipe(
+  const minted = Effect.suspend(() => entry.provider.mint(purpose, expected)).pipe(
     Effect.catchDefect(() => Effect.succeed<string | undefined>(undefined)),
+  )
+  if (!expected) return minted
+  const still = (state: State) => state.state === "signed_in" && matches(state.account, expected)
+  return read(directory).pipe(
+    Effect.flatMap((before) =>
+      still(before)
+        ? minted.pipe(
+            Effect.flatMap((token) =>
+              token === undefined
+                ? Effect.succeed<string | undefined>(undefined)
+                : read(directory).pipe(Effect.map((after) => (still(after) ? token : undefined))),
+            ),
+          )
+        : Effect.succeed<string | undefined>(undefined),
+    ),
   )
 }
 
-/** The legacy account shape, composed at call time: the identity plus a demand-minted bearer. */
+/**
+ * The legacy account shape, composed at call time: the identity plus a demand-minted bearer. The mint is bound
+ * to the identity read here and the identity is re-read after it, so the tuple never mixes a new bearer with an
+ * old organization or server.
+ */
 export function info(directory: string, purpose: Purpose = "gateway"): Effect.Effect<KiloAccount.Info | undefined> {
   return read(directory).pipe(
     Effect.flatMap((found) => {
       if (found.state !== "signed_in") return Effect.succeed<KiloAccount.Info | undefined>(undefined)
       const account = found.account
-      return mint(directory, purpose).pipe(
-        Effect.map((token) =>
-          token === undefined
-            ? undefined
-            : { token, server: account.server, baseURL: account.baseURL, organizationID: account.organizationID },
-        ),
+      const expected: Expected = { key: account.key, organizationID: account.organizationID }
+      return mint(directory, purpose, expected).pipe(
+        Effect.flatMap((token) => {
+          if (token === undefined) return Effect.succeed<KiloAccount.Info | undefined>(undefined)
+          return read(directory).pipe(
+            Effect.map((after) =>
+              after.state === "signed_in" && matches(after.account, expected)
+                ? { token, server: account.server, baseURL: account.baseURL, organizationID: account.organizationID }
+                : undefined,
+            ),
+          )
+        }),
       )
     }),
   )

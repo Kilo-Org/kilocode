@@ -40,11 +40,15 @@ interface OpenAIEmbeddingResponse {
   }
 }
 
+/** The transport of one embedding HTTP request; a delegating embedder can authorize per request through it. */
+export type EmbedderFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
 type OpenAICompatibleOptions = {
   headers?: Record<string, string>
   dimensions?: number
   /** The embedder name that selects the error mapping, for a delegating embedder such as `kilo`. */
   embedderType?: string
+  fetch?: EmbedderFetch
 }
 
 /**
@@ -62,6 +66,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
   private readonly headers: Record<string, string>
   private readonly dimensions?: number
   private readonly embedderType: string
+  private readonly fetchImpl: EmbedderFetch
   private readonly omitted = new Set<string>()
 
   // Global rate limiting state shared across all instances
@@ -89,18 +94,21 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     this.apiKey = apiKey?.trim() || undefined
 
     const defaults = new Headers(options.headers)
+    this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
     this.embeddingsClient = new OpenAI({
       baseURL: baseUrl,
       apiKey: this.apiKey ?? "EMPTY",
       defaultHeaders: options.headers,
-      fetch: this.apiKey
-        ? undefined
-        : async (input, init) => {
-            const headers = new Headers(init?.headers)
-            if (!defaults.has("authorization")) headers.delete("authorization")
-            if (!defaults.has("api-key")) headers.delete("api-key")
-            return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
-          },
+      fetch:
+        options.fetch ??
+        (this.apiKey
+          ? undefined
+          : async (input, init) => {
+              const headers = new Headers(init?.headers)
+              if (!defaults.has("authorization")) headers.delete("authorization")
+              if (!defaults.has("api-key")) headers.delete("api-key")
+              return globalThis.fetch(input, { ...init, headers: Object.fromEntries(headers) })
+            }),
     })
 
     this.defaultModelId = modelId || getDefaultModelId("openai-compatible")
@@ -178,7 +186,7 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
     dimensions: number | undefined,
     signal?: AbortSignal,
   ): Promise<OpenAIEmbeddingResponse> {
-    const response = await fetch(url, {
+    const response = await this.fetchImpl(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

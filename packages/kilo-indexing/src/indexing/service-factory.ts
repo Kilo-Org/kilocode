@@ -252,10 +252,12 @@ export class CodeIndexServiceFactory {
 const embedderFactories = new Map(
   Object.entries({
     kilo(config) {
-      if (!config.kiloOptions?.apiKey) throw new Error("Kilo API key is required for embedding.")
+      if (!config.kiloOptions?.apiKey && !config.kiloOptions?.tokenProvider)
+        throw new Error("Kilo API key is required for embedding.")
       if (!config.modelId) throw new Error("Kilo embedding model is required.")
       return new KiloEmbedder({
         apiKey: config.kiloOptions.apiKey,
+        tokenProvider: config.kiloOptions.tokenProvider,
         baseUrl: config.kiloOptions.baseUrl,
         organizationId: config.kiloOptions.organizationId,
         modelId: config.modelId,

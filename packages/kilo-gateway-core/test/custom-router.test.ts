@@ -489,7 +489,64 @@ describe("per-purpose access", () => {
     expect(api.requests).toEqual([])
     expect(worker.requests).toEqual([])
   })
+  test("refuses worker routes for a managed account without a pinned worker base", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    process.env.KILO_AUTO_ROUTING_URL = worker.url
+    const unpinned: KiloCustomRouter.Account = { ...account, worker: undefined }
+    const blank: KiloCustomRouter.Account = { ...account, worker: "  " }
+    await expect(Effect.runPromise(KiloCustomRouter.decide(unpinned, ask))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalPlan(blank, "router-1"))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalCase(unpinned, "router-1", "case-1"))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalResult(blank, { routerId: "router-1" }))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    expect(purposes).toEqual([])
+    expect(worker.requests).toEqual([])
+    expect(api.requests).toEqual([])
+  })
+
+  test("never follows a redirect with a minted bearer", async () => {
+    let leaked = 0
+    const target = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        leaked++
+        return Response.json(decision({ kind: "client", provider: "ollama", model: "qwen3" }))
+      },
+    })
+    const redirector = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 302, headers: { location: target.url.origin + "/v1/decide" } }),
+    })
+    try {
+      const account: KiloCustomRouter.Account = {
+        server: redirector.url.origin,
+        token: "",
+        organizationID: null,
+        version: "1.0.0",
+        api: redirector.url.origin,
+        worker: redirector.url.origin,
+        access: () => Effect.succeed("token-decide"),
+      }
+      await expect(Effect.runPromise(KiloCustomRouter.decide(account, ask))).rejects.toThrow()
+      expect(leaked).toBe(0)
+    } finally {
+      redirector.stop(true)
+      target.stop(true)
+    }
+  })
 })
+
 
 describe("client entry construction", () => {
   test("describes capabilities, pricing, and variants from the resolved model", () => {

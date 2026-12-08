@@ -351,7 +351,32 @@ export function workerBase(env: Record<string, string | undefined> = process.env
 // the loopback worker of its environment and must never send a worker-scoped bearer anywhere else.
 function workerOf(account: Account) {
   const worker = account.worker?.trim()
-  return worker ? worker.replace(/\/+$/, "") : workerBase()
+  if (worker) return worker.replace(/\/+$/, "")
+  // A managed account mints worker-scoped bearers per purpose; without its pinned worker base there is no safe
+  // destination, so never fall back to an environment or default worker that the account did not pin.
+  if (account.access)
+    throw new RequestError({
+      code: "custom_router_unavailable",
+      message: "Auto-routing is not available in this environment",
+      status: 0,
+    })
+  return workerBase()
+}
+
+function workerRequest<S extends Schema.ConstraintDecoder<unknown>>(
+  account: Account,
+  purpose: Purpose,
+  path: string,
+  body: unknown,
+  schema: S,
+): Effect.Effect<S["Type"], Error> {
+  return Effect.flatMap(
+    Effect.try({
+      try: () => workerOf(account),
+      catch: (error) => (error instanceof Error ? error : new Error("Auto-routing is not available in this environment")),
+    }),
+    (base) => request(account, { purpose, url: `${base}${path}`, method: "POST", body }, schema),
+  )
 }
 
 // Two hosts: the web app REST routes live on the Kilo API base, the worker routes on the auto-routing base.
@@ -385,32 +410,19 @@ export function remove(
 }
 
 export function decide(account: Account, body: DecideRequest) {
-  return request(account, { purpose: "decide", url: `${workerOf(account)}/v1/decide`, method: "POST", body }, DecideResponse)
+  return workerRequest(account, "decide", "/v1/decide", body, DecideResponse)
 }
 
 export function evalPlan(account: Account, routerID: string) {
-  return request(
-    account,
-    { purpose: "evalPlan", url: `${workerOf(account)}/v1/eval/plan`, method: "POST", body: { routerId: routerID } },
-    EvalPlan,
-  )
+  return workerRequest(account, "evalPlan", "/v1/eval/plan", { routerId: routerID }, EvalPlan)
 }
 
 export function evalCase(account: Account, routerID: string, caseID: string) {
-  return request(
-    account,
-    {
-      purpose: "evalCase",
-      url: `${workerOf(account)}/v1/eval/case`,
-      method: "POST",
-      body: { routerId: routerID, caseId: caseID },
-    },
-    EvalCase,
-  )
+  return workerRequest(account, "evalCase", "/v1/eval/case", { routerId: routerID, caseId: caseID }, EvalCase)
 }
 
 export function evalResult(account: Account, body: unknown) {
-  return request(account, { purpose: "evalResult", url: `${workerOf(account)}/v1/eval/result`, method: "POST", body }, EvalResult)
+  return workerRequest(account, "evalResult", "/v1/eval/result", body, EvalResult)
 }
 
 function clientEntriesUrl(account: Account, reference: Reference) {
@@ -450,6 +462,7 @@ function request<S extends Schema.ConstraintDecoder<unknown>>(
       input.url,
       {
         method: input.method,
+        redirect: "error",
         headers: {
           ...KiloHeaders.request({ version: account.version, organizationID: account.organizationID }),
           Authorization: `Bearer ${token}`,

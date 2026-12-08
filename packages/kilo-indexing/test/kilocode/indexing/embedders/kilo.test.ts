@@ -71,4 +71,37 @@ describe("KiloEmbedder", () => {
       error: "The specified embedding model is not available.",
     })
   })
+
+  test("mints a fresh bearer at every embedding HTTP request when a token provider is set", async () => {
+    const configs: { fetch?: typeof fetch }[] = []
+    setOpenAIConstructorHook((cfg) => configs.push(cfg as { fetch?: typeof fetch }))
+    let mints = 0
+    new KiloEmbedder({
+      apiKey: "stale-token",
+      tokenProvider: async () => `fresh-${++mints}`,
+      modelId: "mistralai/mistral-embed-2312",
+    })
+    const transport = configs[0]?.fetch
+    if (!transport) throw new Error("expected the embedder to install a reminting transport")
+    const seen: (string | null)[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization"))
+      return Response.json({ data: [] })
+    }) as typeof fetch
+    try {
+      await transport("https://gateway.example.invalid/embeddings", {
+        method: "POST",
+        headers: { authorization: "Bearer stale-token", "api-key": "stale-token" },
+      })
+      await transport("https://gateway.example.invalid/embeddings", {
+        method: "POST",
+        headers: { authorization: "Bearer stale-token" },
+      })
+    } finally {
+      globalThis.fetch = original
+    }
+    expect(mints).toBe(2)
+    expect(seen).toEqual(["Bearer fresh-1", "Bearer fresh-2"])
+  })
 })

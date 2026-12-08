@@ -7,7 +7,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { accountLocation } from "../src/account/location"
-import { client, managedApiBase, managedAutoRoutingBase, RateLimitError, type PolicyGrant } from "../src/account/uts"
+import {
+  AutoRoutingReauthorizationRequired,
+  client,
+  managedApiBase,
+  managedAutoRoutingBase,
+  RateLimitError,
+  type PolicyGrant,
+} from "../src/account/uts"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
@@ -303,6 +310,20 @@ test("a stored profile-only grant asks to reauthorize and attaches no bearer", a
     message: "Sign out of Kilo and sign in again to authorize Kilo Gateway.",
   })
   expect(request.headers.has("authorization")).toBe(false)
+})
+
+test("an auto-routing invalid_scope asks to reauthorize with the sign-out recovery", async () => {
+  const oauth = client(
+    "development",
+    transport(() => failure("invalid_scope")),
+  )
+  const error = await oauth.autoRoutingToken(grant, "decide", signal).catch((value: unknown) => value)
+  expect(error).toBeInstanceOf(AutoRoutingReauthorizationRequired)
+  expect(error).toMatchObject({
+    reason: "reauthorize_required",
+    message:
+      "To use custom auto routers, run `kilo account logout` and `kilo account login` so this device can authorize auto routing.",
+  })
 })
 
 test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
@@ -901,6 +922,68 @@ test("managed bases stay pinned outside loopback development overrides", () => {
     "http://127.0.0.1:8811",
   )
   expect(() => managedAutoRoutingBase("development", { KILO_AUTO_ROUTING_URL: "https://foreign.invalid" })).toThrow()
+})
+
+test.each([
+  " http://localhost:8810",
+  "http://localhost:8810 ",
+  "http://localhost:8810/\u0001",
+  "http://user:pass@localhost:8810",
+  "http://localhost:8810?next=https://foreign.invalid",
+  "http://localhost:8810#fragment",
+  "http://localhost:8810/path",
+])("managed auto-routing base rejects a malformed development override %j", (value) => {
+  expect(() => managedAutoRoutingBase("development", { KILO_AUTO_ROUTING_URL: value })).toThrow(
+    "Invalid development auto-routing endpoint",
+  )
+})
+
+test("worker auto-routing tokens refuse staging before any mint request", async () => {
+  let calls = 0
+  const oauth = client(
+    "staging",
+    transport(() => {
+      calls++
+      return tokens()
+    }),
+  )
+  await expect(oauth.autoRoutingToken(grant, "decide", signal)).rejects.toThrow(
+    "Auto-routing is not available in this environment",
+  )
+  await expect(oauth.autoRoutingToken(grant, "evalResult", signal)).rejects.toThrow(
+    "Auto-routing is not available in this environment",
+  )
+  expect(calls).toBe(0)
+})
+
+test("Gateway authorization deletes a stale organization header for a personal request", async () => {
+  const oauth = client(
+    "development",
+    transport(() => tokens(undefined, {}, "kilo-gateway")),
+  )
+  const request = new Request("http://localhost:3010/api/v1/models", {
+    headers: { "X-KILOCODE-ORGANIZATIONID": randomUUID() },
+  })
+  await oauth.authorizeGateway(grant, request, signal, async () => {})
+  expect(request.headers.get("X-KILOCODE-ORGANIZATIONID")).toBeNull()
+  expect(request.headers.has("Authorization")).toBe(true)
+  const scoped = new Request("http://localhost:3010/api/v1/models")
+  await oauth.authorizeGateway(grant, scoped, signal, async () => {}, orgId)
+  expect(scoped.headers.get("X-KILOCODE-ORGANIZATIONID")).toBe(orgId)
+})
+
+test("models routes to the selected organization when one is passed", async () => {
+  const seen: (string | null)[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return tokens(undefined, {}, "kilo-gateway")
+      seen.push(request.headers.get("X-KILOCODE-ORGANIZATIONID"))
+      return Response.json({ data: [{ id: "org/model" }] })
+    }),
+  )
+  expect(await oauth.models(grant, signal, orgId)).toEqual(["org/model"])
+  expect(seen).toEqual([orgId])
 })
 
 test("policy token mints the permission-policy scope and requires the matching org claim", async () => {

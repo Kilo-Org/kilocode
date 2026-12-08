@@ -25,6 +25,10 @@ export interface IndexingConfigInput {
   scannerMaxBatchRetries?: number
   fileExtensions?: string[]
   kiloApiKey?: string
+  /** Mints a fresh Kilo Gateway bearer per embedding request; set in-process by the host, never serialized. */
+  kiloTokenProvider?: () => Promise<string | undefined>
+  /** The static `kiloApiKey` came from the managed account, so the host must remint it per request. */
+  kiloRemint?: boolean
   kiloBaseUrl?: string
   kiloOrganizationId?: string
   openAiKey?: string
@@ -41,6 +45,16 @@ export interface IndexingConfigInput {
   voyageApiKey?: string
 }
 
+function kiloOptionsOf(input: IndexingConfigInput) {
+  if (!input.kiloApiKey && !input.kiloTokenProvider) return undefined
+  return {
+    apiKey: input.kiloApiKey,
+    tokenProvider: input.kiloTokenProvider,
+    baseUrl: input.kiloBaseUrl,
+    organizationId: input.kiloOrganizationId,
+  }
+}
+
 /**
  * Manages configuration state and validation for the code indexing feature.
  *
@@ -53,7 +67,7 @@ export class CodeIndexConfigManager {
   private static readonly embedderRequirements = new Map(
     Object.entries({
       // Kilo needs a dimension to index, even though its embedder can be constructed without one.
-      kilo: (cfg) => !!(cfg.kiloOptions?.apiKey && cfg.modelId && cfg.currentModelDimension),
+      kilo: (cfg) => !!((cfg.kiloOptions?.apiKey || cfg.kiloOptions?.tokenProvider) && cfg.modelId && cfg.currentModelDimension),
       openai: (cfg) => !!cfg.openAiOptions?.apiKey,
       ollama: (cfg) => !!cfg.ollamaOptions?.baseUrl,
       "openai-compatible": (cfg) => !!cfg.openAiCompatibleOptions?.baseUrl,
@@ -72,7 +86,7 @@ export class CodeIndexConfigManager {
   private lancedbVectorStoreDirectory?: string
   private modelId?: string
   private modelDimension?: number
-  private kiloOptions?: { apiKey: string; baseUrl?: string; organizationId?: string }
+  private kiloOptions?: { apiKey?: string; tokenProvider?: () => Promise<string | undefined>; baseUrl?: string; organizationId?: string }
   private openAiOptions?: { apiKey: string }
   private ollamaOptions?: { baseUrl: string; modelId?: string }
   private openAiCompatibleOptions?: { baseUrl: string; apiKey?: string }
@@ -126,9 +140,7 @@ export class CodeIndexConfigManager {
       this.modelDimension = undefined
     }
 
-    this.kiloOptions = input.kiloApiKey
-      ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
-      : undefined
+    this.kiloOptions = kiloOptionsOf(input)
     this.openAiOptions = input.openAiKey ? { apiKey: input.openAiKey } : undefined
     const url = input.ollamaBaseUrl ?? (input.embedderProvider === "ollama" ? "http://localhost:11434" : undefined)
     this.ollamaOptions = url ? { baseUrl: url, modelId: input.modelId } : undefined

@@ -3,15 +3,20 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
 import { Effect, Stream } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
 import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
+import { managedRouterAccount } from "../src/gateway/managed-helpers"
+import { GatewayRouters } from "../src/gateway/routers"
 import {
   KiloOrganizationPolicyPlugin,
   evaluate,
+  flagsOf,
   organizationPolicySnapshot,
   statements,
 } from "../src/gateway/organization-policy"
@@ -36,6 +41,9 @@ function fixture() {
     signedIn: true,
     purposes: [] as string[],
     gatewayPaths: [] as string[],
+    gatewayMints: 0,
+    revocationPending: false,
+    policyOrg: undefined as string | undefined,
     hits: [] as { path: string; authorization: string | null }[],
   }
   const server = Bun.serve({
@@ -74,6 +82,7 @@ function fixture() {
     },
     authorizeGateway: async (version, request) => {
       if (version !== state.version) throw new Error("Unexpected account version")
+      state.gatewayMints++
       request.headers.set("authorization", "Bearer gateway-token")
       return { refuse: async () => {} }
     },
@@ -94,13 +103,17 @@ function fixture() {
       if (state.locked && org !== orgA) throw Object.assign(new Error("locked"), { reason: "denied" })
       state.org = org
       state.version = `v-${org ?? "personal"}`
-      return { organization: org, accountVersion: state.version }
+      return {
+        organization: org,
+        accountVersion: state.version,
+        ...(state.revocationPending ? { revocationPending: true as const } : {}),
+      }
     },
     policyToken: async () => ({
       access: "policy-token",
       expiresAt: Date.now() + 60_000,
       origin,
-      organization: state.org ?? orgA,
+      organization: state.policyOrg ?? state.org ?? orgA,
       accountVersion: state.version,
     }),
     autoRoutingToken: async (version, purpose) => {
@@ -126,8 +139,9 @@ function fixture() {
     const host = yield* PluginHost.make(yield* Plugin.Service, "managed-organization")
     yield* KiloManagedGatewayPlugin.effect(host).pipe(Effect.provideService(ManagedAccount, account))
     const rpc = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
-    // Settle the catalog (and with it the synchronous account snapshot the routers read).
-    yield* rpc.models({})
+    // Settle the catalog (and with it the synchronous account snapshot the routers read). A blocked personal
+    // account answers with its remedy instead, which still settles the catalog.
+    yield* rpc.models({}).pipe(Effect.ignore)
     return { rpc, directory: host.location.directory }
   })
   return { server, state, start }
@@ -262,6 +276,91 @@ describe("managed organizations", () => {
       }),
     ),
   )
+
+  it.live("a locked organization on a fresh personal sign-in fails closed until it is selected", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.locked = true
+        const { rpc, directory } = yield* site.start
+        // The account is signed in, but nothing personal may run: no catalog fetch, no registry identity,
+        // no mint of any purpose, and no router account.
+        expect(yield* rpc.authStatus({})).toMatchObject({ authenticated: true, organizationID: null })
+        const models = yield* rpc.models({}).pipe(Effect.flip)
+        expect(models).toMatchObject({ type: "failed" })
+        expect(site.state.hits.filter((hit) => hit.path === "/api/v1/models")).toEqual([])
+        expect(yield* KiloGatewayAccounts.read(directory)).toEqual({ state: "signed_out" })
+        expect(yield* KiloGatewayAccounts.mint(directory, "gateway")).toBeUndefined()
+        expect(yield* KiloGatewayAccounts.mint(directory, "pages")).toBeUndefined()
+        expect(site.state.gatewayMints).toBe(0)
+        const routers = yield* rpc["routers.list"]({}).pipe(Effect.flip)
+        expect(routers).toMatchObject({ type: "unauthorized" })
+        // Selecting the locked organization unblocks the account.
+        yield* rpc["organization.set"]({ organizationID: orgA })
+        expect(yield* KiloGatewayAccounts.read(directory)).toMatchObject({
+          state: "signed_in",
+          account: { organizationID: orgA },
+        })
+        expect(yield* rpc.models({})).not.toEqual([])
+      }),
+    ),
+  )
+
+  it.live("pages never mints, and a mint is bound to the identity the consumer read", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.org = orgA
+        site.state.version = `v-${orgA}`
+        const { directory } = yield* site.start
+        const expected = { key: `v-${orgA}`, organizationID: orgA }
+        site.state.gatewayMints = 0
+        // `pages` must never receive (or even mint) a Gateway inference bearer.
+        expect(yield* KiloGatewayAccounts.mint(directory, "pages", expected)).toBeUndefined()
+        expect(yield* KiloGatewayAccounts.mint(directory, "pages")).toBeUndefined()
+        expect(site.state.gatewayMints).toBe(0)
+        // A stale expected identity mints nothing.
+        expect(
+          yield* KiloGatewayAccounts.mint(directory, "gateway", { key: "v-stale", organizationID: orgA }),
+        ).toBeUndefined()
+        expect(
+          yield* KiloGatewayAccounts.mint(directory, "gateway", { key: `v-${orgA}`, organizationID: orgB }),
+        ).toBeUndefined()
+        expect(site.state.gatewayMints).toBe(0)
+        expect(yield* KiloGatewayAccounts.mint(directory, "gateway", expected)).toBe("gateway-token")
+        expect(site.state.gatewayMints).toBe(1)
+        // A policy token minted for another organization is dropped, never handed to the browser policy.
+        site.state.policyOrg = orgB
+        expect(yield* KiloGatewayAccounts.mint(directory, "browser-policy", expected)).toBeUndefined()
+        site.state.policyOrg = undefined
+        expect(yield* KiloGatewayAccounts.mint(directory, "browser-policy", expected)).toBe("policy-token")
+      }),
+    ),
+  )
+
+  it.live("a committed switch with a pending revocation still notifies consumers before surfacing it", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc, directory } = yield* site.start
+        site.state.revocationPending = true
+        const catalogHits = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const before = catalogHits()
+        let changes = 0
+        const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => changes++)
+        const settled = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
+        unsubscribe()
+        // The pending revocation surfaces as a failure, but only after the registry moved and the catalog
+        // reloaded for the new organization.
+        expect(settled).toMatchObject({ type: "failed" })
+        expect(changes).toBeGreaterThan(0)
+        expect(catalogHits()).toBeGreaterThan(before)
+        expect(site.state.org).toBe(orgB)
+        expect(yield* rpc.profile({})).toMatchObject({ organizationID: orgB, accountVersion: `v-${orgB}` })
+        expect(yield* KiloGatewayAccounts.read(directory)).toMatchObject({
+          state: "signed_in",
+          account: { organizationID: orgB, key: `v-${orgB}` },
+        })
+      }),
+    ),
+  )
 })
 
 const policyDocument = (organizationID: string) => ({
@@ -341,7 +440,10 @@ describe("organization permission policy", () => {
               unrestricted: false,
             })
             if (snapshot.state !== "active") throw new Error("expected an active policy")
-            expect(statements(snapshot.policy)).toEqual([{ action: "tool.use", resource: "bash:*", effect: "deny" }])
+            expect(statements(snapshot.policy)).toEqual([
+              { action: "tool.use", resource: "shell:*", effect: "deny" },
+              { action: "tool.use", resource: "bash:*", effect: "deny" },
+            ])
             const hook = hooks.at(0)
             if (!hook) throw new Error("expected a permission hook")
             const run = (action: string, resources: string[], effect: "allow" | "ask" | "deny") =>
@@ -356,6 +458,8 @@ describe("organization permission policy", () => {
                 return event
               })
             expect((yield* run("bash", ["git status"], "allow")).effect).toBe("deny")
+            // The v2 shell tool is the cloud policy's `bash` tool: the real `shell` action is denied too.
+            expect((yield* run("shell", ["git status"], "allow")).effect).toBe("deny")
             expect((yield* run("webfetch", ["example.test"], "allow")).effect).toBe("ask")
             // `disable_auto_approve` turns an otherwise allowed action back into a question.
             expect((yield* run("read", ["/tmp/file"], "allow")).effect).toBe("ask")
@@ -383,5 +487,188 @@ describe("organization permission policy", () => {
       if (!policy) throw new Error("expected the policy document to parse")
       expect(KiloPermissionPolicy.unrestricted(policy)).toBe(true)
     }),
+  )
+
+  it.effect("denies an approval-requiring action when unattended, and everything once the policy expires", () =>
+    Effect.sync(() => {
+      const policy = KiloPermissionPolicy.parse(policyDocument(orgA))
+      if (!policy) throw new Error("expected the policy document to parse")
+      const snapshot = {
+        state: "active" as const,
+        organizationID: orgA,
+        accountVersion: "v-org",
+        policy,
+        flags: flagsOf(policy),
+        unrestricted: false,
+        validatedAt: 1_000,
+        expiresAt: 301_000,
+      }
+      type PermissionEffect = "allow" | "ask" | "deny"
+      const event = (action: string, resources: string[], extra: { unattended?: [] } = {}) => ({
+        sessionID: Session.ID.make("ses_org_policy_unattended"),
+        action,
+        resources,
+        effect: "allow" as PermissionEffect,
+        ...extra,
+      })
+      // `webfetch` asks under this policy; attended it stays a question, unattended nobody can answer it.
+      const attended = event("webfetch", ["example.test"])
+      evaluate(snapshot, attended, 2_000)
+      expect(attended.effect).toBe("ask")
+      const unattended = event("webfetch", ["example.test"], { unattended: [] })
+      evaluate(snapshot, unattended, 2_000)
+      expect(unattended.effect).toBe("deny")
+      // Past `max_age_seconds` the verified policy no longer proves anything: even a read is denied.
+      const expired = event("read", ["/tmp/file"])
+      evaluate(snapshot, expired, 301_000)
+      expect(expired.effect).toBe("deny")
+    }),
+  )
+
+  it.live("a transient status failure fails closed and removes every BYOK provider", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-transient-${crypto.randomUUID()}`
+        const unexpected = () => {
+          throw new Error("Unexpected managed account operation")
+        }
+        const account: ManagedAccountController = {
+          gatewayBase: () => "https://gateway.example.invalid/api/v1",
+          status: async () => {
+            throw new Error("store briefly unavailable")
+          },
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          logout: unexpected,
+          authorizeGateway: unexpected,
+          organization: async () => orgA,
+        }
+        let transform: ((editor: never) => void) | undefined
+        const ctx = {
+          location: { directory },
+          provider: {
+            transform: (fn: (editor: never) => void) => {
+              transform = fn
+              return Effect.void
+            },
+            reload: () => Effect.void,
+          },
+          permission: { hook: () => Effect.void },
+          event: { subscribe: () => Stream.never },
+        }
+        yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(Effect.provideService(ManagedAccount, account))
+        expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable" })
+        if (!transform) throw new Error("expected a provider transform")
+        const removed: string[] = []
+        const editor = {
+          list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }, { provider: { id: "ollama" } }],
+          remove: (id: string) => removed.push(id),
+        }
+        transform(editor as never)
+        expect(removed).toEqual(["openai", "ollama"])
+      }),
+    ),
+  )
+})
+
+describe("managed custom router dispatch", () => {
+  it.live("session.route asks the decision worker through the managed access(decide) mint", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const hits: { path: string; authorization: string | null }[] = []
+        const listing = {
+          id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+          scope: "user",
+          slug: "myrouter",
+          name: "My Router",
+          modelId: "kilo-auto/custom/myrouter",
+          baseRouter: "efficient",
+          mode: "cost_per_accuracy",
+          defaultEntryKey: "client:ollama/qwen3",
+          canEdit: true,
+          entries: [
+            {
+              key: "client:ollama/qwen3",
+              entry: {
+                kind: "client",
+                provider: "ollama",
+                model: "qwen3",
+                variants: [],
+                capabilities: { contextLength: 128_000, inputModalities: ["text"], toolCall: true, reasoning: false },
+                pricing: null,
+              },
+              needsClientEval: false,
+              variants: [{ variant: null, status: "ready", failureReason: null }],
+            },
+          ],
+        }
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const path = new URL(request.url).pathname
+            hits.push({ path, authorization: request.headers.get("authorization") })
+            if (path === "/api/auto-routing/custom-routers") return Response.json({ routers: [listing] })
+            if (path === "/v1/decide")
+              return Response.json({
+                decision: {
+                  entry: { kind: "client", provider: "ollama", model: "qwen3" },
+                  model: "client:ollama/qwen3",
+                  variant: null,
+                  stale: false,
+                  fallback: false,
+                  sticky: false,
+                  taskType: null,
+                  subtaskType: null,
+                  tableVersion: null,
+                },
+                decisionId: "decision-1",
+              })
+            return new Response(null, { status: 404 })
+          },
+        })
+        return { server, hits }
+      }),
+      ({ server, hits }) =>
+        Effect.gen(function* () {
+          const purposes: string[] = []
+          // The exact account factory the managed plugin registers its `session.route` hook with.
+          const account = managedRouterAccount({
+            mint: async (version, purpose) => {
+              if (version !== "v-route") throw new Error("Unexpected account version")
+              purposes.push(purpose)
+              return { access: `token-${purpose}`, expiresAt: Date.now() + 60_000, accountVersion: version }
+            },
+            version: "v-route",
+            apiBase: server.url.origin,
+            worker: server.url.origin,
+            appVersion: "1.0.0",
+          })
+          const info = (providerID: string, id: string) =>
+            Model.Info.default(Provider.ID.make(providerID), Model.ID.make(id))
+          const event = {
+            sessionID: "ses_route",
+            agent: "code",
+            kind: "primary",
+            model: { providerID: Provider.ID.make("kilo"), id: Model.ID.make("kilo-auto/custom/myrouter") },
+            system: [],
+            messages: [],
+            tools: {},
+          } as unknown as Parameters<typeof GatewayRouters.route>[0]
+          yield* GatewayRouters.route(event, {
+            account,
+            routes: new Map(),
+            models: Effect.succeed([info("kilo", "kilo-auto/custom/myrouter"), info("ollama", "qwen3")]),
+            machineID: Effect.succeed("machine-1"),
+          })
+          expect(purposes).toEqual(["read", "decide"])
+          expect(hits.find((hit) => hit.path === "/v1/decide")?.authorization).toBe("Bearer token-decide")
+          expect(event.target?.model.id).toBe(Model.ID.make("qwen3"))
+          expect(event.target?.model.providerID).toBe(Provider.ID.make("ollama"))
+        }),
+      ({ server }) => Effect.sync(() => server.stop(true)),
+    ),
   )
 })

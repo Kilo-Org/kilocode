@@ -2,6 +2,7 @@ export * as KiloPermissionPolicy from "./permission-policy.js"
 
 import { Option, Schema } from "effect"
 import { createHash } from "node:crypto"
+import { readBoundedJson } from "./bounded-json.js"
 
 // Port of v1 `packages/kilo-gateway/src/permission-policy.ts`, adapted to Effect Schema (this package has no Zod
 // dependency) with identical wire, strictness, evaluator, caching, and single-flight semantics.
@@ -16,31 +17,6 @@ const size = (value: unknown) => utf8.encode(JSON.stringify(value)).length
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
-async function readBoundedJson(response: Response, limit: number): Promise<unknown> {
-  if (!response.body || Number(response.headers.get("content-length")) > limit) {
-    void response.body?.cancel().catch(() => undefined)
-    return undefined
-  }
-  const reader = response.body.getReader()
-  try {
-    const bytes = new Uint8Array(limit)
-    let length = 0
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) break
-      if (length + chunk.value.byteLength > limit) return undefined
-      bytes.set(chunk.value, length)
-      length += chunk.value.byteLength
-    }
-    try {
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)))
-    } catch {
-      return undefined
-    }
-  } finally {
-    void reader.cancel().catch(() => undefined)
-  }
-}
 
 const action = Schema.Literals(["allow", "ask", "deny"])
 const pattern = Schema.String.check(
@@ -159,6 +135,41 @@ function powershell(input: string, value: string, match: PolicyMatch) {
   )
 }
 
+type Layer = typeof permissions.Type
+
+function toolDecision(
+  layer: Layer,
+  input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
+  resources: readonly string[],
+  match: PolicyMatch,
+  decision: PolicyAction | undefined,
+) {
+  const tool = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
+  if (typeof tool === "string") return restrict(decision, tool)
+  if (typeof tool !== "object") return decision
+  if (!resources.length) decision = restrict(decision, tool.fallback)
+  for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
+  return decision
+}
+
+function shellDecision(
+  layer: Layer,
+  input: { tool: string; shell?: PolicyShell },
+  match: PolicyMatch,
+  decision: PolicyAction | undefined,
+): PolicyAction | undefined {
+  if (input.tool !== "bash" || !layer.shell) return decision
+  const shell = input.shell
+  if (!shell || shell.kind === "unsupported") return "deny"
+  const profile = layer.shell[shell.kind]
+  if (!profile) return "deny"
+  const matcher: PolicyMatch = shell.kind === "powershell" ? (value, item) => powershell(value, item, match) : match
+  if (shell.uncertain || !shell.commands.length) decision = restrict(decision, profile.fallback)
+  for (const cmd of shell.commands)
+    decision = restrict(decision, evaluate(profile.rules, cmd, matcher, profile.fallback))
+  return decision
+}
+
 export function decide(
   policy: MemberPolicy,
   input: { tool: string; resources?: readonly string[]; shell?: PolicyShell },
@@ -168,22 +179,8 @@ export function decide(
   const resources = input.resources?.map((value) => resource(input.tool, value)) ?? []
   let decision: PolicyAction | undefined
   for (const layer of policy.policy.agent_permissions?.layers ?? []) {
-    const tool = layer.tools && Object.hasOwn(layer.tools, input.tool) ? layer.tools[input.tool] : undefined
-    if (typeof tool === "string") decision = restrict(decision, tool)
-    if (typeof tool === "object") {
-      if (!resources.length) decision = restrict(decision, tool.fallback)
-      for (const path of resources) decision = restrict(decision, evaluate(tool.rules, path, match, tool.fallback))
-    }
-    if (input.tool === "bash" && layer.shell) {
-      const shell = input.shell
-      if (!shell || shell.kind === "unsupported") return "deny"
-      const profile = layer.shell[shell.kind]
-      if (!profile) return "deny"
-      const matcher: PolicyMatch = shell.kind === "powershell" ? (value, item) => powershell(value, item, match) : match
-      if (shell.uncertain || !shell.commands.length) decision = restrict(decision, profile.fallback)
-      for (const cmd of shell.commands)
-        decision = restrict(decision, evaluate(profile.rules, cmd, matcher, profile.fallback))
-    }
+    decision = toolDecision(layer, input, resources, match, decision)
+    decision = shellDecision(layer, input, match, decision)
     if (decision === "deny") return decision
   }
   return decision
@@ -287,6 +284,79 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
     }
   }
 
+  async function disk(key: string, org: string, persistent: boolean) {
+    if (!persistent) return undefined
+    const value = await opts.storage?.read(key).catch(() => undefined)
+    const parsed = decodeCached(value)
+    return Option.isSome(parsed) && parsed.value.policy.organization_id.toLowerCase() === org ? parsed.value : undefined
+  }
+
+  async function servePrior(
+    key: string,
+    prior: Cached,
+    time: number,
+    persistent: boolean,
+    refresh: boolean,
+  ): Promise<PolicyResult | undefined> {
+    if (refresh) {
+      // Keep the validator but do not serve this representation again without revalidation.
+      const stale = { ...prior, stale: true } as const
+      remember(key, stale)
+      if (persistent) await opts.storage?.write(key, stale).catch(() => undefined)
+      return undefined
+    }
+    if (prior.stale || time - prior.validatedAt >= Math.min(age, prior.policy.max_age_seconds * 1000)) return undefined
+    remember(key, prior)
+    return { status: "ok", entry: prior }
+  }
+
+  function responseFailure(response: Response): PolicyResult | undefined {
+    if (!response.redirected && (response.status === 200 || response.status === 304)) return undefined
+    void response.body?.cancel().catch(() => undefined)
+    if (response.redirected) return unavailable("invalid-response")
+    if (response.status === 401 || response.status === 403) return unavailable("authorization")
+    return unavailable(response.status >= 500 ? "transport" : "invalid-response")
+  }
+
+  async function responsePolicy(response: Response, prior: Cached | undefined, tag: string | null, org: string) {
+    if (response.status === 304) {
+      void response.body?.cancel().catch(() => undefined)
+      return prior && tag === prior.etag && !response.body ? prior.policy : undefined
+    }
+    if (Option.isNone(decodeEtag(tag))) {
+      void response.body?.cancel().catch(() => undefined)
+      return undefined
+    }
+    const data = await readBoundedJson(response, BYTES)
+    if (future(data)) return "unsupported-version" as const
+    const parsed = decodePolicy(data)
+    if (Option.isNone(parsed)) return undefined
+    return parsed.value.organization_id.toLowerCase() === org ? parsed.value : undefined
+  }
+
+  async function checksPass(checks: Flight["checks"]) {
+    if (checks.has(unchecked)) return true
+    const valid = await Promise.all(Array.from(checks, (check) => check().catch(() => false)))
+    return valid.some(Boolean)
+  }
+
+  function policyHeaders(token: string, prior: Cached | undefined) {
+    const headers = new Headers({
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.kilo.permission-policy+json, application/json",
+    })
+    if (prior) headers.set("if-none-match", prior.etag)
+    return headers
+  }
+
+  async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean) {
+    // A refresh must still have a caller in the scope that requested it.
+    if (!(await checksPass(checks))) return unavailable("transport")
+    remember(key, fresh)
+    if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
+    return { status: "ok", entry: fresh } satisfies PolicyResult
+  }
+
   async function load(
     key: string,
     org: string,
@@ -296,74 +366,27 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
     persistent: boolean,
     refresh: boolean,
   ): Promise<PolicyResult> {
-    const disk = async () => {
-      if (!persistent) return undefined
-      const value = await opts.storage?.read(key).catch(() => undefined)
-      const parsed = decodeCached(value)
-      return Option.isSome(parsed) && parsed.value.policy.organization_id.toLowerCase() === org
-        ? parsed.value
-        : undefined
-    }
     try {
-      const saved = cells.get(key) ?? (await disk())
+      const saved = cells.get(key) ?? (await disk(key, org, persistent))
       const time = now()
       const prior = saved && saved.validatedAt <= time ? saved : undefined
       if (prior) {
-        if (refresh) {
-          // Keep the validator but do not serve this representation again without revalidation.
-          const stale = { ...prior, stale: true } as const
-          remember(key, stale)
-          if (persistent) await opts.storage?.write(key, stale).catch(() => undefined)
-        } else if (!prior.stale && time - prior.validatedAt < Math.min(age, prior.policy.max_age_seconds * 1000)) {
-          remember(key, prior)
-          return { status: "ok", entry: prior }
-        }
+        const served = await servePrior(key, prior, time, persistent, refresh)
+        if (served) return served
       }
-      const headers = new Headers({
-        authorization: `Bearer ${token}`,
-        accept: "application/vnd.kilo.permission-policy+json, application/json",
-      })
-      if (prior) headers.set("if-none-match", prior.etag)
       const response = await fetcher(url, {
         method: "GET",
-        headers,
+        headers: policyHeaders(token, prior),
         redirect: "manual",
         signal: AbortSignal.timeout(opts.timeout ?? 10_000),
       })
+      const failure = responseFailure(response)
+      if (failure) return failure
       const tag = response.headers.get("etag")
-      if (response.redirected || (response.status !== 200 && response.status !== 304)) {
-        void response.body?.cancel().catch(() => undefined)
-        if (response.redirected) return unavailable("invalid-response")
-        if (response.status === 401 || response.status === 403) return unavailable("authorization")
-        return unavailable(response.status >= 500 ? "transport" : "invalid-response")
-      }
-
-      const policy = await (async () => {
-        if (response.status === 304) {
-          void response.body?.cancel().catch(() => undefined)
-          return prior && tag === prior.etag && !response.body ? prior.policy : undefined
-        }
-        if (Option.isNone(decodeEtag(tag))) {
-          void response.body?.cancel().catch(() => undefined)
-          return undefined
-        }
-        const data = await readBoundedJson(response, BYTES)
-        if (future(data)) return "unsupported-version"
-        const parsed = decodePolicy(data)
-        if (Option.isNone(parsed)) return undefined
-        return parsed.value.organization_id.toLowerCase() === org ? parsed.value : undefined
-      })()
+      const policy = await responsePolicy(response, prior, tag, org)
       if (policy === "unsupported-version") return unavailable(policy)
       if (!policy || tag === null) return unavailable("invalid-response")
-      const fresh = { policy, etag: tag, validatedAt: now() }
-      // A refresh must still have a caller in the scope that requested it.
-      if (!checks.has(unchecked)) {
-        const valid = await Promise.all(Array.from(checks, (check) => check().catch(() => false)))
-        if (!valid.some(Boolean)) return unavailable("transport")
-      }
-      remember(key, fresh)
-      if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
-      return { status: "ok", entry: fresh }
+      return commit(key, { policy, etag: tag, validatedAt: now() }, checks, persistent)
     } catch {
       return unavailable("transport")
     }

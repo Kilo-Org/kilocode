@@ -14,7 +14,13 @@ export interface CodeIndexConfig {
   lancedbVectorStoreDirectoryPlaceholder?: string
   modelId?: string
   modelDimension?: number
-  kiloOptions?: { apiKey: string; baseUrl?: string; organizationId?: string }
+  kiloOptions?: {
+    apiKey?: string
+    /** Mints a fresh Gateway bearer per embedding request (a managed account); wins over the static key. */
+    tokenProvider?: () => Promise<string | undefined>
+    baseUrl?: string
+    organizationId?: string
+  }
   openAiOptions?: { apiKey: string }
   ollamaOptions?: { baseUrl: string; modelId?: string }
   openAiCompatibleOptions?: { baseUrl: string; apiKey?: string }
