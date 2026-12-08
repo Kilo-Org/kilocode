@@ -2,8 +2,8 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 204,
-    "markedLines": 5132,
-    "unmarkedLines": 846,
+    "markedLines": 5144,
+    "unmarkedLines": 845,
     "deletedFiles": 0
   },
   "files": {
@@ -513,11 +513,11 @@
     },
     "packages/core/src/session/runner/publish-llm-event.ts": {
       "rung": 4,
-      "seam": "The publisher discards raw usage after normalization and no public response-finish hook can amend the settlement. Pass the Kilo-owned cost and minimal response identity into the existing step record/native fields, without adding durable events or projections."
+      "seam": "The publisher discards raw usage after normalization and no public response-finish hook can amend the settlement. Pass the Kilo-owned cost and minimal response identity into the existing step record/native fields, without adding durable events or projections. Also adds an opt-in `streamToolInput` flag (rung 3 seam, default false) that passes a batched `SessionEvent.Tool.Input.Delta` callback to `fragments` so clients can render live tool paths and diff counts while arguments stream without changing upstream's default."
     },
     "packages/core/src/session/runner/step.ts": {
       "rung": 4,
-      "seam": "Step settlement has no hook or replaceable service between the publisher record and Step.Ended/Failed. Prefer the optional provider charge from the existing finish record, including zero, before unchanged catalog pricing. Policy is in the Kilo-owned usage module."
+      "seam": "Step settlement has no hook or replaceable service between the publisher record and Step.Ended/Failed. Prefer the optional provider charge from the existing finish record, including zero, before unchanged catalog pricing. Policy is in the Kilo-owned usage module. Also exports the opt-in `StreamToolInput` `Context.Reference` (rung 3 seam, default false) and forwards it to `createLLMEventPublisher` so an embedding host can enable live tool-input deltas through layer composition."
     },
     "packages/core/src/session/title.ts": {
       "rung": 4,

@@ -33,7 +33,9 @@ import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
 import { Model } from "@opencode/core/model"
+import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStep } from "@opencode/core/session/runner/step"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Automation } from "@opencode/core/automation"
@@ -198,6 +200,12 @@ export const overrides: LayerNode.Replacements = [
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   ModelResolver.node.replace(KiloGatewayModel.resolverNode),
   SessionRunnerModel.node.replace(KiloGatewayModel.node),
+  // Publish batched tool-input deltas so clients can show live file paths and diff counts while a write, edit, or patch streams.
+  SessionRunnerLLM.node.replace(
+    SessionRunnerLLM.node.mapLayer((layer) =>
+      layer.pipe(Layer.provide(Layer.succeed(SessionStep.StreamToolInput, true))),
+    ),
+  ),
   SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   // Read Office documents and notebooks as text through the native read tool (rung 2, service
   // replacement): upstream keeps ownership of the tool, its description, pages and instructions.

@@ -27,6 +27,7 @@ type Input = {
   readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
   readonly started: number
   readonly assistantMessageID: SessionMessage.ID
+  readonly streamToolInput?: boolean // kilocode_change(tool-stream) seam - opt-in live tool-input delta publishing
 }
 
 const asRecord = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : { value })
@@ -286,6 +287,17 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         text: value,
       })
     }),
+    // kilocode_change start - tool-stream seam: opt-in live tool-input deltas for streaming UIs
+    input.streamToolInput
+      ? (id, value) =>
+          bus.publish(SessionEvent.Tool.Input.Delta, {
+            sessionID: input.sessionID,
+            assistantMessageID,
+            id,
+            delta: value,
+          })
+      : undefined,
+    // kilocode_change end
   )
 
   // Deltas are batched, but block starts are not. Publishing held deltas first keeps each
