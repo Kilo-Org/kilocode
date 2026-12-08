@@ -22,10 +22,10 @@ const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
 test.each([
-  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo-uts"],
-  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo-uts"],
-  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo-uts"],
-  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo-uts"],
+  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo2-uts"],
+  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo2-uts"],
+  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo2-uts"],
+  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo2-uts"],
 ] as const)("isolates the %s managed account in the configured fixture home", (platform, env, dir) => {
   expect(accountLocation(platform, { ...env, KILO_CLI_UTS_ENVIRONMENT: "development" })).toEqual({
     dir,
@@ -102,6 +102,107 @@ test("a late Gateway refusal cannot evict a newer bearer for the same grant", as
   await oauth.authorizeGateway(grant, next, signal, check)
   expect(next.headers.get("authorization")).toBe(replacement.headers.get("authorization"))
   expect(mints).toBe(2)
+})
+
+test("lists the managed Gateway catalog with a gateway-scoped mint and evicts a refused bearer", async () => {
+  let mints = 0
+  let refuse = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return tokens(undefined, { jti: String(++mints) }, "kilo-gateway")
+      expect(request.url).toBe("http://localhost:3010/api/v1/models")
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      if (refuse) return new Response("no", { status: 403 })
+      return Response.json({ data: [{ id: "kilo-auto/free" }, { id: "vendor/model", extra: true }] })
+    }),
+  )
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
+  expect(mints).toBe(1)
+  refuse = true
+  await rejects(oauth.models(grant, signal), /model request failed \(HTTP 403\)/)
+  refuse = false
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
+  expect(mints).toBe(2)
+})
+
+test("a mint invalidated in flight rejects instead of handing its bearer to the waiting receiver call", async () => {
+  let profileMints = 0
+  let receiverCalls = 0
+  let releaseHeld = () => {}
+  const heldEntered = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("scope") === "kilo-gateway:inference") return Response.json({ error: "invalid_grant" }, { status: 400 })
+        profileMints++
+        if (profileMints === 1) {
+          heldEntered.resolve()
+          await new Promise<void>((resolve) => (releaseHeld = resolve))
+        }
+        return tokens()
+      }
+      receiverCalls++
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const held = oauth.profile(grant, signal).catch((failure: unknown) => failure)
+  await heldEntered.promise
+  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  releaseHeld()
+  const failure = await held
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toMatch(/inactive.*account logout/)
+  expect(receiverCalls).toBe(0)
+  expect(profileMints).toBe(1)
+  await oauth.profile(grant, signal)
+  expect(profileMints).toBe(2)
+  expect(receiverCalls).toBe(1)
+})
+
+test("a delayed invalid_grant for one grant neither rejects nor evicts a concurrent mint for its replacement", async () => {
+  const sidB = randomUUID()
+  const subB = "synthetic-replacement"
+  const grantB = {
+    sid: sidB,
+    sub: subB,
+    key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+    refresh: refreshOf(sidB),
+  }
+  let mintsB = 0
+  let receiversB = 0
+  let releaseB = () => {}
+  const enteredB = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("refresh_token") === grant.refresh) return Response.json({ error: "invalid_grant" }, { status: 400 })
+        mintsB++
+        if (mintsB === 1) {
+          enteredB.resolve()
+          await new Promise<void>((resolve) => (releaseB = resolve))
+        }
+        return tokens(undefined, { sub: subB, sid: sidB })
+      }
+      receiversB++
+      return Response.json({ user: { id: subB, email: "replacement@example.invalid", name: null } })
+    }),
+  )
+  const heldB = oauth.profile(grantB, signal)
+  await enteredB.promise
+  // The old grant's rejection lands while the replacement grant's mint is still in flight.
+  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  releaseB()
+  expect(await heldB).toEqual({ email: "replacement@example.invalid", name: null })
+  expect(receiversB).toBe(1)
+  await oauth.profile(grantB, signal)
+  expect(mintsB).toBe(1)
+  expect(receiversB).toBe(2)
 })
 
 function proof(request: Request) {
@@ -678,7 +779,7 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
       }).exited
       expect(await command("login", "--device")).toBe(0)
       expect(enrollments).toBe(1)
-      const custody = join(env.XDG_DATA_HOME, "kilo-uts")
+      const custody = join(env.XDG_DATA_HOME, "kilo2-uts")
       const records = join(custody, "development.secrets")
       using metadata = new Database(join(custody, "development.keyring.sqlite"))
       const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()

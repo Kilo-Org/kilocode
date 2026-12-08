@@ -49,7 +49,7 @@ export function parseCode(error: KiloStructuredError | undefined): KiloActionErr
 export function line(error: KiloStructuredError | undefined): string | undefined {
   const code = parseCode(error)
   if (!code) return undefined
-  return `${TITLES[code]}. Run \`kilo auth login\` to connect to Kilo Gateway.`
+  return `${TITLES[code]}. Run \`kilo account login\` to connect to Kilo Gateway.`
 }
 
 function parseJson(value: string): unknown {

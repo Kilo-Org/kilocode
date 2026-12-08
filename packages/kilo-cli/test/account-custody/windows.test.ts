@@ -363,11 +363,11 @@ describe("Windows custody bindings", () => {
     other.backend.deleteRefresh(otherTarget)
 
     expect(writer.mutexNames).toEqual([
-      "Global\\ai.kilo.cli.uts.windows.custody-mutex.1a80ebfb7e74fd63d081805e9724e4f3a7354344e6d371deeebdc6c81fe20b83",
+      "Global\\ai.kilo.cli.v2.uts.windows.custody-mutex.8fe7ba32b8e53ed8995d63330133d6b3922ab9e5e36ea09f9c088cec90987ee2",
     ])
     expect(deleter.mutexNames).toEqual(writer.mutexNames)
     expect(other.mutexNames).toEqual([
-      "Global\\ai.kilo.cli.uts.windows.custody-mutex.2a3e72f91cd81b5d3dea367c787bb861297496719dae676aced43e71e4f287b8",
+      "Global\\ai.kilo.cli.v2.uts.windows.custody-mutex.7d0c897c3473d69382054bc14586c9540a700de9e715c033027f55c30a1e3de6",
     ])
   })
 

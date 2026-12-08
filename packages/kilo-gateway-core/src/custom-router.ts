@@ -273,7 +273,7 @@ export function errorMessage(code: string, detail?: string, retryAt?: string): s
   const suffix = detail ? ` (${detail})` : ""
   switch (code) {
     case "unauthorized":
-      return "Sign in to Kilo to use a custom auto router. Run `kilo auth login`."
+      return "Sign in to Kilo to use a custom auto router. Run `kilo account login`."
     case "forbidden":
       return `You do not have access to this custom auto router${suffix}.`
     case "router_not_found":

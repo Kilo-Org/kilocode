@@ -27,11 +27,6 @@ const locations = {
     profile: "https://staging-app.kilo.ai/api/profile",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
   },
-  development: {
-    issuer: "http://localhost:8800",
-    profile: "http://localhost:3000/api/profile",
-    gateway: "http://localhost:3010/api/v1",
-  },
 } as const
 const Environment = z.enum(["production", "staging", "development"])
 export type Environment = z.infer<typeof Environment>
@@ -41,8 +36,47 @@ export function environment(input: string | undefined): Environment {
   return parsed.data
 }
 
-export function gatewayBaseURL(env: Environment): string {
-  return locations[env].gateway
+/**
+ * The development endpoints are loopback-only and may be moved to private ports by the owner of the process, so a
+ * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
+ */
+function development(source: Readonly<Record<string, string | undefined>> = process.env) {
+  const loopback = (value: string | undefined, fallback: string, kind: "issuer" | "profile" | "gateway") => {
+    if (value === undefined) return fallback
+    const invalid = (): never => {
+      throw new AccountError("Invalid development endpoint override")
+    }
+    if (value !== value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid()
+    const url = URL.parse(value)
+    if (url === null) return invalid()
+    if (
+      url.protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      invalid()
+    }
+    const pathname = url.pathname.replace(/\/+$/, "")
+    if (kind === "issuer" && pathname !== "") invalid()
+    if (kind === "gateway" && pathname !== "/api/v1" && !pathname.startsWith("/api/v1/")) invalid()
+    return url.origin + pathname
+  }
+  return {
+    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800", "issuer"),
+    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile", "profile"),
+    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1", "gateway"),
+  }
+}
+
+function location(env: Environment, source?: Readonly<Record<string, string | undefined>>) {
+  return env === "development" ? development(source) : locations[env]
+}
+
+export function gatewayBaseURL(env: Environment, source?: Readonly<Record<string, string | undefined>>): string {
+  return location(env, source).gateway
 }
 
 export class AccountError extends Error {}
@@ -119,6 +153,7 @@ const Profile = z.object({
   user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
 })
 const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
+const Catalog = z.object({ data: z.array(z.object({ id: z.string() })) })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -246,8 +281,9 @@ export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+  source?: Readonly<Record<string, string | undefined>>,
 ) {
-  const where = locations[env]
+  const where = location(env, source)
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
@@ -416,7 +452,7 @@ export function client(
 
   type Destination = "" | "/balance" | "gateway"
   type Mint = GatewayMint
-  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
+  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object>; invalidated: boolean }
   const minted = new Map<string, Mint>()
   const minting = new Map<string, Flight>()
   let epoch = 0
@@ -450,8 +486,10 @@ export function client(
       if (path === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
         throw new GatewayReauthorizationRequired()
       }
-      if (error instanceof OAuthError && error.code === "invalid_grant")
+      if (error instanceof OAuthError && error.code === "invalid_grant") {
+        evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+      }
       throw error
     })
     if (
@@ -478,21 +516,31 @@ export function client(
     let flight = minting.get(id)
     if (!flight) {
       const start = epoch
-      const controller = new AbortController()
-      const promise = mint(grant, path, controller.signal).then((value) => {
-        if (start === epoch) minted.set(id, value)
-        return value
-      })
-      flight = { promise, controller, waiters: new Set() }
-      minting.set(id, flight)
-      void promise.then(
+      const pending = Promise.withResolvers<Mint>()
+      const entry: Flight = { promise: pending.promise, controller: new AbortController(), waiters: new Set(), invalidated: false }
+      minting.set(id, entry)
+      void mint(grant, path, entry.controller.signal).then(
+        (value) => {
+          // Invalidated while in flight (this grant rejected elsewhere, or forget()): the decoded bearer
+          // belongs to a grant this process no longer trusts, so the waiter must not receive it at all.
+          if (entry.invalidated || start !== epoch) {
+            pending.reject(new AccountError("Kilo sign-in is inactive; run account logout before signing in again"))
+            return
+          }
+          minted.set(id, value)
+          pending.resolve(value)
+        },
+        (error: unknown) => pending.reject(error),
+      )
+      void pending.promise.then(
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
       )
+      flight = entry
     }
     const token = {}
     flight.waiters.add(token)
@@ -547,6 +595,23 @@ export function client(
     return checked(Balance, body)
   }
 
+  async function models(grant: Grant, signal: AbortSignal) {
+    const token = await accessToken(grant, "gateway", signal)
+    if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
+      throw new AccountError("Unexpected Kilo grant binding")
+    const response = await request(where.gateway + "/models", {
+      headers: { Authorization: "Bearer " + token.access },
+      redirect: "error",
+      ...secureFetch,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+    } satisfies BunFetchRequestInit)
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) invalidate(grant, token)
+      throw new AccountError("Kilo Gateway model request failed (HTTP " + response.status + ")")
+    }
+    return checked(Catalog, await json(response)).data.map((model) => model.id)
+  }
+
   async function authorizeGateway(
     grant: Grant,
     request: Request,
@@ -582,14 +647,27 @@ export function client(
     minted.delete(id)
   }
 
-  function forget() {
+  // Drops one grant's cached and in-flight mints. Scoped to the refresh identity: this client outlives account
+  // replacements, and a dead grant's eviction must never touch its replacement's mints.
+  function evictGrant(refresh: string) {
+    for (const id of minted.keys()) if (id.endsWith("|" + refresh)) minted.delete(id)
+    for (const [id, entry] of minting) {
+      if (!id.endsWith("|" + refresh)) continue
+      entry.invalidated = true
+      entry.controller.abort()
+      minting.delete(id)
+    }
+  }
+
+  function forget(refresh?: string) {
+    if (refresh !== undefined) return evictGrant(refresh)
     epoch++
     minted.clear()
     for (const flight of minting.values()) flight.controller.abort()
     minting.clear()
   }
 
-  return { acquire, status, revoke, profile, profileSession, balance, authorizeGateway, invalidate, forget }
+  return { acquire, status, revoke, profile, profileSession, balance, models, authorizeGateway, invalidate, forget }
 }
 
 export type Display = (

@@ -227,7 +227,7 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
     }
     // Keep the inode stable across opens. Closing the fd releases the lock on normal exit or crash.
     const fd = openSync(
-      join(dir, ".kilo-uts-native.lock"),
+      join(dir, ".kilo2-uts-native.lock"),
       constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
       0o600,
     )
@@ -265,7 +265,7 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
     return key
   }
   function credential(stack: DisposableStack, name: string): [Ref, Ref][] {
-    return [[attr.class, attr.password], [attr.service, string(stack, "ai.kilo.cli.uts.refresh")], [attr.account, string(stack, name)]]
+    return [[attr.class, attr.password], [attr.service, string(stack, "ai.kilo.cli.v2.uts.refresh")], [attr.account, string(stack, name)]]
   }
   return {
     create(name, extractable, verify) {
