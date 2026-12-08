@@ -1,30 +1,153 @@
 export * as KiloGatewayAccounts from "./accounts"
 
+import { createHash } from "node:crypto"
 import type { KiloAccount } from "@kilocode/gateway-core"
+import { Effect } from "effect"
 
 // The active Kilo account of each Location, for the other Kilo plugins in this process that call the Kilo API with
-// the same credentials as the chat (codebase indexing embeds through the Gateway). The Gateway plugin registers a
-// reader per Location; the value is read when needed, so it follows sign-in, sign-out and team changes.
-const readers = new Map<string, () => KiloAccount.Info | undefined>()
+// the same credentials as the chat (codebase indexing embeds through the Gateway, Pages mints a resource token, the
+// browser tools read the organization policy). The Gateway plugin registers one provider per Location; the account
+// is read when needed, so it follows sign-in, sign-out and organization changes.
+//
+// A registrant is a provider, not a stored account: the registry holds no bearer. `read` answers the stable identity
+// (server, base URL, organization) without minting anything, and a bearer is demand-minted through `mint` only at the
+// moment a consumer is about to call the Kilo API. That split is what lets a managed (UTS) account register here: it
+// has no static token to hand over, only short-lived tokens it mints on demand. The registry never caches a mint —
+// the provider decides whether `mint` reuses a still-valid token of its own or mints a fresh one.
 
-export function register(directory: string, read: () => KiloAccount.Info | undefined) {
-  readers.set(directory, read)
-  return () => {
-    if (readers.get(directory) === read) readers.delete(directory)
+/** Why a consumer mints a bearer. The registrant maps a purpose to the audience or scope its token needs. */
+export type Purpose = "gateway" | "pages" | "browser-policy"
+
+/**
+ * The stable identity of a signed-in account, without any bearer. `key` is an opaque value that is stable for one
+ * credential and changes when the account (not merely the selected organization) changes, so consumers can key
+ * caches by it without holding a token. It is never a bearer and never sent anywhere.
+ */
+export interface Identity {
+  readonly server: string
+  readonly baseURL: string
+  readonly organizationID: string | null
+  readonly key: string
+}
+
+/**
+ * What a Location knows about its account. `starting` is "no provider registered yet" — the Gateway plugin has not
+ * loaded, so signed-in-ness is unknown — and must not be shown as a sign-out. `signed_out` is a registered provider
+ * answering that there is no account.
+ */
+export type State =
+  | { readonly state: "starting" }
+  | { readonly state: "signed_out" }
+  | { readonly state: "signed_in"; readonly account: Identity }
+
+/**
+ * An account provider, registered per Location by the plugin that owns the credential. Both members must be total:
+ * a failed or defecting `read`/`mint` is read by the registry as "no account" / "no bearer", never as an error a
+ * consumer has to handle. `read` must not mint — consumers call it to learn the identity and organization cheaply.
+ * `peek` is only for a provider that already holds a static credential (the legacy Gateway login); it backs the
+ * synchronous `get` snapshot. A managed provider omits it, because it cannot mint synchronously.
+ */
+export interface Provider {
+  readonly read: () => Effect.Effect<Identity | undefined>
+  readonly mint: (purpose: Purpose) => Effect.Effect<string | undefined>
+  readonly peek?: () => KiloAccount.Info | undefined
+}
+
+interface Entry {
+  readonly provider: Provider
+}
+
+const entries = new Map<string, Entry>()
+
+/** The identity of a static `KiloAccount.Info`: its fields, with the token reduced to a one-way cache key. */
+export function identity(account: KiloAccount.Info): Identity {
+  return {
+    server: account.server,
+    baseURL: account.baseURL,
+    organizationID: account.organizationID,
+    key: createHash("sha256").update(account.token).digest("hex"),
   }
 }
 
-export function get(directory: string) {
-  return readers.get(directory)?.()
+function adapt(read: () => KiloAccount.Info | undefined): Provider {
+  return {
+    read: () => Effect.sync(() => read()).pipe(Effect.map((account) => (account ? identity(account) : undefined))),
+    mint: () => Effect.sync(() => read()?.token),
+    peek: read,
+  }
+}
+
+/**
+ * Registers the account provider of a Location and returns its unregister. A plain `() => KiloAccount.Info`
+ * reader is adapted into a static provider (its token mints for every purpose), for registrants that hold a
+ * long-lived credential. Registering does not notify listeners; the registrant calls `changed` once its account
+ * has settled, as for every later sign-in, sign-out and organization switch.
+ */
+export function register(directory: string, provider: Provider): () => void
+export function register(directory: string, read: () => KiloAccount.Info | undefined): () => void
+export function register(directory: string, input: Provider | (() => KiloAccount.Info | undefined)) {
+  const entry: Entry = { provider: typeof input === "function" ? adapt(input) : input }
+  entries.set(directory, entry)
+  return () => {
+    if (entries.get(directory) === entry) entries.delete(directory)
+  }
 }
 
 export function registered(directory: string) {
-  return readers.has(directory)
+  return entries.has(directory)
+}
+
+/** The account state of a Location. Mints nothing; a provider failure reads as `signed_out`. */
+export function read(directory: string): Effect.Effect<State> {
+  const entry = entries.get(directory)
+  if (!entry) return Effect.succeed<State>({ state: "starting" })
+  return Effect.suspend(() => entry.provider.read()).pipe(
+    Effect.catchDefect(() => Effect.succeed<Identity | undefined>(undefined)),
+    Effect.map((account): State => (account ? { state: "signed_in", account } : { state: "signed_out" })),
+  )
+}
+
+/**
+ * A bearer for one Kilo API call, demand-minted by the Location's provider and never cached here. `undefined`
+ * when there is no provider, no account, or the provider cannot mint.
+ */
+export function mint(directory: string, purpose: Purpose = "gateway"): Effect.Effect<string | undefined> {
+  const entry = entries.get(directory)
+  if (!entry) return Effect.succeed<string | undefined>(undefined)
+  return Effect.suspend(() => entry.provider.mint(purpose)).pipe(
+    Effect.catchDefect(() => Effect.succeed<string | undefined>(undefined)),
+  )
+}
+
+/** The legacy account shape, composed at call time: the identity plus a demand-minted bearer. */
+export function info(directory: string, purpose: Purpose = "gateway"): Effect.Effect<KiloAccount.Info | undefined> {
+  return read(directory).pipe(
+    Effect.flatMap((found) => {
+      if (found.state !== "signed_in") return Effect.succeed<KiloAccount.Info | undefined>(undefined)
+      const account = found.account
+      return mint(directory, purpose).pipe(
+        Effect.map((token) =>
+          token === undefined
+            ? undefined
+            : { token, server: account.server, baseURL: account.baseURL, organizationID: account.organizationID },
+        ),
+      )
+    }),
+  )
+}
+
+/**
+ * The synchronous account snapshot of a static provider (the legacy Gateway login). A provider that mints on
+ * demand cannot answer synchronously, so this is `undefined` for it; consumers that must work with such an
+ * account use `read` and `mint` instead.
+ */
+export function get(directory: string) {
+  return entries.get(directory)?.provider.peek?.()
 }
 
 // A Location's account is undefined for the whole reload window of every credential or organization switch, so a
 // consumer that reacts to the raw credential events would see a false sign-out. The Gateway calls `changed` once per
-// settled load instead, and listeners then read `get`.
+// settled load instead, and listeners then read the state.
 const listeners = new Map<string, Set<() => void>>()
 
 export function subscribe(directory: string, listener: () => void) {

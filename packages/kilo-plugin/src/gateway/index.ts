@@ -570,7 +570,17 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     }
     yield* stored ? Effect.forkIn(reload, scope) : awaitFirstCatalog(++epoch)
     // Other Kilo plugins of this Location read the account; it is published above, before the first catalog can land.
-    const unregister = KiloGatewayAccounts.register(ctx.location.directory, activeAccount)
+    // This login holds a static credential, so it also answers the synchronous snapshot (`peek`); its token mints
+    // for every purpose.
+    const unregister = KiloGatewayAccounts.register(ctx.location.directory, {
+      read: () =>
+        Effect.sync(() => {
+          const account = activeAccount()
+          return account ? KiloGatewayAccounts.identity(account) : undefined
+        }),
+      mint: () => Effect.sync(() => activeAccount()?.token),
+      peek: activeAccount,
+    })
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
     // v1 loaded organization modes above built-ins and below local agent definitions. This transform

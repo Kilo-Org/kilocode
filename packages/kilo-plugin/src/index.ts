@@ -11,6 +11,7 @@ import { KiloManagedGatewayPlugin, ManagedAccount } from "./gateway/managed"
 import { OpencodeFreeTier } from "./gateway/opencode"
 import { GatewayOptions } from "./gateway/options"
 import { KiloGatewayPolicyPlugin } from "./gateway/policy"
+import { KiloOrganizationPolicyPlugin } from "./gateway/organization-policy"
 import { KiloHandshakePlugin } from "./handshake"
 // kilo_port(provider-usage:ce8e021f1ef6) v1 imported the ProviderUsage Location service into location-services.ts.
 import { KiloProviderUsagePlugin } from "./provider-usage"
@@ -24,7 +25,9 @@ import { KiloRemote } from "./remote"
 export { KiloSessionSync }
 export { KiloRemote }
 export { KiloManagedGatewayPlugin, ManagedAccount }
-export type { ManagedAccountController } from "./gateway/managed"
+export type { ManagedAccountController, ManagedOrganizations } from "./gateway/managed"
+export { KiloOrganizationPolicyPlugin }
+export type { OrganizationPolicySnapshot } from "./gateway/organization-policy"
 import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
@@ -114,8 +117,8 @@ export const KiloPlugins = [
   KiloSessionDrain.Plugin,
   KiloSessionSync.plugin,
   KiloRecallPlugin,
-  // Codebase indexing keeps its engine and `semantic_search` for every non-Kilo embedder; only the legacy Kilo
-  // embedder credential path is disabled in this client.
+  // Codebase indexing: its engine and `semantic_search`; the `kilo` embedder demand-mints through the Gateway
+  // account registry, every other embedder keeps its own credentials.
   KiloIndexingPlugin,
   // The Kilo review command replaces the built-in `review`. kilo_port(review:efc710228c1f)
   KiloReview.Plugin,
@@ -133,6 +136,9 @@ export const KiloPostPlugins = [
   KiloAgentPlugin.Ceiling,
   // Config can add model aliases after Gateway discovery; apply the hide policy to the final inventory by outbound id.
   KiloGatewayPolicyPlugin,
+  // The selected organization's permission policy, enforced after auto-approve and the config policies so an
+  // organization deny or `disable_auto_approve` still wins.
+  KiloOrganizationPolicyPlugin,
   // Config transforms run after the Gateway; normalize and strip the legacy account keys they can overlay back in.
   GatewayOptions.Plugin,
   // Upstream's own free-tier policy: independent of Kilo credentials and still needed for the `opencode` provider.

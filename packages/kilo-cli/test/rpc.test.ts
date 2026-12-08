@@ -15,8 +15,7 @@ import { loadPlugins } from "./lib/plugins"
 
 // Exercise the shipped handlers through the generated client without contacting a remote account.
 const boot =
-  (body: (rpc: ReturnType<typeof gateway>, backend: ReturnType<typeof fixture>) => Promise<void>) =>
-  async () => {
+  (body: (rpc: ReturnType<typeof gateway>, backend: ReturnType<typeof fixture>) => Promise<void>) => async () => {
     using backend = fixture()
     const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-rpc-"))
     const variables = {
@@ -111,11 +110,15 @@ test(
 )
 
 test(
-  "unavailable account features keep their typed refusal through the generated client",
+  "signed-out account features refuse as unauthorized and unserved features keep their typed refusal through the generated client",
   boot(async ({ rpc, usage, options }, backend) => {
-    const unavailable = { type: "not_available_in_this_mode" }
-    await expect(rpc["organization.set"]({ organizationID: "first" }, options)).rejects.toMatchObject(unavailable)
-    await expect(rpc["routers.list"]({}, options)).rejects.toMatchObject(unavailable)
+    // Organization selection and custom routers are served in managed mode now; signed out they refuse as
+    // unauthorized, exactly like the legacy Gateway. Modes stay unserved in this mode.
+    await expect(rpc["organization.set"]({ organizationID: "first" }, options)).rejects.toMatchObject({
+      type: "unauthorized",
+    })
+    await expect(rpc["routers.list"]({}, options)).rejects.toMatchObject({ type: "unauthorized" })
+    await expect(rpc.modes({}, options)).rejects.toMatchObject({ type: "not_available_in_this_mode" })
     expect((await usage.get({}, options)).items).toEqual([])
     expect(backend.requests).toEqual([])
   }),

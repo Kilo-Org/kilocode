@@ -35,8 +35,10 @@ export const KiloPagesPlugin = define<Scope.Scope>({
     let current: Snapshot = { state: "starting" }
     // The entry is in the MCP config while the state is connecting or connected.
     let registered = false
-    // The account the held token belongs to, so a state change can drop it.
+    // The account the held token belongs to, so a state change can drop it. `heldKey` is that account's stable
+    // identity key, which survives a minted bearer rotating under the same sign-in.
     let held: Pick<KiloAccount.Info, "server" | "token"> | undefined
+    let heldKey: string | undefined
     // The key of the account the registered entry connected with.
     let connectedKey: string | undefined
     let failures = 0
@@ -52,8 +54,6 @@ export const KiloPagesPlugin = define<Scope.Scope>({
       ...(snapshot.state === "signed_out" || snapshot.state === "needs_login" ? { signIn: SIGN_IN } : {}),
     })
 
-    const latest = () => KiloGatewayAccounts.get(directory)
-
     // What the plugin knows without the network: the setting, policy and the user's own entry.
     const gate = Effect.gen(function* () {
       const entries = yield* config.value.entries()
@@ -67,23 +67,44 @@ export const KiloPagesPlugin = define<Scope.Scope>({
       Effect.gen(function* () {
         const closedBy = yield* gate
         if (closedBy) return closedBy
-        const account = latest()
-        if (!account) return { state: KiloGatewayAccounts.registered(directory) ? "signed_out" : "starting" } satisfies Snapshot
-        const same = held !== undefined && PagesToken.key(held, deployment) === PagesToken.key(account, deployment)
+        // `starting` (no account provider yet) is not a sign-out; the settled load re-runs this through `changed`.
+        const found = yield* KiloGatewayAccounts.read(directory)
+        if (found.state !== "signed_in") return { state: found.state } satisfies Snapshot
+        const identity = found.account
+        const heldAccount = held
+        const sameIdentity = heldAccount !== undefined && heldKey === identity.key
         // A different credential is a different account: forget the previous one's token, refusal and backoff now.
+        if (heldAccount && !sameIdentity) {
+          PagesToken.drop(heldAccount, deployment)
+          held = undefined
+          heldKey = undefined
+        }
+        const cached = sameIdentity ? PagesToken.peek(heldAccount, deployment).kind : undefined
+        // A token that is valid or simply expired does not need a mint now: the transport mints on demand. Neither
+        // branch mints a gateway bearer, so a settled load of an unchanged account costs no credential work.
+        if (!force && sameIdentity && registered && (cached === "valid" || cached === "none")) return current
+        if (!force && sameIdentity && current.state === "retrying" && (current.retryAt ?? 0) > Date.now()) return current
+        const bearer = yield* KiloGatewayAccounts.mint(directory, "pages")
+        if (!bearer) return { state: "signed_out" } satisfies Snapshot
+        const account: KiloAccount.Info = {
+          token: bearer,
+          server: identity.server,
+          baseURL: identity.baseURL,
+          organizationID: identity.organizationID,
+        }
+        // A rotated bearer keys a new Pages token slot, exactly like a legacy token refresh always did.
+        const same = held !== undefined && PagesToken.key(held, deployment) === PagesToken.key(account, deployment)
         if (held && !same) {
           PagesToken.drop(held, deployment)
           held = undefined
+          heldKey = undefined
         }
-        const cached = PagesToken.peek(account, deployment).kind
-        // A token that is valid or simply expired does not need a mint now: the transport mints on demand.
-        if (!force && same && registered && (cached === "valid" || cached === "none")) return current
-        if (!force && same && current.state === "retrying" && (current.retryAt ?? 0) > Date.now()) return current
         const failure = yield* PagesToken.get({ account, deployment, version: ctx.app.version }).pipe(
           Effect.match({ onSuccess: () => undefined, onFailure: (failure) => failure }),
         )
         if (!failure) {
           held = account
+          heldKey = identity.key
           // A forced refresh of a live connection changes nothing: no reconnect follows, so no MCP event would move a
           // reported `connecting` back to `connected`.
           if (same && registered) return current
@@ -108,6 +129,7 @@ export const KiloPagesPlugin = define<Scope.Scope>({
         if (!ready && held) {
           PagesToken.drop(held, deployment)
           held = undefined
+          heldKey = undefined
         }
         current = next
         connectedKey = key
@@ -175,19 +197,23 @@ export const KiloPagesPlugin = define<Scope.Scope>({
       origin: deployment.origin,
       client: `kilo/${ctx.app.version}`,
       token: (rejected) => {
-        const account = latest()
-        if (!account || !registered) return Promise.resolve(undefined)
+        if (!registered) return Promise.resolve(undefined)
         return Effect.runPromise(
-          PagesToken.get({ account, deployment, version: ctx.app.version, rejected }).pipe(
-            Effect.match({
-              onSuccess: (token) => token,
-              onFailure: () => {
-                // The wrapper gets no token; the state follows from what the cache now holds.
-                settle()
-                return undefined
-              },
+          KiloGatewayAccounts.info(directory, "pages").pipe(
+            Effect.flatMap((account) => {
+              if (!account) return Effect.succeed<string | undefined>(undefined)
+              return PagesToken.get({ account, deployment, version: ctx.app.version, rejected }).pipe(
+                Effect.match({
+                  onSuccess: (token) => token,
+                  onFailure: () => {
+                    // The wrapper gets no token; the state follows from what the cache now holds.
+                    settle()
+                    return undefined
+                  },
+                }),
+                Effect.map((token) => (token === undefined ? undefined : Redacted.value(token))),
+              )
             }),
-            Effect.map((token) => (token === undefined ? undefined : Redacted.value(token))),
           ),
         )
       },
@@ -208,11 +234,10 @@ export const KiloPagesPlugin = define<Scope.Scope>({
       .register(KiloPagesRpc.Definition, {
         status: () => Effect.sync(() => view()),
         ensureConnected: () =>
-          Effect.suspend(() => {
-            const account = latest()
-            if (account) PagesToken.retry(account, deployment)
-            return refresh(true).pipe(Effect.map(() => view()))
-          }),
+          KiloGatewayAccounts.info(directory, "pages").pipe(
+            Effect.tap((account) => Effect.sync(() => (account ? PagesToken.retry(account, deployment) : undefined))),
+            Effect.andThen(refresh(true).pipe(Effect.map(() => view()))),
+          ),
       })
       .pipe(Effect.orDie)
     emit = (status) => registration.events.emit("changed", status)

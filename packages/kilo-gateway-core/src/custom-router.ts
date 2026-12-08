@@ -197,12 +197,35 @@ export class RequestError extends Error {
   }
 }
 
+/** Why a token is minted: `read`/`write` hit the Kilo API, the rest hit the auto-routing worker. */
+export type Purpose = "read" | "write" | "decide" | "evalPlan" | "evalCase" | "evalResult"
+
+/** The UTS scope of each purpose, as minted on v1 (packages/opencode/src/kilocode/account/uts.ts). */
+export const SCOPES: Record<Purpose, string> = {
+  read: "kilo-api:auto-routing.read",
+  write: "kilo-api:auto-routing.write",
+  decide: "auto-routing:custom-router.decide",
+  evalPlan: "auto-routing:custom-router.eval-plan",
+  evalCase: "auto-routing:custom-router.eval-case",
+  evalResult: "auto-routing:custom-router.eval-result",
+}
+
 /** The resolved Gateway account scope the requests run in. `server` is the Kilo API base. */
 export interface Account {
   readonly server: string
   readonly token: string
   readonly organizationID?: string | null
   readonly version: string
+  /** Kilo API base for the REST routes; defaults to `server`. Managed (UTS) mode passes its pinned API base. */
+  readonly api?: string
+  /** Auto-routing worker base; defaults to `workerBase()`. Managed (UTS) mode passes its pinned worker base. */
+  readonly worker?: string
+  /**
+   * Mints the scoped token for one request purpose (see `SCOPES`). When set, it wins over `token` for every
+   * request and runs per request, so managed mode never holds a static bearer. Unset, `token` serves every
+   * purpose, as before.
+   */
+  readonly access?: (purpose: Purpose) => Effect.Effect<string, Error>
 }
 
 export function parseModelID(model: string): Reference | undefined {
@@ -324,15 +347,26 @@ export function workerBase(env: Record<string, string | undefined> = process.env
   return (env.KILO_AUTO_ROUTING_URL?.trim() || DEFAULT_WORKER_URL).replace(/\/+$/, "")
 }
 
+// The worker base of one account: its own override wins over the environment, as a managed (UTS) account pins
+// the loopback worker of its environment and must never send a worker-scoped bearer anywhere else.
+function workerOf(account: Account) {
+  const worker = account.worker?.trim()
+  return worker ? worker.replace(/\/+$/, "") : workerBase()
+}
+
 // Two hosts: the web app REST routes live on the Kilo API base, the worker routes on the auto-routing base.
 export function list(account: Account) {
-  return request(account, { url: KiloServer.apiUrl(account.server, ...ROUTERS_PATH), method: "GET" }, ListResponse)
+  return request(
+    account,
+    { purpose: "read", url: KiloServer.apiUrl(account.api ?? account.server, ...ROUTERS_PATH), method: "GET" },
+    ListResponse,
+  )
 }
 
 export function register(account: Account, reference: Reference, entry: ClientEntry) {
   return request(
     account,
-    { url: clientEntriesUrl(account, reference), method: "POST", body: { entry } },
+    { purpose: "write", url: clientEntriesUrl(account, reference), method: "POST", body: { entry } },
     RouterResponse,
   ).pipe(Effect.ensuring(evict(account)))
 }
@@ -345,19 +379,19 @@ export function remove(
   const query = new URLSearchParams({ provider: target.provider, model: target.model })
   return request(
     account,
-    { url: `${clientEntriesUrl(account, reference)}?${query.toString()}`, method: "DELETE" },
+    { purpose: "write", url: `${clientEntriesUrl(account, reference)}?${query.toString()}`, method: "DELETE" },
     RouterResponse,
   ).pipe(Effect.ensuring(evict(account)))
 }
 
 export function decide(account: Account, body: DecideRequest) {
-  return request(account, { url: `${workerBase()}/v1/decide`, method: "POST", body }, DecideResponse)
+  return request(account, { purpose: "decide", url: `${workerOf(account)}/v1/decide`, method: "POST", body }, DecideResponse)
 }
 
 export function evalPlan(account: Account, routerID: string) {
   return request(
     account,
-    { url: `${workerBase()}/v1/eval/plan`, method: "POST", body: { routerId: routerID } },
+    { purpose: "evalPlan", url: `${workerOf(account)}/v1/eval/plan`, method: "POST", body: { routerId: routerID } },
     EvalPlan,
   )
 }
@@ -365,17 +399,28 @@ export function evalPlan(account: Account, routerID: string) {
 export function evalCase(account: Account, routerID: string, caseID: string) {
   return request(
     account,
-    { url: `${workerBase()}/v1/eval/case`, method: "POST", body: { routerId: routerID, caseId: caseID } },
+    {
+      purpose: "evalCase",
+      url: `${workerOf(account)}/v1/eval/case`,
+      method: "POST",
+      body: { routerId: routerID, caseId: caseID },
+    },
     EvalCase,
   )
 }
 
 export function evalResult(account: Account, body: unknown) {
-  return request(account, { url: `${workerBase()}/v1/eval/result`, method: "POST", body }, EvalResult)
+  return request(account, { purpose: "evalResult", url: `${workerOf(account)}/v1/eval/result`, method: "POST", body }, EvalResult)
 }
 
 function clientEntriesUrl(account: Account, reference: Reference) {
-  return KiloServer.apiUrl(account.server, ...ROUTERS_PATH, reference.scope, reference.slug, "client-entries")
+  return KiloServer.apiUrl(
+    account.api ?? account.server,
+    ...ROUTERS_PATH,
+    reference.scope,
+    reference.slug,
+    "client-entries",
+  )
 }
 
 const STATUS_CODES: Record<number, ErrorCode> = {
@@ -391,17 +436,23 @@ const STATUS_CODES: Record<number, ErrorCode> = {
 
 function request<S extends Schema.ConstraintDecoder<unknown>>(
   account: Account,
-  input: { readonly url: string; readonly method: "GET" | "POST" | "DELETE"; readonly body?: unknown },
+  input: {
+    readonly purpose: Purpose
+    readonly url: string
+    readonly method: "GET" | "POST" | "DELETE"
+    readonly body?: unknown
+  },
   schema: S,
 ): Effect.Effect<S["Type"], Error> {
   return Effect.gen(function* () {
+    const token = account.access ? yield* account.access(input.purpose) : account.token
     const response = yield* send(
       input.url,
       {
         method: input.method,
         headers: {
           ...KiloHeaders.request({ version: account.version, organizationID: account.organizationID }),
-          Authorization: `Bearer ${account.token}`,
+          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
         body: input.body === undefined ? undefined : JSON.stringify(input.body),
@@ -470,9 +521,20 @@ export interface ResolveInput {
 // entries are swept and the key holds a hash, not the token.
 const cache = new Map<string, { readonly at: number; readonly value: Effect.Effect<ListResponse, Error> }>()
 
+// A managed account holds no static token to key by, so key by the identity of its `access` mint: two mints
+// never share a cached list, and a rebuilt mint simply misses instead of serving another account's routers.
+const mints = new WeakMap<object, number>()
+let mint = 0
+
 function cacheKey(account: Account) {
+  let id = 0
+  if (account.access) {
+    const known = mints.get(account.access)
+    if (known === undefined) mints.set(account.access, ++mint)
+    id = known ?? mint
+  }
   return createHash("sha256")
-    .update(`${account.server}\n${account.token}\n${account.organizationID ?? ""}`)
+    .update(`${account.api ?? account.server}\n${account.token}\n${account.organizationID ?? ""}\n${id}`)
     .digest("hex")
 }
 
@@ -505,7 +567,8 @@ export function resolve(input: ResolveInput): Effect.Effect<Resolution | undefin
   return Effect.gen(function* () {
     if (!parseModelID(input.modelID)) return undefined
     const account = input.account
-    if (!account?.token) return yield* Effect.fail(new Error(errorMessage("unauthorized")))
+    if (account == null || (account.access == null && !account.token))
+      return yield* Effect.fail(new Error(errorMessage("unauthorized")))
     const loaded = yield* routers(account, input.now?.() ?? Date.now()).pipe(
       Effect.mapError((error) => new Error(describe(error, input.modelID))),
     )

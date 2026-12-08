@@ -1,4 +1,5 @@
 import path from "path"
+import { KiloModels } from "@kilocode/gateway-core"
 import type { IndexingConfig } from "@kilocode/kilo-indexing/config"
 import { EMPTY_KILO_EMBEDDING_MODEL_CATALOG } from "@kilocode/kilo-indexing/embedding-models"
 import { Config } from "@opencode/core/config"
@@ -9,6 +10,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { Effect, Option, Stream, type Scope } from "effect"
+import { KiloGatewayAccounts } from "../gateway/accounts"
 import { ensure } from "./lancedb"
 import { primaryWorktree } from "./primary-worktree"
 import { IndexingRuntime } from "./runtime"
@@ -28,7 +30,10 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
     const run = Effect.runForkWith(yield* Effect.context<never>())
     const directory = ctx.location.directory
     const platform = process.env.KILO_PLATFORM
-    const emit: { status?: (status: KiloIndexingRpc.Status) => Promise<void>; warning?: (w: KiloIndexingRpc.Warning) => void } = {}
+    const emit: {
+      status?: (status: KiloIndexingRpc.Status) => Promise<void>
+      warning?: (w: KiloIndexingRpc.Warning) => void
+    } = {}
     const state = { enabled: undefined as boolean | undefined, visible: false, key: "" }
 
     const indexing = Effect.fn("KiloIndexingPlugin.indexing")(function* () {
@@ -81,10 +86,34 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         state.enabled = cfg?.enabled
         return cfg
       },
-      // The legacy Kilo embedder keyed an API token to the Gateway and is not part of the managed account. Every other
-      // embedder (Ollama, OpenAI, Voyage, and the rest) keeps working: the engine only asks this for its own provider.
-      auth: async () => ({}),
-      catalog: async () => EMPTY_KILO_EMBEDDING_MODEL_CATALOG,
+      // The `kilo` embedder runs on the Location's Gateway account, read through the account registry: a
+      // managed (UTS) account demand-mints its Gateway bearer per engine start, a legacy account hands over
+      // its static token. Every other embedder (Ollama, OpenAI, Voyage, and the rest) never sees this: the
+      // engine only asks for its own provider.
+      auth: async () => {
+        const account = await Effect.runPromise(KiloGatewayAccounts.info(directory, "gateway")).catch(() => undefined)
+        if (!account) return {}
+        return {
+          apiKey: account.token,
+          baseUrl: account.baseURL,
+          ...(account.organizationID ? { organizationId: account.organizationID } : {}),
+        }
+      },
+      catalog: async (auth) => {
+        if (!auth.apiKey) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
+        const found = await Effect.runPromise(KiloGatewayAccounts.read(directory)).catch(() => undefined)
+        const server = found?.state === "signed_in" ? found.account.baseURL : auth.baseUrl
+        if (!server) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
+        const catalog = await Effect.runPromise(
+          KiloModels.embeddingModels({ server, version: ctx.app.version }).pipe(Effect.orElseSucceed(() => undefined)),
+        )
+        if (!catalog) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
+        return {
+          defaultModel: catalog.defaultModel,
+          models: catalog.models.map((model) => ({ ...model })),
+          aliases: { ...catalog.aliases },
+        }
+      },
       lancedb: (store) => Effect.runPromise(ensure(store, Option.getOrUndefined(npm))),
       primary: (dir) => Effect.runPromise(primaryWorktree(dir)),
       publish: async (status) => {
@@ -116,9 +145,10 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
             }
           }),
         "config.update": (input, context) =>
-          files
-            .write(input.scope, input.config)
-            .pipe(Effect.as({}), Effect.mapError((error) => context.error("write_failed", error.message))),
+          files.write(input.scope, input.config).pipe(
+            Effect.as({}),
+            Effect.mapError((error) => context.error("write_failed", error.message)),
+          ),
       })
       .pipe(Effect.orDie)
     emit.status = (status) => Effect.runPromise(registration.events.emit("status", { status }).pipe(Effect.ignore))

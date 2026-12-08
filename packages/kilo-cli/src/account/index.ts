@@ -1,14 +1,21 @@
 import { generateKeyPairSync } from "node:crypto"
 import { createInterface } from "node:readline/promises"
+import { z } from "zod"
 import { loginFlow, openAccountBrowser } from "./browser"
-import { AccountError, client } from "./uts"
+import { AccountError, client, type PolicyGrant } from "./uts"
 import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
+import { createManagedAccount, ManagedAccountError } from "./managed"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | models | logout"
+  const usage =
+    "Usage: " +
+    binary +
+    " account login [--device] | select-organization <id>|personal | status | profile | balance | models | logout"
+  const personal = action === "select-organization" && option === "personal"
+  const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
@@ -16,9 +23,11 @@ export async function runAccount(args: string[], binary: string): Promise<number
   if (
     command !== "account" ||
     !action ||
-    !["login", "status", "profile", "balance", "models", "logout"].includes(action) ||
+    !["login", "select-organization", "status", "profile", "balance", "models", "logout"].includes(action) ||
     rest.length ||
-    (option !== undefined && (action !== "login" || option !== "--device"))
+    (action === "select-organization"
+      ? !org && !personal
+      : option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(usage)
     return 1
@@ -29,6 +38,14 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
+    if (action === "select-organization") {
+      await createManagedAccount().setOrganization(org ?? null, signal, {
+        display: () => console.log("Complete organization selection in your browser."),
+        open: openAccountBrowser,
+      })
+      console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
+      return 0
+    }
     const { dir, env } = accountLocation()
     const oauth = client(env)
     const database = action === "login" ? await selectLegacyDatabase() : undefined
@@ -61,16 +78,39 @@ export async function runAccount(args: string[], binary: string): Promise<number
       return 0
 
       async function signOut() {
-        if (!record) await store.clear(signal)
-        else if (record.phase === "enrolling") await store.clear(signal, "enrollment_abandoned")
-        else {
+        if (!record) {
+          await drainPolicies(undefined)
+          await store.clear(signal)
+        } else if (record.phase === "enrolling") {
+          await drainPolicies(undefined)
+          await store.clear(signal, "enrollment_abandoned")
+        } else {
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
-          if (record.phase !== "revoking") await store.write({ phase: "revoking", refresh }, signal)
+          const policy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
+          if (record.phase !== "revoking")
+            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
           await oauth.revoke(refresh, signal)
+          await drainPolicies(policy)
           await store.clear(signal, "issuer_revoked")
         }
         console.log("Signed out of the Kilo personal account")
         return 0
+      }
+
+      async function drainPolicies(fallback: PolicyGrant | undefined) {
+        const pending = await store.policyRevocations(signal, { fallback })
+        let failed = pending.failed
+        for (const { refresh, sid } of pending.grants) {
+          try {
+            await oauth.revoke(refresh, signal)
+            oauth.forget(sid)
+            await store.acknowledgePolicy(sid)
+          } catch {
+            failed = true
+          }
+        }
+        if (failed || pending.recovery !== "complete")
+          throw new AccountError("Kilo organization revocation is pending; run " + binary + " account logout again")
       }
 
       function requireConfirmationTerminal() {
@@ -177,6 +217,14 @@ export async function runAccount(args: string[], binary: string): Promise<number
     })
   } catch (error) {
     if (cancel.signal.aborted) console.error("Kilo account operation cancelled")
+    else if (error instanceof ManagedAccountError)
+      console.error(
+        error.reason === "inactive"
+          ? "Sign in to your Kilo account before selecting an organization"
+          : error.reason === "revocation_pending"
+            ? "Kilo organization revocation is pending; run " + binary + " account logout"
+            : "Kilo organization selection failed (" + error.reason + ")",
+      )
     else if (error instanceof AccountError) console.error(error.message)
     else console.error("Kilo account operation failed; check the connection and account store, then retry.")
     return 1

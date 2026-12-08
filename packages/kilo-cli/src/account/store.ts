@@ -5,15 +5,15 @@ import { lstat, open } from "node:fs/promises"
 import { join } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { z } from "zod"
-import { AccountError, DeviceKey, Grant, RefreshToken, type Environment } from "./uts"
+import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
 import { keyring, nativeKeyring, selectCustody } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant }),
-  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken }),
+  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
@@ -33,6 +33,22 @@ const Metadata = z.object({
   legacy_cleanup: z.string().nullable().default(null),
 })
 const Retired = z.array(z.object({ handle: Handle, backend: Backend.default("keyring") }))
+const Revocations = z.array(
+  z.object({
+    handle: Handle,
+    backend: Backend.nullable()
+      .default("keyring")
+      .transform((value) => value ?? "keyring"),
+    stored: z.literal([0, 1]),
+    publication_version: z.string().nullable(),
+  }),
+)
+export type PolicyRecovery = "complete" | "incomplete" | "missing"
+export type PolicyRevocations = {
+  grants: { sid: string; refresh: string }[]
+  recovery: PolicyRecovery
+  failed: boolean
+}
 // `accountId` is the subject of the last grant this store published as active. The publisher is the verified
 // profile exchange in managed.ts, so a reconnect can only compare against an identity the issuer already confirmed.
 export type AccountMetadata = {
@@ -90,7 +106,8 @@ export async function accountMetadata(dir: string, env: Environment): Promise<Ac
   try {
     descriptor = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return { handle: null, revoking: false, accountId: null, legacyCleanup: null }
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return { handle: null, revoking: false, accountId: null, legacyCleanup: null }
     throw error
   }
   try {
@@ -137,6 +154,7 @@ export async function withAccountStore<T>(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, legacy_cleanup TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "CREATE TABLE IF NOT EXISTS mac_keychain_items (handle TEXT PRIMARY KEY, reference BLOB) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -154,6 +172,17 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('retired') WHERE name = 'backend'").get()) {
       metadata.run("ALTER TABLE retired ADD COLUMN backend TEXT NOT NULL DEFAULT 'keyring'")
     }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'stored'").get()) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN stored INTEGER NOT NULL DEFAULT 0")
+    }
+    if (
+      !metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()
+    ) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
+    }
+    if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'backend'").get()) {
+      metadata.run("ALTER TABLE policy_revocations ADD COLUMN backend TEXT")
+    }
     const result = await fn(credentialStore(metadata, env, dir, selected, keys, files))
     if (metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get())
       scheduleFileCleanup(dir, env, lockPath, metadataPath, files)
@@ -163,17 +192,30 @@ export async function withAccountStore<T>(
   }
 }
 
-function scheduleFileCleanup(dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring) {
+function scheduleFileCleanup(
+  dir: string,
+  env: Environment,
+  accountPath: string,
+  metadataPath: string,
+  files: FileKeyring,
+) {
   if (scheduledFileCleanup.has(accountPath)) return
   const task = nextTurn()
     .then(() => retryRetiredFiles(dir, env, accountPath, metadataPath, files, AbortSignal.timeout(750)))
     .catch(() => undefined)
-    .finally(() => { scheduledFileCleanup.delete(accountPath) })
+    .finally(() => {
+      scheduledFileCleanup.delete(accountPath)
+    })
   scheduledFileCleanup.set(accountPath, task)
 }
 
 async function retryRetiredFiles(
-  dir: string, env: Environment, accountPath: string, metadataPath: string, files: FileKeyring, signal: AbortSignal,
+  dir: string,
+  env: Environment,
+  accountPath: string,
+  metadataPath: string,
+  files: FileKeyring,
+  signal: AbortSignal,
 ) {
   using metadata = new Database(metadataPath, { create: false, readwrite: true })
   if (!metadata.query("SELECT 1 FROM retired WHERE backend = 'file' LIMIT 1").get()) return
@@ -187,10 +229,12 @@ async function retryRetiredFiles(
     using account = new Database(accountPath, { create: false, readwrite: true })
     account.run("BEGIN IMMEDIATE")
     // An unpublished handle is abandoned only once no writer can still publish it. Handles are never reused.
-    const candidates = metadata.query<{ handle: string }, []>(
-      "SELECT handle FROM retired WHERE backend = 'file' AND handle IS NOT (SELECT handle FROM account WHERE id = 1) " +
-      "ORDER BY checked, handle LIMIT 8",
-    ).all()
+    const candidates = metadata
+      .query<
+        { handle: string },
+        []
+      >("SELECT handle FROM retired WHERE backend = 'file' AND handle IS NOT (SELECT handle FROM account WHERE id = 1) " + "ORDER BY checked, handle LIMIT 8")
+      .all()
     handles = candidates.map(({ handle }) => Handle.parse(handle))
   }
   for (const handle of handles) {
@@ -204,37 +248,57 @@ async function retryRetiredFiles(
   }
 }
 
-function credentialStore(metadata: Database, env: Environment, dir: string, selected: Backend | undefined, keys: KeyringFactory | undefined, files: FileKeyring) {
+function credentialStore(
+  metadata: Database,
+  env: Environment,
+  dir: string,
+  selected: Backend | undefined,
+  keys: KeyringFactory | undefined,
+  files: FileKeyring,
+) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
-  const factory: KeyringFor = (backend) => {
-    if (backend === "file") return (inner, handle) => files(dir, inner, handle)
-    if (backend === "keyring") return keys ?? keyring
-    return (inner, handle) => nativeKeyring(backend, inner, handle, {
-      get: () => metadata.query<{ reference: Uint8Array | null }, [string]>(
-        "SELECT reference FROM mac_keychain_items WHERE handle = ?",
-      ).get(handle)?.reference,
-      set: (reference) => {
-        metadata.run("INSERT OR REPLACE INTO mac_keychain_items (handle, reference) VALUES (?, ?)", [handle, reference])
-      },
-    })
-  }
+  const metadataPath = join(dir, env + ".keyring.sqlite")
+  const factoryFor =
+    (db: Database): KeyringFor =>
+    (backend) => {
+      if (backend === "file") return (inner, handle) => files(dir, inner, handle)
+      if (backend === "keyring") return keys ?? keyring
+      return (inner, handle) =>
+        nativeKeyring(backend, inner, handle, {
+          get: () =>
+            db
+              .query<
+                { reference: Uint8Array | null },
+                [string]
+              >("SELECT reference FROM mac_keychain_items WHERE handle = ?")
+              .get(handle)?.reference,
+          set: (reference) => {
+            db.run("INSERT OR REPLACE INTO mac_keychain_items (handle, reference) VALUES (?, ?)", [handle, reference])
+          },
+        })
+    }
+  const factory = factoryFor(metadata)
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
-  const publish = metadata.transaction((next: string, verified: string | undefined, backend: Backend, legacyCleanup: LegacyCleanup | undefined) => {
-    const previous = Metadata.parse(pointer.get())
-    if (previous.handle)
-      metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
-        previous.handle,
-        previous.backend,
+  const publish = metadata.transaction(
+    (next: string, verified: string | undefined, backend: Backend, legacyCleanup: LegacyCleanup | undefined) => {
+      const previous = Metadata.parse(pointer.get())
+      if (previous.handle)
+        metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, ?)", [
+          previous.handle,
+          previous.backend,
+        ])
+      metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ?, legacy_cleanup = ? WHERE id = 1", [
+        next,
+        backend,
+        legacyCleanup ? JSON.stringify(legacyCleanup) : null,
       ])
-    metadata.run("UPDATE account SET handle = ?, revoking = 0, backend = ?, legacy_cleanup = ? WHERE id = 1", [
-      next, backend, legacyCleanup ? JSON.stringify(legacyCleanup) : null,
-    ])
-    if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
-    metadata.run("DELETE FROM retired WHERE handle = ?", [next])
-    // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
-    return previous.handle ? { handle: previous.handle, backend: previous.backend } : undefined
-  })
+      if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+      metadata.run("DELETE FROM retired WHERE handle = ?", [next])
+      // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
+      return previous.handle ? { handle: previous.handle, backend: previous.backend } : undefined
+    },
+  )
 
   function forgetRetired(handle: string, backend: Backend) {
     metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
@@ -247,13 +311,31 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
     if (handle) forgetRetired(handle, backend)
   })
 
-  async function cleanup(handle: string, backend: Backend, confirmed: boolean, signal?: AbortSignal, issuerRevoked = false) {
+  async function cleanup(
+    handle: string,
+    backend: Backend,
+    confirmed: boolean,
+    signal?: AbortSignal,
+    issuerRevoked = false,
+  ) {
     const removed = await factory(backend)(env, handle).clear(signal, issuerRevoked)
     if (removed || confirmed) retire(handle, backend)
     else metadata.run("UPDATE retired SET checked = ? WHERE handle = ?", [Date.now(), handle])
   }
 
-  async function cleanupRetired(retired: z.infer<typeof Retired>, signal: AbortSignal | undefined, issuerRevoked: boolean) {
+  const acknowledge = metadata.transaction((sid: string) => {
+    metadata.run(
+      "INSERT INTO retired (handle, confirmed, backend) SELECT handle, 0, backend FROM policy_revocations WHERE handle = ?",
+      [sid],
+    )
+    return metadata.run("DELETE FROM policy_revocations WHERE handle = ?", [sid]).changes !== 0
+  })
+
+  async function cleanupRetired(
+    retired: z.infer<typeof Retired>,
+    signal: AbortSignal | undefined,
+    issuerRevoked: boolean,
+  ) {
     for (const { handle, backend } of retired) {
       signal?.throwIfAborted()
       await cleanup(handle, backend, true, signal, issuerRevoked).catch(() => {
@@ -265,7 +347,9 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
 
   async function cleanupUncertain(signal?: AbortSignal) {
     const [first] = Retired.parse(
-      metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend <> 'file' ORDER BY checked LIMIT 1").all(),
+      metadata
+        .query("SELECT handle, backend FROM retired WHERE confirmed = 0 AND backend <> 'file' ORDER BY checked LIMIT 1")
+        .all(),
     )
     if (first)
       await cleanup(first.handle, first.backend, false, signal).catch(() => {
@@ -284,6 +368,60 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
         throw new AccountError("Kilo account credential is missing")
     },
+    async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
+      const { sid, refresh } = policy
+      // The credential journal uses short metadata writes, independent of the lifetime account lock, so an
+      // in-flight browser authorization can journal its grant before any publish attempts the store lock.
+      using journal = new Database(metadataPath, { readwrite: true, create: false })
+      journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
+      const backend = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+      const inserted = journal.run(
+        "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
+        [sid, backend, publicationVersion ?? null],
+      ).changes
+      const item = factoryFor(journal)(backend)(env, sid)
+      if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+      journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+    },
+    async acknowledgePolicy(sid: string) {
+      const backend = Revocations.parse(
+        metadata.query("SELECT * FROM policy_revocations WHERE handle = ?").all(sid),
+      ).at(0)?.backend
+      if (acknowledge(sid) && backend) await cleanup(sid, backend, false).catch(() => undefined)
+    },
+    async policyRevocations(
+      signal: AbortSignal,
+      options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+    ): Promise<PolicyRevocations> {
+      const { fallback, except, retiring } = options ?? {}
+      const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
+      const grants: PolicyRevocations["grants"] = []
+      let recovery: PolicyRecovery = "complete"
+      let failed = false
+      let active = fallback
+      const version = retiring ? Metadata.parse(pointer.get()).handle : null
+      for (const { handle, backend, stored, publication_version } of pending) {
+        // A grant can still be published only by the account generation that began its acquisition.
+        if (handle === except || (version !== null && publication_version === version)) continue
+        if (handle === active?.sid) {
+          grants.push({ sid: active.sid, refresh: active.refresh })
+          active = undefined
+          continue
+        }
+        try {
+          const raw = await factory(backend)(env, handle).read(signal)
+          const refresh = RefreshToken.safeParse(raw).data
+          if (refresh) {
+            if (!stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
+            grants.push({ refresh, sid: handle })
+          } else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
+        } catch {
+          failed = true
+        }
+      }
+      if (active) grants.push({ sid: active.sid, refresh: active.refresh })
+      return { grants, recovery, failed }
+    },
     async read(signal?: AbortSignal) {
       const parsed = Metadata.parse(pointer.get())
       if (!parsed.handle || parsed.revoking >= DurableCleanup.issuer_revoked) return undefined
@@ -298,7 +436,11 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       const record = Record.safeParse(value)
       if (!record.success) throw new AccountError("Invalid Kilo account credential record")
       if (parsed.revoking === 1 && (record.data.phase === "verifying" || record.data.phase === "active"))
-        return { phase: "revoking" as const, refresh: record.data.grant.refresh }
+        return {
+          phase: "revoking" as const,
+          refresh: record.data.grant.refresh,
+          ...(record.data.phase === "active" && record.data.policy ? { policy: record.data.policy } : {}),
+        }
       return record.data
     },
     async write(record: Record, signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
@@ -313,16 +455,16 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       signal?.throwIfAborted()
       const previous = publish(handle, record.phase === "active" ? record.grant.sub : undefined, backend, legacyCleanup)
       if (record.phase === "active" || record.phase === "revoking") return handle
-      if (previous && previous.backend !== "file") await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
+      if (previous && previous.backend !== "file")
+        await cleanup(previous.handle, previous.backend, true, signal).catch(() => undefined)
       await cleanupUncertain(signal).catch(() => undefined)
       return handle
     },
     async clear(signal?: AbortSignal, completed?: CleanupReason) {
       signal?.throwIfAborted()
       const live = Metadata.parse(pointer.get())
-      const cleanup = live.revoking >= DurableCleanup.issuer_revoked
-        ? live.revoking
-        : completed && DurableCleanup[completed]
+      const cleanup =
+        live.revoking >= DurableCleanup.issuer_revoked ? live.revoking : completed && DurableCleanup[completed]
       const resumable = live.backend === "mac-keychain" && live.handle !== null && cleanup !== undefined
       if (resumable && cleanup !== live.revoking)
         metadata.run("UPDATE account SET revoking = ? WHERE id = 1 AND handle = ?", [cleanup, live.handle])
@@ -333,7 +475,11 @@ function credentialStore(metadata: Database, env: Environment, dir: string, sele
       }
       if (!resumable) clearPointer(live.handle, live.backend)
       const retired = Retired.parse(
-        metadata.query("SELECT handle, backend FROM retired WHERE confirmed = 1 OR backend = 'file' ORDER BY checked, handle LIMIT 8").all(),
+        metadata
+          .query(
+            "SELECT handle, backend FROM retired WHERE confirmed = 1 OR backend = 'file' ORDER BY checked, handle LIMIT 8",
+          )
+          .all(),
       )
       await cleanupRetired(retired, signal, resumable && cleanup === DurableCleanup.issuer_revoked)
       if (metadata.query("SELECT 1 FROM retired WHERE confirmed = 1 OR backend = 'file' LIMIT 1").get()) {

@@ -163,6 +163,32 @@ test("fences revocation through the canonical account.revoking column", async ()
   }
 })
 
+test("keeps the policy grant beside the active grant and through the revocation fence", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  const grant = grantFor()
+  const policy = { ...grantFor(), org: randomUUID() }
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        const first = await store.write({ phase: "active", grant })
+        const second = await store.write({ phase: "active", grant, policy })
+        expect(second).not.toBe(first)
+        expect(await store.read()).toEqual({ phase: "active", grant, policy })
+        await store.fenceRevocation()
+        expect(await store.read()).toEqual({ phase: "revoking", refresh: grant.refresh, policy })
+      },
+      keys.factory,
+    )
+  } finally {
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
 test("records the verified subject only when an active grant is published and keeps it across clear", async () => {
   const parent = await mkdtemp(join(tmpdir(), "kilo-account-store-"))
   const dir = join(parent, "account")

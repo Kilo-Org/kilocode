@@ -1,17 +1,32 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
+import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 import {
   AccountError,
   RateLimitError,
   client,
   environment,
   gatewayBaseURL,
+  managedApiBase,
+  managedAutoRoutingBase,
+  managedGatewayBase,
+  type AutoRoutingPurpose,
+  type ClientContextResult,
   type Display,
   type Environment,
   type GatewayMint,
   type Grant,
+  type PolicyGrant,
 } from "./uts"
 import { accountLocation } from "./location"
-import { accountMetadata, withAccountStore, type AccountMetadata, type CleanupReason, type LegacyCleanup } from "./store"
+import {
+  accountMetadata,
+  withAccountStore,
+  type AccountMetadata,
+  type CleanupReason,
+  type LegacyCleanup,
+  type PolicyRevocations,
+} from "./store"
 
 export type ManagedFailure =
   | "already_signed_in"
@@ -60,6 +75,32 @@ export type ManagedAuthorization = {
 
 export type ManagedProfile = { email: string; name: string | null }
 export type ManagedBalance = { balance: number; isDepleted: boolean }
+export type ManagedOrganization = { id: string; name: string; role?: string; managed?: boolean }
+
+export type ManagedOrganizations = {
+  accountVersion: string
+  profile: ManagedProfile | undefined
+  organizations: ManagedOrganization[]
+  /** The locally selected organization (policy grant), or null for the personal account. */
+  selectedOrganizationId: string | null
+  hasPersonalAccount: boolean
+  lockedOrganizationId: string | null
+  lockedOrganization?: { name: string; status: "available" | "access_blocked" }
+  context: ClientContextResult
+}
+
+export type ManagedOrganizationInteraction = {
+  display?: Display
+  open?: (url: string) => Promise<unknown>
+}
+
+export type ManagedPolicyToken = {
+  access: string
+  expiresAt: number
+  origin: string
+  organization: string
+  accountVersion: string
+}
 
 /**
  * A reconnect is the guided first UTS sign-in of an account that already exists in an older CLI state. The caller
@@ -77,11 +118,38 @@ export type ManagedAccount = {
   profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
   gatewayBase(): string
+  /** The pinned Kilo API origin a managed bearer may target (never a configured or environment server). */
+  managedApiBase(): string
+  /** The pinned auto-routing worker origin for this environment, or undefined where it has no receiver. */
+  managedAutoRoutingBase(): string | undefined
+  managedGatewayBase(): string
   /**
    * Mints the bearer for exactly this request and returns the handle that evicts that exact mint; a late refusal
    * never discards a newer bearer for the same account.
    */
   authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal): Promise<{ refuse(): Promise<void> }>
+  /** Performs one Gateway request for this account version, routing it to the selected organization when one is set. */
+  gatewayFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response>
+  /** The locally selected organization UUID, or null for the personal account / a signed-out account. */
+  organization(): Promise<string | null>
+  organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
+  /**
+   * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears
+   * the selection for `null` and revokes the prior policy grant. Returns the new account version.
+   */
+  setOrganization(
+    org: string | null,
+    signal?: AbortSignal,
+    interaction?: ManagedOrganizationInteraction,
+  ): Promise<{ organization: string | null; accountVersion: string }>
+  policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>
+  autoRoutingToken(
+    accountVersion: string,
+    purpose: AutoRoutingPurpose,
+    signal?: AbortSignal,
+  ): Promise<{ access: string; expiresAt: number; accountVersion: string }>
+  autoRoutingFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response>
+  autoRouting(accountVersion: string, url: string, init: RequestInit): Promise<Response>
   /**
    * D312: retries only the removal of the exact persisted legacy Kilo row(s) after a verified publish. It never
    * enrolls or touches the managed grant, and it is idempotent while a cleanup is already pending.
@@ -103,8 +171,8 @@ export class ManagedAccountError extends Error {
 export type StoredAccountRecord =
   | { phase: "enrolling"; key: string }
   | { phase: "verifying"; grant: Grant }
-  | { phase: "active"; grant: Grant }
-  | { phase: "revoking"; refresh: string }
+  | { phase: "active"; grant: Grant; policy?: PolicyGrant }
+  | { phase: "revoking"; refresh: string; policy?: PolicyGrant }
 
 export interface AccountStore {
   metadata(): Promise<AccountMetadata>
@@ -113,6 +181,12 @@ export interface AccountStore {
   write(record: StoredAccountRecord, signal?: AbortSignal, legacyCleanup?: LegacyCleanup): Promise<string>
   clear(signal?: AbortSignal, completed?: CleanupReason): Promise<void>
   clearCleanupPending(): Promise<void>
+  rememberPolicy?(policy: PolicyGrant, publicationVersion?: string): Promise<void>
+  acknowledgePolicy?(sid: string): Promise<void>
+  policyRevocations?(
+    signal: AbortSignal,
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+  ): Promise<PolicyRevocations>
 }
 
 type ProfileSession = { profile: ManagedProfile; expiresAt: number }
@@ -127,21 +201,49 @@ export interface AccountClient {
   ): Promise<Grant>
   status(grant: Grant, signal: AbortSignal): Promise<boolean>
   profile(grant: Grant, signal: AbortSignal): Promise<ManagedProfile>
-  profileSession(
-    grant: Grant,
-    signal: AbortSignal,
-    beforeSend?: () => void | Promise<void>,
-  ): Promise<ProfileSession>
+  profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ProfileSession>
   balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
   authorizeGateway(
     grant: Grant,
     request: Request,
     signal: AbortSignal,
     beforeSend: () => Promise<void>,
+    organization?: string,
   ): Promise<GatewayMint>
   invalidate?(grant: Grant, mint: GatewayMint): void
   revoke(refresh: string, signal: AbortSignal): Promise<void>
-  forget(): void
+  forget(sid?: string): void
+  acquirePolicy?(
+    org: string,
+    grant: Grant,
+    display: Display,
+    open: (url: string) => Promise<unknown>,
+    signal: AbortSignal,
+    receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+  ): Promise<PolicyGrant>
+  policy?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
+  policyToken?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
+  clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
+  organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
+  gateway?(
+    grant: Grant,
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void | Promise<void>,
+  ): Promise<Response>
+  autoRouting?(
+    grant: Grant,
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void | Promise<void>,
+  ): Promise<Response>
+  autoRoutingToken?(
+    grant: Grant,
+    purpose: AutoRoutingPurpose,
+    signal: AbortSignal,
+  ): Promise<{ access: string; expiresAt: number }>
 }
 
 export type LocalAccount = {
@@ -170,11 +272,11 @@ function classify(error: unknown): ManagedFailure {
   if (error instanceof Error && error.name === "AbortError") return "cancelled"
   if (!(error instanceof AccountError)) return "unavailable"
   const message = error.message
-  if (/does not accept UTS|not available in this mode/i.test(message)) return "not_available_in_this_mode"
+  if (/does not accept UTS|not available|unavailable in staging/i.test(message)) return "not_available_in_this_mode"
   if (/already exists|already signed/i.test(message)) return "already_signed_in"
-  if (/Another Kilo account operation|multiple matching/i.test(message)) return "account_busy"
+  if (/Another Kilo account operation|multiple matching|account changed/i.test(message)) return "account_busy"
   if (/cancelled/i.test(message)) return "cancelled"
-  if (/denied/i.test(message)) return "denied"
+  if (/denied|did not authorize|could not authorize this account/i.test(message)) return "denied"
   if (/expired/i.test(message)) return "expired"
   if (/inactive|invalid_grant/i.test(message)) return "inactive"
   if (/revocation|sign-out is pending|sign-out cleanup/i.test(message)) return "revocation_pending"
@@ -206,8 +308,24 @@ type Attempt =
     }
   | { kind: "sign_out"; promise: Promise<void> }
 
-type ActiveAccount = { oauth: AccountClient; grant: Grant; handle: string; accountVersion: string }
+type ActiveAccount = {
+  oauth: AccountClient
+  grant: Grant
+  handle: string
+  accountVersion: string
+  policy?: PolicyGrant
+}
 type CachedAccount = ActiveAccount & { session?: ProfileSession }
+
+const policyClient = KiloPermissionPolicy.createPolicyClient({ maxAge: 0 })
+const policyOs =
+  process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : process.platform === "linux"
+        ? "linux"
+        : "other"
 
 export function createManagedAccount(
   local: LocalAccount = localAccount(),
@@ -410,7 +528,7 @@ export function createManagedAccount(
         }
       if (input.expected !== undefined && acquired.sub !== input.expected)
         throw new ManagedAccountError("account_mismatch")
-      if (!input.reconnect && await legacyPresent?.()) throw new ManagedAccountError("account_mismatch")
+      if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
       const handle = await store.write({ phase: "active", grant: acquired }, input.signal, legacyCleanup)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
@@ -470,7 +588,12 @@ export function createManagedAccount(
       local.run(async (store, oauth) => {
         const record = await store.read()
         const meta = await store.metadata()
-        if (meta.handle !== null && !meta.revoking && record?.phase === "verifying" && record.grant.refresh === grant.refresh) {
+        if (
+          meta.handle !== null &&
+          !meta.revoking &&
+          record?.phase === "verifying" &&
+          record.grant.refresh === grant.refresh
+        ) {
           await store.fenceRevocation().catch(() => undefined)
           try {
             await store.write({ phase: "revoking", refresh: grant.refresh })
@@ -527,8 +650,7 @@ export function createManagedAccount(
     reconnect?: ManagedReconnect,
   ): Promise<ManagedAuthorization> {
     if (signal.aborted) throw new ManagedAccountError("cancelled")
-    if (attempt.kind === "sign_in" || attempt.kind === "confirm")
-      throw new ManagedAccountError("sign_in_in_progress")
+    if (attempt.kind === "sign_in" || attempt.kind === "confirm") throw new ManagedAccountError("sign_in_in_progress")
     if (attempt.kind === "sign_out") throw new ManagedAccountError("account_busy")
     if (flow === "device" && Date.now() < retryAt) throw cooldown()
     const rev = ++revision
@@ -609,10 +731,11 @@ export function createManagedAccount(
       : { state: "failed", reason: failure.reason, retryAfterSeconds: failure.retryAfterSeconds }
   }
 
-  function activeAccount(oauth: AccountClient, grant: Grant, handle: string): ActiveAccount {
+  function activeAccount(oauth: AccountClient, grant: Grant, handle: string, policy?: PolicyGrant): ActiveAccount {
     // Hash only the random record pointer, never the grant. The result is for equality, not lookup or ordering.
+    // Every publish (including a policy-only change) writes a new handle, so the version changes with the policy.
     const accountVersion = createHash("sha256").update("kilo:v2:managed-account:").update(handle).digest("base64url")
-    return { oauth, grant, handle, accountVersion }
+    return { oauth, grant, handle, accountVersion, policy }
   }
 
   function signedIn(session: ProfileSession, version: string, meta: AccountMetadata): ManagedStatus {
@@ -620,7 +743,9 @@ export function createManagedAccount(
       state: "signed_in",
       displayName: session.profile.name ?? session.profile.email,
       version,
-      ...(meta.legacyCleanup && meta.legacyCleanup.database === legacy?.database ? { cleanupPending: true as const } : {}),
+      ...(meta.legacyCleanup && meta.legacyCleanup.database === legacy?.database
+        ? { cleanupPending: true as const }
+        : {}),
     }
   }
 
@@ -656,7 +781,7 @@ export function createManagedAccount(
       if (!session) return undefined
       await check()
       if (!ownsRead(owner, version)) return undefined
-      cached = { ...activeAccount(oauth, grant, handle), session }
+      cached = { ...activeAccount(oauth, grant, handle, record.policy), session }
       return signedIn(session, cached.accountVersion, meta)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
@@ -694,8 +819,7 @@ export function createManagedAccount(
   function activeOwner(signal: AbortSignal) {
     signal.throwIfAborted()
     const owner = current()
-    if (owner.kind === "sign_in" || owner.kind === "confirm")
-      throw new ManagedAccountError("sign_in_in_progress")
+    if (owner.kind === "sign_in" || owner.kind === "confirm") throw new ManagedAccountError("sign_in_in_progress")
     if (owner.kind === "sign_out") throw new ManagedAccountError("account_busy")
     return owner
   }
@@ -708,7 +832,7 @@ export function createManagedAccount(
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
-    return activeAccount(read.oauth, read.record.grant, read.meta.handle)
+    return activeAccount(read.oauth, read.record.grant, read.meta.handle, read.record.policy)
   }
 
   async function profile(signal: AbortSignal) {
@@ -794,6 +918,380 @@ export function createManagedAccount(
     }
   }
 
+  async function revokeStoredPolicies(
+    store: AccountStore,
+    oauth: AccountClient,
+    signal: AbortSignal,
+    fallback?: PolicyGrant,
+  ) {
+    const pending: PolicyRevocations = store.policyRevocations
+      ? await store.policyRevocations(signal, { fallback })
+      : {
+          grants: fallback ? [{ sid: fallback.sid, refresh: fallback.refresh }] : [],
+          recovery: "complete",
+          failed: false,
+        }
+    let failed = pending.failed
+    for (const { refresh, sid } of pending.grants) {
+      try {
+        await oauth.revoke(refresh, signal)
+        oauth.forget(sid)
+        await store.acknowledgePolicy?.(sid)
+      } catch {
+        failed = true
+      }
+    }
+    if (failed) throw new ManagedAccountError("revocation_pending")
+    return pending.recovery
+  }
+
+  async function revokePendingPolicies(pending: PolicyRevocations, oauth: AccountClient, signal: AbortSignal) {
+    let failed = pending.failed
+    for (const { refresh, sid } of pending.grants) {
+      try {
+        await oauth.revoke(refresh, signal)
+        oauth.forget(sid)
+        await queued(() => local.run(async (store) => store.acknowledgePolicy?.(sid)))
+      } catch {
+        failed = true
+      }
+    }
+    if (failed) throw new ManagedAccountError("revocation_pending")
+    return pending.recovery
+  }
+
+  async function versionedAccount(accountVersion: string, signal: AbortSignal) {
+    const owner = activeOwner(signal)
+    const version = generation
+    const live = await local.handle()
+    assertOwner(owner, version)
+    if (live.revoking || live.handle === null) throw new ManagedAccountError("inactive")
+    const account = cachedFor(live) ?? (await active(signal, owner, version))
+    if (account.accountVersion !== accountVersion) throw new ManagedAccountError("inactive")
+    return { account, owner, version }
+  }
+
+  async function organization(): Promise<string | null> {
+    const signal = AbortSignal.timeout(10_000)
+    try {
+      const { record, meta } = await snapshot(signal)
+      if (meta.revoking || record?.phase !== "active") return null
+      return record.policy?.org ?? null
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
+
+  async function organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations> {
+    const sig = signal ?? AbortSignal.timeout(30_000)
+    try {
+      const owner = activeOwner(sig)
+      const version = generation
+      const account = await active(sig, owner, version)
+      const { oauth, grant, handle } = account
+      const resolve = oauth.organizations ?? oauth.clientContext
+      if (!resolve) throw new ManagedAccountError("not_available_in_this_mode")
+      const context = await resolve(grant, sig, refresh).catch((error: unknown) => {
+        evictInactive(error, oauth, handle)
+        throw error
+      })
+      await durableFence(handle, owner, version)
+      assertOwner(owner, version)
+      if (cached?.handle !== handle) cached = account
+      const state = context.state
+      const managed = new Map(
+        state.status === "available" ? state.organizations.map((item) => [item.id, item.managed] as const) : [],
+      )
+      const listed: ManagedOrganization[] = (context.profile?.organizations ?? []).map((item) => {
+        const isManaged = managed.get(item.id)
+        return {
+          id: item.id,
+          name: item.name,
+          role: item.role,
+          ...(isManaged !== undefined ? { managed: isManaged } : {}),
+        }
+      })
+      for (const item of state.status === "available" ? state.organizations : []) {
+        if (!listed.some((entry) => entry.id === item.id)) listed.push({ id: item.id, name: "", managed: item.managed })
+      }
+      return {
+        accountVersion: account.accountVersion,
+        profile: context.profile
+          ? { email: context.profile.email, name: context.profile.name ?? null }
+          : cached?.session?.profile,
+        organizations: listed,
+        selectedOrganizationId: account.policy?.org ?? null,
+        hasPersonalAccount:
+          state.status === "available" ? state.hasPersonalAccount : (context.profile?.hasPersonalAccount ?? false),
+        lockedOrganizationId: state.status === "available" ? state.lockedOrganizationId : null,
+        ...(state.status === "available" && state.lockedOrganizationId !== null
+          ? { lockedOrganization: state.lockedOrganization }
+          : {}),
+        context,
+      }
+    } catch (error) {
+      throw normalize(error, sig)
+    }
+  }
+
+  // The enterprise verification of v1 `verifyOrganizationSelection` (account/local.ts), enforced here so neither
+  // the CLI `select-organization` command nor the `organization.set` RPC can leave a locked organization, select
+  // a disabled personal account, or publish a selection the issuer no longer offers. The production client always
+  // resolves the issuer context; a driver without that read has no context to verify against.
+  async function verifySelection(oauth: AccountClient, grant: Grant, org: string | null, sig: AbortSignal) {
+    const resolve = oauth.organizations ?? oauth.clientContext
+    if (!resolve) return undefined
+    const { state, profile, expiresAt } = await resolve(grant, sig, true)
+    if (state.status !== "available")
+      throw new ManagedAccountError(state.reason === "credential_rejected" ? "inactive" : "denied")
+    if (Date.now() >= expiresAt) throw new ManagedAccountError("unavailable")
+    if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
+      throw new ManagedAccountError("denied")
+    if (state.lockedOrganizationId && state.lockedOrganizationId !== org) throw new ManagedAccountError("denied")
+    if (org === null && !state.hasPersonalAccount) throw new ManagedAccountError("denied")
+    const enrollment = state.organizations.find((item) => item.id === org)
+    if (
+      org !== null &&
+      (!enrollment || (!state.lockedOrganizationId && !profile?.organizations?.some((item) => item.id === org)))
+    )
+      throw new ManagedAccountError("invalid_request")
+    sig.throwIfAborted()
+    return enrollment
+  }
+
+  // A managed organization's permission policy must verify before its grant is published, exactly as on v1: the
+  // policy endpoint is read with the freshly issued policy grant, and an enrolled (managed) organization whose
+  // policy does not come back managed is refused. The caller revokes the issued grant when this throws.
+  async function verifyPolicy(
+    oauth: AccountClient,
+    grant: Grant,
+    policy: PolicyGrant,
+    enrollment: { readonly managed: boolean } | undefined,
+    sig: AbortSignal,
+  ) {
+    const mint = oauth.policyToken ?? oauth.policy
+    if (!mint) return
+    const token = await mint(policy, sig)
+    const result = await policyClient.get({
+      origin: token.origin,
+      token: token.access,
+      account: grant.sub,
+      organization: policy.org,
+      os: policyOs,
+    })
+    sig.throwIfAborted()
+    if (
+      Date.now() >= token.expiresAt ||
+      result.status !== "ok" ||
+      (enrollment?.managed && !result.entry.policy.managed)
+    )
+      throw new ManagedAccountError("unavailable")
+  }
+
+  async function setOrganization(
+    org: string | null,
+    signal?: AbortSignal,
+    interaction?: ManagedOrganizationInteraction,
+  ): Promise<{ organization: string | null; accountVersion: string }> {
+    const sig = signal ?? new AbortController().signal
+    try {
+      const owner = activeOwner(sig)
+      const version = generation
+      const snap = await snapshot(sig)
+      assertOwner(owner, version)
+      if (snap.meta.revoking) throw new ManagedAccountError("revocation_pending")
+      if (snap.record?.phase !== "active" || snap.meta.handle === null) throw new ManagedAccountError("inactive")
+      const { grant, policy: previousPolicy } = snap.record
+      const handleVersion = snap.meta.handle
+      const oauth = snap.oauth
+      if (!(await oauth.status(grant, sig))) throw new ManagedAccountError("inactive")
+      // Verified for every selection, including clearing to personal with no policy grant yet: a locked or
+      // org-only account must not reach the publish below from any surface.
+      const enrollment = await verifySelection(oauth, grant, org, sig)
+      assertOwner(owner, version)
+      if (org === null && !previousPolicy)
+        return { organization: null, accountVersion: activeAccount(oauth, grant, handleVersion).accountVersion }
+      const publish = (policy: PolicyGrant | undefined) =>
+        queued(() =>
+          local.run(async (store, liveOauth) => {
+            sig.throwIfAborted()
+            const meta = await store.metadata()
+            if (meta.revoking || meta.handle !== handleVersion) throw new ManagedAccountError("account_busy")
+            const live = await store.read(sig)
+            if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
+              throw new ManagedAccountError("account_busy")
+            if (live.policy) {
+              if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
+              await store.rememberPolicy(live.policy)
+            }
+            const handle = await store.write({ phase: "active", grant, ...(policy ? { policy } : {}) }, sig)
+            const account = activeAccount(liveOauth, grant, handle, policy)
+            cached = { ...account, session: cached?.session }
+            return account.accountVersion
+          }),
+        )
+      let issued: PolicyGrant | undefined
+      let journaled = false
+      let accountVersion: string
+      try {
+        if (org === null) {
+          accountVersion = await publish(undefined)
+        } else {
+          if (!oauth.acquirePolicy) throw new ManagedAccountError("not_available_in_this_mode")
+          let published: string | undefined
+          await oauth.acquirePolicy(
+            org,
+            grant,
+            interaction?.display ?? (() => {}),
+            interaction?.open ?? (async () => {}),
+            sig,
+            async (policyGrant, authorized) => {
+              issued = policyGrant
+              await queued(() =>
+                local.run(async (store) => {
+                  if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
+                  await store.rememberPolicy(policyGrant, handleVersion)
+                }),
+              )
+              journaled = true
+              if (!authorized) return
+              await verifyPolicy(oauth, grant, policyGrant, enrollment, sig)
+              published = await publish(policyGrant)
+            },
+          )
+          if (published === undefined) throw new ManagedAccountError("unavailable")
+          accountVersion = published
+        }
+      } catch (error) {
+        if (issued) {
+          const { sid, refresh } = issued
+          for (let remaining = journaled ? 0 : 2; ; remaining--) {
+            try {
+              await oauth.revoke(refresh, AbortSignal.timeout(10_000))
+              break
+            } catch {
+              if (remaining === 0) throw new ManagedAccountError(journaled ? "revocation_pending" : "store_unavailable")
+              await sleep(250)
+            }
+          }
+          oauth.forget(sid)
+          await queued(() => local.run(async (store) => store.acknowledgePolicy?.(sid))).catch(() => undefined)
+        }
+        throw error
+      }
+      try {
+        const pending = await queued(() =>
+          local.run(async (store) => {
+            const live = await store.read(sig)
+            const except = live?.phase === "active" || live?.phase === "revoking" ? live.policy?.sid : undefined
+            if (!store.policyRevocations)
+              return {
+                grants:
+                  previousPolicy && previousPolicy.sid !== except
+                    ? [{ sid: previousPolicy.sid, refresh: previousPolicy.refresh }]
+                    : [],
+                recovery: "complete" as const,
+                failed: false,
+              }
+            return store.policyRevocations(sig, { except, retiring: true })
+          }),
+        )
+        const recovery = await revokePendingPolicies(pending, oauth, sig)
+        if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
+      } catch (error) {
+        if (sig.aborted) throw error
+        throw new ManagedAccountError("revocation_pending")
+      }
+      return { organization: org, accountVersion }
+    } catch (error) {
+      throw normalize(error, sig)
+    }
+  }
+
+  async function policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken> {
+    const sig = signal ?? AbortSignal.timeout(30_000)
+    try {
+      const owner = activeOwner(sig)
+      const version = generation
+      const account = await active(sig, owner, version)
+      const policy = account.policy
+      if (!policy) throw new ManagedAccountError("not_available_in_this_mode")
+      const mint = account.oauth.policyToken ?? account.oauth.policy
+      if (!mint) throw new ManagedAccountError("not_available_in_this_mode")
+      const token = await mint(policy, sig).catch((error: unknown) => {
+        evictInactive(error, account.oauth, account.handle)
+        throw error
+      })
+      await durableFence(account.handle, owner, version)
+      assertOwner(owner, version)
+      if (cached?.handle !== account.handle) cached = account
+      return { ...token, organization: policy.org, accountVersion: account.accountVersion }
+    } catch (error) {
+      throw normalize(error, sig)
+    }
+  }
+
+  async function autoRoutingToken(accountVersion: string, purpose: AutoRoutingPurpose, signal?: AbortSignal) {
+    const sig = signal ?? AbortSignal.timeout(30_000)
+    try {
+      const { account, owner, version } = await versionedAccount(accountVersion, sig)
+      if (account.policy) throw new ManagedAccountError("not_available_in_this_mode")
+      if (!account.oauth.autoRoutingToken) throw new ManagedAccountError("not_available_in_this_mode")
+      const token = await account.oauth.autoRoutingToken(account.grant, purpose, sig).catch((error: unknown) => {
+        evictInactive(error, account.oauth, account.handle)
+        throw error
+      })
+      await durableFence(account.handle, owner, version)
+      assertOwner(owner, version)
+      if (cached?.handle !== account.handle) cached = account
+      return { ...token, accountVersion }
+    } catch (error) {
+      throw normalize(error, sig)
+    }
+  }
+
+  async function autoRoutingFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    const signal = init.signal ?? AbortSignal.timeout(30_000)
+    try {
+      const { account, owner, version } = await versionedAccount(accountVersion, signal)
+      // Organization-scoped custom auto routing is not available in this account mode (v1 serve.ts).
+      if (account.policy) throw new ManagedAccountError("not_available_in_this_mode")
+      if (!account.oauth.autoRouting) throw new ManagedAccountError("not_available_in_this_mode")
+      const response = await account.oauth
+        .autoRouting(account.grant, url, init, signal, () => durableFence(account.handle, owner, version))
+        .catch((error: unknown) => {
+          evictInactive(error, account.oauth, account.handle)
+          throw error
+        })
+      if (cached?.handle !== account.handle) cached = account
+      return response
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
+
+  async function gatewayFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response> {
+    const signal = init.signal ?? AbortSignal.timeout(300_000)
+    try {
+      const { account, owner, version } = await versionedAccount(accountVersion, signal)
+      if (!account.oauth.gateway) throw new ManagedAccountError("not_available_in_this_mode")
+      // Only the version-checked account selection can route the authenticated Gateway request.
+      const headers = new Headers(init.headers)
+      if (account.policy) headers.set("X-KILOCODE-ORGANIZATIONID", account.policy.org)
+      else headers.delete("X-KILOCODE-ORGANIZATIONID")
+      const response = await account.oauth
+        .gateway(account.grant, url, { ...init, headers }, signal, () => durableFence(account.handle, owner, version))
+        .catch((error: unknown) => {
+          evictInactive(error, account.oauth, account.handle)
+          throw error
+        })
+      if (cached?.handle !== account.handle) cached = account
+      return response
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
+
   async function authorizeGateway(accountVersion: string, request: Request, signal: AbortSignal) {
     const owner = activeOwner(signal)
     const version = generation
@@ -802,9 +1300,9 @@ export function createManagedAccount(
     if (live.revoking || live.handle === null) throw new ManagedAccountError("inactive")
     const account = cachedFor(live) ?? (await active(signal, owner, version))
     if (account.accountVersion !== accountVersion) throw new ManagedAccountError("inactive")
-    const { oauth, grant, handle } = account
+    const { oauth, grant, handle, policy } = account
     const mint = await oauth
-      .authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
+      .authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version), policy?.org)
       .catch((error: unknown) => {
         evictInactive(error, oauth, handle)
         throw error
@@ -833,13 +1331,14 @@ export function createManagedAccount(
       await local.run(async (store, oauth) => {
         const record: StoredAccountRecord | undefined = await store.read(signal)
         let refresh: string | undefined
+        const policy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
         if (record?.phase === "active" || record?.phase === "verifying") {
           refresh = record.grant.refresh
           // Durable metadata fence before the issuer call and before the native write, so a
           // failed native write still leaves another process reading this grant as revoking.
           await store.fenceRevocation()
           try {
-            await store.write({ phase: "revoking", refresh }, signal)
+            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
           } catch {
             // The fence is durable; continue to the issuer revocation.
           }
@@ -854,7 +1353,9 @@ export function createManagedAccount(
             throw new ManagedAccountError("revocation_pending")
           }
         }
-        const completed = record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
+        await revokeStoredPolicies(store, oauth, signal, policy)
+        const completed =
+          record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
         await store.clear(signal, completed)
       })
     })
@@ -878,7 +1379,18 @@ export function createManagedAccount(
     profile,
     balance,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    managedApiBase: () => managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    managedAutoRoutingBase: () => managedAutoRoutingBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
+    managedGatewayBase: () => managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     authorizeGateway,
+    gatewayFetch,
+    organization,
+    organizations,
+    setOrganization,
+    policyToken,
+    autoRoutingToken,
+    autoRoutingFetch,
+    autoRouting: autoRoutingFetch,
     retryLegacyCleanup,
     logout,
   }

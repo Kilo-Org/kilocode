@@ -37,15 +37,26 @@ type Editor = {
 
 // The plugin against a stand-in plugin context: one config document, a fake engine, and a tool editor that records
 // what the tool transform adds and how it changes glob and grep.
-async function run(indexing: KiloConfigPolicy.Info["indexing"], location?: string) {
+async function run(
+  indexing: KiloConfigPolicy.Info["indexing"],
+  location?: string,
+  provider?: KiloGatewayAccounts.Provider,
+  settle?: () => Promise<void>,
+) {
   const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
   dirs.push(directory)
   IndexingWorker.override(() => ({
-    init: async () => ({ state: "Complete", message: "Index up-to-date.", processedFiles: 0, totalFiles: 0, percent: 100 }),
+    init: async () => ({
+      state: "Complete",
+      message: "Index up-to-date.",
+      processedFiles: 0,
+      totalFiles: 0,
+      percent: 100,
+    }),
     search: async () => [],
     dispose: async () => {},
   }))
-  const unregister = KiloGatewayAccounts.register(directory, () => undefined)
+  const unregister = KiloGatewayAccounts.register(directory, provider ?? (() => undefined))
   const transforms: ((editor: unknown) => void)[] = []
   const editor = (): Editor & { apply: () => Editor } => {
     const state: Editor = { added: [], updated: {} }
@@ -60,8 +71,7 @@ async function run(indexing: KiloConfigPolicy.Info["indexing"], location?: strin
     return { ...state, apply: () => (transforms.forEach((fn) => fn(api)), state) }
   }
   const config = {
-    entries: () =>
-      Effect.succeed([new Document({ type: "document", info: new KiloConfigPolicy.Info({ indexing }) })]),
+    entries: () => Effect.succeed([new Document({ type: "document", info: new KiloConfigPolicy.Info({ indexing }) })]),
     changes: () => Stream.empty,
   } as unknown as Config.Interface
   const ctx = {
@@ -80,11 +90,18 @@ async function run(indexing: KiloConfigPolicy.Info["indexing"], location?: strin
       Effect.scoped(
         Effect.gen(function* () {
           yield* KiloIndexingPlugin.effect(ctx as never)
+          if (settle) yield* Effect.promise(settle)
           return editor().apply()
         }),
       ).pipe(
         Effect.provideService(Config.Service, config),
-        Effect.provide(Global.layerWith({ home: directory, state: path.join(directory, ".state"), config: directory })),
+        Effect.provide(
+          Global.layerWith({
+            home: path.join(directory, ".home"),
+            state: path.join(directory, ".state"),
+            config: directory,
+          }),
+        ),
         Effect.provide(LayerNode.compile(FSUtil.node)),
       ),
     )
@@ -141,4 +158,51 @@ test("a new worktree session in VS Code gets semantic_search from the consent of
 
   const state = await run({ provider: "ollama" }, linked)
   expect(state.added).toEqual(["semantic_search"])
+})
+
+test("the kilo embedder demand-mints a managed bearer and loads the embedding catalog", async () => {
+  const hits: { path: string; authorization: string | null }[] = []
+  const embedded = Promise.withResolvers<void>()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      hits.push({ path, authorization: request.headers.get("authorization") })
+      if (path === "/api/v1/embedding-models")
+        return Response.json({
+          defaultModel: "embed-1",
+          models: [{ id: "embed-1", name: "Embed", dimension: 4, scoreThreshold: 0.1 }],
+          aliases: {},
+        })
+      if (path === "/api/v1/embeddings") {
+        embedded.resolve()
+        return Response.json({ data: [{ embedding: [0.1, 0.2, 0.3, 0.4] }] })
+      }
+      return new Response(null, { status: 404 })
+    },
+  })
+  const baseURL = `${server.url.origin}/api/v1`
+  const provider: KiloGatewayAccounts.Provider = {
+    read: () => Effect.succeed({ server: server.url.origin, baseURL, organizationID: null, key: "managed-version" }),
+    mint: (purpose) => Effect.succeed(purpose === "gateway" ? "managed-token" : undefined),
+  }
+  const gateway = process.env.KILO_AI_GATEWAY_URL
+  process.env.KILO_AI_GATEWAY_URL = baseURL
+  try {
+    await run(
+      { enabled: true, provider: "kilo" },
+      undefined,
+      provider,
+      () =>
+        // The engine start is forked; the probe request itself is the signal that auth and catalog settled.
+        embedded.promise,
+    )
+  } finally {
+    server.stop(true)
+    if (gateway === undefined) delete process.env.KILO_AI_GATEWAY_URL
+    else process.env.KILO_AI_GATEWAY_URL = gateway
+  }
+  expect(hits.some((hit) => hit.path === "/api/v1/embedding-models")).toBe(true)
+  expect(hits.find((hit) => hit.path === "/api/v1/embeddings")?.authorization).toBe("Bearer managed-token")
 })

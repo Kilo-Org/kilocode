@@ -386,15 +386,37 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
       expect(request.headers.has("DPoP")).toBe(true)
       expect(form.get("refresh_token") === refresh).toBe(true)
       const scope = form.get("scope")
-      if (scope !== profileScope && scope !== gatewayScope) throw new Error("Unexpected fixture scope")
-      const audience = scope === profileScope ? "kilo-api" : "kilo-gateway"
+      const audiences: Record<string, string> = {
+        [profileScope]: "kilo-api",
+        [gatewayScope]: "kilo-gateway",
+        "kilo-api:permission-policy.read": "kilo-api",
+        "kilo-api:auto-routing.read": "kilo-api",
+        "kilo-api:auto-routing.write": "kilo-api",
+        "auto-routing:custom-router.decide": "auto-routing",
+        "auto-routing:custom-router.eval-plan": "auto-routing",
+        "auto-routing:custom-router.eval-case": "auto-routing",
+        "auto-routing:custom-router.eval-result": "auto-routing",
+      }
+      const audience = scope ? audiences[scope] : undefined
+      if (!scope || !audience) throw new Error("Unexpected fixture scope")
       const access = {
-        access_token: scope === profileScope ? profileBearer : gatewayBearer,
+        access_token:
+          scope === profileScope ? profileBearer : scope === gatewayScope ? gatewayBearer : token(audience, scope),
         scope,
         expires_in: 600,
         token_type: "Bearer",
       }
       return Response.json({ ...access, issued_tokens: [{ ...access, audience }] })
+    }
+    if (request.url === `${profileURL}?client_context=v1`) {
+      expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)
+      return Response.json({
+        user: profile,
+        organizations: [],
+        selectedOrganizationId: null,
+        hasPersonalAccount: true,
+        clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+      })
     }
     if (request.url === profileURL) {
       expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)

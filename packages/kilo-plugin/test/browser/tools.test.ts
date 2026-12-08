@@ -466,12 +466,13 @@ describe("browser status RPC", () => {
     return asked
   }
 
-  /** The signed-in account whose organization policy the plugin reads. */
+  /** The signed-in account whose organization policy the plugin reads, registered as an async provider. */
   function account(org: string) {
-    return KiloGatewayAccounts.register(
-      "/tmp/browser-tools-test",
-      () => ({ baseURL: "https://api.kilo.ai", token: "token", organizationID: org }) as never,
-    )
+    const info = { token: "token", server: "https://api.kilo.ai", baseURL: "https://api.kilo.ai", organizationID: org }
+    return KiloGatewayAccounts.register("/tmp/browser-tools-test", {
+      read: () => Effect.sync(() => KiloGatewayAccounts.identity(info)),
+      mint: () => Effect.sync(() => info.token),
+    })
   }
 
   afterEach(() => {

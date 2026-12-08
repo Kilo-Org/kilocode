@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { accountLocation } from "../src/account/location"
-import { client, RateLimitError } from "../src/account/uts"
+import { client, managedApiBase, managedAutoRoutingBase, RateLimitError, type PolicyGrant } from "../src/account/uts"
 
 const issuer = "http://localhost:8800"
 const scope = "kilo-api:profile.read"
@@ -55,6 +55,34 @@ function tokens(refresh?: string, extra: Record<string, unknown> = {}, audience 
   })
 }
 
+function scopedTokens(input: {
+  scope: string
+  audience: string
+  sid?: string
+  sub?: string
+  org?: string
+  refresh?: string
+}) {
+  const claims = {
+    iss: issuer,
+    env: "development",
+    client_id: "kilo-cli",
+    sub: input.sub ?? sub,
+    sid: input.sid ?? sid,
+    aud: input.audience,
+    scope: input.scope,
+    exp: Math.floor(Date.now() / 1000) + 600,
+    ...(input.org ? { org: input.org } : {}),
+  }
+  const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: input.scope }
+  return Response.json({
+    ...standard,
+    issued_tokens: [{ ...standard, audience: input.audience }],
+    ...(input.refresh ? { refresh_token: input.refresh, refresh_token_expires_in: 30 * 86400 } : {}),
+  })
+}
+
 function transport(fn: (request: Request) => Response | Promise<Response>) {
   return async (url: string, init: RequestInit) => fn(new Request(url, init))
 }
@@ -88,7 +116,10 @@ test("Gateway authorization refuses foreign destinations and profile-audience to
 
 test("a late Gateway refusal cannot evict a newer bearer for the same grant", async () => {
   let mints = 0
-  const oauth = client("development", transport(() => tokens(undefined, { jti: String(++mints) }, "kilo-gateway")))
+  const oauth = client(
+    "development",
+    transport(() => tokens(undefined, { jti: String(++mints) }, "kilo-gateway")),
+  )
   const request = () => new Request("http://localhost:3010/api/v1/models")
   const check = async () => {}
   const first = request()
@@ -174,7 +205,10 @@ function failure(error: string, status = 400, retry = "0") {
 }
 
 test("a stored profile-only grant asks to reauthorize and attaches no bearer", async () => {
-  const oauth = client("development", transport(() => failure("invalid_scope")))
+  const oauth = client(
+    "development",
+    transport(() => failure("invalid_scope")),
+  )
   const request = new Request("http://localhost:3010/api/v1/models")
   await expect(oauth.authorizeGateway(grant, request, signal, async () => {})).rejects.toMatchObject({
     reason: "reauthorize_required",
@@ -281,6 +315,12 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
         expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
           scope,
           "kilo-gateway:inference",
+          "kilo-api:auto-routing.read",
+          "kilo-api:auto-routing.write",
+          "auto-routing:custom-router.decide",
+          "auto-routing:custom-router.eval-plan",
+          "auto-routing:custom-router.eval-case",
+          "auto-routing:custom-router.eval-result",
         ])
         return device()
       }
@@ -483,7 +523,10 @@ test("the last waiter abort aborts the shared internal mint", async () => {
 test("reuses the destination token for fresh balances and forget mints again", async () => {
   let mints = 0
   const receivers: string[] = []
-  const balances = [{ balance: 4, isDepleted: false }, { balance: 0, isDepleted: true }]
+  const balances = [
+    { balance: 4, isDepleted: false },
+    { balance: 0, isDepleted: true },
+  ]
   const balanceTokens: (string | null)[] = []
   const oauth = client(
     "development",
@@ -655,56 +698,82 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
     const home = await mkdtemp(join(tmpdir(), "kilo-compiled-account-"))
     const servers: Bun.Server<undefined>[] = []
     try {
-      servers.push(Bun.serve({
-        hostname: "127.0.0.1",
-        port: 8800,
-        async fetch(request) {
-          const path = new URL(request.url).pathname
-          const form = new URLSearchParams(await request.text())
-          if (path === "/device_authorization") {
-            enrollments++
-            return device()
-          }
-          proof(request)
-          if (path === "/token") {
-            if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") return tokens(grant.refresh)
-            expect(form.get("refresh_token") === grant.refresh).toBe(true)
-            return tokens()
-          }
-          if (path === "/introspect") {
-            statusChecks++
-            expect(form.get("token") === grant.refresh).toBe(true)
-            return Response.json({
-              active: true, iss: issuer, client_id: "kilo-cli", token_type: "refresh_token",
-              scope: scope + " kilo-gateway:inference", sub, sid, exp: Math.floor(Date.now() / 1000) + 600,
-            })
-          }
-          return new Response(null, { status: 404 })
-        },
-      }))
-      servers.push(Bun.serve({
-        hostname: "127.0.0.1",
-        port: 3000,
-        fetch(request) {
-          expect(new URL(request.url).pathname).toBe("/api/profile")
-          return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
-        },
-      }))
+      servers.push(
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 8800,
+          async fetch(request) {
+            const path = new URL(request.url).pathname
+            const form = new URLSearchParams(await request.text())
+            if (path === "/device_authorization") {
+              enrollments++
+              return device()
+            }
+            proof(request)
+            if (path === "/token") {
+              if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code")
+                return tokens(grant.refresh)
+              expect(form.get("refresh_token") === grant.refresh).toBe(true)
+              return tokens()
+            }
+            if (path === "/introspect") {
+              statusChecks++
+              expect(form.get("token") === grant.refresh).toBe(true)
+              return Response.json({
+                active: true,
+                iss: issuer,
+                client_id: "kilo-cli",
+                token_type: "refresh_token",
+                scope: scope + " kilo-gateway:inference",
+                sub,
+                sid,
+                exp: Math.floor(Date.now() / 1000) + 600,
+              })
+            }
+            return new Response(null, { status: 404 })
+          },
+        }),
+      )
+      servers.push(
+        Bun.serve({
+          hostname: "127.0.0.1",
+          port: 3000,
+          fetch(request) {
+            expect(new URL(request.url).pathname).toBe("/api/profile")
+            return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+          },
+        }),
+      )
       const env = {
-        HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config"),
-        XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), XDG_RUNTIME_DIR: join(home, "no-dbus"),
-        KILO2_DB: join(home, "native.sqlite"), KILO_CLI_UTS_ENVIRONMENT: "development", KILO_TELEMETRY_LEVEL: "off",
-        KILO_API_BASE: "http://127.0.0.1:3000", KILO_AI_GATEWAY_URL: "http://127.0.0.1:1",
+        HOME: home,
+        XDG_DATA_HOME: join(home, "data"),
+        XDG_CONFIG_HOME: join(home, "config"),
+        XDG_CACHE_HOME: join(home, "cache"),
+        XDG_STATE_HOME: join(home, "state"),
+        XDG_RUNTIME_DIR: join(home, "no-dbus"),
+        KILO2_DB: join(home, "native.sqlite"),
+        KILO_CLI_UTS_ENVIRONMENT: "development",
+        KILO_TELEMETRY_LEVEL: "off",
+        KILO_API_BASE: "http://127.0.0.1:3000",
+        KILO_AI_GATEWAY_URL: "http://127.0.0.1:1",
       }
-      const command = (action: string, ...options: string[]) => Bun.spawn([compiledBinary, "account", action, ...options], {
-        cwd: home, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(10_000),
-      }).exited
+      const command = (action: string, ...options: string[]) =>
+        Bun.spawn([compiledBinary, "account", action, ...options], {
+          cwd: home,
+          env,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          signal: AbortSignal.timeout(10_000),
+        }).exited
       expect(await command("login", "--device")).toBe(0)
       expect(enrollments).toBe(1)
       const custody = join(env.XDG_DATA_HOME, "kilo2-uts")
       const records = join(custody, "development.secrets")
       using metadata = new Database(join(custody, "development.keyring.sqlite"))
-      const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()
+      const row = metadata
+        .query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1")
+        .get()
       if (!row || row.backend !== "file") throw new Error("Expected file custody")
       const live = row.handle + ".json"
       expect(await readdir(records)).toHaveLength(1)
@@ -713,7 +782,9 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
 
       const abandoned = randomUUID()
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, 'file')", [abandoned])
-      await writeFile(join(records, abandoned + "." + randomUUID() + ".tmp"), "synthetic interrupted write", { mode: 0o600 })
+      await writeFile(join(records, abandoned + "." + randomUUID() + ".tmp"), "synthetic interrupted write", {
+        mode: 0o600,
+      })
       expect(await command("status")).toBe(0)
       expect(statusChecks).toBe(1)
       expect(await readdir(records)).toEqual([live])
@@ -725,3 +796,220 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
   },
   15_000,
 )
+
+const orgId = randomUUID()
+const policySid = randomUUID()
+const policyGrant: PolicyGrant = { sub, sid: policySid, key, refresh: refreshOf(policySid), org: orgId }
+
+test("managed bases stay pinned outside loopback development overrides", () => {
+  expect(managedApiBase("production")).toBe("https://api.kilo.ai")
+  expect(managedApiBase("development", { KILO_API_URL: "http://localhost:4321" })).toBe("http://localhost:4321")
+  expect(() => managedApiBase("development", { KILO_API_URL: "https://foreign.invalid" })).toThrow()
+  expect(managedAutoRoutingBase("staging")).toBeUndefined()
+  expect(managedAutoRoutingBase("production", { KILO_AUTO_ROUTING_URL: "http://localhost:9999" })).toBe(
+    "https://auto-routing.kiloapps.io",
+  )
+  expect(managedAutoRoutingBase("development", { KILO_AUTO_ROUTING_URL: "http://127.0.0.1:8811" })).toBe(
+    "http://127.0.0.1:8811",
+  )
+  expect(() => managedAutoRoutingBase("development", { KILO_AUTO_ROUTING_URL: "https://foreign.invalid" })).toThrow()
+})
+
+test("policy token mints the permission-policy scope and requires the matching org claim", async () => {
+  let issuedOrg: string | undefined = orgId
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("scope")).toBe("kilo-api:permission-policy.read")
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: issuedOrg,
+      })
+    }),
+  )
+  const minted = await oauth.policyToken(policyGrant, signal)
+  expect(minted.access.startsWith("eyJ9.")).toBe(true)
+  expect(minted.origin).toBe("http://localhost:3000")
+  issuedOrg = randomUUID()
+  oauth.forget(policySid)
+  await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
+  issuedOrg = undefined
+  await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
+})
+
+test("a personal mint rejects an org-scoped token", async () => {
+  const oauth = client(
+    "development",
+    transport(() => scopedTokens({ scope, audience: "kilo-api", org: orgId })),
+  )
+  await expect(oauth.profile(grant, signal)).rejects.toThrow(/grant binding/)
+})
+
+test("auto-routing tokens use the API audience for read and the worker audience for decide", async () => {
+  const seen: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const fields = new URLSearchParams(await request.text())
+      const requested = fields.get("scope") ?? ""
+      seen.push(requested + " " + fields.get("resource"))
+      return scopedTokens({
+        scope: requested,
+        audience: requested.startsWith("auto-routing:") ? "auto-routing" : "kilo-api",
+      })
+    }),
+  )
+  expect((await oauth.autoRoutingToken(grant, "read", signal)).access.startsWith("eyJ9.")).toBe(true)
+  expect((await oauth.autoRoutingToken(grant, "decide", signal)).access.startsWith("eyJ9.")).toBe(true)
+  expect(seen).toEqual([
+    "kilo-api:auto-routing.read urn:kilo:service:kilo-api",
+    "auto-routing:custom-router.decide urn:kilo:service:auto-routing",
+  ])
+})
+
+test("auto-routing fetch routes API and worker destinations and refuses foreign ones", async () => {
+  const destinations: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const requested = new URLSearchParams(await request.text()).get("scope") ?? ""
+        return scopedTokens({
+          scope: requested,
+          audience: requested.startsWith("auto-routing:") ? "auto-routing" : "kilo-api",
+        })
+      }
+      destinations.push(request.method + " " + request.url)
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      return Response.json({ ok: true })
+    }),
+  )
+  const check = () => {}
+  await expect(
+    oauth.autoRouting(grant, "https://foreign.invalid/api/auto-routing/custom-routers", {}, signal, check),
+  ).rejects.toThrow(/unexpected destination/)
+  expect(
+    await (
+      await oauth.autoRouting(grant, "http://localhost:3000/api/auto-routing/custom-routers", {}, signal, check)
+    ).json(),
+  ).toEqual({ ok: true })
+  expect(
+    await (await oauth.autoRouting(grant, "http://localhost:8810/v1/decide", { method: "POST" }, signal, check)).json(),
+  ).toEqual({ ok: true })
+  expect(destinations).toEqual([
+    "GET http://localhost:3000/api/auto-routing/custom-routers",
+    "POST http://localhost:8810/v1/decide",
+  ])
+})
+
+test("client context parses an available profile and a lock conflict", async () => {
+  let conflict = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return tokens(undefined, { jti: randomUUID() })
+      expect(request.url).toBe("http://localhost:3000/api/profile?client_context=v1")
+      if (conflict)
+        return Response.json(
+          { code: "ORGANIZATION_LOCK_CONFLICT", organizations: [{ id: orgId, name: "Fixture Org" }] },
+          { status: 409 },
+        )
+      return Response.json({
+        user: { id: sub, email: "fixture@example.invalid", name: "Fixture" },
+        organizations: [{ id: orgId, name: "Fixture Org", role: "member" }],
+        selectedOrganizationId: null,
+        hasPersonalAccount: true,
+        clientContext: {
+          status: "available",
+          organizations: [{ id: orgId, managed: true }],
+          lockedOrganizationId: null,
+        },
+      })
+    }),
+  )
+  const available = await oauth.clientContext(grant, signal, true)
+  expect(available.state).toEqual({
+    status: "available",
+    organizations: [{ id: orgId, managed: true }],
+    lockedOrganizationId: null,
+    hasPersonalAccount: true,
+  })
+  expect(available.account).toBe(sub)
+  expect(available.profile?.organizations).toEqual([{ id: orgId, name: "Fixture Org", role: "member" }])
+  conflict = true
+  const blocked = await oauth.organizations(grant, signal, true)
+  expect(blocked.state.status).toBe("conflict")
+})
+
+test("acquirePolicy authorizes the org over loopback PKCE and journals through receive", async () => {
+  const auth = Promise.withResolvers<URL>()
+  let issuedOrg = orgId
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      const body = new URLSearchParams(await request.text())
+      expect(body.get("scope")).toBe("kilo-api:permission-policy.read")
+      expect(body.get("code")).toBe("policy_code")
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: issuedOrg,
+        refresh: policyGrant.refresh,
+      })
+    }),
+  )
+  const received: { policy: PolicyGrant; authorized: boolean }[] = []
+  const session = oauth.acquirePolicy(
+    orgId,
+    grant,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    signal,
+    async (policy, authorized) => {
+      received.push({ policy, authorized })
+    },
+  )
+  const authorize = await auth.promise
+  expect(authorize.searchParams.get("org")).toBe(orgId)
+  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read")
+  const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+  callback.searchParams.set("code", "policy_code")
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(200)
+  expect(await session).toEqual(policyGrant)
+  expect(received).toEqual([{ policy: policyGrant, authorized: true }])
+
+  issuedOrg = randomUUID()
+  const denied = Promise.withResolvers<URL>()
+  const refused = oauth.acquirePolicy(
+    orgId,
+    grant,
+    () => {},
+    async (url) => {
+      denied.resolve(new URL(url))
+    },
+    signal,
+    async (policy, authorized) => {
+      received.push({ policy, authorized })
+    },
+  )
+  // Attach a handler before driving the callback, so the prompt refusal is never unhandled.
+  void refused.catch(() => {})
+  const second = await denied.promise
+  const retry = new URL(second.searchParams.get("redirect_uri") ?? "")
+  retry.searchParams.set("code", "policy_code")
+  retry.searchParams.set("state", second.searchParams.get("state") ?? "")
+  retry.searchParams.set("iss", issuer)
+  expect((await fetch(retry)).status).toBe(200)
+  await expect(refused).rejects.toThrow(/did not authorize the selected organization/)
+  expect(received.at(-1)?.authorized).toBe(false)
+})

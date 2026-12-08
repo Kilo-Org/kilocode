@@ -54,23 +54,27 @@ const policies = new Map<string, { value: KiloBrowserPolicy.Policy | undefined; 
  * personal account or an unreachable API is no policy, never an error.
  */
 function policy(directory: string, endpoint?: string) {
-  const account = KiloGatewayAccounts.get(directory)
-  const id = account?.organizationID ?? undefined
-  if (!account || !id) return Effect.succeed<KiloBrowserPolicy.Policy | undefined>(undefined)
-  const key = policyKey(account.baseURL, id)
-  const cached = policies.get(key)
-  if (cached && cached.expires > Date.now()) return Effect.succeed(cached.value)
-  return KiloBrowserPolicy.get({
-    server: account.baseURL,
-    token: account.token,
-    organizationID: id,
-    ...(endpoint ? { endpoint } : { endpoint: account.baseURL }),
-  }).pipe(
-    Effect.map((value) => {
-      policies.set(key, { value, expires: Date.now() + POLICY_TTL })
-      return value
-    }),
-  )
+  return Effect.gen(function* () {
+    const found = yield* KiloGatewayAccounts.read(directory)
+    if (found.state !== "signed_in") return undefined
+    const account = found.account
+    const id = account.organizationID
+    if (!id) return undefined
+    const key = policyKey(account.baseURL, id)
+    const cached = policies.get(key)
+    if (cached && cached.expires > Date.now()) return cached.value
+    // The bearer is minted only on a cache miss: a managed account has no static token to read.
+    const token = yield* KiloGatewayAccounts.mint(directory, "browser-policy")
+    if (!token) return undefined
+    const value = yield* KiloBrowserPolicy.get({
+      server: account.baseURL,
+      token,
+      organizationID: id,
+      ...(endpoint ? { endpoint } : { endpoint: account.baseURL }),
+    })
+    policies.set(key, { value, expires: Date.now() + POLICY_TTL })
+    return value
+  })
 }
 
 /**
