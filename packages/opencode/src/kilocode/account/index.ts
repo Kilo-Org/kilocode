@@ -5,7 +5,9 @@ import { enroll, localAccount, revokeAccount, selectPolicyOrganization } from ".
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | select-organization <id> | status | profile | logout"
+  const usage =
+    "Usage: " + binary + " account login [--device] | select-organization <id>|personal | status | profile | logout"
+  const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
@@ -16,7 +18,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
     !action ||
     !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
     rest.length ||
-    (action === "select-organization" ? !org : option !== undefined && (action !== "login" || option !== "--device"))
+    (action === "select-organization"
+      ? !org && !personal
+      : option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(usage)
     return 1
@@ -27,15 +31,15 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
-    if (org) {
+    if (org || personal) {
       await selectPolicyOrganization(
         localAccount,
-        org,
+        org ?? null,
         () => console.log("Complete organization selection in your browser."),
         openAccountBrowser,
         signal,
       )
-      console.log("Selected Kilo organization " + org)
+      console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0
     }
     return await localAccount(async (store, oauth) => {

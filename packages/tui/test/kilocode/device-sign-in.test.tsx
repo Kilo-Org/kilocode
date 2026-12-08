@@ -43,6 +43,9 @@ for (const outcome of [
   "stale peer refusal after another dialog opened",
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
+  "approved with organizations",
+  "reconnect confirmation approved",
+  "reconnect confirmation dismissed",
   "managed sign-in unavailable on this peer",
   "managed callback unavailable on this peer",
 ] as const) {
@@ -60,13 +63,15 @@ for (const outcome of [
       outcome === "approved with a late catalog refresh"
     const failedRefresh = outcome === "approved with a failed catalog refresh"
     const lateRefresh = outcome === "approved with a late catalog refresh"
+    const orgs = outcome === "approved with organizations"
+    const confirm = outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed"
     const peerRefusedAuthorize = outcome === "managed sign-in unavailable on this peer"
     const peerRefusedCallback = outcome === "managed callback unavailable on this peer"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
-    const wire: { path: string; method: string; query: string | null; body: unknown; signal: AbortSignal }[] = []
+    const wire: { path: string; method: string; query: string | null; scope: string | null; body: unknown; signal: AbortSignal }[] = []
     const catalog = { lists: 0, disposed: 0 }
     let exited: unknown
     const calls = createFetch((url) => {
@@ -89,13 +94,14 @@ for (const outcome of [
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init)
       const url = new URL(request.url)
-      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile") {
+      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && url.pathname !== "/kilo/organization") {
         return calls.fetch(request)
       }
       wire.push({
         path: url.pathname,
         method: request.method,
         query: url.searchParams.get("attemptID"),
+        scope: url.searchParams.get("scope"),
         body: request.body ? await request.json() : undefined,
         signal: request.signal,
       })
@@ -112,13 +118,23 @@ for (const outcome of [
         return peerRefusedCallback
           ? json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
           : callback.promise
+      if (url.pathname.endsWith("/confirm"))
+        return json({
+          displayName: "Fixture",
+          account: { email: "test@example.invalid", name: "Fixture" },
+          confirmationRequired: false,
+        })
       if (request.method === "DELETE") return json(true)
+      if (url.pathname === "/kilo/organization") return json(true)
       if (url.pathname === "/kilo/profile") {
         return json({
           profile: {
             email: "test@example.invalid",
-            organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+            organizations:
+              legacy || orgs ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+            hasPersonalAccount: true,
           },
+          currentOrgId: null,
         })
       }
       throw new Error(`Unexpected request: ${url.pathname}`)
@@ -299,6 +315,56 @@ for (const outcome of [
           body: { method: 0, attemptID },
         })
       }
+      if (orgs) {
+        callback.resolve(json(true))
+        // The managed path fetches the policy profile and opens the organization picker.
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
+        expect(wire.at(-1)).toMatchObject({ path: "/kilo/profile", method: "GET", scope: "policy" })
+        app.mockInput.pressEnter()
+        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
+        expect(wire.find((item) => item.path === "/kilo/organization")).toMatchObject({
+          method: "POST",
+          scope: "policy",
+          body: { organizationId: "fixture-org" },
+        })
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (confirm) {
+        callback.resolve(
+          json({
+            displayName: "Fixture",
+            account: { email: "test@example.invalid", name: "Fixture" },
+            confirmationRequired: true,
+          }),
+        )
+        // The held identity is shown for confirmation instead of failing the sign-in.
+        await wait(() => app.captureCharFrame().includes("Sign in as test@example.invalid"))
+        expect(app.captureCharFrame()).not.toContain("Kilo sign-in failed")
+        if (outcome === "reconnect confirmation dismissed") {
+          app.mockInput.pressEscape()
+          await wait(
+            () =>
+              wire.some((item) => item.method === "DELETE") &&
+              app.captureCharFrame().includes("Kilo sign-in cancelled"),
+          )
+          expect(wire.some((item) => item.path.endsWith("/confirm"))).toBe(false)
+          expect(exited).toBeUndefined()
+          return
+        }
+        app.mockInput.pressEnter()
+        await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
+        expect(wire.find((item) => item.path.endsWith("/confirm"))).toMatchObject({
+          method: "POST",
+          body: { attemptID },
+        })
+        expect(wire.find((item) => item.path === "/kilo/profile")).toMatchObject({ scope: "policy" })
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
       if (approved) {
         const before = { ...catalog }
         callback.resolve(json(true))
@@ -329,7 +395,8 @@ for (const outcome of [
         expect(catalog.disposed).toBe(before.disposed)
         // A failed refresh must not exit the TUI.
         expect(exited).toBeUndefined()
-        expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
+        expect(wire.map((item) => item.method)).toEqual(["POST", "POST", "GET"])
+        expect(wire[2]).toMatchObject({ path: "/kilo/profile", scope: "policy" })
       } else {
         if (outcome === "denied") {
           callback.resolve(

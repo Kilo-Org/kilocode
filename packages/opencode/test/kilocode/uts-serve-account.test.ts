@@ -964,6 +964,29 @@ test("hot status skips keyring and issuer until expiry or another process change
   await expect(account.complete(challenge.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
 })
 
+test("a refresh read revalidates the cached grant against the issuer", async () => {
+  const { account, store, issuer, counts } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  expect((await account.read()).state).toEqual(signedIn)
+  const status = counts.status
+  let forgotten = 0
+  issuer.forget = () => {
+    forgotten++
+  }
+  issuer.status = async () => {
+    counts.status++
+    return false
+  }
+  // The hot read still serves the cache without an issuer call.
+  expect((await account.read()).state).toEqual(signedIn)
+  expect(counts.status).toBe(status)
+  // A refresh evicts the snapshot and scoped tokens, introspects, and reports the revocation.
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.status).toBe(status + 1)
+  expect(forgotten).toBeGreaterThan(0)
+})
+
 test("ties the public version to the active record, not the account identity or profile cache", async () => {
   const { account, store, clock } = fixture()
   store.verify(grant.sub)

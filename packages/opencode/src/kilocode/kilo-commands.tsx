@@ -162,7 +162,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             }
 
             // Fetch profile and balance using server endpoint
-            const response = await sdk.client.kilo.profile()
+            const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
               const message =
@@ -260,7 +260,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         run: async () => {
           try {
             // Fetch profile to get organizations
-            const response = await sdk.client.kilo.profile()
+            const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
               const message =
@@ -294,6 +294,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     // Switch to team immediately using server endpoint
                     const result = await sdk.client.kilo.organization.set({
                       organizationId: orgId,
+                      scope: "policy",
                     })
                     if (result.data !== true) {
                       toast.show({

@@ -51,6 +51,7 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
           // Update auth to include organization ID using server endpoint
           const result = await sdk.client.kilo.organization.set({
             organizationId: orgId,
+            scope: "policy",
           })
           if (result.data !== true) {
             toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })

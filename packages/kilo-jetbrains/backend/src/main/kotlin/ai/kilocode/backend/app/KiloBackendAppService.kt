@@ -700,7 +700,7 @@ class KiloBackendAppService private constructor(
     private suspend fun fetchProfile(strict: Boolean = false): FetchResult<ProfileSnapshot?> {
         val http = connection.appLoadClient
             ?: return if (strict) FetchResult.fail("profile", detail = "Not connected") else FetchResult.ok(null)
-        val request = Request.Builder().url("http://127.0.0.1:$port/kilo/profile").header("Accept", "application/json").build()
+        val request = Request.Builder().url("http://127.0.0.1:$port/kilo/profile?scope=policy").header("Accept", "application/json").build()
         return try {
             withContext(Dispatchers.IO) {
                 http.newCall(request).execute().use { response ->
@@ -1575,7 +1575,7 @@ class KiloBackendAppService private constructor(
             mapOf("organizationId" to (organizationId?.let { JsonPrimitive(it) } ?: JsonNull)),
         ).toString()
         val request = Request.Builder()
-            .url("http://127.0.0.1:$port/kilo/organization")
+            .url("http://127.0.0.1:$port/kilo/organization?scope=policy")
             .header("Accept", "application/json")
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()

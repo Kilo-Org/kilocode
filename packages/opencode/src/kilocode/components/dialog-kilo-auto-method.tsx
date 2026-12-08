@@ -13,6 +13,7 @@ import { useSync } from "@tui/context/sync"
 import { useToast } from "@tui/ui/toast"
 import { Link } from "@tui/ui/link"
 import * as Clipboard from "@tui/clipboard"
+import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { DialogKiloOrganization } from "./dialog-kilo-organization.js"
 import type { KiloClient, ProviderAuthAuthorization } from "@kilocode/sdk/v2"
 import { isNotAvailableInThisMode } from "@/kilocode/cli/cmd/tui/component/managed-failure"
@@ -52,9 +53,10 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   const attemptID = props.authorization.attemptID
   const managedCallback = attemptID ? new AbortController() : undefined
   let completed = false
+  let held = false
 
   onCleanup(() => {
-    if (!attemptID || !managedCallback || completed) return
+    if (!attemptID || !managedCallback || completed || held) return
     managedCallback.abort()
     cancelKiloDeviceAuthorization(sdk.client, attemptID)
   })
@@ -74,26 +76,45 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         .callback({ providerID: props.providerID, method: props.index, attemptID }, { signal: managedCallback.signal })
         .catch(() => undefined)
       if (managedCallback.signal.aborted) return
-      completed = result?.data === true
-      const blocked = result?.error !== undefined && isNotAvailableInThisMode(result.error)
-      toast.show(
-        completed
-          ? { variant: "success", message: "Signed in to your Kilo personal account" }
-          : blocked
+      const data = result?.data
+      const pending = typeof data === "object" && data?.confirmationRequired ? data : undefined
+      completed = data === true || (typeof data === "object" && data != null && !data.confirmationRequired)
+      if (pending) {
+        // A reconnect holds an identity the CLI could not tie to a prior account: the user must
+        // confirm the account it names before anything is published. The confirm dialog replaces
+        // this one, so mark the handoff to keep cleanup from cancelling the held attempt.
+        held = true
+        const choice = await DialogConfirm.show(dialog, "Confirm Kilo account", `Sign in as ${pending.account.email}?`)
+        if (choice !== true) {
+          cancelKiloDeviceAuthorization(sdk.client, attemptID)
+          toast.show({ variant: "info", message: "Kilo sign-in cancelled" })
+          return
+        }
+        const conf = await sdk.client.provider.oauth.confirmKilo({ attemptID }).catch(() => undefined)
+        completed = conf?.error === undefined && conf?.data?.confirmationRequired === false
+        if (!completed) {
+          toast.show({ variant: "error", message: "Kilo sign-in failed. Try /connect again." })
+          return
+        }
+      }
+      if (!completed) {
+        const blocked = result?.error !== undefined && isNotAvailableInThisMode(result.error)
+        toast.show(
+          blocked
             ? {
                 variant: "error",
                 message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
               }
             : { variant: "error", message: "Kilo sign-in failed. Try /connect again." },
-      )
-      // Close this dialog before the refresh await. The user can open another dialog while the
-      // refresh is pending, and a late clear must never close that one.
-      dialog.clear()
-      if (completed) {
-        // A signed-out TUI cached the signed-out provider catalog. A nonfatal bootstrap rebases
-        // providers and models on the new account. It must not exit the TUI, and it must not
-        // dispose the instance: the callback already disposed it and that event resyncs the store.
-        await sync.bootstrap({ fatal: false }).catch((error) => {
+        )
+        dialog.clear()
+        return
+      }
+      // A signed-out TUI cached the signed-out provider catalog. A nonfatal bootstrap rebases
+      // providers and models on the new account. It must not exit the TUI, and it must not
+      // dispose the instance: the callback already disposed it and that event resyncs the store.
+      const refresh = () =>
+        sync.bootstrap({ fatal: false }).catch((error) => {
           console.warn("Failed to refresh the Kilo catalog after sign-in:", error)
           // The account is signed in; only the picker is stale. Say so, and give the user the one
           // recovery step that reloads the provider/model catalog.
@@ -102,7 +123,32 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
             message: "Signed in, but the model catalog did not refresh. Restart the TUI to load your models.",
           })
         })
+      // The policy profile names the organizations this account can select; the plain profile omits them.
+      const res = await sdk.client.kilo.profile({ scope: "policy" }).catch(() => undefined)
+      const profile = res?.data?.profile
+      const orgs = profile?.organizations ?? []
+      const locked =
+        orgs.length === 1 && profile?.hasPersonalAccount === false && res?.data?.currentOrgId === orgs.at(0)?.id
+      if (profile && orgs.length > 0 && !locked) {
+        await refresh()
+        dialog.replace(() => (
+          <DialogKiloOrganization
+            organizations={orgs}
+            userEmail={profile.email}
+            providerID={props.providerID}
+            hasPersonalAccount={profile.hasPersonalAccount !== false}
+            useSDK={props.useSDK}
+            useTheme={props.useTheme}
+            DialogModel={props.DialogModel}
+          />
+        ))
+        return
       }
+      toast.show({ variant: "success", message: "Signed in to your Kilo personal account" })
+      // Close this dialog before the refresh await. The user can open another dialog while the
+      // refresh is pending, and a late clear must never close that one.
+      dialog.clear()
+      await refresh()
       return
     }
 

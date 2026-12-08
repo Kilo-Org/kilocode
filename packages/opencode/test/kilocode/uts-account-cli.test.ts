@@ -306,6 +306,32 @@ linux("a CLI process can read the selected policy while another waits for browse
   }
 }, 20_000)
 
+linux("select-organization personal returns to the personal account", async () => {
+  const dir = home("kilo-cli-personal-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const personal = await run(dir, ["account", "select-organization", "personal"])
+  expect(personal.exit).toBe(0)
+  expect(personal.stdout).toContain("Selected Kilo personal account")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    expect(record.policy).toBeUndefined()
+  }, fileCredentials(storeDir))
+}, 60_000)
+
 linux(
   "a fresh non-interactive device login signs in without an approval prompt",
   async () => {

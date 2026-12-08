@@ -613,9 +613,11 @@ class KiloBackendAppServiceTest {
 
         svc.setOrganization("org_1")
         assertEquals("""{"organizationId":"org_1"}""", mock.lastOrganizationSetBody)
+        assertContains(mock.lastOrganizationSetPath.orEmpty(), "scope=policy")
 
         svc.setOrganization(null)
         assertEquals("""{"organizationId":null}""", mock.lastOrganizationSetBody)
+        assertContains(mock.lastOrganizationSetPath.orEmpty(), "scope=policy")
     }
 
     @Test
@@ -1895,6 +1897,9 @@ class KiloBackendAppServiceTest {
         ready(svc)
 
         val dto = appStateDto(svc.appState.value)
+        // The mock only returns organizations and currentOrgId on the policy-scoped profile,
+        // so these assertions fail if the backend drops the scope again.
+        assertContains(mock.lastProfilePath.orEmpty(), "scope=policy")
         assertEquals("alice@test.com", dto.profile?.email)
         assertEquals("Alice", dto.profile?.name)
         assertEquals("ADMIN", dto.profile?.organizations?.firstOrNull()?.role)

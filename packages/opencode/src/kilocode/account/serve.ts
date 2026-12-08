@@ -392,7 +392,7 @@ export function managedAccount(
     }
   }
 
-  async function read(includeBalance = false): Promise<AccountRead> {
+  async function read(includeBalance = false, refresh = false): Promise<AccountRead> {
     for (let retry = 0; retry < 2; retry++) {
       const owner = state
       if (owner.phase === "enrolling") return { state: { state: "pending" } }
@@ -410,11 +410,14 @@ export function managedAccount(
       try {
         stamp = version()
         if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
-        if (owner.failure?.stamp === stamp) return { state: owner.failure.result }
+        // A refresh must revalidate against the issuer: drop the cached failure, snapshot, and
+        // scoped tokens so the reload introspects the grant and mints fresh tokens.
+        const force = refresh && retry === 0
+        if (owner.failure?.stamp === stamp && !force) return { state: owner.failure.result }
         if (owner.failure) delete owner.failure
         let snapshot = cached
-        if (snapshot && snapshot.lease.version !== stamp) snapshot.lease.oauth.forget()
-        if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now()) {
+        if (snapshot && (snapshot.lease.version !== stamp || force)) snapshot.lease.oauth.forget()
+        if (snapshot?.lease.version !== stamp || snapshot.expiresAt <= now() || force) {
           cached = undefined
           if (refreshing?.owner !== owner || refreshing.version !== stamp) {
             const current = { owner, version: stamp, result: load(owner) }
@@ -457,7 +460,7 @@ export function managedAccount(
   }
 
   async function profile(refresh: boolean, signal: AbortSignal) {
-    const result = await read(true)
+    const result = await read(true, refresh)
     if (!("profile" in result)) return result
     const owner = state
     const lease = cached?.lease
