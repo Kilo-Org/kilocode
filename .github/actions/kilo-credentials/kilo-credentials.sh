@@ -5,11 +5,11 @@
 # requested secret as a step output named after its bundle key. A key that action.yml declares as
 # `<KEY>_FILE` (private keys, certificate chains) is also, or only, written to a mode 0600 file, and
 # that output holds its path. See README.md next to this file.
+# --files-to writes only the requested keys directly to an owned private directory instead.
 #
-# Tokens and secret values never appear in argv or in the log: curl reads its Authorization header
-# from a config on stdin, jq reads values from files and writes them only as ::add-mask:: commands,
-# to GITHUB_OUTPUT and to the key files. The responses live in a mode 0700 temporary directory
-# that is deleted on exit. Nothing is written to GITHUB_ENV.
+# Tokens and secret values never appear in argv. File-only mode prints no bundle values;
+# composite mode emits them only as ::add-mask:: commands and writes the declared outputs.
+# Response files live in a mode 0700 temporary directory and are removed on exit.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -36,6 +36,11 @@ done
 workload=${INPUT_WORKLOAD-}
 requested=${INPUT_SECRETS-}
 sts_url=${INPUT_STS_URL-}
+files_to=""
+if (($#)); then
+  [[ $# == 2 && $1 == --files-to && -d $2 && -O $2 && ! -L $2 ]] || fail "expected --files-to with an owned directory"
+  files_to=$2
+fi
 
 [[ $workload =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || fail "input workload is not an STS workload name"
 # Only the two STS deployments (services/sts/wrangler.jsonc in Kilo-Org/cloud): another origin
@@ -44,7 +49,8 @@ case $sts_url in
   https://sts.kiloapps.io | https://sts-staging.kiloapps.io) ;;
   *) fail "input sts-url must be https://sts.kiloapps.io or https://sts-staging.kiloapps.io" ;;
 esac
-[[ -n ${GITHUB_OUTPUT-} && -f $GITHUB_OUTPUT ]] || fail "GITHUB_OUTPUT is not set; run this action in a GitHub Actions job"
+[[ -n $files_to || ( -n ${GITHUB_OUTPUT-} && -f $GITHUB_OUTPUT ) ]] ||
+  fail "GITHUB_OUTPUT is not set; run this action in a GitHub Actions job"
 [[ -n ${GITHUB_ACTION_PATH-} && -f $GITHUB_ACTION_PATH/action.yml ]] || fail "GITHUB_ACTION_PATH does not hold action.yml"
 [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN-} ]] ||
   fail "no GitHub OIDC token available; the job needs permissions: id-token: write"
@@ -72,9 +78,9 @@ while IFS= read -r line || [[ -n $line ]]; do
   [[ -z $line ]] && continue
   [[ $line =~ ^[A-Z][A-Z0-9_]{0,127}$ ]] ||
     fail "input secrets line $line_number is not a bundle key (upper case, digits, underscores)"
-  [[ $declared == *" $line "* || $declared == *" ${line}_FILE "* ]] ||
+  [[ -n $files_to || $declared == *" $line "* || $declared == *" ${line}_FILE "* ]] ||
     fail "input secrets line $line_number: $line is not an output of action.yml; declare it there first"
-  [[ $line != *_FILE || $declared != *" $line "* ]] ||
+  [[ -n $files_to || $line != *_FILE || $declared != *" $line "* ]] ||
     fail "input secrets line $line_number: request the bundle key ${line%_FILE}, not the output $line"
   for seen in ${bundle_keys[@]+"${bundle_keys[@]}"}; do
     [[ $seen != "$line" ]] || fail "input secrets line $line_number: $line is requested twice"
@@ -83,7 +89,7 @@ while IFS= read -r line || [[ -n $line ]]; do
 done <<<"$requested"
 ((${#bundle_keys[@]} > 0)) || fail "input secrets names no bundle key"
 
-temp_root=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+temp_root=${files_to:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}
 tmp=$(mktemp -d "$temp_root/kilo-credentials.XXXXXX") || fail "could not create a temporary directory"
 # The key files outlive this step only when every output is set.
 files_dir=""
@@ -223,14 +229,14 @@ fi
 size=$(wc -c <"$tmp/bundle.json") || fail "could not measure the STS bundle response"
 ((size <= MAX_BODY_BYTES)) || fail "STS bundle response is larger than $MAX_BODY_BYTES bytes"
 
-# 3. Mask every line of every value in the bundle, requested or not, before anything else reads
-# it, and every multi-line value as a whole as well. The runner decodes %25, %0D and %0A in a
-# command, so those characters are encoded.
-jq -r '
-  objects | .secrets | objects | .[] | objects | .value | strings
-  | (splits("[\r\n]+") | select(test("\\S")) | "::add-mask::" + gsub("%"; "%25")),
-    (select(test("[\r\n]")) | "::add-mask::" + (gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")))
-' "$tmp/bundle.json" 2>/dev/null || fail "STS bundle response is not JSON"
+# Composite outputs need masks; file-only delivery never emits the bundle values.
+if [[ -z $files_to ]]; then
+  jq -r '
+    objects | .secrets | objects | .[] | objects | .value | strings
+    | (splits("[\r\n]+") | select(test("\\S")) | "::add-mask::" + gsub("%"; "%25")),
+      (select(test("[\r\n]")) | "::add-mask::" + (gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A")))
+  ' "$tmp/bundle.json" 2>/dev/null || fail "STS bundle response is not JSON"
+fi
 
 # 4. The response must be exactly one ok BundleResult (sts-contracts BundleResultSchema).
 jq -s -e '
@@ -272,6 +278,14 @@ absent=$(jq -r --arg keys "${bundle_keys[*]}" '
   | join(" ")
 ' "$tmp/bundle.json" 2>/dev/null) || fail "could not read the STS bundle"
 [[ -z $absent ]] || fail "STS bundle of $workload lacks requested keys: $absent"
+
+if [[ -n $files_to ]]; then
+  for key in "${bundle_keys[@]}"; do
+    (set -o noclobber; jq -j --arg key "$key" '.secrets[$key].value' "$tmp/bundle.json" >"$files_to/$key") 2>/dev/null ||
+      fail "could not write the file of $key"
+  done
+  exit 0
+fi
 
 # 5. Set only the requested keys as outputs, all at once from a file in the temporary directory.
 # Each value gets its own random heredoc delimiter; jq writes nothing if a value contains its
