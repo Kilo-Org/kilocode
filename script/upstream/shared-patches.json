@@ -3,7 +3,7 @@
   "limits": {
     "files": 206,
     "markedLines": 5211,
-    "unmarkedLines": 849,
+    "unmarkedLines": 889,
     "deletedFiles": 0
   },
   "files": {
@@ -191,7 +191,7 @@
     },
     "packages/protocol/openapi.json": {
       "rung": 3,
-      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce.",
+      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines.",
       "unmarked": "Generated JSON cannot carry marker comments; bun run generate in packages/protocol owns this file."
     },
     "packages/core/package.json": {

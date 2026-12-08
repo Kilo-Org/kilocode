@@ -127,8 +127,9 @@ test("lists the managed Gateway catalog with a gateway-scoped mint and evicts a 
   expect(mints).toBe(2)
 })
 
-test("a concurrent mint that completes after an invalid_grant eviction is not cached", async () => {
+test("a mint invalidated in flight rejects instead of handing its bearer to the waiting receiver call", async () => {
   let profileMints = 0
+  let receiverCalls = 0
   let releaseHeld = () => {}
   const heldEntered = Promise.withResolvers<void>()
   const oauth = client(
@@ -144,6 +145,7 @@ test("a concurrent mint that completes after an invalid_grant eviction is not ca
         }
         return tokens()
       }
+      receiverCalls++
       return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
     }),
   )
@@ -151,10 +153,14 @@ test("a concurrent mint that completes after an invalid_grant eviction is not ca
   await heldEntered.promise
   await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
   releaseHeld()
-  await held
+  const failure = await held
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toMatch(/inactive.*account logout/)
+  expect(receiverCalls).toBe(0)
   expect(profileMints).toBe(1)
   await oauth.profile(grant, signal)
   expect(profileMints).toBe(2)
+  expect(receiverCalls).toBe(1)
 })
 
 function proof(request: Request) {

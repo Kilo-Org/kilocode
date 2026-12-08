@@ -527,7 +527,11 @@ export function client(
       const start = epoch
       const controller = new AbortController()
       const promise = mint(grant, path, controller.signal).then((value) => {
-        if (start === epoch) minted.set(id, value)
+        // Invalidated while in flight (invalid_grant elsewhere, or forget()): the decoded bearer belongs to a
+        // grant this process no longer trusts, so the waiter must not receive it at all.
+        if (start !== epoch)
+          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+        minted.set(id, value)
         return value
       })
       flight = { promise, controller, waiters: new Set() }
