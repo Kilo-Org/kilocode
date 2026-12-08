@@ -466,7 +466,14 @@ export class Runtime {
         // rechecks the live policy through the host before each dispatch. The check is bound to this engine
         // instance: a superseded worker that still holds a pending policy request answers false at once.
         const verify = cfgInput.kiloRemint === true ? undefined : host.verify
-        const live = verify && (() => (disposed ? Promise.resolve(false) : verify()))
+        // The check is bound to this engine instance and rechecked after it settles: a worker disposed or a
+        // runtime closed while the policy read was in flight is answered false, never an authorization.
+        const live =
+          verify &&
+          (async () => {
+            const allowed = await verify()
+            return !disposed && !this.closed && allowed
+          })
         const engine = IndexingWorker.create(dir, host.root, {
           status,
           telemetry,
@@ -515,6 +522,8 @@ export class Runtime {
 
   /** Start indexing in the background; `current` and the status events report progress. */
   async init() {
+    // A closed runtime never starts another worker, even from a caller that raced the close.
+    if (this.closed) return
     const current = this.hit()
     void current.promise.catch((err) => {
       this.host.log("error", "failed to initialize indexing", { err })
@@ -532,6 +541,8 @@ export class Runtime {
       previous.disposed = true
       await previous.entry?.dispose()
     }
+    // Disposal can land while the previous engine is being awaited above.
+    if (this.closed) return
     await this.init()
     await (await this.hit().ready).publish()
   }

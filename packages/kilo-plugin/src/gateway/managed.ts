@@ -436,6 +436,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     // never a token), bearers demand-minted per purpose. Registering is what moves Pages and the browser policy
     // out of `starting` for a managed account; `changed` fires once per settled sign-in, sign-out and switch.
     const unregisterAccounts = KiloGatewayAccounts.register(directory, {
+      managed: true,
       read: () =>
         Effect.gen(function* () {
           const { status, organizationID } = yield* readStatusWithOrg

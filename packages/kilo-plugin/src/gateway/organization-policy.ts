@@ -55,10 +55,16 @@ const listeners = new Map<string, Set<(snapshot: OrganizationPolicySnapshot) => 
 const refreshers = new Map<string, () => Effect.Effect<void>>()
 
 /**
+ * A managed Location whose policy has not been published yet. Its organization-scoped policy is unverified until
+ * the plugin certifies one, so consumers fail closed exactly as for an explicit `unavailable`.
+ */
+const UNSETTLED: OrganizationPolicySnapshot = { state: "unavailable", organizationID: null, accountVersion: null }
+
+/**
  * Re-reads the live account and organization policy for a Location and settles its snapshot. A consumer that holds a
  * snapshot past `expiresAt` (codebase indexing's expiry timer) restarts against a revalidated policy instead of the
  * same expired one, so an organization that still permits its embedder keeps working. With no policy plugin for the
- * Location it answers the snapshot already published, which is `personal` by default.
+ * Location it answers the snapshot already published, or the fail-closed default of an unpublished managed host.
  */
 export function refreshOrganizationPolicy(directory: string): Effect.Effect<OrganizationPolicySnapshot> {
   return Effect.gen(function* () {
@@ -70,12 +76,16 @@ export function refreshOrganizationPolicy(directory: string): Effect.Effect<Orga
 
 /** The policy a Location last published, or undefined while no plugin has settled one for it yet. */
 export function organizationPolicyState(directory: string): OrganizationPolicySnapshot | undefined {
-  return snapshots.get(directory)
+  return snapshots.get(directory) ?? (KiloGatewayAccounts.managed(directory) ? UNSETTLED : undefined)
 }
 
-/** The organization policy a Location last settled on; `personal` until an organization policy loads. */
+/**
+ * The organization policy a Location last settled on. A managed account host has an organization-scoped policy
+ * even while its `read` hides the identity (a locked account, or one whose required organization is not selected
+ * yet), so it stays unverified until the plugin publishes one; a Location with no managed host answers `personal`.
+ */
 export function organizationPolicySnapshot(directory: string): OrganizationPolicySnapshot {
-  return snapshots.get(directory) ?? { state: "personal" }
+  return snapshots.get(directory) ?? (KiloGatewayAccounts.managed(directory) ? UNSETTLED : { state: "personal" })
 }
 
 /**
@@ -461,9 +471,11 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       semaphore.withPermits(1),
     )
 
-    yield* load
+    // Registered before the first load so a concurrent `refreshOrganizationPolicy` call during this plugin's
+    // initial load awaits the serialized load instead of missing the refresher and reading the pre-plugin default.
     const refresh = () => load
     refreshers.set(directory, refresh)
+    yield* load
     const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {

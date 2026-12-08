@@ -15,11 +15,13 @@ import { ManagedAccount, type ManagedAccountController } from "../src/gateway/ma
 import {
   byokBlocked,
   KiloOrganizationPolicyPlugin,
+  organizationPolicySnapshot,
   organizationPolicyState,
+  refreshOrganizationPolicy,
   type OrganizationPolicySnapshot,
 } from "../src/gateway/organization-policy"
 import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
-import { effectiveIndexingConfig, KiloIndexingPlugin } from "../src/indexing"
+import { effectiveIndexingConfig, KiloIndexingPlugin, settledPolicy } from "../src/indexing"
 import { IndexingWorker } from "../src/indexing/indexing-worker-client"
 import { primaryWorktree } from "../src/indexing/primary-worktree"
 import { IndexingRuntime } from "../src/indexing/runtime"
@@ -757,4 +759,185 @@ test("retries a transient policy failure at expiry and resumes indexing once the
   }
   expect(hits.length).toBeGreaterThanOrEqual(3)
   expect(inits).toBe(2)
+})
+
+/** The Runtime host of a disposable indexing Location; tests override the live policy hook. */
+function runtimeHost(directory: string, verify?: () => Promise<boolean>) {
+  return {
+    directory,
+    home: "/nonexistent-home",
+    root: path.join(directory, ".index"),
+    config: async () => ({ enabled: true, provider: "ollama" as const }),
+    auth: async () => ({}),
+    ...(verify ? { verify } : {}),
+    catalog: async () => ({ defaultModel: "", models: [], aliases: {} }),
+    lancedb: async () => {},
+    primary: async () => undefined,
+    publish: async () => {},
+    warning: () => {},
+    log: () => {},
+    env: {},
+  } satisfies IndexingRuntime.Host
+}
+
+/** A managed account controller that predates sign-in: the policy plugin certifies `personal` for it. */
+function signedOutPolicyAccount(): ManagedAccountController {
+  const unexpected = () => {
+    throw new Error("Unexpected managed account operation")
+  }
+  return {
+    gatewayBase: () => "https://gateway.example.invalid/api/v1",
+    status: async () => ({ state: "signed_out", version: null }),
+    authorize: unexpected,
+    reconnect: unexpected,
+    profile: unexpected,
+    balance: unexpected,
+    logout: unexpected,
+    authorizeGateway: unexpected,
+    organization: async () => null,
+  }
+}
+
+test("answers a policy reply that settles after disposal false, never an authorization", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-verify-")))
+  dirs.push(directory)
+  const gate = Promise.withResolvers<boolean>()
+  const started = Promise.withResolvers<void>()
+  let hooks: IndexingWorker.Hooks | undefined
+  IndexingWorker.override((_directory, _root, captured) => {
+    hooks = captured
+    started.resolve()
+    return { init: async () => completeStatus, search: async () => [], dispose: async () => {} }
+  })
+  const runtime = new IndexingRuntime.Runtime(runtimeHost(directory, () => gate.promise))
+  try {
+    await runtime.init()
+    await started.promise
+    if (!hooks?.verify) throw new Error("expected a guarded indexing worker")
+    const pending = hooks.verify()
+    await runtime.dispose()
+    // The policy read allowed the dispatch, but it settled after this engine was superseded.
+    gate.resolve(true)
+    await expect(pending).resolves.toBe(false)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test("does not restart or reinitialize when disposal lands while the previous engine is awaited", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-restart-")))
+  dirs.push(directory)
+  const disposing = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  let starts = 0
+  IndexingWorker.override(() => {
+    const id = ++starts
+    started.resolve()
+    return {
+      init: async () => completeStatus,
+      search: async () => [],
+      dispose: async () => {
+        if (id !== 1) return
+        disposing.resolve()
+        await gate.promise
+      },
+    }
+  })
+  const runtime = new IndexingRuntime.Runtime(runtimeHost(directory))
+  try {
+    await runtime.init()
+    await started.promise
+    const restarted = runtime.restart()
+    await disposing.promise
+    await runtime.dispose()
+    gate.resolve()
+    await restarted
+    // The restart resumed after disposal and must not start another worker.
+    expect(starts).toBe(1)
+    // A caller that races the close cannot start one either.
+    await runtime.init()
+    expect(starts).toBe(1)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test("treats an unpublished policy on a managed host as unverified, never personal", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-unsettled-")))
+  dirs.push(directory)
+  // A managed host whose identity the registry hides: signed out, or its required organization is not selected.
+  const provider: KiloGatewayAccounts.Provider = {
+    managed: true,
+    read: () => Effect.succeed(undefined),
+    mint: () => Effect.succeed(undefined),
+  }
+  const release = KiloGatewayAccounts.register(directory, provider)
+  let starts = 0
+  const factory = () => ({
+    init: async () => completeStatus,
+    search: async () => [],
+    dispose: async () => {},
+  })
+  try {
+    // No policy plugin yet: the live refresh and the startup policy fail closed, never `personal`.
+    const unsettled = await Effect.runPromise(refreshOrganizationPolicy(directory))
+    expect(unsettled).toEqual({ state: "unavailable", organizationID: null, accountVersion: null })
+    expect(byokBlocked(unsettled)).toBe(true)
+    expect(settledPolicy(directory, undefined)).toEqual(unsettled)
+
+    const first = Promise.withResolvers<void>()
+    await run(
+      { enabled: true, provider: "ollama" },
+      directory,
+      provider,
+      () => Promise.race([first.promise, Bun.sleep(250)]),
+      undefined,
+      () => {
+        starts++
+        first.resolve()
+        return factory()
+      },
+    )
+    // The third-party worker never starts while the policy is unverified.
+    expect(starts).toBe(0)
+
+    // The policy plugin's certified personal snapshot unblocks the same Location and its worker.
+    let hooks: IndexingWorker.Hooks | undefined
+    const started = Promise.withResolvers<void>()
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+            Effect.provideService(ManagedAccount, signedOutPolicyAccount()),
+          )
+          expect(organizationPolicySnapshot(directory)).toEqual({ state: "personal" })
+          expect(byokBlocked(yield* refreshOrganizationPolicy(directory))).toBe(false)
+          expect(settledPolicy(directory, undefined)).toEqual({ state: "personal" })
+          yield* Effect.promise(() =>
+            run(
+              { enabled: true, provider: "ollama" },
+              directory,
+              provider,
+              async () => {
+                await started.promise
+                if (!hooks) throw new Error("expected a guarded indexing worker")
+                expect(await hooks.verify?.()).toBe(true)
+              },
+              undefined,
+              (captured) => {
+                starts++
+                hooks = captured
+                started.resolve()
+                return factory()
+              },
+            ),
+          )
+        }),
+      ),
+    )
+    expect(starts).toBe(1)
+  } finally {
+    release()
+  }
 })

@@ -40,9 +40,19 @@ const UNSETTLED: OrganizationPolicySnapshot = { state: "unavailable", organizati
 const POLICY_RETRY_INITIAL_MS = 1_000
 const POLICY_RETRY_MAX_MS = 60_000
 
-/** The policy this Location may enforce now; a signed-in account without a settled one is unverified. */
-function settledPolicy(directory: string, account: KiloGatewayAccounts.Identity | undefined) {
-  return organizationPolicyState(directory) ?? (account ? UNSETTLED : { state: "personal" as const })
+/**
+ * The policy this Location may enforce now. A published snapshot wins; otherwise a signed-in account or a
+ * registered managed account host is unverified (fail closed), never `personal`. The managed host stays
+ * unverified even while the registry hides its identity, such as a signed-out store or an account whose
+ * required organization is not selected yet.
+ */
+export function settledPolicy(
+  directory: string,
+  account: KiloGatewayAccounts.Identity | undefined,
+): OrganizationPolicySnapshot {
+  const published = organizationPolicyState(directory)
+  if (published) return published
+  return account || KiloGatewayAccounts.managed(directory) ? UNSETTLED : { state: "personal" }
 }
 
 /**

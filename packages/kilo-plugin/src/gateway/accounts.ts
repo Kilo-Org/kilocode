@@ -64,6 +64,11 @@ export interface Provider {
   readonly read: () => Effect.Effect<Identity | undefined>
   readonly mint: (purpose: Purpose, expected?: Expected) => Effect.Effect<string | undefined>
   readonly peek?: () => KiloAccount.Info | undefined
+  /**
+   * The provider is the managed (UTS) account host of the Location. Its presence, signed in or not, means the
+   * Location has an organization-scoped policy, which stays unverified until the policy plugin settles it.
+   */
+  readonly managed?: boolean
 }
 
 interface Entry {
@@ -116,6 +121,14 @@ export function register(directory: string, input: Provider | (() => KiloAccount
 
 export function registered(directory: string) {
   return entries.has(directory)
+}
+
+/**
+ * Whether the Location's registered account provider is a managed (UTS) host, signed in or not. Consumers read
+ * this to tell "no policy plugin yet on a managed Location" (unverified) from "no managed account here at all".
+ */
+export function managed(directory: string) {
+  return entries.get(directory)?.provider.managed === true
 }
 
 /** The account state of a Location. Mints nothing; a provider failure reads as `signed_out`. */
