@@ -46,12 +46,15 @@ const authenticationErrors = [
   "credential_unavailable",
 ]
 
+const captured = new WeakSet<Store.DB>()
+
 export const captureLayer = <A, E, R>(native: Layer.Layer<A, E, R>) =>
   native.pipe(Layer.provideMerge(Layer.effectDiscard(Effect.gen(function* () {
     const database = yield* Effect.serviceOption(Database.Service)
     if (database._tag === "None") return yield* Effect.die("Session sync capture requires the native Database")
     yield* Store.initialize(database.value.db)
     yield* Store.pauseCapture(database.value.db)
+    captured.add(database.value.db)
   }))))
 
 // Public for scoped consumer tests: the same database, filesystem and HTTP implementation used by
@@ -137,8 +140,10 @@ export const make = Effect.fn("SessionSync.make")(function* (
     reconciledRevision = revision
     reconciledAt = Date.now()
   })
-  yield* Store.initialize(db)
-  yield* Store.pauseCapture(db)
+  if (!captured.has(db)) {
+    yield* Store.initialize(db)
+    yield* Store.pauseCapture(db)
+  }
   yield* reportPrune(true)
   for (const definition of [
     SessionEvent.InboxDelivered,
@@ -216,6 +221,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
                 ON CONFLICT(destination,organization_id,credential_digest) DO UPDATE
                   SET retry_at=excluded.retry_at,attempts=excluded.attempts,error_code=excluded.error_code`)
                   }),
+                  { behavior: "immediate" },
                 )
                 .pipe(Effect.orDie)
               return yield* fail(error.code, error.message, true, retryAt, error.hash)

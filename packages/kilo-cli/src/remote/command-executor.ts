@@ -19,6 +19,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { Location } from "@opencode/schema/location"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { retryLockTimeout } from "../sqlite-lock"
 
 const Text = Schema.String.check(Schema.isNonEmpty())
 const Live = { incarnation: Text, runID: Text }
@@ -149,7 +150,7 @@ export const initialize = Effect.fn("RemoteCommands.initialize")(function* () {
             sql`CREATE TABLE IF NOT EXISTS _kilo_remote_run (
             session_id TEXT PRIMARY KEY, run_id TEXT NOT NULL)`,
           )
-          .pipe(Effect.orDie)
+          .pipe(retryLockTimeout, Effect.orDie)
         // Native event history is optional; keep the execution token in its native transaction.
         yield* bus.project(SessionEvent.Execution.Started, (event) =>
           database.db
@@ -204,8 +205,9 @@ export const make = Effect.fn("RemoteCommands.make")(function* (options: Options
         yield* tx.run(sql`CREATE INDEX IF NOT EXISTS _kilo_remote_command_results
           ON _kilo_remote_command(created_at DESC) WHERE outcome IS NOT NULL`)
       }),
+      { behavior: "immediate" },
     )
-    .pipe(Effect.orDie)
+    .pipe(retryLockTimeout, Effect.orDie)
   // Trim result payloads, never command identities: old retries must not repeat effects.
   const prune = () =>
     database.db
