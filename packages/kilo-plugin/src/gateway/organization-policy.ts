@@ -3,7 +3,7 @@ import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
-import { Effect, Option, Semaphore, Stream, type Scope } from "effect"
+import { Effect, Option, Scope, Semaphore, Stream } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
 import { ManagedAccount, type ManagedOrganizations } from "./managed"
 
@@ -272,7 +272,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     if (Option.isNone(managed)) return
     const account = managed.value
     const directory = ctx.location.directory
-    const run = Effect.runForkWith(yield* Effect.context<never>())
+    // Background loads are forked INTO the Location's scope: a load still reading the account store when the
+    // server closes is interrupted with it, so no fiber holds the keyring/lock database open (Windows EBUSY).
+    const scope = yield* Scope.Scope
+    const context = yield* Effect.context<never>()
+    const run = (effect: Effect.Effect<void>) =>
+      Effect.runForkWith(context)(effect.pipe(Effect.forkIn(scope), Effect.asVoid))
     let current: OrganizationPolicySnapshot = organizationPolicySnapshot(directory)
     // Fences a load still in flight when the plugin closes, so its completion never publishes into a disposed
     // Location. Serialization below means a newer load never supersedes a running one.

@@ -141,6 +141,9 @@ export async function withAccountStore<T>(
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
   using lock = openDatabase(lockPath)
+  // Two in-process consumers (the Gateway catalog and the organization policy) can enter the store in the same
+  // millisecond at startup; wait briefly for the other's short transaction instead of failing the whole read.
+  lock.run("PRAGMA busy_timeout = 250")
   try {
     lock.run("BEGIN IMMEDIATE")
   } catch (error) {

@@ -445,7 +445,8 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
     intercept.mockRestore()
     apply(previous)
     await drainAccountMaintenance()
-    await rm(directory, { recursive: true, force: true })
+    // Windows can still hold a store handle for a moment after shutdown; retry before failing the cleanup.
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }
 
