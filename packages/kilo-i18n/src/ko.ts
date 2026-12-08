@@ -221,4 +221,11 @@ export const dict = {
   "session.recap.label": "요약",
   "session.recap.generating": "중단한 지점을 요약하는 중…",
   "session.recap.dismiss": "닫기",
+
+  // Side question (/btw)
+  "session.btw.description": "대화에 추가하지 않고 짧은 질문하기",
+  "session.btw.generating": "생각하는 중…",
+  "session.btw.empty": "반환된 답변이 없습니다.",
+  "session.btw.copy": "답변 복사",
+  "session.btw.dismiss": "닫기",
 }
