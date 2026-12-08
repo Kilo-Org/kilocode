@@ -784,7 +784,6 @@ export function createManagedAccount(
         // The issuer can reject the old grant after another process has already published its replacement.
         const live = await local.handle()
         if (live.revoking || live.handle !== handle) return undefined
-        await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })
       if (!session) return undefined

@@ -103,7 +103,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         for (const { refresh, sid } of pending.grants) {
           try {
             await oauth.revoke(refresh, signal)
-            oauth.forget(sid)
+            oauth.forget(refresh)
             await store.acknowledgePolicy(sid)
           } catch {
             failed = true

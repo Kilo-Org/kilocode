@@ -913,7 +913,7 @@ test("policy token mints the permission-policy scope and requires the matching o
   expect(minted.access.startsWith("eyJ9.")).toBe(true)
   expect(minted.origin).toBe("http://localhost:3000")
   issuedOrg = randomUUID()
-  oauth.forget(policySid)
+  oauth.forget(policyGrant.refresh)
   await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
   issuedOrg = undefined
   await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
