@@ -1624,13 +1624,13 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         )
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
         edt { panel.update(profile, KiloAppStatusDto.READY) }
-        edt { assertEquals(2, combos(panel).single().itemCount) }
+        val combo = edt { combos(panel).single() }
+        edt { assertEquals(2, combo.itemCount) }
 
         val unavailable = profile.copy(organizations = emptyList(), hasPersonalAccount = false, currentOrgId = null)
         edt { panel.update(unavailable, KiloAppStatusDto.READY) }
 
         edt {
-            val combo = combos(panel).single()
             assertEquals(0, combo.itemCount)
             assertEquals(-1, combo.selectedIndex)
             assertFalse(combo.isVisible)
