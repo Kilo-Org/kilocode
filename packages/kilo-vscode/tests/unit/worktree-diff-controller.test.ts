@@ -1,4 +1,7 @@
 import { describe, it, expect } from "bun:test"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import { WorktreeDiffController } from "../../src/agent-manager/worktree-diff-controller"
 import type { DiffSourceCatalog } from "../../src/diff/sources/catalog"
 import type { DiffSource } from "../../src/diff/sources/types"
@@ -14,6 +17,7 @@ type Opts = {
   fetch?: (n: number) => Promise<void>
   ready?: () => Promise<void> | undefined
   git?: GitOps
+  root?: string
   trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string }>
   diffs?: (id: string, ctx: PanelContext) => DiffFile[]
 }
@@ -46,7 +50,7 @@ function make(opts: Opts = {}) {
 
   const controller = new WorktreeDiffController({
     getState: () => state,
-    getRoot: () => "/repo",
+    getRoot: () => opts.root ?? "/repo",
     getStateReady: opts.ready ?? (() => undefined),
     catalog,
     git: opts.git ?? ({} as GitOps),
@@ -287,5 +291,36 @@ describe("WorktreeDiffController.setBase", () => {
     fetch.resolve()
 
     controller.stop()
+  })
+})
+
+describe("WorktreeDiffController.document", () => {
+  it("reads project-root .kilo/plans files for worktree sessions", async () => {
+    const projectRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kilo-diff-doc-")))
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    const plans = path.join(projectRoot, ".kilo", "plans")
+    fs.mkdirSync(plans, { recursive: true })
+    fs.writeFileSync(path.join(plans, "123-plan.md"), "# Plan\n")
+
+    const { controller, posted } = make({
+      root: projectRoot,
+      trees: {
+        w1: { id: "w1", path: worktree, parentBranch: "main", remote: "origin" },
+      },
+    })
+
+    controller.document("s1", ".kilo/plans/123-plan.md", "ctx:w1")
+    await waitFor(() => byType(posted, "agentManager.document").length === 1)
+
+    expect(posted[0]).toEqual({
+      type: "agentManager.document",
+      sessionId: "s1",
+      file: ".kilo/plans/123-plan.md",
+      requestedFile: ".kilo/plans/123-plan.md",
+      contextKey: "ctx:w1",
+      kind: "text",
+      content: "# Plan\n",
+    })
   })
 })

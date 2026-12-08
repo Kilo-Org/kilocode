@@ -224,16 +224,15 @@ export class WorktreeDiffController {
       const state = this.ctx.getState()
       const worktree = sessionId === LOCAL_DIFF_ID ? undefined : state?.getWorktree(sessionId)
       const session = worktree || sessionId === LOCAL_DIFF_ID ? undefined : state?.getSession(sessionId)
+      const projectRoot = this.ctx.getRoot()
       const root =
         sessionId === LOCAL_DIFF_ID
-          ? this.ctx.getRoot()
+          ? projectRoot
           : (worktree?.path ??
-            (session?.worktreeId
-              ? state?.getWorktree(session.worktreeId)?.path
-              : session
-                ? this.ctx.getRoot()
-                : undefined))
-      const result = root ? readDocument(root, file) : { error: "The document context is no longer available." }
+            (session?.worktreeId ? state?.getWorktree(session.worktreeId)?.path : session ? projectRoot : undefined))
+      const result = root
+        ? readDocument(root, file, projectRoot)
+        : { error: "The document context is no longer available." }
       this.ctx.post({ type: "agentManager.document", sessionId, file, requestedFile: file, contextKey, ...result })
     })
     return null

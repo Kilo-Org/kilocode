@@ -48,4 +48,38 @@ describe("resolveWorktreeFile", () => {
       path.join(root, "file.ts"),
     )
   })
+
+  it("falls back to the project root .kilo/plans directory when a worktree has no .kilo dir", () => {
+    const projectRoot = repo()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    const plans = path.join(projectRoot, ".kilo", "plans")
+    fs.mkdirSync(plans, { recursive: true })
+    const plan = path.join(plans, "123-feature-plan.md")
+    fs.writeFileSync(plan, "# Plan\n")
+
+    expect(
+      resolveWorktreeFile(state({ id: "wt", path: worktree }), "wt", ".kilo/plans/123-feature-plan.md", projectRoot),
+    ).toBe(plan)
+  })
+
+  it("does not fall back to the project root for non-plan files missing from the worktree", () => {
+    const projectRoot = repo()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    fs.mkdirSync(path.join(projectRoot, ".kilo", "plans"), { recursive: true })
+
+    expect(resolveWorktreeFile(state({ id: "wt", path: worktree }), "wt", "file.ts", projectRoot)).toBeUndefined()
+  })
+
+  it("rejects traversal out of the project root .kilo/plans directory", () => {
+    const projectRoot = repo()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    fs.mkdirSync(path.join(projectRoot, ".kilo", "plans"), { recursive: true })
+
+    expect(
+      resolveWorktreeFile(state({ id: "wt", path: worktree }), "wt", ".kilo/plans/../../file.ts", projectRoot),
+    ).toBeUndefined()
+  })
 })

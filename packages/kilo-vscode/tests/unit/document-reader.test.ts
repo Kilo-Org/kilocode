@@ -70,6 +70,56 @@ describe("readDocument", () => {
       expect(readDocument(root, outside)).toEqual({ error: "Document is outside the worktree." })
     })
   })
+
+  it("reads project-root .kilo/plans files when the session runs in a git worktree", () => {
+    const projectRoot = workspace()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    const plans = path.join(projectRoot, ".kilo", "plans")
+    fs.mkdirSync(plans, { recursive: true })
+    const plan = path.join(plans, "123-worktree-plan.md")
+    fs.writeFileSync(plan, "# Worktree plan\n")
+
+    expect(readDocument(worktree, ".kilo/plans/123-worktree-plan.md", projectRoot)).toEqual({
+      file: ".kilo/plans/123-worktree-plan.md",
+      kind: "text",
+      content: "# Worktree plan\n",
+    })
+
+    expect(readDocument(worktree, plan, projectRoot)).toEqual({
+      file: ".kilo/plans/123-worktree-plan.md",
+      kind: "text",
+      content: "# Worktree plan\n",
+    })
+  })
+
+  it("does not fall back to projectRoot for non-plan files missing from a worktree", () => {
+    const projectRoot = workspace()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    fs.mkdirSync(path.join(projectRoot, ".kilo", "plans"), { recursive: true })
+    fs.writeFileSync(path.join(projectRoot, "README.md"), "# Root README\n")
+
+    expect(readDocument(worktree, "README.md", projectRoot)).toEqual({ error: "Document could not be read." })
+    expect(readDocument(worktree, path.join(projectRoot, "README.md"), projectRoot)).toEqual({
+      error: "Document is outside the worktree.",
+    })
+  })
+
+  it("rejects symlinks inside projectRoot/.kilo/plans that escape the plans directory", () => {
+    const projectRoot = workspace()
+    const worktree = path.join(projectRoot, ".kilo", "worktrees", "feat-plan")
+    fs.mkdirSync(worktree, { recursive: true })
+    const plans = path.join(projectRoot, ".kilo", "plans")
+    fs.mkdirSync(plans, { recursive: true })
+    const secret = path.join(projectRoot, "secret.md")
+    fs.writeFileSync(secret, "top secret")
+    fs.symlinkSync(secret, path.join(plans, "escape.md"))
+
+    expect(readDocument(worktree, ".kilo/plans/escape.md", projectRoot)).toEqual({
+      error: "Document could not be read.",
+    })
+  })
 })
 
 describe("plansDir", () => {
