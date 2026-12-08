@@ -609,6 +609,41 @@ test("an inactive balance mint evicts the warm session so status revalidates ins
   expect((profile as ManagedAccountError).reason).toBe("inactive")
 })
 
+test("a profile read in flight during an inactive eviction cannot resurrect the warm session", async () => {
+  const { fake, account } = setup()
+  fake.client.profileTtl = 0
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+
+  fake.client.profileTtl = 60_000
+  const entered = fake.holdProfileResult()
+  const held = account.profile(signal).catch((failure: unknown) => failure)
+  await entered
+  const inactive = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  fake.client.balanceError = inactive
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  fake.releaseProfileResult()
+  const late = await held
+  expect(late).toBeInstanceOf(ManagedAccountError)
+  expect((late as ManagedAccountError).reason).toBe("account_busy")
+
+  fake.client.profileError = inactive
+  fake.counts.profileSession = 0
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
+  expect(fake.counts.profileSession).toBe(1)
+})
+
+test("an inactive mint forgets the oauth mints even when nothing is cached yet", async () => {
+  const { store, fake, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  fake.client.balanceError = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  expect(fake.counts.forget).toBe(1)
+})
+
 test.each([
   { outcome: "a stale handle", fail: false },
   { outcome: "a stale store error", fail: true },

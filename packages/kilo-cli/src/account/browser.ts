@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { accountBrowserURL } from "./browser-url"
 import { openWindowsBrowser } from "./windows-shell"
 
 export function loginFlow(
@@ -12,8 +13,9 @@ export function loginFlow(
 }
 
 export async function openAccountBrowser(url: string) {
-  if (process.platform === "win32") return openWindowsBrowser(url)
-  const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], {
+  const href = accountBrowserURL(url)
+  if (process.platform === "win32") return openWindowsBrowser(href)
+  const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", process.platform === "darwin" ? ["--", href] : [href], {
     detached: true,
     stdio: "ignore",
   })

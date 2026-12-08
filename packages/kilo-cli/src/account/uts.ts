@@ -41,18 +41,33 @@ export function environment(input: string | undefined): Environment {
  * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
  */
 function development(source: Readonly<Record<string, string | undefined>> = process.env) {
-  const loopback = (value: string | undefined, fallback: string) => {
+  const loopback = (value: string | undefined, fallback: string, kind: "issuer" | "profile" | "gateway") => {
     if (value === undefined) return fallback
-    const url = URL.parse(value)
-    if (url === null || url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    const invalid = (): never => {
       throw new AccountError("Invalid development endpoint override")
     }
-    return value
+    if (value !== value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid()
+    const url = URL.parse(value)
+    if (url === null) return invalid()
+    if (
+      url.protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      invalid()
+    }
+    const pathname = url.pathname.replace(/\/+$/, "")
+    if (kind === "issuer" && pathname !== "") invalid()
+    if (kind === "gateway" && pathname !== "/api/v1" && !pathname.startsWith("/api/v1/")) invalid()
+    return url.origin + pathname
   }
   return {
-    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
-    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
-    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800", "issuer"),
+    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile", "profile"),
+    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1", "gateway"),
   }
 }
 
@@ -472,8 +487,16 @@ export function client(
         throw new GatewayReauthorizationRequired()
       }
       if (error instanceof OAuthError && error.code === "invalid_grant") {
-        // The grant is dead at the issuer: no cached mint for it can be trusted again in this process.
+        // The grant is dead at the issuer: no cached or in-flight mint for it can be trusted again in this
+        // process. Bumping the epoch also stops a concurrent mint that still completes from repopulating
+        // `minted` (its start epoch no longer matches), and aborting its flight stops the request itself.
+        epoch++
         for (const id of minted.keys()) if (id.endsWith("|" + grant.refresh)) minted.delete(id)
+        for (const [id, flight] of minting) {
+          if (!id.endsWith("|" + grant.refresh)) continue
+          flight.controller.abort()
+          minting.delete(id)
+        }
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       }
       throw error

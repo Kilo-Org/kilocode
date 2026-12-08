@@ -127,6 +127,36 @@ test("lists the managed Gateway catalog with a gateway-scoped mint and evicts a 
   expect(mints).toBe(2)
 })
 
+test("a concurrent mint that completes after an invalid_grant eviction is not cached", async () => {
+  let profileMints = 0
+  let releaseHeld = () => {}
+  const heldEntered = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("scope") === "kilo-gateway:inference") return Response.json({ error: "invalid_grant" }, { status: 400 })
+        profileMints++
+        if (profileMints === 1) {
+          heldEntered.resolve()
+          await new Promise<void>((resolve) => (releaseHeld = resolve))
+        }
+        return tokens()
+      }
+      return Response.json({ user: { id: sub, email: "fixture@example.invalid", name: null } })
+    }),
+  )
+  const held = oauth.profile(grant, signal).catch((failure: unknown) => failure)
+  await heldEntered.promise
+  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  releaseHeld()
+  await held
+  expect(profileMints).toBe(1)
+  await oauth.profile(grant, signal)
+  expect(profileMints).toBe(2)
+})
+
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
   if (!header || !claims || !signature) throw new Error("Missing DPoP proof")

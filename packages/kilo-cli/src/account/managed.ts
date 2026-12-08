@@ -273,10 +273,14 @@ export function createManagedAccount(
 
   // The issuer just told us this exact grant is dead (`invalid_grant` on a mint). The warm profile session of
   // that same account must not outlive the news: drop it (and every mint) so the next status/profile read
-  // revalidates against the issuer instead of reporting a stale signed-in account.
+  // revalidates against the issuer instead of reporting a stale signed-in account. Runs even with nothing
+  // cached — the oauth client may still hold mints — and bumps the generation so an in-flight read that
+  // started before the news cannot write `cached` back (every cache write is owner/generation-checked).
   function evictInactive(error: unknown, oauth: AccountClient, handle: string) {
-    if (classify(error) !== "inactive" || cached?.handle !== handle) return
+    if (classify(error) !== "inactive") return
+    if (cached !== undefined && cached.handle !== handle) return
     cached = undefined
+    generation++
     oauth.forget()
   }
 
@@ -650,7 +654,6 @@ export function createManagedAccount(
         // The issuer can reject the old grant after another process has already published its replacement.
         const live = await local.handle()
         if (live.revoking || live.handle !== handle) return undefined
-        evictInactive(error, oauth, handle)
         throw error
       })
       if (!session) return undefined
@@ -809,7 +812,7 @@ export function createManagedAccount(
         evictInactive(error, oauth, handle)
         throw error
       })
-    if (cached?.handle !== handle) cached = account
+    if (version === generation && cached?.handle !== handle) cached = account
     return {
       refuse: async () => {
         if (!cached || cached.handle !== handle || cached.accountVersion !== accountVersion) return

@@ -4,7 +4,7 @@ import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
-import { createRoutes } from "@opencode/server/routes"
+import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -13,7 +13,8 @@ import path from "node:path"
 import { KiloHost } from "../src/host"
 import { loadPlugins } from "./lib/plugins"
 
-// Exercise the shipped handlers through the generated client without contacting a remote account.
+// Exercise the shipped handlers through the generated client without contacting a remote account. Embedded routes
+// opt this in-process harness into local account trust; the network fence is proven in the server package.
 const boot =
   (body: (rpc: ReturnType<typeof gateway>, backend: ReturnType<typeof fixture>) => Promise<void>) =>
   async () => {
@@ -39,7 +40,7 @@ const boot =
         Effect.scoped(
           Effect.gen(function* () {
             const context = yield* Layer.build(
-              createRoutes(
+              createEmbeddedRoutes(
                 {
                   password: "secret",
                   database: { path: ":memory:" },
@@ -47,7 +48,6 @@ const boot =
                   fs: { filewatcher: false },
                   config: { directory, project: false },
                 },
-                () => [],
                 KiloHost.overrides,
               ).pipe(Layer.provide(HttpServer.layerServices)),
             )
