@@ -51264,6 +51264,36 @@
               "reason": {
                 "type": "string",
                 "enum": ["completed", "error", "interrupted", "superseded"]
+              },
+              "turnId": {
+                "type": "string",
+                "pattern": "^msg"
+              },
+              "requestedModel": {
+                "type": "object",
+                "properties": {
+                  "providerID": {
+                    "type": "string"
+                  },
+                  "modelID": {
+                    "type": "string"
+                  },
+                  "variant": {
+                    "type": "string"
+                  }
+                },
+                "required": ["providerID", "modelID"],
+                "additionalProperties": false
+              },
+              "isAuto": {
+                "type": "boolean"
+              },
+              "continuationIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^msg"
+                }
               }
             },
             "required": ["sessionID", "reason"],

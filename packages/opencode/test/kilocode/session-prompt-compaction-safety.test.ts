@@ -13,9 +13,13 @@ import { Database } from "@opencode-ai/core/database/database"
 import { Agent as AgentSvc } from "../../src/agent/agent"
 import { BackgroundJob } from "../../src/background/job"
 import { Bus } from "../../src/bus"
+import { GlobalBus } from "../../src/bus/global"
+import { KiloSessionEvent } from "../../src/kilocode/session/event"
+import { Schema } from "effect"
 import { Command } from "../../src/command"
 import { Config } from "../../src/config/config"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
+import { InstanceState } from "../../src/effect/instance-state"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import * as CrossSpawnSpawner from "@opencode-ai/core/cross-spawn-spawner"
 import { Env } from "../../src/env"
@@ -359,12 +363,34 @@ const file = Effect.fn("prompt-safety.file")(function* (
   } satisfies MessageV2.FilePart)
 })
 
+const closes = Effect.fnUntraced(function* () {
+  const ctx = yield* InstanceState.context
+  const events: Schema.Schema.Type<typeof KiloSessionEvent.TurnClose.properties>[] = []
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const handler = (event: { directory?: string; payload: { type: string; properties: unknown } }) => {
+        if (event.directory === ctx.directory && event.payload.type === KiloSessionEvent.TurnClose.type) {
+          events.push(Schema.decodeUnknownSync(KiloSessionEvent.TurnClose.properties)(event.payload.properties))
+        }
+      }
+      GlobalBus.on("event", handler)
+      return handler
+    }),
+    (handler) =>
+      Effect.sync(() => {
+        GlobalBus.off("event", handler)
+      }),
+  )
+  return events
+})
+
 describe("SessionPrompt compaction safety", () => {
   it.live("prunes a single-turn subagent payload before the provider request", () =>
     provideTmpdirServer(
       Effect.fnUntraced(function* ({ llm }) {
         const prompt = yield* SessionPrompt.Service
         const sessions = yield* Session.Service
+        const closed = yield* closes()
         const root = yield* sessions.create({ title: "Parent" })
         const chat = yield* sessions.create({ parentID: root.id, title: "Single-turn pruning" })
         const request = yield* user(chat.id, "Complete the task")
@@ -394,6 +420,17 @@ describe("SessionPrompt compaction safety", () => {
 
         const result = yield* prompt.loop({ sessionID: chat.id })
 
+        expect(closed).toEqual([
+          {
+            sessionID: chat.id,
+            parentID: root.id,
+            reason: "completed",
+            turnId: request.id,
+            requestedModel: ref,
+            isAuto: false,
+            continuationIds: [],
+          },
+        ])
         expect(yield* llm.calls).toBe(1)
         expect(result.parts.some((part) => part.type === "text" && part.text === "final answer")).toBe(true)
         const body = JSON.stringify((yield* llm.inputs).at(-1)?.messages)
@@ -412,6 +449,54 @@ describe("SessionPrompt compaction safety", () => {
         ).toEqual([true, false, false])
       }),
       { git: true, config: (url) => ({ ...providerCfg(url), compaction: { auto: false } }) },
+    ),
+  )
+
+  it.live("closes a subtask continuation and its child with separate message IDs", () =>
+    provideTmpdirServer(
+      Effect.fnUntraced(function* ({ llm }) {
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const closed = yield* closes()
+        const chat = yield* sessions.create({
+          title: "Subtask parent",
+          permission: [{ permission: "*", pattern: "*", action: "allow" }],
+        })
+        const start = yield* user(chat.id, "Delegate and summarize")
+        yield* sessions.updatePart({
+          id: PartID.ascending(),
+          messageID: start.id,
+          sessionID: chat.id,
+          type: "subtask",
+          prompt: "Reply briefly",
+          description: "Inspect fixture",
+          agent: "general",
+          model: ref,
+          command: "fixture",
+        })
+        yield* llm.text("child answer")
+        yield* llm.text("parent answer")
+        yield* prompt.loop({ sessionID: chat.id })
+        const children = yield* sessions.children(chat.id)
+        expect(children).toHaveLength(1)
+        const child = children.at(0)!
+        const msgs = yield* sessions.messages({ sessionID: chat.id })
+        const ids = msgs.filter((msg) => msg.info.role === "user" && msg.info.id !== start.id).map((msg) => msg.info.id)
+        expect(ids).toHaveLength(1)
+        expect(closed.find((event) => event.sessionID === chat.id)).toMatchObject({
+          turnId: start.id,
+          requestedModel: ref,
+          isAuto: false,
+          continuationIds: ids,
+          reason: "completed",
+        })
+        const nested = closed.find((event) => event.sessionID === child.id)
+        expect(nested).toMatchObject({ parentID: chat.id, continuationIds: [], reason: "completed" })
+        expect(nested?.turnId).toBeTruthy()
+        expect([start.id, ...ids]).not.toContain(nested?.turnId)
+        expect(closed).toHaveLength(2)
+      }),
+      { git: true, config: providerCfg },
     ),
   )
 
@@ -464,6 +549,7 @@ describe("SessionPrompt compaction safety", () => {
           permission: [{ permission: "*", pattern: "*", action: "allow" }],
         })
 
+        const closed = yield* closes()
         const old = yield* user(chat.id, "x".repeat(240_000))
         yield* assistant(chat.id, old.id, { text: "old answer" })
         const current = yield* user(chat.id, "continue")
@@ -479,6 +565,21 @@ describe("SessionPrompt compaction safety", () => {
         expect(JSON.stringify(inputs.at(-1)?.messages)).toContain("CURRENTIMAGE")
         const msgs = yield* sessions.messages({ sessionID: chat.id })
         expect(msgs.some((msg) => msg.info.role === "assistant" && msg.info.summary === true)).toBe(true)
+        const ids = msgs
+          .filter((msg) => msg.info.role === "user" && msg.info.id !== old.id && msg.info.id !== current.id)
+          .map((msg) => msg.info.id)
+        expect(ids.length).toBeGreaterThan(0)
+        expect(closed).toEqual([
+          {
+            sessionID: chat.id,
+            parentID: undefined,
+            reason: "completed",
+            turnId: current.id,
+            requestedModel: ref,
+            isAuto: false,
+            continuationIds: ids,
+          },
+        ])
         const marker = msgs.flatMap((msg) => msg.parts).find((part) => part.type === "compaction")
         expect(marker?.type).toBe("compaction")
         if (marker?.type === "compaction") expect(marker.overflow).toBe(false)

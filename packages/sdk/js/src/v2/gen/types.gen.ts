@@ -6050,6 +6050,14 @@ export type EventSessionTurnClose = {
     sessionID: string
     parentID?: string
     reason: "completed" | "error" | "interrupted" | "superseded"
+    turnId?: string
+    requestedModel?: {
+      providerID: string
+      modelID: string
+      variant?: string
+    }
+    isAuto?: boolean
+    continuationIds?: Array<string>
   }
 }
 
