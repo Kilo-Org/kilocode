@@ -68,8 +68,10 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
           if (result.data !== true) {
             // The SDK returns { error } (it does not throw) for fetch aborts, transport
             // failures, and post-commit revocation-pending answers. Those outcomes are
-            // ambiguous — the switch may have committed — so reconcile against the server
-            // before deciding what to tell the user.
+            // ambiguous — the switch may have committed — and the active organization alone
+            // cannot prove it (reselecting the current org, or a concurrent switch, would
+            // falsely match). So never guess: refresh account state in the background and
+            // close the picker rather than prompt for a duplicate approval.
             const err = result.error
             const pendingRevocation =
               typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending"
@@ -79,47 +81,20 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
               pendingRevocation ||
               result.response === undefined ||
               result.response.status >= 500
-            if (!closed && ambiguous) {
-              const status = await sdk.client.kilo.authStatus().catch(() => undefined)
-              const committed =
-                status?.data?.authenticated === true && (status.data.organizationId ?? null) === (orgId ?? null)
-              if (committed) {
-                await sdk.client.instance.dispose()
-                await sync.bootstrap({ fatal: false }).catch(() => undefined)
-                if (!closed) {
-                  toast.show(
-                    pendingRevocation
-                      ? {
-                          variant: "warning",
-                          message: "Switched organization; revoking the previous grant is still pending.",
-                        }
-                      : {
-                          variant: "success",
-                          message: orgId
-                            ? `Switched to ${props.organizations.find((org) => org.id === orgId)?.name ?? "organization"}`
-                            : "Switched to personal account",
-                        },
-                  )
-                  dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
-                }
-                return
-              }
+            if (ambiguous) {
               void sync.bootstrap({ fatal: false }).catch(() => undefined)
-              if (status?.data?.authenticated === true && !pendingRevocation) {
-                if (!closed)
-                  toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
-                return
-              }
               if (!closed) {
                 toast.show({
                   variant: "warning",
-                  message: "Could not confirm whether the organization switch completed. Account state is refreshing.",
+                  message: pendingRevocation
+                    ? "Organization change left previous grant revocation pending. Account state is refreshing."
+                    : "Could not confirm whether the organization switch completed. Account state is refreshing.",
                 })
                 dialog.clear()
               }
               return
             }
-            if (closed || ambiguous) void sync.bootstrap({ fatal: false }).catch(() => undefined)
+            if (closed) void sync.bootstrap({ fatal: false }).catch(() => undefined)
             if (!closed)
               toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
             return

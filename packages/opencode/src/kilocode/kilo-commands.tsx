@@ -291,6 +291,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 currentOrgId={currentOrgId}
                 hasPersonalAccount={profile.hasPersonalAccount !== false}
                 onSelect={async (orgId, signal) => {
+                  // Selecting the already-active target is a clean no-op, not a switch.
+                  if ((orgId ?? null) === (currentOrgId ?? null)) {
+                    dialog.clear()
+                    return
+                  }
                   try {
                     // Switch to team immediately using server endpoint. The picker's signal
                     // aborts when it closes, cancelling an uncommitted switch.
@@ -311,52 +316,24 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                         pendingRevocation ||
                         result.response === undefined ||
                         result.response.status >= 500
-                      if (!signal.aborted && ambiguous) {
-                        const status = await sdk.client.kilo.authStatus().catch(() => undefined)
-                        const committed =
-                          status?.data?.authenticated === true &&
-                          (status.data.organizationId ?? null) === (orgId ?? null)
-                        if (committed) {
-                          await sdk.client.instance.dispose()
-                          await sync.bootstrap({ fatal: false }).catch(() => undefined)
-                          refreshBalance()
-                          if (!signal.aborted) {
-                            const teamName = orgId
-                              ? profile.organizations!.find((o: Organization) => o.id === orgId)?.name
-                              : "Personal"
-                            toast.show(
-                              pendingRevocation
-                                ? {
-                                    variant: "warning",
-                                    message: "Switched organization; revoking the previous grant is still pending.",
-                                  }
-                                : { variant: "success", message: `Switched to: ${teamName}` },
-                            )
-                            dialog.clear()
-                          }
-                          return
-                        }
+                      if (ambiguous) {
+                        // The switch may have committed, and the active organization alone
+                        // cannot prove it. Refresh in the background and close the picker
+                        // rather than prompt for a duplicate approval.
                         void sync.bootstrap({ fatal: false }).catch(() => undefined)
                         refreshBalance()
-                        if (status?.data?.authenticated === true && !pendingRevocation) {
-                          if (!signal.aborted)
-                            toast.show({
-                              message: result.error?.message || "Failed to switch team",
-                              variant: "error",
-                            })
-                          return
-                        }
                         if (!signal.aborted) {
                           toast.show({
                             variant: "warning",
-                            message:
-                              "Could not confirm whether the organization switch completed. Account state is refreshing.",
+                            message: pendingRevocation
+                              ? "Organization change left previous grant revocation pending. Account state is refreshing."
+                              : "Could not confirm whether the organization switch completed. Account state is refreshing.",
                           })
                           dialog.clear()
                         }
                         return
                       }
-                      if (signal.aborted || ambiguous) {
+                      if (signal.aborted) {
                         void sync.bootstrap({ fatal: false }).catch(() => undefined)
                         refreshBalance()
                       }

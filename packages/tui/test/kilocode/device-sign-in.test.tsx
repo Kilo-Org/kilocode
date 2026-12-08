@@ -51,7 +51,7 @@ for (const outcome of [
   "reconnect confirmation unknown then committed",
   "approved with unavailable organization context",
   "approved locked to the selected organization",
-  "organization switch revocation pending but committed",
+  "organization switch revocation pending",
   "organization switch unknown outcome",
   "approved with policy profile unavailable",
   "approved with locked organization access blocked",
@@ -79,7 +79,7 @@ for (const outcome of [
     const lockedOrg = outcome === "approved locked to the selected organization"
     const profileDown = outcome === "approved with policy profile unavailable"
     const accessBlocked = outcome === "approved with locked organization access blocked"
-    const pendingCommitted = outcome === "organization switch revocation pending but committed"
+    const pendingCommitted = outcome === "organization switch revocation pending"
     const unknownSwitch = outcome === "organization switch unknown outcome"
     const unknownConfirm = outcome === "reconnect confirmation unknown then committed"
     const confirm =
@@ -495,19 +495,15 @@ for (const outcome of [
         const before = { ...catalog }
         app.mockInput.pressEnter()
         const expected = pendingCommitted
-          ? "still pending"
+          ? "revocation pending"
           : "Could not confirm"
         await wait(() => app.captureCharFrame().includes(expected))
         expect(app.captureCharFrame()).not.toContain("Failed to set organization")
-        if (!pendingCommitted) expect(app.captureCharFrame()).not.toContain("Select Account")
-        if (pendingCommitted) {
-          expect(catalog.disposed).toBe(before.disposed + 1)
-          expect(catalog.lists).toBeGreaterThan(before.lists)
-        } else {
-          await wait(() => catalog.lists > before.lists)
-          expect(catalog.disposed).toBe(before.disposed)
-          expect(app.captureCharFrame()).toContain("Account state is refreshing")
-        }
+        expect(app.captureCharFrame()).not.toContain("Switched organization")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        expect(app.captureCharFrame()).toContain("Account state is refreshing")
+        await wait(() => catalog.lists > before.lists)
+        expect(catalog.disposed).toBe(before.disposed)
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()
         return
