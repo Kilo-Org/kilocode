@@ -60,7 +60,7 @@ const WAIT_ABANDONED = 0x80
 const WAIT_TIMEOUT = 0x102
 const WAIT_FAILED = 0xffffffff
 const MUTEX_TIMEOUT_MS = 5_000
-const MUTEX_DOMAIN = "ai.kilo.cli.uts.windows.custody-mutex"
+const MUTEX_DOMAIN = "ai.kilo.cli.v2.uts.windows.custody-mutex"
 
 // CREDENTIALW (wincred.h), 64-bit Windows layout. Unused fields and padding stay zero.
 const RECORD = { size: 80, type: 4, target: 8, length: 32, blob: 40, persist: 48 }

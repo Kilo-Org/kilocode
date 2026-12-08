@@ -189,7 +189,7 @@ export default Plugin.define({
 
 function profileErrorMessage(error: unknown, surface: "profile" | "teams") {
   if (typeof error === "object" && error !== null && "type" in error && error.type === "unauthorized") {
-    return "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
+    return "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again."
   }
   return surface === "profile"
     ? "Could not load your Kilo profile. Kilo may be unreachable, try again later."

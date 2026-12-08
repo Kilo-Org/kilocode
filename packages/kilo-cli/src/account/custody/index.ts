@@ -28,7 +28,7 @@ export function custody(env: Environment, api: NativeBackend): Custody {
   if (env !== "development" && env !== "staging" && env !== "production") throw new Error("Invalid Kilo custody environment")
   function name(kind: "device" | "refresh", id: unknown) {
     if (!nativeDeviceKeyId(id)) throw new Error("Invalid Kilo custody reference")
-    return "ai.kilo.cli.uts." + env + "." + kind + "." + id
+    return "ai.kilo.cli.v2.uts." + env + "." + kind + "." + id
   }
   function key(ref: DeviceKeyRef) {
     if (ref?.kind !== "native") throw new Error("Invalid Kilo native device key reference")

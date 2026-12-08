@@ -10,13 +10,13 @@ export function accountLocation(
   const env = environment(source.KILO_CLI_UTS_ENVIRONMENT)
   if (platform === "win32") {
     const local = source.LOCALAPPDATA
-    if (local && win32.isAbsolute(local)) return { dir: win32.join(local, "kilo-uts"), env }
+    if (local && win32.isAbsolute(local)) return { dir: win32.join(local, "kilo2-uts"), env }
     const profile = source.USERPROFILE
     const home = profile && win32.isAbsolute(profile) ? profile : homedir()
-    return { dir: win32.join(home, "AppData", "Local", "kilo-uts"), env }
+    return { dir: win32.join(home, "AppData", "Local", "kilo2-uts"), env }
   }
   const home = source.HOME && posix.isAbsolute(source.HOME) ? source.HOME : homedir()
-  if (platform === "darwin") return { dir: posix.join(home, "Library", "Application Support", "kilo-uts"), env }
+  if (platform === "darwin") return { dir: posix.join(home, "Library", "Application Support", "kilo2-uts"), env }
   const xdg = source.XDG_DATA_HOME
-  return { dir: posix.join(xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, ".local", "share"), "kilo-uts"), env }
+  return { dir: posix.join(xdg && posix.isAbsolute(xdg) ? xdg : posix.join(home, ".local", "share"), "kilo2-uts"), env }
 }

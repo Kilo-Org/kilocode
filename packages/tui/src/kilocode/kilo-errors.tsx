@@ -25,7 +25,7 @@ export function KiloErrorBlock(props: { code: KiloActionErrorCode }) {
         {KiloGatewayError.description(props.code)}
       </text>
       <text fg={theme.text.feedback.warning.base}>
-        {"Run /connect or `kilo auth login` to connect to Kilo Gateway"}
+        {"Run /connect or `kilo account login` to connect to Kilo Gateway"}
       </text>
     </box>
   )

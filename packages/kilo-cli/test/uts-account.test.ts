@@ -22,10 +22,10 @@ const grant = { sid, sub, key, refresh: refreshOf(sid) }
 const signal = new AbortController().signal
 
 test.each([
-  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo-uts"],
-  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo-uts"],
-  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo-uts"],
-  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo-uts"],
+  ["darwin", { HOME: "/fixture/home" }, "/fixture/home/Library/Application Support/kilo2-uts"],
+  ["linux", { HOME: "/fixture/home", XDG_DATA_HOME: "/fixture/data" }, "/fixture/data/kilo2-uts"],
+  ["win32", { LOCALAPPDATA: "C:\\fixture\\local" }, "C:\\fixture\\local\\kilo2-uts"],
+  ["win32", { USERPROFILE: "C:\\fixture\\home" }, "C:\\fixture\\home\\AppData\\Local\\kilo2-uts"],
 ] as const)("isolates the %s managed account in the configured fixture home", (platform, env, dir) => {
   expect(accountLocation(platform, { ...env, KILO_CLI_UTS_ENVIRONMENT: "development" })).toEqual({
     dir,
@@ -101,6 +101,29 @@ test("a late Gateway refusal cannot evict a newer bearer for the same grant", as
   const next = request()
   await oauth.authorizeGateway(grant, next, signal, check)
   expect(next.headers.get("authorization")).toBe(replacement.headers.get("authorization"))
+  expect(mints).toBe(2)
+})
+
+test("lists the managed Gateway catalog with a gateway-scoped mint and evicts a refused bearer", async () => {
+  let mints = 0
+  let refuse = false
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") return tokens(undefined, { jti: String(++mints) }, "kilo-gateway")
+      expect(request.url).toBe("http://localhost:3010/api/v1/models")
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      if (refuse) return new Response("no", { status: 403 })
+      return Response.json({ data: [{ id: "kilo-auto/free" }, { id: "vendor/model", extra: true }] })
+    }),
+  )
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
+  expect(mints).toBe(1)
+  refuse = true
+  await rejects(oauth.models(grant, signal), /model request failed \(HTTP 403\)/)
+  refuse = false
+  expect(await oauth.models(grant, signal)).toEqual(["kilo-auto/free", "vendor/model"])
   expect(mints).toBe(2)
 })
 
@@ -678,7 +701,7 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
       }).exited
       expect(await command("login", "--device")).toBe(0)
       expect(enrollments).toBe(1)
-      const custody = join(env.XDG_DATA_HOME, "kilo-uts")
+      const custody = join(env.XDG_DATA_HOME, "kilo2-uts")
       const records = join(custody, "development.secrets")
       using metadata = new Database(join(custody, "development.keyring.sqlite"))
       const row = metadata.query<{ handle: string; backend: string }, []>("SELECT handle, backend FROM account WHERE id=1").get()

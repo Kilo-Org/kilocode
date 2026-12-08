@@ -32,8 +32,8 @@ test("native custody scopes key references separately from token handles", () =>
   vault.write(ref.id, token)
   expect(vault.read(ref.id) === token).toBe(true)
   vault.delete(ref.id)
-  const key = "ai.kilo.cli.uts.development.device." + ref.id
-  const refresh = "ai.kilo.cli.uts.development.refresh." + ref.id
+  const key = "ai.kilo.cli.v2.uts.development.device." + ref.id
+  const refresh = "ai.kilo.cli.v2.uts.development.refresh." + ref.id
   expect(calls).toEqual([
     "generate " + key, "public " + key, "sign " + key, "delete " + key,
     "write " + refresh, "read " + refresh, "delete " + refresh,

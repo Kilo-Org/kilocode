@@ -509,6 +509,51 @@ describe("managed integration", () => {
     }),
   )
 
+  it.effect("preserves a typed already-signed-in failure through settlement", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("kilocode")
+      const methodID = Integration.MethodID.make("device")
+      yield* integrations.transform((editor) =>
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Device sign in" },
+          authorize: () =>
+            Effect.succeed({
+              mode: "code" as const,
+              url: "https://example.com/device",
+              instructions: "Enter the code",
+              callback: () =>
+                Effect.fail(
+                  new Integration.ManagedFailure({
+                    cause: new Error("an active grant already exists"),
+                    reason: "already_signed_in",
+                  }),
+                ),
+            }),
+          managed: true,
+        }),
+      )
+
+      const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+      const failure = yield* integrations.oauth
+        .complete({ integrationID, attemptID: attempt.attemptID, code: "1234" })
+        .pipe(Effect.flip)
+      expect(failure).toBeInstanceOf(Integration.AuthorizationError)
+      expect(failure.message).toBe("A Kilo personal account is already signed in.")
+      const cause = (failure as Integration.AuthorizationError).cause
+      expect(cause).toBeInstanceOf(Integration.ManagedFailure)
+      expect(cause).toMatchObject({ reason: "already_signed_in" })
+      expect(yield* integrations.oauth.status({ integrationID, attemptID: attempt.attemptID })).toEqual({
+        status: "failed",
+        message: "A Kilo personal account is already signed in.",
+        time: attempt.time,
+      })
+      expect(yield* credentials.list(integrationID)).toEqual([])
+    }),
+  )
+
   noStoreIt.effect("reads no credential store for a managed integration", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service

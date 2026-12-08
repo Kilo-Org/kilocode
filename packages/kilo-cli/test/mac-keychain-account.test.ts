@@ -25,7 +25,7 @@ function keychainFixture(dir: string, handle: string, record: StoredAccountRecor
   const result = Buffer.alloc(8)
   const path = Buffer.from(join(dir, handle + ".keychain") + "\0")
   const password = Buffer.from(randomBytes(32).toString("hex"))
-  const service = Buffer.from("ai.kilo.cli.uts")
+  const service = Buffer.from("ai.kilo.cli.v2.uts")
   const account = Buffer.from("development:" + handle)
   const data = Buffer.from(JSON.stringify(record))
   const check = (status: number) => expect(status).toBe(0)

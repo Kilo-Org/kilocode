@@ -41,3 +41,42 @@ export function isLocalAccountPeer(request: HttpServerRequest.HttpServerRequest)
   const origin = source.headers.origin
   return origin === undefined || origin === `http://${host}`
 }
+
+// The `kilocode.gateway` methods that mutate the local account or read account-scoped data. Catalog reads
+// (`models`, `catalog.status`, `models.*`) stay open: they carry no account data and remote clients need them.
+const LOCAL_ACCOUNT_RPC_METHODS: Record<string, true> = {
+  authStatus: true,
+  "auth.logout": true,
+  "auth.retryLegacyCleanup": true,
+  profile: true,
+  balance: true,
+  kiloPass: true,
+  byok: true,
+  codingPlans: true,
+  codingPlanUsage: true,
+  "organization.set": true,
+  modes: true,
+  notifications: true,
+  "audio.transcriptions": true,
+  "session.metadata": true,
+  "routers.list": true,
+  "routers.add": true,
+  "routers.remove": true,
+  "routers.evalPlan": true,
+  "routers.evalCase": true,
+  "routers.evalConfig": true,
+  "routers.evalResult": true,
+}
+
+export function requiresLocalAccountPeer(rpcID: string, method: string): boolean {
+  return rpcID === "kilocode.gateway" && LOCAL_ACCOUNT_RPC_METHODS[method] === true
+}
+
+/**
+ * True only when the request arrived over a TCP socket that is not the local peer. A request without a Node
+ * socket never crossed the network (the embedded SDK host, in-process tests): its caller is already trusted
+ * local code, so fencing it would only break embedding, not close a network hole.
+ */
+export function deniesLocalAccountPeer(request: HttpServerRequest.HttpServerRequest): boolean {
+  return request.source instanceof IncomingMessage && !isLocalAccountPeer(request)
+}

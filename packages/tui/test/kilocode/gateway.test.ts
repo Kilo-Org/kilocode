@@ -66,7 +66,7 @@ describe("TUI /profile and /teams error handling", () => {
     rejected.mockInput.pressEnter()
     await rejected.waitForFrame((frame) => normalized(frame).includes("Kilo did not accept your login"))
     expect(normalized(rejected.captureCharFrame())).toContain(
-      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again.",
+      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again.",
     )
 
     await using outage = await createAppFixture({ fetch: failingGateway("failed") })
@@ -90,7 +90,7 @@ describe("TUI /profile and /teams error handling", () => {
     rejected.mockInput.pressEnter()
     await rejected.waitForFrame((frame) => normalized(frame).includes("Kilo did not accept your login"))
     expect(normalized(rejected.captureCharFrame())).toContain(
-      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again.",
+      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again.",
     )
 
     await using outage = await createAppFixture({ fetch: failingGateway("failed") })

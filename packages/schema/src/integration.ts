@@ -155,8 +155,43 @@ export const CommandAttemptStatus = Schema.Union([
 export type CommandAttemptStatus = typeof CommandAttemptStatus.Type
 
 // kilocode_change start - managed-account: closed, structurally safe managed authorization failure
-export const ManagedFailureReason = Schema.Literals(["rate_limited"])
+export const ManagedFailureReason = Schema.Literals([
+  "already_signed_in",
+  "account_busy",
+  "account_mismatch",
+  "sign_in_in_progress",
+  "cancelled",
+  "cleanup_pending",
+  "rate_limited",
+  "denied",
+  "expired",
+  "inactive",
+  "invalid_request",
+  "revocation_pending",
+  "store_unavailable",
+  "not_available_in_this_mode",
+  "unavailable",
+])
 export type ManagedFailureReason = typeof ManagedFailureReason.Type
+
+/** The one fixed user-facing message per closed reason; the wire and the logs never carry provider text. */
+export const ManagedFailureMessage: Record<ManagedFailureReason, string> = {
+  already_signed_in: "A Kilo personal account is already signed in.",
+  account_busy: "Another Kilo account operation is in progress.",
+  account_mismatch: "That Kilo account is not the account this profile expects.",
+  sign_in_in_progress: "A Kilo sign-in is already in progress.",
+  cancelled: "The Kilo account operation was cancelled.",
+  cleanup_pending: "Kilo is signed in, but the old Kilo token could not be removed; retry to finish.",
+  rate_limited: "Kilo rate limited this account request; retry later.",
+  denied: "The Kilo sign-in was denied.",
+  expired: "The Kilo sign-in expired.",
+  inactive: "Not signed in to the Kilo personal account.",
+  invalid_request: "The Kilo account request was rejected.",
+  revocation_pending: "Kilo sign-out is pending; retry the sign-out.",
+  store_unavailable: "The Kilo account store is unavailable.",
+  not_available_in_this_mode: "Not available in the managed account mode.",
+  unavailable: "The Kilo account operation failed.",
+}
 
 /**
  * A managed integration's typed authorization failure. The reason and retry hint are closed and bounded, and the
@@ -168,9 +203,7 @@ export class ManagedFailure extends Schema.TaggedError<ManagedFailure>()("Integr
   retryAfterSeconds: Schema.optionalKey(Schema.Int),
 }) {
   override get message() {
-    return this.reason === "rate_limited"
-      ? "Kilo rate limited this account request; retry later."
-      : "Managed integration authorization failed"
+    return this.reason === undefined ? "Managed integration authorization failed" : ManagedFailureMessage[this.reason]
   }
 }
 // kilocode_change end

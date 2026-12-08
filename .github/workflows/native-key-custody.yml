@@ -54,7 +54,7 @@ jobs:
             if [ -n "$previous" ]; then security default-keychain -d user -s "$previous" || true; fi
             security delete-keychain "$chain"
             security delete-keychain "$decoy"
-            rm -f "$dir/.kilo-uts-native.lock"
+            rm -f "$dir/.kilo2-uts-native.lock"
             rmdir "$dir"
           }
           security create-keychain -p "$password" "$chain"

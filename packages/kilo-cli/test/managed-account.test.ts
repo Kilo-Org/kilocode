@@ -166,6 +166,7 @@ function fakeClient(log: string[] = []) {
     receiverClosed: false,
     statusError: undefined as Error | undefined,
     profileError: undefined as Error | undefined,
+    balanceError: undefined as Error | undefined,
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
     subject: "fixture-subject",
@@ -180,6 +181,7 @@ function fakeClient(log: string[] = []) {
     balanceResultEntered?.resolve()
     if (balanceResultWait) await balanceResultWait.promise
     if (client.receiverClosed) throw new AccountError("Kilo personal receiver does not accept UTS")
+    if (client.balanceError) throw client.balanceError
     return client.balance
   }
   async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
@@ -583,6 +585,28 @@ test("status is served from the validated profile cache and logout forgets the s
   expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   expect(store.reads).toBe(0)
   expect(fake.counts.profileSession).toBe(0)
+})
+
+test("an inactive balance mint evicts the warm session so status revalidates instead of reporting signed-in", async () => {
+  const { fake, account } = setup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+  expect(await account.status(signal)).toEqual(signedInFixture)
+
+  const inactive = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  fake.client.balanceError = inactive
+  fake.client.profileError = inactive
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect(failed).toBeInstanceOf(ManagedAccountError)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  expect(fake.counts.forget).toBe(1)
+
+  fake.counts.profileSession = 0
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
+  expect(fake.counts.profileSession).toBe(1)
+  const profile = await account.profile(signal).catch((failure: unknown) => failure)
+  expect((profile as ManagedAccountError).reason).toBe("inactive")
 })
 
 test.each([

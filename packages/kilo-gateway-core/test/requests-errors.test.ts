@@ -295,7 +295,7 @@ describe("KiloErrors", () => {
     expect(KiloErrors.actionTitle("INVALID_TOKEN")).toBe("You've been signed out of Kilo")
     expect(KiloErrors.actionDescription("INVALID_TOKEN")).toContain("Sign in again")
     expect(KiloErrors.actionLine(body, 401)).toBe(
-      "You've been signed out of Kilo. Run `kilo auth login` to connect to Kilo Gateway.",
+      "You've been signed out of Kilo. Run `kilo account login` to connect to Kilo Gateway.",
     )
 
     const parsed401 = KiloErrors.parse(body, 401)

@@ -27,11 +27,6 @@ const locations = {
     profile: "https://staging-app.kilo.ai/api/profile",
     gateway: "https://staging-ai-gateway.kilo.ai/api/v1",
   },
-  development: {
-    issuer: "http://localhost:8800",
-    profile: "http://localhost:3000/api/profile",
-    gateway: "http://localhost:3010/api/v1",
-  },
 } as const
 const Environment = z.enum(["production", "staging", "development"])
 export type Environment = z.infer<typeof Environment>
@@ -41,8 +36,32 @@ export function environment(input: string | undefined): Environment {
   return parsed.data
 }
 
-export function gatewayBaseURL(env: Environment): string {
-  return locations[env].gateway
+/**
+ * The development endpoints are loopback-only and may be moved to private ports by the owner of the process, so a
+ * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
+ */
+function development(source: Readonly<Record<string, string | undefined>> = process.env) {
+  const loopback = (value: string | undefined, fallback: string) => {
+    if (value === undefined) return fallback
+    const url = URL.parse(value)
+    if (url === null || url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+      throw new AccountError("Invalid development endpoint override")
+    }
+    return value
+  }
+  return {
+    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
+    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
+    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+  }
+}
+
+function location(env: Environment, source?: Readonly<Record<string, string | undefined>>) {
+  return env === "development" ? development(source) : locations[env]
+}
+
+export function gatewayBaseURL(env: Environment, source?: Readonly<Record<string, string | undefined>>): string {
+  return location(env, source).gateway
 }
 
 export class AccountError extends Error {}
@@ -119,6 +138,7 @@ const Profile = z.object({
   user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
 })
 const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
+const Catalog = z.object({ data: z.array(z.object({ id: z.string() })) })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
   Identity.extend({
@@ -246,8 +266,9 @@ export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+  source?: Readonly<Record<string, string | undefined>>,
 ) {
-  const where = locations[env]
+  const where = location(env, source)
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
@@ -450,8 +471,11 @@ export function client(
       if (path === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
         throw new GatewayReauthorizationRequired()
       }
-      if (error instanceof OAuthError && error.code === "invalid_grant")
+      if (error instanceof OAuthError && error.code === "invalid_grant") {
+        // The grant is dead at the issuer: no cached mint for it can be trusted again in this process.
+        for (const id of minted.keys()) if (id.endsWith("|" + grant.refresh)) minted.delete(id)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+      }
       throw error
     })
     if (
@@ -547,6 +571,23 @@ export function client(
     return checked(Balance, body)
   }
 
+  async function models(grant: Grant, signal: AbortSignal) {
+    const token = await accessToken(grant, "gateway", signal)
+    if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
+      throw new AccountError("Unexpected Kilo grant binding")
+    const response = await request(where.gateway + "/models", {
+      headers: { Authorization: "Bearer " + token.access },
+      redirect: "error",
+      ...secureFetch,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+    } satisfies BunFetchRequestInit)
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) invalidate(grant, token)
+      throw new AccountError("Kilo Gateway model request failed (HTTP " + response.status + ")")
+    }
+    return checked(Catalog, await json(response)).data.map((model) => model.id)
+  }
+
   async function authorizeGateway(
     grant: Grant,
     request: Request,
@@ -589,7 +630,7 @@ export function client(
     minting.clear()
   }
 
-  return { acquire, status, revoke, profile, profileSession, balance, authorizeGateway, invalidate, forget }
+  return { acquire, status, revoke, profile, profileSession, balance, models, authorizeGateway, invalidate, forget }
 }
 
 export type Display = (

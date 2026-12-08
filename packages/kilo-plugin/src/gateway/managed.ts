@@ -159,24 +159,10 @@ function claimCatalogPublication(location: { readonly directory: string; readonl
   }
 }
 
-// The controller's closed failure set. The wire and the logs only ever carry one of these codes and one of the fixed
-// messages below; an unknown error never leaks its message.
-type FailureCode =
-  | "already_signed_in"
-  | "account_busy"
-  | "account_mismatch"
-  | "sign_in_in_progress"
-  | "cancelled"
-  | "cleanup_pending"
-  | "rate_limited"
-  | "denied"
-  | "expired"
-  | "inactive"
-  | "invalid_request"
-  | "revocation_pending"
-  | "store_unavailable"
-  | "not_available_in_this_mode"
-  | "unavailable"
+// The controller's closed failure set lives in the shared schema (`Integration.ManagedFailureReason` with its one
+// fixed message per code). The wire and the logs only ever carry one of these codes; an unknown error never leaks
+// its message.
+type FailureCode = Integration.ManagedFailureReason
 
 const FAILURE_CODES: Record<FailureCode, true> = {
   already_signed_in: true,
@@ -194,24 +180,6 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   store_unavailable: true,
   not_available_in_this_mode: true,
   unavailable: true,
-}
-
-const FAILURE_MESSAGE: Record<FailureCode, string> = {
-  already_signed_in: "A Kilo personal account is already signed in.",
-  account_busy: "Another Kilo account operation is in progress.",
-  account_mismatch: "That Kilo account is not the account this profile expects.",
-  sign_in_in_progress: "A Kilo sign-in is already in progress.",
-  rate_limited: "Kilo rate limited this account request; retry later.",
-  cancelled: "The Kilo account operation was cancelled.",
-  cleanup_pending: "Kilo is signed in, but the old Kilo token could not be removed; retry to finish.",
-  denied: "The Kilo sign-in was denied.",
-  expired: "The Kilo sign-in expired.",
-  inactive: "Not signed in to the Kilo personal account.",
-  invalid_request: "The Kilo account request was rejected.",
-  revocation_pending: "Kilo sign-out is pending; retry the sign-out.",
-  store_unavailable: "The Kilo account store is unavailable.",
-  not_available_in_this_mode: "Not available in the managed account mode.",
-  unavailable: "The Kilo account operation failed.",
 }
 
 function failureCode(error: unknown): FailureCode {
@@ -238,16 +206,15 @@ function failureRetryAfter(error: unknown): number | undefined {
     : undefined
 }
 
-// The generic integration edge preserves this tagged failure: a rate limit stays a rate limit (with its bounded retry)
-// instead of becoming the generic "managed authorization failed". The cause stays in-process.
+// The generic integration edge preserves this tagged failure: the typed reason (and a rate limit's bounded retry)
+// survives instead of becoming the generic "managed authorization failed". The cause stays in-process.
 function authorizationFailure(error: unknown) {
   const code = failureCode(error)
   const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
   return new Integration.ManagedFailure({
     cause: error,
-    ...(code === "rate_limited"
-      ? { reason: "rate_limited" as const, ...(retry === undefined ? {} : { retryAfterSeconds: retry }) }
-      : {}),
+    reason: code,
+    ...(retry === undefined ? {} : { retryAfterSeconds: retry }),
   })
 }
 
@@ -649,7 +616,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         "auth.logout": (_input, context) =>
           Effect.tryPromise({
             try: (signal) => account.logout(signal),
-            catch: (error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)]),
+            catch: (error) => context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)]),
           }).pipe(
             Effect.tap(() => refreshCatalog()),
             Effect.as({}),
@@ -657,7 +624,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         "auth.retryLegacyCleanup": (_input, context) =>
           Effect.gen(function* () {
             yield* retryCleanup.pipe(
-              Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])),
+              Effect.mapError((error) => context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)])),
             )
             const legacyAccount = yield* legacyPresent
             return authStatus(yield* readStatus, legacyAccount)
@@ -667,7 +634,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const profile = yield* Effect.tryPromise({
               try: (signal) => account.profile(signal),
               catch: (error) => error,
-            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)])))
             return {
               email: profile.email,
               ...(profile.name ? { name: profile.name } : {}),
@@ -682,7 +649,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const balance = yield* Effect.tryPromise({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
-            }).pipe(Effect.mapError((error) => context.error(readFailure(error), FAILURE_MESSAGE[failureCode(error)])))
+            }).pipe(Effect.mapError((error) => context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)])))
             return {
               balance: balance.balance,
               isDepleted: balance.isDepleted,

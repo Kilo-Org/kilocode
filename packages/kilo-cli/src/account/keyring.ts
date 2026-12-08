@@ -4,7 +4,7 @@ import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { AccountError, type Environment } from "./uts"
 import { windowsAcl } from "./windows-acl"
 
-const SERVICE = "ai.kilo.cli.uts"
+const SERVICE = "ai.kilo.cli.v2.uts"
 const TIMEOUT_MS = 5_000
 const MAX_REPLY_BYTES = 8_192
 const objectPath = "(?:objectpath )?'\\/[A-Za-z0-9_/]*'"

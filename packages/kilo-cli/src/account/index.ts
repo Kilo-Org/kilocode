@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process"
 import { generateKeyPairSync } from "node:crypto"
 import { createInterface } from "node:readline/promises"
+import { loginFlow, openAccountBrowser } from "./browser"
 import { AccountError, client } from "./uts"
 import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
@@ -8,19 +8,15 @@ import { withAccountStore, type LegacyCleanup } from "./store"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | logout"
+  const usage = "Usage: " + binary + " account login [--device] | status | profile | balance | models | logout"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
   }
-  if (command === "account" && action === "models") {
-    console.error("Kilo account models is unavailable until the Gateway accepts scoped UTS credentials.")
-    return 1
-  }
   if (
     command !== "account" ||
     !action ||
-    !["login", "status", "profile", "balance", "logout"].includes(action) ||
+    !["login", "status", "profile", "balance", "models", "logout"].includes(action) ||
     rest.length ||
     (option !== undefined && (action !== "login" || option !== "--device"))
   ) {
@@ -53,7 +49,11 @@ export async function runAccount(args: string[], binary: string): Promise<number
         return 0
       }
       const payload = JSON.stringify(
-        action === "balance" ? await oauth.balance(grant, signal) : await oauth.profile(grant, signal),
+        action === "balance"
+          ? await oauth.balance(grant, signal)
+          : action === "models"
+            ? await oauth.models(grant, signal)
+            : await oauth.profile(grant, signal),
       )
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
@@ -135,31 +135,15 @@ export async function runAccount(args: string[], binary: string): Promise<number
           .privateKey.export({ type: "pkcs8", format: "der" })
           .toString("base64url")
         await store.write({ phase: "enrolling", key }, signal)
-        const browser =
-          option !== "--device" &&
-          process.stdin.isTTY &&
-          process.stdout.isTTY &&
-          !process.env.SSH_CONNECTION &&
-          !process.env.SSH_TTY &&
-          (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)
         const grant = await oauth
           .acquire(
-            browser ? "browser" : "device",
+            loginFlow(option === "--device", Boolean(process.stdin.isTTY && process.stdout.isTTY)),
             key,
             (challenge) => {
               if (challenge.kind === "browser") console.log("Open " + challenge.url)
               else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
             },
-            (url) => {
-              const launched = Promise.withResolvers<void>()
-              const browser = spawn("xdg-open", [url], { detached: true, stdio: "ignore" })
-              browser.once("error", launched.reject)
-              browser.once("spawn", () => {
-                browser.unref()
-                launched.resolve()
-              })
-              return launched.promise
-            },
+            openAccountBrowser,
             signal,
           )
           .catch(async (error: unknown) => {
