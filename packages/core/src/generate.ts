@@ -205,7 +205,7 @@ export const layer = Layer.effect(
           // kilocode_change start
           {
             http: managedRouting
-              ? ManagedGatewaySend.middleware({
+              ? ManagedGatewaySend.boundary({
                   location: { directory: location.directory, workspaceID: location.workspaceID },
                   ref: resolved.ref,
                   outboundModelID: resolved.model.id,

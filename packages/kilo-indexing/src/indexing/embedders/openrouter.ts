@@ -1,4 +1,5 @@
 import { OpenAI } from "openai"
+import type { EmbedderFetch } from "./openai-compatible"
 import type { IEmbedder, EmbeddingResponse, EmbedderInfo } from "../interfaces/embedder"
 import {
   MAX_BATCH_TOKENS,
@@ -70,6 +71,7 @@ export class OpenRouterEmbedder implements IEmbedder {
     maxItemTokens?: number,
     specificProvider?: string,
     dimensions?: number,
+    fetch?: EmbedderFetch,
   ) {
     if (!apiKey) {
       throw new Error("API key is required for OpenRouter embedder")
@@ -84,6 +86,7 @@ export class OpenRouterEmbedder implements IEmbedder {
         baseURL: this.baseUrl,
         apiKey: apiKey,
         defaultHeaders: DEFAULT_HEADERS,
+        ...(fetch ? { fetch } : {}),
       })
     } catch (error) {
       throw error instanceof Error ? error : new Error(String(error))

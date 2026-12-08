@@ -345,6 +345,8 @@ export const Plugin = {
           action: name,
           resources: parsed.commands.map((command) => command.resource),
           save: parsed.commands.map((command) => command.save),
+          // kilocode_change - the organization policy evaluates its shell profile against the real interpreter
+          metadata: { shell: invocation.shell }, // kilocode_change
           ...Permission.invocation(context),
         })
       // Approval can outlive the directory, so validate immediately before spawning.

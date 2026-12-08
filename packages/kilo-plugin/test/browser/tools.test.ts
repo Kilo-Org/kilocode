@@ -466,12 +466,13 @@ describe("browser status RPC", () => {
     return asked
   }
 
-  /** The signed-in account whose organization policy the plugin reads. */
+  /** The signed-in account whose organization policy the plugin reads, registered as an async provider. */
   function account(org: string) {
-    return KiloGatewayAccounts.register(
-      "/tmp/browser-tools-test",
-      () => ({ baseURL: "https://api.kilo.ai", token: "token", organizationID: org }) as never,
-    )
+    const info = { token: "token", server: "https://api.kilo.ai", baseURL: "https://api.kilo.ai", organizationID: org }
+    return KiloGatewayAccounts.register("/tmp/browser-tools-test", {
+      read: () => Effect.sync(() => KiloGatewayAccounts.identity(info)),
+      mint: () => Effect.sync(() => info.token),
+    })
   }
 
   afterEach(() => {
@@ -502,6 +503,43 @@ describe("browser status RPC", () => {
     } finally {
       if (previous === undefined) delete process.env.KILO_API_URL
       else process.env.KILO_API_URL = previous
+      restore()
+    }
+  })
+
+  test("a managed staging account's policy is enforced with no environment override", async () => {
+    const asked: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response(JSON.stringify({ browserControl: "off" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }) as typeof globalThis.fetch
+    const info = {
+      token: "token",
+      server: "https://staging-app.kilo.ai",
+      baseURL: "https://ai-gateway.example.test",
+      organizationID: "org_staging_managed",
+    }
+    const restore = KiloGatewayAccounts.register("/tmp/browser-tools-test", {
+      read: () => Effect.sync(() => KiloGatewayAccounts.identity(info)),
+      mint: () => Effect.sync(() => info.token),
+    })
+    const api = process.env.KILO_API_URL
+    const gateway = process.env.KILO_AI_GATEWAY_URL
+    delete process.env.KILO_API_URL
+    delete process.env.KILO_AI_GATEWAY_URL
+    try {
+      const host = await boot({ backend: "extension" })
+      const status = (await host.status()) as { backend: string }
+      expect(status.backend).toBe("off")
+      expect(asked).toContain("https://staging-app.kilo.ai/api/organizations/org_staging_managed/browser-policy")
+    } finally {
+      if (api === undefined) delete process.env.KILO_API_URL
+      else process.env.KILO_API_URL = api
+      if (gateway === undefined) delete process.env.KILO_AI_GATEWAY_URL
+      else process.env.KILO_AI_GATEWAY_URL = gateway
       restore()
     }
   })
@@ -568,6 +606,76 @@ describe("browser status RPC", () => {
       expect(await (await boot({ backend: "off" })).control("adopt")).toEqual({ kind: "not_extension" })
     } finally {
       allowed()
+    }
+  })
+  test("browser policy is read from the account server, never the inference baseURL", async () => {
+    const asked: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response(JSON.stringify({ browserControl: "off" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }) as typeof globalThis.fetch
+    const info = {
+      token: "token",
+      server: "https://api.kilo.ai",
+      baseURL: "https://ai-gateway.example.test",
+      organizationID: "org_origin",
+    }
+    const restore = KiloGatewayAccounts.register("/tmp/browser-tools-test", {
+      read: () => Effect.sync(() => KiloGatewayAccounts.identity(info)),
+      mint: (_purpose, expected) =>
+        Effect.sync(() => (expected?.organizationID === "org_origin" ? info.token : undefined)),
+    })
+    const previous = process.env.KILO_API_URL
+    process.env.KILO_API_URL = "https://api.kilo.ai"
+    try {
+      const host = await boot({ backend: "extension" })
+      const status = (await host.status()) as { backend: string }
+      expect(status.backend).toBe("off")
+      expect(asked.length).toBeGreaterThan(0)
+      expect(
+        asked.every((url) => url.startsWith("https://api.kilo.ai/api/organizations/org_origin/browser-policy")),
+      ).toBe(true)
+      expect(asked.some((url) => url.includes("ai-gateway.example.test"))).toBe(false)
+    } finally {
+      if (previous === undefined) delete process.env.KILO_API_URL
+      else process.env.KILO_API_URL = previous
+      restore()
+    }
+  })
+
+  test("an account change reloads browser tools under the new organization's policy", async () => {
+    policies((org) => ({ browserControl: org === "org_switch_off" ? "off" : "allow" }))
+    let org = "org_switch_allow"
+    const token = "token"
+    const restore = KiloGatewayAccounts.register("/tmp/browser-tools-test", {
+      read: () =>
+        Effect.sync(() =>
+          KiloGatewayAccounts.identity({
+            token,
+            server: "https://api.kilo.ai",
+            baseURL: "https://api.kilo.ai",
+            organizationID: org,
+          }),
+        ),
+      mint: () => Effect.sync(() => token),
+    })
+    const previous = process.env.KILO_API_URL
+    process.env.KILO_API_URL = "https://api.kilo.ai"
+    try {
+      const host = await boot({ backend: "extension" })
+      expect(((await host.status()) as { backend: string }).backend).toBe("extension")
+      org = "org_switch_off"
+      KiloGatewayAccounts.changed("/tmp/browser-tools-test")
+      await host.reloaded(1)
+      expect(((await host.status()) as { backend: string }).backend).toBe("off")
+      expect(host.tools()).toEqual([])
+    } finally {
+      if (previous === undefined) delete process.env.KILO_API_URL
+      else process.env.KILO_API_URL = previous
+      restore()
     }
   })
 })

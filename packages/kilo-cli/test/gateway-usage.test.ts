@@ -330,6 +330,20 @@ test.each([
   })
 }, 30_000)
 
+// Windows can hold the SQLite store handle for a moment after shutdown: Bun's finalizer runs on a later
+// collection, so force one between attempts instead of failing the test's cleanup with EBUSY.
+async function removeDirectory(directory: string, retries = 30): Promise<void> {
+  try {
+    await rm(directory, { recursive: true, force: true })
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined
+    if (retries === 0 || (code !== "EBUSY" && code !== "EPERM")) throw error
+    Bun.gc(true)
+    await Bun.sleep(50)
+    return removeDirectory(directory, retries - 1)
+  }
+}
+
 async function isolated(url: string, body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-gateway-usage-"))
   const variables = {
@@ -386,15 +400,37 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
       expect(request.headers.has("DPoP")).toBe(true)
       expect(form.get("refresh_token") === refresh).toBe(true)
       const scope = form.get("scope")
-      if (scope !== profileScope && scope !== gatewayScope) throw new Error("Unexpected fixture scope")
-      const audience = scope === profileScope ? "kilo-api" : "kilo-gateway"
+      const audiences: Record<string, string> = {
+        [profileScope]: "kilo-api",
+        [gatewayScope]: "kilo-gateway",
+        "kilo-api:permission-policy.read": "kilo-api",
+        "kilo-api:auto-routing.read": "kilo-api",
+        "kilo-api:auto-routing.write": "kilo-api",
+        "auto-routing:custom-router.decide": "auto-routing",
+        "auto-routing:custom-router.eval-plan": "auto-routing",
+        "auto-routing:custom-router.eval-case": "auto-routing",
+        "auto-routing:custom-router.eval-result": "auto-routing",
+      }
+      const audience = scope ? audiences[scope] : undefined
+      if (!scope || !audience) throw new Error("Unexpected fixture scope")
       const access = {
-        access_token: scope === profileScope ? profileBearer : gatewayBearer,
+        access_token:
+          scope === profileScope ? profileBearer : scope === gatewayScope ? gatewayBearer : token(audience, scope),
         scope,
         expires_in: 600,
         token_type: "Bearer",
       }
       return Response.json({ ...access, issued_tokens: [{ ...access, audience }] })
+    }
+    if (request.url === `${profileURL}?client_context=v1`) {
+      expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)
+      return Response.json({
+        user: profile,
+        organizations: [],
+        selectedOrganizationId: null,
+        hasPersonalAccount: true,
+        clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+      })
     }
     if (request.url === profileURL) {
       expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)
@@ -423,7 +459,7 @@ async function isolated(url: string, body: (directory: string) => Promise<void>)
     intercept.mockRestore()
     apply(previous)
     await drainAccountMaintenance()
-    await rm(directory, { recursive: true, force: true })
+    await removeDirectory(directory)
   }
 }
 

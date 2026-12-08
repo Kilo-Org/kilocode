@@ -57,7 +57,7 @@ export const Routing = Context.Reference<boolean>("@opencode/Kilo/ManagedGateway
   defaultValue: () => false,
 })
 
-function key(location: Ref) {
+export function key(location: Ref) {
   return JSON.stringify([location.directory, location.workspaceID ?? null])
 }
 

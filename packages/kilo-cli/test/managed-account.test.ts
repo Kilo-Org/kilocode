@@ -12,7 +12,7 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, RateLimitError, type Environment, type Grant } from "../src/account/uts"
+import { AccountError, RateLimitError, type Environment, type Grant, type PolicyGrant } from "../src/account/uts"
 import { ensurePrivateDirectory } from "../src/account/file-store"
 import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
 import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
@@ -93,11 +93,46 @@ class MemoryStore implements AccountStore {
     this.revoking = true
   }
 
+  policies = new Map<string, { refresh: string; publicationVersion?: string }>()
+
+  async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
+    this.policies.set(policy.sid, { refresh: policy.refresh, publicationVersion })
+  }
+
+  async acknowledgePolicy(sid: string) {
+    this.policies.delete(sid)
+  }
+
+  async policyRevocations(
+    _signal: AbortSignal,
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+  ) {
+    const grants: { sid: string; refresh: string }[] = []
+    let active = options?.fallback
+    for (const [sid, entry] of this.policies) {
+      if (sid === options?.except) continue
+      if (options?.retiring && entry.publicationVersion !== undefined && entry.publicationVersion === this.pointer)
+        continue
+      if (sid === active?.sid) {
+        grants.push(active)
+        active = undefined
+        continue
+      }
+      grants.push({ sid, refresh: entry.refresh })
+    }
+    if (active) grants.push(active)
+    return { grants, recovery: "complete" as const, failed: false }
+  }
+
   async read() {
     this.reads++
     if (this.pointer === null) return undefined
     if (this.revoking && (this.record?.phase === "active" || this.record?.phase === "verifying"))
-      return { phase: "revoking" as const, refresh: this.record.grant.refresh }
+      return {
+        phase: "revoking" as const,
+        refresh: this.record.grant.refresh,
+        ...(this.record.phase === "active" && this.record.policy ? { policy: this.record.policy } : {}),
+      }
     return this.record
   }
 
@@ -170,8 +205,13 @@ function fakeClient(log: string[] = []) {
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
     subject: "fixture-subject",
+    policyDenied: false,
+    contextOrg: randomUUID(),
   }
   const acquiredKeys: string[] = []
+  const issuedPolicies: PolicyGrant[] = []
+  const gatewayCalls: { url: string; headers: Headers }[] = []
+  const autoRoutingCalls: string[] = []
   async function balance(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     counts.balance++
     balanceEntered?.resolve()
@@ -242,6 +282,51 @@ function fakeClient(log: string[] = []) {
     forget() {
       counts.forget++
     },
+    async acquirePolicy(org, grant, display, _open, acquireSignal, receive) {
+      acquireSignal.throwIfAborted()
+      const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
+      issuedPolicies.push(policy)
+      display({ kind: "browser", url: "https://uts.test/authorize?org=fixture" })
+      const authorized = !client.policyDenied
+      await receive(policy, authorized)
+      if (!authorized)
+        throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+      return policy
+    },
+    async policy(policy) {
+      return { access: "fixture-policy-access:" + policy.org, expiresAt: Date.now() + 60_000, origin: "https://profile.test" }
+    },
+    async organizations(grant) {
+      return {
+        state: {
+          status: "available" as const,
+          organizations: [{ id: client.contextOrg, managed: true }],
+          lockedOrganizationId: null,
+          hasPersonalAccount: true,
+        },
+        account: grant.sub,
+        profile: {
+          email: client.profile.email,
+          name: client.profile.name ?? undefined,
+          organizations: [{ id: client.contextOrg, name: "Fixture Org", role: "member" }],
+          hasPersonalAccount: true,
+        },
+        expiresAt: Date.now() + 60_000,
+      }
+    },
+    async gateway(_grant, url, init, _signal, check) {
+      await check()
+      gatewayCalls.push({ url, headers: new Headers(init.headers) })
+      return Response.json({ ok: true })
+    },
+    async autoRouting(_grant, url, _init, _signal, check) {
+      await check()
+      autoRoutingCalls.push(url)
+      return Response.json({ ok: true })
+    },
+    async autoRoutingToken(_grant, purpose) {
+      return { access: "fixture-auto-routing:" + purpose, expiresAt: Date.now() + 60_000 }
+    },
   }
   return {
     oauth,
@@ -251,6 +336,9 @@ function fakeClient(log: string[] = []) {
     counts,
     client,
     acquiredKeys,
+    issuedPolicies,
+    gatewayCalls,
+    autoRoutingCalls,
     holdProfile() {
       profileWait = deferred()
       profileEntered = deferred()
@@ -1625,4 +1713,70 @@ realStore("persists and clears the managed grant through the Linux Secret Servic
   await account.logout(signal)
   const reopened = createManagedAccount(local)
   expect(await reopened.status(signal)).toEqual({ state: "signed_out", version: null })
+})
+
+test("organizations merges the client context with the local selection", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const result = await account.organizations(true, signal)
+  expect(result.organizations).toEqual([{ id: fake.client.contextOrg, name: "Fixture Org", role: "member", managed: true }])
+  expect(result.selectedOrganizationId).toBeNull()
+  expect(result.hasPersonalAccount).toBe(true)
+  expect(result.lockedOrganizationId).toBeNull()
+  expect(result.profile).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+  expect(result.accountVersion).toEqual(expect.any(String))
+  expect(await account.organization()).toBeNull()
+})
+
+test("policyToken mints for the selected organization and refuses the personal account", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  const token = await account.policyToken(signal)
+  expect(token.access).toBe("fixture-policy-access:" + org)
+  expect(token.organization).toBe(org)
+  expect(token.origin).toBe("https://profile.test")
+  expect(await account.organization()).toBe(org)
+})
+
+test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  const { accountVersion } = await account.profile(signal)
+  expect(await (await account.gatewayFetch(accountVersion, "https://gateway.test/api/v1/models", {})).json()).toEqual({
+    ok: true,
+  })
+  expect(fake.gatewayCalls.at(-1)?.headers.get("X-KILOCODE-ORGANIZATIONID")).toBe(org)
+  await expect(
+    account.autoRoutingFetch(accountVersion, "https://api.test/api/auto-routing/custom-routers", {}),
+  ).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(account.autoRoutingToken(accountVersion, "read", signal)).rejects.toMatchObject({
+    reason: "not_available_in_this_mode",
+  })
+  store.seed({ phase: "active", grant })
+  const personal = await account.profile(signal)
+  expect(
+    await (await account.autoRouting(personal.accountVersion, "https://api.test/api/auto-routing/custom-routers", {})).json(),
+  ).toEqual({ ok: true })
+  expect((await account.autoRoutingToken(personal.accountVersion, "decide", signal)).access).toBe(
+    "fixture-auto-routing:decide",
+  )
+})
+
+test("logout revokes the policy grant beside the personal grant", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  const policy = { ...grantFor(), org: randomUUID() }
+  store.seed({ phase: "active", grant, policy })
+  await account.logout(signal)
+  expect(fake.revoked).toContain(grant.refresh)
+  expect(fake.revoked).toContain(policy.refresh)
+  expect(store.record).toBeUndefined()
+  expect(await account.organization()).toBeNull()
 })

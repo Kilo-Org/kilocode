@@ -19,6 +19,7 @@ import { Credential } from "@opencode/core/credential"
 import { Generate } from "@opencode/core/generate"
 // kilocode_change start
 import { Location } from "@opencode/core/location"
+import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 // kilocode_change end
@@ -368,6 +369,34 @@ testEffect(tempLocationLayer).live("a managed host without a sender fails closed
     const selected = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
     const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(selected, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
     expect(Exit.isFailure(yield* generate.text({ model: ref, prompt: "Refuse" }).pipe(Effect.exit))).toBe(true)
+    expect(configured).toBe(0)
+  }),
+)
+
+testEffect(tempLocationLayer).live("a non-Kilo stateless text call fails closed under the organization policy before dispatch", () =>
+  Effect.gen(function* () {
+    const location = yield* Location.Service
+    const ref = Ref.make({ providerID: Provider.ID.make("test-provider"), id: ID.make("gemini") })
+    let configured = 0
+    using endpoint = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() {
+      configured++
+      return new Response("unexpected")
+    } })
+    const model = OpenAIChat.route.with({ endpoint: { baseURL: endpoint.url.origin + "/v1" } }).model({ id: ref.id, provider: ref.providerID })
+    const resolved = SessionRunnerModel.resolved(model, {
+      capabilities: { tools: true, input: ["text"], output: ["text"] }, cost: [],
+      limit: { context: 10_000, output: 4096 }, settings: {},
+    })
+    yield* Effect.acquireRelease(
+      Effect.sync(() => ManagedGatewaySend.registerGuard(location, () => Effect.fail(new Error("Your organization's policy could not be verified, so this action is blocked.")))),
+      (release) => Effect.sync(release),
+    )
+    const executor = RequestExecutor.fetchLayer
+    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const chosen = Layer.mock(ModelResolver.Service, { resolve: () => Effect.succeed({ ...resolved, ref }) })
+    const generate = yield* Generate.Service.pipe(Effect.provide(Generate.layer.pipe(Layer.provide(Layer.mergeAll(chosen, native, models, executor, Layer.succeed(ManagedGatewayTransport.Routing, true))))))
+    const failure = yield* generate.text({ model: ref, prompt: "Return OK" }).pipe(Effect.flip)
+    expect(failure.message).toContain("could not be verified")
     expect(configured).toBe(0)
   }),
 )

@@ -51,7 +51,31 @@ export function middleware(input: Transport.PrepareInput & { location: Transport
   return (request) => HttpClientRequest.toWeb(request).pipe(Effect.flatMap((web) => send(input, web)))
 }
 
+/**
+ * A live check that a non-Kilo provider may send now. The Kilo host registers it per Location so the stateless
+ * generation paths (`Generate.text`, image, decision and video) reload the account and organization policy at their
+ * dispatch boundary too: those calls never pass the session `model.request` hook.
+ */
+export type Guard = () => Effect.Effect<void, Error>
+const guards = new Map<string, { guard: Guard }>()
+
+export function registerGuard(location: Transport.Ref, guard: Guard): () => void {
+  const id = Transport.key(location)
+  const registration = { guard }
+  guards.set(id, registration)
+  return () => {
+    if (guards.get(id) === registration) guards.delete(id)
+  }
+}
+
 /** Wraps a whole effect (media submits, polls and results) in the managed middleware. */
 export function boundary(input: Transport.PrepareInput & { location: Transport.Ref }): HttpMiddleware {
-  return middleware(input) ?? ((request, handler) => handler(request))
+  const managed = middleware(input)
+  if (managed) return managed
+  return (request, handler) =>
+    Effect.gen(function* () {
+      const guard = guards.get(Transport.key(input.location))?.guard
+      if (guard) yield* guard()
+      return yield* handler(request)
+    })
 }

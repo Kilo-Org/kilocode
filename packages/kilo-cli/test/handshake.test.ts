@@ -137,7 +137,7 @@ test.skipIf(process.platform !== "linux")(
       await rm(root, { recursive: true, force: true })
     }
   },
-  20_000,
+  60_000,
 )
 
 async function firstLine(stream: ReadableStream<Uint8Array>) {

@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 206,
-    "markedLines": 5211,
+    "markedLines": 5287,
     "unmarkedLines": 889,
     "deletedFiles": 0
   },
@@ -21,7 +21,7 @@
     },
     "packages/schema/src/integration.ts": {
       "rung": 4,
-      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
+      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema. The closed managed-failure set also carries `reauthorize_required` (an expired Gateway grant) with its one fixed message, so every consumer preserves that remedy instead of collapsing it to a generic failure (+2 marked lines)."
     },
     "packages/server/src/handlers/integration.ts": {
       "rung": 4,
@@ -301,7 +301,7 @@
     },
     "packages/core/test/generate.test.ts": {
       "rung": 4,
-      "seam": "Exercise the managed send boundary with real stateless generation, proving that installing the privacy policy alone does not disable ordinary transport and that a managed host without a sender fails closed. The shared fixture supplies the app and request services used by the production path."
+      "seam": "Exercise the managed send boundary with real stateless generation, proving that installing the privacy policy alone does not disable ordinary transport and that a managed host without a sender fails closed. The shared fixture supplies the app and request services used by the production path. A second test registers the live dispatch guard and proves a non-Kilo stateless text call fails before it reaches the provider."
     },
     "packages/core/test/integration.test.ts": {
       "rung": 3,
@@ -377,11 +377,11 @@
     },
     "packages/core/src/tool/plugin/shell.ts": {
       "rung": 4,
-      "seam": "Two additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default."
+      "seam": "Three additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default. (3) Pass the resolved shell interpreter as `metadata.shell` on the permission assert: a plugin cannot see the interpreter the tool actually selected, and the organization policy evaluates its shell profile against that interpreter. The field is additive; every upstream permission decision ignores it."
     },
     "packages/core/test/tool-shell.test.ts": {
       "rung": 4,
-      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
+      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The shell parity test also asserts that the permission boundary receives the resolved interpreter as `metadata.shell`, which the organization policy evaluates its shell profile against. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
     },
     "packages/core/src/plugin/sdk.ts": {
       "rung": 3,
@@ -609,7 +609,7 @@
     },
     "packages/core/src/permission.ts": {
       "rung": 3,
-      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change."
+      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending."
     },
     "packages/plugin/src/effect/permission.ts": {
       "rung": 3,
