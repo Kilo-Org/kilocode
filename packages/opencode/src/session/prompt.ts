@@ -19,6 +19,7 @@ import { KiloCostPropagation } from "@/kilocode/session/cost-propagation" // kil
 import { KiloSessionProcessor } from "@/kilocode/session/processor" // kilocode_change
 import * as KiloWorkflowVariant from "@/kilocode/session/workflow-variant" // kilocode_change
 import { KiloSessionOverflow } from "@/kilocode/session/overflow" // kilocode_change
+import * as ClaudeBackend from "@/claude/backend" // kilocode_change - Claude Agent SDK backend
 import { KiloReference } from "@/kilocode/reference/contains" // kilocode_change
 import { KiloReadObject } from "@/kilocode/tool/read-object" // kilocode_change
 import { isInterrupted } from "@/kilocode/effect/cause" // kilocode_change
@@ -229,6 +230,7 @@ export const layer = Layer.effect(
       preserve = false,
     ) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      ClaudeBackend.abort(sessionID) // kilocode_change - stop the Claude Agent SDK run too
       yield* KiloSessionPrompt.cancelTree({
         sessionID,
         sessions,
@@ -1654,6 +1656,33 @@ export const layer = Layer.effect(
           KiloSessionProcessor.extractReviewTelemetry(
             msgs.findLast((m) => m.info.role === "user" && m.info.id === lastUser.id)?.parts ?? [],
           ) ?? KiloSessionProcessor.extractSuggestionReviewTelemetry(lastAssistantMsg?.parts ?? [])
+        // kilocode_change end
+
+        // kilocode_change start - Claude Agent SDK sessions own their agent loop
+        if (lastUser.model.providerID === ClaudeBackend.PROVIDER_ID) {
+          const claude = yield* agents.get(lastUser.agent)
+          if (!claude) {
+            const error = new NamedError.Unknown({ message: `Agent not found: "${lastUser.agent}".` })
+            yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
+            throw error
+          }
+          const claudeParts = msgs.findLast((m) => m.info.role === "user" && m.info.id === lastUser.id)?.parts ?? []
+          yield* ClaudeBackend.run({
+            session,
+            user: lastUser,
+            prompt: claudeParts
+              .filter((part): part is SessionV1.TextPart => part.type === "text" && !part.synthetic)
+              .map((part) => part.text)
+              .join("\n\n"),
+            agent: claude,
+            cwd: ctx.directory,
+            root: ctx.worktree,
+            sessions,
+            permission,
+            questions: question,
+          })
+          break
+        }
         // kilocode_change end
 
         // Some providers return "stop" even when the assistant message contains

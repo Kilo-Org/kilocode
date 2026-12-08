@@ -52,6 +52,7 @@ import {
 import * as ModelsRefresh from "@/kilocode/provider/models-refresh"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import * as UtsGateway from "@/kilocode/provider/uts-gateway" // kilocode_change
+import * as ClaudeProvider from "@/claude/provider" // kilocode_change - Claude Agent SDK backend
 import { bedrockAuth, providerKey, vertexAuth, vertexCredentials, vertexOptions } from "@/kilocode/provider/cloud-auth"
 import {
   EndpointConfigError,
@@ -1833,6 +1834,13 @@ const layer = Layer.effect(
             continue
           }
         }
+
+        // kilocode_change start - Claude Agent SDK backend provider
+        if (ClaudeProvider.enabled()) {
+          const claude = yield* Effect.promise(() => ClaudeProvider.info())
+          providers[claude.id] = claude
+        }
+        // kilocode_change end
 
         return {
           member, // kilocode_change

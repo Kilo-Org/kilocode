@@ -189,7 +189,8 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "2.8.3",
     "yargs": "18.0.0",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.317"
   },
   "overrides": {
     "drizzle-orm": "catalog:"
