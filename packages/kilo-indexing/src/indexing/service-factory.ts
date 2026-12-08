@@ -16,7 +16,15 @@ import { VoyageEmbedder } from "./embedders/voyage"
 import { QdrantVectorStore } from "./vector-store/qdrant-client"
 import { LanceDBVectorStore } from "./vector-store/lancedb-vector-store"
 import { CodeParser, DirectoryScanner, FileWatcher } from "./processors"
-import type { AvailableEmbedders, ICodeParser, IEmbedder, IFileWatcher, IVectorStore } from "./interfaces"
+import type {
+  AvailableEmbedders,
+  EmbedderInfo,
+  EmbeddingResponse,
+  ICodeParser,
+  IEmbedder,
+  IFileWatcher,
+  IVectorStore,
+} from "./interfaces"
 import type { CodeIndexConfig } from "./interfaces/config"
 import type { EmbedderProvider } from "./interfaces/manager"
 import type { CodeIndexConfigManager } from "./config-manager"
@@ -85,7 +93,11 @@ export class CodeIndexServiceFactory {
     const provider = config.embedderProvider
     const create = embedderFactories.get(provider)
     if (!create) throw new Error(`Unsupported embedder provider: ${provider}`)
-    return create(config)
+    const embedder = create(config)
+    // A live organization-policy check runs before every third-party dispatch: an out-of-process account switch
+    // writes the shared store without an in-process event, so the engine must not keep sending source text under
+    // the policy it started with.
+    return config.verifyByok ? new GuardedEmbedder(embedder, config.verifyByok) : embedder
   }
 
   public async validateEmbedder(embedder: IEmbedder): Promise<{ valid: boolean; error?: string }> {
@@ -246,6 +258,29 @@ export class CodeIndexServiceFactory {
     })
 
     return { embedder, vectorStore, parser, scanner, fileWatcher }
+  }
+}
+
+/** An embedder that rechecks the live organization policy before each dispatch, so source text never leaves when
+ * the policy forbids the embedder. A rejected check fails the dispatch instead of falling back to the provider. */
+class GuardedEmbedder implements IEmbedder {
+  constructor(
+    private readonly embedder: IEmbedder,
+    private readonly verify: () => Promise<void>,
+  ) {}
+
+  async createEmbeddings(texts: string[], model?: string): Promise<EmbeddingResponse> {
+    await this.verify()
+    return this.embedder.createEmbeddings(texts, model)
+  }
+
+  async validateConfiguration(): Promise<{ valid: boolean; error?: string }> {
+    await this.verify()
+    return this.embedder.validateConfiguration()
+  }
+
+  get embedderInfo(): EmbedderInfo {
+    return this.embedder.embedderInfo
   }
 }
 

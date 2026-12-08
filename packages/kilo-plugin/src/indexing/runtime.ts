@@ -30,6 +30,8 @@ export interface Host {
   readonly blocked?: () => Promise<boolean>
   /** A bearer for one embedding request, bound to the managed identity the engine started under. */
   readonly remint?: (expected: ManagedIdentity) => Promise<string | undefined>
+  /** Whether the live organization policy still allows a third-party embedding dispatch. */
+  readonly verify?: () => Promise<boolean>
   readonly catalog: (auth: KiloIndexingAuth) => Promise<KiloEmbeddingModelCatalog>
   readonly lancedb: (store: string | undefined) => Promise<void>
   /** The primary checkout of the directory's repository, or undefined outside Git. */
@@ -459,6 +461,9 @@ export class Runtime {
       .then(async () => {
         if (hit.disposed) return
         const remint = host.remint
+        // The managed Gateway embedder is the policy's own transport and stays exempt. Every third-party embedder
+        // rechecks the live policy through the host before each dispatch.
+        const verify = cfgInput.kiloRemint === true ? undefined : host.verify
         const engine = IndexingWorker.create(dir, host.root, {
           status,
           telemetry,
@@ -468,12 +473,15 @@ export class Runtime {
           // The worker remints its managed Gateway bearer at every embedding request through the identity the
           // engine started under, so a long scan never rides an expired mint or another account's bearer.
           ...(bound && remint ? { mint: () => remint(bound) } : {}),
+          ...(verify ? { verify } : {}),
         })
         base.engine = engine
         // A reminting worker starts on a placeholder, never on the live bearer: no captured token can leak out
         // of the worker, and a failed mint fails the embedding request instead of using that placeholder.
         box.status = await engine.init(
-          cfgInput.kiloRemint === true ? { ...cfgInput, kiloApiKey: "managed-account" } : cfgInput,
+          cfgInput.kiloRemint === true
+            ? { ...cfgInput, kiloApiKey: "managed-account" }
+            : { ...cfgInput, ...(verify ? { policyCheck: true } : {}) },
           baseline,
         )
         base.initialized = true

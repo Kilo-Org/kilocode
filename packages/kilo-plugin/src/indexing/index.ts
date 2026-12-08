@@ -14,6 +14,7 @@ import { KiloGatewayAccounts } from "../gateway/accounts"
 import {
   byokBlocked,
   organizationPolicyState,
+  refreshOrganizationPolicy,
   subscribeOrganizationPolicy,
   type OrganizationPolicySnapshot,
 } from "../gateway/organization-policy"
@@ -170,6 +171,15 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         const account = await identity(directory)
         return blockedByPolicy(cfg, settledPolicy(directory, account), account)
       },
+      // Every third-party embedding dispatch rechecks the live policy through the worker: an out-of-process
+      // `kilo account select-organization` writes the shared store without an in-process event, so the engine
+      // must revalidate before it sends the next batch of source text.
+      verify: async () => {
+        const cfg = await Effect.runPromise(indexing())
+        const account = await identity(directory)
+        const snapshot = await Effect.runPromise(refreshOrganizationPolicy(directory))
+        return !blockedByPolicy(cfg, snapshot, account)
+      },
       // The `kilo` embedder runs on the Location's Gateway account, read through the account registry: a
       // managed (UTS) account demand-mints its Gateway bearer per engine start, a legacy account hands over
       // its static token. Every other embedder (Ollama, OpenAI, Voyage, and the rest) never sees this: the
@@ -314,31 +324,29 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       Effect.forkScoped,
     )
 
+    // A published policy is a live restriction: restart now so a newly forbidden embedder stops (a consenting
+    // VS Code project included) and a lifted one starts again. A verified policy also stops authorizing at
+    // `expiresAt` without a new publication, so a timer revalidates and restarts the engine at that instant.
+    let restarts: Promise<unknown> = Promise.resolve()
+    const restartForPolicy = () => {
+      restarts = restarts
+        .then(() => runtime.restart())
+        .catch(() => undefined)
+        .then(() => refreshTools())
+      return restarts
+    }
     // A sign-out or organization switch settles as an account change: restart at once so the worker drops the
     // previous account's bearer and organization, and the next engine start demand-mints for the new account
     // (the embedder itself is constructed per engine start, so a restart is its remint boundary).
     const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => {
-      void runtime
-        .restart()
-        .catch(() => undefined)
-        .then(() => refreshTools())
+      void restartForPolicy()
     })
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
 
-    // A published policy is a live restriction: restart now so a newly forbidden embedder stops (a consenting
-    // VS Code project included) and a lifted one starts again. A verified policy also stops authorizing at
-    // `expiresAt` without a new publication, so a timer restarts the engine at that instant.
-    const restartForPolicy = () => {
-      void runtime
-        .restart()
-        .catch(() => undefined)
-        .then(() => refreshTools())
-    }
     let expiry: ReturnType<typeof setTimeout> | undefined
-    const rearm = () => {
+    const rearm = (settled = organizationPolicyState(directory)) => {
       if (expiry) clearTimeout(expiry)
       expiry = undefined
-      const settled = organizationPolicyState(directory)
       const at = settled && (settled.state === "active" || settled.state === "disabled") ? settled.expiresAt : undefined
       if (at === undefined) return
       const delay = at - Date.now()
@@ -346,7 +354,14 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       if (delay <= 0 || delay > 2 ** 31 - 1) return
       expiry = setTimeout(() => {
         expiry = undefined
-        restartForPolicy()
+        // Revalidate before restarting: an idle IDE would otherwise restart against the same expired snapshot and
+        // stay disabled forever, even when the organization still permits its embedder.
+        void Effect.runPromise(refreshOrganizationPolicy(directory))
+          .catch(() => organizationPolicyState(directory))
+          .then((snapshot) => {
+            rearm(snapshot)
+            return restartForPolicy()
+          })
       }, delay)
     }
     const unsubscribePolicy = subscribeOrganizationPolicy(directory, () => {

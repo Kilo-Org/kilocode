@@ -14,6 +14,8 @@ export interface CodeIndexConfig {
   lancedbVectorStoreDirectoryPlaceholder?: string
   modelId?: string
   modelDimension?: number
+  /** A live organization-policy check before each embedding dispatch; a rejection fails the dispatch. */
+  verifyByok?: () => Promise<void>
   kiloOptions?: {
     apiKey?: string
     /** Mints a fresh Gateway bearer per embedding request (a managed account); wins over the static key. */

@@ -6,7 +6,22 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
-import { Effect, Exit, Stream } from "effect"
+import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
+import { Agent } from "@opencode/core/agent"
+import { Bus } from "@opencode/core/bus"
+import { Database } from "@opencode/core/database/database"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Location } from "@opencode/core/location"
+import { Permission } from "@opencode/core/permission"
+import { PermissionSaved } from "@opencode/core/permission/saved"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { Project } from "@opencode/core/project"
+import { ProjectTable } from "@opencode/core/project/sql"
+import { AbsolutePath } from "@opencode/core/schema"
+import { SessionStore } from "@opencode/core/session/store"
+import { SessionTable } from "@opencode/core/session/sql"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { location } from "../../core/test/fixture/location"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
@@ -27,6 +42,31 @@ import {
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 
 const it = testEffect(PluginTestLayer)
+
+// A real Permission service under the policy plugin's evaluate hook: the approval tests need the actual assert/reply
+// path, which the PluginTestLayer permission stub does not model.
+const approvalDirectory = "/tmp/kilo-managed-organization-approval"
+const permissionIt = testEffect(
+  AppNodeBuilder.build(
+    LayerNode.group([
+      Database.node,
+      Bus.node,
+      SessionStore.node,
+      PermissionSaved.node,
+      Agent.node,
+      PluginHooks.node,
+      Permission.node,
+    ]),
+    [
+      Location.node.replace(
+        Layer.succeed(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make(approvalDirectory) })),
+        ),
+      ),
+    ],
+  ),
+)
 const orgA = "11111111-1111-4111-8111-111111111111"
 const orgB = "22222222-2222-4222-8222-222222222222"
 const model = {
@@ -745,6 +785,68 @@ describe("organization permission policy", () => {
     ),
   )
 
+  it.live("rereads the live policy before a non-Kilo request after an out-of-process switch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-switch-${crypto.randomUUID()}`
+        const hits: string[] = []
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const path = new URL(request.url).pathname
+            hits.push(path)
+            const id = path.split("/").at(-3) ?? orgB
+            return Response.json({
+              ...policyDocument(id),
+              policy: {
+                ...policyDocument(id).policy,
+                client_configuration: { disable_client_byok: true },
+              },
+            }, { headers: { etag: '"policy-switch"' } })
+          },
+        })
+        try {
+          let organization: string | null = null
+          let status: ManagedAccountController["status"] = async () => ({ state: "signed_out", version: null })
+          const account = controller({
+            status: (signal) => status(signal),
+            organization: async () => organization,
+            policyToken: async () => ({
+              access: "policy-token",
+              expiresAt: Date.now() + 60_000,
+              origin: server.url.origin,
+              organization: organization ?? orgB,
+              accountVersion: "v-org",
+            }),
+          })
+          const site = policyContext(directory)
+          yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toEqual({ state: "personal" })
+          const hook = site.requests.at(0)
+          if (!hook) throw new Error("expected a model request hook")
+          // An out-of-process `kilo account select-organization` writes the store; no in-process event fires. The
+          // next non-Kilo request must revalidate instead of trusting the cached personal snapshot.
+          organization = orgB
+          status = async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" })
+          expect(Exit.isFailure(yield* hook(request("openai") as never).pipe(Effect.exit))).toBe(true)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({
+            state: "active",
+            organizationID: orgB,
+            flags: { disableClientByok: true },
+          })
+          expect(hits).toEqual([`/api/organizations/${orgB}/policy/permission`])
+          // The managed Kilo transport stays exempt from its own BYOK restriction.
+          yield* hook(request("kilo") as never)
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
   it.live("publishes to subscribers and reports an unsettled policy as undefined", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -773,6 +875,107 @@ describe("organization permission policy", () => {
         expect(organizationPolicyState(directory)).toMatchObject({ state: "unavailable" })
       }),
     ),
+  )
+
+  permissionIt.live("denies a tool approval prompted under one organization after an out-of-process switch", () =>
+    Effect.gen(function* () {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const id = new URL(request.url).pathname.split("/").at(-3) ?? orgA
+          if (id === orgB)
+            return Response.json(
+              {
+                ...policyDocument(orgB),
+                policy: {
+                  ...policyDocument(orgB).policy,
+                  agent_permissions: { layers: [{ schema_version: 1, tools: { webfetch: "deny" } }] },
+                },
+              },
+              { headers: { etag: '"policy-b"' } },
+            )
+          return Response.json(policyDocument(id), { headers: { etag: '"policy-a"' } })
+        },
+      })
+      const sessionID = Session.ID.make("ses_org_approval")
+      let organization = orgA
+      let status: ManagedAccountController["status"] = async () => ({
+        state: "signed_in",
+        displayName: "Fixture",
+        version: "v-org-a",
+      })
+      const account = controller({
+        status: (signal) => status(signal),
+        organization: async () => organization,
+        policyToken: async () => ({
+          access: "policy-token",
+          expiresAt: Date.now() + 60_000,
+          origin: server.url.origin,
+          organization,
+          accountVersion: organization === orgA ? "v-org-a" : "v-org-b",
+        }),
+      })
+      try {
+        const site = policyContext(approvalDirectory)
+        yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        )
+        expect(organizationPolicySnapshot(approvalDirectory)).toMatchObject({ state: "active", organizationID: orgA })
+        const evaluate = site.hooks.at(0)
+        if (!evaluate) throw new Error("expected a permission evaluate hook")
+        yield* (yield* PluginHooks.Service).register("permission", "evaluate", evaluate as never)
+
+        const { db } = yield* Database.Service
+        yield* db
+          .insert(ProjectTable)
+          .values({ id: Project.ID.global, worktree: AbsolutePath.make("/tmp"), sandboxes: [] })
+          .onConflictDoNothing()
+          .run()
+          .pipe(Effect.orDie)
+        yield* db
+          .insert(SessionTable)
+          .values({
+            id: sessionID,
+            project_id: Project.ID.global,
+            slug: "test",
+            directory: "/tmp",
+            title: "test",
+            version: "test",
+            agent: Agent.ID.make("test"),
+          })
+          .onConflictDoNothing()
+          .run()
+          .pipe(Effect.orDie)
+
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) =>
+          editor.update(Agent.ID.make("test"), (agent) => {
+            agent.permissions = []
+          }),
+        )
+
+        const permission = yield* Permission.Service
+        const id = Permission.ID.create("per_org_approval")
+        const pending = yield* permission
+          .assert({ id, sessionID, action: "webfetch", resources: ["example.test"] })
+          .pipe(Effect.forkScoped)
+        for (let attempt = 0; attempt < 100 && !(yield* permission.get(id)); attempt++) yield* Effect.sleep(10)
+        expect(yield* permission.get(id)).toBeDefined()
+
+        // An out-of-process switch: the store now names org B and its policy denies the pending action. No event fires.
+        organization = orgB
+        status = async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org-b" })
+        yield* permission.reply({ requestID: id, reply: "once" })
+
+        const exit = yield* Fiber.await(pending)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toBeInstanceOf(Permission.BlockedError)
+        expect(organizationPolicySnapshot(approvalDirectory)).toMatchObject({ state: "active", organizationID: orgB })
+      } finally {
+        server.stop(true)
+      }
+    }),
   )
 
   it.effect("classifies the interpreter a shell evaluation runs under, including Windows paths", () =>

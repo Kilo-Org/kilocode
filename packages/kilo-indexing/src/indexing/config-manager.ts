@@ -27,6 +27,10 @@ export interface IndexingConfigInput {
   kiloApiKey?: string
   /** Mints a fresh Kilo Gateway bearer per embedding request; set in-process by the host, never serialized. */
   kiloTokenProvider?: () => Promise<string | undefined>
+  /** A live organization-policy check before each embedding dispatch; set in-process by the host, never serialized. */
+  verifyByok?: () => Promise<void>
+  /** The host can answer a live organization-policy check, so the worker asks before each embedding dispatch. */
+  policyCheck?: boolean
   /** The static `kiloApiKey` came from the managed account, so the host must remint it per request. */
   kiloRemint?: boolean
   /** The managed Gateway base URL is authoritative: use it verbatim instead of the legacy `/api/gateway` rewrite. */
@@ -106,6 +110,7 @@ export class CodeIndexConfigManager {
   private bedrockOptions?: { region: string; profile?: string }
   private openRouterOptions?: { apiKey: string; specificProvider?: string }
   private voyageOptions?: { apiKey: string }
+  private verifyByok?: () => Promise<void>
   private qdrantUrl?: string = "http://localhost:6333"
   private qdrantApiKey?: string
   private searchMinScore?: number
@@ -167,6 +172,7 @@ export class CodeIndexConfigManager {
       ? { apiKey: input.openRouterApiKey, specificProvider: input.openRouterSpecificProvider }
       : undefined
     this.voyageOptions = input.voyageApiKey ? { apiKey: input.voyageApiKey } : undefined
+    this.verifyByok = input.verifyByok
   }
 
   private captureSnapshot(): PreviousConfigSnapshot {
@@ -227,6 +233,7 @@ export class CodeIndexConfigManager {
       bedrockOptions: this.bedrockOptions,
       openRouterOptions: this.openRouterOptions,
       voyageOptions: this.voyageOptions,
+      verifyByok: this.verifyByok,
       qdrantUrl: this.qdrantUrl,
       qdrantApiKey: this.qdrantApiKey,
       searchMinScore: this.currentSearchMinScore,

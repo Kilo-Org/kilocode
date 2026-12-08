@@ -33,6 +33,28 @@ function requestMint(key: string): Promise<string | undefined> {
   return promise
 }
 
+// Live organization-policy answers from the host, by check id. An unanswered check fails closed: past the
+// timeout no embedding leaves the worker, so a stalled host cannot send source text under an unverified policy.
+const policies = new Map<number, (allowed: boolean) => void>()
+let policyID = 0
+
+function requestPolicy(key: string): Promise<void> {
+  const id = ++policyID
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const timer = setTimeout(() => {
+    policies.delete(id)
+    resolve(false)
+  }, 10_000)
+  policies.set(id, (allowed) => {
+    clearTimeout(timer)
+    resolve(allowed)
+  })
+  postMessage({ type: "policy-request", id, key })
+  return promise.then((allowed) => {
+    if (!allowed) throw new Error("Codebase indexing is disabled by your organization's policy.")
+  })
+}
+
 function send(message: Result | Event) {
   postMessage(message)
 }
@@ -86,6 +108,9 @@ async function init(request: Extract<Request, { method: "init" }>) {
   if (config.embedderProvider === "kilo" && config.kiloRemint) {
     config.kiloTokenProvider = () => requestMint(request.key)
   }
+  // A host that can read the live policy answers one check per embedding dispatch, so an out-of-process account
+  // switch stops a running embedder before it sends the next batch of source text.
+  if (config.policyCheck) config.verifyByok = () => requestPolicy(request.key)
   await manager.initialize(config)
   send({ type: "result", id: request.id, method: "init", ok: true, value: status.normalizeIndexingStatus(manager) })
 }
@@ -96,6 +121,12 @@ async function handle(request: Request) {
       mints.get(request.input.mintID)?.(request.input.token)
       mints.delete(request.input.mintID)
       send({ type: "result", id: request.id, method: "mint-result", ok: true, value: undefined })
+      return
+    }
+    if (request.method === "policy-result") {
+      policies.get(request.input.policyID)?.(request.input.allowed)
+      policies.delete(request.input.policyID)
+      send({ type: "result", id: request.id, method: "policy-result", ok: true, value: undefined })
       return
     }
     if (request.method === "dispose") {
@@ -121,8 +152,8 @@ async function handle(request: Request) {
 
 onmessage = (event: MessageEvent<Request>) => {
   const request = event.data
-  // A mint answer must never queue behind the init or search whose embedding request is waiting on it.
-  if (request.method === "mint-result") {
+  // A mint or policy answer must never queue behind the init or search whose embedding request waits on it.
+  if (request.method === "mint-result" || request.method === "policy-result") {
     void context.run(request.key, () => handle(request))
     return
   }

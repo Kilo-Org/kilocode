@@ -44,19 +44,24 @@ export class KiloEmbedder implements IEmbedder {
       ...(input.organizationId ? { [HEADER_ORGANIZATIONID]: input.organizationId } : {}),
     }
     const provider = input.tokenProvider
+    // Every managed embedding request refuses redirects: a 3xx must not replay the bearer or the source text to
+    // another origin. The model probe uses the same pinned transport, so it is covered here too.
+    const refusing: EmbedderFetch = (request, init) => globalThis.fetch(request, { ...init, redirect: "error" })
     // Every embedding HTTP request remints its bearer through the provider and overwrites whatever static
     // key the client was constructed with. A mint that answers nothing FAILS the request: falling back to the
     // static key would send a bearer the managed account already replaced (or a placeholder) instead.
-    const reminting: EmbedderFetch | undefined = provider
+    const transport: EmbedderFetch | undefined = provider
       ? async (request, init) => {
           const token = await provider().catch(() => undefined)
           if (!token) throw new Error("The Kilo Gateway bearer is unavailable for this embedding request.")
           const next = new Headers(init?.headers ?? (request instanceof Request ? request.headers : undefined))
           next.set("authorization", `Bearer ${token}`)
           next.delete("api-key")
-          return globalThis.fetch(request, { ...init, headers: next })
+          return refusing(request, { ...init, headers: next })
         }
-      : undefined
+      : input.pinned
+        ? refusing
+        : undefined
 
     this.embedder = new OpenAICompatibleEmbedder(
       (input.pinned ? pinnedBase(input.baseUrl) : undefined) ??
@@ -64,7 +69,7 @@ export class KiloEmbedder implements IEmbedder {
       input.apiKey ?? "managed-account",
       this.model,
       MAX_ITEM_TOKENS,
-      { headers, dimensions: input.dimensions, embedderType: "kilo", ...(reminting ? { fetch: reminting } : {}) },
+      { headers, dimensions: input.dimensions, embedderType: "kilo", ...(transport ? { fetch: transport } : {}) },
     )
   }
 

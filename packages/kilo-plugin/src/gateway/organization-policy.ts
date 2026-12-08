@@ -1,4 +1,5 @@
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
+import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
 import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
@@ -51,6 +52,21 @@ export type OrganizationPolicySnapshot =
 
 const snapshots = new Map<string, OrganizationPolicySnapshot>()
 const listeners = new Map<string, Set<(snapshot: OrganizationPolicySnapshot) => void>>()
+const refreshers = new Map<string, () => Effect.Effect<void>>()
+
+/**
+ * Re-reads the live account and organization policy for a Location and settles its snapshot. A consumer that holds a
+ * snapshot past `expiresAt` (codebase indexing's expiry timer) restarts against a revalidated policy instead of the
+ * same expired one, so an organization that still permits its embedder keeps working. With no policy plugin for the
+ * Location it answers the snapshot already published, which is `personal` by default.
+ */
+export function refreshOrganizationPolicy(directory: string): Effect.Effect<OrganizationPolicySnapshot> {
+  return Effect.gen(function* () {
+    const refresh = refreshers.get(directory)
+    if (refresh) yield* refresh()
+    return organizationPolicySnapshot(directory)
+  })
+}
 
 /** The policy a Location last published, or undefined while no plugin has settled one for it yet. */
 export function organizationPolicyState(directory: string): OrganizationPolicySnapshot | undefined {
@@ -446,6 +462,8 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     )
 
     yield* load
+    const refresh = () => load
+    refreshers.set(directory, refresh)
     const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -453,6 +471,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         generation++
         loading = undefined
         unsubscribe()
+        if (refreshers.get(directory) === refresh) refreshers.delete(directory)
         if (snapshots.get(directory) === current) snapshots.delete(directory)
       }),
     )
@@ -483,11 +502,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
 
     // Enforce the same restriction at model dispatch, not only in the provider inventory: a request already
     // built (or a provider a config reload re-added) must not reach a non-Kilo provider while the policy forbids
-    // client BYOK. A managed Kilo request stays exempt — it is the policy's own transport.
+    // client BYOK. A managed Kilo request stays exempt — it is the policy's own transport. Every non-Kilo request
+    // rereads the live account and selection first: an out-of-process `kilo account select-organization` writes the
+    // shared store without an in-process event, so the cached snapshot can still allow BYOK.
     yield* ctx.session.hook("model.request", (event) =>
       Effect.gen(function* () {
-        if (event.model.providerID === "kilo" || !byokBlocked(current)) return
-        // Refresh once before rejecting: a switch or a renewed policy may have settled since the last evaluation.
+        if (event.model.providerID === "kilo") return
         yield* load
         if (!byokBlocked(current)) return
         // Remove the stale providers before this request fails, so the next inventory read reflects the policy.
@@ -495,5 +515,18 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         return yield* Effect.die(new Error(unavailableMessage))
       }),
     )
+
+    // The stateless generation paths (`Generate.text`, image, decision and video) never pass the session hook, so the
+    // same live check guards their HTTP dispatch: a non-Kilo request reloads the account and policy first and fails
+    // closed while BYOK is forbidden or the policy is unavailable or expired.
+    const unregister = ManagedGatewaySend.registerGuard(
+      { directory, workspaceID: ctx.location.workspaceID },
+      () =>
+        Effect.gen(function* () {
+          yield* load
+          if (byokBlocked(current)) return yield* Effect.fail(new Error(unavailableMessage))
+        }),
+    )
+    yield* Effect.addFinalizer(() => Effect.sync(unregister))
   }),
 })

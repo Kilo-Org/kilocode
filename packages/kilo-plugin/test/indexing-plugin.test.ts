@@ -11,7 +11,13 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
-import type { OrganizationPolicySnapshot } from "../src/gateway/organization-policy"
+import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
+import {
+  KiloOrganizationPolicyPlugin,
+  organizationPolicyState,
+  type OrganizationPolicySnapshot,
+} from "../src/gateway/organization-policy"
+import type { IndexingStatus } from "@kilocode/kilo-indexing/status"
 import { effectiveIndexingConfig, KiloIndexingPlugin } from "../src/indexing"
 import { IndexingWorker } from "../src/indexing/indexing-worker-client"
 import { primaryWorktree } from "../src/indexing/primary-worktree"
@@ -43,6 +49,7 @@ async function run(
   location?: string,
   provider?: KiloGatewayAccounts.Provider,
   settle?: () => Promise<void>,
+  onStatus?: (status: IndexingStatus) => void,
 ) {
   const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
   dirs.push(directory)
@@ -80,7 +87,17 @@ async function run(
   const ctx = {
     location: { directory },
     app: { version: "test" },
-    rpc: { register: () => Effect.succeed({ events: { emit: () => Effect.void } }) },
+    rpc: {
+      register: () =>
+        Effect.succeed({
+          events: {
+            emit: (name: string, data: { status?: IndexingStatus }) => {
+              if (name === "status" && data.status) onStatus?.(data.status)
+              return Effect.void
+            },
+          },
+        }),
+    },
     tool: {
       transform: (fn: (editor: unknown) => void) => Effect.sync(() => transforms.push(fn)),
       reload: () => Effect.void,
@@ -392,4 +409,115 @@ test("a managed engine remints on an account change and never reaches another or
   expect(evil).toEqual([])
   expect(good.find((hit) => hit.path === "/api/v1/embeddings")?.authorization).toBe("Bearer managed-token-1")
   expect(mints).toBeGreaterThan(mintsBeforeChange)
+})
+
+const policyOrganization = "33333333-3333-4333-8333-333333333333"
+
+function policyContext(directory: string) {
+  return {
+    location: { directory },
+    provider: { transform: () => Effect.void, reload: () => Effect.void },
+    permission: { hook: () => Effect.void },
+    session: { hook: () => Effect.void },
+    event: { subscribe: () => Stream.never },
+  }
+}
+
+/** A managed account whose policy token lives about 120 ms, so the indexing expiry timer fires inside the test. */
+function policyAccount(origin: string): ManagedAccountController {
+  const unexpected = () => {
+    throw new Error("Unexpected managed account operation")
+  }
+  return {
+    gatewayBase: () => "https://gateway.example.invalid/api/v1",
+    status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+    authorize: unexpected,
+    reconnect: unexpected,
+    profile: unexpected,
+    balance: unexpected,
+    logout: unexpected,
+    authorizeGateway: unexpected,
+    organization: async () => policyOrganization,
+    policyToken: async () => ({
+      access: "policy-token",
+      expiresAt: Date.now() + 60_000,
+      origin,
+      organization: policyOrganization,
+      accountVersion: "v-org",
+    }),
+  }
+}
+
+function policyServer(hits: string[], forbid: (hits: string[]) => boolean) {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      hits.push(path)
+      const forbidNow = forbid(hits)
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: policyOrganization,
+          revision: 0,
+          max_age_seconds: 1,
+          managed: true,
+          policy: { ...(forbidNow ? { client_configuration: { disable_client_byok: true } } : {}) },
+        },
+        { headers: { etag: `"policy-${hits.length}"` } },
+      )
+    },
+  })
+}
+
+async function expiryCase(forbid: (hits: string[]) => boolean) {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-expiry-")))
+  dirs.push(directory)
+  const hits: string[] = []
+  const server = policyServer(hits, forbid)
+  const statuses: IndexingStatus[] = []
+  let settled: OrganizationPolicySnapshot | undefined
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+            Effect.provideService(ManagedAccount, policyAccount(server.url.origin)),
+          )
+          expect(organizationPolicyState(directory)).toMatchObject({
+            state: "active",
+            organizationID: policyOrganization,
+          })
+          yield* Effect.promise(() =>
+            run({ enabled: true, provider: "ollama" }, directory, undefined, async () => {
+              // The verified policy stops authorizing at `validatedAt + max_age_seconds`; wait past it so the
+              // timer revalidates and restarts indexing. Real time is the behavior under test.
+              await Bun.sleep(1_400)
+            }, (status) => statuses.push(status)),
+          )
+          // Closed with the policy plugin's scope right after this read.
+          settled = organizationPolicyState(directory)
+        }),
+      ),
+    )
+  } finally {
+    server.stop(true)
+  }
+  return { hits, statuses, settled }
+}
+
+test("revalidates the policy at its expiry and keeps indexing enabled when it still permits", async () => {
+  const { hits, statuses, settled } = await expiryCase(() => false)
+  // The expiry timer re-read the policy instead of reusing the expired snapshot.
+  expect(hits.length).toBeGreaterThanOrEqual(2)
+  expect(statuses.at(-1)?.state).not.toBe("Disabled")
+  expect(settled).toMatchObject({ state: "active", organizationID: policyOrganization })
+})
+
+test("revalidates the policy at its expiry and disables indexing when it forbids the embedder", async () => {
+  const { hits, statuses, settled } = await expiryCase((seen) => seen.length > 1)
+  expect(hits.length).toBeGreaterThanOrEqual(2)
+  expect(statuses.at(-1)?.state).toBe("Disabled")
+  expect(settled).toMatchObject({ state: "active", flags: { disableClientByok: true } })
 })

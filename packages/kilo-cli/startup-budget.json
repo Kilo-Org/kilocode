@@ -42,6 +42,7 @@
     "kilocode.recap": 10,
     "kilocode.request-identity": 10,
     "kilocode.gateway.policy": 15,
+    "kilocode.gateway.organization-policy": 10,
     "kilo.agent": 50,
     "kilo.agent.ceiling": 50,
     "kilocode.gateway.options": 10,

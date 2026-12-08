@@ -16,6 +16,8 @@ export namespace IndexingWorker {
     failure(err: unknown): void
     /** A fresh managed Gateway bearer for one embedding request; absent answers every mint with none. */
     mint?(): Promise<string | undefined>
+    /** Whether the live organization policy still allows a third-party embedding dispatch; absent answers false. */
+    verify?(): Promise<boolean>
   }
 
   export type Driver = {
@@ -31,6 +33,7 @@ export namespace IndexingWorker {
     event(message: Event): void
     fail(err: unknown): void
     mint(): Promise<string | undefined>
+    verify(): Promise<boolean>
   }
 
   type Outgoing =
@@ -38,6 +41,7 @@ export namespace IndexingWorker {
     | Omit<Extract<Request, { method: "search" }>, "id">
     | Omit<Extract<Request, { method: "dispose" }>, "id">
     | Omit<Extract<Request, { method: "mint-result" }>, "id">
+    | Omit<Extract<Request, { method: "policy-result" }>, "id">
 
   type Channel = {
     task: Worker
@@ -93,6 +97,34 @@ export namespace IndexingWorker {
             } satisfies Request)
           },
           () => undefined,
+        )
+        return
+      }
+      if (message.type === "policy-request") {
+        // A live organization-policy read, also answered out of band. A host without the hook, or a failed read,
+        // answers `false` so the embedder fails closed instead of sending under an unverified policy.
+        const host = state.hosts.get(message.key)
+        void Promise.resolve(host?.verify?.() ?? false).then(
+          (allowed) => {
+            if (state.stopped) return
+            state.task.postMessage({
+              type: "request",
+              id: state.id++,
+              key: message.key,
+              method: "policy-result",
+              input: { policyID: message.id, allowed },
+            } satisfies Request)
+          },
+          () => {
+            if (state.stopped) return
+            state.task.postMessage({
+              type: "request",
+              id: state.id++,
+              key: message.key,
+              method: "policy-result",
+              input: { policyID: message.id, allowed: false },
+            } satisfies Request)
+          },
         )
         return
       }
@@ -166,6 +198,10 @@ export namespace IndexingWorker {
       mint() {
         if (!active || !callbacks.mint) return Promise.resolve(undefined)
         return callbacks.mint().catch(() => undefined)
+      },
+      verify() {
+        if (!active || !callbacks.verify) return Promise.resolve(false)
+        return callbacks.verify().catch(() => false)
       },
       init(config, baselineDirectory) {
         active = true

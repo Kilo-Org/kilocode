@@ -288,7 +288,7 @@ const layer = Layer.effect(
             }
             if (result.effect === "allow") return
             const item = yield* create(request(input, result.message), input.agent)
-            return yield* restore(Deferred.await(item.deferred)).pipe(
+            yield* restore(Deferred.await(item.deferred)).pipe( // kilocode_change
               // Deliberate defect tunnel: leaves wrap execution in blanket `mapError`, which
               // must not convert a user's decline into model-facing tool output. The decline
               // resurfaces as a typed failure at SessionModelRequest.executeTool. A decline
@@ -301,6 +301,18 @@ const layer = Layer.effect(
                 }),
               ),
             )
+            // kilocode_change start - the evaluation above ran before the prompt was answered. An organization
+            // switch or a policy that changed or expired while the prompt was pending must deny the call now,
+            // instead of running it under the approval of a policy that no longer applies.
+            const settled = yield* evaluateInput(input)
+            if (settled.effect !== "deny") return
+            return yield* new BlockedError({
+              rules: relevant(input, settled.rules),
+              permission: input.action,
+              resources: input.resources,
+              reason: settled.message,
+            })
+            // kilocode_change end
           }),
         )
       }),
