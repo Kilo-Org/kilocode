@@ -637,8 +637,9 @@ const layer = Layer.effect(
             })
             const generationID = KiloSessionProcessor.generationID(value.providerMetadata)
             const vercelID = KiloResponseMetadata.read(value.providerMetadata)
-            // Abandoned steps carry cost and tokens but no throughput metrics, so a truncated
-            // attempt cannot win the per-message rate badge.
+            // An abandoned step omits `metrics`, so it cannot win the last-sample snapshot the
+            // badge reads (`latestMetrics`). The weighted turn aggregate reads `time.elapsed` and
+            // `tokens` instead, so it still folds this step in — the tokens were generated.
             const stepFinish = (snapshot: string | undefined, withMetrics: boolean): SessionV1.StepFinishPart => {
               const metrics = withMetrics
                 ? KiloSessionProcessor.computeMetrics({
