@@ -1075,6 +1075,35 @@ test("a refresh read does not coalesce onto a stale pre-revocation flight", asyn
   expect(counts.profile).toBe(0)
 })
 
+test("a superseded profile response cannot republish a revoked grant", async () => {
+  const { account, store, issuer, counts, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let statuses = 0
+  issuer.status = async () => {
+    counts.status++
+    statuses++
+    return statuses === 1
+  }
+  issuer.profile = async () => {
+    counts.profile++
+    entered.resolve()
+    await release.promise
+    return { profile, expiresAt: clock.now + 100 }
+  }
+  const stale = account.read()
+  await entered.promise
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  release.resolve()
+  expect(await stale).toEqual({ state: { state: "failed", reason: "inactive" } })
+  const introspections = counts.status
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.status).toBe(introspections + 1)
+  expect(counts.profile).toBe(1)
+})
+
 test("a throttled introspection backoff is preserved across reads", async () => {
   const { account, store, issuer, counts, clock } = fixture()
   store.verify(grant.sub)

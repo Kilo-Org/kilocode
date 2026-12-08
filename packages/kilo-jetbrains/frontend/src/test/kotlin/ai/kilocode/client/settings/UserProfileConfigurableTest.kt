@@ -1615,6 +1615,29 @@ class UserProfileConfigurableTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test profile with no organizations and no personal account empties the combo without crashing`() {
+        val profile = ProfileDto(
+            email = "alice@test.com",
+            name = "Alice",
+            organizations = listOf(ProfileOrganizationDto(id = "org_1", name = "Acme", role = "ADMIN")),
+            currentOrgId = "org_1",
+        )
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = profile)
+        edt { panel.update(profile, KiloAppStatusDto.READY) }
+        edt { assertEquals(2, combos(panel).single().itemCount) }
+
+        val unavailable = profile.copy(organizations = emptyList(), hasPersonalAccount = false, currentOrgId = null)
+        edt { panel.update(unavailable, KiloAppStatusDto.READY) }
+
+        edt {
+            val combo = combos(panel).single()
+            assertEquals(0, combo.itemCount)
+            assertEquals(-1, combo.selectedIndex)
+            assertFalse(combo.isVisible)
+        }
+        assertTrue(rpc.orgSelections.isEmpty())
+    }
+
     fun `test profile update does not trigger organization rpc`() {
         val orgs = listOf(ProfileOrganizationDto(id = "org_1", name = "Acme", role = "ADMIN"))
         val profile = ProfileDto(

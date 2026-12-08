@@ -54,11 +54,11 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
   const managedCallback = attemptID ? new AbortController() : undefined
   let completed = false
   let held = false
-  // The stack entry this dialog owns. A late continuation may only clear or replace the dialog
-  // while that entry is still on top; after the confirm handoff the confirm dialog clears
-  // itself, so an empty stack is the owned state until the user opens something else.
+  // The stack entry this sign-in owns. A late continuation may only clear or replace the dialog
+  // while that exact entry is still on top; losing it (closed or replaced by the user) revokes
+  // dialog ownership for good — an empty stack is never treated as owned.
   let mine: (typeof dialog.stack)[number] | undefined
-  const owns = () => (held ? dialog.stack.length === 0 : dialog.stack.at(-1) === mine)
+  const owns = () => dialog.stack.at(-1) === mine
 
   onCleanup(() => {
     if (!attemptID || !managedCallback || completed || held) return
@@ -96,11 +96,32 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
           toast.show({ variant: "info", message: "Kilo sign-in cancelled" })
           return
         }
+        // The confirm dialog cleared itself on confirm. Hold a dedicated owned entry while the
+        // CLI publishes, so closing or replacing it revokes dialog ownership for what follows.
+        dialog.replace(() => (
+          <box paddingLeft={2} paddingRight={2} gap={1} paddingBottom={1}>
+            <text fg={theme.textMuted}>Confirming Kilo sign-in…</text>
+          </box>
+        ))
+        mine = dialog.stack.at(-1)
         const conf = await sdk.client.provider.oauth.confirmKilo({ attemptID }).catch(() => undefined)
         completed = conf?.error === undefined && conf?.data?.confirmationRequired === false
         if (!completed) {
-          toast.show({ variant: "error", message: "Kilo sign-in failed. Try /connect again." })
-          return
+          // An unknown confirm outcome must not wedge the attempt: replaying the callback names
+          // its terminal state. A grant the CLI already committed completes the sign-in; an
+          // attempt that is still held (or whose state stays unknown) is cancelled exactly.
+          const replay = await sdk.client.provider.oauth
+            .callback({ providerID: props.providerID, method: props.index, attemptID })
+            .catch(() => undefined)
+          const settled = replay?.data
+          completed =
+            settled === true || (typeof settled === "object" && settled != null && !settled.confirmationRequired)
+          if (!completed) {
+            cancelKiloDeviceAuthorization(sdk.client, attemptID)
+            toast.show({ variant: "error", message: "Kilo sign-in failed. Try /connect again." })
+            if (owns()) dialog.clear()
+            return
+          }
         }
       }
       if (!completed) {
@@ -133,9 +154,11 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
       const res = await sdk.client.kilo.profile({ scope: "policy" }).catch(() => undefined)
       const profile = res?.data?.profile
       const orgs = profile?.organizations ?? []
+      const context = res?.data?.clientContext
+      const blocked = context && context.status !== "available" ? context : undefined
       const locked =
         orgs.length === 1 && profile?.hasPersonalAccount === false && res?.data?.currentOrgId === orgs.at(0)?.id
-      if (profile && orgs.length > 0 && !locked) {
+      if (profile && orgs.length > 0 && !locked && !blocked) {
         if (!owns()) {
           void refresh()
           return
@@ -155,7 +178,14 @@ export function KiloAutoMethod(props: KiloAutoMethodProps) {
         ))
         return
       }
-      toast.show({ variant: "success", message: "Signed in to your Kilo personal account" })
+      const note = blocked
+        ? { variant: "error" as const, message: blocked.message }
+        : locked
+          ? { variant: "success" as const, message: `Signed in to ${orgs.at(0)?.name}` }
+          : profile?.hasPersonalAccount === false
+            ? { variant: "error" as const, message: "Personal account access is disabled." }
+            : { variant: "success" as const, message: "Signed in to your Kilo personal account" }
+      toast.show(note)
       if (!owns()) {
         await refresh()
         return

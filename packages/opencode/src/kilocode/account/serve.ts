@@ -89,7 +89,13 @@ type Snapshot = {
   projection: Extract<AccountRead, { state: SignedIn }>
   expiresAt: number
 }
-type Flight = { owner: FlowState; version: string | null; force: boolean; result: Promise<Snapshot | AccountRead> }
+type Flight = {
+  owner: FlowState
+  version: string | null
+  force: boolean
+  generation: number
+  result: Promise<Snapshot | AccountRead>
+}
 export type PresenceSession = {
   signal: AbortSignal
   isCurrent: () => boolean
@@ -160,6 +166,7 @@ export function managedAccount(
     | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
     | undefined
   let refreshing: Flight | undefined
+  let flightGeneration = 0
   let throttled: { stamp: string | null; until: number } | undefined
   let storeReadReleased: Promise<void> | undefined
   let presence: { stamp: string | null; cancel: AbortController; session: PresenceSession } | undefined
@@ -352,9 +359,9 @@ export function managedAccount(
   }
 
   function startFlight(owner: Extract<FlowState, { phase: "idle" }>, stamp: string | null, force: boolean): Flight {
-    let created: Flight | undefined
-    const result = load(owner, () => created !== undefined && refreshing === created)
-    created = { owner, version: stamp, force, result }
+    const generation = ++flightGeneration
+    const result = load(owner, () => generation === flightGeneration)
+    const created: Flight = { owner, version: stamp, force, generation, result }
     refreshing = created
     const clear = () => {
       if (refreshing === created) refreshing = undefined
@@ -401,6 +408,7 @@ export function managedAccount(
     // Only a grant the issuer still proves active may retire a leftover legacy credential.
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
+    check()
     return {
       lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
       projection: project(profile, local.version, local.record.policy?.org),
@@ -447,7 +455,7 @@ export function managedAccount(
               : startFlight(owner, stamp, force)
           const loaded = await flight.result
           if (owner !== state || stamp !== version()) continue
-          if (refreshing !== undefined && refreshing !== flight) continue
+          if (flight.generation !== flightGeneration) continue
           if (!("lease" in loaded)) {
             if (cached?.lease.version === stamp) cached = undefined
             return loaded

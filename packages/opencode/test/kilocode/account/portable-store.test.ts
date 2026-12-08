@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmod, link, mkdir, mkdtemp, rm, symlink } from "node:fs/promises"
+import { chmod, link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join, win32 } from "node:path"
 import { loginFlow } from "../../../src/kilocode/account/browser"
@@ -221,37 +221,42 @@ for (const platform of ["macOS", "Windows"] as const) {
   })
 }
 
-test.if(process.platform !== "win32")("pre-isolation v2 metadata recovers to a clean signed-out store", async () => {
+test.if(process.platform !== "win32")("pre-isolation v2 metadata is quarantined and v1 starts fresh", async () => {
+  // The exact schema a pre-isolation v2 preview wrote into kilo-uts/<env>.keyring.sqlite:
+  // a NOT NULL backend defaulted to 'keyring', a legacy_cleanup column, and mac_keychain_items.
   const seed = async (dir: string, handle: string | null, revoking: number, backend: string) => {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const file = join(dir, "development.keyring.sqlite")
     const db = new Database(file)
     db.exec(
-      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
+      "CREATE TABLE account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, legacy_cleanup TEXT, backend TEXT NOT NULL DEFAULT 'keyring') STRICT;" +
+        "CREATE TABLE mac_keychain_items (handle TEXT PRIMARY KEY, item TEXT) STRICT;" +
         "CREATE TABLE retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0, backend TEXT DEFAULT 'native') STRICT;" +
         "CREATE TABLE policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;",
     )
-    db.run("INSERT INTO account (id, handle, revoking, verified_sub, backend) VALUES (1, ?, ?, ?, ?)", [
+    db.run("INSERT INTO account (id, handle, revoking, verified_sub, legacy_cleanup, backend) VALUES (1, ?, ?, ?, NULL, ?)", [
       handle,
       revoking,
       "foreign-subject",
       backend,
     ])
+    db.run("INSERT INTO mac_keychain_items (handle, item) VALUES (?, 'foreign-item')", [randomUUID()])
     db.run("INSERT INTO retired (handle, confirmed, checked, backend) VALUES (?, 1, 0, 'mac-keychain')", [randomUUID()])
-    db.run("INSERT INTO retired (handle, confirmed, checked, backend) VALUES (?, 1, 0, 'native')", [randomUUID()])
     db.run("INSERT INTO policy_revocations (handle, backend, stored) VALUES (?, 'keyring', 1)", [randomUUID()])
     db.close()
     await chmod(file, 0o600)
+    if (handle) {
+      const secrets = join(dir, "development.secrets")
+      await mkdir(secrets, { recursive: true, mode: 0o700 })
+      await writeFile(join(secrets, handle + ".json"), JSON.stringify({ phase: "active" }), { mode: 0o600 })
+    }
     return file
-  }
-  const rows = (file: string, table: string) => {
-    using db = new Database(file, { readonly: true })
-    return db.query<{ backend: string | null }, []>(`SELECT backend FROM ${table}`).all()
   }
 
   for (const [handle, revoking, backend] of [
     [null, 0, "keyring"],
     [randomUUID(), 2, "mac-keychain"],
+    [randomUUID(), 0, "file"],
   ] as const) {
     const { root, dir } = await privateStore("kilo-uts-foreign-")
     try {
@@ -269,10 +274,25 @@ test.if(process.platform !== "win32")("pre-isolation v2 metadata recovers to a c
         fileCredentials(dir),
       )
       expect(accountStoreVersion(dir, "development")).not.toBeNull()
-      // Foreign retired/revocation rows are gone; the v1-native retired row survives.
-      expect(rows(file, "retired").every((row) => row.backend !== "mac-keychain")).toBe(true)
-      expect(rows(file, "retired").some((row) => row.backend === "native")).toBe(true)
-      expect(rows(file, "policy_revocations")).toEqual([])
+      // The preview database sits untouched under its quarantine name, rows included.
+      const entries = await readdir(dir)
+      const backup = entries.find((name) => name.startsWith("development.keyring.sqlite.v2-quarantine."))
+      expect(backup).toBeDefined()
+      using quarantined = new Database(join(dir, backup!), { readonly: true })
+      const account = quarantined
+        .query<{ backend: string; revoking: number }, []>("SELECT backend, revoking FROM account WHERE id = 1")
+        .get()
+      expect(account).toEqual({ backend, revoking })
+      expect(quarantined.query("SELECT handle FROM mac_keychain_items").all()).toHaveLength(1)
+      expect(quarantined.query("SELECT handle FROM retired").all()).toHaveLength(1)
+      expect(quarantined.query("SELECT handle FROM policy_revocations").all()).toHaveLength(1)
+      if (handle) {
+        expect(await Bun.file(join(dir, "development.secrets", handle + ".json")).exists()).toBe(true)
+      }
+      // The fresh store carries none of the foreign rows.
+      using fresh = new Database(file, { readonly: true })
+      expect(fresh.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mac_keychain_items'").get()).toBeNull()
+      expect(fresh.query("SELECT handle FROM retired").all()).toEqual([])
     } finally {
       await rm(root, { recursive: true, force: true })
     }

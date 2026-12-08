@@ -65,23 +65,29 @@ export function DialogKiloOrganization(props: DialogKiloOrganizationProps) {
             },
             { signal: cancel.signal },
           )
-          if (closed || cancel.signal.aborted) return
           if (result.data !== true) {
-            toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
+            if (!closed)
+              toast.show({ message: result.error?.message || "Failed to set organization", variant: "error" })
             return
           }
 
-          // Refresh provider state to reload with new organization context
+          // The switch committed even if the picker was dismissed while it ran: reconcile
+          // account state (never the dialog stack) so the catalog cannot stay stale.
           await sdk.client.instance.dispose()
-          if (closed) return
-          await sync.bootstrap()
+          await sync.bootstrap({ fatal: false }).catch(() => undefined)
           if (closed) return
 
           // Proceed to model selection
           dialog.replace(() => <props.DialogModel providerID={props.providerID} />)
         } catch (error) {
+          if (closed || cancel.signal.aborted) {
+            // Aborted after the request was sent: the switch may have committed, so re-read
+            // account state in the background without disposing (commit is unproven) and
+            // without touching the dialog stack.
+            void sync.bootstrap({ fatal: false }).catch(() => undefined)
+            return
+          }
           if (error instanceof DOMException && error.name === "AbortError") return
-          if (closed) return
           toast.show({ message: "Could not complete organization selection", variant: "error" })
         }
       }}
