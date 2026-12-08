@@ -291,11 +291,6 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 currentOrgId={currentOrgId}
                 hasPersonalAccount={profile.hasPersonalAccount !== false}
                 onSelect={async (orgId, signal) => {
-                  // Selecting the already-active target is a clean no-op, not a switch.
-                  if ((orgId ?? null) === (currentOrgId ?? null)) {
-                    dialog.clear()
-                    return
-                  }
                   try {
                     // Switch to team immediately using server endpoint. The picker's signal
                     // aborts when it closes, cancelling an uncommitted switch.
