@@ -475,18 +475,21 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // initial load awaits the serialized load instead of missing the refresher and reading the pre-plugin default.
     const refresh = () => load
     refreshers.set(directory, refresh)
-    yield* load
-    const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
+    // The finalizer is installed before the first cancellable load: an activation interrupted mid-load must not
+    // leak the refresher, or a snapshot the load published, for the Location.
+    let unsubscribe: (() => void) | undefined
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true
         generation++
         loading = undefined
-        unsubscribe()
+        unsubscribe?.()
         if (refreshers.get(directory) === refresh) refreshers.delete(directory)
         if (snapshots.get(directory) === current) snapshots.delete(directory)
       }),
     )
+    yield* load
+    unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
     yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
       Stream.runForEach(() => load),
       Effect.ignore,

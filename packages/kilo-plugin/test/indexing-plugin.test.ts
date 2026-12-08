@@ -5,7 +5,7 @@ import { Document } from "@opencode/schema/config"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Effect, Stream } from "effect"
+import { Effect, Fiber, Stream } from "effect"
 import { $ } from "bun"
 import { mkdtemp, realpath, rm } from "node:fs/promises"
 import os from "node:os"
@@ -940,4 +940,74 @@ test("treats an unpublished policy on a managed host as unverified, never person
   } finally {
     release()
   }
+})
+
+test("does not create a second boot when disposal lands during restart's replacement start", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-boot-")))
+  dirs.push(directory)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let configs = 0
+  const runtime = new IndexingRuntime.Runtime({
+    ...runtimeHost(directory),
+    config: async () => {
+      configs++
+      if (configs === 1) {
+        entered.resolve()
+        await release.promise
+      }
+      return { enabled: true, provider: "ollama" as const }
+    },
+  })
+  try {
+    const restarted = runtime.restart()
+    await entered.promise
+    // Disposal lands while the replacement boot is awaiting its config.
+    await runtime.dispose()
+    release.resolve()
+    await restarted
+    expect(configs).toBe(1)
+    // Reads after disposal answer from the halted entry, never a fresh start.
+    expect((await runtime.current()).state).toBe("Disabled")
+    expect(await runtime.warnings()).toEqual([])
+    expect(configs).toBe(1)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
+test("interrupting policy activation during its first load leaks no refresher or snapshot", async () => {
+  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-interrupt-")))
+  dirs.push(directory)
+  const loading = Promise.withResolvers<void>()
+  let statusCalls = 0
+  const account: ManagedAccountController = {
+    ...signedOutPolicyAccount(),
+    status: async () => {
+      statusCalls++
+      if (statusCalls === 1) {
+        loading.resolve()
+        await new Promise<never>(() => {})
+      }
+      return { state: "signed_out" as const, version: null }
+    },
+  }
+  const fiber = await Effect.runPromise(
+    Effect.forkDetach(
+      Effect.scoped(
+        KiloOrganizationPolicyPlugin.effect(policyContext(directory) as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        ),
+      ),
+    ),
+  )
+  await loading.promise
+  expect(statusCalls).toBe(1)
+  // The activation is interrupted with its initial load still awaiting the account read.
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  expect(organizationPolicyState(directory)).toBeUndefined()
+  // A leaked refresher would run another load, and another account read, after the interrupt.
+  const settled = await Effect.runPromise(refreshOrganizationPolicy(directory))
+  expect(statusCalls).toBe(1)
+  expect(settled).toEqual({ state: "personal" })
 })

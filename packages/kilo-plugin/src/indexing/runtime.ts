@@ -240,6 +240,7 @@ export class Runtime {
   private boot: Boot | undefined
   private project: string | undefined
   private closed = false
+  private haltedBoot: Boot | undefined
 
   constructor(private readonly host: Host) {
     live.add(this)
@@ -249,7 +250,14 @@ export class Runtime {
     return this.host.env ?? process.env
   }
 
+  // An accessor, so control-flow narrowing of the `boot` field before an await cannot hide the boot init() made.
+  private get replacement() {
+    return this.boot
+  }
+
   private hit() {
+    // A closed runtime never starts another worker: reads answer from an inert entry instead of a new boot.
+    if (this.closed) return this.halted()
     if (this.boot) return this.boot
     const gate = Promise.withResolvers<Entry>()
     const next = { ready: gate.promise, resolve: gate.resolve } as Boot
@@ -271,7 +279,21 @@ export class Runtime {
     return next
   }
 
-  private async inert(current: () => Status): Promise<Entry> {
+  /** The boot a closed runtime answers from: one inert entry, never a start. */
+  private halted(): Boot {
+    if (this.haltedBoot) return this.haltedBoot
+    const entry = this.inert(() => disabledIndexingStatus("Codebase indexing is stopped."))
+    this.haltedBoot = {
+      promise: Promise.resolve(entry),
+      ready: Promise.resolve(entry),
+      resolve: () => {},
+      entry,
+      disposed: true,
+    }
+    return this.haltedBoot
+  }
+
+  private inert(current: () => Status): Entry {
     return {
       current,
       warnings: () => [],
@@ -317,26 +339,26 @@ export class Runtime {
     const host = this.host
     const dir = host.directory
     if (this.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
-      return this.track(hit, await this.inert(() => noWorkspace()))
+      return this.track(hit, this.inert(() => noWorkspace()))
     }
     try {
-      if (!allowed(realpathSync.native(dir), host.home)) return this.track(hit, await this.inert(() => unsafeRoot()))
+      if (!allowed(realpathSync.native(dir), host.home)) return this.track(hit, this.inert(() => unsafeRoot()))
     } catch (err) {
       host.log("warn", "indexing directory resolution failed", { err, workspacePath: dir })
-      return this.track(hit, await this.inert(() => failed(err)))
+      return this.track(hit, this.inert(() => failed(err)))
     }
     // A disabled Location answers from the config alone: no Git query, no account wait, no worker.
     const config = await host.config()
     // A policy denial is not the user's `enabled` choice: VS Code consent forces `enabled` in `input`, so the
     // policy is checked separately here, after consent and before any worker or embedder starts.
-    if (await host.blocked?.()) return this.track(hit, await this.inert(() => policyBlocked()))
+    if (await host.blocked?.()) return this.track(hit, this.inert(() => policyBlocked()))
     if (!input(config, this.env["KILO_PLATFORM"]).enabled) {
-      return this.track(hit, await this.inert(() => disabledIndexingStatus()))
+      return this.track(hit, this.inert(() => disabledIndexingStatus()))
     }
 
     const project = await this.resolveProject()
     if (this.env["KILO_PLATFORM"] === "vscode" && !consent.get(project)) {
-      return this.track(hit, await this.inert(() => noConsent()))
+      return this.track(hit, this.inert(() => noConsent()))
     }
     const baseline = await this.baselineDirectory(dir).catch(() => undefined)
 
@@ -348,7 +370,7 @@ export class Runtime {
       cfgInput = await model(host, enrichKilo(input(merged, this.env["KILO_PLATFORM"]), auth), auth)
     } catch (err) {
       host.log("warn", "indexing model resolution failed", { err })
-      return this.track(hit, await this.inert(() => failed(err)))
+      return this.track(hit, this.inert(() => failed(err)))
     }
     // The managed identity this engine starts under. Every later bearer is minted against exactly it, so an
     // account or organization switch mid-scan answers no bearer instead of pairing one with the old scan.
@@ -544,7 +566,11 @@ export class Runtime {
     // Disposal can land while the previous engine is being awaited above.
     if (this.closed) return
     await this.init()
-    await (await this.hit().ready).publish()
+    // ...or while the replacement boot initializes. Its reads then answer from the halted entry, and no
+    // publish runs against a boot that dispose() already emptied.
+    const next = this.replacement
+    if (this.closed || !next) return
+    await (await next.ready).publish()
   }
 
   async current(): Promise<Status> {
