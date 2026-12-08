@@ -637,9 +637,10 @@ const layer = Layer.effect(
             })
             const generationID = KiloSessionProcessor.generationID(value.providerMetadata)
             const vercelID = KiloResponseMetadata.read(value.providerMetadata)
-            // An abandoned step omits `metrics`, so it cannot win the last-sample snapshot the
-            // badge reads (`latestMetrics`). The weighted turn aggregate reads `time.elapsed` and
-            // `tokens` instead, so it still folds this step in — the tokens were generated.
+            // An abandoned step omits `metrics`, which only keeps it out of the snapshot helpers
+            // (`latestMetrics`/`messageMetrics`). The per-message badge aggregates `time.elapsed`
+            // and `tokens` across every step-finish part, so the abandoned step is folded into the
+            // turn's rate — those tokens were generated, so counting them is correct.
             const stepFinish = (snapshot: string | undefined, withMetrics: boolean): SessionV1.StepFinishPart => {
               const metrics = withMetrics
                 ? KiloSessionProcessor.computeMetrics({
