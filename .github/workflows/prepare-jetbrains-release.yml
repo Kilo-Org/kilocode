@@ -1,0 +1,77 @@
+# kilocode_change - new file
+name: prepare-jetbrains-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "Release kind"
+        required: true
+        type: choice
+        options:
+          - rc
+          - stable
+      version:
+        description: "Version, e.g. 7.3.13-rc.1 or 7.3.13"
+        required: true
+        type: string
+      from_tag:
+        description: "Optional previous tag for changelog range"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-jetbrains-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    # STS mints a scoped Kilo Maintainer GitHub App token under ci-kilocode-app-key, which needs
+    # environment automation (main only) and id-token: write. The job therefore installs no
+    # packages and runs only this repository's code: read .github/actions/kilo-credentials/README.md
+    # before adding a step.
+    environment: automation
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Bun and Node only: the release script imports no package, so nothing is installed and no
+      # install or lifecycle script runs in this job.
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - name: Setup Git Committer
+        id: committer
+        uses: ./.github/actions/setup-git-committer
+        with:
+          repositories: kilocode
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Create release tag and PR
+        run: |
+          args=(--kind "$KIND" --version "$VERSION")
+          if [[ -n "$FROM_TAG" ]]; then
+            args+=(--from-tag "$FROM_TAG")
+          fi
+          bun --no-install script/jetbrains-release-pr.ts "${args[@]}"
+        env:
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          KIND: ${{ inputs.kind }}
+          VERSION: ${{ inputs.version }}
+          FROM_TAG: ${{ inputs.from_tag }}

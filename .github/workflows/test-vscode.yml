@@ -1,0 +1,65 @@
+name: test-vscode
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - "packages/kilo-vscode/**"
+      - "packages/ui/**"
+      - "packages/kilo-ui/**"
+      - ".github/workflows/test-vscode.yml"
+      - "packages/opencode/src/kilocode/skills/display.ts" # kilocode_change
+      - "packages/kilo-jetbrains/frontend/src/main/kotlin/ai/kilocode/client/session/views/permission/PermissionView.kt" # kilocode_change
+  pull_request:
+    paths:
+      - "packages/kilo-vscode/**"
+      - "packages/ui/**"
+      - "packages/kilo-ui/**"
+      - ".github/workflows/test-vscode.yml"
+      - "packages/opencode/src/kilocode/skills/display.ts" # kilocode_change
+      - "packages/kilo-jetbrains/frontend/src/main/kotlin/ai/kilocode/client/session/views/permission/PermissionView.kt" # kilocode_change
+  workflow_dispatch:
+
+# kilocode_change start
+permissions:
+  contents: read
+# kilocode_change end
+
+jobs:
+  unit:
+    name: unit tests
+    runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Run unit tests
+        working-directory: packages/kilo-vscode
+        run: bun run test:unit
+
+      - name: Check lint (ESLint)
+        working-directory: packages/kilo-vscode
+        run: bun run lint
+
+      - name: Check formatting (prettier)
+        working-directory: packages/kilo-vscode
+        run: bun run format:check
+
+      - name: Check for dead code (knip)
+        working-directory: packages/kilo-vscode
+        run: bun run knip
+
+      - name: Check for kilocode_change markers
+        working-directory: packages/kilo-vscode
+        run: bun run check-kilocode-change

@@ -1,0 +1,47 @@
+# kilocode_change - new file
+name: Community label
+
+# Labels new PRs and issues so maintainers can tell community work from team
+# work and see which part of the repo it touches. See docs/community-triage.md.
+#
+# pull_request_target runs with write access, even for fork PRs. That is safe
+# here because the job only checks out the base branch and never runs code from
+# the PR. It reads PR metadata (title, author, file names) as data, and it uses
+# only the job token. Private org members look like community authors here;
+# community-sweep.yml corrects their PRs on its next run.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, edited]
+  issues:
+    types: [opened, edited]
+
+concurrency:
+  group: community-label-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - name: Label
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bun run script/kilocode/community-triage.ts label

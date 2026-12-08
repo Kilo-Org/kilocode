@@ -1,0 +1,104 @@
+# kilocode_change - new file
+name: Community sweep
+
+# Twice a week, the evening before the maintainer triage slots (Friday and
+# Tuesday). Works out whose turn it is on each community PR, keeps the status
+# labels in sync and posts the queue. It closes nothing: kilo-auto-close.yml is
+# the only closer. See docs/community-triage.md.
+
+on:
+  schedule:
+    - cron: "0 17 * * 1,4" # Monday and Thursday, 17:00 UTC
+  workflow_dispatch:
+    inputs:
+      slack:
+        description: "Post the queue to Slack. Scheduled runs always post."
+        type: boolean
+        default: true
+
+concurrency:
+  group: community-sweep
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  sweep:
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 30
+    # The Slack credentials come from the STS bundle of ci-kilocode-community and the org-members
+    # GitHub App token is minted directly by STS, which needs environment automation (the STS
+    # policy accepts only this file at refs/heads/main) and id-token: write. The job therefore
+    # installs no packages and runs only this repository's code: read
+    # .github/actions/kilo-credentials/README.md before adding a step.
+    environment: automation
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-community
+          secrets: |
+            KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN
+            KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK
+
+      # GITHUB_TOKEN cannot see private org members. STS mints a token that can only read org
+      # membership.
+      - name: Mint an org membership token
+        id: member-token
+        uses: ./.github/actions/sts-github-app-token
+        with:
+          repositories: Kilo-Org/kilocode
+          permissions: |
+            members: read
+      # A manual run with Slack turned off posts nothing. The script posts with the bot token
+      # only when the channel is set too.
+      - name: Check Slack
+        id: slack
+        env:
+          POST: ${{ github.event_name != 'workflow_dispatch' || inputs.slack }}
+          SLACK_CHANNEL: ${{ vars.COMMUNITY_TRIAGE_SLACK_CHANNEL }}
+        run: |
+          echo "post=$POST" >> "$GITHUB_OUTPUT"
+          if [ -n "$SLACK_CHANNEL" ]; then echo "api=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Sweep
+        id: sweep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MEMBER_TOKEN: ${{ steps.member-token.outputs.token }}
+          SLACK_PAYLOAD: ${{ runner.temp }}/slack-payload.json
+          # With both set, the sweep posts a short summary and puts the lists
+          # in a thread. Without them, or if that post fails, the webhook
+          # below is used. Both stay empty when a manual run turns Slack off.
+          SLACK_TOKEN: ${{ steps.slack.outputs.post == 'true' && steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN || '' }}
+          SLACK_CHANNEL: ${{ steps.slack.outputs.post == 'true' && vars.COMMUNITY_TRIAGE_SLACK_CHANNEL || '' }}
+        run: bun --no-install script/kilocode/community-triage.ts sweep
+
+      - name: Notify Slack
+        # Use the webhook when the bot API is not set up, or when its post failed.
+        if: steps.slack.outputs.post == 'true' && (steps.slack.outputs.api != 'true' || steps.sweep.outputs.slack_failed == 'true')
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        with:
+          webhook: ${{ steps.creds.outputs.KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ runner.temp }}/slack-payload.json

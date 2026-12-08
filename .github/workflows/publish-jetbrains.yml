@@ -1,0 +1,382 @@
+# kilocode_change - new file
+name: publish-jetbrains
+
+# Publishing runs only on workflow_dispatch from main. A merged JetBrains
+# release PR does not publish by itself: the `dispatch` job checks the PR and
+# starts the publish run on main with the job token. A maintainer can also
+# dispatch a publish run by hand for a merged release PR.
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged JetBrains release PR number to publish
+        required: true
+        type: string
+      merge_commit:
+        description: Merge commit SHA from the reviewed release PR
+        required: true
+        type: string
+
+# The release watcher finds the publish run of a PR by this title. The dispatch
+# job passes the PR number from the event, so the title is canonical.
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('publish-jetbrains PR #{0}', inputs.pr) || github.event.pull_request.title }}"
+
+permissions: {}
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'Kilo-Org/kilocode' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'jetbrains/release/') &&
+      contains(github.event.pull_request.labels.*.name, 'jetbrains-release') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the publish run on main
+        run: |
+          gh workflow run publish-jetbrains.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            -f pr="$PR_NUMBER" \
+            -f merge_commit="$MERGE_COMMIT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+
+  # The signing key, its certificate chain and password and the Marketplace token come from the STS
+  # bundle of ci-kilocode-release-jetbrains, which needs environment release-jetbrains (main only), a
+  # workflow_dispatch run on main and id-token: write. Read .github/actions/kilo-credentials/README.md
+  # before adding or moving a step.
+  publish:
+    if: >-
+      github.repository == 'Kilo-Org/kilocode' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    environment: release-jetbrains
+    concurrency:
+      group: publish-jetbrains-pr-${{ inputs.pr }}
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      artifact-metadata: write
+      attestations: write
+      contents: write
+      id-token: write
+      pull-requests: read
+    steps:
+      # The job condition already skips other refs. This step keeps the run
+      # from reaching the signing secrets if that condition is ever loosened.
+      - name: Require main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run publish-jetbrains from main (got $GITHUB_REF). Nothing was published."
+            exit 1
+          fi
+
+      # Validation runs from main, never from the commit named in the inputs.
+      - name: Checkout trusted validation scripts
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Bun for validation
+        uses: ./.github/actions/setup-bun
+        with:
+          cache: false # job holds write scopes, id-token and signing secrets
+
+      # Checks the PR with the job token before any of its files are checked out.
+      - name: Check the release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_INPUT: ${{ inputs.pr }}
+          MERGE_COMMIT: ${{ inputs.merge_commit }}
+        run: |
+          pr="$PR_INPUT"
+          if ! [[ "$pr" =~ ^[1-9][0-9]*$ && "$MERGE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::pr must be a positive integer and merge_commit a full commit SHA."
+            exit 1
+          fi
+          if ! gh api "repos/$REPO/pulls/$pr" | jq -e --arg repo "$REPO" --arg merge "$MERGE_COMMIT" '
+            .merged == true and .base.ref == "main" and .head.repo.full_name == $repo
+            and any(.labels[]; .name == "jetbrains-release")
+            and (.merge_commit_sha | ascii_downcase) == ($merge | ascii_downcase)' > /dev/null; then
+            echo "::error::PR #$pr is not a merged jetbrains-release PR from this repository into main with merge commit $MERGE_COMMIT."
+            exit 1
+          fi
+
+      - name: Checkout merged release PR for validation
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          fetch-depth: 0
+          path: release
+          persist-credentials: false
+          ref: ${{ inputs.merge_commit }}
+
+      # Runs from the trusted checkout: release/ is only read through git and
+      # file reads, so nothing in it (bunfig.toml, scripts) is executed.
+      # Requires a merged, labeled release PR into main whose merge commit and
+      # tag commit are both on main. Only that commit is built and signed below.
+      - name: Validate release PR and tag
+        id: release
+        run: bun script/jetbrains-release-validate.ts --dir release --pr "$PR_NUMBER" --merge "$MERGE_COMMIT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr }}
+          MERGE_COMMIT: ${{ inputs.merge_commit }}
+
+      - name: Save reviewed release metadata
+        run: |
+          cp release/packages/kilo-jetbrains/CHANGELOG.md "$RUNNER_TEMP/jetbrains-CHANGELOG.md"
+          cp release/packages/kilo-jetbrains/gradle.properties "$RUNNER_TEMP/jetbrains-gradle.properties"
+
+      # The validated commit, not the tag name: a tag moved after validation
+      # is not picked up. The tag name is only used to name the release.
+      - name: Checkout release commit
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          fetch-depth: 0
+          ref: ${{ steps.release.outputs.commit }}
+          persist-credentials: false
+
+      - name: Restore reviewed release metadata
+        run: |
+          cp "$RUNNER_TEMP/jetbrains-CHANGELOG.md" packages/kilo-jetbrains/CHANGELOG.md
+          cp "$RUNNER_TEMP/jetbrains-gradle.properties" packages/kilo-jetbrains/gradle.properties
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          cache: false # job holds write scopes, id-token and signing secrets
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Setup Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-disabled: true # job signs and publishes with release secrets
+
+      - name: Setup SBOM tooling
+        uses: ./.github/actions/setup-sbom
+
+      # The credential action runs from the dispatched main commit, not from the release commit,
+      # which can predate it. Nothing else is read from this checkout.
+      - name: Checkout the credential action from main
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          ref: ${{ github.sha }}
+          path: trusted-actions
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/kilo-credentials/
+
+      # Writes the private key and the certificate chain to mode 0600 files and sets their paths.
+      - name: Read the STS bundle
+        id: creds
+        uses: ./trusted-actions/.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-release-jetbrains
+          secrets: |
+            KILOCODE_JETBRAINS_MARKETPLACE_TOKEN
+            KILOCODE_JETBRAINS_PRIVATE_KEY
+            KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD
+            KILOCODE_JETBRAINS_CERTIFICATE_CHAIN
+
+      # Signing moved ahead of the Marketplace upload so the SBOM can describe the
+      # exact signed bytes that ship, and so evidence problems surface while the
+      # publish is still reversible. publishPlugin reuses these outputs.
+      - name: Build, sign, and verify plugin
+        working-directory: packages/kilo-jetbrains
+        run: ./gradlew buildPlugin signPlugin verifyPluginSignature verifyPlugin -Pproduction=true -Pkilo.channel="$CHANNEL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.marketplace_channel }}
+          JETBRAINS_PRIVATE_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_FILE }}
+          JETBRAINS_CERTIFICATE_CHAIN_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE }}
+          JETBRAINS_PRIVATE_KEY_PASSWORD: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD }}
+
+      - name: Render release notes
+        working-directory: packages/kilo-jetbrains
+        run: |
+          if ! grep -Fq "## [$VERSION]" CHANGELOG.md; then
+            echo "Missing packages/kilo-jetbrains/CHANGELOG.md entry for $VERSION. Review and merge a release PR before publishing." >&2
+            exit 1
+          fi
+          ./gradlew getChangelog --project-version "$VERSION" --no-header --no-empty-sections --output-file=build/release-notes.md
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+
+      - name: Resolve plugin archive
+        id: archive
+        run: |
+          mapfile -t signed < <(compgen -G "packages/kilo-jetbrains/build/distributions/*-signed.zip")
+          if [[ "${#signed[@]}" -eq 1 ]]; then
+            echo "path=${signed[0]}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${#signed[@]}" -gt 1 ]]; then
+            echo "Expected exactly one signed JetBrains plugin ZIP, found ${#signed[@]}." >&2
+            printf '%s\n' "${signed[@]}" >&2
+            exit 1
+          fi
+
+          mapfile -t files < <(compgen -G "packages/kilo-jetbrains/build/distributions/*.zip")
+          if [[ "${#files[@]}" -ne 1 ]]; then
+            echo "Expected exactly one JetBrains plugin ZIP, found ${#files[@]}." >&2
+            printf '%s\n' "${files[@]}" >&2
+            exit 1
+          fi
+          echo "path=${files[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate plugin SBOM
+        id: sbom
+        run: |
+          bun packages/kilo-jetbrains/script/sbom.ts \
+            --zip "$ARCHIVE" \
+            --variant lean \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --tag "$TAG" \
+            --merge "$MERGE_COMMIT"
+          echo "sidecar=$ARCHIVE.cdx.json" >> "$GITHUB_OUTPUT"
+          echo "digest=sha256:$(sha256sum "$ARCHIVE" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$ARCHIVE")" >> "$GITHUB_OUTPUT"
+        env:
+          ARCHIVE: ${{ steps.archive.outputs.path }}
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.marketplace_channel }}
+          TAG: ${{ steps.release.outputs.tag }}
+          MERGE_COMMIT: ${{ steps.release.outputs.merge }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
+
+      - name: Attest plugin SBOM
+        continue-on-error: ${{ vars.SBOM_ENFORCE != 'true' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.sbom.outputs.name }}
+          subject-digest: ${{ steps.sbom.outputs.digest }}
+          sbom-path: ${{ steps.sbom.outputs.sidecar }}
+
+      # Marketplace publishing cannot be undone, so the tag must still name the
+      # validated and built commit right before it.
+      - name: Check the release tag
+        run: |
+          git fetch --force --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          actual="$(git rev-parse "$TAG^{commit}")"
+          if [[ "$actual" != "$COMMIT" ]]; then
+            echo "::error::$TAG points at $actual, not the validated commit $COMMIT. Nothing was published."
+            exit 1
+          fi
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+
+      - name: Publish to JetBrains Marketplace
+        working-directory: packages/kilo-jetbrains
+        run: ./gradlew publishPlugin -Pproduction=true -Pkilo.channel="$CHANNEL"
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.marketplace_channel }}
+          JETBRAINS_MARKETPLACE_TOKEN: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_MARKETPLACE_TOKEN }}
+          JETBRAINS_PRIVATE_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_FILE }}
+          JETBRAINS_CERTIFICATE_CHAIN_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE }}
+          JETBRAINS_PRIVATE_KEY_PASSWORD: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD }}
+
+      - name: Remove signing key files
+        if: always()
+        env:
+          KEY_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_PRIVATE_KEY_FILE }}
+          CHAIN_FILE: ${{ steps.creds.outputs.KILOCODE_JETBRAINS_CERTIFICATE_CHAIN_FILE }}
+        run: rm -f -- "$KEY_FILE" "$CHAIN_FILE"
+
+      - name: Upload to GitHub Release
+        run: |
+          tag="$TAG"
+          # Checked again: the tag can move while Marketplace publishes.
+          git fetch --force --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+          actual="$(git rev-parse "$tag^{commit}")"
+          if [[ "$actual" != "$COMMIT" ]]; then
+            echo "::error::$tag now points at $actual, not the validated commit $COMMIT. Marketplace may already have version $VERSION; no GitHub Release was created or updated."
+            exit 1
+          fi
+          title="JetBrains $VERSION"
+          flags=(--title "$title" --notes-file "$NOTES")
+          if [[ "$KIND" == "rc" ]]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ARCHIVE" $EVIDENCE --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" "${flags[@]}" --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+          gh release create "$tag" "$ARCHIVE" $EVIDENCE "${flags[@]}" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+          VERSION: ${{ steps.release.outputs.version }}
+          KIND: ${{ steps.release.outputs.kind }}
+          ARCHIVE: ${{ steps.archive.outputs.path }}
+          EVIDENCE: ${{ steps.archive.outputs.path }}.cdx.json packages/kilo-jetbrains/build/distributions/jetbrains-sbom-evidence.json packages/kilo-jetbrains/build/distributions/kilo-jetbrains-SHA256SUMS
+          NOTES: packages/kilo-jetbrains/build/release-notes.md
+
+      - name: Dispatch bundled GitHub release build
+        continue-on-error: true
+        run: |
+          gh workflow run publish-jetbrains-bundled.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            -f pr="$PR_NUMBER" \
+            -f merge_commit="$MERGE_COMMIT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.release.outputs.pr }}
+          MERGE_COMMIT: ${{ steps.release.outputs.merge }}
+
+      - name: Upload workflow artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kilo-jetbrains-${{ steps.release.outputs.version }}
+          path: |
+            packages/kilo-jetbrains/build/distributions/*.zip
+            packages/kilo-jetbrains/build/distributions/*.cdx.json
+            packages/kilo-jetbrains/build/distributions/jetbrains-sbom-evidence.json
+            packages/kilo-jetbrains/build/distributions/kilo-jetbrains-SHA256SUMS
+          if-no-files-found: ignore

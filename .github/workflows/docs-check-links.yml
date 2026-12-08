@@ -1,0 +1,39 @@
+name: Check Links
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "packages/kilo-docs/**"
+      - ".github/workflows/docs-check-links.yml"
+  schedule:
+    # Run daily at 9am UTC
+    - cron: "0 9 * * *"
+  workflow_dispatch: # Allow manual trigger
+
+# kilocode_change start
+permissions:
+  contents: read
+# kilocode_change end
+
+jobs:
+  link-checker:
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-2vcpu-ubuntu-2404 # kilocode_change
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+
+      - name: Link Checker
+        uses: Kilo-Org/lychee-action@8646ba30535128ac92d33dfc9133794bfdd9b411
+        with:
+          # kilocode_change start - avoid deployment races; scheduled and manual runs check the live URL
+          args: >-
+            "**/*.md"
+            ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && format('--remap ''kilo-docs/docs kilo-docs/pages'' --remap ''^https://kilo\.ai/docs/oauth/kilo/client\.json$ file://{0}/packages/kilo-docs/public/oauth/kilo/client.json''', github.workspace) || '' }}
+          # kilocode_change end
+          workingDirectory: packages/kilo-docs
+          fail: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

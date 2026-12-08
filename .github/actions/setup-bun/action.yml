@@ -1,0 +1,134 @@
+name: "Setup Bun"
+description: "Setup Bun with caching and install dependencies"
+inputs:
+  # kilocode_change start - allow lightweight jobs to install only the pinned runtime,
+  # and jobs with write scopes or secrets to skip the shared dependency cache
+  install:
+    description: "Install and cache repository dependencies"
+    required: false
+    default: "true"
+  # Jobs with write scopes, secrets, or outputs that feed a signing job must pass
+  # cache: false so they never restore an entry another job saved. Read-only CI
+  # jobs keep the default.
+  cache:
+    description: "Restore and save the dependency cache; pass false in jobs with write scopes, secrets, or outputs that feed a signing job"
+    required: false
+    default: "true"
+  # kilocode_change end
+  install-flags:
+    description: "Additional flags to pass to 'bun install'"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    # node-gyp@latest (invoked via bunx for native install scripts) requires Node >=22;
+    # some runner images ship an older system Node on PATH
+    - name: Setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: "24"
+
+    # kilocode_change start - use the checksum-pinned TLS fix, including baseline hosts
+    - name: Setup Bun
+      run: node script/kilocode/bun.ts --install
+      shell: bash
+    # kilocode_change end
+
+    - name: Get cache directory
+      if: inputs.install != 'false' && inputs.cache != 'false' # kilocode_change
+      id: cache
+      shell: bash
+      run: echo "dir=$(bun pm cache)" >> "$GITHUB_OUTPUT"
+
+    # Restoring the ~1 GB cache buys nothing on Windows even with Defender exclusions # kilocode_change
+    # (measured 83-102s Setup Bun with cache vs ~86s fresh install); keep Windows off it. # kilocode_change
+    - name: Restore Bun dependencies
+      if: inputs.install != 'false' && inputs.cache != 'false' && runner.os != 'Windows' # kilocode_change
+      id: bun-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-bun-
+
+    # kilocode_change start
+    - name: Configure node-gyp Node headers
+      if: inputs.install != 'false' && runner.os != 'Windows'
+      id: node-gyp
+      run: |
+        node <<'NODE'
+        const fs = require("node:fs")
+        const path = require("node:path")
+
+        const exe = path.dirname(fs.realpathSync(process.execPath))
+        const dirs = [exe, path.dirname(exe)]
+        const root = dirs.find((dir) => fs.existsSync(path.join(dir, "include", "node", "node.h")))
+        if (!root) {
+          throw new Error(`Node headers not found under ${dirs.join(", ")}`)
+        }
+
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `nodedir=${root}\n`)
+        NODE
+      shell: bash
+    # kilocode_change end
+
+    - name: Install setuptools for distutils compatibility
+      if: inputs.install != 'false' # kilocode_change
+      run: python3 -m pip install setuptools || pip install setuptools || true
+      shell: bash
+
+    - name: Install dependencies
+      if: inputs.install != 'false' # kilocode_change
+      # kilocode_change start
+      env:
+        NODEDIR: ${{ steps.node-gyp.outputs.nodedir }}
+        INSTALL_FLAGS: ${{ inputs.install-flags }}
+      # kilocode_change end
+      run: |
+        # kilocode_change start
+        if [ "$RUNNER_OS" != "Windows" ]; then
+          export npm_config_nodedir="$NODEDIR"
+        fi
+        # kilocode_change end
+
+        # Workaround for patched peer variants
+        # e.g. ./patches/ for standard-openapi
+        # https://github.com/oven-sh/bun/issues/28147 # kilocode_change
+        # kilocode_change start
+        extra_flags=()
+        if [ -n "$INSTALL_FLAGS" ]; then
+          read -r -a extra_flags <<< "$INSTALL_FLAGS"
+        fi
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          if ! bun install --frozen-lockfile --linker hoisted "${extra_flags[@]}"; then
+            echo "::warning::Bun install failed on Windows; retrying with conservative extraction"
+            sleep 5
+            BUN_FEATURE_FLAG_DISABLE_STREAMING_INSTALL=1 \
+              bun install --frozen-lockfile --linker hoisted --network-concurrency 16 "${extra_flags[@]}"
+          fi
+        else
+          bun install --frozen-lockfile "${extra_flags[@]}"
+        fi
+        # kilocode_change end
+      shell: bash
+
+    # kilocode_change start
+    # A frozen install validates external deps but not workspace package `version`
+    # fields, so a stale workspace entry in bun.lock (e.g. a JetBrains pin bump that
+    # forgot to re-run install) passes silently. Fail CI when the lockfile drifts
+    # from the workspace, so version drift cannot land silently. # kilocode_change
+    - name: Verify lockfile matches workspace
+      if: inputs.install != 'false'
+      shell: bash
+      run: bun script/check-bun-lock-workspace.ts
+    # kilocode_change end
+
+    # Do not upload a Windows cache that Windows jobs intentionally never restore. # kilocode_change
+    - name: Save Bun dependencies
+      if: inputs.install != 'false' && inputs.cache != 'false' && runner.os != 'Windows' && steps.bun-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' # kilocode_change
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.cache.outputs.dir }}
+        key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}

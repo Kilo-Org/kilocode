@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@kilocode/kilo-gateway",
+  "version": "7.8.44",
+  "type": "module",
+  "license": "MIT",
+  "description": "Unified Kilo Gateway package for OpenCode - authentication, provider, and API integration",
+  "keywords": [
+    "kilo",
+    "kilocode",
+    "opencode",
+    "auth",
+    "plugin",
+    "provider",
+    "ai",
+    "llm"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./permission-policy": "./src/permission-policy.ts",
+    "./provider-usage": "./src/provider-usage.ts",
+    "./event-service": "./src/event-service/client.ts",
+    "./tui": "./src/tui.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsgo --noEmit",
+    "build": "tsc",
+    "test:ci": "mkdir -p .artifacts/unit && bun test test --dots --reporter=junit --reporter-outfile=.artifacts/unit/junit.xml"
+  },
+  "dependencies": {
+    "@kilocode/plugin": "workspace:*",
+    "@ai-sdk/anthropic": "3.0.82",
+    "@ai-sdk/openai": "3.0.88",
+    "@ai-sdk/openai-compatible": "2.0.54",
+    "@openrouter/ai-sdk-provider": "2.9.0",
+    "@clack/prompts": "1.0.0-alpha.1",
+    "ai": "catalog:",
+    "open": "11.0.4",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@tsconfig/node22": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "@typescript/native-preview": "catalog:",
+    "solid-js": "catalog:",
+    "@opentui/core": "catalog:",
+    "@opentui/solid": "catalog:"
+  },
+  "peerDependencies": {
+    "solid-js": "*",
+    "@opentui/core": "*",
+    "@opentui/solid": "*"
+  },
+  "peerDependenciesMeta": {
+    "solid-js": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,1794 @@
+name: publish
+run-name: "${{ inputs.oidc_check && 'trusted publishing check' || format('{0} {1}', inputs.pre_release && 'pre-release' || 'release', inputs.bump) }}" # kilocode_change
+
+on:
+  # push:
+  #   branches:
+  #     - ci
+  #     - dev
+  #     - beta
+  #     - snapshot-*
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Bump major, minor, or patch"
+        required: false
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Override version (optional)"
+        required: false
+        type: string
+      # kilocode_change start
+      pre_release:
+        description: "Publish as pre-release (VS Code marketplace + npm rc channel)"
+        required: false
+        type: boolean
+        default: true
+      oidc_check:
+        description: "Only check trusted publishing (no build, no publish)"
+        required: false
+        type: boolean
+        default: false
+      # kilocode_change end
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.oidc_check && 'oidc-check' || inputs.version || inputs.bump }} # kilocode_change
+
+permissions:
+  contents: read # kilocode_change
+
+jobs:
+  # kilocode_change start - the upstream `version` job is removed: release-draft decides the version
+  # (the bump of the highest vx.y.z among origin's tags and every release, drafts included, or the
+  # requested version, which must be new) and creates the draft release. It holds the job token
+  # with contents: write and runs only this repository's code (Bun from setup-bun, nothing
+  # installed). Every later job reads the version, release id and tag from here.
+  release-draft:
+    name: Create draft release
+    if: github.repository == 'Kilo-Org/kilocode' && !inputs.oidc_check
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Stop before the draft release and tag are created when the workflow is dispatched from a
+      # branch other than main.
+      - name: Require main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run the publish workflow from main (got $GITHUB_REF). Nothing was created."
+            exit 1
+          fi
+
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/release-draft.ts
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - id: draft
+        env:
+          REQUESTED: ${{ inputs.version }}
+          BUMP: ${{ inputs.bump }}
+          PRE_RELEASE: ${{ inputs.pre_release }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bun script/kilocode/release-draft.ts
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
+      release: ${{ steps.draft.outputs.release }}
+      tag: ${{ steps.draft.outputs.tag }}
+  # kilocode_change end
+
+  build-cli:
+    needs: release-draft # kilocode_change
+    timeout-minutes: 90 # kilocode_change
+    permissions: # kilocode_change
+      contents: read # kilocode_change - compilation only stages workflow artifacts
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    if: github.repository == 'Kilo-Org/kilocode'
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          fetch-tags: true
+          persist-credentials: false # kilocode_change
+
+      - uses: ./.github/actions/setup-bun
+        # kilocode_change start - job holds write scopes, so skip the shared dependency cache
+        with:
+          cache: false
+        # kilocode_change end
+
+      - uses: ./.github/actions/setup-sbom # kilocode_change
+
+      # kilocode_change start - block trusted bad chains, warn when live endpoints are unavailable
+      - name: Verify Bun certificate revocation
+        run: bun script/kilocode/bun-probe.ts --allow-unavailable
+      # kilocode_change end
+
+      # kilocode_change start
+      - name: Setup Zig for Linux sandbox helpers
+        run: |
+          curl --fail --location --retry 3 \
+            https://ziglang.org/download/0.14.0/zig-linux-x86_64-0.14.0.tar.xz \
+            --output "$RUNNER_TEMP/zig.tar.xz"
+          echo "473ec26806133cf4d1918caf1a410f8403a13d979726a9045b421b685031a982  $RUNNER_TEMP/zig.tar.xz" | sha256sum --check --status
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-linux-x86_64-0.14.0" >> "$GITHUB_PATH"
+      # kilocode_change end
+      - name: Build
+        id: build
+        run: |
+          ./packages/opencode/script/build.ts
+        env:
+          KILO_VERSION: ${{ needs.release-draft.outputs.version }} # kilocode_change
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }} # kilocode_change
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }} # kilocode_change
+
+      # kilocode_change start - verify local release evidence and record the manifest digest that
+      # sbom-cli-signed, upload-cli and publish check.
+      - name: Verify CLI SBOM evidence
+        id: sbom
+        if: needs.release-draft.outputs.release != ''
+        run: |
+          bun run script/kilocode/sbom.ts verify --manifest "$MANIFEST" --dir packages/opencode/dist
+          echo "manifest-sha256=$(shasum -a 256 "$MANIFEST" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+        env:
+          MANIFEST: packages/opencode/dist/cli-sbom-evidence.json
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
+
+      - name: Upload CLI SBOM evidence
+        if: needs.release-draft.outputs.release != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kilo-cli-sboms
+          path: |
+            packages/opencode/dist/*.cdx.json
+            packages/opencode/dist/cli-sbom-evidence.json
+            packages/opencode/dist/kilo-cli-SHA256SUMS
+          if-no-files-found: error
+
+      # macOS and Windows archives are packaged only after signing.
+      - name: Stage CLI release archives
+        if: needs.release-draft.outputs.release != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kilo-cli-archives
+          path: |
+            packages/opencode/dist/kilo-*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+      # kilocode_change end
+
+      # kilocode_change start - transfer only Darwin packages to the macOS signer. They rejoin the
+      # other packages after signing; there is no unsigned Darwin dist for consumers.
+      - name: Pack unsigned Darwin packages for signing
+        id: darwin
+        working-directory: packages/opencode/dist
+        run: |
+          find . -name '*.map' -delete
+          tar --zstd -cf "$RUNNER_TEMP/kilo-cli-darwin.tar.zst" ./@kilocode/cli-darwin-*
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/kilo-cli-darwin.tar.zst" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/kilo-cli-darwin.tar.zst
+          archive: false
+      # kilocode_change end
+
+      # kilocode_change start - pack dist tree into a single zstd-compressed tar before upload.
+      # download-artifact@v4's streaming unzip is CPU-bound and processes entries one by one;
+      # collapsing ~480 files into one tar cuts build-vscode download from >30m to seconds.
+      # zstd compresses the wasms (~4x) and leaves the already-compact binaries alone, for
+      # ~1 GB artifact. upload-artifact@v7's `archive: false` skips the zip wrapper entirely
+      # so the tarball travels as-is (download-artifact@v8 auto-detects via Content-Type).
+      # With `archive: false` the `name:` input is ignored; the artifact is named after the
+      # file (kilo-cli.tar.zst). zstd + GNU tar are preinstalled on both github-hosted and
+      # blacksmith ubuntu-2404. See actions/upload-artifact#36, actions/toolkit#1533.
+      # Any job of the run can replace an artifact, so the consumers check this digest, which only this job sets.
+      - name: Pack CLI dist into tar.zst
+        id: pack
+        run: |
+          tar --zstd --exclude='./@kilocode/cli-darwin-*' --exclude='./kilo-*' --exclude='./cli-sbom-evidence.json' \
+            -cf /tmp/kilo-cli.tar.zst -C packages/opencode/dist .
+          echo "sha256=$(shasum -a 256 /tmp/kilo-cli.tar.zst | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: /tmp/kilo-cli.tar.zst
+          archive: false
+      # kilocode_change end
+
+    outputs:
+      version: ${{ needs.release-draft.outputs.version }} # kilocode_change
+      cli-sha256: ${{ steps.pack.outputs.sha256 }} # kilocode_change
+      darwin-sha256: ${{ steps.darwin.outputs.sha256 }} # kilocode_change
+      manifest-sha256: ${{ steps.sbom.outputs.manifest-sha256 }} # kilocode_change
+
+  # kilocode_change start
+  # Transfers the Linux archives from build-cli, signed macOS and Windows zips,
+  # and the combined evidence after checking each against its originating job.
+  upload-cli:
+    name: Upload CLI assets to draft
+    needs: [release-draft, build-cli, sign-cli-macos, sign-cli-windows, sbom-cli-signed]
+    if: needs.release-draft.outputs.release != ''
+    permissions:
+      contents: write
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      # Only trusted transfer code from the workflow commit. No dependency install.
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /script/kilocode/cli-assets.ts
+            /script/kilocode/bun.json
+            /script/kilocode/release.ts
+            /script/kilocode/sbom/artifact.ts
+            /script/kilocode/sbom/policy.ts
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-archives
+          path: ${{ runner.temp }}/archives
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-windows-zips
+          path: ${{ runner.temp }}/archives
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-macos-zips
+          path: ${{ runner.temp }}/archives
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-sboms
+          path: ${{ runner.temp }}/build
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-evidence
+          path: ${{ runner.temp }}/evidence
+
+      - name: Verify CLI SBOM manifests
+        env:
+          BUILD_SHA256: ${{ needs.build-cli.outputs.manifest-sha256 }}
+          EVIDENCE_SHA256: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
+        run: |
+          verify() {
+            actual="$(shasum -a 256 "$RUNNER_TEMP/$1/cli-sbom-evidence.json" | cut -d ' ' -f 1)"
+            if [ -z "$2" ] || [ "$actual" != "$2" ]; then
+              echo "::error::$1/cli-sbom-evidence.json has digest $actual; $3 recorded ${2:-none}. Nothing was uploaded."
+              exit 1
+            fi
+          }
+          verify build "$BUILD_SHA256" build-cli
+          verify evidence "$EVIDENCE_SHA256" sbom-cli-signed
+
+      # Uploads only to the draft with the release id the version job recorded. Also records the
+      # attestation subjects: attest-cli attests exactly the archives this step checked, with the
+      # signed digests for the macOS and Windows zips.
+      - name: Verify and transfer CLI assets
+        id: assets
+        env:
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          RELEASE: ${{ needs.release-draft.outputs.release }}
+          SIGNED_ZIPS: |
+            ${{ needs.sign-cli-macos.outputs.zips-sha256 }}
+            ${{ needs.sign-cli-windows.outputs.zips-sha256 }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: node script/kilocode/cli-assets.ts "$RUNNER_TEMP/archives" "$RUNNER_TEMP/build" "$RUNNER_TEMP/evidence" "$VERSION"
+    outputs:
+      subjects: ${{ steps.assets.outputs.subjects }}
+
+  # Bind each published CLI archive to its SBOM with a
+  # signed attestation. Runs off the small sidecar artifact rather than the ~1 GB
+  # CLI build artifact, since attestation needs the digest, not the bytes.
+  attest-cli:
+    name: Attest CLI SBOM (${{ matrix.artifact }})
+    needs: upload-cli
+    if: needs.upload-cli.outputs.subjects != '' && fromJSON(needs.upload-cli.outputs.subjects).include[0] != null
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    continue-on-error: ${{ vars.SBOM_ENFORCE != 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.upload-cli.outputs.subjects) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-evidence
+          path: sboms
+
+      - name: Verify SBOM
+        env:
+          SBOM: sboms/${{ matrix.sbom }}
+          EXPECTED: ${{ matrix.sbomSha256 }}
+        run: |
+          actual="$(shasum -a 256 "$SBOM" | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::$SBOM has digest $actual; upload-cli recorded ${EXPECTED:-none}. Nothing was attested."
+            exit 1
+          fi
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ matrix.artifact }}
+          subject-digest: ${{ matrix.digest }}
+          sbom-path: sboms/${{ matrix.sbom }}
+  # kilocode_change end
+
+  # kilocode_change start - execute supported Unix CLI binaries before packaging VSIX artifacts
+  validate-cli-unix:
+    name: Validate CLI (${{ matrix.target }})
+    needs: pack-signed-cli
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: blacksmith-6vcpu-macos-15
+            uname: arm64
+            package: "@kilocode/cli-darwin-arm64"
+            mode: host
+          - target: darwin-x64
+            runner: macos-15-intel
+            uname: x86_64
+            package: "@kilocode/cli-darwin-x64"
+            mode: host
+          - target: linux-arm64
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            uname: aarch64
+            package: "@kilocode/cli-linux-arm64"
+            mode: host
+          - target: linux-x64
+            runner: blacksmith-4vcpu-ubuntu-2404
+            uname: x86_64
+            package: "@kilocode/cli-linux-x64"
+            mode: host
+          - target: alpine-arm64
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            uname: aarch64
+            package: "@kilocode/cli-linux-arm64-musl"
+            mode: alpine
+            platform: linux/arm64
+          - target: alpine-x64
+            runner: blacksmith-4vcpu-ubuntu-2404
+            uname: x86_64
+            package: "@kilocode/cli-linux-x64-musl"
+            mode: alpine
+            platform: linux/amd64
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-signed.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - name: Verify CLI dist
+        env:
+          EXPECTED: ${{ needs.pack-signed-cli.outputs.sha256 }}
+        run: |
+          actual="$(shasum -a 256 /tmp/kilo-cli-signed.tar.zst | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::kilo-cli-signed.tar.zst has digest $actual; pack-signed-cli recorded ${EXPECTED:-none}"
+            exit 1
+          fi
+
+      - name: Unpack CLI dist
+        run: |
+          mkdir -p dist
+          tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C dist
+
+      - name: Run CLI smoke test
+        env:
+          MATRIX_UNAME: ${{ matrix.uname }}
+          MATRIX_TARGET: ${{ matrix.target }}
+          MATRIX_MODE: ${{ matrix.mode }}
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_PLATFORM: ${{ matrix.platform }}
+        run: |
+          test "$(uname -m)" = "$MATRIX_UNAME"
+
+          smoke_host() {
+            binary="$1"
+            "$binary" --version
+            helper="$(dirname "$binary")/bwrap"
+            if [[ "$MATRIX_TARGET" == linux-* ]]; then
+              test -x "$helper"
+              grep -q '^SPDX-License-Identifier: LGPL-2.0-or-later$' "$(dirname "$binary")/licenses/bubblewrap/NOTICE"
+              "$helper" --version
+              # The live user-namespace bootstrap depends on the runner's kernel/AppArmor policy
+              # (GitHub-hosted Ubuntu 24.04 sets kernel.apparmor_restrict_unprivileged_userns=1), not on
+              # the shipped artifact. The runtime probe degrades gracefully, so keep this check non-fatal.
+              "$helper" --unshare-user --disable-userns --unshare-pid --die-with-parent --new-session \
+                --ro-bind / / --dev /dev --proc /proc -- "$helper" --version \
+                || echo "unprivileged user namespaces unavailable on this runner; skipping live sandbox check"
+            fi
+            root="$(mktemp -d)"
+            trap 'rm -rf "$root"' RETURN
+            (
+              unset KILO_MODELS_PATH KILO_MODELS_URL KILO_CONFIG KILO_CONFIG_DIR
+              export XDG_DATA_HOME="$root/data"
+              export XDG_CACHE_HOME="$root/cache"
+              export XDG_CONFIG_HOME="$root/config"
+              export XDG_STATE_HOME="$root/state"
+              export KILO_PTY_SMOKE=1 # kilocode_change
+              export KILO_DISABLE_MODELS_FETCH=1
+              export KILO_DISABLE_PROJECT_CONFIG=1
+              export KILO_CONFIG_CONTENT='{"enabled_providers":["anthropic"]}'
+              export ANTHROPIC_API_KEY=dummy
+              "$binary" --pure __pty-smoke # kilocode_change
+              "$binary" --pure models anthropic | grep -q '^anthropic/'
+            )
+          }
+
+          if [ "$MATRIX_MODE" = "host" ]; then
+            smoke_host "./dist/${MATRIX_PACKAGE}/bin/kilo"
+            if [ "$MATRIX_TARGET" = "darwin-x64" ]; then
+              smoke_host ./dist/@kilocode/cli-darwin-x64-baseline/bin/kilo
+            fi
+            exit 0
+          fi
+
+          docker run --rm \
+            --platform "$MATRIX_PLATFORM" \
+            -v "$PWD/dist:/dist:ro" \
+            -e PACKAGE="$MATRIX_PACKAGE" \
+            alpine:3.22 \
+            sh -c '
+              set -eu
+              # kilocode_change start - Bun musl binaries link against libstdc++ and libgcc_s
+              # (GCC C++ runtime). Alpine does not ship these by default; they are available
+              # as optional packages and must be installed for any Bun-compiled musl binary to run.
+              apk add --no-cache libstdc++ libgcc
+              # kilocode_change end
+              binary="/dist/$PACKAGE/bin/kilo" # kilocode_change
+              "$binary" --version # kilocode_change
+              "/dist/$PACKAGE/bin/bwrap" --version # kilocode_change
+              grep -q '\''^SPDX-License-Identifier: LGPL-2.0-or-later$'\'' "/dist/$PACKAGE/bin/licenses/bubblewrap/NOTICE" # kilocode_change
+              root="$(mktemp -d)"
+              trap '\''rm -rf "$root"'\'' EXIT
+              unset KILO_MODELS_PATH KILO_MODELS_URL KILO_CONFIG KILO_CONFIG_DIR
+              export XDG_DATA_HOME="$root/data"
+              export XDG_CACHE_HOME="$root/cache"
+              export XDG_CONFIG_HOME="$root/config"
+              export XDG_STATE_HOME="$root/state"
+              export KILO_DISABLE_MODELS_FETCH=1
+              export KILO_DISABLE_PROJECT_CONFIG=1
+              export KILO_CONFIG_CONTENT='\''{"enabled_providers":["anthropic"]}'\''
+              export ANTHROPIC_API_KEY=dummy
+              "$binary" --pure models anthropic | grep -q "^anthropic/"
+            '
+
+  validate-cli-windows:
+    name: Validate CLI (windows-${{ matrix.arch }})
+    needs: pack-signed-cli # kilocode_change
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20 # kilocode_change
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: windows-11-arm # kilocode_change - Blacksmith has no native Windows ARM64 image.
+            package: "@kilocode/cli-windows-arm64"
+          - arch: x64
+            runner: blacksmith-4vcpu-windows-2025 # kilocode_change
+            package: "@kilocode/cli-windows-x64"
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 # kilocode_change
+        with:
+          name: kilo-cli-signed.tar.zst # kilocode_change
+          path: ${{ runner.temp }}
+          skip-decompress: true
+
+      - name: Verify CLI dist
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.pack-signed-cli.outputs.sha256 }}
+        run: |
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:RUNNER_TEMP 'kilo-cli-signed.tar.zst')).Hash.ToLowerInvariant()
+          if (-not $env:EXPECTED -or $actual -cne $env:EXPECTED) {
+            Write-Output "::error::kilo-cli-signed.tar.zst has digest $actual; pack-signed-cli recorded $env:EXPECTED"
+            exit 1
+          }
+
+      - name: Install zstd
+        shell: pwsh
+        run: |
+          if (-not (Get-Command zstd -ErrorAction SilentlyContinue)) {
+            choco install zstandard -y --no-progress
+          }
+
+      - name: Unpack CLI dist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          zstd -d --stdout "$env:RUNNER_TEMP\kilo-cli-signed.tar.zst" | tar -xf - -C dist # kilocode_change
+
+      - name: Run CLI smoke test
+        shell: pwsh
+        # kilocode_change start
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
+          MATRIX_ARCH: ${{ matrix.arch }}
+        # kilocode_change end
+        run: |
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\") # kilocode_change
+          $binary = ".\dist\$package\bin\kilo.exe"
+          & $binary --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          try {
+            foreach ($name in "KILO_MODELS_PATH", "KILO_MODELS_URL", "KILO_CONFIG", "KILO_CONFIG_DIR") {
+              Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+            }
+            $env:XDG_DATA_HOME = Join-Path $root "data"
+            $env:XDG_CACHE_HOME = Join-Path $root "cache"
+            $env:XDG_CONFIG_HOME = Join-Path $root "config"
+            $env:XDG_STATE_HOME = Join-Path $root "state"
+            $env:KILO_DISABLE_MODELS_FETCH = "1"
+            $env:KILO_DISABLE_PROJECT_CONFIG = "1"
+            $env:KILO_CONFIG_CONTENT = '{"enabled_providers":["anthropic"]}'
+            $env:ANTHROPIC_API_KEY = "dummy"
+            if ($env:MATRIX_ARCH -eq "x64") { # kilocode_change
+              $env:KILO_PTY_SMOKE = "1"
+              & $binary --pure __pty-smoke
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            $output = & $binary --pure models anthropic
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not ($output -match "(?m)^anthropic/")) {
+              throw "Compiled Windows binary did not list Anthropic models from the embedded snapshot"
+            }
+          } finally {
+            Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          }
+  # kilocode_change end
+  # kilocode_change start - the Apple signing bundle is isolated from the release
+  # app keys and registry jobs. This job installs nothing and never runs the CLI.
+  sign-cli-macos:
+    name: Sign CLI (macOS Developer ID)
+    needs: [release-draft, build-cli]
+    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && needs.release-draft.outputs.release != ''
+    runs-on: blacksmith-6vcpu-macos-15
+    environment: release-macos
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      zips-sha256: ${{ steps.pack.outputs.zips-sha256 }}
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/kilo-credentials/
+            /packages/opencode/script/kilocode/cli-macos.entitlements.plist
+            /packages/opencode/script/kilocode/import-cli-signing-identity.swift
+            /packages/opencode/script/kilocode/sign-cli-macos.sh
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-darwin.tar.zst
+          path: ${{ runner.temp }}
+          skip-decompress: true
+
+      - name: Verify and unpack Darwin packages
+        env:
+          EXPECTED: ${{ needs.build-cli.outputs.darwin-sha256 }}
+        run: |
+          archive="$RUNNER_TEMP/kilo-cli-darwin.tar.zst"
+          actual="$(shasum -a 256 "$archive" | cut -d ' ' -f 1)"
+          if [[ "$actual" != "$EXPECTED" ]]; then
+            echo "::error::Darwin package digest $actual differs from build-cli (${EXPECTED:-none}). Nothing was signed."
+            exit 1
+          fi
+          mkdir -p dist
+          zstd -dc "$archive" | tar -xf - -C dist
+
+      - name: Read credentials, sign and verify Darwin executables
+        run: exec bash packages/opencode/script/kilocode/sign-cli-macos.sh
+
+      - name: Clean up macOS signing credentials and keychain
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/kilo-macos-signing" ]]; then
+            bash packages/opencode/script/kilocode/sign-cli-macos.sh cleanup
+          fi
+
+      - name: Package signed Darwin dist and release zips
+        id: pack
+        env:
+          COPYFILE_DISABLE: "1"
+        run: |
+          cd dist
+          tar -cf - ./@kilocode/cli-darwin-* | zstd -q -o "$RUNNER_TEMP/kilo-darwin-signed.tar.zst"
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/kilo-darwin-signed.tar.zst" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/macos-zips"
+          for dir in @kilocode/cli-darwin-*; do
+            archive="kilo-${dir#@kilocode/cli-}.zip"
+            (cd "$dir/bin" && zip -q -X -r "$RUNNER_TEMP/macos-zips/$archive" ./*)
+          done
+          cd "$RUNNER_TEMP/macos-zips"
+          {
+            echo 'zips-sha256<<KILO_SIGNED_ZIPS'
+            shasum -a 256 kilo-darwin-*.zip
+            echo 'KILO_SIGNED_ZIPS'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/kilo-darwin-signed.tar.zst
+          archive: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kilo-cli-macos-zips
+          path: ${{ runner.temp }}/macos-zips/kilo-darwin-*.zip
+          compression-level: 0
+          if-no-files-found: error
+  # kilocode_change end
+  # kilocode_change start - EV-sign Windows binaries via Azure Key Vault.
+  # AzureSignTool is Windows-only, so signing runs on a Windows runner between
+  # build-cli and its consumers. Artifacts are immutable, so pack-signed-cli
+  # merges the signed exes into the build-cli dist and re-uploads it as
+  # kilo-cli-signed.tar.zst; all downstream jobs use that.
+  sign-cli-windows:
+    name: Sign CLI (Windows EV)
+    permissions:
+      contents: read
+      id-token: write # Authenticate to Azure Key Vault.
+    needs: [release-draft, build-cli]
+    runs-on: blacksmith-4vcpu-windows-2025
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli.tar.zst
+          path: ${{ runner.temp }}
+          skip-decompress: true
+
+      - name: Verify CLI dist
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.build-cli.outputs.cli-sha256 }}
+        run: |
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:RUNNER_TEMP 'kilo-cli.tar.zst')).Hash.ToLowerInvariant()
+          if (-not $env:EXPECTED -or $actual -cne $env:EXPECTED) {
+            Write-Output "::error::kilo-cli.tar.zst has digest $actual; build-cli recorded $env:EXPECTED"
+            exit 1
+          }
+
+      - name: Install zstd
+        shell: pwsh
+        run: |
+          if (-not (Get-Command zstd -ErrorAction SilentlyContinue)) {
+            choco install zstandard -y --no-progress
+          }
+
+      - name: Unpack CLI dist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          zstd -d --stdout "$env:RUNNER_TEMP\kilo-cli.tar.zst" | tar -xf - -C dist
+
+      - name: Install AzureSignTool
+        shell: pwsh
+        run: |
+          dotnet tool install --global AzureSignTool --version 8.0.0
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Az login
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows binaries with EV certificate
+        shell: bash
+        env:
+          AZURE_KEY_VAULT_URI: ${{ vars.AZURE_KEY_VAULT_URI }}
+          AZURE_CERT_NAME: ${{ vars.AZURE_CERT_NAME }}
+        run: |
+          # AzureSignTool requires an explicit auth option (-kva/-kvi/-kvm; there is no
+          # DefaultAzureCredential fallback). Mint a Key Vault token from the azure/login
+          # OIDC session and pass it via -kva.
+          token="$(az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv)"
+          for exe in dist/@kilocode/cli-windows-*/bin/kilo.exe; do
+            AzureSignTool sign -v \
+              -kvu "$AZURE_KEY_VAULT_URI" \
+              -kvc "$AZURE_CERT_NAME" \
+              -kva "$token" \
+              -tr http://timestamp.digicert.com \
+              -d "Kilo CLI" \
+              "$exe"
+          done
+
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          $kit = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory | Where-Object { $_.Name -match '^\d+\.' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $signtool = Join-Path $kit.FullName "x64\signtool.exe"
+          foreach ($exe in Get-ChildItem "dist\@kilocode\cli-windows-*\bin\kilo.exe") {
+            & $signtool verify /pa $exe.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      # Only the signed exes leave the Windows runner. Repacking the whole dist
+      # here would drop POSIX executable bits from the extensionless Unix
+      # binaries (Windows tar has no modes to preserve); pack-signed-cli merges
+      # this overlay into the original Linux-produced tarball instead.
+      - name: Pack signed Windows binaries
+        shell: bash
+        run: |
+          cd dist
+          # --force-local: git-bash tar reads $RUNNER_TEMP's "D:\..." colon as an
+          # rmt remote-tape "host:path" and dies with "Cannot connect to D".
+          tar --zstd --force-local -cf "$RUNNER_TEMP/kilo-windows-signed.tar.zst" ./@kilocode/cli-windows-*/bin/kilo.exe
+
+      # pack-signed-cli checks this digest before it merges the overlay. Out-File would end the line
+      # with CRLF on Windows, so outputs are written with LF only.
+      - name: Record signed Windows binaries digest
+        id: signed
+        shell: pwsh
+        run: |
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:RUNNER_TEMP 'kilo-windows-signed.tar.zst')).Hash.ToLowerInvariant()
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "sha256=$sha`n")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/kilo-windows-signed.tar.zst
+          archive: false
+
+      # Package the signed zips the release ships and record one sorted `<sha256>  <zip>` line per
+      # zip. sbom-cli-signed describes these zips, upload-cli uploads them and attest-cli attests
+      # them; each checks the zips against this list.
+      - name: Package signed Windows release zips
+        id: zips
+        shell: pwsh
+        run: |
+          $digests = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+          foreach ($dir in Get-ChildItem "dist\@kilocode\cli-windows-*" -Directory) {
+            $archive = "kilo-" + $dir.Name.Replace("cli-", "") + ".zip"
+            Compress-Archive -Path (Join-Path $dir.FullName "bin\*") -DestinationPath $archive -Force
+            $digests[$archive] = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          }
+          if ($digests.Count -eq 0) { throw "No signed Windows binaries to package" }
+          $names = [string[]]$digests.Keys
+          [Array]::Sort($names, [StringComparer]::Ordinal)
+          $list = foreach ($name in $names) { "$($digests[$name])  $name" }
+          # LF only: the runner keeps a CR inside a multiline value.
+          $output = @("sha256<<KILO_SIGNED_ZIPS") + $list + @("KILO_SIGNED_ZIPS")
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, ($output -join "`n") + "`n")
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kilo-cli-windows-zips
+          path: kilo-windows-*.zip
+          compression-level: 0
+          if-no-files-found: error
+    outputs:
+      sha256: ${{ steps.signed.outputs.sha256 }}
+      zips-sha256: ${{ steps.zips.outputs.sha256 }}
+
+  # Describe the exact signed macOS and Windows zips. Keep the Linux evidence
+  # from build-cli and write one manifest and checksum file for all platforms.
+  sbom-cli-signed:
+    name: Describe signed CLI archives
+    needs: [release-draft, build-cli, sign-cli-macos, sign-cli-windows]
+    permissions:
+      contents: read
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+
+      # Feeds the evidence that upload-cli publishes and attest-cli signs, so restore nothing
+      # from the shared dependency cache.
+      - uses: ./.github/actions/setup-bun
+        with:
+          cache: false
+
+      - uses: ./.github/actions/setup-sbom
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-sboms
+          path: ${{ runner.temp }}/evidence
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-windows-zips
+          path: ${{ runner.temp }}/signed-zips
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-macos-zips
+          path: ${{ runner.temp }}/signed-zips
+
+      - name: Verify CLI SBOM manifest
+        env:
+          EXPECTED: ${{ needs.build-cli.outputs.manifest-sha256 }}
+        run: |
+          actual="$(shasum -a 256 "$RUNNER_TEMP/evidence/cli-sbom-evidence.json" | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::cli-sbom-evidence.json has digest $actual; build-cli recorded ${EXPECTED:-none}"
+            exit 1
+          fi
+
+      # Verify each zip against the digest its signing job recorded before describing it.
+      - name: Describe signed CLI zips
+        id: sbom
+        env:
+          KILO_VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
+          SIGNED_ZIPS: |
+            ${{ needs.sign-cli-macos.outputs.zips-sha256 }}
+            ${{ needs.sign-cli-windows.outputs.zips-sha256 }}
+        run: |
+          bun packages/opencode/script/kilocode/signed-evidence.ts "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/signed-zips"
+          echo "manifest-sha256=$(shasum -a 256 "$RUNNER_TEMP/evidence/cli-sbom-evidence.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kilo-cli-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+    outputs:
+      manifest-sha256: ${{ steps.sbom.outputs.manifest-sha256 }}
+
+  # Merge signed Darwin packages and Windows executables into the Unix dist,
+  # preserving executable bits for the packages published from this tarball.
+  pack-signed-cli:
+    name: Pack signed CLI dist
+    needs:
+      - build-cli
+      - sign-cli-windows
+      - sign-cli-macos
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    if: github.repository == 'Kilo-Org/kilocode'
+    timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-windows-signed.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-darwin-signed.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - name: Verify CLI dist and signed overlays
+        env:
+          CLI_SHA256: ${{ needs.build-cli.outputs.cli-sha256 }}
+          WINDOWS_SHA256: ${{ needs.sign-cli-windows.outputs.sha256 }}
+          DARWIN_SHA256: ${{ needs.sign-cli-macos.outputs.sha256 }}
+        run: |
+          verify() {
+            actual="$(shasum -a 256 "/tmp/$1" | cut -d ' ' -f 1)"
+            if [ -z "$2" ] || [ "$actual" != "$2" ]; then
+              echo "::error::$1 has digest $actual; $3 recorded ${2:-none}"
+              exit 1
+            fi
+          }
+          verify kilo-cli.tar.zst "$CLI_SHA256" build-cli
+          verify kilo-windows-signed.tar.zst "$WINDOWS_SHA256" sign-cli-windows
+          verify kilo-darwin-signed.tar.zst "$DARWIN_SHA256" sign-cli-macos
+
+      - name: Merge signed binaries and repack
+        id: pack
+        run: |
+          mkdir -p dist
+          tar --zstd -xf /tmp/kilo-cli.tar.zst -C dist
+          tar --zstd -xf /tmp/kilo-windows-signed.tar.zst -C dist
+          tar --zstd -xf /tmp/kilo-darwin-signed.tar.zst -C dist
+          tar --zstd -cf "$RUNNER_TEMP/kilo-cli-signed.tar.zst" -C dist .
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/kilo-cli-signed.tar.zst" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/kilo-cli-signed.tar.zst
+          archive: false
+  # kilocode_change end
+
+  build-vscode:
+    # kilocode_change start - changesets reads commit and PR metadata for the VSIX changelog
+    permissions:
+      contents: read
+      pull-requests: read
+    # kilocode_change end
+    needs:
+      - build-cli
+      - pack-signed-cli # kilocode_change
+      - validate-cli-unix
+      - validate-cli-windows
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 60 # kilocode_change
+    if: github.repository == 'Kilo-Org/kilocode'
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        # kilocode_change start
+        with:
+          persist-credentials: false
+        # kilocode_change end
+
+      - uses: ./.github/actions/setup-bun
+        # kilocode_change start - job holds write scopes, so skip the shared dependency cache
+        with:
+          cache: false
+        # kilocode_change end
+
+      - uses: ./.github/actions/setup-sbom # kilocode_change - VSIX sidecars scan the packaged archive
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 # kilocode_change
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false # kilocode_change
+
+      - name: Install @vscode/vsce
+        run: bun install -g @vscode/vsce@4.1.1 # kilocode_change
+
+      # kilocode_change start - download into /tmp and extract the tar.zst packed by build-cli,
+      # then apply changesets so the packaged VSIX ships the current changelog
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-signed.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - name: Verify CLI dist
+        env:
+          EXPECTED: ${{ needs.pack-signed-cli.outputs.sha256 }}
+        run: |
+          actual="$(shasum -a 256 /tmp/kilo-cli-signed.tar.zst | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::kilo-cli-signed.tar.zst has digest $actual; pack-signed-cli recorded ${EXPECTED:-none}"
+            exit 1
+          fi
+
+      - name: Unpack CLI dist
+        run: |
+          mkdir -p packages/opencode/dist
+          tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C packages/opencode/dist
+
+      - name: Apply changesets to changelog
+        run: bun script/kilocode/changeset-version.ts
+        env:
+          KILO_VERSION: ${{ needs.build-cli.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+      # kilocode_change end
+      - name: Build VSIX packages
+        run: bun script/build.ts
+        working-directory: ./packages/kilo-vscode
+        env:
+          CLI_DIST_DIR: ../../packages/opencode/dist
+          KILO_VERSION: ${{ needs.build-cli.outputs.version }}
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          GH_REPO: ${{ github.repository }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }} # kilocode_change
+
+      # kilocode_change start - one `<sha256>  <file>` line per file in out/ (VSIXs, SBOM sidecars, manifest,
+      # checksums), sorted by file name. publish compares its download with the whole list.
+      - name: Record VSIX digests
+        id: vsix
+        working-directory: packages/kilo-vscode/out
+        run: |
+          set -euo pipefail
+          shopt -s dotglob
+          {
+            echo "sha256<<KILO_VSIX_SHA256"
+            shasum -a 256 -- * | LC_ALL=C sort -k 2
+            echo "KILO_VSIX_SHA256"
+          } >> "$GITHUB_OUTPUT"
+      # kilocode_change end
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 # kilocode_change
+        with:
+          name: kilo-vscode
+          path: packages/kilo-vscode/out
+    # kilocode_change start
+    outputs:
+      vsix-sha256: ${{ steps.vsix.outputs.sha256 }}
+    # kilocode_change end
+
+  # kilocode_change start - the version commit and tag of the release. This job runs the version bump,
+  # which installs packages and runs `changeset version`, so it holds no secret and no OIDC
+  # permission (only read access for the changelog's commit and pull request metadata). It packs the
+  # commit and tag into a git bundle; release-push checks the bundle and pushes it.
+  release-commit:
+    name: Write release commit
+    needs: release-draft
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      # The commit history of the dispatch commit without file contents: changesets looks up the
+      # commit that added each changeset, and the release commit check follows its links into the
+      # history. Only that history, not every branch and tag.
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          filter: blob:none
+
+      - name: Fetch the history of the dispatch commit
+        run: git fetch --quiet --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          cache: false # the bundle feeds a job that holds the Kilo Maintainer app key
+
+      - name: Write the release commit
+        id: commit
+        env:
+          KILO_VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun script/kilocode/release-bundle.ts "$RUNNER_TEMP/release-commit"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-commit
+          path: ${{ runner.temp }}/release-commit
+          if-no-files-found: error
+    outputs:
+      bundle-sha256: ${{ steps.commit.outputs.bundle-sha256 }}
+
+  # Creates the release commit on main and its tag, once every gate before publishing passed. It
+  # mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
+  # release-keys, main only) and runs only pinned actions from GitHub's actions organisation and this
+  # repository's code: Bun from setup-bun without installing packages, and
+  # script/kilocode/release-push.ts, which checks the bundle (release-check.ts), has GitHub create
+  # the release commit from the checked tree (GitHub signs what it creates; main refuses unsigned
+  # commits) and creates the tag. Read .github/actions/kilo-credentials/README.md before adding or
+  # moving a step.
+  release-push:
+    name: Create release commit
+    needs:
+      - release-draft
+      - build-cli
+      - upload-cli
+      - sign-cli-windows
+      - sbom-cli-signed
+      - build-vscode
+      - pack-signed-cli
+      - validate-cli-unix
+      - validate-cli-windows
+      - release-commit
+      - release-assets
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted because the job holds release keys; static egress for the org IP allow list.
+    environment: release-keys
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Abort a git transfer that stays below 1000 bytes/s for 30 s instead of hanging.
+      GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+      GIT_HTTP_LOW_SPEED_TIME: "30"
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/release-check.ts
+            /script/kilocode/release-push.ts
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-commit
+          path: ${{ runner.temp }}/release-commit
+
+      # The release commit check follows changelog links into the history of the dispatch commit.
+      # Fetched here (commits only) so that the job holds its keys for less time.
+      - name: Fetch the history of the dispatch commit
+        run: git fetch --quiet --no-tags --filter=tree:0 --unshallow origin "$GITHUB_SHA"
+
+      - name: Setup Git Committer
+        id: committer
+        uses: ./.github/actions/setup-git-committer
+        with:
+          repositories: kilocode
+          permission-contents: write
+      - name: Create the release commit and tag
+        id: push
+        env:
+          BUNDLE_SHA256: ${{ needs.release-commit.outputs.bundle-sha256 }}
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          BASE: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+        run: bun script/kilocode/release-push.ts "$RUNNER_TEMP/release-commit/release.bundle"
+    outputs:
+      commit: ${{ steps.push.outputs.commit }}
+
+  # Puts the VS Code packages on the draft release and checks that the draft holds exactly the CLI
+  # assets of the checked evidence manifest and the VS Code packages build-vscode recorded.
+  # Distribution evidence that a failed earlier run left on the draft is removed first. On a re-run
+  # after the release was published it uploads nothing and checks the published assets. Reading
+  # and writing a draft needs push access, so this job holds the job token with contents: write
+  # and runs only this repository's code (Bun from setup-bun, nothing installed).
+  release-assets:
+    name: Upload VS Code packages to draft
+    needs:
+      - release-draft
+      - build-cli
+      - upload-cli
+      - sign-cli-windows
+      - sbom-cli-signed
+      - build-vscode
+      - pack-signed-cli
+      - validate-cli-unix
+      - validate-cli-windows
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/draft-assets.ts
+            /script/kilocode/release-notes.ts
+            /script/kilocode/release.ts
+            /script/kilocode/sbom/artifact.ts
+            /script/kilocode/vsix-assets.ts
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-vscode
+          path: packages/kilo-vscode/out
+
+      - name: Verify VSIX packages
+        working-directory: packages/kilo-vscode/out
+        env:
+          EXPECTED: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: |
+          shopt -s dotglob
+          actual="$(shasum -a 256 -- * | LC_ALL=C sort -k 2)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The downloaded VS Code packages do not match the digests build-vscode recorded. Nothing was published."
+            printf 'expected:\n%s\nactual:\n%s\n' "$EXPECTED" "$actual"
+            exit 1
+          fi
+
+      - name: Upload VS Code packages to draft
+        env:
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VSIX_SHA256: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: bun script/kilocode/vsix-assets.ts packages/kilo-vscode/out "v$VERSION"
+
+      - name: Verify release assets
+        env:
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          CLI_MANIFEST_SHA256: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
+          VSIX_SHA256: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: bun script/kilocode/draft-assets.ts "v$VERSION"
+
+  # Packs and describes the CLI npm tarballs, pushes and describes the container images and writes
+  # the distribution evidence, on the pushed release tag. It installs packages, so it holds no
+  # OIDC permission and only read access to the repository (plus GHCR). It hands over the stage file
+  # and the evidence as the artifact publish-build (small; release-undraft and publish) and the npm
+  # tarballs as publish-tarballs (publish only), see script/kilocode/publish-stage.ts, and records
+  # the stage file's sha256.
+  publish-build:
+    name: Build packages and images
+    needs:
+      - release-draft
+      - build-cli
+      - sbom-cli-signed
+      - build-vscode
+      - pack-signed-cli
+      - release-push
+    runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted, as the publish job was for the image builds.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # Push to GHCR.
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          ref: refs/tags/v${{ needs.release-draft.outputs.version }}
+
+      - name: Verify the release tag
+        env:
+          COMMIT: ${{ needs.release-push.outputs.commit }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ -z "$COMMIT" ] || [ "$actual" != "$COMMIT" ]; then
+            echo "::error::The release tag checks out $actual; release-push pushed ${COMMIT:-nothing}. Nothing was published."
+            exit 1
+          fi
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          cache: false # the job pushes images, and its artifact feeds the publishing jobs
+
+      - uses: ./.github/actions/setup-sbom # npm and OCI sidecars scan the published bytes
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Restore nothing from the shared cache and run the binfmt image by digest (the action's
+      # default tag, latest on 2026-11-26).
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          cache-image: false
+          image: docker.io/tonistiigi/binfmt:latest@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+
+      # Restore nothing from the shared cache and run BuildKit by digest (buildx's default tag,
+      # buildx-stable-1 on 2026-11-26).
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          cache-binary: false
+          driver-opts: image=moby/buildkit:buildx-stable-1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-signed.tar.zst
+          path: /tmp
+          skip-decompress: true
+
+      - name: Verify CLI dist
+        env:
+          EXPECTED: ${{ needs.pack-signed-cli.outputs.sha256 }}
+        run: |
+          actual="$(shasum -a 256 /tmp/kilo-cli-signed.tar.zst | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::kilo-cli-signed.tar.zst has digest $actual; pack-signed-cli recorded ${EXPECTED:-none}. Nothing was published."
+            exit 1
+          fi
+
+      - name: Unpack CLI dist
+        run: |
+          mkdir -p packages/opencode/dist
+          tar --zstd -xf /tmp/kilo-cli-signed.tar.zst -C packages/opencode/dist
+
+      - name: Build packages and images
+        id: stage
+        env:
+          KILO_PUBLISH_STAGE: build
+          KILO_PUBLISH_DIR: ${{ runner.temp }}/publish-build
+          KILO_PUBLISH_TARBALLS: ${{ runner.temp }}/publish-tarballs
+          KILO_VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          SBOM_ENFORCE: ${{ vars.SBOM_ENFORCE }}
+          CLI_MANIFEST_SHA256: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
+          VSIX_SHA256: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: ./script/publish.ts
+
+      # Tarballs, zips and small JSON files: compression saves little and costs time.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-build
+          path: ${{ runner.temp }}/publish-build
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publish-tarballs
+          path: ${{ runner.temp }}/publish-tarballs
+          if-no-files-found: error
+          compression-level: 0
+    outputs:
+      stage-sha256: ${{ steps.stage.outputs.stage-sha256 }}
+
+  # Puts the distribution evidence on the draft, checks the complete draft (every expected asset,
+  # each with its recorded digest, nothing else) and only then publishes the GitHub release with its
+  # notes, from the changelogs of the release tag. No asset is uploaded after this, so the published
+  # release never changes. A re-run after the release was published uploads nothing: it checks the
+  # published assets and that the npm tarballs are the ones its evidence names. The job holds the job
+  # token with contents: write and runs only this repository's code (Bun from setup-bun, nothing
+  # installed).
+  release-undraft:
+    name: Publish GitHub release
+    needs:
+      - release-draft
+      - sbom-cli-signed
+      - build-vscode
+      - release-push
+      - release-assets
+      - publish-build
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          ref: refs/tags/v${{ needs.release-draft.outputs.version }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /packages/kilo-vscode/CHANGELOG.md
+            /packages/opencode/CHANGELOG.md
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/draft-assets.ts
+            /script/kilocode/publish-stage.ts
+            /script/kilocode/release-notes.ts
+            /script/kilocode/release-undraft.ts
+            /script/kilocode/release.ts
+            /script/kilocode/sbom/artifact.ts
+
+      - name: Verify the release tag
+        env:
+          COMMIT: ${{ needs.release-push.outputs.commit }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ -z "$COMMIT" ] || [ "$actual" != "$COMMIT" ]; then
+            echo "::error::The release tag checks out $actual; release-push pushed ${COMMIT:-nothing}. Nothing was published."
+            exit 1
+          fi
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publish-build
+          path: ${{ runner.temp }}/publish-build
+
+      - name: Publish the release
+        env:
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          PRE_RELEASE: ${{ inputs.pre_release }}
+          KILO_PUBLISH_SHA256: ${{ needs.publish-build.outputs.stage-sha256 }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          CLI_MANIFEST_SHA256: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
+          VSIX_SHA256: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: bun script/kilocode/release-undraft.ts "$RUNNER_TEMP/publish-build"
+  # kilocode_change end
+
+  publish:
+    # kilocode_change start - publishes the npm packages, the SDK, the plugin and the VS Code packages
+    # after release-undraft published the GitHub release, with OIDC (npm, VS Code Marketplace and
+    # Open VSX trusted publishing). It installs packages, so it holds only read access to the
+    # repository and no app token.
+    permissions:
+      contents: read
+      id-token: write # Trusted publishing to npm, VS Code Marketplace and Open VSX.
+    needs:
+      - release-draft
+      - build-vscode
+      - release-push
+      - publish-build
+      - release-undraft
+    # kilocode_change end
+    runs-on: ubuntu-24.04-8core-x64 # kilocode_change - GitHub-hosted publisher with static egress for the org IP allow list.
+    timeout-minutes: 30 # kilocode_change
+    environment: release # kilocode_change - VS Code Marketplace trusted publishing policy
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        # kilocode_change start - the pushed release tag: the built source plus the version commit
+        with:
+          persist-credentials: false
+          ref: refs/tags/v${{ needs.release-draft.outputs.version }}
+
+      - name: Verify the release tag
+        env:
+          COMMIT: ${{ needs.release-push.outputs.commit }}
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ -z "$COMMIT" ] || [ "$actual" != "$COMMIT" ]; then
+            echo "::error::The release tag checks out $actual; release-push pushed ${COMMIT:-nothing}. Nothing was published."
+            exit 1
+          fi
+        # kilocode_change end
+
+      - uses: ./.github/actions/setup-bun
+        # kilocode_change start - job publishes with OIDC, so skip the shared dependency cache
+        with:
+          cache: false
+        # kilocode_change end
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 # kilocode_change
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false # kilocode_change
+
+      - name: Install @vscode/vsce
+        run: bun install -g @vscode/vsce@4.1.1 # kilocode_change
+
+      # kilocode_change start - the VS Code packages build-vscode recorded and the npm tarballs
+      # publish-build packed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-vscode
+          path: packages/kilo-vscode/out
+
+      - name: Verify VSIX packages
+        working-directory: packages/kilo-vscode/out
+        env:
+          EXPECTED: ${{ needs.build-vscode.outputs.vsix-sha256 }}
+        run: |
+          shopt -s dotglob
+          actual="$(shasum -a 256 -- * | LC_ALL=C sort -k 2)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The downloaded VS Code packages do not match the digests build-vscode recorded. Nothing was published."
+            printf 'expected:\n%s\nactual:\n%s\n' "$EXPECTED" "$actual"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publish-build
+          path: ${{ runner.temp }}/publish-build
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: publish-tarballs
+          path: ${{ runner.temp }}/publish-tarballs
+      # kilocode_change end
+
+      - run: ./script/publish.ts
+        env:
+          KILO_PUBLISH_STAGE: npm # kilocode_change
+          KILO_PUBLISH_DIR: ${{ runner.temp }}/publish-build # kilocode_change
+          KILO_PUBLISH_TARBALLS: ${{ runner.temp }}/publish-tarballs # kilocode_change
+          KILO_PUBLISH_SHA256: ${{ needs.publish-build.outputs.stage-sha256 }} # kilocode_change
+          KILO_VERSION: ${{ needs.release-draft.outputs.version }}
+          KILO_RELEASE: ${{ needs.release-draft.outputs.release }}
+          KILO_PRE_RELEASE: ${{ inputs.pre_release }}
+          GH_REPO: ${{ github.repository }}
+          NPM_CONFIG_PROVENANCE: true
+
+  # kilocode_change start - stable releases update the AUR package kilo-bin and the Homebrew formula
+  # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key from the STS
+  # bundle and mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release, which
+  # needs environment release-keys (main only) and id-token: write. STS tells jobs apart only by
+  # their environment, so only release-push, package-managers and jetbrains-pin use release-keys,
+  # and each runs only pinned actions from GitHub's actions organisation and this repository's code:
+  # none installs packages. Read .github/actions/kilo-credentials/README.md before adding or moving a
+  # step.
+  package-managers:
+    name: Update AUR and Homebrew
+    needs: [release-draft, sbom-cli-signed, publish]
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != '' && !inputs.pre_release
+    runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted because the job holds release keys; static egress for the org IP allow list.
+    environment: release-keys
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/kilo-credentials/
+            /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
+            /script/kilocode/package-managers.ts
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kilo-cli-evidence
+          path: ${{ runner.temp }}/evidence
+
+      # The recipes take digests from the final evidence, including signed Darwin archives.
+      - name: Verify package recipe manifest
+        env:
+          EXPECTED: ${{ needs.sbom-cli-signed.outputs.manifest-sha256 }}
+          MANIFEST: ${{ runner.temp }}/evidence/cli-sbom-evidence.json
+        run: |
+          actual="$(sha256sum < "$MANIFEST" | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::cli-sbom-evidence.json has digest $actual; sbom-cli-signed recorded ${EXPECTED:-none}. Nothing was updated."
+            exit 1
+          fi
+
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-release
+          secrets: KILOCODE_AUR_KEY
+
+      # Also sets the git identity of the AUR and Homebrew commits.
+      - name: Setup Git Committer
+        id: committer
+        uses: ./.github/actions/setup-git-committer
+        with:
+          repositories: homebrew-tap
+          permission-contents: write
+      - name: Update AUR
+        env:
+          AUR_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_AUR_KEY_FILE }}
+          MANIFEST: ${{ runner.temp }}/evidence/cli-sbom-evidence.json
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          # Read-only, to tell a re-run of an older release from a recipe that is wrongly ahead.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node script/kilocode/package-managers.ts aur "$MANIFEST" "$VERSION"
+
+      # Runs even when the AUR update failed; either failure fails the job.
+      - name: Update Homebrew
+        if: ${{ !cancelled() && steps.committer.conclusion == 'success' }}
+        env:
+          MANIFEST: ${{ runner.temp }}/evidence/cli-sbom-evidence.json
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node script/kilocode/package-managers.ts homebrew "$MANIFEST" "$VERSION"
+
+      - name: Remove key files
+        if: always()
+        env:
+          AUR_KEY_FILE: ${{ steps.creds.outputs.KILOCODE_AUR_KEY_FILE }}
+        run: rm -f -- "$AUR_KEY_FILE"
+
+  # Opens or updates the pull request that bumps the JetBrains CLI pin to this release, once the
+  # release and its assets are public. A pull request opened with the job token starts no checks, so
+  # it mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release (environment
+  # release-keys) and runs only pinned actions from GitHub's actions organisation and this
+  # repository's code: Bun from setup-bun without installing packages, and set-pin.ts, which imports
+  # only Bun and Node built-ins and script/kilocode/jetbrains-version.ts. Read
+  # .github/actions/kilo-credentials/README.md before adding or moving a step. A failure leaves the
+  # release as it is and reports a warning, as before.
+  jetbrains-pin:
+    name: Open JetBrains CLI pin PR
+    needs: [release-draft, publish]
+    if: github.repository == 'Kilo-Org/kilocode' && needs.release-draft.outputs.release != ''
+    runs-on: ubuntu-24.04-8core-x64 # GitHub-hosted because the job holds release keys; static egress for the org IP allow list.
+    environment: release-keys
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Abort a git transfer that stays below 1000 bytes/s for 30 s instead of hanging.
+      GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+      GIT_HTTP_LOW_SPEED_TIME: "30"
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/setup-bun/
+            /.github/actions/setup-git-committer/
+            /.github/actions/sts-github-app-token/
+            /.kilo/skills/release-jetbrains/script/pin-common.ts
+            /.kilo/skills/release-jetbrains/script/set-pin.ts
+            /script/kilocode/bun.json
+            /script/kilocode/bun.ts
+            /script/kilocode/jetbrains-version.ts
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      - name: Setup Git Committer
+        id: committer
+        uses: ./.github/actions/setup-git-committer
+        with:
+          repositories: kilocode
+          permission-contents: write
+          permission-pull-requests: write
+      # A failure only warns: the release is complete at this point.
+      - name: Open the JetBrains CLI pin bump PR
+        env:
+          GH_TOKEN: ${{ steps.committer.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release-draft.outputs.version }}
+          PRE_RELEASE: ${{ inputs.pre_release }}
+        run: |
+          args=(--version "$VERSION" --pr)
+          if [ "$PRE_RELEASE" = "true" ]; then args+=(--pre-release); fi
+          rc=0
+          out="$(bun .kilo/skills/release-jetbrains/script/set-pin.ts "${args[@]}" 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning title=JetBrains CLI pin bump PR failed::Release completed, but the JetBrains CLI pin bump PR was not created (exit $rc). Check the log above and create it manually if needed."
+            exit 0
+          fi
+          url="$(printf '%s\n' "$out" | grep -oE 'https://github\.com/[^ ]+/pull/[0-9]+' | head -n 1 || true)"
+          if [ -n "$url" ]; then echo "::notice title=JetBrains CLI pin bump PR::$url"; fi
+  # kilocode_change end
+  # kilocode_change start - check VS Code Marketplace trusted publishing without
+  # building or publishing anything. Exchanges the GitHub OIDC token for a
+  # Marketplace credential exactly as `vsce publish --oidc` does, then checks
+  # that the credential may publish as kilocode. Runs only curl and jq from the
+  # runner image, no third-party packages.
+  oidc-check:
+    name: Check Marketplace trusted publishing
+    if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: release
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Exchange OIDC token and verify publisher access
+        run: |
+          set -euo pipefail
+          umask 077
+          # Tokens go to curl through --config on stdin, never on its command line.
+          oidc="$(curl --fail --silent --show-error --get --config - \
+            --header "Accept: application/json" \
+            --data-urlencode "audience=marketplace.visualstudio.com" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" <<EOF | jq -r '.value // empty'
+          header = "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          EOF
+          )"
+          if [ -z "$oidc" ]; then
+            echo "::error::GitHub returned no OIDC token"
+            exit 1
+          fi
+          echo "::add-mask::$oidc"
+          echo "OIDC token received"
+
+          body="$RUNNER_TEMP/marketplace-token.json"
+          status="$(curl --silent --show-error --output "$body" --write-out '%{http_code}' \
+            --request POST --config - \
+            --header "Accept: application/json" \
+            --header "Content-Type: application/json" \
+            --header "User-Agent: vsce" \
+            --data '{"publisherName":"kilocode"}' \
+            "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1" <<EOF
+          header = "Authorization: FederatedToken $oidc"
+          EOF
+          )"
+          echo "Marketplace token exchange: HTTP $status"
+          credential="$(jq -r '.credential // empty' "$body" 2>/dev/null || true)"
+          if [ "$status" != "200" ] || [ -z "$credential" ]; then
+            message="$(jq -j '.message // empty' "$body" 2>/dev/null | tr '\r\n' '  ' | cut -c1-300 || true)"
+            rm -f "$body"
+            echo "::error::Marketplace returned no credential${message:+: $message}"
+            exit 1
+          fi
+          rm -f "$body"
+          echo "::add-mask::$credential"
+          echo "credential received"
+
+          # The same request as `vsce verify-pat kilocode` (vsce 4.1.x): the publisher's role assignments answer 200
+          # when the credential holds any role on it (Creator, Owner, Contributor, Reader) and 403 otherwise.
+          roles="$RUNNER_TEMP/marketplace-roles.json"
+          status="$(curl --silent --show-error --output "$roles" --write-out '%{http_code}' --config - \
+            --header "Accept: application/json;api-version=3.2-preview.1" \
+            --header "User-Agent: vsce" \
+            "https://marketplace.visualstudio.com/_apis/securityroles/scopes/gallery.publisher/roleassignments/resources/kilocode" <<EOF
+          user = "OAuth:$credential"
+          EOF
+          )"
+          echo "Marketplace publisher role check: HTTP $status"
+          if [ "$status" != "200" ]; then
+            message="$(jq -j '.message // empty' "$roles" 2>/dev/null | tr '\r\n' '  ' | cut -c1-300 || true)"
+            rm -f "$roles"
+            echo "::error::The Marketplace credential has no role on publisher kilocode${message:+: $message}"
+            exit 1
+          fi
+          rm -f "$roles"
+          echo "The Marketplace credential may publish as kilocode"
+  # kilocode_change end
