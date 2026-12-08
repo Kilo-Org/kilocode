@@ -35,7 +35,7 @@ export type SlashDeps = {
 
 export async function dispatchSlash(input: SlashInput, deps: SlashDeps) {
   const entry = input.entry
-  if (entry.kind === "action") return entry.run()
+  if (entry.kind === "action") return entry.run(input.args)
   const sessionID = await deps.session()
   // A command with its own model switches the session to it on the server. Everything else runs on the session
   // model, so that must be the model the composer shows, reasoning variant included.
