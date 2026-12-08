@@ -9,7 +9,7 @@ Kilo Desktop is distributed as a native installer for your operating system. Dow
 
 ## System requirements
 
-- **Operating system:** macOS (Apple Silicon), Windows (`x64` or `ARM64`), or Linux (`x64` or `ARM64`).
+- **Operating system:** macOS (Apple Silicon), Windows (`x64` or `ARM64`), or Linux (`x64` or `ARM64`). On Linux, use the `.deb` package for Debian and Ubuntu, or the `.rpm` package for Fedora 35 or later, RHEL 9, and compatible distributions such as Rocky Linux and AlmaLinux. The RPM needs glibc 2.34 or later, so RHEL 8 and openSUSE Leap 15 aren't supported.
 - **Account (optional):** a [Kilo account](/docs/desktop/settings/ai#ai-providers) to use models through the Kilo Gateway, notebooks, and conda environments. Without one, you can use your own provider API keys or a [local model](/docs/desktop/features/local-inference).
 
 ## Install the app
@@ -17,6 +17,8 @@ Kilo Desktop is distributed as a native installer for your operating system. Dow
 1. Download the [Kilo Desktop installer](https://kilo.ai/install) for your platform.
 2. Run the installer and follow the prompts.
 3. Launch Kilo Desktop.
+
+On Fedora or RHEL, install the RPM with `sudo dnf install ./kilo-desktop-<version>-1.<arch>.rpm`. The RPM isn't signed, so dnf may warn that it can't verify the package.
 
 ## Optional dependencies
 
@@ -31,7 +33,7 @@ Some capabilities rely on tools already installed on your system:
 Kilo Desktop checks for updates on its own, and you can check anytime with **Check for updates** in [Settings → About](/docs/desktop/settings/general#about).
 
 - **macOS and Windows** — updates download in the background. When one is ready, select **Restart to update** in the sidebar or in **About** to install it.
-- **Linux** — Kilo Desktop checks for updates but doesn't install them. When one is available, the sidebar shows **Update available** and **About** shows a **Download** button that opens the new `.deb` package in your browser. Install it with your package manager.
+- **Linux** — Kilo Desktop checks for updates but doesn't install them. When one is available, the sidebar shows **Update available** and **About** shows a **Download** button that opens the new package in your browser, in the format you installed (`.deb` or `.rpm`). Install it with your package manager.
 
 ## After installing
 
