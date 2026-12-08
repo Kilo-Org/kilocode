@@ -141,7 +141,7 @@ export interface AccountClient {
   ): Promise<GatewayMint>
   invalidate?(grant: Grant, mint: GatewayMint): void
   revoke(refresh: string, signal: AbortSignal): Promise<void>
-  forget(): void
+  forget(refresh?: string): void
 }
 
 export type LocalAccount = {
@@ -272,16 +272,21 @@ export function createManagedAccount(
   }
 
   // The issuer just told us this exact grant is dead (`invalid_grant` on a mint). The warm profile session of
-  // that same account must not outlive the news: drop it (and every mint) so the next status/profile read
-  // revalidates against the issuer instead of reporting a stale signed-in account. Runs even with nothing
+  // that same account must not outlive the news: drop it (and this grant's mints) so the next status/profile
+  // read revalidates against the issuer instead of reporting a stale signed-in account. Runs even with nothing
   // cached — the oauth client may still hold mints — and bumps the generation so an in-flight read that
   // started before the news cannot write `cached` back (every cache write is owner/generation-checked).
-  function evictInactive(error: unknown, oauth: AccountClient, handle: string) {
+  // Fenced on the durable handle: if another process already published a replacement account (whose first
+  // read cleared our cache), this stale rejection must not bump the generation or forget mints under it.
+  async function evictInactive(error: unknown, oauth: AccountClient, refresh: string, handle: string) {
     if (classify(error) !== "inactive") return
+    if (cached !== undefined && cached.handle !== handle) return
+    const live = await local.handle().catch(() => undefined)
+    if (live === undefined || live.revoking || live.handle !== handle) return
     if (cached !== undefined && cached.handle !== handle) return
     cached = undefined
     generation++
-    oauth.forget()
+    oauth.forget(refresh)
   }
 
   async function snapshot(signal: AbortSignal) {
@@ -729,8 +734,8 @@ export function createManagedAccount(
       const { oauth, grant, handle } = account
       assertOwner(owner, version)
       const check = () => durableFence(handle, owner, version)
-      const session = await oauth.profileSession(grant, signal, check).catch((error: unknown) => {
-        evictInactive(error, oauth, handle)
+      const session = await oauth.profileSession(grant, signal, check).catch(async (error: unknown) => {
+        await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })
       await check()
@@ -755,8 +760,8 @@ export function createManagedAccount(
       assertOwner(owner, version)
       const { oauth, grant, handle } = account
       const check = () => durableFence(handle, owner, version)
-      const value = await oauth.balance(grant, signal, check).catch((error: unknown) => {
-        evictInactive(error, oauth, handle)
+      const value = await oauth.balance(grant, signal, check).catch(async (error: unknown) => {
+        await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })
       await check()
@@ -808,8 +813,8 @@ export function createManagedAccount(
     const { oauth, grant, handle } = account
     const mint = await oauth
       .authorizeGateway(grant, request, signal, () => durableFence(handle, owner, version))
-      .catch((error: unknown) => {
-        evictInactive(error, oauth, handle)
+      .catch(async (error: unknown) => {
+        await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })
     if (version === generation && cached?.handle !== handle) cached = account

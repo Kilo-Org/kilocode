@@ -487,17 +487,7 @@ export function client(
         throw new GatewayReauthorizationRequired()
       }
       if (error instanceof OAuthError && error.code === "invalid_grant") {
-        // This grant is dead at the issuer: no cached or in-flight mint for IT can be trusted again in this
-        // process. Scope the invalidation to this grant's refresh — the shared client outlives account
-        // replacements, and a concurrent mint for a different grant must survive this grant's rejection.
-        // (The epoch stays reserved for forget(), which distrusts every grant.)
-        for (const id of minted.keys()) if (id.endsWith("|" + grant.refresh)) minted.delete(id)
-        for (const [id, entry] of minting) {
-          if (!id.endsWith("|" + grant.refresh)) continue
-          entry.invalidated = true
-          entry.controller.abort()
-          minting.delete(id)
-        }
+        evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       }
       throw error
@@ -657,7 +647,20 @@ export function client(
     minted.delete(id)
   }
 
-  function forget() {
+  // Drops one grant's cached and in-flight mints. Scoped to the refresh identity: this client outlives account
+  // replacements, and a dead grant's eviction must never touch its replacement's mints.
+  function evictGrant(refresh: string) {
+    for (const id of minted.keys()) if (id.endsWith("|" + refresh)) minted.delete(id)
+    for (const [id, entry] of minting) {
+      if (!id.endsWith("|" + refresh)) continue
+      entry.invalidated = true
+      entry.controller.abort()
+      minting.delete(id)
+    }
+  }
+
+  function forget(refresh?: string) {
+    if (refresh !== undefined) return evictGrant(refresh)
     epoch++
     minted.clear()
     for (const flight of minting.values()) flight.controller.abort()
