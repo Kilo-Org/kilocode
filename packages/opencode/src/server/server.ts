@@ -81,7 +81,17 @@ export async function openapi() {
 export let url: URL | undefined
 
 export async function listen(opts: ListenOptions): Promise<Listener> {
-  const listener = await Effect.runPromise(listenEffect(opts))
+  return runListener(listenEffect(opts)) // kilocode_change
+}
+
+// kilocode_change start - only the private managed TUI listener bypasses the legacy 4096 preference
+export function listenEphemeralLoopback(): Promise<Listener> {
+  return runListener(listenEffect({ port: 0, hostname: "127.0.0.1" }, true))
+}
+
+async function runListener(effect: Effect.Effect<EffectListener, unknown>): Promise<Listener> {
+  const listener = await Effect.runPromise(effect)
+  // kilocode_change end
   return {
     hostname: listener.hostname,
     port: listener.port,
@@ -91,23 +101,23 @@ export async function listen(opts: ListenOptions): Promise<Listener> {
   }
 }
 
-const listenEffect: (opts: ListenOptions) => Effect.Effect<EffectListener, unknown> = Effect.fn("Server.listen")(
-  function* (opts: ListenOptions) {
-    const state = yield* startWithPortFallback(opts)
-    const address = yield* tcpAddress(state)
-    const listenerUrl = makeURL(opts.hostname, address.port)
-    const unpublishMdns = yield* setupMdns(opts, address.port, state.scope)
-    url = listenerUrl
+// kilocode_change start
+const listenEffect = Effect.fn("Server.listen")(function* (opts: ListenOptions, ephemeral = false) {
+  const state = yield* (ephemeral ? startListener(opts, 0) : startWithPortFallback(opts))
+  const address = yield* tcpAddress(state)
+  const listenerUrl = makeURL(opts.hostname, address.port)
+  const unpublishMdns = yield* setupMdns(opts, address.port, state.scope)
+  url = listenerUrl
 
-    return {
-      hostname: opts.hostname,
-      port: address.port,
-      url: listenerUrl,
-      urls: serverUrls(opts.hostname, address.port), // kilocode_change
-      stop: yield* makeStop(state, unpublishMdns, listenerUrl),
-    }
-  },
-)
+  return {
+    hostname: opts.hostname,
+    port: address.port,
+    url: listenerUrl,
+    urls: serverUrls(opts.hostname, address.port),
+    stop: yield* makeStop(state, unpublishMdns, listenerUrl),
+  } satisfies EffectListener
+})
+// kilocode_change end
 
 function listenerLayer(opts: ListenOptions, port: number) {
   return HttpRouter.serve(HttpApiApp.createListenerRoutes(opts), {
