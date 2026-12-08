@@ -163,6 +163,48 @@ test("a mint invalidated in flight rejects instead of handing its bearer to the 
   expect(receiverCalls).toBe(1)
 })
 
+test("a delayed invalid_grant for one grant neither rejects nor evicts a concurrent mint for its replacement", async () => {
+  const sidB = randomUUID()
+  const subB = "synthetic-replacement"
+  const grantB = {
+    sid: sidB,
+    sub: subB,
+    key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+    refresh: refreshOf(sidB),
+  }
+  let mintsB = 0
+  let receiversB = 0
+  let releaseB = () => {}
+  const enteredB = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("refresh_token") === grant.refresh) return Response.json({ error: "invalid_grant" }, { status: 400 })
+        mintsB++
+        if (mintsB === 1) {
+          enteredB.resolve()
+          await new Promise<void>((resolve) => (releaseB = resolve))
+        }
+        return tokens(undefined, { sub: subB, sid: sidB })
+      }
+      receiversB++
+      return Response.json({ user: { id: subB, email: "replacement@example.invalid", name: null } })
+    }),
+  )
+  const heldB = oauth.profile(grantB, signal)
+  await enteredB.promise
+  // The old grant's rejection lands while the replacement grant's mint is still in flight.
+  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  releaseB()
+  expect(await heldB).toEqual({ email: "replacement@example.invalid", name: null })
+  expect(receiversB).toBe(1)
+  await oauth.profile(grantB, signal)
+  expect(mintsB).toBe(1)
+  expect(receiversB).toBe(2)
+})
+
 function proof(request: Request) {
   const [header, claims, signature] = (request.headers.get("DPoP") ?? "").split(".")
   if (!header || !claims || !signature) throw new Error("Missing DPoP proof")

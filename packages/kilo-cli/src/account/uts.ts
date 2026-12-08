@@ -452,7 +452,7 @@ export function client(
 
   type Destination = "" | "/balance" | "gateway"
   type Mint = GatewayMint
-  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
+  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object>; invalidated: boolean }
   const minted = new Map<string, Mint>()
   const minting = new Map<string, Flight>()
   let epoch = 0
@@ -487,14 +487,15 @@ export function client(
         throw new GatewayReauthorizationRequired()
       }
       if (error instanceof OAuthError && error.code === "invalid_grant") {
-        // The grant is dead at the issuer: no cached or in-flight mint for it can be trusted again in this
-        // process. Bumping the epoch also stops a concurrent mint that still completes from repopulating
-        // `minted` (its start epoch no longer matches), and aborting its flight stops the request itself.
-        epoch++
+        // This grant is dead at the issuer: no cached or in-flight mint for IT can be trusted again in this
+        // process. Scope the invalidation to this grant's refresh — the shared client outlives account
+        // replacements, and a concurrent mint for a different grant must survive this grant's rejection.
+        // (The epoch stays reserved for forget(), which distrusts every grant.)
         for (const id of minted.keys()) if (id.endsWith("|" + grant.refresh)) minted.delete(id)
-        for (const [id, flight] of minting) {
+        for (const [id, entry] of minting) {
           if (!id.endsWith("|" + grant.refresh)) continue
-          flight.controller.abort()
+          entry.invalidated = true
+          entry.controller.abort()
           minting.delete(id)
         }
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
@@ -525,25 +526,31 @@ export function client(
     let flight = minting.get(id)
     if (!flight) {
       const start = epoch
-      const controller = new AbortController()
-      const promise = mint(grant, path, controller.signal).then((value) => {
-        // Invalidated while in flight (invalid_grant elsewhere, or forget()): the decoded bearer belongs to a
-        // grant this process no longer trusts, so the waiter must not receive it at all.
-        if (start !== epoch)
-          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
-        minted.set(id, value)
-        return value
-      })
-      flight = { promise, controller, waiters: new Set() }
-      minting.set(id, flight)
-      void promise.then(
+      const pending = Promise.withResolvers<Mint>()
+      const entry: Flight = { promise: pending.promise, controller: new AbortController(), waiters: new Set(), invalidated: false }
+      minting.set(id, entry)
+      void mint(grant, path, entry.controller.signal).then(
+        (value) => {
+          // Invalidated while in flight (this grant rejected elsewhere, or forget()): the decoded bearer
+          // belongs to a grant this process no longer trusts, so the waiter must not receive it at all.
+          if (entry.invalidated || start !== epoch) {
+            pending.reject(new AccountError("Kilo sign-in is inactive; run account logout before signing in again"))
+            return
+          }
+          minted.set(id, value)
+          pending.resolve(value)
+        },
+        (error: unknown) => pending.reject(error),
+      )
+      void pending.promise.then(
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
       )
+      flight = entry
     }
     const token = {}
     flight.waiters.add(token)
