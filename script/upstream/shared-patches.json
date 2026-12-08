@@ -2,8 +2,8 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 206,
-    "markedLines": 5213,
-    "unmarkedLines": 889,
+    "markedLines": 5221,
+    "unmarkedLines": 890,
     "deletedFiles": 0
   },
   "files": {
@@ -377,11 +377,11 @@
     },
     "packages/core/src/tool/plugin/shell.ts": {
       "rung": 4,
-      "seam": "Two additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default."
+      "seam": "Three additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default. (3) Pass the resolved shell interpreter as `metadata.shell` on the permission assert: a plugin cannot see the interpreter the tool actually selected, and the organization policy evaluates its shell profile against that interpreter. The field is additive; every upstream permission decision ignores it."
     },
     "packages/core/test/tool-shell.test.ts": {
       "rung": 4,
-      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
+      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The shell parity test also asserts that the permission boundary receives the resolved interpreter as `metadata.shell`, which the organization policy evaluates its shell profile against. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
     },
     "packages/core/src/plugin/sdk.ts": {
       "rung": 3,

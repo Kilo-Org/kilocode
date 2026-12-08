@@ -5,7 +5,12 @@ import { loginFlow, openAccountBrowser } from "./browser"
 import { AccountError, client, type Grant, type PolicyGrant } from "./uts"
 import { canonicalLegacyDatabase, cleanupLegacyDatabase, readLegacyCleanup, selectLegacyDatabase } from "./legacy"
 import { accountLocation } from "./location"
-import { createManagedAccount, ManagedAccountError } from "./managed"
+import {
+  createManagedAccount,
+  ManagedAccountError,
+  type ManagedOrganizationInteraction,
+  type ManagedSetOrganizationResult,
+} from "./managed"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
@@ -63,7 +68,20 @@ function managedErrorMessage(error: ManagedAccountError, binary: string) {
   return "Kilo organization selection failed (" + error.reason + ")"
 }
 
-export async function runAccount(args: string[], binary: string): Promise<number> {
+/** The one managed-account operation the standalone command runs, injectable so a test owns the store. */
+interface OrganizationSelector {
+  readonly setOrganization: (
+    organization: string | null,
+    signal?: AbortSignal,
+    interaction?: ManagedOrganizationInteraction,
+  ) => Promise<ManagedSetOrganizationResult>
+}
+
+export interface AccountServices {
+  readonly createManagedAccount?: () => OrganizationSelector
+}
+
+export async function runAccount(args: string[], binary: string, services: AccountServices = {}): Promise<number> {
   const usage = usageFor(binary)
   const parsed = parseAccountArgs(args)
   if (parsed.kind === "help") {
@@ -82,11 +100,20 @@ export async function runAccount(args: string[], binary: string): Promise<number
   try {
     const { signal } = cancel
     if (action === "select-organization") {
-      await createManagedAccount().setOrganization(org ?? null, signal, {
+      const managed = (services.createManagedAccount ?? createManagedAccount)()
+      const result = await managed.setOrganization(org ?? null, signal, {
         display: () => console.log("Complete organization selection in your browser."),
         open: openAccountBrowser,
       })
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
+      // The selection committed durably even when retiring the previous grant is still pending: say so instead
+      // of hiding it, and name the command that retries the revocation.
+      if (result.revocationPending)
+        console.error(
+          "The organization switched, but the previous organization grant could not be revoked; run " +
+            binary +
+            " account logout to retry the revocation",
+        )
       return 0
     }
     const { dir, env } = accountLocation()

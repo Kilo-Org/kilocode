@@ -72,6 +72,52 @@ describe("KiloEmbedder", () => {
     })
   })
 
+  test("keeps a pinned managed base URL verbatim instead of the legacy gateway rewrite", () => {
+    const seen: unknown[] = []
+    setOpenAIConstructorHook((cfg) => seen.push(cfg))
+    new KiloEmbedder({
+      apiKey: "managed-token",
+      baseUrl: "https://staging-app.kilo.ai/api/v1",
+      pinned: true,
+      modelId: "mistralai/mistral-embed-2312",
+    })
+    expect((seen[0] as { baseURL: string }).baseURL).toBe("https://staging-app.kilo.ai/api/v1/")
+  })
+
+  test("fails the request closed when the token provider answers nothing or throws", async () => {
+    const configs: { fetch?: typeof fetch }[] = []
+    setOpenAIConstructorHook((cfg) => configs.push(cfg as { fetch?: typeof fetch }))
+    let answer: () => Promise<string | undefined> = async () => undefined
+    new KiloEmbedder({
+      apiKey: "managed-account",
+      tokenProvider: () => answer(),
+      modelId: "mistralai/mistral-embed-2312",
+    })
+    const transport = configs[0]?.fetch
+    if (!transport) throw new Error("expected the embedder to install a reminting transport")
+    let fetches = 0
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => {
+      fetches++
+      return Response.json({ data: [] })
+    }) as typeof fetch
+    try {
+      await expect(transport("https://gateway.example.invalid/embeddings", { method: "POST" })).rejects.toThrow(
+        "The Kilo Gateway bearer is unavailable for this embedding request.",
+      )
+      answer = async () => {
+        throw new Error("mint failed")
+      }
+      await expect(transport("https://gateway.example.invalid/embeddings", { method: "POST" })).rejects.toThrow(
+        "The Kilo Gateway bearer is unavailable for this embedding request.",
+      )
+    } finally {
+      globalThis.fetch = original
+    }
+    // A failed mint must never fall back to the starting bearer, so the request never reached the network.
+    expect(fetches).toBe(0)
+  })
+
   test("mints a fresh bearer at every embedding HTTP request when a token provider is set", async () => {
     const configs: { fetch?: typeof fetch }[] = []
     setOpenAIConstructorHook((cfg) => configs.push(cfg as { fetch?: typeof fetch }))

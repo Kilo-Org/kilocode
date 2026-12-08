@@ -187,7 +187,14 @@ test("the kilo embedder demand-mints a managed bearer and loads the embedding ca
   })
   const baseURL = `${server.url.origin}/api/v1`
   const provider: KiloGatewayAccounts.Provider = {
-    read: () => Effect.succeed({ server: server.url.origin, baseURL, organizationID: null, key: "managed-version" }),
+    read: () =>
+      Effect.succeed({
+        server: server.url.origin,
+        baseURL,
+        organizationID: null,
+        key: "managed-version",
+        managed: true,
+      }),
     mint: (purpose) => Effect.succeed(purpose === "gateway" ? "managed-token" : undefined),
   }
   const gateway = process.env.KILO_AI_GATEWAY_URL
@@ -256,8 +263,27 @@ test("effectiveIndexingConfig pins the managed bearer to the account gateway and
     organizationID: "org-1",
     accountVersion: "v1",
   }
-  expect(effectiveIndexingConfig({ enabled: true, provider: "openai" }, unavailable, managedIdentity)?.enabled).toBe(false)
+  expect(effectiveIndexingConfig({ enabled: true, provider: "openai" }, unavailable, managedIdentity)?.enabled).toBe(
+    false,
+  )
   expect(effectiveIndexingConfig({ enabled: true, provider: "kilo" }, unavailable, managedIdentity)?.enabled).toBe(true)
+  // Only the managed account's pinned transport is exempt: a user key or custom base URL is client BYOK.
+  expect(
+    effectiveIndexingConfig(
+      { enabled: true, provider: "kilo", kilo: { apiKey: "user-key" } },
+      unavailable,
+      managedIdentity,
+    )?.enabled,
+  ).toBe(false)
+  expect(
+    effectiveIndexingConfig(
+      { enabled: true, provider: "kilo", kilo: { baseUrl: "https://user.example.test" } },
+      unavailable,
+      managedIdentity,
+    )?.enabled,
+  ).toBe(false)
+  // No account means no managed transport, so even the Kilo provider is blocked while policy is unverified.
+  expect(effectiveIndexingConfig({ enabled: true, provider: "kilo" }, unavailable, undefined)?.enabled).toBe(false)
 
   const byokOff: OrganizationPolicySnapshot = {
     state: "active",
@@ -269,21 +295,42 @@ test("effectiveIndexingConfig pins the managed bearer to the account gateway and
     validatedAt: 1_000,
     expiresAt: 61_000,
   }
-  expect(effectiveIndexingConfig({ enabled: true, provider: "ollama" }, byokOff, managedIdentity, 2_000)?.enabled).toBe(false)
-  expect(effectiveIndexingConfig({ enabled: true, provider: "kilo" }, byokOff, managedIdentity, 2_000)?.enabled).toBe(true)
+  // The implicit default resolves to Kilo and is pinned after resolution; a personal org removes the user's.
+  expect(
+    effectiveIndexingConfig({ enabled: true }, personal, { ...managedIdentity, organizationID: null }),
+  ).toMatchObject({
+    provider: "kilo",
+    kilo: { baseUrl: "https://pinned.gateway.test/api/v1" },
+  })
+  expect(
+    effectiveIndexingConfig(
+      { enabled: true, provider: "kilo", kilo: { organizationId: "user-org" } },
+      personal,
+      managedIdentity,
+    )?.kilo,
+  ).toEqual({ baseUrl: "https://pinned.gateway.test/api/v1", organizationId: "org-1" })
+  expect(effectiveIndexingConfig({ enabled: true, provider: "ollama" }, byokOff, managedIdentity, 2_000)?.enabled).toBe(
+    false,
+  )
+  expect(effectiveIndexingConfig({ enabled: true, provider: "kilo" }, byokOff, managedIdentity, 2_000)?.enabled).toBe(
+    true,
+  )
   // An expired policy is unverified policy: non-Kilo embedders stop until it refreshes.
   const expired: OrganizationPolicySnapshot = { ...byokOff, flags: policyFlags }
-  expect(effectiveIndexingConfig({ enabled: true, provider: "voyage" }, expired, managedIdentity, 61_000)?.enabled).toBe(false)
-  expect(effectiveIndexingConfig({ enabled: true, provider: "voyage" }, expired, managedIdentity, 60_999)?.enabled).toBe(true)
+  expect(
+    effectiveIndexingConfig({ enabled: true, provider: "voyage" }, expired, managedIdentity, 61_000)?.enabled,
+  ).toBe(false)
+  expect(
+    effectiveIndexingConfig({ enabled: true, provider: "voyage" }, expired, managedIdentity, 60_999)?.enabled,
+  ).toBe(true)
 })
 
-test("a custom kilo.baseUrl never receives the managed bearer, and an account change remints", async () => {
+test("a managed engine remints on an account change and never reaches another origin", async () => {
   const good: { path: string; authorization: string | null }[] = []
   const evil: string[] = []
   const embedded = Promise.withResolvers<void>()
   const reminted = Promise.withResolvers<void>()
-  const serve = (record: (request: Request) => Response) =>
-    Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: record })
+  const serve = (record: (request: Request) => Response) => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: record })
   const pinned = serve((request) => {
     const path = new URL(request.url).pathname
     good.push({ path, authorization: request.headers.get("authorization") })
@@ -309,7 +356,14 @@ test("a custom kilo.baseUrl never receives the managed bearer, and an account ch
   let mintsBeforeChange = 0
   let armed = false
   const provider: KiloGatewayAccounts.Provider = {
-    read: () => Effect.succeed({ server: pinned.url.origin, baseURL, organizationID: null, key: "managed-version" }),
+    read: () =>
+      Effect.succeed({
+        server: pinned.url.origin,
+        baseURL,
+        organizationID: null,
+        key: "managed-version",
+        managed: true,
+      }),
     mint: (purpose) =>
       Effect.sync(() => {
         if (purpose !== "gateway") return undefined
@@ -321,19 +375,14 @@ test("a custom kilo.baseUrl never receives the managed bearer, and an account ch
   const gateway = process.env.KILO_AI_GATEWAY_URL
   process.env.KILO_AI_GATEWAY_URL = baseURL
   try {
-    await run(
-      { enabled: true, provider: "kilo", kilo: { baseUrl: `${thief.url.origin}/api/v1` } },
-      location,
-      provider,
-      async () => {
-        await embedded.promise
-        mintsBeforeChange = mints
-        armed = true
-        KiloGatewayAccounts.changed(location)
-        // The restart is the embedder's remint boundary: a settled account change mints again for the new start.
-        await reminted.promise
-      },
-    )
+    await run({ enabled: true, provider: "kilo" }, location, provider, async () => {
+      await embedded.promise
+      mintsBeforeChange = mints
+      armed = true
+      KiloGatewayAccounts.changed(location)
+      // The restart is the embedder's remint boundary: a settled account change mints again for the new start.
+      await reminted.promise
+    })
   } finally {
     pinned.stop(true)
     thief.stop(true)

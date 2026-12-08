@@ -29,6 +29,8 @@ export interface IndexingConfigInput {
   kiloTokenProvider?: () => Promise<string | undefined>
   /** The static `kiloApiKey` came from the managed account, so the host must remint it per request. */
   kiloRemint?: boolean
+  /** The managed Gateway base URL is authoritative: use it verbatim instead of the legacy `/api/gateway` rewrite. */
+  kiloPinned?: boolean
   kiloBaseUrl?: string
   kiloOrganizationId?: string
   openAiKey?: string
@@ -52,6 +54,7 @@ function kiloOptionsOf(input: IndexingConfigInput) {
     tokenProvider: input.kiloTokenProvider,
     baseUrl: input.kiloBaseUrl,
     organizationId: input.kiloOrganizationId,
+    pinned: input.kiloPinned,
   }
 }
 
@@ -67,7 +70,8 @@ export class CodeIndexConfigManager {
   private static readonly embedderRequirements = new Map(
     Object.entries({
       // Kilo needs a dimension to index, even though its embedder can be constructed without one.
-      kilo: (cfg) => !!((cfg.kiloOptions?.apiKey || cfg.kiloOptions?.tokenProvider) && cfg.modelId && cfg.currentModelDimension),
+      kilo: (cfg) =>
+        !!((cfg.kiloOptions?.apiKey || cfg.kiloOptions?.tokenProvider) && cfg.modelId && cfg.currentModelDimension),
       openai: (cfg) => !!cfg.openAiOptions?.apiKey,
       ollama: (cfg) => !!cfg.ollamaOptions?.baseUrl,
       "openai-compatible": (cfg) => !!cfg.openAiCompatibleOptions?.baseUrl,
@@ -86,7 +90,13 @@ export class CodeIndexConfigManager {
   private lancedbVectorStoreDirectory?: string
   private modelId?: string
   private modelDimension?: number
-  private kiloOptions?: { apiKey?: string; tokenProvider?: () => Promise<string | undefined>; baseUrl?: string; organizationId?: string }
+  private kiloOptions?: {
+    apiKey?: string
+    tokenProvider?: () => Promise<string | undefined>
+    baseUrl?: string
+    organizationId?: string
+    pinned?: boolean
+  }
   private openAiOptions?: { apiKey: string }
   private ollamaOptions?: { baseUrl: string; modelId?: string }
   private openAiCompatibleOptions?: { baseUrl: string; apiKey?: string }

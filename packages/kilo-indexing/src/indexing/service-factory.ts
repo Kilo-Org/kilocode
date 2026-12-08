@@ -260,6 +260,7 @@ const embedderFactories = new Map(
         tokenProvider: config.kiloOptions.tokenProvider,
         baseUrl: config.kiloOptions.baseUrl,
         organizationId: config.kiloOptions.organizationId,
+        pinned: config.kiloOptions.pinned,
         modelId: config.modelId,
         dimensions: config.modelDimension,
       })

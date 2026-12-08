@@ -442,7 +442,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           if (status.state !== "signed_in" || status.version === undefined) return undefined
           // A locked or org-only personal account is not a usable identity for any consumer yet.
           if (!(yield* usablePersonal(status.version, organizationID))) return undefined
-          return { server: apiBase, baseURL, organizationID, key: status.version }
+          return { server: apiBase, baseURL, organizationID, key: status.version, managed: true }
         }),
       // A mint never outlives the identity the consumer read: a mismatched `expected` (account version or
       // organization) answers `undefined` before anything is minted, and a policy mint is verified against
@@ -546,7 +546,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         if (attempt < 5) yield* Effect.sleep(Math.min(8, 2 ** attempt) * 250)
       }
     })
-    yield* Effect.forkScoped(loadWithRetry)
+    // Start at the fork point, not when the parent fiber next yields: a lazy start let the first warm-up read land
+    // after the first client request, so its backoff retried a failure that request had already met.
+    yield* loadWithRetry.pipe(Effect.forkScoped({ startImmediately: true }))
 
     // A failed removal or a crash between publish and cleanup leaves a owed removal. Heal it once per start without
     // user action; an explicit client retry still works through `auth.retryLegacyCleanup`.

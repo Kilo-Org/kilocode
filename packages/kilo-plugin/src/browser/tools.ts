@@ -47,11 +47,9 @@ export const policyKey = (server: string, organizationID: string) => `${server}:
 const POLICY_TTL = 60_000
 const policies = new Map<string, { value: KiloBrowserPolicy.Policy | undefined; expires: number }>()
 
-/**
- * The active organization's browser policy, read with the Gateway account of the location. A missing account, a
- * personal account or an unreachable API is no policy, never an error.
- */
-function policy(directory: string, endpoint?: string) {
+/** The active organization's browser policy, read with the Gateway account of the location: a missing account,
+ * a personal account or an unreachable API is no policy, never an error. */
+function policy(directory: string) {
   return Effect.gen(function* () {
     const found = yield* KiloGatewayAccounts.read(directory)
     if (found.state !== "signed_in") return undefined
@@ -70,7 +68,7 @@ function policy(directory: string, endpoint?: string) {
       server: account.server,
       token,
       organizationID: id,
-      endpoint: endpoint ?? account.server,
+      pinnedServer: account.server,
     })
     policies.set(key, { value, expires: Date.now() + POLICY_TTL })
     return value

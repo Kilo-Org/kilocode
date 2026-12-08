@@ -20,6 +20,8 @@ export interface CodeIndexConfig {
     tokenProvider?: () => Promise<string | undefined>
     baseUrl?: string
     organizationId?: string
+    /** Use `baseUrl` verbatim: the managed Gateway base, not the legacy `/api/gateway` rewrite. */
+    pinned?: boolean
   }
   openAiOptions?: { apiKey: string }
   ollamaOptions?: { baseUrl: string; modelId?: string }

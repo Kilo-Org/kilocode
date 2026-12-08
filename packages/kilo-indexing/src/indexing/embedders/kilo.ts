@@ -10,12 +10,16 @@ const log = Log.create({ service: "embedder-kilo" })
 export const KILO_INDEXING_FEATURE = "managed-indexing"
 
 /**
- * How the embedder gets its Gateway bearer: a static key, a provider that mints a fresh one, or both (the
- * static key is then only the fallback a failed mint leaves in place). A managed (UTS) account's bearer
- * lives minutes, so a long-running engine must remint at the request boundary instead of holding the
- * bearer it started with.
+ * How the embedder gets its Gateway bearer: a static key or a provider that mints a fresh one per request.
+ * A managed (UTS) account's bearer lives minutes, so a long-running engine must remint at the request
+ * boundary instead of holding the bearer it started with — and a failed mint fails the request rather than
+ * falling back to a static key the managed account no longer owns.
  */
 export type KiloTokenProvider = () => Promise<string | undefined>
+
+/** A managed Gateway base keeps its own path; the legacy rewrite only applies to static legacy credentials. */
+const pinnedBase = (baseUrl: string | undefined) =>
+  baseUrl === undefined ? undefined : `${baseUrl.replace(/\/+$/, "")}/`
 
 export class KiloEmbedder implements IEmbedder {
   private readonly embedder: OpenAICompatibleEmbedder
@@ -28,6 +32,8 @@ export class KiloEmbedder implements IEmbedder {
     organizationId?: string
     modelId?: string
     dimensions?: number
+    /** The base URL is the managed Gateway base: use it verbatim, without the legacy `/api/gateway` rewrite. */
+    pinned?: boolean
   }) {
     if (!input.apiKey && !input.tokenProvider) throw new Error("Kilo API key is required for embedding.")
 
@@ -39,11 +45,12 @@ export class KiloEmbedder implements IEmbedder {
     }
     const provider = input.tokenProvider
     // Every embedding HTTP request remints its bearer through the provider and overwrites whatever static
-    // key the client was constructed with; a mint that answers nothing leaves the static key untouched.
+    // key the client was constructed with. A mint that answers nothing FAILS the request: falling back to the
+    // static key would send a bearer the managed account already replaced (or a placeholder) instead.
     const reminting: EmbedderFetch | undefined = provider
       ? async (request, init) => {
           const token = await provider().catch(() => undefined)
-          if (!token) return globalThis.fetch(request, init)
+          if (!token) throw new Error("The Kilo Gateway bearer is unavailable for this embedding request.")
           const next = new Headers(init?.headers ?? (request instanceof Request ? request.headers : undefined))
           next.set("authorization", `Bearer ${token}`)
           next.delete("api-key")
@@ -52,7 +59,8 @@ export class KiloEmbedder implements IEmbedder {
       : undefined
 
     this.embedder = new OpenAICompatibleEmbedder(
-      resolveKiloGatewayBaseUrl({ baseURL: input.baseUrl, token: input.apiKey }),
+      (input.pinned ? pinnedBase(input.baseUrl) : undefined) ??
+        resolveKiloGatewayBaseUrl({ baseURL: input.baseUrl, token: input.apiKey }),
       input.apiKey ?? "managed-account",
       this.model,
       MAX_ITEM_TOKENS,
@@ -107,6 +115,7 @@ export async function probeKiloEmbeddingModel(input: {
   organizationId?: string
   modelId: string
   dimensions?: number
+  pinned?: boolean
 }): Promise<KiloEmbeddingModelProbe> {
   const result = await new KiloEmbedder(input)
     .validateConfiguration()

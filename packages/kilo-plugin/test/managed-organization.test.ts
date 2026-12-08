@@ -6,7 +6,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
-import { Effect, Stream } from "effect"
+import { Effect, Exit, Stream } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
@@ -15,9 +15,13 @@ import { managedRouterAccount } from "../src/gateway/managed-helpers"
 import { GatewayRouters } from "../src/gateway/routers"
 import {
   KiloOrganizationPolicyPlugin,
+  byokBlocked,
   evaluate,
   flagsOf,
   organizationPolicySnapshot,
+  organizationPolicyState,
+  shellKind,
+  subscribeOrganizationPolicy,
   statements,
 } from "../src/gateway/organization-policy"
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
@@ -378,6 +382,70 @@ const policyDocument = (organizationID: string) => ({
 })
 
 describe("organization permission policy", () => {
+  const unexpected = () => {
+    throw new Error("Unexpected managed account operation")
+  }
+
+  /** A managed controller whose reads a test overrides; every other driver call is a test bug. */
+  function controller(overrides: Partial<ManagedAccountController> = {}): ManagedAccountController {
+    return {
+      gatewayBase: () => "https://gateway.example.invalid/api/v1",
+      status: async () => ({ state: "signed_out", version: null }),
+      authorize: unexpected,
+      reconnect: unexpected,
+      profile: unexpected,
+      balance: unexpected,
+      logout: unexpected,
+      authorizeGateway: unexpected,
+      ...overrides,
+    }
+  }
+
+  /** The plugin's stand-in context, recording each registered hook and provider transform. */
+  function policyContext(directory: string) {
+    const hooks: ((event: never) => Effect.Effect<void>)[] = []
+    const requests: ((event: never) => Effect.Effect<void>)[] = []
+    const transforms: ((editor: never) => void)[] = []
+    const ctx = {
+      location: { directory },
+      provider: {
+        transform: (fn: (editor: never) => void) => {
+          transforms.push(fn)
+          return Effect.void
+        },
+        reload: () => Effect.void,
+      },
+      permission: {
+        hook: (_name: string, fn: (event: never) => Effect.Effect<void>) => {
+          hooks.push(fn)
+          return Effect.void
+        },
+      },
+      session: {
+        hook: (_name: string, fn: (event: never) => Effect.Effect<void>) => {
+          requests.push(fn)
+          return Effect.void
+        },
+      },
+      event: { subscribe: () => Stream.never },
+    }
+    return { ctx, hooks, requests, transforms }
+  }
+
+  const read = (effect: "allow" | "ask" | "deny" = "allow") => ({
+    sessionID: Session.ID.make("ses_org_policy"),
+    action: "read",
+    resources: ["/tmp/file"],
+    effect,
+  })
+
+  const request = (providerID: string) => ({
+    sessionID: "ses_org_dispatch",
+    agent: "code",
+    kind: "primary",
+    model: { providerID: Provider.ID.make(providerID), id: Model.ID.make("fixture/model") },
+    headers: {},
+  })
   it.live("loads the member policy with the policy token and enforces it at the permission boundary", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => {
@@ -424,6 +492,7 @@ describe("organization permission policy", () => {
               permission: {
                 hook: (_name: string, fn: (event: never) => Effect.Effect<void>) => Effect.sync(() => hooks.push(fn)),
               },
+              session: { hook: () => Effect.void },
               event: { subscribe: () => Stream.never },
             }
             yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
@@ -556,6 +625,7 @@ describe("organization permission policy", () => {
             reload: () => Effect.void,
           },
           permission: { hook: () => Effect.void },
+          session: { hook: () => Effect.void },
           event: { subscribe: () => Stream.never },
         }
         yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(Effect.provideService(ManagedAccount, account))
@@ -570,6 +640,180 @@ describe("organization permission policy", () => {
         expect(removed).toEqual(["openai", "ollama"])
       }),
     ),
+  )
+
+  it.live("settles a concurrent load before the permission hook evaluates, never the previous selection", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-serial-${crypto.randomUUID()}`
+        let organization: string | null = orgA
+        const hits: string[] = []
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch(request) {
+            const path = new URL(request.url).pathname
+            hits.push(path)
+            const id = path.split("/").at(-3) ?? orgA
+            return Response.json(policyDocument(id), { headers: { etag: `"${id}-${hits.length}"` } })
+          },
+        })
+        try {
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => organization,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 60_000,
+              origin: server.url.origin,
+              organization: organization ?? orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          const site = policyContext(directory)
+          yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          // Switch the selection and announce it twice, so two loads overlap; the permission hook that follows
+          // must await a load settled for the new selection and evaluate its policy.
+          organization = orgB
+          KiloGatewayAccounts.changed(directory)
+          KiloGatewayAccounts.changed(directory)
+          const hook = site.hooks.at(0)
+          if (!hook) throw new Error("expected a permission hook")
+          const event = read()
+          yield* hook(event as never)
+          const settled = organizationPolicySnapshot(directory)
+          expect(settled).toMatchObject({ organizationID: orgB })
+          expect(hits.some((path) => path.includes(orgB))).toBe(true)
+          expect(event.effect).toBe("ask")
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("lifts every restriction only on a certified sign-out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-signout-${crypto.randomUUID()}`
+        let status: () => Promise<{ state: "signed_out"; version?: null }> = async () => ({ state: "signed_out" })
+        const account = controller({ status: () => status() })
+        const site = policyContext(directory)
+        yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        )
+        const hook = site.hooks.at(0)
+        if (!hook) throw new Error("expected a permission hook")
+        // A handle exists but its durable read failed (`version` omitted): fail closed, never `personal`.
+        yield* hook(read() as never)
+        expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable" })
+        const blocked = read()
+        yield* hook(blocked as never)
+        expect(blocked.effect).toBe("deny")
+        // The driver's certified empty store answers `version: null`: the explicit sign-out lifts the policy.
+        status = async () => ({ state: "signed_out", version: null })
+        yield* hook(read() as never)
+        expect(organizationPolicySnapshot(directory)).toEqual({ state: "personal" })
+        expect(byokBlocked(organizationPolicySnapshot(directory))).toBe(false)
+      }),
+    ),
+  )
+
+  it.live("rejects a non-Kilo model request while policy forbids BYOK and allows a managed Kilo request", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-dispatch-${crypto.randomUUID()}`
+        let status: () => Promise<{ state: "signed_out"; version?: null }> = async () => ({ state: "signed_out" })
+        const account = controller({ status: () => status() })
+        const site = policyContext(directory)
+        yield* KiloOrganizationPolicyPlugin.effect(site.ctx as never).pipe(
+          Effect.provideService(ManagedAccount, account),
+        )
+        const hook = site.requests.at(0)
+        if (!hook) throw new Error("expected a model request hook")
+        // Unverified policy: a BYOK provider request is rejected at dispatch, the Gateway transport passes.
+        expect(Exit.isFailure(yield* hook(request("openai") as never).pipe(Effect.exit))).toBe(true)
+        yield* hook(request("kilo") as never)
+        // A certified sign-out makes the same request legal again.
+        status = async () => ({ state: "signed_out", version: null })
+        yield* hook(request("openai") as never)
+        expect(organizationPolicySnapshot(directory)).toEqual({ state: "personal" })
+      }),
+    ),
+  )
+
+  it.live("publishes to subscribers and reports an unsettled policy as undefined", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-subscribe-${crypto.randomUUID()}`
+        expect(organizationPolicyState(directory)).toBeUndefined()
+        expect(organizationPolicySnapshot(directory)).toEqual({ state: "personal" })
+        const seen: string[] = []
+        const unsubscribe = subscribeOrganizationPolicy(directory, (snapshot) => seen.push(snapshot.state))
+        yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory).ctx as never).pipe(
+          Effect.provideService(ManagedAccount, controller()),
+        )
+        expect(seen).toEqual(["personal"])
+        expect(organizationPolicyState(directory)).toEqual({ state: "personal" })
+        unsubscribe()
+        yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory).ctx as never).pipe(
+          Effect.provideService(
+            ManagedAccount,
+            controller({
+              status: async () => {
+                throw new Error("store briefly unavailable")
+              },
+            }),
+          ),
+        )
+        expect(seen).toEqual(["personal"])
+        expect(organizationPolicyState(directory)).toMatchObject({ state: "unavailable" })
+      }),
+    ),
+  )
+
+  it.effect("classifies the interpreter a shell evaluation runs under, including Windows paths", () =>
+    Effect.sync(() => {
+      const kind = (shell: string) => shellKind({ metadata: { shell } } as never)
+      expect(kind("/bin/sh")).toBe("bash")
+      expect(kind("/bin/zsh")).toBe("bash")
+      expect(kind("C:\\Program Files\\Git\\bin\\bash.exe")).toBe("bash")
+      expect(kind("pwsh.exe")).toBe("powershell")
+      expect(kind("C:\\Program Files\\PowerShell\\7\\pwsh.exe")).toBe("powershell")
+      expect(kind("C:\\Windows\\System32\\cmd.exe")).toBe("unsupported")
+      expect(kind("/usr/bin/fish")).toBe("unsupported")
+      expect(kind("/usr/bin/nu")).toBe("unsupported")
+    }),
+  )
+
+  it.live("keeps an organization custom model on Gateway dispatch without a client router account", () =>
+    Effect.gen(function* () {
+      const route = {
+        sessionID: "ses_org_router",
+        agent: "code",
+        kind: "primary",
+        model: { providerID: Provider.ID.make("kilo"), id: Model.ID.make("kilo-auto/custom/org/myrouter") },
+        system: [],
+        messages: [],
+        tools: {},
+      } as unknown as Parameters<typeof GatewayRouters.route>[0]
+      const routes = new Map<string, { provider: string; model: string }>()
+      routes.set("ses_org_router:primary", { provider: "ollama", model: "stale" })
+      yield* GatewayRouters.route(route, {
+        account: undefined,
+        routes,
+        models: Effect.succeed([
+          Model.Info.default(Provider.ID.make("kilo"), Model.ID.make("kilo-auto/custom/org/myrouter")),
+        ]),
+        machineID: Effect.succeed("machine-1"),
+      })
+      // No client target, and the stale client pick of a previous personal selection is dropped.
+      expect(route.target).toBeUndefined()
+      expect(routes.size).toBe(0)
+    }),
   )
 })
 

@@ -3,7 +3,7 @@ import { Wildcard } from "@opencode/core/util/wildcard"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { ConfigPolicy } from "@opencode/schema/config/policy"
-import { Effect, Option, Stream, type Scope } from "effect"
+import { Effect, Option, Semaphore, Stream, type Scope } from "effect"
 import { KiloGatewayAccounts } from "./accounts"
 import { ManagedAccount, type ManagedOrganizations } from "./managed"
 
@@ -50,10 +50,45 @@ export type OrganizationPolicySnapshot =
     }
 
 const snapshots = new Map<string, OrganizationPolicySnapshot>()
+const listeners = new Map<string, Set<(snapshot: OrganizationPolicySnapshot) => void>>()
+
+/** The policy a Location last published, or undefined while no plugin has settled one for it yet. */
+export function organizationPolicyState(directory: string): OrganizationPolicySnapshot | undefined {
+  return snapshots.get(directory)
+}
 
 /** The organization policy a Location last settled on; `personal` until an organization policy loads. */
 export function organizationPolicySnapshot(directory: string): OrganizationPolicySnapshot {
   return snapshots.get(directory) ?? { state: "personal" }
+}
+
+/**
+ * Calls `listener` synchronously on every publication for the Location, so a consumer that read the pre-plugin
+ * default (codebase indexing) restarts against the settled policy. Listeners must not throw. The returned
+ * function unsubscribes; an unsubscribed listener hears nothing more.
+ */
+export function subscribeOrganizationPolicy(
+  directory: string,
+  listener: (snapshot: OrganizationPolicySnapshot) => void,
+): () => void {
+  const group = listeners.get(directory) ?? new Set<(snapshot: OrganizationPolicySnapshot) => void>()
+  group.add(listener)
+  listeners.set(directory, group)
+  return () => {
+    if (!group.delete(listener) || group.size > 0) return
+    if (listeners.get(directory) === group) listeners.delete(directory)
+  }
+}
+
+/**
+ * Whether a snapshot forbids client BYOK now: unverified policy, an expired one, or `disable_client_byok`.
+ * `personal` never blocks. A caller reads the live clock here instead of waiting for a publication.
+ */
+export function byokBlocked(snapshot: OrganizationPolicySnapshot, now = Date.now()): boolean {
+  if (snapshot.state === "personal") return false
+  if (snapshot.state === "unavailable") return true
+  if (snapshot.expiresAt !== undefined && now >= snapshot.expiresAt) return true
+  return snapshot.state === "active" && snapshot.flags.disableClientByok
 }
 
 export function flagsOf(policy: KiloPermissionPolicy.MemberPolicy): OrganizationPolicyFlags {
@@ -89,7 +124,7 @@ export function shellKind(event: Pick<PermissionEvaluation, "metadata">): KiloPe
   if (typeof named === "string") {
     const name = named.toLowerCase()
     if (name.includes("powershell") || name.includes("pwsh")) return "powershell"
-    if (name.includes("bash") || name.includes("zsh") || /(^|\/)sh$/.test(name)) return "bash"
+    if (name.includes("bash") || name.includes("zsh") || /(^|[/\\])sh(?:\.exe)?$/.test(name)) return "bash"
     return "unsupported"
   }
   if (process.platform === "win32") return "powershell"
@@ -239,16 +274,29 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     const directory = ctx.location.directory
     const run = Effect.runForkWith(yield* Effect.context<never>())
     let current: OrganizationPolicySnapshot = organizationPolicySnapshot(directory)
-    // Fences every in-flight load: bumped when a load starts (sign-in, sign-out, organization or account switch
-    // all arrive as a fresh load) and on teardown, so a completion from a superseded generation never publishes.
+    // Fences a load still in flight when the plugin closes, so its completion never publishes into a disposed
+    // Location. Serialization below means a newer load never supersedes a running one.
     let generation = 0
+    let closed = false
     let loading: string | undefined
+    // One load at a time. A later load used to bump `generation` and exit early, letting a consumer that awaited
+    // it evaluate against the snapshot of the previous selection; the semaphore makes every load settle `current`
+    // for the selection it read before it returns.
+    const semaphore = Semaphore.makeUnsafe(1)
+
+    const notify = (next: OrganizationPolicySnapshot) => {
+      for (const listener of listeners.get(directory) ?? []) listener(next)
+    }
 
     const publish = (next: OrganizationPolicySnapshot) =>
       Effect.gen(function* () {
         const changed = JSON.stringify(current) !== JSON.stringify(next)
+        // The first publication is a change even when it lands on the `personal` default: a consumer that read
+        // the pre-plugin default before this plugin started must restart against the settled policy.
+        const first = !snapshots.has(directory)
         current = next
         snapshots.set(directory, next)
+        if (first || changed) notify(next)
         // A newly applied (or lifted) BYOK restriction reshapes the provider inventory before work continues.
         if (changed) yield* ctx.provider.reload()
       })
@@ -364,29 +412,39 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       })
 
     const load = Effect.gen(function* () {
-      const gen = ++generation
+      if (closed) return
+      const gen = generation
       loading = undefined
       const found = yield* attempt((signal) => account.status(signal))
-      if (gen !== generation) return
+      if (gen !== generation || closed) return
       if (!found.ok) return yield* failClosed(keep().organizationID, keep().accountVersion)
       const status = found.value
-      // Only an explicit sign-out is `personal` without further verification.
-      if (status.state === "signed_out") return yield* publish({ state: "personal" })
+      // `version: null` is the driver's certified empty durable store, so this is an explicit sign-out. An
+      // indeterminate read (`version: undefined`: a handle exists but the durable read failed) keeps the
+      // previous snapshot's fail-closed state instead of lifting every organization restriction.
+      if (status.state === "signed_out")
+        return status.version === null
+          ? yield* publish({ state: "personal" })
+          : yield* failClosed(keep().organizationID, keep().accountVersion)
       if (status.state !== "signed_in" || status.version === undefined)
         return yield* failClosed(keep().organizationID, keep().accountVersion)
       const accountVersion = status.version
       if (!account.organization) return yield* failClosed(null, accountVersion)
       const selected = yield* attempt(() => account.organization!())
-      if (gen !== generation) return
+      if (gen !== generation || closed) return
       if (!selected.ok) return yield* failClosed(null, accountVersion)
       if (selected.value === null) return yield* verifyPersonal(gen, accountVersion)
       yield* loadPolicy(gen, selected.value, accountVersion)
-    }).pipe(Effect.catchCause(() => Effect.void))
+    }).pipe(
+      Effect.catchCause(() => Effect.void),
+      semaphore.withPermits(1),
+    )
 
     yield* load
     const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        closed = true
         generation++
         loading = undefined
         unsubscribe()
@@ -403,13 +461,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // Gateway may serve inference (v1 `managed-inference.ts`): every non-Kilo provider leaves the inventory,
     // and `publish` reloads providers synchronously on every state change so none can serve in between.
     yield* ctx.provider.transform((editor) => {
-      const blocked =
-        current.state === "unavailable" ||
-        ((current.state === "active" || current.state === "disabled") &&
-          current.expiresAt !== undefined &&
-          Date.now() >= current.expiresAt) ||
-        (current.state === "active" && current.flags.disableClientByok)
-      if (!blocked) return
+      if (!byokBlocked(current)) return
       for (const record of editor.list()) {
         if (record.provider.id !== "kilo") editor.remove(record.provider.id)
       }
@@ -421,6 +473,21 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         // binds this evaluation to the organization now selected.
         yield* load
         evaluate(current, event)
+      }),
+    )
+
+    // Enforce the same restriction at model dispatch, not only in the provider inventory: a request already
+    // built (or a provider a config reload re-added) must not reach a non-Kilo provider while the policy forbids
+    // client BYOK. A managed Kilo request stays exempt — it is the policy's own transport.
+    yield* ctx.session.hook("model.request", (event) =>
+      Effect.gen(function* () {
+        if (event.model.providerID === "kilo" || !byokBlocked(current)) return
+        // Refresh once before rejecting: a switch or a renewed policy may have settled since the last evaluation.
+        yield* load
+        if (!byokBlocked(current)) return
+        // Remove the stale providers before this request fails, so the next inventory read reflects the policy.
+        yield* ctx.provider.reload()
+        return yield* Effect.die(new Error(unavailableMessage))
       }),
     )
   }),

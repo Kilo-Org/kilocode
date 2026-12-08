@@ -34,6 +34,9 @@ export function route(event: Route, input: RouteInput) {
   return Effect.gen(function* () {
     input.routes.delete(key)
     if (event.model.providerID !== "kilo" || !KiloCustomRouter.parseModelID(event.model.id)) return
+    // No client-side router authority (an organization-scoped selection has none): the custom model ID goes to
+    // the Gateway unchanged instead of failing the request with `resolve`'s unauthorized.
+    if (!input.account) return
     const models = yield* input.models
     const servable = (entry: { readonly provider: string; readonly model: string }) =>
       models.some((model) => model.providerID === entry.provider && model.id === entry.model)

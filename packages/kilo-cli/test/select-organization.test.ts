@@ -292,6 +292,48 @@ test("the CLI accepts select-organization with a UUID or personal and rejects an
   }
 })
 
+test("the standalone command warns when a previous grant could not be revoked", async () => {
+  const logged: string[] = []
+  const errors: string[] = []
+  const log = console.log
+  const error = console.error
+  console.log = (...values: unknown[]) => logged.push(values.join(" "))
+  console.error = (...values: unknown[]) => errors.push(values.join(" "))
+  const org = randomUUID()
+  const selected: (string | null)[] = []
+  try {
+    expect(
+      await runAccount(["account", "select-organization", org], "kilo", {
+        createManagedAccount: () => ({
+          setOrganization: async (organization) => {
+            selected.push(organization)
+            return { organization, accountVersion: "v-org", revocationPending: true }
+          },
+        }),
+      }),
+    ).toBe(0)
+    expect(selected).toEqual([org])
+    expect(logged.join("\n")).toContain("Selected Kilo organization " + org)
+    // The switch committed, so the command succeeds, but the pending revocation is said out loud on stderr.
+    expect(errors.join("\n")).toContain("run kilo account logout to retry the revocation")
+
+    logged.length = 0
+    errors.length = 0
+    expect(
+      await runAccount(["account", "select-organization", "personal"], "kilo", {
+        createManagedAccount: () => ({
+          setOrganization: async (organization) => ({ organization, accountVersion: "v-personal" }),
+        }),
+      }),
+    ).toBe(0)
+    expect(logged.join("\n")).toContain("Selected Kilo personal account")
+    expect(errors).toEqual([])
+  } finally {
+    console.log = log
+    console.error = error
+  }
+})
+
 test("a locked organization cannot be left for personal or another organization, and its grant survives", async () => {
   const { store, revoked, issued, state, account } = setup()
   const grant = grantFor()
@@ -385,7 +427,13 @@ test("eligibility lost during browser authorization revokes the issued grant and
   store.seed({ phase: "active", grant })
   state.contexts = [
     issuerContext({ enrolled: [{ id: org, managed: false }] }),
-    issuerContext({ enrolled: [{ id: org, managed: false }, { id: locked, managed: true }], locked }),
+    issuerContext({
+      enrolled: [
+        { id: org, managed: false },
+        { id: locked, managed: true },
+      ],
+      locked,
+    }),
   ]
   await expect(account.setOrganization(org, signal)).rejects.toMatchObject({ reason: "denied" })
   expect(revoked).toContain(issued[0]!.refresh)

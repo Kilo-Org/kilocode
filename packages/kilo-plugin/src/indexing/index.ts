@@ -11,8 +11,14 @@ import { Global } from "@opencode/util/global"
 import { Npm } from "@opencode/util/npm"
 import { Effect, Option, Stream, type Scope } from "effect"
 import { KiloGatewayAccounts } from "../gateway/accounts"
-import { organizationPolicySnapshot, type OrganizationPolicySnapshot } from "../gateway/organization-policy"
+import {
+  byokBlocked,
+  organizationPolicyState,
+  subscribeOrganizationPolicy,
+  type OrganizationPolicySnapshot,
+} from "../gateway/organization-policy"
 import { ensure } from "./lancedb"
+import { hasOtherIndexingProvider } from "./indexing-auth"
 import { primaryWorktree } from "./primary-worktree"
 import { IndexingRuntime } from "./runtime"
 import { hint, semanticSearch } from "./semantic-search"
@@ -23,12 +29,42 @@ import { wasmDirectory } from "./tree-sitter"
 // `kilocode.indexing` RPC (status, warnings, VS Code consent, status and warning events) and the `semantic_search`
 // tool. The `indexing` config key comes from the Location config; the `kilo` embedder uses the Gateway account.
 /**
- * The `indexing` config the engine may actually run. While the organization policy is unverified
- * (`unavailable`/expired) or forbids client BYOK, a non-Kilo embedder never runs. And a bearer minted from
- * the managed Gateway account is pinned to that account's own gateway base: while the engine would fall back
- * to the account token (no `kilo.apiKey` of the user's own), a configured `kilo.baseUrl` is replaced, so the
- * managed bearer can never be sent to a user-configured origin. A user's own `kilo.apiKey` keeps their URL —
- * the managed bearer is not used with it.
+ * An account-signed-in Location whose policy has not settled yet. Codebase indexing starts before the
+ * organization policy plugin (a `KiloPlugins` entry before `KiloPostPlugins`), so the pre-settlement read must
+ * fail closed rather than treat the default `personal` as a verified policy.
+ */
+const UNSETTLED: OrganizationPolicySnapshot = { state: "unavailable", organizationID: null, accountVersion: null }
+
+/** The policy this Location may enforce now; a signed-in account without a settled one is unverified. */
+function settledPolicy(directory: string, account: KiloGatewayAccounts.Identity | undefined) {
+  return organizationPolicyState(directory) ?? (account ? UNSETTLED : { state: "personal" as const })
+}
+
+/**
+ * Whether the embedder a config resolves to is forbidden now. The managed account's pinned Gateway transport
+ * is the only exemption; a user's own `kilo.apiKey` or custom `kilo.baseUrl` is a client credential and stays
+ * subject to the policy.
+ */
+export function blockedByPolicy(
+  config: IndexingConfig | undefined,
+  policy: OrganizationPolicySnapshot,
+  account: KiloGatewayAccounts.Identity | undefined,
+  now = Date.now(),
+): boolean {
+  if (!config || !byokBlocked(policy, now)) return false
+  // The same implicit default the engine resolves: `kilo` when the account supplies the bearer and no other
+  // embedder is configured.
+  const provider = config.provider ?? (account && !hasOtherIndexingProvider(config) ? "kilo" : "openai")
+  if (provider !== "kilo" || !account) return true
+  return config.kilo?.apiKey !== undefined || config.kilo?.baseUrl !== undefined
+}
+
+/**
+ * The `indexing` config the engine may actually run. A forbidden embedder is disabled here; the VS Code
+ * consent override cannot turn it back on because the runtime checks `blockedByPolicy` again after consent.
+ * The managed account then pins the resolved Kilo transport: its gateway base replaces a configured
+ * `kilo.baseUrl` and its organization replaces a configured `kilo.organizationId` (removed on personal), so
+ * the managed bearer can never reach a user-configured origin or organization.
  */
 export function effectiveIndexingConfig(
   config: IndexingConfig | undefined,
@@ -37,19 +73,17 @@ export function effectiveIndexingConfig(
   now = Date.now(),
 ): IndexingConfig | undefined {
   if (!config) return config
-  const provider = config.provider ?? "openai"
-  const blocked =
-    policy.state === "unavailable" ||
-    ((policy.state === "active" || policy.state === "disabled") &&
-      policy.expiresAt !== undefined &&
-      now >= policy.expiresAt) ||
-    (policy.state === "active" && policy.flags.disableClientByok)
-  if (blocked && provider !== "kilo") return { ...config, enabled: false }
-  if (provider !== "kilo" || !account || config.kilo?.apiKey) return config
+  if (blockedByPolicy(config, policy, account, now)) return { ...config, enabled: false }
+  const implicit = config.provider === undefined && account !== undefined && !hasOtherIndexingProvider(config)
+  if (config.provider !== "kilo" && !implicit) return config
+  if (!account || config.kilo?.apiKey !== undefined) return config
+  const kilo = { ...config.kilo }
+  delete kilo.organizationId
   return {
     ...config,
+    provider: "kilo",
     kilo: {
-      ...config.kilo,
+      ...kilo,
       baseUrl: account.baseURL,
       ...(account.organizationID ? { organizationId: account.organizationID } : {}),
     },
@@ -65,6 +99,12 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
     const run = Effect.runForkWith(yield* Effect.context<never>())
     const directory = ctx.location.directory
     const platform = process.env.KILO_PLATFORM
+    // The registry identity without a bearer, for the config and policy callbacks that run outside an Effect.
+    const read = (dir: string) => Effect.runPromise(KiloGatewayAccounts.read(dir)).catch(() => undefined)
+    const identity = async (dir: string) => {
+      const found = await read(dir)
+      return found?.state === "signed_in" ? found.account : undefined
+    }
     const emit: {
       status?: (status: KiloIndexingRpc.Status) => Promise<void>
       warning?: (w: KiloIndexingRpc.Warning) => void
@@ -118,27 +158,59 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
       root: path.join(global.state, "indexing"),
       config: async () => {
         const cfg = await Effect.runPromise(indexing())
-        const found = await Effect.runPromise(KiloGatewayAccounts.read(directory)).catch(() => undefined)
-        const effective = effectiveIndexingConfig(
-          cfg,
-          organizationPolicySnapshot(directory),
-          found?.state === "signed_in" ? found.account : undefined,
-        )
+        const account = await identity(directory)
+        const effective = effectiveIndexingConfig(cfg, settledPolicy(directory, account), account)
         state.enabled = effective?.enabled
         return effective
+      },
+      // The VS Code consent override forces `enabled`, so the policy is checked again here, after consent and
+      // before any worker starts: a consented project cannot run a forbidden embedder.
+      blocked: async () => {
+        const cfg = await Effect.runPromise(indexing())
+        const account = await identity(directory)
+        return blockedByPolicy(cfg, settledPolicy(directory, account), account)
       },
       // The `kilo` embedder runs on the Location's Gateway account, read through the account registry: a
       // managed (UTS) account demand-mints its Gateway bearer per engine start, a legacy account hands over
       // its static token. Every other embedder (Ollama, OpenAI, Voyage, and the rest) never sees this: the
       // engine only asks for its own provider.
       auth: async () => {
-        const account = await Effect.runPromise(KiloGatewayAccounts.info(directory, "gateway")).catch(() => undefined)
-        if (!account) return {}
+        const found = await read(directory)
+        if (found?.state !== "signed_in") return {}
+        const account = found.account
+        const token = await Effect.runPromise(
+          KiloGatewayAccounts.mint(directory, "gateway", {
+            key: account.key,
+            organizationID: account.organizationID,
+          }),
+        ).catch(() => undefined)
+        if (!token) return {}
         return {
-          apiKey: account.token,
+          apiKey: token,
           baseUrl: account.baseURL,
+          key: account.key,
+          managed: account.managed === true,
           ...(account.organizationID ? { organizationId: account.organizationID } : {}),
         }
+      },
+      // A remint is bound to the identity the engine started under: a different account, organization, or
+      // gateway answers nothing, so no bearer is paired with another identity.
+      remint: async (expected) => {
+        const found = await read(directory)
+        if (found?.state !== "signed_in") return undefined
+        const account = found.account
+        if (
+          account.key !== expected.key ||
+          account.organizationID !== expected.organizationID ||
+          account.baseURL !== expected.baseURL
+        )
+          return undefined
+        return Effect.runPromise(
+          KiloGatewayAccounts.mint(directory, "gateway", {
+            key: account.key,
+            organizationID: account.organizationID,
+          }),
+        ).catch(() => undefined)
       },
       catalog: async (auth) => {
         if (!auth.apiKey) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
@@ -146,7 +218,11 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         const server = found?.state === "signed_in" ? found.account.baseURL : auth.baseUrl
         if (!server) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
         const catalog = await Effect.runPromise(
-          KiloModels.embeddingModels({ server, version: ctx.app.version }).pipe(Effect.orElseSucceed(() => undefined)),
+          KiloModels.embeddingModels({
+            server,
+            version: ctx.app.version,
+            pinned: found?.state === "signed_in" && found.account.managed === true,
+          }).pipe(Effect.orElseSucceed(() => undefined)),
         )
         if (!catalog) return EMPTY_KILO_EMBEDDING_MODEL_CATALOG
         return {
@@ -181,8 +257,9 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
             return {
               global: yield* files.read("global").pipe(Effect.orElseSucceed(() => ({}))),
               project: yield* files.read("project").pipe(Effect.orElseSucceed(() => ({}))),
-              // No legacy Kilo embedder credential exists in this client; show every non-Kilo embedder as available.
-              kilo: false,
+              // The Kilo embedder is available exactly while the Location is signed in; reading the registry
+              // identity mints no bearer.
+              kilo: (yield* KiloGatewayAccounts.read(directory)).state === "signed_in",
             }
           }),
         "config.update": (input, context) =>
@@ -247,5 +324,41 @@ export const KiloIndexingPlugin = define<FSUtil.Service | Global.Service | Scope
         .then(() => refreshTools())
     })
     yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
+
+    // A published policy is a live restriction: restart now so a newly forbidden embedder stops (a consenting
+    // VS Code project included) and a lifted one starts again. A verified policy also stops authorizing at
+    // `expiresAt` without a new publication, so a timer restarts the engine at that instant.
+    const restartForPolicy = () => {
+      void runtime
+        .restart()
+        .catch(() => undefined)
+        .then(() => refreshTools())
+    }
+    let expiry: ReturnType<typeof setTimeout> | undefined
+    const rearm = () => {
+      if (expiry) clearTimeout(expiry)
+      expiry = undefined
+      const settled = organizationPolicyState(directory)
+      const at = settled && (settled.state === "active" || settled.state === "disabled") ? settled.expiresAt : undefined
+      if (at === undefined) return
+      const delay = at - Date.now()
+      // Already expired: the publication that observed it settled a new snapshot, which rearm follows instead.
+      if (delay <= 0 || delay > 2 ** 31 - 1) return
+      expiry = setTimeout(() => {
+        expiry = undefined
+        restartForPolicy()
+      }, delay)
+    }
+    const unsubscribePolicy = subscribeOrganizationPolicy(directory, () => {
+      rearm()
+      restartForPolicy()
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unsubscribePolicy()
+        clearTimeout(expiry)
+      }),
+    )
+    rearm()
   }),
 })

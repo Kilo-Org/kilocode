@@ -26,6 +26,10 @@ export interface Host {
   readonly config: () => Promise<IndexingConfig | undefined>
   /** The Kilo credentials for the `kilo` embedder. Read only when indexing is on, so a disabled Location waits for nothing. */
   readonly auth: () => Promise<KiloIndexingAuth>
+  /** Whether the organization policy forbids the configured embedder now; checked after the VS Code consent override. */
+  readonly blocked?: () => Promise<boolean>
+  /** A bearer for one embedding request, bound to the managed identity the engine started under. */
+  readonly remint?: (expected: ManagedIdentity) => Promise<string | undefined>
   readonly catalog: (auth: KiloIndexingAuth) => Promise<KiloEmbeddingModelCatalog>
   readonly lancedb: (store: string | undefined) => Promise<void>
   /** The primary checkout of the directory's repository, or undefined outside Git. */
@@ -47,10 +51,10 @@ const noWorkspace = () =>
 const unsafeRoot = () => disabledIndexingStatus(message)
 const noConsent = () =>
   disabledIndexingStatus("Codebase indexing is disabled until you enable it for this project in Kilo Settings.")
+const policyBlocked = () => disabledIndexingStatus("Codebase indexing is disabled by your organization's policy.")
 
 function failed(err: unknown): Status {
-  const base =
-    err instanceof IndexingModelError ? err.message : err instanceof Error ? err.message : String(err)
+  const base = err instanceof IndexingModelError ? err.message : err instanceof Error ? err.message : String(err)
   const text = base.startsWith("Failed to initialize:") ? base : `Failed to initialize: ${base}`
 
   return {
@@ -72,15 +76,39 @@ function pending(): Status {
   }
 }
 
+/** The managed account one engine started under; its bearer remints per request against that same identity. */
+export interface ManagedIdentity {
+  readonly key: string
+  readonly organizationID: string | null
+  readonly baseURL: string
+}
+
 function enrichKilo(input: Input, auth: KiloIndexingAuth) {
   if (input.embedderProvider !== "kilo") return input
+  // A user's own Kilo key is a static credential: it keeps its configured URL and never remints.
+  if (input.kiloApiKey !== undefined) return input
+
+  // The managed account pins the transport after the effective embedder resolved: its Gateway base replaces a
+  // configured `kilo.baseUrl`, and a personal account drops a configured `kilo.organizationId` outright.
+  if (auth.managed === true && auth.apiKey !== undefined) {
+    const rest = { ...input }
+    delete rest.kiloOrganizationId
+    return {
+      ...rest,
+      kiloApiKey: auth.apiKey,
+      kiloRemint: true,
+      kiloPinned: true,
+      kiloBaseUrl: auth.baseUrl,
+      ...(auth.organizationId === undefined ? {} : { kiloOrganizationId: auth.organizationId }),
+    }
+  }
 
   return {
     ...input,
-    kiloApiKey: input.kiloApiKey ?? auth.apiKey,
-    // Only a bearer the account minted for this engine start remints per request in the worker; a user's
-    // own configured key is a static credential and stays exactly as configured.
-    kiloRemint: input.kiloApiKey === undefined && auth.apiKey !== undefined,
+    kiloApiKey: auth.apiKey,
+    // A legacy static credential does not expire minutes after the engine starts: it stays the static bearer
+    // and keeps the legacy gateway URL rewriting.
+    kiloRemint: false,
     kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
     kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
   }
@@ -156,6 +184,7 @@ async function servableModel(input: Input, model: KiloEmbeddingModel, catalog: K
       apiKey,
       baseUrl: input.kiloBaseUrl,
       organizationId: input.kiloOrganizationId,
+      pinned: input.kiloPinned === true,
       modelId: candidate.id,
       dimensions: candidate.dimension,
     })
@@ -295,6 +324,9 @@ export class Runtime {
     }
     // A disabled Location answers from the config alone: no Git query, no account wait, no worker.
     const config = await host.config()
+    // A policy denial is not the user's `enabled` choice: VS Code consent forces `enabled` in `input`, so the
+    // policy is checked separately here, after consent and before any worker or embedder starts.
+    if (await host.blocked?.()) return this.track(hit, await this.inert(() => policyBlocked()))
     if (!input(config, this.env["KILO_PLATFORM"]).enabled) {
       return this.track(hit, await this.inert(() => disabledIndexingStatus()))
     }
@@ -315,6 +347,15 @@ export class Runtime {
       host.log("warn", "indexing model resolution failed", { err })
       return this.track(hit, await this.inert(() => failed(err)))
     }
+    // The managed identity this engine starts under. Every later bearer is minted against exactly it, so an
+    // account or organization switch mid-scan answers no bearer instead of pairing one with the old scan.
+    const bound: ManagedIdentity | undefined =
+      cfgInput.kiloRemint === true &&
+      auth.key !== undefined &&
+      auth.baseUrl !== undefined &&
+      cfgInput.kiloBaseUrl === auth.baseUrl
+        ? { key: auth.key, organizationID: auth.organizationId ?? null, baseURL: auth.baseUrl }
+        : undefined
     const box = { status: pending() }
     const warnings = new Map<string, IndexingWarning>()
     const delivery = {
@@ -417,18 +458,24 @@ export class Runtime {
       .lancedb(cfgInput.vectorStoreProvider)
       .then(async () => {
         if (hit.disposed) return
+        const remint = host.remint
         const engine = IndexingWorker.create(dir, host.root, {
           status,
           telemetry,
           warning,
           log: output,
           failure,
-          // The worker remints its managed Gateway bearer at every embedding request through the same
-          // account read that started the engine, so a long scan never rides an expired mint.
-          mint: async () => (await host.auth()).apiKey,
+          // The worker remints its managed Gateway bearer at every embedding request through the identity the
+          // engine started under, so a long scan never rides an expired mint or another account's bearer.
+          ...(bound && remint ? { mint: () => remint(bound) } : {}),
         })
         base.engine = engine
-        box.status = await engine.init(cfgInput, baseline)
+        // A reminting worker starts on a placeholder, never on the live bearer: no captured token can leak out
+        // of the worker, and a failed mint fails the embedding request instead of using that placeholder.
+        box.status = await engine.init(
+          cfgInput.kiloRemint === true ? { ...cfgInput, kiloApiKey: "managed-account" } : cfgInput,
+          baseline,
+        )
         base.initialized = true
       })
       .then(

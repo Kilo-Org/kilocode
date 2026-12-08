@@ -28,6 +28,11 @@ export interface Identity {
   readonly baseURL: string
   readonly organizationID: string | null
   readonly key: string
+  /**
+   * True for a managed (UTS) account whose bearer demand-mints and whose Gateway transport is the account's own
+   * pinned base URL. A legacy static credential omits it and keeps the legacy gateway URL rewriting.
+   */
+  readonly managed?: boolean
 }
 
 /**
