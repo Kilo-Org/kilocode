@@ -17,6 +17,7 @@ token until that policy is split per workflow.
 | Workflow | Job | Workload and environment | Use |
 |---|---|---|---|
 | `.github/workflows/publish.yml` | `package-managers` | `ci-kilocode-release`, `release-keys` | Updates the AUR package `kilo-bin` (AUR key from bundle; Homebrew formula uses `sts-github-app-token`) |
+| `.github/workflows/publish.yml` | `sign-cli-macos` | `ci-kilocode-release-macos`, `release-macos` | Calls the bundle script directly in file-only mode to keep the signing identity and password in the signing step |
 | `.github/workflows/publish-jetbrains.yml` | `publish` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds, signs and publishes the JetBrains plugin to the Marketplace (Marketplace token, signing key, chain and password); runs only on `workflow_dispatch` from `main` |
 | `.github/workflows/publish-jetbrains-bundled.yml` | `bundle` | `ci-kilocode-release-jetbrains`, `release-jetbrains` | Builds and signs the bundled JetBrains plugin for the GitHub Release (signing key, chain and password); runs only on `workflow_dispatch` from `main` |
 | `.github/workflows/security-findings-notify.yml` | `notify` (one leg per finding) | `ci-kilocode-scan-notify`, `automation` | Posts the finding to Slack (security alerts webhook); a leg reads the bundle only when it posts |
