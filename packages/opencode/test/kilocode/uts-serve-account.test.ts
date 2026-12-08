@@ -964,6 +964,197 @@ test("hot status skips keyring and issuer until expiry or another process change
   await expect(account.complete(challenge.attemptID)).rejects.toMatchObject({ reason: "cancelled" })
 })
 
+test("a refresh read revalidates the cached grant against the issuer", async () => {
+  const { account, store, issuer, counts } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  expect((await account.read()).state).toEqual(signedIn)
+  const status = counts.status
+  const forgotten: (string | undefined)[] = []
+  issuer.forget = (sid) => {
+    forgotten.push(sid)
+  }
+  issuer.status = async () => {
+    counts.status++
+    return false
+  }
+  // The hot read still serves the cache without an issuer call.
+  expect((await account.read()).state).toEqual(signedIn)
+  expect(counts.status).toBe(status)
+  // A refresh introspects and reports the revocation, evicting only this grant's scoped tokens.
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.status).toBe(status + 1)
+  expect(forgotten).toEqual([grant.sid])
+})
+
+test("a refresh read does not abort an in-flight gateway mint", async () => {
+  const { account, store, issuer } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const first = await account.read()
+  if (!("profile" in first)) throw new Error("Expected a signed-in account")
+  const forgotten: (string | undefined)[] = []
+  issuer.forget = (sid) => {
+    forgotten.push(sid)
+  }
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.gateway = async () => {
+    started.resolve()
+    await release.promise
+    return new Response("ok")
+  }
+  const pending = account.gateway(first.state.version, "https://gateway.example.invalid/v1/models", {})
+  await started.promise
+  expect((await account.read(false, true)).state).toEqual(signedIn)
+  expect(forgotten).toHaveLength(0)
+  release.resolve()
+  expect((await pending).status).toBe(200)
+})
+
+test("an inactive introspection evicts scoped tokens even with no cached snapshot", async () => {
+  const { account, store, issuer } = fixture()
+  const sid = randomUUID()
+  const policy = {
+    ...grant,
+    sid,
+    refresh:
+      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+    org: randomUUID(),
+  }
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant, policy })
+  const forgotten: (string | undefined)[] = []
+  issuer.forget = (value) => {
+    forgotten.push(value)
+  }
+  issuer.status = async () => false
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(forgotten).toEqual([grant.sid, policy.sid])
+})
+
+test("a signed-in read carries the snapshot organization", async () => {
+  const { account, store } = fixture()
+  const sid = randomUUID()
+  const policy = {
+    ...grant,
+    sid,
+    refresh:
+      "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+    org: randomUUID(),
+  }
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant, policy })
+  const read = await account.read()
+  if (!("profile" in read)) throw new Error("Expected a signed-in account")
+  expect(read.organization).toBe(policy.org)
+})
+
+test("a refresh read does not coalesce onto a stale pre-revocation flight", async () => {
+  const { account, store, issuer, counts } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const started = Promise.withResolvers<void>()
+  const first = Promise.withResolvers<boolean>()
+  let calls = 0
+  issuer.status = async () => {
+    counts.status++
+    calls++
+    if (calls === 1) {
+      started.resolve()
+      return first.promise
+    }
+    return false
+  }
+  const stale = account.read()
+  await started.promise
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  first.resolve(true)
+  expect(await stale).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.status).toBe(3)
+  expect(counts.profile).toBe(0)
+})
+
+test("a superseded profile response cannot republish a revoked grant", async () => {
+  const { account, store, issuer, counts, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let statuses = 0
+  issuer.status = async () => {
+    counts.status++
+    statuses++
+    return statuses === 1
+  }
+  issuer.profile = async () => {
+    counts.profile++
+    entered.resolve()
+    await release.promise
+    return { profile, expiresAt: clock.now + 100 }
+  }
+  const stale = account.read()
+  await entered.promise
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  release.resolve()
+  expect(await stale).toEqual({ state: { state: "failed", reason: "inactive" } })
+  const introspections = counts.status
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.status).toBe(introspections + 1)
+  expect(counts.profile).toBe(1)
+})
+
+test("a balance read in flight cannot outlive a concurrent revocation", async () => {
+  const { account, store, issuer, counts } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  expect((await account.read()).state).toEqual(signedIn)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  issuer.balance = async () => {
+    counts.balance++
+    entered.resolve()
+    await release.promise
+    return { balance: 17, isDepleted: false }
+  }
+  const gated = account.read(true)
+  await entered.promise
+  issuer.status = async () => {
+    counts.status++
+    return false
+  }
+  expect(await account.read(false, true)).toEqual({ state: { state: "failed", reason: "inactive" } })
+  release.resolve()
+  expect(await gated).toEqual({ state: { state: "failed", reason: "inactive" } })
+  expect(counts.balance).toBe(1)
+})
+
+test("a throttled introspection backoff is preserved across reads", async () => {
+  const { account, store, issuer, counts, clock } = fixture()
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant })
+  issuer.status = async () => {
+    counts.status++
+    throw new AccountError("Kilo sign-in is rate-limited; retry in 30 seconds", "rate_limited", 30)
+  }
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "rate_limited", retryAfterSeconds: 30 } })
+  expect(await account.read(false, true)).toEqual({
+    state: { state: "failed", reason: "rate_limited", retryAfterSeconds: 30 },
+  })
+  clock.now = 10_000
+  expect(await account.read()).toEqual({
+    state: { state: "failed", reason: "rate_limited", retryAfterSeconds: 20 },
+  })
+  expect(counts.status).toBe(1)
+  issuer.status = async () => {
+    counts.status++
+    return true
+  }
+  clock.now = 30_000
+  expect((await account.read()).state).toEqual(signedIn)
+  expect(counts.status).toBe(2)
+})
+
 test("ties the public version to the active record, not the account identity or profile cache", async () => {
   const { account, store, clock } = fixture()
   store.verify(grant.sub)

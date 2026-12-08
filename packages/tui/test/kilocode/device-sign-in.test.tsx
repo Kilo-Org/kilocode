@@ -43,6 +43,18 @@ for (const outcome of [
   "stale peer refusal after another dialog opened",
   "approved with a failed catalog refresh",
   "approved with a late catalog refresh",
+  "approved with organizations",
+  "approved organizations while another dialog opened",
+  "organization switch dismissed while pending",
+  "reconnect confirmation approved",
+  "reconnect confirmation dismissed",
+  "reconnect confirmation unknown then committed",
+  "approved with unavailable organization context",
+  "approved locked to the selected organization",
+  "organization switch revocation pending",
+  "organization switch unknown outcome",
+  "approved with policy profile unavailable",
+  "approved with locked organization access blocked",
   "managed sign-in unavailable on this peer",
   "managed callback unavailable on this peer",
 ] as const) {
@@ -60,13 +72,28 @@ for (const outcome of [
       outcome === "approved with a late catalog refresh"
     const failedRefresh = outcome === "approved with a failed catalog refresh"
     const lateRefresh = outcome === "approved with a late catalog refresh"
+    const orgs = outcome === "approved with organizations"
+    const gatedProfile = outcome === "approved organizations while another dialog opened"
+    const orgDismissed = outcome === "organization switch dismissed while pending"
+    const blockedContext = outcome === "approved with unavailable organization context"
+    const lockedOrg = outcome === "approved locked to the selected organization"
+    const profileDown = outcome === "approved with policy profile unavailable"
+    const accessBlocked = outcome === "approved with locked organization access blocked"
+    const pendingCommitted = outcome === "organization switch revocation pending"
+    const unknownSwitch = outcome === "organization switch unknown outcome"
+    const unknownConfirm = outcome === "reconnect confirmation unknown then committed"
+    const confirm =
+      outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed" || unknownConfirm
     const peerRefusedAuthorize = outcome === "managed sign-in unavailable on this peer"
     const peerRefusedCallback = outcome === "managed callback unavailable on this peer"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
+    const profileGate = Promise.withResolvers<Response>()
+    const orgGate = Promise.withResolvers<Response>()
     const attemptID = "fixture-attempt"
-    const wire: { path: string; method: string; query: string | null; body: unknown; signal: AbortSignal }[] = []
+    const wire: { path: string; method: string; query: string | null; scope: string | null; body: unknown; signal: AbortSignal }[] = []
+    const seen = { callbacks: 0, orgSet: false }
     const catalog = { lists: 0, disposed: 0 }
     let exited: unknown
     const calls = createFetch((url) => {
@@ -80,6 +107,15 @@ for (const outcome of [
       }
       if (url.pathname === "/provider/auth")
         return json({ kilo: [{ type: "oauth", label: "Kilo Gateway (Device Authorization)" }] })
+      if (url.pathname === "/kilo/auth-status") {
+        if (unknownSwitch && seen.orgSet)
+          return json({ name: "UnknownError", data: { message: "status down" } }, { status: 500 })
+        return json({
+          authenticated: seen.orgSet,
+          legacyAccount: confirm,
+          ...(seen.orgSet && pendingCommitted ? { organizationId: "fixture-org" } : {}),
+        })
+      }
       if (url.pathname === "/instance/dispose") {
         catalog.disposed++
         return json(true)
@@ -89,13 +125,14 @@ for (const outcome of [
     async function fetch(input: RequestInfo | URL, init?: RequestInit) {
       const request = new Request(input, init)
       const url = new URL(request.url)
-      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile") {
+      if (!url.pathname.startsWith("/provider/kilo/oauth") && url.pathname !== "/kilo/profile" && url.pathname !== "/kilo/organization") {
         return calls.fetch(request)
       }
       wire.push({
         path: url.pathname,
         method: request.method,
         query: url.searchParams.get("attemptID"),
+        scope: url.searchParams.get("scope"),
         body: request.body ? await request.json() : undefined,
         signal: request.signal,
       })
@@ -108,17 +145,108 @@ for (const outcome of [
         }
         return authorization.promise
       }
-      if (url.pathname.endsWith("/callback"))
-        return peerRefusedCallback
-          ? json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
-          : callback.promise
+      if (url.pathname.endsWith("/callback")) {
+        if (peerRefusedCallback)
+          return json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
+        if (confirm) {
+          // The fixture server only holds a grant for confirmation when the client actually
+          // asked for a reconnect; an ordinary enrollment completes as `true`.
+          seen.callbacks++
+          const auth = wire.find((item) => item.path.endsWith("/authorize"))
+          const reconnected =
+            typeof auth?.body === "object" && auth?.body !== null && "reconnect" in auth.body && auth.body.reconnect === true
+          if (!reconnected) return json(true)
+          if (unknownConfirm && seen.callbacks > 1)
+            return json({
+              displayName: "Fixture",
+              account: { email: "test@example.invalid", name: "Fixture" },
+              confirmationRequired: false,
+            })
+          return json({
+            displayName: "Fixture",
+            account: { email: "test@example.invalid", name: "Fixture" },
+            confirmationRequired: true,
+          })
+        }
+        return callback.promise
+      }
+      if (url.pathname.endsWith("/confirm")) {
+        if (unknownConfirm)
+          return json({ name: "UnknownError", data: { message: "confirm reply lost" } }, { status: 500 })
+        return json({
+          displayName: "Fixture",
+          account: { email: "test@example.invalid", name: "Fixture" },
+          confirmationRequired: false,
+        })
+      }
       if (request.method === "DELETE") return json(true)
+      if (url.pathname === "/kilo/organization") {
+        seen.orgSet = true
+        if (pendingCommitted) return json({ error: "revocation_pending" }, { status: 409 })
+        if (unknownSwitch) return json({ name: "UnknownError", data: { message: "boom" } }, { status: 500 })
+        if (!orgDismissed) return json(true)
+        // Like a real fetch under an aborted signal: the request never answers, it rejects,
+        // and the SDK surfaces that rejection as an { error } result.
+        const aborted = Promise.withResolvers<Response>()
+        const fail = () => aborted.reject(new DOMException("Aborted", "AbortError"))
+        if (request.signal.aborted) fail()
+        else request.signal.addEventListener("abort", fail, { once: true })
+        return aborted.promise
+      }
       if (url.pathname === "/kilo/profile") {
+        if (gatedProfile) return profileGate.promise
+        if (blockedContext)
+          return json({
+            profile: { email: "test@example.invalid", organizations: [], hasPersonalAccount: false },
+            currentOrgId: null,
+            clientContext: {
+              status: "unavailable",
+              reason: "context_unavailable",
+              message: "Organization context is unavailable right now.",
+            },
+          })
+        if (profileDown)
+          return json({ name: "UnknownError", data: { message: "profile down" } }, { status: 500 })
+        if (accessBlocked)
+          return json({
+            profile: {
+              email: "test@example.invalid",
+              organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+              hasPersonalAccount: false,
+            },
+            currentOrgId: null,
+            clientContext: {
+              status: "available",
+              organizations: [{ id: "fixture-org", managed: true }],
+              hasPersonalAccount: false,
+              lockedOrganizationId: "fixture-org",
+              lockedOrganization: { name: "Fixture Organization", status: "access_blocked" },
+            },
+          })
+        if (lockedOrg)
+          return json({
+            profile: {
+              email: "test@example.invalid",
+              organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+              hasPersonalAccount: false,
+            },
+            currentOrgId: "fixture-org",
+            clientContext: {
+              status: "available",
+              organizations: [{ id: "fixture-org", managed: true }],
+              hasPersonalAccount: false,
+              lockedOrganizationId: "fixture-org",
+              lockedOrganization: { name: "Fixture Organization", status: "available" },
+            },
+          })
         return json({
           profile: {
             email: "test@example.invalid",
-            organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+            organizations:
+              legacy || orgs || orgDismissed || pendingCommitted || unknownSwitch ? [{ id: "fixture-org", name: "Fixture Organization", role: "member" }] : [],
+            hasPersonalAccount: true,
           },
+          currentOrgId: null,
         })
       }
       throw new Error(`Unexpected request: ${url.pathname}`)
@@ -291,13 +419,138 @@ for (const outcome of [
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         return
       }
-      if (!dismissal) {
+      if (!dismissal && !confirm) {
         await wait(() => wire.length === 2 && app.captureCharFrame().includes("Waiting for authorization"))
         expect(wire[1]).toMatchObject({
           path: "/provider/kilo/oauth/callback",
           method: "POST",
           body: { method: 0, attemptID },
         })
+      }
+      if (orgs) {
+        callback.resolve(json(true))
+        // The managed path fetches the policy profile and opens the organization picker.
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
+        expect(wire.at(-1)).toMatchObject({ path: "/kilo/profile", method: "GET", scope: "policy" })
+        app.mockInput.pressEnter()
+        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
+        expect(wire.find((item) => item.path === "/kilo/organization")).toMatchObject({
+          method: "POST",
+          scope: "policy",
+          body: { organizationId: "fixture-org" },
+        })
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (gatedProfile) {
+        const before = { ...catalog }
+        callback.resolve(json(true))
+        await wait(() => wire.some((item) => item.path === "/kilo/profile"))
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        profileGate.resolve(
+          json({
+            profile: {
+              email: "test@example.invalid",
+              organizations: [{ id: "fixture-org", name: "Fixture Organization", role: "member" }],
+              hasPersonalAccount: true,
+            },
+            currentOrgId: null,
+          }),
+        )
+        // The catalog refresh still finishes in the background, but the late continuation
+        // must not replace the dialog the user opened while the profile was loading.
+        await wait(() => catalog.lists > before.lists)
+        await app.flush()
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        expect(wire.some((item) => item.path === "/kilo/organization")).toBe(false)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (orgDismissed) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        const before = { ...catalog }
+        app.mockInput.pressEnter()
+        await wait(() => wire.some((item) => item.path === "/kilo/organization"))
+        const call = wire.find((item) => item.path === "/kilo/organization")!
+        app.mockInput.pressKey("o", { ctrl: true })
+        await wait(() => app.captureCharFrame().includes("Another dialog"))
+        expect(call.signal.aborted).toBe(true)
+        // The aborted set surfaces as an { error } result; the account state still
+        // reconciles in the background, but nothing was proven committed, so no dispose.
+        await wait(() => catalog.lists > before.lists)
+        await app.flush()
+        expect(app.captureCharFrame()).toContain("Another dialog")
+        expect(catalog.disposed).toBe(before.disposed)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (pendingCommitted || unknownSwitch) {
+        callback.resolve(json(true))
+        await wait(() => app.captureCharFrame().includes("Fixture Organization"))
+        const before = { ...catalog }
+        app.mockInput.pressEnter()
+        const expected = pendingCommitted
+          ? "previous grant revocation"
+          : "Could not confirm"
+        await wait(() => app.captureCharFrame().includes(expected))
+        expect(app.captureCharFrame()).not.toContain("Failed to set organization")
+        expect(app.captureCharFrame()).not.toContain("Switched organization")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        expect(app.captureCharFrame()).toContain("Account state is refreshing")
+        await wait(() => catalog.lists > before.lists)
+        expect(catalog.disposed).toBe(before.disposed)
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (blockedContext || lockedOrg || profileDown || accessBlocked) {
+        callback.resolve(json(true))
+        const expected = blockedContext
+          ? "Organization context is unavailable right now."
+          : lockedOrg
+            ? "Signed in to Fixture Organization"
+            : profileDown
+              ? "Could not load organization profile"
+              : "Access to your required organization is blocked"
+        await wait(() => app.captureCharFrame().includes(expected))
+        expect(app.captureCharFrame()).not.toContain("Signed in to your Kilo personal account")
+        expect(app.captureCharFrame()).not.toContain("Select Account")
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (confirm) {
+        // Only an explicit reconnect request is held for confirmation by the fixture server.
+        expect(wire[0]).toMatchObject({ path: "/provider/kilo/oauth/authorize", body: { method: 0, reconnect: true } })
+        await wait(() => app.captureCharFrame().includes("Sign in as test@example.invalid"))
+        expect(app.captureCharFrame()).not.toContain("Kilo sign-in failed")
+        if (outcome === "reconnect confirmation dismissed") {
+          app.mockInput.pressEscape()
+          await wait(
+            () =>
+              wire.some((item) => item.method === "DELETE") &&
+              app.captureCharFrame().includes("Kilo sign-in cancelled"),
+          )
+          expect(wire.some((item) => item.path.endsWith("/confirm"))).toBe(false)
+          expect(exited).toBeUndefined()
+          return
+        }
+        app.mockInput.pressEnter()
+        await wait(() => app.captureCharFrame().includes("Signed in to your Kilo personal account"))
+        expect(wire.find((item) => item.path.endsWith("/confirm"))).toMatchObject({
+          method: "POST",
+          body: { attemptID },
+        })
+        expect(wire.filter((item) => item.path.endsWith("/callback"))).toHaveLength(unknownConfirm ? 2 : 1)
+        expect(wire.find((item) => item.path === "/kilo/profile")).toMatchObject({ scope: "policy" })
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
       }
       if (approved) {
         const before = { ...catalog }
@@ -329,7 +582,8 @@ for (const outcome of [
         expect(catalog.disposed).toBe(before.disposed)
         // A failed refresh must not exit the TUI.
         expect(exited).toBeUndefined()
-        expect(wire.map((item) => item.method)).toEqual(["POST", "POST"])
+        expect(wire.map((item) => item.method)).toEqual(["POST", "POST", "GET"])
+        expect(wire[2]).toMatchObject({ path: "/kilo/profile", scope: "policy" })
       } else {
         if (outcome === "denied") {
           callback.resolve(
@@ -354,6 +608,8 @@ for (const outcome of [
       authorization.resolve(json(null))
       callback.resolve(json(false))
       refreshGate.resolve(json({ all: [], default: {}, connected: [] }))
+      profileGate.resolve(json({ profile: { email: "test@example.invalid", organizations: [] }, currentOrgId: null }))
+      orgGate.resolve(json(true))
       app.renderer.destroy()
     }
   })

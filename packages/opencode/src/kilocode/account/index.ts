@@ -1,11 +1,14 @@
+import { AccountContextError } from "../permission/account-context-wire"
 import { loginFlow, openAccountBrowser } from "./browser"
 import { z } from "zod"
 import { AccountError } from "./uts"
-import { enroll, localAccount, revokeAccount, selectPolicyOrganization } from "./local"
+import { enroll, localAccount, revokeAccount, selectPolicyOrganization, verifyOrganizationSelection } from "./local"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
-  const usage = "Usage: " + binary + " account login [--device] | select-organization <id> | status | profile | logout"
+  const usage =
+    "Usage: " + binary + " account login [--device] | select-organization <id>|personal | status | profile | logout"
+  const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
@@ -16,7 +19,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
     !action ||
     !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
     rest.length ||
-    (action === "select-organization" ? !org : option !== undefined && (action !== "login" || option !== "--device"))
+    (action === "select-organization"
+      ? !org && !personal
+      : option !== undefined && (action !== "login" || option !== "--device"))
   ) {
     console.error(usage)
     return 1
@@ -27,15 +32,16 @@ export async function runAccount(args: string[], binary: string): Promise<number
   process.once("SIGTERM", abort)
   try {
     const { signal } = cancel
-    if (org) {
+    if (org || personal) {
       await selectPolicyOrganization(
         localAccount,
-        org,
+        org ?? null,
         () => console.log("Complete organization selection in your browser."),
         openAccountBrowser,
         signal,
+        verifyOrganizationSelection(org ?? null, signal),
       )
-      console.log("Selected Kilo organization " + org)
+      console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0
     }
     return await localAccount(async (store, oauth) => {
@@ -92,6 +98,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
     })
   } catch (error) {
     if (cancel.signal.aborted) console.error("Kilo account operation cancelled")
+    else if (error instanceof AccountContextError) console.error(error.message)
     else if (error instanceof AccountError) console.error(error.message)
     else console.error("Kilo account operation failed; check the connection and account store, then retry.")
     return 1
