@@ -1,4 +1,5 @@
 // kilocode_change - verify local account mutations against the original TCP request
+import { Context, Effect } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import { IncomingMessage } from "node:http"
 import { isIPv4, isIPv6 } from "node:net"
@@ -42,6 +43,22 @@ export function isLocalAccountPeer(request: HttpServerRequest.HttpServerRequest)
   return origin === undefined || origin === `http://${host}`
 }
 
+/**
+ * Explicit in-process transport trust. The default is `false`: every network-facing composition
+ * (`createRoutes`, `ServerFetch.make`, the Node server process, workerd) must prove the local peer from the
+ * socket. Only `createEmbeddedRoutes` (the embedded SDK host) provides `true`, because its callers never cross
+ * a network boundary; in-process unit tests opt in the same way by building embedded routes.
+ */
+export const InProcessLocalAccountPeer = Context.Reference<boolean>("@kilocode/server/InProcessLocalAccountPeer", {
+  defaultValue: () => false,
+})
+
+/** The one account-peer check: explicit in-process trust, or the local TCP peer proven from Node's socket. */
+export const trustedAccountPeer = (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.gen(function* () {
+    return (yield* InProcessLocalAccountPeer) || isLocalAccountPeer(request)
+  })
+
 // The `kilocode.gateway` methods that mutate the local account or read account-scoped data. Catalog reads
 // (`models`, `catalog.status`, `models.*`) stay open: they carry no account data and remote clients need them.
 const LOCAL_ACCOUNT_RPC_METHODS: Record<string, true> = {
@@ -72,11 +89,3 @@ export function requiresLocalAccountPeer(rpcID: string, method: string): boolean
   return rpcID === "kilocode.gateway" && LOCAL_ACCOUNT_RPC_METHODS[method] === true
 }
 
-/**
- * True only when the request arrived over a TCP socket that is not the local peer. A request without a Node
- * socket never crossed the network (the embedded SDK host, in-process tests): its caller is already trusted
- * local code, so fencing it would only break embedding, not close a network hole.
- */
-export function deniesLocalAccountPeer(request: HttpServerRequest.HttpServerRequest): boolean {
-  return request.source instanceof IncomingMessage && !isLocalAccountPeer(request)
-}

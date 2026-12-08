@@ -1,6 +1,7 @@
 import type * as FFI from "bun:ffi"
 import { win32 } from "node:path"
 import { windowsSystem32 } from "./custody/windows"
+import { accountBrowserURL } from "./browser-url"
 import { AccountError } from "./uts"
 
 const SHELL = {
@@ -41,11 +42,12 @@ type BrowserShell = {
 }
 
 export function openWindowsBrowser(url: string, api?: BrowserShell) {
+  const href = accountBrowserURL(url)
   function open(shell: BrowserShell) {
     const failure = "Could not open the browser; run account login --device instead"
     if (shell.initialize(2 | 4) < 0) throw new AccountError(failure) // STA | DISABLE_OLE1DDE
     try {
-      if (shell.execute(Buffer.from(url + "\0", "utf16le")) <= 32n) throw new AccountError(failure)
+      if (shell.execute(Buffer.from(href + "\0", "utf16le")) <= 32n) throw new AccountError(failure)
     } finally {
       shell.uninitialize()
     }
@@ -53,7 +55,7 @@ export function openWindowsBrowser(url: string, api?: BrowserShell) {
   if (api) return open(api)
   return withShell((shell, ole) => open({
     initialize: (flags) => ole.CoInitializeEx(null, flags),
-    execute: (url) => shell.ShellExecuteW(null, null, url, null, null, 1),
+    execute: (url) => shell.ShellExecuteW(null, Buffer.from("open\0", "utf16le"), url, null, null, 1),
     uninitialize: ole.CoUninitialize,
   }))
 }

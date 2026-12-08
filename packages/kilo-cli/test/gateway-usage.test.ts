@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { createRoutes } from "@opencode/server/routes"
+import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
@@ -455,6 +455,7 @@ async function verifySession(client: ReturnType<typeof OpenCode.make>, sessionID
   expect(session.cost).toBeCloseTo(cost, 10)
 }
 
+// Embedded routes opt this in-process harness into local account trust; the network fence is proven in the server package.
 function server<A>(
   directory: string,
   database: string,
@@ -464,7 +465,7 @@ function server<A>(
     Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(
-          createRoutes(
+          createEmbeddedRoutes(
             {
               password: "secret",
               database: { path: database },
@@ -472,7 +473,6 @@ function server<A>(
               fs: { filewatcher: false },
               config: { directory, project: false },
             },
-            () => [],
             KiloHost.overrides,
           ).pipe(Layer.provide(HttpServer.layerServices)),
         )

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { loginFlow } from "../src/account/browser"
+import { loginFlow, openAccountBrowser } from "../src/account/browser"
+import { accountBrowserURL } from "../src/account/browser-url"
 import { openWindowsBrowser } from "../src/account/windows-shell"
 import { AccountError, gatewayBaseURL } from "../src/account/uts"
 
@@ -50,6 +51,45 @@ test("openWindowsBrowser fails closed when ShellExecute refuses", () => {
   ).toThrow("run account login --device instead")
 })
 
+test.each([
+  "https://uts.kiloapps.io/authorize?state=x",
+  "http://localhost:19800/authorize?state=x",
+  "http://127.0.0.1:19800/device",
+  "http://[::1]:19800/device",
+])("accountBrowserURL accepts %s", (value) => {
+  expect(accountBrowserURL(value)).toBe(new URL(value).href)
+})
+
+test.each([
+  "file:///etc/passwd",
+  "ms-msdt:/id PCWDiagnostic",
+  "\\\\server\\share\\payload",
+  "https://example.com/\x00evil",
+  "https://example.com/line\nbreak",
+  "https://user:pass@example.com/authorize",
+  "http://evil.example/authorize",
+  "http://192.168.1.10/authorize",
+  "-a Calculator",
+  " https://example.com/authorize",
+  "https://example.com/authorize ",
+  "javascript:alert(1)",
+])("accountBrowserURL rejects %j", (value) => {
+  expect(() => accountBrowserURL(value)).toThrow(AccountError)
+})
+
+test("openAccountBrowser and openWindowsBrowser reject before any OS launch", async () => {
+  await expect(openAccountBrowser("file:///etc/passwd")).rejects.toThrow(AccountError)
+  const calls: string[] = []
+  expect(() =>
+    openWindowsBrowser("ms-msdt:/id PCWDiagnostic", {
+      initialize: () => (calls.push("init"), 0),
+      execute: () => (calls.push("exec"), 42n),
+      uninitialize: () => void calls.push("uninit"),
+    }),
+  ).toThrow(AccountError)
+  expect(calls).toEqual([])
+})
+
 test("development overrides accept loopback endpoints on private ports", () => {
   expect(gatewayBaseURL("development", { KILO_CLI_UTS_DEV_GATEWAY: "http://127.0.0.1:19310/api/v1" })).toBe(
     "http://127.0.0.1:19310/api/v1",
@@ -63,12 +103,30 @@ test("development overrides accept loopback endpoints on private ports", () => {
   )
 })
 
+test("development overrides normalize trailing slashes to the canonical base", () => {
+  expect(gatewayBaseURL("development", { KILO_CLI_UTS_DEV_GATEWAY: "http://127.0.0.1:19310/api/v1/" })).toBe(
+    "http://127.0.0.1:19310/api/v1",
+  )
+  expect(gatewayBaseURL("development", { KILO_CLI_UTS_DEV_GATEWAY: "http://localhost:19310/api/v1///" })).toBe(
+    "http://localhost:19310/api/v1",
+  )
+})
+
 test.each([
   "https://evil.example/api/v1",
   "http://evil.example/api/v1",
   "https://localhost:19310/api/v1",
   "http://192.168.1.10:19310/api/v1",
   "not a url",
-])("development overrides reject non-loopback endpoint %s", (value) => {
+  "http://user:pass@127.0.0.1:19310/api/v1",
+  "http://127.0.0.1:19310/api/v1?next=https://evil.example",
+  "http://127.0.0.1:19310/api/v1#fragment",
+  " http://127.0.0.1:19310/api/v1",
+  "http://127.0.0.1:19310/api/v1 ",
+  "http://127.0.0.1:19310/api/v1\x07",
+  "http://127.0.0.1:19310/",
+  "http://127.0.0.1:19310/api/v2",
+  "http://127.0.0.1:19310/models",
+])("development overrides reject endpoint %j", (value) => {
   expect(() => gatewayBaseURL("development", { KILO_CLI_UTS_DEV_GATEWAY: value })).toThrow(AccountError)
 })

@@ -3,7 +3,7 @@ import { Effect } from "effect"
 // kilocode_change start - managed-account: answer the managed throttle without changing the endpoint contract
 import { HttpServerResponse } from "effect/http"
 // kilocode_change end
-import { isLocalAccountPeer } from "../kilocode/account-local-peer" // kilocode_change
+import { trustedAccountPeer } from "../kilocode/account-local-peer" // kilocode_change
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
 import {
@@ -50,18 +50,14 @@ type Authorized<A> =
   | { readonly type: "throttled"; readonly retryAfterSeconds: number }
 // kilocode_change end
 
-// kilocode_change start - managed-account: the managed OAuth surface admits only the local peer, like confirm
-// The declared endpoint schemas carry no ForbiddenError, so the refusal is a raw 403 like the rate-limit answer.
-const denyNonLocalKilo = (ctx: {
+// kilocode_change start - managed-account: the managed OAuth surface admits only the trusted local peer, like confirm
+const denyNonLocalKilo = Effect.fnUntraced(function* (ctx: {
   readonly params: { readonly integrationID: Integration.ID }
-  readonly request: Parameters<typeof isLocalAccountPeer>[0]
-}) =>
-  ctx.params.integrationID === "kilo" && !isLocalAccountPeer(ctx.request)
-    ? HttpServerResponse.jsonUnsafe(
-        { error: "forbidden", message: "Managed account changes require a local request" },
-        { status: 403 },
-      )
-    : undefined
+  readonly request: Parameters<typeof trustedAccountPeer>[0]
+}) {
+  if (ctx.params.integrationID === "kilo" && !(yield* trustedAccountPeer(ctx.request)))
+    return yield* new ForbiddenError({ message: "Managed account changes require a local request" })
+})
 // kilocode_change end
 
 const authorize = <A, R>(effect: Effect.Effect<A, Integration.AuthorizationError, R>) =>
@@ -96,7 +92,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.list",
         Effect.fn(function* () {
-          yield* awaitPlugins // kilocode_change(location-boot) - a cold Location lists no integrations yet
           const service = yield* Integration.Service
           const current = yield* statements()
           return yield* response(
@@ -205,8 +200,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.oauth.connect",
         Effect.fn(function* (ctx) {
-          const denied = denyNonLocalKilo(ctx) // kilocode_change(managed-account)
-          if (denied) return denied // kilocode_change(managed-account)
+          yield* denyNonLocalKilo(ctx) // kilocode_change(managed-account)
           yield* awaitPlugins // kilocode_change(location-boot) - the method is registered by a Location plugin
           yield* requireConnectable(ctx.params.integrationID)
           const service = yield* Integration.Service
@@ -232,8 +226,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.oauth.status",
         Effect.fn(function* (ctx) {
-          const denied = denyNonLocalKilo(ctx) // kilocode_change(managed-account)
-          if (denied) return denied // kilocode_change(managed-account)
+          yield* denyNonLocalKilo(ctx) // kilocode_change(managed-account)
           const service = yield* Integration.Service
           if (!(yield* service.get(ctx.params.integrationID)))
             return yield* new IntegrationNotFoundError({
@@ -262,8 +255,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.oauth.complete",
         Effect.fn(function* (ctx) {
-          const denied = denyNonLocalKilo(ctx) // kilocode_change(managed-account)
-          if (denied) return denied // kilocode_change(managed-account)
+          yield* denyNonLocalKilo(ctx) // kilocode_change(managed-account)
           const service = yield* Integration.Service
           if (!(yield* service.get(ctx.params.integrationID)))
             return yield* new IntegrationNotFoundError({
@@ -305,7 +297,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.oauth.confirm",
         Effect.fn(function* (ctx) {
-          if (!isLocalAccountPeer(ctx.request))
+          if (!(yield* trustedAccountPeer(ctx.request)))
             return yield* new ForbiddenError({ message: "Managed account changes require a local request" })
           const service = yield* Integration.Service
           if (!(yield* service.get(ctx.params.integrationID)))
@@ -341,7 +333,7 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
           const service = yield* Integration.Service
           // kilocode_change start - the exact attempt supplies its own managed marker
           const denyManaged =
-            ctx.params.integrationID === "kilo" && !isLocalAccountPeer(ctx.request)
+            ctx.params.integrationID === "kilo" && !(yield* trustedAccountPeer(ctx.request))
               ? new ForbiddenError({ message: "Managed account changes require a local request" })
               : undefined
           yield* service.oauth.cancel(

@@ -76,19 +76,34 @@ export function environment(input: string | undefined): Environment {
  * test fixture never has to claim a port a normal local stack uses. Production and staging stay pinned.
  */
 function development(source: Readonly<Record<string, string | undefined>> = process.env) {
-  const loopback = (value: string | undefined, fallback: string) => {
+  const loopback = (value: string | undefined, fallback: string, kind: "issuer" | "profile" | "gateway") => {
     if (value === undefined) return fallback
-    const url = URL.parse(value)
-    if (url === null || url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    const invalid = (): never => {
       throw new AccountError("Invalid development endpoint override")
     }
-    return value
+    if (value !== value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid()
+    const url = URL.parse(value)
+    if (url === null) return invalid()
+    if (
+      url.protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      invalid()
+    }
+    const pathname = url.pathname.replace(/\/+$/, "")
+    if (kind === "issuer" && pathname !== "") invalid()
+    if (kind === "gateway" && pathname !== "/api/v1" && !pathname.startsWith("/api/v1/")) invalid()
+    return url.origin + pathname
   }
   return {
-    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800"),
-    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile"),
-    api: loopback(source.KILO_API_URL, "http://localhost:3000"),
-    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1"),
+    issuer: loopback(source.KILO_CLI_UTS_DEV_ISSUER, "http://localhost:8800", "issuer"),
+    profile: loopback(source.KILO_CLI_UTS_DEV_PROFILE, "http://localhost:3000/api/profile", "profile"),
+    api: loopback(source.KILO_API_URL, "http://localhost:3000", "issuer"),
+    gateway: loopback(source.KILO_CLI_UTS_DEV_GATEWAY, "http://localhost:3010/api/v1", "gateway"),
   }
 }
 
@@ -123,10 +138,15 @@ export function managedAutoRoutingBase(
     url === null ||
     url.protocol !== "http:" ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.username || url.password || url.pathname !== "/" || url.search || url.hash
-  ) throw new AccountError("Invalid development auto-routing endpoint")
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  )
+    throw new AccountError("Invalid development auto-routing endpoint")
   return url.origin
-}
+ }
 
 export class AccountError extends Error {}
 
@@ -580,7 +600,7 @@ export function client(
     evalResult: true,
   }
   type Mint = GatewayMint
-  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object> }
+  type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object>; invalidated: boolean }
   const minted = new Map<string, Mint>()
   const minting = new Map<string, Flight>()
   let epoch = 0
@@ -622,8 +642,7 @@ export function client(
           throw new AccountError("Kilo refused auto-routing access for this account")
       }
       if (error instanceof OAuthError && error.code === "invalid_grant") {
-        // The grant is dead at the issuer: no cached mint for it can be trusted again in this process.
-        for (const id of minted.keys()) if (id.endsWith("|" + grant.refresh)) minted.delete(id)
+        evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       }
       throw error
@@ -653,21 +672,31 @@ export function client(
     let flight = minting.get(id)
     if (!flight) {
       const start = epoch
-      const controller = new AbortController()
-      const promise = mint(grant, path, controller.signal).then((value) => {
-        if (start === epoch) minted.set(id, value)
-        return value
-      })
-      flight = { promise, controller, waiters: new Set() }
-      minting.set(id, flight)
-      void promise.then(
+      const pending = Promise.withResolvers<Mint>()
+      const entry: Flight = { promise: pending.promise, controller: new AbortController(), waiters: new Set(), invalidated: false }
+      minting.set(id, entry)
+      void mint(grant, path, entry.controller.signal).then(
+        (value) => {
+          // Invalidated while in flight (this grant rejected elsewhere, or forget()): the decoded bearer
+          // belongs to a grant this process no longer trusts, so the waiter must not receive it at all.
+          if (entry.invalidated || start !== epoch) {
+            pending.reject(new AccountError("Kilo sign-in is inactive; run account logout before signing in again"))
+            return
+          }
+          minted.set(id, value)
+          pending.resolve(value)
+        },
+        (error: unknown) => pending.reject(error),
+      )
+      void pending.promise.then(
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
         () => {
-          if (minting.get(id) === flight) minting.delete(id)
+          if (minting.get(id) === entry) minting.delete(id)
         },
       )
+      flight = entry
     }
     const token = {}
     flight.waiters.add(token)
@@ -930,16 +959,20 @@ export function client(
     minted.delete(id)
   }
 
-  function forget(sid?: string) {
-    if (sid !== undefined) {
-      for (const id of minted.keys()) if (id.includes("|" + sid + "|")) minted.delete(id)
-      for (const [id, flight] of minting) {
-        if (!id.includes("|" + sid + "|")) continue
-        minting.delete(id)
-        flight.controller.abort()
-      }
-      return
+  // Drops one grant's cached and in-flight mints. Scoped to the refresh identity: this client outlives account
+  // replacements, and a dead grant's eviction must never touch its replacement's mints.
+  function evictGrant(refresh: string) {
+    for (const id of minted.keys()) if (id.endsWith("|" + refresh)) minted.delete(id)
+    for (const [id, entry] of minting) {
+      if (!id.endsWith("|" + refresh)) continue
+      entry.invalidated = true
+      entry.controller.abort()
+      minting.delete(id)
     }
+  }
+
+  function forget(refresh?: string) {
+    if (refresh !== undefined) return evictGrant(refresh)
     epoch++
     minted.clear()
     for (const flight of minting.values()) flight.controller.abort()
