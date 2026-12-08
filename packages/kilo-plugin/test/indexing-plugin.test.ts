@@ -56,7 +56,9 @@ async function run(
     search: async () => [],
     dispose: async () => {},
   }))
-  const unregister = KiloGatewayAccounts.register(directory, provider ?? (() => undefined))
+  const unregister = provider
+    ? KiloGatewayAccounts.register(directory, provider)
+    : KiloGatewayAccounts.register(directory, () => undefined)
   const transforms: ((editor: unknown) => void)[] = []
   const editor = (): Editor & { apply: () => Editor } => {
     const state: Editor = { added: [], updated: {} }
