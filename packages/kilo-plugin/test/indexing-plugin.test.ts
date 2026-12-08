@@ -715,7 +715,9 @@ test("retries a transient policy failure at expiry and resumes indexing once the
           schema_version: 1,
           organization_id: policyOrganization,
           revision: 0,
-          max_age_seconds: 1,
+          // The recovered policy stays valid long enough that a slow teardown cannot expire it again and restart
+          // indexing a second time.
+          max_age_seconds: hits.length === 1 ? 1 : 60,
           managed: true,
           policy: {},
         },

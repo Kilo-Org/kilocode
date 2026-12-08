@@ -24,6 +24,7 @@ function loadWindowsAcl() {
   // Kernel32 is a KnownDLL. Locate Advapi32 without consulting PATH or the working directory.
   const kernel = dlopen("kernel32.dll", {
     GetSystemDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
+    LocalAlloc: { args: ["u32", "usize"], returns: "ptr" },
     LocalFree: { args: ["ptr"], returns: "ptr" },
     CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "ptr"], returns: "i64" },
     CloseHandle: { args: ["i64"], returns: "i32" },
@@ -63,34 +64,40 @@ function loadWindowsAcl() {
     CredFree: { args: ["ptr"], returns: "void" },
   })
 
-  const user = Buffer.alloc(128)
+  // The TOKEN_USER buffer and both absolute descriptors are native-heap allocations, never JSC Buffers: their
+  // interior pointers (the SID, the DACL) stay valid across a compacting GC, which moving Buffer bytes would not.
+  const USER_BYTES = 128
+  function allocate(size: number) {
+    const address = kernel.symbols.LocalAlloc(0x40, size) // LPTR = LMEM_FIXED | LMEM_ZEROINIT
+    if (!address) notPrivate("LocalAlloc")
+    return BigInt(address)
+  }
+  const user = allocate(USER_BYTES)
   const returned = Buffer.alloc(4)
   // GetCurrentProcessToken() is the pseudo-handle -4; TokenUser is information class 1.
-  if (!api.GetTokenInformation(-4n, 1, ptr(user), user.length, ptr(returned))) notPrivate()
+  if (!api.GetTokenInformation(-4n, 1, user, USER_BYTES, ptr(returned))) notPrivate()
 
-  // Keep both absolute descriptors and the TOKEN_USER buffer they reference alive for native opens.
-  const descriptors = new Map<boolean, Buffer>()
+  const descriptors = new Map<boolean, bigint>()
   function creationSecurity(directory: boolean) {
-    let descriptor = descriptors.get(directory)
-    if (descriptor) return descriptor
-    const sid = user.readBigUInt64LE()
+    const cached = descriptors.get(directory)
+    if (cached) return cached
+    const sid = read.u64(user, 0)
     if (!sid) notPrivate()
     // Win64 absolute SECURITY_DESCRIPTOR (40 bytes), ACL header (8), ACCESS_ALLOWED_ACE prefix (8), SID.
     const aclLength = 16 + api.GetLengthSid(sid)
-    descriptor = Buffer.alloc(40 + aclLength)
-    const address = ptr(descriptor)
-    const dacl = ptr(descriptor, 40)
+    const address = allocate(40 + aclLength)
+    const dacl = address + 40n
     if (!api.InitializeAcl(dacl, aclLength, ACL_REVISION) ||
         !api.AddAccessAllowedAceEx(dacl, ACL_REVISION, directory ? OBJECT_AND_CONTAINER_INHERIT : 0, FILE_ALL_ACCESS, sid) ||
         !api.InitializeSecurityDescriptor(address, 1) || !api.SetSecurityDescriptorOwner(address, sid, 0) ||
         !api.SetSecurityDescriptorDacl(address, 1, dacl, 0) ||
         !api.SetSecurityDescriptorControl(address, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) notPrivate()
-    descriptors.set(directory, descriptor)
-    return descriptor
+    descriptors.set(directory, address)
+    return address
   }
 
   function verify(handle: bigint) {
-    const sid = user.readBigUInt64LE()
+    const sid = read.u64(user, 0)
     const result = Buffer.alloc(32)
     const security = api.GetSecurityInfo(handle, SE_FILE_OBJECT, SECURITY_INFORMATION, ptr(result), null,
       ptr(result, 8), null, ptr(result, 16))
@@ -136,7 +143,7 @@ function loadWindowsAcl() {
     attributes.writeUInt32LE(0x1040, 24)
     const result = Buffer.alloc(8)
     const io = Buffer.alloc(16)
-    if (create) attributes.writeBigUInt64LE(BigInt(ptr(creationSecurity(directory))), 32)
+    if (create) attributes.writeBigUInt64LE(creationSecurity(directory), 32)
     const status = nt.NtCreateFile(ptr(result), access | 0x100080, ptr(attributes), ptr(io), null,
       directory ? 0x10 : 0x80, 1, create ? 2 : 1, 0x20 | (directory ? 1 : 0x40), null, 0)
     if (status === -1073741772 || status === -1073741766) {
