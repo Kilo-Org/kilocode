@@ -12,6 +12,7 @@ import { BoardContext } from "@/kilocode/board/context" // kilocode_change
 import { SKILL_SHELL_DISABLED, SKILL_SHELL_UNTRUSTED } from "@/kilocode/skills/display" // kilocode_change
 import { KiloSessionMessageOrder } from "@/kilocode/session/message-order" // kilocode_change
 import { KiloSessionPromptQueue } from "@/kilocode/session/prompt-queue" // kilocode_change
+import { KiloSessionClose } from "@/kilocode/session/close" // kilocode_change
 import { KiloSession } from "@/kilocode/session" // kilocode_change
 import { KiloSessionTitle } from "@/kilocode/session/title" // kilocode_change
 import { SessionTranscript } from "@/kilocode/session/transcript" // kilocode_change
@@ -1605,7 +1606,10 @@ export const layer = Layer.effect(
     const closeReasons = new Map<string, KiloSession.CloseReason>()
 
     // kilocode_change start - retain request-scoped snapshot initialization policy
-    const runLoop = Effect.fn("SessionPrompt.run")(function* (input: LoopInput) {
+    const runLoop = Effect.fn("SessionPrompt.run")(function* (
+      input: LoopInput,
+      turn: ReturnType<typeof KiloSessionClose.track>,
+    ) {
       const sessionID = input.sessionID
       // kilocode_change end
       // kilocode_change — cache environment details per turn (prompt caching)
@@ -1639,6 +1643,7 @@ export const layer = Layer.effect(
 
         if (input.resume && step === 0 && KiloSessionContinuation.target(msgs) !== input.resume) break // kilocode_change
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
+        turn.observe(lastUser) // kilocode_change - include every request message ID in this close
 
         const lastAssistantMsg = msgs.findLast(
           (msg) => msg.info.role === "assistant" && msg.info.id === lastAssistant?.id,
@@ -2099,6 +2104,7 @@ export const layer = Layer.effect(
         if (!ticket.running()) return yield* lastAssistant(input.sessionID)
         const permit = yield* sessions.telemetry(input.sessionID, binding, rev)
         if (!ticket.running()) return yield* lastAssistant(input.sessionID)
+        const turn = KiloSessionClose.track()
         yield* KiloSession.publishTurnOpen({ sessionID: input.sessionID })
         return yield* Effect.onExit(
           state.ensureRunning(
@@ -2111,7 +2117,7 @@ export const layer = Layer.effect(
               ),
               Effect.orDie,
             ),
-            runLoop(input).pipe(
+            runLoop(input, turn).pipe(
               Effect.catchTag("NotFoundError", Effect.die),
               Effect.provideService(Current, binding),
               Effect.provideService(OptionalTelemetry.Scope, permit),
@@ -2122,6 +2128,7 @@ export const layer = Layer.effect(
             yield* KiloSession.publishTurnClose({
               sessionID: input.sessionID,
               parentID: session.parentID,
+              ...turn.snapshot(),
               reason: KiloSessionPrompt.resolveCloseReason({
                 sessionID: input.sessionID,
                 closeReasons,

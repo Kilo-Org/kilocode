@@ -484,6 +484,48 @@ describe("share ingest queue", () => {
     expect((close?.data as { reason: string }).reason).toBe("error")
   })
 
+  test("close retries retain identity and do not overwrite a later turn", async () => {
+    const sent: { data: IngestQueue.Data[] }[] = []
+    const sched = scheduler(() => clock.now)
+    const q = IngestQueue.create({
+      now: () => clock.now,
+      setTimeout: sched.setTimeout,
+      clearTimeout: sched.clearTimeout,
+      log: { error: () => {} },
+      getShare: async () => ({ ingestPath: "/ingest" }),
+      getClient: async () => ({
+        url: "https://ingest.test",
+        fetch: async (_input, init) => {
+          if (typeof init?.body !== "string") throw new Error("Expected JSON body")
+          sent.push(JSON.parse(init.body))
+          return new Response("{}", { status: sent.length === 1 ? 503 : 200 })
+        },
+      }),
+    })
+    const first: IngestQueue.Data = {
+      type: "session_close",
+      data: {
+        reason: "completed",
+        turnId: "msg_start",
+        requestedModel: { providerID: "kilo", modelID: "kilo-auto/free" },
+        isAuto: true,
+        continuationIds: ["msg_compaction", "msg_subtask"],
+      },
+    }
+    await q.sync("parent", [first])
+    await q.flush("parent")
+    expect(sent.at(0)?.data).toEqual([first])
+    const second: IngestQueue.Data = { ...first, data: { ...first.data, turnId: "msg_next" } }
+    await q.sync("parent", [second, second])
+    clock.now = 1000
+    await q.flush("parent")
+    expect(sent.at(1)?.data).toEqual([first, second])
+    await q.sync("child", [first])
+    await q.flush("child")
+    expect(sent.at(2)?.data).toEqual([first])
+    await q.drain(1000)
+  })
+
   test("session_status uses stable key and coalesces", async () => {
     const sent: unknown[] = []
     const sched = scheduler(() => clock.now)
