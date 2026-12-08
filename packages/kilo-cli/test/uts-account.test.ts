@@ -168,7 +168,8 @@ test("a mint invalidated in flight rejects instead of handing its bearer to the 
     transport(async (request) => {
       if (request.url === issuer + "/token") {
         const fields = new URLSearchParams(await request.text())
-        if (fields.get("scope") === "kilo-gateway:inference") return Response.json({ error: "invalid_grant" }, { status: 400 })
+        if (fields.get("scope") === "kilo-gateway:inference")
+          return Response.json({ error: "invalid_grant" }, { status: 400 })
         profileMints++
         if (profileMints === 1) {
           heldEntered.resolve()
@@ -182,7 +183,10 @@ test("a mint invalidated in flight rejects instead of handing its bearer to the 
   )
   const held = oauth.profile(grant, signal).catch((failure: unknown) => failure)
   await heldEntered.promise
-  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  await rejects(
+    oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}),
+    /inactive.*account logout/,
+  )
   releaseHeld()
   const failure = await held
   expect(failure).toBeInstanceOf(Error)
@@ -200,7 +204,9 @@ test("a delayed invalid_grant for one grant neither rejects nor evicts a concurr
   const grantB = {
     sid: sidB,
     sub: subB,
-    key: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+    key: generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+      .privateKey.export({ type: "pkcs8", format: "der" })
+      .toString("base64url"),
     refresh: refreshOf(sidB),
   }
   let mintsB = 0
@@ -212,7 +218,8 @@ test("a delayed invalid_grant for one grant neither rejects nor evicts a concurr
     transport(async (request) => {
       if (request.url === issuer + "/token") {
         const fields = new URLSearchParams(await request.text())
-        if (fields.get("refresh_token") === grant.refresh) return Response.json({ error: "invalid_grant" }, { status: 400 })
+        if (fields.get("refresh_token") === grant.refresh)
+          return Response.json({ error: "invalid_grant" }, { status: 400 })
         mintsB++
         if (mintsB === 1) {
           enteredB.resolve()
@@ -227,7 +234,10 @@ test("a delayed invalid_grant for one grant neither rejects nor evicts a concurr
   const heldB = oauth.profile(grantB, signal)
   await enteredB.promise
   // The old grant's rejection lands while the replacement grant's mint is still in flight.
-  await rejects(oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}), /inactive.*account logout/)
+  await rejects(
+    oauth.authorizeGateway(grant, new Request("http://localhost:3010/api/v1/models"), signal, async () => {}),
+    /inactive.*account logout/,
+  )
   releaseB()
   expect(await heldB).toEqual({ email: "replacement@example.invalid", name: null })
   expect(receiversB).toBe(1)

@@ -146,12 +146,18 @@ export function managedAutoRoutingBase(
   )
     throw new AccountError("Invalid development auto-routing endpoint")
   return url.origin
- }
+}
 
 export class AccountError extends Error {}
 
 /** One Gateway access token, opaque to its holder; identity lets an eviction target exactly this mint. */
-export type GatewayMint = { readonly refresh: string; readonly sub: string; readonly sid: string; readonly access: string; readonly expiresAt: number }
+export type GatewayMint = {
+  readonly refresh: string
+  readonly sub: string
+  readonly sid: string
+  readonly access: string
+  readonly expiresAt: number
+}
 
 export class GatewayReauthorizationRequired extends AccountError {
   readonly reason = "reauthorize_required"
@@ -478,7 +484,8 @@ export function client(
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
     await receive(policy.data, authorized)
-    if (!authorized) throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+    if (!authorized)
+      throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
     return policy.data
   }
 
@@ -673,7 +680,12 @@ export function client(
     if (!flight) {
       const start = epoch
       const pending = Promise.withResolvers<Mint>()
-      const entry: Flight = { promise: pending.promise, controller: new AbortController(), waiters: new Set(), invalidated: false }
+      const entry: Flight = {
+        promise: pending.promise,
+        controller: new AbortController(),
+        waiters: new Set(),
+        invalidated: false,
+      }
       minting.set(id, entry)
       void mint(grant, path, entry.controller.signal).then(
         (value) => {
@@ -855,11 +867,7 @@ export function client(
     if (url.origin === new URL(where.api).origin) {
       if (url.pathname === "/api/auto-routing/custom-routers" && !url.search)
         return method === "GET" ? "read" : method === "POST" || method === "DELETE" ? "write" : undefined
-      if (
-        url.pathname === "/api/auto-routing/platform-measurements" &&
-        method === "GET" &&
-        onlyQuery(url, ["router"])
-      )
+      if (url.pathname === "/api/auto-routing/platform-measurements" && method === "GET" && onlyQuery(url, ["router"]))
         return "read"
       if (
         /^\/api\/auto-routing\/custom-routers\/[^/]+\/[^/]+\/client-entries$/.test(url.pathname) &&
@@ -894,8 +902,7 @@ export function client(
     const url = new URL(input)
     const destination = autoRoutingDestination(url, (init.method ?? "GET").toUpperCase())
     if (!destination) {
-      if (!managedAutoRoutingBase(env, source))
-        throw new AccountError("Auto routing is unavailable in staging")
+      if (!managedAutoRoutingBase(env, source)) throw new AccountError("Auto routing is unavailable in staging")
       throw new AccountError("Kilo auto routing request has an unexpected destination")
     }
     const token = await accessToken(grant, destination, signal)
@@ -1005,9 +1012,7 @@ export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
 ) => void
 
-type Callback =
-  | { kind: "code"; code: string; receivedAt: number }
-  | { kind: "error"; error: string; blocked: boolean }
+type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 
 async function loopback(
