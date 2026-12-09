@@ -873,8 +873,10 @@ try {
   await settle()
   assert.equal(alertText(), undefined, "a committed warning never shows on the replacing account")
 
-  // 26. A transient provider clear during the switch never discards the committed warning; another account does.
+  // 26. The switch settles while a provider refresh holds data cleared: the warning is rendered at once.
   const commitGate = Promise.withResolvers<unknown>()
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let held = 0
   account.organizations = [
     { id: locked, name: "Locked Team", role: "member" },
     { id: beta, name: "Beta Team", role: "member" },
@@ -895,14 +897,28 @@ try {
   }
   control!.refresh()
   await settle()
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      const gate = gates[held++]
+      if (gate) await gate.promise
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
   await startSwitch("Beta Team")
-  // The server's own event publishes a transient clear and then the same account's snapshot again.
-  account.version = "v-org-locked-2"
-  for (const listener of listeners) listener({ location: { directory: "/repo" } })
-  await settle()
   commitGate.resolve({})
   await settle()
-  assert.equal(alertText(), committedMessage, "a transient provider clear keeps the committed warning")
+  // The switch's refresh now awaits its first profile read; the provider event clears data and holds the second.
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  assert.equal(text().includes("Not logged in"), true, "the provider clear left the account unshown")
+  gates[0]!.resolve()
+  await settle()
+  assert.equal(alertText(), committedMessage, "the warning is rendered while data is cleared")
+  gates[1]!.resolve()
+  await settle()
+  assert.equal(alertText(), committedMessage, "the warning remains when the committed account returns")
   scenario = {
     authStatus: otherStatus,
     profile: otherProfile,
@@ -911,6 +927,42 @@ try {
   control!.refresh()
   await settle()
   assert.equal(alertText(), undefined, "the replacing account retires the committed warning")
+
+  // 28. A committed switch whose follow-up auth read fails keeps the pre-switch account visible and warned.
+  const failCommit = Promise.withResolvers<unknown>()
+  let failReads = false
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-a1"
+  orgCalls.length = 0
+  orgSet = async () => {
+    await failCommit.promise
+    account.organizationID = beta
+    account.version = "v-a2"
+    failReads = true
+    throw { type: "failed", message: committedMessage, data: { committed: true, accountVersion: "v-a2" } }
+  }
+  scenario = {
+    authStatus: async () => {
+      if (failReads) throw { type: "failed", message: "authStatus unavailable" }
+      return managed()
+    },
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  failCommit.resolve({})
+  await settle()
+  assert.equal(alertText(), committedMessage, "a failed auth read keeps the committed warning")
+  failReads = false
+  control!.refresh()
+  await settle()
+  assert.equal(alertText(), committedMessage, "the warning stays once the committed account is read")
 
   // 27. A committed warning is fenced by the published version when two accounts share an email.
   const versioned = Promise.withResolvers<unknown>()

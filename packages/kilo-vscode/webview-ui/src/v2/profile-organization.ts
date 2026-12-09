@@ -129,7 +129,13 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
       // The warning belongs to the account that switched: another account replacing it drops the warning, and a
       // transient clear keeps it under the requester's owner so a later publication can retire it.
       const version = committedVersion(input.refusal)
-      if (shown !== null && shown !== undefined && !sameOwner(shown, { email: input.email, version }))
+      // A failed follow-up read keeps the pre-switch snapshot visible; that snapshot still belongs to this switch.
+      if (
+        shown !== null &&
+        shown !== undefined &&
+        !sameOwner(shown, { email: input.email, version }) &&
+        !sameOwner(shown, input)
+      )
         return setState({ kind: "idle" })
       return setState({ kind: "warning", email: input.email, accountVersion: version, message })
     }
