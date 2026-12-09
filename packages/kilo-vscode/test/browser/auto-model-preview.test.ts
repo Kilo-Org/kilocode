@@ -1,5 +1,5 @@
 import type axe from "axe-core"
-import { KiloAutoPreview } from "@kilocode/gateway-core"
+import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { expect, test } from "bun:test"
 import { build } from "esbuild"
 import fs from "node:fs/promises"
@@ -173,46 +173,65 @@ test.skipIf(!executable)(
           }
           if (url.pathname === "/api/rpc/kilocode.gateway/autoModel.preview") {
             previewRequests++
-            const parsed = JSON.parse(route.request().postData() ?? "{}") as { input?: KiloAutoPreview.PreviewInput }
+            const parsed = JSON.parse(route.request().postData() ?? "{}") as {
+              input?: KiloGatewayRpc.AutoModelPreviewInput
+            }
             const req = parsed.input ?? { prompt: "" }
-            const profile = KiloAutoPreview.resolveProfile(req)
+            const profile: KiloGatewayRpc.AutoModelProfile =
+              req.profile ??
+              (req.currentModel?.id.toLowerCase().includes("frontier") ? "frontier" : "efficient")
             const isQuestion = /^explain\b/i.test(req.prompt.trim())
-            const gateway: KiloAutoPreview.GatewayPreviewResponse = isQuestion
+            const base: KiloGatewayRpc.AutoModelPreviewResult = isQuestion
               ? {
-                  model: unavailable ? null : "google/gemini-2.5-flash-lite",
-                  taskType: "investigation",
-                  subtaskType: "codebase_understanding",
-                  classifierAttributes: {
-                    contextComplexity: "small",
-                    reasoningComplexity: "low",
-                    riskLevel: "low",
-                    executionMode: "answer_only",
-                    requiresTools: false,
+                  profile,
+                  task: {
+                    category: "Investigation · Codebase Understanding",
+                    summary: "Explaining how existing code works, including contracts, data flow, dependencies, or behavior.",
                   },
+                  attributes: {
+                    contextComplexity: "Small",
+                    reasoningComplexity: "Low",
+                    risk: { level: "low" },
+                    executionMode: "Answer only",
+                    toolsRequired: false,
+                  },
+                  selection: unavailable
+                    ? null
+                    : {
+                        modelID: "google/gemini-2.5-flash-lite",
+                        modelName: "Gemini 2.5 Flash Lite",
+                        rationale: null,
+                      },
+                  candidates: [],
+                  recommendation: null,
+                  illustrative: false,
                 }
               : {
-                  model: unavailable ? null : "anthropic/claude-sonnet-4.6",
-                  taskType: "refactoring",
-                  subtaskType: "code_cleanup",
-                  classifierAttributes: {
-                    contextComplexity: "medium",
-                    reasoningComplexity: "medium",
-                    riskLevel: "high",
-                    executionMode: "code_change",
-                    requiresTools: true,
+                  profile,
+                  task: {
+                    category: "Refactoring · Code Cleanup",
+                    summary:
+                      "Small to medium behavior-preserving simplification, naming, deduplication, formatting, or organization.",
                   },
+                  attributes: {
+                    contextComplexity: "Medium",
+                    reasoningComplexity: "Medium",
+                    risk: { level: "high" },
+                    executionMode: "Code change",
+                    toolsRequired: true,
+                  },
+                  selection: unavailable
+                    ? null
+                    : {
+                        modelID: "anthropic/claude-sonnet-4.6",
+                        modelName: "Claude Sonnet 4.6",
+                        rationale: null,
+                      },
+                  candidates: [],
+                  recommendation: null,
+                  illustrative: false,
                 }
-            const base = KiloAutoPreview.mapGatewayResponse({
-              profile,
-              gateway,
-              resolveModelName: (id) =>
-                id === "anthropic/claude-sonnet-4.6"
-                  ? "Claude Sonnet 4.6"
-                  : id === "google/gemini-2.5-flash-lite"
-                    ? "Gemini 2.5 Flash Lite"
-                    : undefined,
-            })
-            const enriched = withCandidates
+            const enriched: KiloGatewayRpc.AutoModelPreviewResult = withCandidates
               ? {
                   ...base,
                   candidates: [
@@ -220,20 +239,20 @@ test.skipIf(!executable)(
                       modelID: "anthropic/claude-sonnet-4.6",
                       modelName: "Claude Sonnet 4.6",
                       estimatedCostUsd: 0.04,
-                      taskFit: "high" as const,
+                      taskFit: "high",
                       predicted: true,
                     },
                     {
                       modelID: "anthropic/claude-opus-4.6",
                       modelName: "Claude Opus 4.6",
                       estimatedCostUsd: 0.16,
-                      taskFit: "very_high" as const,
+                      taskFit: "very_high",
                       predicted: false,
                       current: true,
                     },
                   ],
                   recommendation: {
-                    suggestedProfile: "frontier" as const,
+                    suggestedProfile: "frontier",
                     reason: "for this high-risk change if you prefer maximum reasoning quality.",
                   },
                 }
