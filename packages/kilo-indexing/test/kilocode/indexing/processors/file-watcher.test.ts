@@ -436,7 +436,7 @@ describe("FileWatcher subscription", () => {
     }
   }
 
-  async function makeWatcher(subscribe: FileWatchSubscribe, ignoreInstance?: IgnoreMatcher, existingRoot?: string) {
+  async function makeWatcher(subscribe?: FileWatchSubscribe, ignoreInstance?: IgnoreMatcher, existingRoot?: string) {
     const root = existingRoot ?? (await mkdtemp(path.join(tmpdir(), "file-watcher-parcel-")))
     const cacheDir = path.join(root, ".cache")
     await mkdir(cacheDir, { recursive: true })
@@ -622,10 +622,12 @@ describe("FileWatcher subscription", () => {
       ])
       await drain()
       expect(Object.keys(cache.getAllHashes()).sort()).toEqual([replacement, sibling].sort())
+
       expect(store.deletions).toEqual([[file], [moved]])
 
       await rm(next, { recursive: true })
-      backend.emit([{ path: next, type: "delete" }])
+      // fs.watch reports the removed side of a rename just like a newly created path.
+      backend.emit([{ path: next, type: "create" }])
       await drain()
       expect(Object.keys(cache.getAllHashes())).toEqual([sibling])
       expect(store.deletions).toEqual([[file], [moved], [replacement]])
@@ -672,6 +674,21 @@ describe("FileWatcher subscription", () => {
     await watcher.initialize()
     await watcher.shutdown()
     expect(backend.unsubscribed).toBe(1)
+  })
+
+  test("the default watcher releases a changing workspace before removal", async () => {
+    const { root, watcher } = await makeWatcher()
+    try {
+      for (let i = 0; i < 10; i++) {
+        await watcher.initialize()
+        expect(watcher.watching).toBe(true)
+        await Promise.all([writeFile(path.join(root, "note.md"), String(i)), watcher.shutdown()])
+        expect(watcher.watching).toBe(false)
+      }
+    } finally {
+      await watcher.shutdown()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   test("forwards infra and gitignore-derived directory prunes to subscribe", async () => {
