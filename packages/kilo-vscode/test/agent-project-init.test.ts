@@ -68,6 +68,24 @@ describe("project initialization pool policy", () => {
   })
 })
 
+it("keeps the saved comparison base when Git cannot list branches on load", async () => {
+  const { ctx, root } = await project(false)
+  const dir = path.join(root, "topic")
+  expect(Bun.spawnSync(["git", "worktree", "add", "-b", "topic", dir], { cwd: root }).exitCode).toBe(0)
+  const state = ctx.stateManager()
+  const wt = state.addWorktree({ branch: "topic", path: dir, parentBranch: "main" })
+  state.setDiffBase(wt.id, "origin/release")
+  await state.flush()
+
+  const list = spyOn(ctx.worktreeManager(), "comparisonBranches").mockRejectedValue(new Error("Git unavailable"))
+  expect(await initContextState(ctx, () => {}, { warm: false })).toMatchObject({ ok: true })
+  expect(list).toHaveBeenCalled()
+  expect(state.getWorktree(wt.id)?.diffBase).toBe("origin/release")
+  await state.flush()
+  const saved = await Bun.file(path.join(root, ".kilo2/agent-manager.json")).json()
+  expect(saved.worktrees[wt.id].diffBase).toBe("origin/release")
+})
+
 it("repairs a pruned comparison base on load and lists the recorded parent and all remotes", async () => {
   const { ctx, root } = await project(false)
   const run = (...args: string[]) => expect(Bun.spawnSync(["git", ...args], { cwd: root }).exitCode).toBe(0)
