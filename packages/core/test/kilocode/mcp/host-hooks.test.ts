@@ -1,3 +1,4 @@
+import { McpTarget } from "@opencode/core/mcp/target"
 import { expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Credential } from "@opencode/core/credential"
@@ -5,7 +6,7 @@ import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
 import { McpClient } from "@opencode/core/mcp/client"
 import { McpOAuth } from "@opencode/core/mcp/oauth"
-import { Effect, Exit } from "effect"
+import { Effect, Exit, Result } from "effect"
 import { hostEnvironmentLayer } from "../../fixture/environment"
 import { echoMcpHandler } from "../../fixture/mcp-echo"
 
@@ -21,7 +22,7 @@ test("wraps the remote transport fetch with the host hook", async () => {
       Effect.scoped(
         McpClient.connect({
           server: "remote",
-          config: { type: "remote", url: new URL("/mcp", server.url).toString(), oauth: false },
+          target: Result.getOrThrow(McpTarget.remote("test", { type: "remote", url: new URL("/mcp", server.url).toString(), oauth: false })),
           directory: import.meta.dir,
           host: {
             fetch: (base, endpoint) => {
@@ -57,7 +58,7 @@ test("normalizes a non-SSE stream probe for a real server", async () => {
       Effect.scoped(
         McpClient.connect({
           server: "probe",
-          config: { type: "remote", url: endpoint, oauth: false, codemode: false },
+          target: Result.getOrThrow(McpTarget.remote("test", { type: "remote", url: endpoint, oauth: false, codemode: false })),
           directory: import.meta.dir,
           host: {
             fetch: (base, dialed) => {
@@ -93,7 +94,7 @@ test("keeps the host OAuth client identity for the login and leaves the connect 
   // Upstream moved client registration into the login, so an anonymous connect only reports no token. The host
   // identity reaches the provider that registers during `authorize`, covered by the CIMD tests.
   const provider = await Effect.runPromise(
-    McpOAuth.connectProvider({ server: "example", config, credential: undefined }).pipe(
+    McpOAuth.connectProvider({ server: "example", target: Result.getOrThrow(McpTarget.remote("example", config)), credential: undefined }).pipe(
       Effect.provideService(Credential.Service, credentials),
     ),
   )

@@ -2,9 +2,29 @@ import { SystemPart } from "@opencode/ai/effect"
 import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/language-model/system-prompt"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 
 const upstreamOptIn = /(?:^|\n{2,})# Delegation\n\nDo not spawn subagents unless[^\n]+\.(?=\n|$)/
+
+const sources = Schema.decodeUnknownOption(Schema.Struct({
+  experimental: Schema.Struct({ instructions: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })) }),
+}))
+const discovery = "Inside execute, llm() makes a tool-free model call without history; agent() runs a child session and waits for it. Use agent() only for requested parallel or multi-agent work or workflows. Load the codemode-agents skill before using either for signatures, limits and examples."
+
+// The full guide is already a discoverable skill. Only replace its keyed, unmodified instruction;
+// project instructions and other plugins' edits to the assembled system part must survive.
+function compactCodeModeGuide(event: SessionHooks["context"]) {
+  for (const [index, part] of event.system.entries()) {
+    const meta = sources(part.metadata)
+    if (Option.isNone(meta)) continue
+    const guide = meta.value.experimental.instructions.find((item) => item.key === "core/codemode-agents")
+    if (!guide?.text || !part.text.includes(guide.text)) continue
+    event.system[index] = { ...part, text: part.text.replace(guide.text, discovery) }
+    const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
+    if (typeof instructions === "string")
+      event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = instructions.replace(guide.text, discovery)
+  }
+}
 
 const guidance = `# Kilo delegation
 - Use subagents without waiting for an explicit request when a focused subtask would benefit from parallel work, specialist research, or independent verification. This is Kilo's default even if the built-in model template requires an explicit request. Respect the user's, project's, and agent's specific instructions.
@@ -16,6 +36,7 @@ export const KiloSubagentDelegationPlugin = define({
   effect: Effect.fn("KiloSubagentDelegationPlugin")(function* (ctx) {
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
+        compactCodeModeGuide(event)
         const template = event.system[0]
         // All three request kinds render the same model template, so remove the known conflict everywhere to keep
         // their prompts consistent. A custom agent prompt keeps its own wording either way.

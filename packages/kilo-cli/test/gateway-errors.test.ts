@@ -257,6 +257,7 @@ describe("Kilo Gateway native error path", () => {
         { code: "insufficient_quota", status: 200, retry: false, override: undefined },
         { code: "PAID_MODEL_AUTH_REQUIRED", status: 200, retry: false, override: "true" },
         { code: "top_up_in_progress", status: 200, retry: false, override: "false" },
+        { code: "top_up_in_progress", status: 200, retry: true, override: "true" },
         { code: "server_error", status: 503, retry: false, override: "false" },
         { code: "PAID_MODEL_AUTH_REQUIRED", status: 401, retry: false, override: "true" },
       ]) {

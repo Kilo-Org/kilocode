@@ -582,6 +582,7 @@ it.live("keeps a Session the user forked from a run when deleting run Sessions",
       agent: Agent.ID.make("build"),
       messageID: SessionMessage.ID.create(),
       id: Tool.CallID.make(id),
+      tool: { call: () => Effect.die("Unexpected nested tool call") },
       progress: () => Effect.void,
     })
     const created = yield* flowCreate.execute(
@@ -638,6 +639,7 @@ it.live("deletes a Flow's run Sessions only when asked, never its source Session
       agent: Agent.ID.make("build"),
       messageID: SessionMessage.ID.create(),
       id: Tool.CallID.make(id),
+      tool: { call: () => Effect.die("Unexpected nested tool call") },
       progress: () => Effect.void,
     })
     const make = (name: string, requestID: string) =>
@@ -710,6 +712,7 @@ it.live("returns the existing Flow when a create is retried with the same reques
       agent: Agent.ID.make("build"),
       messageID: SessionMessage.ID.create(),
       id: Tool.CallID.make(id),
+      tool: { call: () => Effect.die("Unexpected nested tool call") },
       progress: () => Effect.void,
     })
     const first = yield* flowCreate.execute(input, call("call_idempotent_first"))
@@ -787,6 +790,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
           agent: Agent.ID.make("build"),
           messageID: SessionMessage.ID.create(),
           id: Tool.CallID.make("call_invalid_flow_create"),
+          tool: { call: () => Effect.die("Unexpected nested tool call") },
           progress: () => Effect.void,
         },
       )
@@ -806,6 +810,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
           agent: Agent.ID.make("build"),
           messageID: SessionMessage.ID.create(),
           id: Tool.CallID.make("call_invalid_flow_action"),
+          tool: { call: () => Effect.die("Unexpected nested tool call") },
           progress: () => Effect.void,
         },
       )
@@ -825,6 +830,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
           agent: Agent.ID.make("build"),
           messageID: SessionMessage.ID.create(),
           id: Tool.CallID.make("call_invalid_flow_shell_directory"),
+          tool: { call: () => Effect.die("Unexpected nested tool call") },
           progress: () => Effect.void,
         },
       )
@@ -858,6 +864,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
           agent: Agent.ID.make("build"),
           messageID: SessionMessage.ID.create(),
           id: Tool.CallID.make("call_invalid_stored_flow_run"),
+          tool: { call: () => Effect.die("Unexpected nested tool call") },
           progress: () => Effect.void,
         },
       )
@@ -881,6 +888,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
         agent: Agent.ID.make("build"),
         messageID: SessionMessage.ID.create(),
         id: Tool.CallID.make("call_flow_create"),
+        tool: { call: () => Effect.die("Unexpected nested tool call") },
         progress: () => Effect.void,
       },
     )
@@ -971,6 +979,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
             agent: Agent.ID.make("build"),
             messageID: SessionMessage.ID.create(),
             id: Tool.CallID.make(`call_flow_skip_${index}`),
+            tool: { call: () => Effect.die("Unexpected nested tool call") },
             progress: () => Effect.void,
           },
         ),
@@ -993,6 +1002,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
             agent: Agent.ID.make("build"),
             messageID: SessionMessage.ID.create(),
             id: Tool.CallID.make(`call_flow_run_${name}`),
+            tool: { call: () => Effect.die("Unexpected nested tool call") },
             progress: () => Effect.void,
           },
         ),
@@ -1147,6 +1157,7 @@ const call = (sessionID: Session.ID, id: string) => ({
   agent: Agent.ID.make("build"),
   messageID: SessionMessage.ID.create(),
   id: Tool.CallID.make(id),
+  tool: { call: () => Effect.die("Unexpected nested tool call") },
   progress: () => Effect.void,
 })
 

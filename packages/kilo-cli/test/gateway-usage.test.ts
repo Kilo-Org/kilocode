@@ -481,7 +481,6 @@ function server<A>(
         const context = yield* Layer.build(
           createEmbeddedRoutes(
             {
-              password: "secret",
               database: { path: database },
               models: { fetch: false },
               fs: { filewatcher: false },
@@ -496,7 +495,6 @@ function server<A>(
           .pipe(HttpEffect.toWebHandlerWith(context))
         const client = OpenCode.make({
           baseUrl: "http://kilo.local",
-          headers: { authorization: `Basic ${btoa("opencode:secret")}` },
           fetch: Object.assign(
             async (input: string | URL | Request, init?: RequestInit) =>
               handler(input instanceof Request ? input : new Request(input, init)),
