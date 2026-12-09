@@ -85,6 +85,8 @@ export type ManagedOrganizations = {
   selectedOrganizationId: string | null
   /** Alias of `selectedOrganizationId`, from the same snapshot as `accountVersion` and `profile`. */
   organizationID: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  organizationName?: string
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }

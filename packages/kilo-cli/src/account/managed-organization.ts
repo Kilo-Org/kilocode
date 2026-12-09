@@ -145,14 +145,24 @@ export function buildOrganizations(
 ): ManagedOrganizations {
   const state = context.state
   const selected = account.policy?.org ?? null
+  const organizations = listedOrganizations(context)
+  // The active team keeps its name even when it is no longer offered for selection.
+  const selectedName =
+    selected === null
+      ? undefined
+      : state.status === "available" && state.lockedOrganizationId === selected
+        ? state.lockedOrganization.name
+        : (context.profile?.organizations?.find((item) => item.id === selected)?.name ??
+          organizations.find((item) => item.id === selected)?.name)
   return {
     accountVersion: account.accountVersion,
     profile: context.profile ? { email: context.profile.email, name: context.profile.name ?? null } : profile,
-    organizations: listedOrganizations(context),
+    organizations,
+    ...(selectedName === undefined ? {} : { organizationName: selectedName }),
     selectedOrganizationId: selected,
     organizationID: selected,
     hasPersonalAccount:
-      state.status === "available" ? state.hasPersonalAccount : (context.profile?.hasPersonalAccount ?? false),
+      state.status === "available" ? state.lockedOrganizationId === null && state.hasPersonalAccount : false,
     lockedOrganizationId: state.status === "available" ? state.lockedOrganizationId : null,
     ...(state.status === "available" && state.lockedOrganizationId !== null
       ? { lockedOrganization: state.lockedOrganization }

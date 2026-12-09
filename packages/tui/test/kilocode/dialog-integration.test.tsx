@@ -138,16 +138,30 @@ test("opens the account picker after a managed sign-in and applies the chosen te
   }
 })
 
-// D312: a Reconnect resolves as its own flow and keeps the account it was started for, whatever the server label.
-test("skips the account picker for a Reconnect when the status is not the managed server label", async () => {
+// D312: an explicit Reconnect keeps the account it was started for, with or without a server confirmation.
+test("skips the account picker for an explicit Reconnect that completes without a confirmation", async () => {
   const flow = await renderConnect({
     reconnect: true,
     auth: { server: "https://api.kilo.ai" },
-    status: async () => ({ status: "confirm", confirmation: { email: "fixture@example.test" } }),
+    status: async () => ({ status: "complete" }),
   })
   try {
-    await flow.app.waitForFrame((frame) => frame.includes("Confirm fixture@example.test"))
-    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.app.captureCharFrame()).not.toContain("Select Account")
+    expect(flow.calls).toEqual([])
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+// A legacy-only home escalates a plain /connect to the reconnect driver; a remembered subject completes quietly.
+test("skips the account picker for a legacy reconnect that completes without a confirmation", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    legacy: true,
+    status: async () => ({ status: "complete" }),
+  })
+  try {
     await flow.app.waitFor(() => flow.done() === 1)
     expect(flow.app.captureCharFrame()).not.toContain("Select Account")
     expect(flow.calls).toEqual([])
@@ -188,16 +202,105 @@ test("hides the account email in the picker under privacy mode", async () => {
   }
 })
 
-test("refreshes the Kilo provider and catalog before the picker continues", async () => {
-  const flow = await renderConnect({ auth: { server: "uts" }, status: async () => ({ status: "complete" }) })
+test("waits for the refreshed Kilo catalog before continuing", async () => {
+  const hold = Promise.withResolvers<void>()
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    catalog: true,
+    catalogHold: hold.promise,
+  })
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.events.includes("organization.set"))
+    await Bun.sleep(50)
+    // The provider sync is still held, so the connection has not reported a provider yet.
+    expect(flow.done()).toBe(0)
+    hold.resolve()
     await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.id()).toBe("kilo")
     const window = flow.events.slice(flow.events.indexOf("organization.set"), flow.events.indexOf("connected"))
     // `connected` already synced before the picker, so the picker's own refresh is the only load after the selection.
     expect(window.filter((event) => event === "/api/model")).toHaveLength(1)
     expect(window.filter((event) => event === "/api/provider")).toHaveLength(1)
+  } finally {
+    hold.resolve()
+    flow.app.renderer.destroy()
+  }
+})
+
+test("does not continue when the model catalog refresh fails", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    catalog: true,
+    catalogFail: true,
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.toast()?.message === "Organization selected, but failed to refresh models")
+    await Bun.sleep(50)
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("stops the connection when the sign-in has no selectable account", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizations: [], hasPersonalAccount: false },
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.toast()?.message).toContain("no selectable organization or personal account")
+    await Bun.sleep(50)
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("keeps the picker open when a signed-out status cannot prove the selection committed", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    set: () => "rejected",
+    authAfter: () => ({ authenticated: false, organizationID: null }),
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressArrow("down")
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.done()).toBe(0)
+    expect(flow.app.captureCharFrame()).toContain("Select Account (fixture@example.test)")
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("keeps the picker open when the active team is refused without a version change", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizationID: "acme", accountVersion: "v-acme" },
+    set: () => "rejected",
+    authAfter: () => ({ authenticated: true, organizationID: "acme", uts: { version: "v-acme" } }),
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.done()).toBe(0)
+    // The picker binds the request to the generation it displayed.
+    expect(flow.calls.at(-1)).toEqual({
+      path: "/api/rpc/kilocode.gateway/organization.set",
+      body: { input: { organizationID: "acme", accountVersion: "v-acme" } },
+    })
   } finally {
     flow.app.renderer.destroy()
   }
@@ -381,15 +484,37 @@ async function renderConnect(input: {
   auth: { server: string }
   status: () => Promise<unknown>
   reconnect?: boolean
+  legacy?: boolean
   privacy?: boolean
+  profile?: {
+    organizations?: { id: string; name: string; role?: string }[]
+    hasPersonalAccount?: boolean
+    organizationID?: string | null
+    accountVersion?: string
+  }
   set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected"
+  authAfter?: () => {
+    authenticated?: boolean
+    organizationID?: string | null
+    uts?: { version?: string }
+  }
   hold?: Promise<void>
   catalogHold?: Promise<void>
+  catalog?: boolean
+  catalogFail?: boolean
 }) {
   const calls: { path: string; body?: unknown }[] = []
   const events: string[] = []
+  const profile = {
+    email: "fixture@example.test",
+    organizations: input.profile?.organizations ?? [{ id: "acme", name: "Acme", role: "owner" }],
+    hasPersonalAccount: input.profile?.hasPersonalAccount ?? true,
+    organizationID: input.profile?.organizationID ?? null,
+    ...(input.profile?.accountVersion ? { accountVersion: input.profile.accountVersion } : {}),
+  }
   let toast: ToastContext | undefined
   let done = 0
+  let connected: string | undefined
   let selected: string | null = null
   let attempts = 0
   let aborted = 0
@@ -412,29 +537,34 @@ async function renderConnect(input: {
     if (url.pathname === "/api/model" || url.pathname === "/api/provider") {
       events.push(url.pathname)
       if (held && input.catalogHold) await input.catalogHold
-      return json({ location, data: [] })
+      if (held && input.catalogFail && url.pathname === "/api/model") return new Response(null, { status: 500 })
+      if (!held || input.catalog !== true) return json({ location, data: [] })
+      return json({
+        location,
+        data:
+          url.pathname === "/api/provider"
+            ? [{ id: "kilo", name: "Kilo Gateway", integrationID: "kilo" }]
+            : [{ providerID: "kilo", id: "kilo-auto/frontier", name: "Kilo Auto Frontier", status: "active" }],
+      })
     }
     if (url.pathname === "/api/rpc/kilocode.gateway/models") return json({ output: [] })
     if (url.pathname === "/api/rpc/kilocode.privacy/get") return json({ output: { enabled: input.privacy === true } })
-    if (url.pathname === "/api/rpc/kilocode.gateway/authStatus")
+    if (url.pathname === "/api/rpc/kilocode.gateway/authStatus") {
+      const after = attempts > 0 ? (input.authAfter?.() ?? {}) : {}
       return json({
         output: {
           authenticated: true,
           organizationID: selected,
           ...input.auth,
-          uts: { state: "signed_in", displayName: "Fixture" },
+          ...(input.legacy ? { legacyAccount: true } : {}),
+          ...after,
+          uts: { state: "signed_in", displayName: "Fixture", ...(after.uts ?? {}) },
         },
       })
+    }
     if (url.pathname === "/api/rpc/kilocode.gateway/profile") {
       calls.push({ path: url.pathname, body: undefined })
-      return json({
-        output: {
-          email: "fixture@example.test",
-          organizations: [{ id: "acme", name: "Acme", role: "owner" }],
-          hasPersonalAccount: true,
-          organizationID: null,
-        },
-      })
+      return json({ output: profile })
     }
     if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") {
       attempts++
@@ -496,8 +626,9 @@ async function renderConnect(input: {
               integrationID="kilo"
               autoConnect
               reconnect={input.reconnect}
-              onConnected={() => {
+              onConnected={(id) => {
                 events.push("connected")
+                connected = id
                 done++
               }}
             />
@@ -539,6 +670,7 @@ async function renderConnect(input: {
     events,
     toast: () => toast?.currentToast,
     done: () => done,
+    id: () => connected,
     attempts: () => attempts,
     aborted: () => aborted,
   }

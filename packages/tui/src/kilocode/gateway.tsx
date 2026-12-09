@@ -64,6 +64,7 @@ export function chooseKiloAccount(dialog: ReturnType<typeof useDialog>, location
 function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boolean) => void }) {
   const client = useClient()
   const data = useData()
+  const dialog = useDialog()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const rpc = client.api.rpc(KiloGatewayRpc.Definition)
@@ -80,39 +81,64 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
     controller.abort()
   })
 
+  // The connection stops without a usable choice, so the picker must not stay in front of the user.
+  const stop = () => {
+    props.onDone(false)
+    dialog.clear()
+  }
+
   // An organization-only managed account has no Kilo provider or catalog before the selection, so the picker
   // refreshes both before the connection continues.
   const refresh = async () => {
     data.location.model.invalidate(props.location)
     data.location.provider.invalidate(props.location)
-    await Promise.all([
+    const results = await Promise.allSettled([
       data.location.model.sync(props.location),
       data.location.provider.sync(props.location),
-    ]).catch(() => undefined)
+    ])
+    return results.every((item) => item.status === "fulfilled")
   }
 
   const select = async (organizationID: string | null) => {
-    if (selecting || disposed) return
+    const shown = profile()
+    if (!shown || selecting || disposed) return
     selecting = true
-    const outcome = await rpc["organization.set"]({ organizationID }, options).then(
+    const outcome = await rpc["organization.set"](
+      { organizationID, ...(shown.accountVersion ? { accountVersion: shown.accountVersion } : {}) },
+      options,
+    ).then(
       () => ({ ok: true as const }),
       (cause: unknown) => ({ ok: false as const, cause }),
     )
     if (disposed) return
     if (!outcome.ok) {
       // The managed mode commits the selection before retiring the previous grant or reloading its catalog, so
-      // an error after the commit is a warning; only a status that still names another account rejected it.
+      // an error after the commit is a warning. A matching account alone does not prove a commit: choosing the
+      // active account again, or a signed-out refusal, must keep the picker open.
       const status = await rpc.authStatus({}, options).catch(() => undefined)
       if (disposed) return
-      if (status?.organizationID !== organizationID) {
+      const committed =
+        status?.authenticated === true &&
+        status.organizationID === organizationID &&
+        (organizationID !== shown.organizationID ||
+          (Boolean(shown.accountVersion) &&
+            status.uts?.state === "signed_in" &&
+            Boolean(status.uts.version) &&
+            status.uts.version !== shown.accountVersion))
+      if (!committed) {
         selecting = false
         toast.show({ variant: "error", message: errorMessage(outcome.cause) })
         return
       }
       toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
     }
-    await refresh()
+    const synced = await refresh()
     if (disposed) return
+    if (!synced) {
+      toast.show({ variant: "warning", message: "Organization selected, but failed to refresh models" })
+      stop()
+      return
+    }
     props.onDone(true)
   }
 
@@ -124,7 +150,15 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
       (result) => {
         if (disposed) return
         if (result.organizations.length > 0) return setProfile(result)
-        props.onDone(true)
+        if (result.hasPersonalAccount) {
+          props.onDone(true)
+          return
+        }
+        toast.show({
+          variant: "error",
+          message: "This Kilo sign-in has no selectable organization or personal account",
+        })
+        stop()
       },
       () => {
         if (disposed) return
@@ -162,7 +196,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
 // Same options as v1 `getOrganizationOptions`. `current` marks the account that requests use now.
 export function accountOptions(profile: Profile, current: string | null) {
   return [
-    ...(profile.hasPersonalAccount || profile.organizations.length === 0
+    ...(profile.hasPersonalAccount
       ? [
           {
             title: "Personal Account",
@@ -370,7 +404,7 @@ function DialogKiloProfile(props: {
     ? organization.role
       ? `${organization.name} (${organization.role})`
       : organization.name
-    : "Personal"
+    : (props.profile.organizationName ?? props.profile.organizationID ?? "Personal")
   const balance = () => {
     const value = props.balance?.balance
     return value == null ? undefined : `Balance: $${value.toFixed(2)}`

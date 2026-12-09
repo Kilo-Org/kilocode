@@ -82,6 +82,8 @@ export interface ManagedOrganizations {
   readonly profile: ManagedProfile | undefined
   readonly organizations: readonly ManagedOrganization[]
   readonly selectedOrganizationId: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  readonly organizationName?: string
   readonly hasPersonalAccount: boolean
   readonly lockedOrganizationId: string | null
   readonly lockedOrganization?: { readonly name: string; readonly status: "available" | "access_blocked" }

@@ -268,6 +268,24 @@ describe("managed organizations", () => {
     ),
   )
 
+  it.live("a stale account version is rejected without switching the account", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.org = orgA
+        site.state.version = `v-${orgA}`
+        const { rpc } = yield* site.start
+        const stale = yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: "v-stale" }).pipe(
+          Effect.flip,
+        )
+        expect(stale).toMatchObject({ type: "failed" })
+        expect(site.state.org).toBe(orgA)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
+        yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: `v-${orgA}` })
+        expect(site.state.org).toBe(orgB)
+      }),
+    ),
+  )
+
   it.live("models.embeddings and models.transcriptions run over the managed gateway fetch", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {

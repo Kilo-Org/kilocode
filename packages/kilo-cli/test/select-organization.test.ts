@@ -362,9 +362,11 @@ test("a locked organization with blocked access refuses every selection, includi
 
 test("organizations lists only the locked organization while access is available", async () => {
   const { store, state, account } = setup()
-  store.seed({ phase: "active", grant: grantFor() })
+  const grant = grantFor()
   const locked = randomUUID()
   const other = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: locked }
+  store.seed({ phase: "active", grant, policy })
   state.context = issuerContext({
     enrolled: [
       { id: locked, managed: true },
@@ -375,12 +377,16 @@ test("organizations lists only the locked organization while access is available
   })
   const result = await account.organizations(undefined, signal)
   expect(result.organizations).toEqual([{ id: locked, name: "Required Organization", role: "member", managed: true }])
+  expect(result.organizationName).toBe("Required Organization")
+  expect(result.hasPersonalAccount).toBe(false)
 })
 
 test("organizations lists nothing while the locked organization blocks access", async () => {
   const { store, state, account } = setup()
-  store.seed({ phase: "active", grant: grantFor() })
+  const grant = grantFor()
   const locked = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: locked }
+  store.seed({ phase: "active", grant, policy })
   state.context = issuerContext({
     enrolled: [{ id: locked, managed: true }],
     profileOrgs: [locked],
@@ -389,6 +395,9 @@ test("organizations lists nothing while the locked organization blocks access", 
   })
   const result = await account.organizations(undefined, signal)
   expect(result.organizations).toEqual([])
+  // The active team keeps its name even though it cannot be selected.
+  expect(result.organizationName).toBe("Required Organization")
+  expect(result.hasPersonalAccount).toBe(false)
 })
 
 test("organizations lists only the teams the issuer still enrolls", async () => {

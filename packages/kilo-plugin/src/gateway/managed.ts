@@ -708,6 +708,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 })),
                 hasPersonalAccount: result.hasPersonalAccount,
                 organizationID: result.selectedOrganizationId,
+                ...(result.organizationName ? { organizationName: result.organizationName } : {}),
                 accountVersion: result.accountVersion,
               }
             }
@@ -755,6 +756,15 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               return yield* Effect.fail(
                 context.error("not_available_in_this_mode", "Not available in the managed account mode"),
               )
+            // The picker binds the choice to the account generation it displayed, so a concurrent switch fails
+            // the stale selection instead of applying it to a different account.
+            if (input.accountVersion !== undefined) {
+              const current = yield* readStatusWithOrg
+              if (current.status.state !== "signed_in" || current.status.version !== input.accountVersion)
+                return yield* Effect.fail(
+                  context.error("failed", Integration.ManagedFailureMessage.account_mismatch),
+                )
+            }
             // The driver verifies the selection against the issuer context (locked organization, disabled
             // personal account, membership, managed policy) before publishing, for an organization and for
             // personal alike; a refusal leaves the current selection and its policy grant untouched.

@@ -27,6 +27,8 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
+  organizationName: optional(Schema.String),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -410,7 +412,8 @@ export const Definition = Rpc.define({
       errors: Failure,
     },
     "organization.set": {
-      input: portable(Schema.Struct({ organizationID: OrganizationID })),
+      // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
+      input: portable(Schema.Struct({ organizationID: OrganizationID, accountVersion: optional(Schema.String) })),
       output: portable(Schema.Struct({})),
       errors: Failure,
     },
