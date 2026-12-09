@@ -328,14 +328,13 @@ export function createManagedAccount(
   async function confirmHeld(
     revisionToConfirm: number,
     signal: AbortSignal,
-  ): Promise<{ displayName: string; accountVersion?: string }> {
+  ): Promise<{ displayName: string; accountVersion: string }> {
     const awarded = attempt
     if (awarded.kind !== "confirm" || awarded.revision !== revisionToConfirm || awarded.publishing)
       throw new ManagedAccountError("account_busy")
     awarded.publishing = true
     try {
-      let accountVersion: string | undefined
-      await queued(() =>
+      const accountVersion = await queued(() =>
         local.run(async (store, oauth) => {
           signal.throwIfAborted()
           const record = await store.read(signal)
@@ -344,11 +343,11 @@ export function createManagedAccount(
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
           const handle = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
-          accountVersion = accountVersionFor(handle)
           if (attempt === awarded) {
             cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
             attempt = { kind: "idle" }
           }
+          return accountVersionFor(handle)
         }),
       )
       return { displayName: awarded.displayName, accountVersion }

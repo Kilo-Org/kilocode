@@ -53,14 +53,9 @@ export type ManagedStatusSnapshot =
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
 
-export type ManagedCompletion = {
-  displayName: string
-  /** The published generation, known at the exact publish point; the reconnect marker binds to it. */
-  accountVersion?: string
-  /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
-  account?: ManagedAccountIdentity
-  confirmationRequired?: true
-}
+export type ManagedCompletion =
+  | { displayName: string; accountVersion: string; confirmationRequired?: false }
+  | { displayName: string; confirmationRequired: true; account: ManagedAccountIdentity }
 
 export type ManagedAuthorization = {
   url: string
@@ -71,7 +66,7 @@ export type ManagedAuthorization = {
    * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
    * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
    */
-  confirm?: () => Promise<{ displayName: string; accountVersion?: string }>
+  confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   cancel: () => void
 }
 

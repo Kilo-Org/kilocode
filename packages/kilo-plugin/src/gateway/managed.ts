@@ -565,7 +565,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     // idempotent and its debt stays persisted until the removal succeeds. A legacy publish also marks its new
     // generation as a Reconnect, so clients keep the confirmed account instead of offering the picker again.
     let reconnectedVersion: string | undefined
-    const published = (legacy: boolean, version?: string) =>
+    const published = (legacy: boolean, version: string) =>
       Effect.gen(function* () {
         if (legacy)
           yield* retryCleanup.pipe(

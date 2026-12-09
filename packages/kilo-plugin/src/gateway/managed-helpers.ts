@@ -13,14 +13,15 @@ export interface ManagedAuthorization {
   readonly url: string
   readonly instructions: string
   readonly expiresAt?: number
-  readonly complete: () => Promise<{
-    readonly displayName: string
-    /** The generation the driver published at this exact completion; the reconnect marker binds to it. */
-    readonly accountVersion?: string
-    readonly confirmationRequired?: true
-    readonly account?: { readonly email: string; readonly name: string | null }
-  }>
-  readonly confirm?: () => Promise<{ displayName: string; accountVersion?: string }>
+  readonly complete: () => Promise<
+    | { readonly displayName: string; readonly accountVersion: string; readonly confirmationRequired?: false }
+    | {
+        readonly displayName: string
+        readonly confirmationRequired: true
+        readonly account: { readonly email: string; readonly name: string | null }
+      }
+  >
+  readonly confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   readonly cancel: () => void
 }
 
@@ -453,7 +454,7 @@ export function beginManagedAuthorization(
   input: {
     readonly account: ManagedAccountController
     readonly legacyPresent: Effect.Effect<boolean>
-    readonly published: (legacy: boolean, version?: string) => Effect.Effect<void>
+    readonly published: (legacy: boolean, version: string) => Effect.Effect<void>
   },
   flow: "device" | "loopback",
   reconnect: boolean,
@@ -468,7 +469,7 @@ export function beginManagedAuthorization(
         legacy ? input.account.reconnect({ flow }, abort.signal) : input.account.authorize(flow, abort.signal),
       catch: (error) => authorizationFailure(error),
     })
-    const published = (version?: string) => input.published(legacy, version)
+    const published = (version: string) => input.published(legacy, version)
     let closed = false
     const close = () => {
       if (closed) return

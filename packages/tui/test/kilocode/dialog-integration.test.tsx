@@ -253,7 +253,7 @@ test("does not continue when the model catalog refresh fails", async () => {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.toast()?.message === "Organization selected, but failed to refresh models")
-    await Bun.sleep(50)
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -319,7 +319,7 @@ test("stops without a retry when the profile read rejects the sign-in", async ()
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.toast()?.message).toContain("Kilo rejected your sign-in")
     expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
-    await Bun.sleep(50)
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -336,6 +336,7 @@ test("does not offer a retry when Kilo rejects the sign-in", async () => {
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.toast()?.message).toContain("Kilo rejected your sign-in")
     expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -351,6 +352,23 @@ test("names a policy conflict when no organization is selectable", async () => {
   try {
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.toast()?.message).toContain("restricted by more than one organization")
+    await flow.app.waitFor(() => !flow.open())
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("names a locked sign-in when no organization is selectable", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizations: [], hasPersonalAccount: false, contextStatus: "locked_elsewhere" },
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.toast()?.message).toContain("restricted to another organization's sign-in")
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -366,7 +384,7 @@ test("stops the connection when the sign-in has no selectable account", async ()
   try {
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.toast()?.message).toContain("no selectable organization or personal account")
-    await Bun.sleep(50)
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -385,7 +403,7 @@ test("does not continue when the refreshed catalog lacks the Kilo provider", asy
     await flow.app.waitFor(
       () => flow.toast()?.message === "Organization selected, but its Kilo model catalog is unavailable",
     )
-    await Bun.sleep(50)
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -457,9 +475,9 @@ test("closes the account list failure without connecting", async () => {
     await flow.app.waitForFrame((frame) => frame.includes("Couldn't load Kilo accounts"))
     flow.app.mockInput.pressArrow("right")
     flow.app.mockInput.pressEnter()
-    await Bun.sleep(50)
+    await flow.app.waitFor(() => !flow.open())
+    await flow.app.waitForFrame((frame) => !frame.includes("Couldn't load Kilo accounts"))
     expect(flow.done()).toBe(0)
-    expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
   } finally {
     flow.app.renderer.destroy()
   }
@@ -673,6 +691,7 @@ async function renderConnect(input: {
     ...(input.profile?.contextStatus ? { contextStatus: input.profile.contextStatus } : {}),
   }
   let toast: ToastContext | undefined
+  let dialogContext: ReturnType<typeof useDialog> | undefined
   let done = 0
   let connected: string | undefined
   let selected: string | null = null
@@ -809,6 +828,7 @@ async function renderConnect(input: {
   function Probe() {
     const data = useData()
     const dialog = useDialog()
+    dialogContext = dialog
     onMount(() => {
       void data.location.integration
         .sync()
@@ -865,6 +885,7 @@ async function renderConnect(input: {
     id: () => connected,
     attempts: () => attempts,
     profiles: () => profiles,
+    open: () => (dialogContext?.stack.length ?? 0) > 0,
     aborted: () => aborted,
   }
 }

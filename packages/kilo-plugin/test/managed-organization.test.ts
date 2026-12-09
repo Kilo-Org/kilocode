@@ -88,6 +88,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     gatewayPaths: [] as string[],
     gatewayMints: 0,
     revocationPending: false,
+    catalogFailure: false,
     policyOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
     hits: [] as { path: string; authorization: string | null }[],
@@ -98,7 +99,8 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     fetch(request) {
       const path = new URL(request.url).pathname
       state.hits.push({ path, authorization: request.headers.get("authorization") })
-      if (path === "/api/v1/models") return Response.json({ data: [model] })
+      if (path === "/api/v1/models")
+        return state.catalogFailure ? new Response(null, { status: 500 }) : Response.json({ data: [model] })
       if (path === "/api/auto-routing/custom-routers") return Response.json({ routers: [] })
       if (path === "/v1/eval/plan")
         return Response.json({ baseRouter: "efficient", engineIdentity: "engine-1", repetitions: 1, items: [] })
@@ -293,7 +295,7 @@ describe("managed organizations", () => {
         const stale = yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: "v-stale" }).pipe(
           Effect.flip,
         )
-        expect(stale).toMatchObject({ type: "failed" })
+        expect(stale).toMatchObject({ type: "failed", data: { reason: "account_mismatch" } })
         expect(site.state.expected).toBe("v-stale")
         expect(site.state.org).toBe(orgA)
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
@@ -358,6 +360,19 @@ describe("managed organizations", () => {
           expect(status).toMatchObject({ authenticated: true, uts: { state: "signed_in", version: "v-published" } })
           expect(status.uts?.state === "signed_in" ? status.uts.reconnected : undefined).toBeUndefined()
         }),
+    ),
+  )
+
+  it.live("a committed switch with an unavailable catalog still reports the commit", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.catalogFailure = true
+        const { rpc } = yield* site.start
+        const settled = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(site.state.org).toBe(orgB)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
+      }),
     ),
   )
 
@@ -486,7 +501,7 @@ describe("managed organizations", () => {
         unsubscribe()
         // The pending revocation surfaces as a failure, but only after the registry moved and the catalog
         // reloaded for the new organization.
-        expect(settled).toMatchObject({ type: "failed" })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
         expect(changes).toBeGreaterThan(0)
         expect(catalogHits()).toBeGreaterThan(before)
         expect(site.state.org).toBe(orgB)
