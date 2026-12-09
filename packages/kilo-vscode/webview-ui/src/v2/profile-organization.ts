@@ -38,7 +38,7 @@ export type OrgSwitchState =
       message: string
     }
   /** The selection committed; this is what still needs attention. It never offers a mutation Retry. */
-  | { kind: "warning"; email: string | undefined; message: string }
+  | { kind: "warning"; email: string | undefined; accountVersion: string | undefined; message: string }
 
 // A real Gateway refusal is a `{ type, message }` object with a declared error name. A transport, decoding or
 // unknown error is not a user-facing sentence: its message may carry raw HTTP or content-type text, so it yields an
@@ -53,6 +53,15 @@ function rpcMessage(error: unknown) {
   if (typeof error !== "object" || error === null || !("type" in error)) return ""
   if (typeof error.type !== "string" || !Object.hasOwn(ORG_REFUSALS, error.type)) return ""
   return "message" in error && typeof error.message === "string" ? error.message.trim() : ""
+}
+
+// The version the server published for a committed switch, when it could report one.
+function committedVersion(error: unknown) {
+  if (typeof error !== "object" || error === null || !("data" in error)) return undefined
+  const data = error.data
+  return typeof data === "object" && data !== null && "accountVersion" in data && typeof data.accountVersion === "string"
+    ? data.accountVersion
+    : undefined
 }
 
 // `organization.set` publishes the selection even when finishing the switch failed (`catalog`, `revocation`).
@@ -95,7 +104,13 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
       if (!sameOwner(next, phase) || selectionOf(next.profile) !== phase.origin) setState({ kind: "idle" })
       return
     }
-    if (phase.kind === "warning" && phase.email !== next.profile.email) setState({ kind: "idle" })
+    if (
+      phase.kind === "warning" &&
+      (phase.accountVersion === undefined
+        ? phase.email !== next.profile.email
+        : phase.accountVersion !== next.profile.accountVersion)
+    )
+      setState({ kind: "idle" })
   }
 
   // A sign-in, sign-out or confirmed account change cancels the switch state; its late result is dropped by the id.
@@ -113,9 +128,10 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     if (committed(input.refusal)) {
       // The warning belongs to the account that switched: another account replacing it drops the warning, and a
       // transient clear keeps it under the requester's owner so a later publication can retire it.
-      if (shown !== null && shown !== undefined && shown.profile.email !== input.email)
+      const version = committedVersion(input.refusal)
+      if (shown !== null && shown !== undefined && !sameOwner(shown, { email: input.email, version }))
         return setState({ kind: "idle" })
-      return setState({ kind: "warning", email: input.email, message })
+      return setState({ kind: "warning", email: input.email, accountVersion: version, message })
     }
     if (input.refusal === undefined) return setState({ kind: "idle" })
     if (shown === null || shown === undefined || !sameOwner(shown, input)) return setState({ kind: "idle" })

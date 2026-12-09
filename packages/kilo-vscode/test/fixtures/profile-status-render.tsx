@@ -884,7 +884,9 @@ try {
   orgCalls.length = 0
   orgSet = async () => {
     await commitGate.promise
-    throw { type: "failed", message: committedMessage, data: { committed: true } }
+    account.organizationID = beta
+    account.version = "v-org-beta"
+    throw { type: "failed", message: committedMessage, data: { committed: true, accountVersion: "v-org-beta" } }
   }
   scenario = {
     authStatus: managed,
@@ -901,6 +903,67 @@ try {
   commitGate.resolve({})
   await settle()
   assert.equal(alertText(), committedMessage, "a transient provider clear keeps the committed warning")
+  scenario = {
+    authStatus: otherStatus,
+    profile: otherProfile,
+    balance: async () => ({ balance: 4.25, accountVersion: "v-other" }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(alertText(), undefined, "the replacing account retires the committed warning")
+
+  // 27. A committed warning is fenced by the published version when two accounts share an email.
+  const versioned = Promise.withResolvers<unknown>()
+  const sameEmailProfile = async (): Promise<KiloGatewayRpc.Profile> => ({
+    ...sampleProfile,
+    email: "same@example.test",
+    organizations: [{ id: "org-other", name: "Other Team", role: "member" }],
+    organizationID: "org-other",
+    accountVersion: "v-b1",
+  })
+  const sameEmailStatus = async (): Promise<KiloGatewayRpc.AuthStatus> => ({
+    authenticated: true,
+    organizationID: "org-other",
+    server: "uts",
+    uts: { state: "signed_in", displayName: "Same", version: "v-b1" },
+  })
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-a1"
+  orgCalls.length = 0
+  orgSet = async () => {
+    await versioned.promise
+    throw { type: "failed", message: committedMessage, data: { committed: true, accountVersion: "v-a2" } }
+  }
+  scenario = {
+    authStatus: managed,
+    profile: async () => ({
+      ...sampleProfile,
+      email: "same@example.test",
+      organizations: account.organizations,
+      hasPersonalAccount: account.personal,
+      organizationID: account.organizationID,
+      accountVersion: account.version,
+    }),
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  scenario = {
+    authStatus: sameEmailStatus,
+    profile: sameEmailProfile,
+    balance: async () => ({ balance: 4.25, accountVersion: "v-b1" }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Other Team", "the same-email replacement is shown")
+  versioned.resolve({})
+  await settle()
+  assert.equal(alertText(), undefined, "a committed warning fenced by version never shows on the replacement")
   scenario = {
     authStatus: otherStatus,
     profile: otherProfile,

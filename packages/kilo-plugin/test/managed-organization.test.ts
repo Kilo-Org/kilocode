@@ -394,7 +394,7 @@ describe("managed organizations", () => {
         site.state.catalogFailure = true
         const { rpc } = yield* site.start
         const settled = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
-        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true, accountVersion: `v-${orgB}` } })
         expect(site.state.org).toBe(orgB)
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
       }),

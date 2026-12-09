@@ -815,12 +815,16 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const current = yield* refreshCatalog()
             if (settled.revocationPending === true)
               return yield* Effect.fail(
-                context.error("failed", Integration.ManagedFailureMessage.revocation_pending, { committed: true }),
+                context.error("failed", Integration.ManagedFailureMessage.revocation_pending, {
+                  committed: true,
+                  accountVersion: settled.accountVersion,
+                }),
               )
             if (current && "failure" in current)
               return yield* Effect.fail(
                 context.error("failed", "Organization selected, but its model catalog is unavailable", {
                   committed: true,
+                  accountVersion: settled.accountVersion,
                 }),
               )
             return {}
