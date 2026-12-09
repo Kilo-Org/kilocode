@@ -5,6 +5,7 @@ import { openAccountBrowser } from "./browser"
 import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
+  accountVersionFor,
   type AccountClient,
   type ActiveAccount,
   type Attempt,
@@ -113,22 +114,36 @@ export async function verifyPolicy(
 
 function listedOrganizations(context: ClientContextResult): ManagedOrganization[] {
   const state = context.state
-  const managed = new Map(
-    state.status === "available" ? state.organizations.map((item) => [item.id, item.managed] as const) : [],
-  )
-  const listed: ManagedOrganization[] = (context.profile?.organizations ?? []).map((item) => {
-    const isManaged = managed.get(item.id)
-    return {
-      id: item.id,
-      name: item.name,
-      role: item.role,
-      ...(isManaged !== undefined ? { managed: isManaged } : {}),
-    }
-  })
-  for (const item of state.status === "available" ? state.organizations : []) {
-    if (!listed.some((entry) => entry.id === item.id)) listed.push({ id: item.id, name: "", managed: item.managed })
+  // A context that is unavailable, locked elsewhere or in conflict refuses every selection, so it offers none.
+  if (state.status !== "available") return []
+  // Same eligibility as `verifySelection`: a locked organization is the only choice, and a blocked lock has none.
+  if (state.lockedOrganizationId !== null) {
+    if (state.lockedOrganization.status !== "available") return []
+    const membership = context.profile?.organizations?.find((item) => item.id === state.lockedOrganizationId)
+    const enrollment = state.organizations.find((item) => item.id === state.lockedOrganizationId)
+    return [
+      {
+        id: state.lockedOrganizationId,
+        name: state.lockedOrganization.name,
+        ...(membership?.role ? { role: membership.role } : {}),
+        ...(enrollment ? { managed: enrollment.managed } : {}),
+      },
+    ]
   }
-  return listed
+  // Unlocked: only teams the issuer still enrolls and the picker profile still lists are selectable.
+  const managed = new Map(state.organizations.map((item) => [item.id, item.managed] as const))
+  return (context.profile?.organizations ?? []).flatMap((item) => {
+    const flag = managed.get(item.id)
+    if (flag === undefined) return []
+    return [{ id: item.id, name: item.name, role: item.role, managed: flag }]
+  })
+}
+
+/** The issuer context status carried to clients; a rejected credential needs a fresh sign-in. */
+function issuerStatus(state: ClientContextResult["state"]) {
+  if (state.status === "available") return "available"
+  if (state.status === "unavailable" && state.reason === "credential_rejected") return "credential_rejected"
+  return state.status
 }
 
 export function buildOrganizations(
@@ -138,14 +153,25 @@ export function buildOrganizations(
 ): ManagedOrganizations {
   const state = context.state
   const selected = account.policy?.org ?? null
+  const organizations = listedOrganizations(context)
+  // The active team keeps its name even when it is no longer offered for selection.
+  const selectedName =
+    selected === null
+      ? undefined
+      : state.status === "available" && state.lockedOrganizationId === selected
+        ? state.lockedOrganization.name
+        : (context.profile?.organizations?.find((item) => item.id === selected)?.name ??
+          organizations.find((item) => item.id === selected)?.name)
   return {
     accountVersion: account.accountVersion,
     profile: context.profile ? { email: context.profile.email, name: context.profile.name ?? null } : profile,
-    organizations: listedOrganizations(context),
+    organizations,
+    ...(selectedName === undefined ? {} : { organizationName: selectedName }),
+    contextStatus: issuerStatus(state),
     selectedOrganizationId: selected,
     organizationID: selected,
     hasPersonalAccount:
-      state.status === "available" ? state.hasPersonalAccount : (context.profile?.hasPersonalAccount ?? false),
+      state.status === "available" ? state.lockedOrganizationId === null && state.hasPersonalAccount : false,
     lockedOrganizationId: state.status === "available" ? state.lockedOrganizationId : null,
     ...(state.status === "available" && state.lockedOrganizationId !== null
       ? { lockedOrganization: state.lockedOrganization }
@@ -340,6 +366,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
   async function setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult> {
     const sig = signal ?? new AbortController().signal
@@ -350,6 +377,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       deps.assertOwner(owner, version)
       if (snap.meta.revoking) throw new ManagedAccountError("revocation_pending")
       if (snap.record?.phase !== "active" || snap.meta.handle === null) throw new ManagedAccountError("inactive")
+      // The picker's generation must still be the exact store snapshot being mutated: a switch in between
+      // rejects here, inside the same snapshot, so no window opens between the check and the publish.
+      if (expectedVersion !== undefined && accountVersionFor(snap.meta.handle) !== expectedVersion)
+        throw new ManagedAccountError("account_mismatch")
       const { grant, policy: previousPolicy } = snap.record
       const handleVersion = snap.meta.handle
       const oauth = snap.oauth

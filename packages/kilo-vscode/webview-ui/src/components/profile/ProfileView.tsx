@@ -27,6 +27,23 @@ interface OrgOption {
   description?: string
 }
 
+/**
+ * The account choices: Personal plus the selectable teams. A filtered-out active team still keeps Personal, so a
+ * user whose organization was removed from the issuer list can switch back, matching the TUI `/teams`.
+ */
+export function accountChoices(
+  orgs: readonly { id: string; name: string; role?: string }[],
+  personal: boolean,
+  current: string | null,
+  personalLabel: string,
+): OrgOption[] {
+  if (orgs.length === 0 && !(personal && current !== null)) return []
+  return [
+    ...(personal ? [{ value: PERSONAL, label: personalLabel }] : []),
+    ...orgs.map((org) => ({ value: org.id, label: org.name, description: org.role })),
+  ]
+}
+
 function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSettlement }) {
   const language = useLanguage()
   const expired = () => props.phase.reason === "expired"
@@ -95,14 +112,14 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     setTarget(null)
   })
 
-  const orgOptions = createMemo<OrgOption[]>(() => {
-    const orgs = profileData()?.profile.organizations ?? []
-    if (orgs.length === 0) return []
-    return [
-      ...(personal() ? [{ value: PERSONAL, label: language.t("profile.personalAccount") }] : []),
-      ...orgs.map((org) => ({ value: org.id, label: org.name, description: org.role })),
-    ]
-  })
+  const orgOptions = createMemo<OrgOption[]>(() =>
+    accountChoices(
+      profileData()?.profile.organizations ?? [],
+      personal(),
+      profileData()?.profile.organizationID ?? null,
+      language.t("profile.personalAccount"),
+    ),
+  )
 
   const currentId = createMemo(() => {
     return profileData()?.profile.organizationID ?? (personal() ? PERSONAL : orgOptions()[0]?.value)
@@ -116,6 +133,15 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const currentOrg = createMemo(() => {
     return orgOptions().find((o) => o.value === currentId())
+  })
+
+  // A filtered-out active team still names itself in the trigger instead of rendering blank.
+  const currentChoice = createMemo<OrgOption | undefined>(() => {
+    const found = currentOrg()
+    if (found) return found
+    const id = profileData()?.profile.organizationID ?? null
+    if (id === null) return undefined
+    return { value: id, label: profileData()?.profile.organizationName ?? id }
   })
 
   const selectOrg = (option: OrgOption | undefined) => {
@@ -399,7 +425,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   </p>
                   <Select
                     options={orgOptions()}
-                    current={currentOrg()}
+                    current={currentChoice()}
                     value={(o) => o.value}
                     label={(o) => o.label}
                     onSelect={selectOrg}

@@ -34,7 +34,9 @@ const { resolveTemplate } = await import("../../webview-ui/src/context/language-
 const { dict } = await import("../../webview-ui/src/i18n/en")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { createProfile } = await import("../../webview-ui/src/v2/profile")
-const { default: ProfileView } = await import("../../webview-ui/src/components/profile/ProfileView")
+const { default: ProfileView, accountChoices } = await import(
+  "../../webview-ui/src/components/profile/ProfileView"
+)
 
 const language = {
   locale: () => "en" as const,
@@ -243,6 +245,33 @@ try {
   await settle()
   assert.equal(text().includes("Test User"), true, "recovered read keeps account visible")
   assert.equal(text().includes("Couldn't refresh your profile."), false, "recovered read clears stale notice")
+  // 8. The active team is filtered out of the selectable list: Personal stays reachable to switch back.
+  scenario = {
+    authStatus: async () => ({
+      authenticated: true,
+      organizationID: "org-old",
+      server: "https://api.kilo.ai",
+      method: "oauth",
+    }),
+    profile: async () => ({
+      ...sampleProfile,
+      organizations: [],
+      hasPersonalAccount: true,
+      organizationID: "org-old",
+      organizationName: "Old Team",
+    }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(text().includes("Old Team"), true, "the selector trigger names the filtered active team")
+  const selector = root.querySelector<HTMLElement>('[data-component="select"]')
+  assert.ok(selector, "a filtered active team still exposes the account selector")
+  assert.deepEqual(
+    accountChoices([], true, "org-old", "Personal Account"),
+    [{ value: "personal", label: "Personal Account" }],
+    "Personal stays a choice for a filtered active team",
+  )
+  assert.deepEqual(accountChoices([], false, "org-old", "Personal Account"), [], "no choices without Personal")
 } finally {
   dispose()
   root.remove()

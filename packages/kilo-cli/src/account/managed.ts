@@ -201,7 +201,7 @@ export function createManagedAccount(
         account: ManagedAccountIdentity
         legacyCleanup: LegacyCleanup | undefined
       }
-    | { kind: "published"; displayName: string }
+    | { kind: "published"; displayName: string; accountVersion: string }
   > {
     const key = deviceKey()
     let enrolling = false
@@ -245,7 +245,7 @@ export function createManagedAccount(
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
       cached = { ...activeAccount(oauth, acquired, handle), session }
-      return { kind: "published" as const, displayName }
+      return { kind: "published" as const, displayName, accountVersion: accountVersionFor(handle) }
     } catch (error) {
       await discard(store, oauth, { grant, durable, enrolling })
       cached = undefined
@@ -325,13 +325,16 @@ export function createManagedAccount(
     ).catch(() => undefined)
   }
 
-  async function confirmHeld(revisionToConfirm: number, signal: AbortSignal): Promise<{ displayName: string }> {
+  async function confirmHeld(
+    revisionToConfirm: number,
+    signal: AbortSignal,
+  ): Promise<{ displayName: string; accountVersion: string }> {
     const awarded = attempt
     if (awarded.kind !== "confirm" || awarded.revision !== revisionToConfirm || awarded.publishing)
       throw new ManagedAccountError("account_busy")
     awarded.publishing = true
     try {
-      await queued(() =>
+      const accountVersion = await queued(() =>
         local.run(async (store, oauth) => {
           signal.throwIfAborted()
           const record = await store.read(signal)
@@ -344,9 +347,10 @@ export function createManagedAccount(
             cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
             attempt = { kind: "idle" }
           }
+          return accountVersionFor(handle)
         }),
       )
-      return { displayName: awarded.displayName }
+      return { displayName: awarded.displayName, accountVersion }
     } catch (error) {
       const failed = normalize(error, signal)
       await revokeHeld(awarded.grant)
@@ -382,7 +386,8 @@ export function createManagedAccount(
     )
     const completion = start(rev, flow, attemptSignal, pending, reconnect)
       .then((outcome): ManagedCompletion => {
-        if (outcome.kind !== "confirm") return { displayName: outcome.displayName }
+        if (outcome.kind !== "confirm")
+          return { displayName: outcome.displayName, accountVersion: outcome.accountVersion }
         if (attempt.kind !== "sign_in" || attempt.revision !== rev || attemptSignal.aborted) {
           void revokeHeld(outcome.grant)
           throw new ManagedAccountError("cancelled")

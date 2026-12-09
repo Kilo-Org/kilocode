@@ -53,12 +53,9 @@ export type ManagedStatusSnapshot =
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
 
-export type ManagedCompletion = {
-  displayName: string
-  /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
-  account?: ManagedAccountIdentity
-  confirmationRequired?: true
-}
+export type ManagedCompletion =
+  | { displayName: string; accountVersion: string; confirmationRequired?: false }
+  | { displayName: string; confirmationRequired: true; account: ManagedAccountIdentity }
 
 export type ManagedAuthorization = {
   url: string
@@ -69,7 +66,7 @@ export type ManagedAuthorization = {
    * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
    * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
    */
-  confirm?: () => Promise<{ displayName: string }>
+  confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   cancel: () => void
 }
 
@@ -85,6 +82,10 @@ export type ManagedOrganizations = {
   selectedOrganizationId: string | null
   /** Alias of `selectedOrganizationId`, from the same snapshot as `accountVersion` and `profile`. */
   organizationID: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }
@@ -152,6 +153,7 @@ export type ManagedAccount = {
   setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
   policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>

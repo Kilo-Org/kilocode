@@ -697,6 +697,7 @@ function OAuthStarting(props: {
             attempt={result.data}
             location={props.location}
             onConnected={props.onConnected}
+            reconnect={props.reconnect /* kilocode_change */}
           />
         ))
       })
@@ -716,6 +717,7 @@ function OAuthAuto(props: {
   attempt: IntegrationAttempt
   location: LocationRef
   onConnected?: OnIntegrationConnected
+  reconnect?: boolean // kilocode_change
 }) {
   const data = useData()
   const dialog = useDialog()
@@ -770,7 +772,7 @@ function OAuthAuto(props: {
   }))
 
   // kilocode_change start
-  const finish = async (owns: () => boolean) => {
+  const finish = async (owns: () => boolean, reconnect: boolean) => {
     if (!owns()) return
     const status =
       props.integration.id === "kilo"
@@ -796,7 +798,7 @@ function OAuthAuto(props: {
       toast,
       props.onConnected,
       owns,
-      status?.server === "uts",
+      reconnect || (status?.uts?.state === "signed_in" && status.uts.reconnected === true),
     )
   }
   // kilocode_change end
@@ -846,7 +848,7 @@ function OAuthAuto(props: {
                     .confirm({ ...attempt, accept: true })
                     .then(() => {
                       committed = true
-                      return finish(owns)
+                      return finish(owns, true)
                     })
                     .catch((cause) => {
                       if (!owns()) return
@@ -866,7 +868,7 @@ function OAuthAuto(props: {
         // kilocode_change end
         settled = true
         if (status.status === "complete") {
-          return finish(() => !disposed) // kilocode_change
+          return finish(() => !disposed, props.reconnect === true) // kilocode_change
         }
         toast.show({ variant: "error", message: status.status === "failed" ? status.message : "Authorization expired" })
         dialog.clear()

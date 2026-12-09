@@ -360,6 +360,97 @@ test("a locked organization with blocked access refuses every selection, includi
   expect(store.record).toEqual({ phase: "active", grant })
 })
 
+test("organizations lists only the locked organization while access is available", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  const locked = randomUUID()
+  const other = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: locked }
+  store.seed({ phase: "active", grant, policy })
+  state.context = issuerContext({
+    enrolled: [
+      { id: locked, managed: true },
+      { id: other, managed: false },
+    ],
+    profileOrgs: [locked, other],
+    locked,
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([{ id: locked, name: "Required Organization", role: "member", managed: true }])
+  expect(result.organizationName).toBe("Required Organization")
+  expect(result.hasPersonalAccount).toBe(false)
+})
+
+test("organizations lists nothing while the locked organization blocks access", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  const locked = randomUUID()
+  const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: locked }
+  store.seed({ phase: "active", grant, policy })
+  state.context = issuerContext({
+    enrolled: [{ id: locked, managed: true }],
+    profileOrgs: [locked],
+    locked,
+    blocked: true,
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([])
+  // The active team keeps its name even though it cannot be selected.
+  expect(result.organizationName).toBe("Required Organization")
+  expect(result.hasPersonalAccount).toBe(false)
+})
+
+test("organizations lists only the teams the issuer still enrolls", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  const known = randomUUID()
+  const enrolledOnly = randomUUID()
+  const removed = randomUUID()
+  state.context = issuerContext({
+    enrolled: [
+      { id: known, managed: false },
+      { id: enrolledOnly, managed: true },
+    ],
+    profileOrgs: [known, removed],
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([{ id: known, name: "Organization", role: "member", managed: false }])
+})
+
+test("organizations reports a rejected credential instead of a retryable outage", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  state.context = {
+    state: { status: "unavailable", reason: "credential_rejected", message: "Kilo rejected the credential" },
+    account: "fixture-subject",
+    expiresAt: Date.now() + 60_000,
+  }
+  expect((await account.organizations(undefined, signal)).contextStatus).toBe("credential_rejected")
+  state.context = {
+    state: { status: "unavailable", reason: "context_unavailable", message: "Context fetch failed" },
+    account: "fixture-subject",
+    expiresAt: Date.now() + 60_000,
+  }
+  expect((await account.organizations(undefined, signal)).contextStatus).toBe("unavailable")
+})
+
+test("setOrganization rejects a stale expected version and a swap before the mutation", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  const version = (await account.profile(signal)).accountVersion
+  await expect(account.setOrganization(org, signal, "stale")).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.record).toEqual({ phase: "active", grant })
+  // A new store handle between the read and the mutation is the same refusal, checked in the mutation snapshot.
+  store.seed({ phase: "active", grant })
+  await expect(account.setOrganization(org, signal, version)).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.record).toEqual({ phase: "active", grant })
+  const current = (await account.profile(signal)).accountVersion
+  const selected = await account.setOrganization(org, signal, current)
+  expect(selected.organization).toBe(org)
+})
+
 test("an account without a personal account cannot select personal, even with nothing selected yet", async () => {
   const { store, state, account } = setup()
   const grant = grantFor()

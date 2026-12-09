@@ -73,6 +73,7 @@ interface OrganizationSelector {
   readonly setOrganization: (
     organization: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ) => Promise<ManagedSetOrganizationResult>
 }
@@ -101,7 +102,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     const { signal } = cancel
     if (action === "select-organization") {
       const managed = (services.createManagedAccount ?? createManagedAccount)()
-      const result = await managed.setOrganization(org ?? null, signal, {
+      const result = await managed.setOrganization(org ?? null, signal, undefined, {
         display: () => console.log("Complete organization selection in your browser."),
         open: openAccountBrowser,
       })

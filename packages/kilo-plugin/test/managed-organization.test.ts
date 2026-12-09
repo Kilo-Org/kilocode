@@ -2,6 +2,7 @@ import { describe, expect } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
+import { Integration } from "@opencode/core/integration"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -77,7 +78,7 @@ const model = {
   supported_parameters: ["tools"],
 }
 
-function fixture() {
+function fixture(input?: { auth?: "authorize" | "reconnect" }) {
   const state = {
     version: "v-personal",
     org: null as string | null,
@@ -87,7 +88,9 @@ function fixture() {
     gatewayPaths: [] as string[],
     gatewayMints: 0,
     revocationPending: false,
+    catalogFailure: false,
     policyOrg: undefined as string | undefined,
+    expected: undefined as string | undefined,
     hits: [] as { path: string; authorization: string | null }[],
   }
   const server = Bun.serve({
@@ -96,7 +99,8 @@ function fixture() {
     fetch(request) {
       const path = new URL(request.url).pathname
       state.hits.push({ path, authorization: request.headers.get("authorization") })
-      if (path === "/api/v1/models") return Response.json({ data: [model] })
+      if (path === "/api/v1/models")
+        return state.catalogFailure ? new Response(null, { status: 500 }) : Response.json({ data: [model] })
       if (path === "/api/auto-routing/custom-routers") return Response.json({ routers: [] })
       if (path === "/v1/eval/plan")
         return Response.json({ baseRouter: "efficient", engineIdentity: "engine-1", repetitions: 1, items: [] })
@@ -107,6 +111,16 @@ function fixture() {
   const unexpected = () => {
     throw new Error("Unexpected managed account operation")
   }
+  const authorization = () => ({
+    url: `${origin}/device`,
+    instructions: "Approve the fixture sign-in",
+    complete: async () => {
+      state.signedIn = true
+      state.version = input?.auth === "reconnect" ? "v-reconnected" : "v-published"
+      return { displayName: "Fixture", accountVersion: state.version }
+    },
+    cancel: () => {},
+  })
   const account: ManagedAccountController = {
     gatewayBase: () => `${origin}/api/v1`,
     managedApiBase: () => origin,
@@ -116,8 +130,9 @@ function fixture() {
       state.signedIn
         ? { state: "signed_in", displayName: "Fixture", version: state.version }
         : { state: "signed_out", version: null },
-    authorize: unexpected,
-    reconnect: unexpected,
+    legacyAccountPresent: Effect.succeed(input?.auth === "reconnect"),
+    authorize: input ? async () => authorization() : unexpected,
+    reconnect: input === undefined ? unexpected : async () => authorization(),
     profile: async () => ({ email: "fixture@example.invalid", name: "Fixture", accountVersion: state.version }),
     balance: unexpected,
     logout: async () => {
@@ -143,7 +158,10 @@ function fixture() {
       lockedOrganizationId: state.locked ? orgA : null,
       ...(state.locked ? { lockedOrganization: { name: "Acme", status: "available" as const } } : {}),
     }),
-    setOrganization: async (org) => {
+    setOrganization: async (org, _signal, expectedVersion) => {
+      state.expected = expectedVersion
+      if (expectedVersion !== undefined && expectedVersion !== state.version)
+        throw Object.assign(new Error("stale"), { reason: "account_mismatch" })
       if (state.locked && org !== orgA) throw Object.assign(new Error("locked"), { reason: "denied" })
       state.org = org
       state.version = `v-${org ?? "personal"}`
@@ -264,6 +282,96 @@ describe("managed organizations", () => {
         expect(other).toMatchObject({ type: "failed" })
         expect(site.state.org).toBe(orgA)
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
+      }),
+    ),
+  )
+
+  it.live("a stale account version is rejected without switching the account", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.org = orgA
+        site.state.version = `v-${orgA}`
+        const { rpc } = yield* site.start
+        const stale = yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: "v-stale" }).pipe(
+          Effect.flip,
+        )
+        expect(stale).toMatchObject({ type: "failed", data: { reason: "account_mismatch" } })
+        expect(site.state.expected).toBe("v-stale")
+        expect(site.state.org).toBe(orgA)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
+        yield* rpc["organization.set"]({ organizationID: orgB, accountVersion: `v-${orgA}` })
+        expect(site.state.org).toBe(orgB)
+      }),
+    ),
+  )
+
+  it.live("a published legacy reconnect marks its generation, and logout clears it", () =>
+    withSite(
+      () => fixture({ auth: "reconnect" }),
+      (site) =>
+        Effect.gen(function* () {
+          const { rpc } = yield* site.start
+          const integrations = yield* Integration.Service
+          const attempt = yield* integrations.oauth.connect({
+            integrationID: Integration.ID.make("kilo"),
+            methodID: Integration.MethodID.make("device"),
+            reconnect: true,
+          })
+          for (let tick = 0; tick < 200; tick++) {
+            const status = yield* integrations.oauth.status({
+              integrationID: Integration.ID.make("kilo"),
+              attemptID: attempt.attemptID,
+            })
+            if (status.status !== "pending") break
+            yield* Effect.sleep(10)
+          }
+          expect(yield* rpc.authStatus({})).toMatchObject({
+            authenticated: true,
+            uts: { state: "signed_in", version: "v-reconnected", reconnected: true },
+          })
+          yield* rpc["auth.logout"]({})
+          const out = yield* rpc.authStatus({})
+          expect(out).toMatchObject({ authenticated: false })
+          expect(out.uts?.state === "signed_in" ? out.uts.reconnected : undefined).toBeUndefined()
+        }),
+    ),
+  )
+
+  it.live("a normal publish is not marked as a reconnect", () =>
+    withSite(
+      () => fixture({ auth: "authorize" }),
+      (site) =>
+        Effect.gen(function* () {
+          const { rpc } = yield* site.start
+          const integrations = yield* Integration.Service
+          const attempt = yield* integrations.oauth.connect({
+            integrationID: Integration.ID.make("kilo"),
+            methodID: Integration.MethodID.make("device"),
+          })
+          for (let tick = 0; tick < 200; tick++) {
+            const status = yield* integrations.oauth.status({
+              integrationID: Integration.ID.make("kilo"),
+              attemptID: attempt.attemptID,
+            })
+            if (status.status !== "pending") break
+            yield* Effect.sleep(10)
+          }
+          const status = yield* rpc.authStatus({})
+          expect(status).toMatchObject({ authenticated: true, uts: { state: "signed_in", version: "v-published" } })
+          expect(status.uts?.state === "signed_in" ? status.uts.reconnected : undefined).toBeUndefined()
+        }),
+    ),
+  )
+
+  it.live("a committed switch with an unavailable catalog still reports the commit", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.catalogFailure = true
+        const { rpc } = yield* site.start
+        const settled = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(site.state.org).toBe(orgB)
+        expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
       }),
     ),
   )
@@ -393,7 +501,7 @@ describe("managed organizations", () => {
         unsubscribe()
         // The pending revocation surfaces as a failure, but only after the registry moved and the catalog
         // reloaded for the new organization.
-        expect(settled).toMatchObject({ type: "failed" })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
         expect(changes).toBeGreaterThan(0)
         expect(catalogHits()).toBeGreaterThan(before)
         expect(site.state.org).toBe(orgB)
