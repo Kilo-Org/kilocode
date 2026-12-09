@@ -182,8 +182,22 @@ export function createDialogProviderOptions() {
 
               // kilocode_change start - a managed server is recognizable from its own response, even
               // when this client was not started with the opt-in (a legacy TUI attached to it).
+              // A leftover legacy credential makes this a reconnect: the server then holds the
+              // fresh grant for confirmation instead of publishing it as an ordinary sign-in.
               const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
-              const result = await sdk.client.provider.oauth.authorize({ providerID, method: index, inputs })
+              const reconnect =
+                providerID === "kilo"
+                  ? await sdk.client.kilo
+                      .authStatus()
+                      .then((status) => status.data?.legacyAccount === true)
+                      .catch(() => false)
+                  : false
+              const result = await sdk.client.provider.oauth.authorize({
+                providerID,
+                method: index,
+                inputs,
+                ...(reconnect ? { reconnect: true } : {}),
+              })
               if (providerID === "kilo") {
                 const attemptID = result.data?.attemptID
                 const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)

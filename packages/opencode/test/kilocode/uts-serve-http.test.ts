@@ -394,7 +394,6 @@ async function fenced() {
     for (const [path, method, payload] of [
       ["/auth/kilo", "PUT", { type: "api", key: "no-write" }],
       ["/kilo/audio/transcriptions", "POST", { model: "test", input_audio: { data: "", format: "wav" } }],
-      ["/kilocode/provider-usage", "GET"],
       ["/kilo/modes", "GET"],
       ["/indexing/models", "GET"],
       ["/kilo/cloud-sessions", "GET"],
@@ -404,6 +403,14 @@ async function fenced() {
       expect(response.status, path).toBe(403)
       expect(await response.json()).toEqual({ error: "not_available_in_this_mode" })
     }
+    // Non-Kilo provider usage is not fenced: Kilo credentials stay hidden from the usage
+    // service in managed mode, so it answers without any legacy Kilo call (asserted below).
+    const usage = await authenticated("/kilocode/provider-usage")
+    expect(usage.status, "provider-usage").toBe(200)
+    const usageBody = await usage.json()
+    expect(Array.isArray(usageBody.items)).toBe(true)
+    expect(usageBody.items.some((item: { id: string }) => item.id.startsWith("kilo-managed:"))).toBe(false)
+    expect((await authenticated("/kilocode/provider-usage/refresh", "POST")).status).toBe(200)
     // The managed catalogs are real UTS receivers now: signed out they are unauthorized, not refused.
     expect((await authenticated("/kilo/models/images")).status).toBe(401)
     expect((await authenticated("/kilo/models/transcriptions")).status).toBe(401)
