@@ -1,12 +1,16 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 208,
-    "markedLines": 5333,
+    "files": 209,
+    "markedLines": 5338,
     "unmarkedLines": 897,
     "deletedFiles": 0
   },
   "files": {
+    "packages/server/test/persistent-pty.test.ts": {
+      "rung": 4,
+      "seam": "Test-only synchronization: the client sees the attached process exit before the daemon removes its terminal. Await the removal event for that terminal before asserting the final list; listing while actor shutdown is in flight can fail in the pinned @opencode/pty 0.6.0 binary. No runtime change or retry."
+    },
     "packages/core/test/mcp.test.ts": {
       "rung": 4,
       "seam": "Test-only backport of upstream 292cb5a1647: release failed stream opens after advancing the test clock so an HTTP reply cannot race the reconnect delay assertion. Drop the patch when syncing v2.4.1."
