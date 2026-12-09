@@ -45,7 +45,7 @@ export type AccountRead =
       profile: { email: string; name: string | null }
       balance?: number
       organization?: string
-      organizations?: Organization[]
+      context?: { profile?: { organizations?: Organization[] } }
     }
   | { state: { state: string; reason?: string; retryAfterSeconds?: number }; profile?: undefined }
 
@@ -92,13 +92,7 @@ export async function handle(args: Args) {
   const error = args.error ?? UI.error
   const exit = args.exit ?? ((code: number) => (process.exitCode = code))
   const read: () => Promise<AccountRead> =
-    args.read ??
-    (async () => {
-      const result = await serveAccount.profile(false, AbortSignal.timeout(30_000))
-      if (!("profile" in result)) return result
-      const { context, ...account } = result
-      return { ...account, organizations: context.profile?.organizations }
-    })
+    args.read ?? (() => serveAccount.profile(false, AbortSignal.timeout(30_000)))
 
   const result = await read().catch((err: unknown) => {
     const known = err instanceof AccountError ? failureMessage(err.reason, err.retryAfterSeconds) : undefined
@@ -119,8 +113,9 @@ export async function handle(args: Args) {
     } else if (result.state.state === "pending") {
       error("Kilo sign-in is still pending. Finish signing in and try again.")
     } else {
+      const state = result.state
       error(
-        failureMessage(result.state.reason, result.state.retryAfterSeconds) ??
+        ("reason" in state ? failureMessage(state.reason, state.retryAfterSeconds) : undefined) ??
           "Your Kilo session is not active. Run `kilo account status` for details.",
       )
     }
@@ -130,11 +125,12 @@ export async function handle(args: Args) {
 
   const profile = result.profile
   const balance = "balance" in result ? result.balance : undefined
+  const organizations = result.context?.profile?.organizations
   const info = payload({
     profile: {
       email: profile.email,
       ...(profile.name == null ? {} : { name: profile.name }),
-      ...(result.organizations === undefined ? {} : { organizations: result.organizations }),
+      ...(organizations === undefined ? {} : { organizations }),
     },
     balance: balance === undefined ? null : { balance },
     organizationId: result.organization ?? null,

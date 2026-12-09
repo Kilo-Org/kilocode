@@ -158,7 +158,7 @@ describe("profile CLI formatting", () => {
         profile: { email: "one@example.com", name: "User One" },
         balance: 4,
         organization: "org-2",
-        organizations,
+        context: { profile: { organizations } },
       }),
     })
 
@@ -173,7 +173,7 @@ describe("profile CLI formatting", () => {
         profile: { email: "one@example.com", name: "User One" },
         balance: 4,
         organization: "org-1",
-        organizations,
+        context: { profile: { organizations } },
       }),
     })
 
@@ -194,7 +194,7 @@ describe("profile CLI formatting", () => {
       read: async () => ({
         state: { state: "signed_in" },
         profile: { email: "one@example.com", name: null },
-        organizations,
+        context: { profile: { organizations } },
       }),
     })
 
@@ -226,7 +226,7 @@ describe("profile CLI formatting", () => {
         state: { state: "signed_in" },
         profile: { email: "one@example.com", name: "User One" },
         organization: "org-9",
-        organizations,
+        context: { profile: { organizations } },
       }),
     })
 
