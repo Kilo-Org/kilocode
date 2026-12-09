@@ -153,7 +153,7 @@ const press = (node: HTMLElement) => {
   node.dispatchEvent(new window.PointerEvent("pointerup", { bubbles: true, button: 0 }))
   node.click()
 }
-const chooseAccount = async (label: string) => {
+const startSwitch = async (label: string) => {
   const picker = trigger()
   assert.ok(picker, "the account selector is shown")
   picker.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }))
@@ -163,6 +163,7 @@ const chooseAccount = async (label: string) => {
   press(item)
   await settle()
 }
+const chooseAccount = startSwitch
 
 try {
   // 1. Nobody signed in: plain signed-out copy with the login button.
@@ -428,6 +429,95 @@ try {
   pending.resolve({})
   await settle()
   assert.equal(trigger()?.hasAttribute("disabled"), false, "the selector is usable again")
+
+  // 14. A server event and a profile refresh while the switch is in flight neither unlock the selector nor drop
+  //     the switch's own result; the switch stays the one attempt it started.
+  const inflight = Promise.withResolvers<unknown>()
+  orgCalls.length = 0
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgSet = async (input) => {
+    await inflight.promise
+    account.organizationID = input.organizationID
+    account.version = "v-org-beta"
+    return {}
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "the switch is in flight")
+  account.version = "v-org-locked"
+  control!.refresh()
+  await settle()
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "a profile refresh does not unlock the selector")
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "a server event does not unlock the selector")
+  assert.equal(orgCalls.length, 1, "no second switch is accepted while one is in flight")
+  inflight.resolve({})
+  await settle()
+  assert.equal(triggerText(), "Beta Team", "the in-flight switch still lands")
+  assert.equal(trigger()?.hasAttribute("disabled"), false, "the selector is usable after the switch lands")
+
+  // 15. A confirmed sign-out drops the in-flight attempt with its result: a refusal that settles after another
+  //     account signed in never shows on that account.
+  const late = Promise.withResolvers<unknown>()
+  orgCalls.length = 0
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgSet = async () => {
+    await late.promise
+    throw { type: "failed", message: "The selected organization is no longer available." }
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  scenario = {
+    authStatus: async () => ({
+      authenticated: false,
+      organizationID: null,
+      server: "uts",
+      uts: { state: "signed_out", version: null },
+    }),
+    profile: profileOf,
+    balance: async () => null,
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(text().includes("Not logged in"), true, "the sign-out is shown")
+  account.organizations = [{ id: "org-other", name: "Other Team", role: "member" }]
+  account.organizationID = "org-other"
+  account.version = "v-other"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Other Team", "another account signed in")
+  late.reject(new Error("refused"))
+  await settle()
+  assert.equal(alertText(), undefined, "a late refusal from the signed-out account never shows")
+  assert.equal(triggerText(), "Other Team", "the new account keeps its selection")
 } finally {
   dispose()
   root.remove()

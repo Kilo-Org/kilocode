@@ -147,11 +147,13 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
 
-  // One account generation owns an org-switch outcome: a sign-out or a moved selection retires a stale failure.
+  // A failure belongs to the account it was read from, so a moved selection retires it. A switch in flight is
+  // owned by its own attempt: a publication (a server event, a refresh, a transient clear) never retires it, and a
+  // confirmed sign-out retires it next to the reset of its attempt.
   const publish = (next: ProfileData | null) => {
     setData(next)
     const phase = orgSwitch()
-    if (phase.kind !== "failed" || next === null) return setOrgSwitch({ kind: "idle" })
+    if (phase.kind !== "failed" || next === null) return
     if ((next.profile.organizationID ?? null) !== phase.origin) setOrgSwitch({ kind: "idle" })
   }
 
@@ -218,6 +220,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
       setProfileStatus("unavailable")
     } else {
       publish(null)
+      // A confirmed signed-out, expired or legacy account cannot finish a switch: drop its attempt with its state.
+      resetOrgSwitch()
       setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     }
     if (phase.status === "success") setAuth({ status: "idle" })
