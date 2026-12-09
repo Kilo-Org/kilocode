@@ -100,6 +100,7 @@ describe("Ask agent bash permissions", () => {
       "git remote -v show origin",
       "git remote -v get-url origin",
       "git tag -l 'v1*'",
+      "git tag -l --format='%(refname)'",
       "git ls-remote --heads origin",
     ]
 
@@ -204,6 +205,15 @@ describe("Ask agent bash permissions", () => {
       "git tag -l -d v1.0.0",
       "git tag -l -a v1.0.0 -m release",
       "git tag -l --delete v1.0.0",
+      // Long-flag abbreviations (git accepts unambiguous prefixes).
+      "git tag -l --del v1.0.0",
+      "git tag -l --ann v1.0.0 -m release",
+      "git tag -l --mes=release v1.0.0",
+      "git tag -l --forc v1.0.0",
+      "git branch -a --forc feature HEAD~1",
+      // Clustered short options: write letter not first in its token.
+      "git tag -l -lm release v1.0.0",
+      "git branch -a -af feature HEAD~1",
     ]
 
     for (const cmd of denied) {
