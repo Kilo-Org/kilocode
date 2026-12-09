@@ -26,6 +26,7 @@ const hosted: Record<string, string> = {
   "publish.yml:validate-cli-windows:arm64": "windows-11-arm",
   "native-key-custody.yml:proof:windows-arm64": "windows-11-arm",
   // Temporary exception: org IP allowlist static egress.
+  "docs-build.yml:publish": "ubuntu-24.04-8core-x64",
   "publish.yml:release-push": "ubuntu-24.04-8core-x64",
   "publish.yml:publish-build": "ubuntu-24.04-8core-x64",
   "publish.yml:publish": "ubuntu-24.04-8core-x64",
