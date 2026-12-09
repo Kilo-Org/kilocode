@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { Plugin } from "@opencode/plugin/tui"
-import type { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
+import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { watchIndexingWarnings } from "../../src/kilocode/indexing-notifications"
 
-const ROOT_MESSAGE =
-  "Automatic indexing is disabled in home and filesystem root directories. Open a project folder to enable indexing. File tools remain available."
+const ROOT_MESSAGE = KiloIndexingRpc.RESTRICTED_ROOT_MESSAGE
 
 function harness(input: {
   directory: string

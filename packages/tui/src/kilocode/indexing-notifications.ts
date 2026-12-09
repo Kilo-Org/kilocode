@@ -1,8 +1,6 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 
-const ROOT_NOTICE_PREFIX = "Automatic indexing is disabled in home and filesystem root directories."
-
 function warningKey(warning: KiloIndexingRpc.Warning) {
   return `${warning.code}\u0000${warning.message}`
 }
@@ -12,7 +10,9 @@ function errorMessage(status: KiloIndexingRpc.Status) {
 }
 
 function rootNotice(status: KiloIndexingRpc.Status) {
-  return status.state === "Disabled" && status.message.startsWith(ROOT_NOTICE_PREFIX) ? status.message : undefined
+  return status.state === "Disabled" && status.message === KiloIndexingRpc.RESTRICTED_ROOT_MESSAGE
+    ? status.message
+    : undefined
 }
 
 export function watchIndexingWarnings(context: Plugin.Context) {

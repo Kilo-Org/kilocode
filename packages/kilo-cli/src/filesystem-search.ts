@@ -7,7 +7,15 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { Effect, Layer } from "effect"
 
-const base = FileSystemSearch.node.mapLayer((layer) => layer)
+function truthy(value?: string) {
+  return value === "1" || value?.toLowerCase() === "true"
+}
+
+export function fffEnabled(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const value = env.OPENCODE_DISABLE_FFF ?? env.KILO_DISABLE_FFF
+  if (value === undefined) return platform !== "win32"
+  return !truthy(value)
+}
 
 export const layer = Layer.effect(
   FileSystemSearch.Service,
@@ -25,11 +33,17 @@ export const layer = Layer.effect(
 )
 
 /**
- * Blocks broad file indexing (`file.find`) in the home directory and filesystem roots so neither FFF nor Ripgrep
- * enumerates the whole disk. Scoped file tools (`read`, `list`, `write`, `glob`, `grep`) remain available.
+ * Wraps `FileSystemSearch.configured(options)` so `fs.fff` (`KILO_DISABLE_FFF` / `OPENCODE_DISABLE_FFF`) is preserved
+ * while blocking broad file enumeration (`file.find`) in the home directory and filesystem roots. Scoped file tools
+ * (`read`, `list`, `write`, `glob`, `grep`) remain available.
  */
-export const node = makeLocationNode({
-  service: FileSystemSearch.Service,
-  layer,
-  deps: [base, Location.node, Global.node],
-})
+export function configured(options?: FileSystemSearch.Options) {
+  const base = FileSystemSearch.configured(options).mapLayer((baseLayer) => baseLayer)
+  return makeLocationNode({
+    service: FileSystemSearch.Service,
+    layer,
+    deps: [base, Location.node, Global.node],
+  })
+}
+
+export const node = configured({ fff: fffEnabled() })

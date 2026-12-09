@@ -34,4 +34,26 @@ describe("indexing root boundaries", () => {
       await fs.rm(dir, { recursive: true, force: true })
     }
   })
+
+  test("falls back to os.homedir() instead of failing open when home or test home env is blank", () => {
+    const savedKilo = process.env.KILO_TEST_HOME
+    const savedTest = process.env.OPENCODE_TEST_HOME
+    const savedDir = process.env.OPENCODE_HOME_DIR
+    try {
+      process.env.KILO_TEST_HOME = "   \n"
+      process.env.OPENCODE_TEST_HOME = ""
+      process.env.OPENCODE_HOME_DIR = ""
+      const realHome = os.homedir()
+      expect(allowed(realHome, "")).toBe(false)
+      expect(allowed(realHome, "   \r\n")).toBe(false)
+      expect(allowed(realHome)).toBe(false)
+    } finally {
+      if (savedKilo === undefined) delete process.env.KILO_TEST_HOME
+      else process.env.KILO_TEST_HOME = savedKilo
+      if (savedTest === undefined) delete process.env.OPENCODE_TEST_HOME
+      else process.env.OPENCODE_TEST_HOME = savedTest
+      if (savedDir === undefined) delete process.env.OPENCODE_HOME_DIR
+      else process.env.OPENCODE_HOME_DIR = savedDir
+    }
+  })
 })

@@ -138,4 +138,16 @@ describe("KiloFileSystemSearch", () => {
       await fs.rm(tmp, { recursive: true, force: true })
     }
   })
+
+  test("preserves KILO_DISABLE_FFF and OPENCODE_DISABLE_FFF selection", () => {
+    expect(KiloFileSystemSearch.fffEnabled({}, "darwin")).toBe(true)
+    expect(KiloFileSystemSearch.fffEnabled({}, "linux")).toBe(true)
+    expect(KiloFileSystemSearch.fffEnabled({}, "win32")).toBe(false)
+    expect(KiloFileSystemSearch.fffEnabled({ OPENCODE_DISABLE_FFF: "1" }, "darwin")).toBe(false)
+    expect(KiloFileSystemSearch.fffEnabled({ OPENCODE_DISABLE_FFF: "true" }, "darwin")).toBe(false)
+    expect(KiloFileSystemSearch.fffEnabled({ OPENCODE_DISABLE_FFF: "TRUE" }, "darwin")).toBe(false)
+    expect(KiloFileSystemSearch.fffEnabled({ OPENCODE_DISABLE_FFF: "0" }, "win32")).toBe(true)
+    expect(KiloFileSystemSearch.fffEnabled({ KILO_DISABLE_FFF: "1" }, "darwin")).toBe(false)
+    expect(KiloFileSystemSearch.fffEnabled({ KILO_DISABLE_FFF: "false" }, "win32")).toBe(true)
+  })
 })

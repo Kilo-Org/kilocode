@@ -212,8 +212,9 @@ export const overrides: LayerNode.Replacements = [
   // Read Office documents and notebooks as text through the native read tool (rung 2, service
   // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
   ReadToolFileSystem.node.replace(KiloRead.node),
-  // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories.
-  FileSystemSearch.node.replace(KiloFileSystemSearch.node),
+  // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
+  // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.
+  FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
   // upstream loader. kilo_port(plugin:25cfde80052f)
