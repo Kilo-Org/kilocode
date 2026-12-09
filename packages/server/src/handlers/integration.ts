@@ -13,7 +13,7 @@ import {
   IntegrationNotFoundError,
   InvalidRequestError,
 } from "@opencode/protocol/errors"
-import { awaitPlugins, response } from "../location" // kilocode_change(location-boot)
+import { response } from "../location"
 import { WellKnown } from "@opencode/core/wellknown"
 import { Config } from "@opencode/core/config"
 import { ManagedPolicy } from "@opencode/core/managed-policy"
@@ -112,7 +112,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
       .handle(
         "integration.get",
         Effect.fn(function* (ctx) {
-          yield* awaitPlugins // kilocode_change(location-boot) - a cold Location 404s its own integrations
           const service = yield* Integration.Service
           const integration = yield* service.get(ctx.params.integrationID)
           if (!integration)
@@ -201,7 +200,6 @@ export const IntegrationHandler = HttpApiBuilder.group(Api, "server.integration"
         "integration.oauth.connect",
         Effect.fn(function* (ctx) {
           yield* denyNonLocalKilo(ctx) // kilocode_change(managed-account)
-          yield* awaitPlugins // kilocode_change(location-boot) - the method is registered by a Location plugin
           yield* requireConnectable(ctx.params.integrationID)
           const service = yield* Integration.Service
           // kilocode_change start - managed-account: a managed throttle becomes a raw 429 with a Retry-After header

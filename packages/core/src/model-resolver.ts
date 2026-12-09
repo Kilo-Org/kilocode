@@ -151,7 +151,13 @@ export type MediaError =
   | UnresolvedProviderVariablesError
   | Integration.AuthorizationError
 
-export type ResolvedMedia<Model> = { readonly model: Model; readonly settings?: Readonly<Record<string, unknown>> } // kilocode_change
+// kilocode_change start - keep the native model interface alongside the settings used at the managed send boundary
+export type ResolvedMedia<M> = M & { readonly model: M; readonly settings?: Readonly<Record<string, unknown>> }
+
+export function resolvedMedia<M extends object>(model: M, settings?: Readonly<Record<string, unknown>>): ResolvedMedia<M> {
+  return Object.assign(Object.create(Object.getPrototypeOf(model)) as M, model, { model, settings })
+}
+// kilocode_change end
 
 export interface Interface {
   readonly resolve: (requested?: Ref) => Effect.Effect<Resolved | undefined, Error>
@@ -326,6 +332,7 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
   dependencies?: Dependencies,
 ) {
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
+  const timeouts = Provider.timeouts(configured)
   const tls = Provider.tls(configured)
   const runtime: unknown = yield* Effect.try({
     try: () => module.model(resolved.modelID ?? resolved.id, settings),
@@ -341,10 +348,14 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
         })
       : runtime
   if (!is(adapted)) return yield* unsupported(resolved)
-  if (!tls || !(adapted instanceof DecisionModel || adapted instanceof ImageModel)) return adapted
+  if (!(adapted instanceof DecisionModel || adapted instanceof ImageModel || adapted instanceof VideoModel))
+    return adapted
   // Media and decision models are plain classes with readonly fields, so copy onto the same prototype.
   const copy: Runtime = Object.assign(Object.create(Object.getPrototypeOf(adapted)), adapted, {
-    http: { ...adapted.http, tls },
+    transport: mergeTransport(adapted.transport, {
+      timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
+      http: { tls },
+    }),
   })
   return copy
 })
@@ -527,7 +538,7 @@ export const layer = Layer.effect(
         settings: runtimeInfo.settings, // kilocode_change
       }
     })
-    const loadMedia = Effect.fnUntraced(function* <Runtime>(
+    const loadMedia = Effect.fnUntraced(function* <Runtime extends object>( // kilocode_change
       ref: Ref,
       type: Model.Type,
       is: (value: unknown) => value is Runtime,
@@ -550,7 +561,7 @@ export const layer = Layer.effect(
         credential,
         dependencies,
       )
-      return { model, settings: runtimeInfo.settings } // kilocode_change
+      return resolvedMedia(model, runtimeInfo.settings) // kilocode_change
     })
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
       const model = yield* models.default()

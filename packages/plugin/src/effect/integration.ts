@@ -98,6 +98,8 @@ export type IntegrationOAuthMethodRegistration = {
   >
   // kilocode_change end
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
+  /** Signs the credential out remotely before it is removed. A failure is logged and the credential is still removed. */
+  readonly revoke?: (credential: Credential.OAuth) => Effect.Effect<void, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
   /** Opts the method into credentialless completion; the plugin exposes its account through its own RPC. */

@@ -12,7 +12,7 @@ test("the reload slash command and its palette entry are removed", async () => {
 
   // Prove the completion list renders first: a dead list would also lack `/reload`.
   app.mockInput.typeText("/")
-  await app.waitForFrame((frame) => frame.includes("/caffeinate"))
+  await app.waitForFrame((frame) => frame.includes("/about"))
   // The typed text is now `/relo`; a live slash entry would add `/reload` to the frame.
   app.mockInput.typeText("relo")
   await Bun.sleep(100)

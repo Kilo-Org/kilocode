@@ -121,7 +121,7 @@ describe("slow-input linear-time bounds", () => {
     60_000,
   )
 
-  test("deeply nested blockquotes and lists stay linear", () => {
+  test("renders deeply nested blockquotes and scans only the active line as a list grows", () => {
     // Every block keeps the 200-deep nesting of the original case and the size grows by how many of them arrive, so
     // the bound measures the document size. Nesting 4x deeper is superlinear by nature: each nested container walks
     // the markers that remain, which measured 12x to 14x for a 4x depth.
@@ -148,15 +148,17 @@ describe("slow-input linear-time bounds", () => {
     // for 1,000 items and 5.2 s for 16,000, which no load-independent bound would separate from a scheduler stall.)
     const listStream = createMarkdownStream({ renderHtml: false })
     let scanned = 0
+    let length = 0
     for (let i = 0; i < 1_000; i++) {
-      scanned += listStream.append(`- item ${i} with **bold** and \`code\`\n`).charsScanned
+      const line = `- item ${i} with **bold** and \`code\`\n`
+      length += line.length
+      scanned += listStream.append(line).charsScanned
     }
     const done = listStream.finalize()
     scanned += done.charsScanned
     expect(done.blocks).toHaveLength(1)
-    // Measured 36.9 characters per 36-character item; the ceiling leaves room for the block marker and the scans a
-    // settled line re-reads, and still fails by orders of magnitude if appending rescans the whole list.
-    expect(scanned / 1_000).toBeLessThan(36 * 6)
+  
+    expect(scanned).toBeLessThanOrEqual(length * 2)
   })
 
   test("huge GFM table stays linear", () => {

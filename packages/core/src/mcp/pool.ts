@@ -51,10 +51,9 @@ export const key = (input: {
   /** The active OAuth credential's ID, which a token refresh keeps and a sign-in replaces. */
   readonly credential?: string
   readonly clientInfo?: { readonly name: string; readonly version: string }
-  readonly mcpEvents?: boolean
 }) => {
   const config = input.config
-  const common = [config.protocol, config.timeout ?? null, input.clientInfo ?? null, input.mcpEvents === true]
+  const common = [config.protocol, config.timeout ?? null, input.clientInfo ?? null]
   if (config.type === "remote")
     return JSON.stringify([
       "remote",
@@ -111,8 +110,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const scope = yield* Effect.scope
     const run = yield* FiberSet.makeRuntime<never, void, never>()
-    const driver = Environment.makeLocalDriver(yield* ChildProcessSpawner)
-    const host = Environment.Service.of({ files: Environment.makeFiles(driver), spawner: driver.spawner })
+    const host = Environment.local(yield* ChildProcessSpawner)
     const fetch = yield* FetchHttpClient.Fetch
     const slots = new Map<string, Slot>()
     // Keys whose server negotiated legacy or refused the pooled handshake. Kept for the life of the process.
@@ -127,7 +125,7 @@ export const layer = Layer.effect(
     // kilocode_change start - embedding hooks: the host is process-wide, so a shared connection carries it
     const open = (
       key: string,
-      input: Pick<Input, "name" | "config" | "directory" | "clientInfo" | "host" | "mcpEvents">,
+      input: Pick<Input, "name" | "config" | "directory" | "clientInfo" | "host">,
     ) => {
       // kilocode_change end
       const slot: Slot = {
@@ -142,7 +140,6 @@ export const layer = Layer.effect(
           shared: true,
           clientInfo: input.clientInfo,
           host: input.host, // kilocode_change - embedding hooks
-          mcpEvents: input.mcpEvents, // kilocode_change - embedding hooks
           // Every holder of a key presents the same credential, so any of them can build the provider.
           authProvider: Effect.suspend(() => slot.holders.values().next().value?.authProvider ?? Effect.undefined),
           elicitation: {
@@ -256,7 +253,6 @@ export const layer = Layer.effect(
           directory: input.directory,
           clientInfo: input.clientInfo,
           host: input.host,
-          mcpEvents: input.mcpEvents,
         })
         // kilocode_change end
       yield* Effect.acquireRelease(
