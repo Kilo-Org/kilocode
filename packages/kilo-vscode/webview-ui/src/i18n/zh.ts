@@ -680,6 +680,7 @@ export const dict = {
   "profile.expired": "你的 Kilo 登录已过期或已被撤销。请重新登录以继续。",
   "profile.unavailable": "无法加载你的 Kilo 个人资料。Kilo 目前可能无法访问。",
   "profile.stale": "无法刷新你的个人资料。正在显示上次加载的信息。",
+  "profile.rateLimited": "登录尝试次数过多。请在 {{seconds}} 秒后重试。",
   "profile.action.login": "使用 Kilo Code 登录",
   "profile.balance.title": "余额",
   "profile.balance.refresh": "刷新余额",
@@ -1247,7 +1248,7 @@ export const dict = {
 
   "settings.display.preview.title": "预览",
   "settings.display.presets.title": "显示预设",
-  "settings.display.presets.description": "更改下方的显示选项，而非权限。保存后生效。",
+  "settings.display.presets.description": "更改下方的显示选项，而非权限。",
   "settings.display.preview.model": "示例模型",
   "settings.display.preview.prompt": "去除问候语中的多余空格，并检查测试。",
   "settings.display.preview.reasoning":

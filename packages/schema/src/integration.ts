@@ -102,14 +102,40 @@ export class Attempt extends Schema.Class<Attempt>("Integration.Attempt")({
   time: AttemptTime,
 }) {}
 
-export const AttemptStatus = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime }),
+// kilocode_change start - managed-account: a held managed attempt awaiting the user's confirmation
+/** The issuer-verified account a held managed reconnect would attach; recognition fields only. */
+export const ManagedConfirmation = Schema.Struct({
+  displayName: Schema.String,
+  email: Schema.String,
+  name: Schema.optionalKey(Schema.String),
+}).annotate({ identifier: "Integration.ManagedConfirmation" })
+export type ManagedConfirmation = typeof ManagedConfirmation.Type
+
+/** The confirmed hold; never carries a subject or grant material. */
+export const Confirmation = Schema.Struct({
+  displayName: Schema.String,
+  confirmationRequired: Schema.Literal(false),
+}).annotate({ identifier: "Integration.Confirmation" })
+export type Confirmation = typeof Confirmation.Type
+// kilocode_change end
+
+// kilocode_change start - both runtime OpenAPI profiles derive from the same status schemas
+const pendingAttempt = Schema.Struct({ status: Schema.Literal("pending"), time: AttemptTime })
+const terminalAttempts = [
   Schema.Struct({ status: Schema.Literal("complete"), time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("failed"), message: Schema.String, time: AttemptTime }),
   Schema.Struct({ status: Schema.Literal("expired"), time: AttemptTime }),
+] as const
+export const LegacyAttemptStatus = Schema.Union([pendingAttempt, ...terminalAttempts])
+  .pipe(Schema.toTaggedUnion("status"))
+export const AttemptStatus = Schema.Union([
+  pendingAttempt,
+  Schema.Struct({ status: Schema.Literal("confirm"), confirmation: ManagedConfirmation, time: AttemptTime }),
+  ...terminalAttempts,
 ])
   .pipe(Schema.toTaggedUnion("status"))
   .annotate({ identifier: "Integration.AttemptStatus" })
+// kilocode_change end
 export type AttemptStatus = typeof AttemptStatus.Type
 
 export interface CommandAttempt extends Schema.Schema.Type<typeof CommandAttempt> {}
@@ -127,3 +153,24 @@ export const CommandAttemptStatus = Schema.Union([
   .pipe(Schema.toTaggedUnion("status"))
   .annotate({ identifier: "Integration.CommandAttemptStatus" })
 export type CommandAttemptStatus = typeof CommandAttemptStatus.Type
+
+// kilocode_change start - managed-account: closed, structurally safe managed authorization failure
+export const ManagedFailureReason = Schema.Literals(["rate_limited"])
+export type ManagedFailureReason = typeof ManagedFailureReason.Type
+
+/**
+ * A managed integration's typed authorization failure. The reason and retry hint are closed and bounded, and the
+ * raw cause stays in-process: `message` never echoes provider text.
+ */
+export class ManagedFailure extends Schema.TaggedError<ManagedFailure>()("Integration.ManagedFailure", {
+  cause: Schema.Defect(),
+  reason: Schema.optionalKey(ManagedFailureReason),
+  retryAfterSeconds: Schema.optionalKey(Schema.Int),
+}) {
+  override get message() {
+    return this.reason === "rate_limited"
+      ? "Kilo rate limited this account request; retry later."
+      : "Managed integration authorization failed"
+  }
+}
+// kilocode_change end

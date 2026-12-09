@@ -19,9 +19,9 @@
       "description": "Direct new Database() / new DatabaseSync() instantiations in Kilo-owned code. Target: all persistence routes through core Database.Service.",
       "allowed": {
         "packages/kilo-cli/src/account/store.ts": {
-          "count": 2,
+          "count": 3,
           "owner": "kilo-cli",
-          "reason": "The opt-in personal account command runs before server startup. It holds a process-owned lock in one SQLite file while synchronously committing opaque keyring handles in another so publishing a handle cannot release the lock. Core Database.Service migrates session storage and uses different durability settings; neither file is a session database or contains credentials."
+          "reason": "The opt-in account runtime holds a process-owned lock separately from the opaque keyring-handle database, so publishing a handle never releases the lock. A read-only metadata open fences cached profile state across processes without invoking Secret Service. None of these handles touches session data or contains credentials."
         },
         "packages/kilo-cli/src/database.ts": {
           "count": 1,

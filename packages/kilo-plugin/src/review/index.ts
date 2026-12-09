@@ -2,36 +2,54 @@ export * as KiloReview from "./index"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
+import { Bus } from "@opencode/core/bus"
+import { SessionEvent } from "@opencode/schema/session-event"
 import { Effect } from "effect"
-import PROMPT from "./review.txt"
+import { help, parseArgs } from "./args"
+import { initEnv } from "./env"
+import { initScope } from "./scope"
+import { generatePrompt } from "./prompt"
 
 export const name = "review"
-export const description = "review changes [uncommitted|staged|unpushed|branch|commit|pr]"
+export const description = "review changes; use --help for targets, effort, and guidance"
 
-/** The prompt of one `/review` invocation: the text typed after the command replaces `$ARGUMENTS`. */
-export function template(input: string) {
-  return PROMPT.replaceAll("$ARGUMENTS", () => input.trim())
-}
-
-// The command registry keeps the last definition of a name. This plugin runs after the built-in plugins and before the
-// config plugins, so it replaces the built-in `review`, and a config-defined `review` still replaces it.
 export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
+    const bus = yield* Bus.Service
+    // Probe git remotes and gh auth once, when a review actually needs repository context.
+    const env = yield* Effect.cached(initEnv(ctx, bus))
+
     yield* ctx.command.transform((editor) =>
       editor.add({
         name,
         description,
         execute: (input) =>
-          ctx.session
-            .prompt({
-              ...input.prompt,
-              sessionID: input.sessionID,
-              text: template(input.prompt.text),
-              metadata: KiloPromptInjected.command(name, input.prompt.text),
-              delivery: input.delivery,
-            })
-            .pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            if (input.prompt.text.trim() === "--help") {
+              const text = help()
+              yield* bus.publish(SessionEvent.Synthetic, { sessionID: input.sessionID, text, description: text })
+              return
+            }
+            const refs = yield* ctx.vcs.branch.list().pipe(
+              Effect.map((result) => new Set(result.data)),
+              Effect.orElseSucceed(() => new Set<string>()),
+            )
+            const args = parseArgs(input.prompt.text, refs)
+            if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
+            const scope = yield* initScope(args, yield* env)
+            const text = generatePrompt(args, scope)
+
+            yield* ctx.session
+              .prompt({
+                ...input.prompt,
+                sessionID: input.sessionID,
+                text,
+                metadata: KiloPromptInjected.command(name, input.prompt.text),
+                delivery: input.delivery,
+              })
+              .pipe(Effect.asVoid)
+          }),
       }),
     )
   }),

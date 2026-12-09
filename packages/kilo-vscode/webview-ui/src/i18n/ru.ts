@@ -706,6 +706,7 @@ export const dict = {
   "profile.expired": "Срок действия входа в Kilo истёк или вход был отозван. Войдите снова, чтобы продолжить.",
   "profile.unavailable": "Не удалось загрузить ваш профиль Kilo. Возможно, Kilo сейчас недоступен.",
   "profile.stale": "Не удалось обновить ваш профиль. Показаны последние загруженные данные.",
+  "profile.rateLimited": "Слишком много попыток входа. До следующей попытки: {{seconds}} секунд.",
   "profile.action.login": "Войти через Kilo Code",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Обновить баланс",
@@ -1321,8 +1322,7 @@ export const dict = {
 
   "settings.display.preview.title": "Предпросмотр",
   "settings.display.presets.title": "Пресеты отображения",
-  "settings.display.presets.description":
-    "Изменяет параметры отображения ниже, а не разрешения. Сохраните, чтобы применить.",
+  "settings.display.presets.description": "Изменяет параметры отображения ниже, а не разрешения.",
   "settings.display.preview.model": "Пример модели",
   "settings.display.preview.prompt": "Удалите лишние пробелы из приветствия и проверьте тесты.",
   "settings.display.preview.reasoning":

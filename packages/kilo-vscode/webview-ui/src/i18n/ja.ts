@@ -703,6 +703,7 @@ export const dict = {
   "profile.expired": "Kilo のログインの有効期限が切れたか、取り消されました。続行するには再度サインインしてください。",
   "profile.unavailable": "Kilo プロフィールを読み込めませんでした。現在 Kilo に接続できない可能性があります。",
   "profile.stale": "プロフィールを更新できませんでした。最後に読み込んだ情報を表示しています。",
+  "profile.rateLimited": "ログインの試行回数が多すぎます。{{seconds}}秒後にもう一度お試しください。",
   "profile.action.login": "Kilo Codeでログイン",
   "profile.balance.title": "残高",
   "profile.balance.refresh": "残高を更新",
@@ -1316,8 +1317,7 @@ export const dict = {
 
   "settings.display.preview.title": "プレビュー",
   "settings.display.presets.title": "表示プリセット",
-  "settings.display.presets.description":
-    "下の表示オプションを変更します。権限は変更しません。適用するには保存してください。",
+  "settings.display.presets.description": "下の表示オプションを変更します。権限は変更しません。",
   "settings.display.preview.model": "サンプルモデル",
   "settings.display.preview.prompt": "挨拶から余分な空白を削除し、テストを確認してください。",
   "settings.display.preview.reasoning":

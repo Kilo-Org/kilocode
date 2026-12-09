@@ -659,6 +659,7 @@ export const dict = {
   "profile.expired": "Kilo oturumunuzun süresi doldu veya iptal edildi. Devam etmek için yeniden giriş yapın.",
   "profile.unavailable": "Kilo profiliniz yüklenemedi. Kilo şu anda erişilemez durumda olabilir.",
   "profile.stale": "Profiliniz yenilenemedi. En son yüklenen bilgiler gösteriliyor.",
+  "profile.rateLimited": "Çok fazla giriş denemesi yapıldı. Yeniden denemek için {{seconds}} saniye bekleyin.",
   "profile.action.login": "Kilo Code ile giriş yap",
   "profile.balance.title": "Bakiye",
   "profile.balance.refresh": "Bakiyeyi yenile",
@@ -1280,8 +1281,7 @@ export const dict = {
 
   "settings.display.preview.title": "Önizleme",
   "settings.display.presets.title": "Görüntüleme ön ayarları",
-  "settings.display.presets.description":
-    "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil. Uygulamak için kaydedin.",
+  "settings.display.presets.description": "Aşağıdaki görüntüleme seçeneklerini değiştirir, izinleri değil.",
   "settings.display.preview.model": "Örnek model",
   "settings.display.preview.prompt": "Selamlamadaki fazla boşlukları kaldırın ve testleri kontrol edin.",
   "settings.display.preview.reasoning":

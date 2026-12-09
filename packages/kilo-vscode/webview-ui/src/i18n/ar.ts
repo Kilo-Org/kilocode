@@ -654,6 +654,7 @@ export const dict = {
   "profile.expired": "انتهت صلاحية تسجيل دخولك إلى Kilo أو تم إلغاؤه. سجّل الدخول مرة أخرى للمتابعة.",
   "profile.unavailable": "تعذّر تحميل ملفك الشخصي في Kilo. قد يتعذّر الوصول إلى Kilo حاليًا.",
   "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
+  "profile.rateLimited": "محاولات تسجيل الدخول كثيرة جدًا. يُرجى الانتظار {{seconds}} ثانية قبل إعادة المحاولة.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
   "profile.balance.title": "الرصيد",
   "profile.balance.refresh": "تحديث الرصيد",
@@ -1290,7 +1291,7 @@ export const dict = {
 
   "settings.display.preview.title": "معاينة",
   "settings.display.presets.title": "إعدادات العرض المسبقة",
-  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات. احفظ للتطبيق.",
+  "settings.display.presets.description": "يغيّر خيارات العرض أدناه، وليس الأذونات.",
   "settings.display.preview.model": "نموذج تجريبي",
   "settings.display.preview.prompt": "أزل المسافات الزائدة من التحية وتحقق من الاختبارات.",
   "settings.display.preview.reasoning":

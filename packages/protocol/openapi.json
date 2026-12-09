@@ -6842,6 +6842,10 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "reconnect": {
+                    "type": "boolean",
+                    "enum": [true]
                   }
                 },
                 "required": ["methodID"],
@@ -7037,6 +7041,16 @@
               }
             }
           },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
           "404": {
             "description": "LocationNotFoundError",
             "content": {
@@ -7164,6 +7178,138 @@
                     ]
                   }
                 },
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/integration/{integrationID}/connect/oauth/{attemptID}/confirm": {
+      "post": {
+        "tags": ["integration"],
+        "operationId": "integration.oauth.confirm",
+        "parameters": [
+          {
+            "name": "integrationID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Integration.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "attemptID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Integration.AttemptID"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Integration.Confirmation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integration.Confirmation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "IntegrationNotFoundError | IntegrationAttemptNotFoundError | LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IntegrationNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IntegrationAttemptNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Publish the profile-verified grant of a held managed Kilo attempt. Only that attempt can be confirmed; a stale, cancelled, or mismatched attempt publishes nothing.",
+        "summary": "Confirm a held managed connection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "accept": {
+                    "type": "boolean",
+                    "enum": [true]
+                  }
+                },
+                "required": ["accept"],
                 "additionalProperties": false
               }
             }
@@ -22114,6 +22260,49 @@
             "properties": {
               "status": {
                 "type": "string",
+                "enum": ["confirm"]
+              },
+              "confirmation": {
+                "$ref": "#/components/schemas/Integration.ManagedConfirmation"
+              },
+              "time": {
+                "type": "object",
+                "properties": {
+                  "created": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  "expires": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  }
+                },
+                "required": ["created", "expires"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["status", "confirmation", "time"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
                 "enum": ["complete"]
               },
               "time": {
@@ -22466,6 +22655,20 @@
         "required": ["id", "type", "label", "command"],
         "additionalProperties": false
       },
+      "Integration.Confirmation": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "confirmationRequired": {
+            "type": "boolean",
+            "enum": [false]
+          }
+        },
+        "required": ["displayName", "confirmationRequired"],
+        "additionalProperties": false
+      },
       "Integration.EnvMethod": {
         "type": "object",
         "properties": {
@@ -22549,6 +22752,22 @@
           }
         },
         "required": ["type"],
+        "additionalProperties": false
+      },
+      "Integration.ManagedConfirmation": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["displayName", "email"],
         "additionalProperties": false
       },
       "Integration.Method": {

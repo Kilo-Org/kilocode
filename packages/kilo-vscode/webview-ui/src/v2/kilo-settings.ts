@@ -49,8 +49,15 @@ export function shiftTabCyclesVariant(): boolean {
   return kiloSettings()["chat.shiftTabCyclesVariant"] !== false
 }
 
-/** `kilo-code.v2.chat.sendWhileRunning`: what Enter does while the agent runs, steer by default. */
-export function runningDelivery(): Delivery {
+const [managedSessions, setManagedSessionIDs] = createSignal<ReadonlySet<string>>(new Set())
+
+export function setManagedSessions(ids: string[]) {
+  setManagedSessionIDs(new Set(ids))
+}
+
+/** Keep an attached TUI turn intact by default. Alt+Enter still steers. Ordinary VS Code turns use the setting. */
+export function runningDelivery(session?: string): Delivery {
+  if (session && managedSessions().has(session)) return "queue"
   return kiloSettings()["chat.sendWhileRunning"] === "queue" ? "queue" : "steer"
 }
 

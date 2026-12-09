@@ -1,7 +1,13 @@
 export * as PluginHost from "./host.js"
 
 import { Plugin } from "@opencode/plugin/effect"
-import type { IntegrationMethodRegistration } from "@opencode/plugin/effect/integration"
+// kilocode_change start - managed-account: plugin registrations may return a managed completion
+import type {
+  IntegrationManagedCompletion,
+  IntegrationMethodRegistration,
+  IntegrationOAuthResult,
+} from "@opencode/plugin/effect/integration"
+// kilocode_change end
 import { EventManifest } from "@opencode/schema/event-manifest"
 import type { Event } from "@opencode/schema/event"
 import { ServerConfig } from "@opencode/schema/mcp"
@@ -368,6 +374,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
               methodID: Integration.MethodID.make(input.methodID),
               answer: input.answer,
               label: input.label,
+              reconnect: input.reconnect, // kilocode_change(managed-account) - preserve the explicit selector
             }),
           ),
         status: (input) =>
@@ -383,6 +390,15 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        // kilocode_change start - managed-account: forward the confirm call to core
+        confirm: (input) => {
+          const attempt = {
+            integrationID: Integration.ID.make(input.integrationID),
+            attemptID: Integration.AttemptID.make(input.attemptID),
+          }
+          return integration.oauth.confirm?.(attempt) ?? Effect.fail(new Integration.AttemptNotFoundError(attempt))
+        },
+        // kilocode_change end
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),
@@ -712,27 +728,33 @@ export function storage(kv: KV.Interface, pluginID: string): Plugin.Context["sto
 function methodImplementation(input: IntegrationMethodRegistration): Integration.Implementation {
   if ("authorize" in input) {
     const refresh = input.refresh
+    // kilocode_change start - managed-account: forward the marker and accept a managed completion result
+    const managed = input.managed
+    const result = (value: IntegrationOAuthResult): Integration.OAuthResult =>
+      value.type === "oauth" ? credential(value) : managedCompletion(value)
+    // kilocode_change end
     return {
       integrationID: Integration.ID.make(input.integrationID),
       method: { ...input.method, id: Integration.MethodID.make(input.method.id) },
-      authorize: (answer) =>
-        input.authorize(answer).pipe(
+      authorize: (answer, selection) => // kilocode_change(managed-account) - preserve the explicit selector
+        input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
           Effect.map((authorization) => {
             if (authorization.mode === "auto") {
               return {
                 ...authorization,
-                callback: authorization.callback.pipe(Effect.map(credential)),
+                callback: authorization.callback.pipe(Effect.map(result)), // kilocode_change(managed-account) - managed completion passes through
               }
             }
             return {
               ...authorization,
-              callback: (code: string) => authorization.callback(code).pipe(Effect.map(credential)),
+              callback: (code: string) => authorization.callback(code).pipe(Effect.map(result)), // kilocode_change(managed-account) - managed completion passes through
             }
           }),
         ),
       ...(refresh ? { refresh: (value: Credential.OAuth) => refresh(value).pipe(Effect.map(credential)) } : {}),
       ...(input.revoke ? { revoke: input.revoke } : {}),
       ...(input.label ? { label: input.label } : {}),
+      ...(managed ? { managed } : {}), // kilocode_change(managed-account) - the plugin owns the connection
     }
   }
   if (input.method.type === "env") {
@@ -770,3 +792,19 @@ function connectionInfo(
 function credential(value: Credential.OAuth) {
   return Credential.OAuth.make({ ...value, methodID: Integration.MethodID.make(value.methodID) })
 }
+
+// kilocode_change start - managed-account: map a plugin completion to the core type
+function managedCompletion(value: IntegrationManagedCompletion): Integration.ManagedCompletion {
+  if (value.type === "confirm")
+    return {
+      type: "confirm",
+      displayName: value.displayName,
+      email: value.email,
+      ...(value.name === undefined ? {} : { name: value.name }),
+      confirm: () => value.confirm().pipe(Effect.map(managedCompletion)),
+    }
+  return value.type === "active"
+    ? value
+    : { type: "failed", failure: new Integration.ManagedFailure({ cause: new Error(value.failure.message) }) }
+}
+// kilocode_change end

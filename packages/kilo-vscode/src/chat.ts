@@ -41,7 +41,8 @@ import {
   settingsHost,
   writeKiloSettings,
 } from "./settings-host"
-import { resolveKiloProfile } from "./settings-paths"
+import { resolveKiloProfile, resolveStateDir } from "./settings-paths"
+import { managedSessions } from "./managed-sessions"
 import { promptKeybindings, promptSelection, watchPromptContext } from "./prompt-keybindings"
 import { readDisplaySettings } from "./display-settings"
 import { workStyleHost } from "./work-style-host"
@@ -263,9 +264,21 @@ export function wire(input: {
   const root = input.context.extensionUri
   const dist = Uri.joinPath(root, "dist")
   webview.options = { enableScripts: true, localResourceRoots: [dist, Uri.joinPath(root, "assets")] }
+  const post = (message: ToWebview) => void webview.postMessage(message)
+  const managed =
+    input.view === "chat" && workspace.isTrusted
+      ? managedSessions({
+          state: resolveStateDir(process.env, resolveKiloProfile(input.context)),
+          directory: input.directory,
+          postEvent: (event) => post({ type: "managedSessionEvent", event }),
+          postSessions: (state) => post({ type: "managedSessions", state }),
+        })
+      : undefined
   const link = bridge({
     target: () => input.server.get(),
-    post: (message) => void webview.postMessage(message),
+    post,
+    route: managed?.target,
+    response: managed?.response,
     open: (url, external) => {
       const session = sidebarSession()
       // Without an in-app opener the link goes to the system browser, which is what shift-click asks for.
@@ -276,7 +289,6 @@ export function wire(input: {
     },
     fetch: local,
   })
-  const post = (message: ToWebview) => void webview.postMessage(message)
   const stopServerStatus = input.server.onStatus?.((status) => {
     if (status === "ready" || status === "failed") post({ type: "serverStatus", status })
     else if (status === "idle") post({ type: "serverStatus", status: "stopped" })
@@ -627,6 +639,7 @@ export function wire(input: {
     post,
     dispose() {
       stopServerStatus?.()
+      managed?.dispose()
       link.dispose()
       speech.dispose()
       surfaces.delete(post)

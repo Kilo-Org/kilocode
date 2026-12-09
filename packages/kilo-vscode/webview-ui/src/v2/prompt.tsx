@@ -520,10 +520,10 @@ export function PromptInput(props: {
     () => {
       if (!hintsEnabled()) return undefined
       // While the agent runs, the hint teaches the delivery Enter does not do.
-      const alternate = other(runningDelivery())
+      const alternate = other(runningDelivery(props.session))
       return recommend({
         bindings: v2.bindings(),
-        alternate: { binding: sendShortcuts(runningDelivery())[alternate], label: alternate },
+        alternate: { binding: sendShortcuts(runningDelivery(props.session))[alternate], label: alternate },
         focused: focused(),
         away: away(),
         draft: false,
@@ -561,8 +561,9 @@ export function PromptInput(props: {
     v2.connection.status() === "connected"
       ? language.t("prompt.placeholder.plain")
       : language.t("prompt.placeholder.connecting")
-  const busySend = () => props.running && !props.blocked && speech.state() !== "recording"
-  const sendAction = (keys = held()) => sendMode(keys, busySend(), runningDelivery())
+  const runningSend = () => props.running && !props.blocked && speech.state() !== "recording"
+  const busySend = () => runningSend() && !props.questioning
+  const sendAction = (keys = held()) => sendMode(keys, runningSend(), runningDelivery(props.session))
   const sendLabel = () => {
     if (props.blocked) return language.t("prompt.action.send.blocked")
     if (speech.state() === "recording") return language.t("prompt.action.send.recording")
@@ -580,12 +581,11 @@ export function PromptInput(props: {
       <>
         <div data-slot="tooltip-keybind">
           <span>{sendLabel()}</span>
-          <span data-slot="tooltip-keybind-key">{sendShortcuts(runningDelivery())[sendAction()]}</span>
+          <span data-slot="tooltip-keybind-key">{sendShortcuts(runningDelivery(props.session))[sendAction()]}</span>
         </div>
         <Show when={sendDetail()}>{(detail) => <div>{detail()}</div>}</Show>
       </>
     ) : sendLabel()
-  // An empty composer offers Stop only when there is a run to interrupt.
   const showStop = () =>
     props.running &&
     !goalMode() &&
@@ -955,7 +955,7 @@ export function PromptInput(props: {
   // A keyboard-activated button can receive a synthetic click without the held modifiers.
   const clickSend = (event: MouseEvent) => send(sendAction(event.detail === 0 ? held() : event))
 
-  registerComposer(props.onComposerReady, {
+  registerComposer(props.onComposerReady, () => props.disabled, {
     attach: (items) => {
       setAttachments((current) => mergeAttachments(current, items))
       window.dispatchEvent(new CustomEvent("focusPrompt", { detail: { force: true, restore: true } }))

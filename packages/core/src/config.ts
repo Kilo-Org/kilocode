@@ -198,6 +198,7 @@ export const layer = (options?: Options) =>
       })
 
       const loadFile = Effect.fnUntraced(function* (filepath: string, references: Set<string>) {
+        if (layout.names !== ConfigDiscovery.names) references.add(filepath) // kilocode_change(config) seam - watch host config candidates even before their first write
         const text = yield* fs.readFileStringSafe(filepath)
         if (text === undefined) return
         references.add(filepath)
@@ -304,8 +305,6 @@ export const layer = (options?: Options) =>
       })
 
       const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>, names: readonly string[] = layout.names) { // kilocode_change(config) seam
-        // kilocode_change(config) seam - watch absent host filenames too, so their first creation reloads config.
-        for (const name of names) if (!ConfigDiscovery.names.includes(name)) references.add(path.join(directory, name)) // kilocode_change(config) seam
         return [
           ...(yield* Effect.forEach(names, (file) => // kilocode_change(config) seam
             loadFile(path.join(directory, file), references),

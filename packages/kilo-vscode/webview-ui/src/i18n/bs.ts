@@ -709,6 +709,7 @@ export const dict = {
   "profile.expired": "Vaša Kilo prijava je istekla ili je opozvana. Prijavite se ponovo da nastavite.",
   "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
   "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
+  "profile.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{seconds}} sekundi.",
   "profile.action.login": "Prijavite se putem Kilo Code",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
@@ -1326,7 +1327,7 @@ export const dict = {
 
   "settings.display.preview.title": "Pregled",
   "settings.display.presets.title": "Preseti prikaza",
-  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole. Sačuvajte da primijenite.",
+  "settings.display.presets.description": "Mijenja opcije prikaza ispod, ne dozvole.",
   "settings.display.preview.model": "Primjer modela",
   "settings.display.preview.prompt": "Uklonite dodatne razmake iz pozdrava i provjerite testove.",
   "settings.display.preview.reasoning":

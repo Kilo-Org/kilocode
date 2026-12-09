@@ -623,6 +623,7 @@ export const dict = {
   "profile.expired": "ورود شما به Kilo منقضی یا لغو شده است. برای ادامه دوباره وارد شوید.",
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
+  "profile.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
   "profile.action.login": "ورود با Kilo Code",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
@@ -1306,7 +1307,7 @@ export const dict = {
 
   "settings.display.preview.title": "پیش‌نمایش",
   "settings.display.presets.title": "از پیش تعیین‌های نمایش",
-  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها. برای اعمال ذخیره کنید.",
+  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها.",
   "settings.display.preview.model": "مدل نمونه",
   "settings.display.preview.prompt": "فاصله‌های اضافی را از درود حذف کنید و تست‌ها را بررسی کنید.",
   "settings.display.preview.reasoning":

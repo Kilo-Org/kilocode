@@ -64,24 +64,45 @@ export type OAuthAuthorization = {
 } & (
   | {
       readonly mode: "auto"
-      readonly callback: Effect.Effect<Credential.OAuth, unknown>
+      readonly callback: Effect.Effect<OAuthResult, unknown> // kilocode_change(managed-account) - a managed method completes without a credential
       /** Hands `callback` the redirect URL a user pasted, for when the browser cannot reach this machine. */
       readonly submit?: (redirect: string) => Effect.Effect<void, unknown>
     }
   | {
       readonly mode: "code"
-      readonly callback: (code: string) => Effect.Effect<Credential.OAuth, unknown>
+      readonly callback: (code: string) => Effect.Effect<OAuthResult, unknown> // kilocode_change(managed-account) - a managed method completes without a credential
     }
 )
+
+// kilocode_change start - managed-account: the plugin-owned connection and its credentialless completion
+/**
+ * What an authorization callback yields. A managed method returns a `ManagedCompletion` instead of token
+ * material, so nothing credential-shaped ever reaches the credential store.
+ */
+export type OAuthResult = Credential.OAuth | ManagedCompletion
+// kilocode_change end
 
 export interface OAuthImplementation {
   readonly integrationID: ID
   readonly method: OAuthMethod
-  readonly authorize: (answer: Form.Answer) => Effect.Effect<OAuthAuthorization, unknown, Scope.Scope>
+  // kilocode_change start - managed-account: explicit reconnect selection reaches only the method the host picked
+  readonly authorize: (answer: Form.Answer, selection?: { reconnect: boolean }) => Effect.Effect<
+    OAuthAuthorization,
+    unknown,
+    Scope.Scope
+  >
+  // kilocode_change end
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   /** Signs the credential out remotely before it is removed; a failure is logged and removal continues. */
   readonly revoke?: (credential: Credential.OAuth) => Effect.Effect<void, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
+  // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
+  /**
+   * Opts the method into credentialless completion. A successful attempt stores no credential, and the plugin
+   * exposes the signed-in account through its own RPC; core never resolves the managed state.
+   */
+  readonly managed?: true
+  // kilocode_change end
 }
 
 export interface KeyImplementation {
@@ -142,6 +163,27 @@ export class AttemptNotFoundError extends Schema.TaggedError<AttemptNotFoundErro
   attemptID: AttemptID,
 }) {}
 
+// kilocode_change start - managed-account: typed, sanitized completion that never carries credential material
+/**
+ * Outcome of a credentialless attempt: a safe display name for the plugin-owned connection, or the typed
+ * reason an authorization could not be completed. It never carries credential material.
+ */
+export type ManagedCompletion =
+  | { readonly type: "active"; readonly displayName: string }
+  | { readonly type: "failed"; readonly failure: ManagedFailure }
+  // kilocode_change(managed-account) - a held reconnect the user must confirm before it becomes active
+  | {
+      readonly type: "confirm"
+      readonly displayName: string
+      readonly email: string
+      readonly name?: string
+      readonly confirm: () => Effect.Effect<ManagedCompletion, unknown>
+    }
+
+export const ManagedFailure = Integration.ManagedFailure
+export type ManagedFailure = Integration.ManagedFailure
+// kilocode_change end
+
 export type Error = CodeRequiredError | AuthorizationError | AttemptNotFoundError
 
 export { Event } from "@opencode/schema/integration"
@@ -179,6 +221,8 @@ export interface Interface extends State.Transformable<Editor> {
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
   /** Returns all integrations with their methods and current connections. */
   readonly list: () => Effect.Effect<Info[]>
+  /** Whether a registered method completes without a credential this process stores; the plugin owns that connection. */ // kilocode_change(managed-account) - generic boundary query
+  readonly managed: (id: ID) => Effect.Effect<boolean> // kilocode_change(managed-account) - generic boundary query
   readonly connection: {
     /** Returns the active connection for one integration. */
     readonly active: (id: ID) => Effect.Effect<IntegrationConnection.Info | undefined>
@@ -231,20 +275,33 @@ export interface Interface extends State.Transformable<Editor> {
       readonly methodID: MethodID
       readonly answer?: Form.Answer
       readonly label?: string
+      readonly reconnect?: boolean // kilocode_change(managed-account) - explicit held-reconnect selection
     }) => Effect.Effect<Attempt, AuthorizationError>
     /** Returns the current state of an OAuth attempt. */
     readonly status: (input: {
       readonly integrationID: ID
       readonly attemptID: AttemptID
     }) => Effect.Effect<AttemptStatus, AttemptNotFoundError>
-    /** Completes the attempt and stores its credential. */
+    /** Completes the attempt and stores its credential; a managed method stores no credential. */ // kilocode_change(managed-account) - managed attempts never persist
     readonly complete: (input: {
       readonly integrationID: ID
       readonly attemptID: AttemptID
       readonly code?: string
     }) => Effect.Effect<void, CodeRequiredError | AuthorizationError | AttemptNotFoundError>
+    // kilocode_change start - managed-account: publishes only the held managed attempt
+    /** Publishes the profile-verified grant of a held managed attempt; nothing else may confirm. */
+    readonly confirm?: (input: {
+      readonly integrationID: ID
+      readonly attemptID: AttemptID
+    }) => Effect.Effect<Integration.Confirmation, AuthorizationError | AttemptNotFoundError>
+    // kilocode_change end
     /** Cancels an attempt and releases its resources. */
-    readonly cancel: (input: { readonly integrationID: ID; readonly attemptID: AttemptID }) => Effect.Effect<void>
+    // kilocode_change start - enforce local cancellation on the exact attempt, not the current registration
+    readonly cancel: <Denied = never>(
+      input: { readonly integrationID: ID; readonly attemptID: AttemptID },
+      denyManaged?: Denied,
+    ) => Effect.Effect<void, Denied>
+    // kilocode_change end
   }
   readonly command: {
     readonly connect: (input: {
@@ -274,6 +331,16 @@ type PendingAttempt = {
   authorization: OAuthAuthorization
   integrationID: ID
   methodID: MethodID
+  managed: boolean // kilocode_change(managed-account) - settlement skips the credential store
+  // kilocode_change start - managed-account: only an explicit reconnect holds this exact attempt's grant
+  reconnect: boolean
+  confirmation?: {
+    displayName: string
+    email: string
+    name?: string
+    confirm: () => Effect.Effect<ManagedCompletion, unknown>
+  }
+  // kilocode_change end
   label?: string
   scope: Scope.Closeable
   time: AttemptTime
@@ -358,9 +425,11 @@ const layer = Layer.effect(
       },
       notify: State.changes(
         (data) =>
-          Array.from(data.integrations.values(), (entry) => project(entry, resolveConnections(entry, []))).toSorted(
-            (a, b) => a.name.localeCompare(b.name),
+          // kilocode_change start - managed-account: the notification projection carries no connection state
+          Array.from(data.integrations.values(), (entry) => project(entry, [])).toSorted((a, b) =>
+            a.name.localeCompare(b.name),
           ),
+        // kilocode_change end
         () => bus.publish(Integration.Event.Updated, {}).pipe(Effect.asVoid),
       ),
     })
@@ -386,21 +455,37 @@ const layer = Layer.effect(
       return yield* credentials.create({ ...input, label })
     })
 
-    const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
-      const credentials = saved
-        .map((credential) => ({
-          type: "credential" as const,
-          id: credential.id,
-          label: credential.label,
-          method: credential.value.type,
-        }))
-        .toReversed()
-      const env = (entry?.methods ?? [])
-        .filter((method) => method.type === "env")
-        .flatMap((method) => method.names.filter((name) => process.env[name]))
-        .map((name) => ({ type: "env" as const, name }))
-      return [...credentials, ...env]
+    // kilocode_change start - managed-account: a managed integration owns its connection
+    /** Whether any of an integration's OAuth methods opted into credentialless completion. */
+    const managedIntegration = (entry: Entry | undefined) => {
+      for (const implementation of entry?.implementations.values() ?? []) {
+        if (implementation.managed) return true
+      }
+      return false
     }
+
+    // A managed integration never exposes a stored credential or env connection: the plugin owns the connection.
+    const resolveConnections = (
+      entry: Entry | undefined,
+      saved: readonly Credential.Info[],
+    ): Effect.Effect<IntegrationConnection.Info[]> =>
+      Effect.gen(function* () {
+        if (managedIntegration(entry)) return []
+        const credentials = saved
+          .map((credential) => ({
+            type: "credential" as const,
+            id: credential.id,
+            label: credential.label,
+            method: credential.value.type,
+          }))
+          .toReversed()
+        const env = (entry?.methods ?? [])
+          .filter((method) => method.type === "env")
+          .flatMap((method) => method.names.filter((name) => process.env[name]))
+          .map((name) => ({ type: "env" as const, name }))
+        return [...credentials, ...env]
+      })
+    // kilocode_change end
 
     const project = (entry: Entry, connections: IntegrationConnection.Info[]): Info =>
       Info.make({
@@ -474,10 +559,82 @@ const layer = Layer.effect(
       yield* SynchronizedRef.update(ref, (current) => new Map(current).set(attemptID, terminal))
     })
 
-    const settle = Effect.fnUntraced(function* (attemptID: AttemptID, exit: Exit.Exit<Credential.OAuth, unknown>) {
-      const attempt = yield* claim(attempts, attemptID, exit)
-      if (!attempt || Exit.isFailure(exit)) return
+    // kilocode_change start - managed-account: settle a managed attempt without persisting a credential
+    const isManagedCompletion = (value: OAuthResult): value is ManagedCompletion =>
+      value.type === "active" || value.type === "failed" || value.type === "confirm"
+
+    const settle = Effect.fnUntraced(function* (
+      attemptID: AttemptID,
+      exit: Exit.Exit<OAuthResult, unknown>,
+      allowHold = true,
+    ) {
+      const pending = (yield* SynchronizedRef.get(attempts)).get(attemptID)
+      const managed = pending?.status === "pending" && pending.managed
+      if (allowHold && managed && pending.reconnect && Exit.isSuccess(exit)) {
+        const value = exit.value
+        if (value.type === "confirm") {
+          yield* SynchronizedRef.update(attempts, (current) => {
+            const match = current.get(attemptID)
+            if (!match || match.status !== "pending" || !match.completing || match.confirmation) return current
+            return new Map(current).set(attemptID, {
+              ...match,
+              completing: false,
+              persisting: false,
+              confirmation: {
+                displayName: value.displayName,
+                email: value.email,
+                ...(value.name === undefined ? {} : { name: value.name }),
+                confirm: value.confirm,
+              },
+            })
+          })
+          return
+        }
+      }
+      // A managed attempt keeps its typed failure; any other cause is wrapped without echoing provider text.
+      let settlement = exit
+      if (managed && Exit.isFailure(exit)) {
+        const failure = Cause.squash(exit.cause)
+        const cause = failure instanceof AuthorizationError ? failure.cause : failure
+        settlement = Exit.fail(cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }))
+      }
+      const attempt = yield* claim(attempts, attemptID, settlement)
+      if (!attempt || Exit.isFailure(settlement)) return
       yield* Effect.gen(function* () {
+        const value = settlement.value
+        if (attempt.managed) {
+          // kilocode_change(managed-account): a confirmation without the explicit selection cannot be held
+          if (value.type === "confirm") {
+            const failure = new ManagedFailure({
+              cause: new Error("A held reconnect requires an explicit reconnect selection"),
+            })
+            yield* record(attempts, attemptID, attempt, Exit.fail(failure))
+            return yield* Effect.fail(new AuthorizationError({ cause: failure }))
+          }
+          // A plugin that still returns token material completes with its own label; nothing is persisted.
+          const completion: ManagedCompletion = isManagedCompletion(value)
+            ? value
+            : { type: "active", displayName: attempt.label ?? attempt.integrationID }
+          if (completion.type === "failed") {
+            yield* record(attempts, attemptID, attempt, Exit.fail(completion.failure))
+            return yield* Effect.fail(new AuthorizationError({ cause: completion.failure }))
+          }
+          // Settled attempts cannot be cancelled, expired, or claimed again, and no credential is written.
+          yield* record(attempts, attemptID, attempt, Exit.void)
+          return
+        }
+        if (isManagedCompletion(value)) {
+          const failure = new ManagedFailure({
+            cause: new Error(
+              value.type === "confirm"
+                ? "A held reconnect requires an explicit reconnect selection"
+                : "A managed completion requires a managed method",
+            ),
+          })
+          yield* record(attempts, attemptID, attempt, Exit.fail(failure))
+          return yield* Effect.fail(new AuthorizationError({ cause: failure }))
+        }
+        // kilocode_change end
         const persistence = yield* Effect.suspend(() => {
           const implementation = state
             .get()
@@ -485,8 +642,8 @@ const layer = Layer.effect(
             ?.implementations.get(attempt.methodID)
           return createCredential({
             integrationID: attempt.integrationID,
-            label: attempt.label ?? implementation?.label?.(exit.value),
-            value: exit.value,
+            label: attempt.label ?? implementation?.label?.(value), // kilocode_change
+            value, // kilocode_change
           })
         }).pipe(Effect.asVoid, Effect.exit)
         // Persisting attempts cannot be cancelled, expired, or claimed again.
@@ -494,6 +651,7 @@ const layer = Layer.effect(
         yield* persistence
       }).pipe(Effect.ensuring(close(attempt.scope)))
     }, Effect.uninterruptible)
+    // kilocode_change end
 
     const settleCommand = Effect.fnUntraced(function* (attemptID: AttemptID, exit: Exit.Exit<string, unknown>) {
       const attempt = yield* claim(commandAttempts, attemptID, exit)
@@ -517,6 +675,7 @@ const layer = Layer.effect(
         const closed: [AttemptID, Pending][] = []
         for (const [id, attempt] of current) {
           if (attempt.status === "pending" && !attempt.persisting && attempt.time.expires <= now) {
+            if ("confirmation" in attempt && attempt.confirmation && attempt.completing) continue // kilocode_change - a claimed confirm stays pending until settlement
             closed.push([id, attempt])
             next.set(id, {
               status: "expired",
@@ -533,19 +692,27 @@ const layer = Layer.effect(
       yield* Effect.forEach(expired, ([id, attempt]) => expire(id, attempt), { discard: true })
     })
 
-    const cancel = Effect.fnUntraced(function* <Pending extends PendingAttempt | PendingCommandAttempt>(
+    const cancel = Effect.fnUntraced(function* <Pending extends PendingAttempt | PendingCommandAttempt, Denied = never>( // kilocode_change
       ref: AttemptRef<Pending>,
       input: { readonly integrationID: ID; readonly attemptID: AttemptID },
       before: Effect.Effect<void> = Effect.void,
+      denyManaged?: Denied, // kilocode_change
     ) {
-      const attempt = yield* SynchronizedRef.modify(ref, (current) => {
+      // kilocode_change start - authorize and remove in the same attempt-map operation
+      const attempt = yield* SynchronizedRef.modify<
+        Map<AttemptID, Pending | TerminalAttempt>,
+        Pending | { denied: Denied } | undefined
+      >(ref, (current) => {
         const match = current.get(input.attemptID)
         if (!match || match.integrationID !== input.integrationID || match.status !== "pending" || match.persisting)
           return [undefined, current]
+        if (denyManaged !== undefined && "managed" in match && match.managed) return [{ denied: denyManaged }, current]
         const next = new Map(current)
         next.delete(input.attemptID)
         return [match, next]
       })
+      if (attempt && "denied" in attempt) return yield* Effect.fail(attempt.denied)
+      // kilocode_change end
       if (!attempt) return
       yield* before
       yield* Scope.close(attempt.scope, Exit.void)
@@ -585,8 +752,15 @@ const layer = Layer.effect(
       readonly methodID: MethodID
       readonly answer?: Form.Answer
       readonly label?: string
+      readonly reconnect?: boolean // kilocode_change(managed-account) - explicit held-reconnect selection
     }) {
       const method = state.get().integrations.get(input.integrationID)?.implementations.get(input.methodID)
+      // kilocode_change start - explicit reconnect must never fall through to ordinary OAuth
+      if (input.reconnect === true && (input.integrationID !== "kilo" || !method?.managed))
+        return yield* new AuthorizationError({
+          cause: new ManagedFailure({ cause: "Reconnect is unavailable for this method" }),
+        })
+      // kilocode_change end
       if (!method) {
         return yield* Effect.die(new Error(`OAuth method not found: ${input.integrationID}/${input.methodID}`))
       }
@@ -594,7 +768,9 @@ const layer = Layer.effect(
       const invalid = answerError(method.method.form, answer)
       if (invalid) return yield* new AuthorizationError({ cause: new Error(invalid) })
       const attemptScope = yield* Scope.fork(scope)
-      const authorization = yield* authorize(method.authorize(answer)).pipe(
+      // kilocode_change start - managed-account: pass the explicit reconnect selection to the method
+      const authorization = yield* authorize(method.authorize(answer, { reconnect: input.reconnect === true })).pipe(
+        // kilocode_change end
         Scope.provide(attemptScope),
         Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(attemptScope, exit) : Effect.void)),
       )
@@ -609,6 +785,8 @@ const layer = Layer.effect(
           authorization,
           integrationID: input.integrationID,
           methodID: input.methodID,
+          managed: method.managed === true, // kilocode_change(managed-account) - remembers the credentialless settlement
+          reconnect: input.reconnect === true, // kilocode_change(managed-account) - the explicit host selection
           label: input.label,
           scope: attemptScope,
           time,
@@ -706,29 +884,53 @@ const layer = Layer.effect(
       get: Effect.fn("Integration.get")(function* (id) {
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
-        return project(entry, resolveConnections(entry, yield* credentials.list(id)))
+        // kilocode_change(managed-account) - a managed integration never reads the credential store; its plugin owns the connection
+        const saved = managedIntegration(entry) ? [] : yield* credentials.list(id) // kilocode_change(managed-account) - no store read for a managed integration
+        return project(entry, yield* resolveConnections(entry, saved)) // kilocode_change(managed-account) - managed state is resolved lazily
       }),
       list: Effect.fn("Integration.list")(function* () {
-        const saved = Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
-        return sortedEntries().map((entry) => project(entry, resolveConnections(entry, saved.get(entry.ref.id) ?? [])))
+        // kilocode_change start - managed-account: managed entries never read the credential store
+        const entries = sortedEntries()
+        // A catalog of only managed integrations never reads the credential store.
+        const saved = entries.every((entry) => managedIntegration(entry))
+          ? new Map<ID, Credential.Info[]>()
+          : Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
+        return yield* Effect.forEach(entries, (entry) =>
+          Effect.map(resolveConnections(entry, saved.get(entry.ref.id) ?? []), (connections) =>
+            project(entry, connections),
+          ),
+        )
+        // kilocode_change end
       }),
+      // kilocode_change start - managed-account: a managed integration's credentials stay in its plugin
+      managed: Effect.fn("Integration.managed")((id) =>
+        Effect.succeed(managedIntegration(state.get().integrations.get(id))),
+      ),
+      // kilocode_change end
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
-          return resolveConnections(entry, yield* credentials.list(id))[0]
+          const saved = managedIntegration(entry) ? [] : yield* credentials.list(id) // kilocode_change(managed-account) - no store read
+          return (yield* resolveConnections(entry, saved))[0] // kilocode_change(managed-account) - the plugin's active state wins
         }),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {
+            // kilocode_change start - managed-account: env names only managed integrations declare are not selectable
+            // An env name only managed integrations declare is never selectable.
+            const owners = sortedEntries().filter((entry) =>
+              entry.methods.some((method) => method.type === "env" && method.names.includes(connection.name)),
+            )
+            if (owners.length > 0 && owners.every((entry) => managedIntegration(entry))) return undefined
+            // kilocode_change end
             const key = process.env[connection.name]
             return key ? Credential.Key.make({ type: "key", key }) : undefined
           }
           const credential = yield* credentials.get(connection.id)
           if (!credential) return undefined
+          const entry = state.get().integrations.get(credential.integrationID) // kilocode_change(managed-account) - managed integrations refuse legacy credentials
+          if (managedIntegration(entry)) return undefined // kilocode_change(managed-account) - legacy credentials stay unselectable
           if (credential.value.type !== "oauth") return credential.value
-          const refresh = state
-            .get()
-            .integrations.get(credential.integrationID)
-            ?.implementations.get(credential.value.methodID)?.refresh
+          const refresh = entry?.implementations.get(credential.value.methodID)?.refresh // kilocode_change(managed-account) - reuse the looked-up entry
           if (!refresh || !Credential.expiring(credential.value, yield* Clock.currentTimeMillis))
             return credential.value
           return yield* authorize(credentials.refresh(credential.id, { stale: Credential.expiring, refresh }))
@@ -772,7 +974,14 @@ const layer = Layer.effect(
             }),
           })
         }),
-        activate: Effect.fn("Integration.connection.activate")((credentialID) => credentials.activate(credentialID)),
+        // kilocode_change start - managed-account: a stored credential never becomes a managed integration's connection
+        activate: Effect.fn("Integration.connection.activate")(function* (credentialID) {
+          // A managed integration's plugin owns selection; a stored credential never becomes its connection.
+          const credential = yield* credentials.get(credentialID)
+          if (credential && managedIntegration(state.get().integrations.get(credential.integrationID))) return
+          yield* credentials.activate(credentialID)
+        }),
+        // kilocode_change end
         update: Effect.fn("Integration.connection.update")((credentialID, updates) =>
           credentials.update(credentialID, updates),
         ),
@@ -810,18 +1019,33 @@ const layer = Layer.effect(
           if (attempt.status === "failed") {
             return { status: attempt.status, message: attempt.message ?? "Authorization failed", time: attempt.time }
           }
+          // kilocode_change start - managed-account: a held managed attempt reports its recognition fields
+          // A claimed confirmation is publishing: report pending so no chooser is resurrected during the write.
+          if (attempt.status === "pending" && attempt.confirmation && !attempt.completing) {
+            if (attempt.time.expires <= (yield* Clock.currentTimeMillis))
+              return { status: "expired" as const, time: attempt.time }
+            const { displayName, email, name } = attempt.confirmation
+            return {
+              status: "confirm" as const,
+              confirmation: { displayName, email, ...(name === undefined ? {} : { name }) },
+              time: attempt.time,
+            }
+          }
+          // kilocode_change end
           return { status: attempt.status, time: attempt.time }
         }),
         complete: Effect.fn("Integration.oauth.complete")(function* (input) {
           const attempt = yield* SynchronizedRef.modify(attempts, (current) => {
             const match = current.get(input.attemptID)
             if (!match || match.integrationID !== input.integrationID) return [undefined, current]
+            if (match.status === "pending" && match.confirmation) return [match, current] // kilocode_change(managed-account)
             if (match.status !== "pending" || match.completing) return [match, current]
             if (match.authorization.mode === "code" && input.code === undefined) return [match, current]
             return [match, new Map(current).set(input.attemptID, { ...match, completing: true })]
           })
           if (!attempt) return yield* new AttemptNotFoundError(input)
           if (attempt.status !== "pending") return
+          if (attempt.confirmation) return // kilocode_change(managed-account) - a complete retry must not restage a hold
           // The attempt still settles through its callback; clients keep polling status for the result.
           if (attempt.authorization.mode === "auto" && attempt.authorization.submit && input.code !== undefined)
             return yield* authorize(attempt.authorization.submit(input.code))
@@ -836,9 +1060,82 @@ const layer = Layer.effect(
               : attempt.authorization.callback(input.code as string)
           const exit = yield* authorize(callback).pipe(Effect.exit)
           yield* settle(input.attemptID, exit)
-          if (Exit.isFailure(exit)) return yield* exit
-        }),
-        cancel: Effect.fn("Integration.oauth.cancel")((input) =>
+          // kilocode_change start - managed-account: a typed managed failure keeps its shape for the connect edge
+          if (!Exit.isFailure(exit)) return
+          if (attempt.managed) {
+            const error = Cause.squash(exit.cause)
+            const cause = error instanceof AuthorizationError ? error.cause : error
+            return yield* Effect.fail(
+              new AuthorizationError({
+                cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
+              }),
+            )
+          }
+          // kilocode_change end
+          return yield* exit // kilocode_change(managed-account) - non-managed attempts keep the raw exit
+        }), // kilocode_change(managed-account) - complete preserves an already-held attempt
+        // kilocode_change start - managed-account: confirm publishes only a held managed attempt of this integration
+        confirm: (input) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const clock = yield* Clock.Clock
+              type Claim =
+                | { kind: "missing" | "not_held" }
+                | { kind: "expired"; scope: Scope.Closeable }
+                | { kind: "claimed"; confirmation: NonNullable<PendingAttempt["confirmation"]> }
+              const claim = yield* SynchronizedRef.modify<Map<AttemptID, AttemptEntry>, Claim>(attempts, (current) => {
+                const match = current.get(input.attemptID)
+                if (!match || match.integrationID !== input.integrationID || match.status !== "pending")
+                  return [{ kind: "missing" }, current]
+                if (!match.confirmation || !match.managed || !match.reconnect || match.completing || match.persisting)
+                  return [{ kind: "not_held" }, current]
+                const now = clock.currentTimeMillisUnsafe()
+                if (match.time.expires <= now)
+                  return [
+                    { kind: "expired", scope: match.scope },
+                    new Map(current).set(input.attemptID, {
+                      status: "expired",
+                      integrationID: match.integrationID,
+                      time: match.time,
+                      removeAt: now + terminalRetention,
+                    }),
+                  ]
+                return [
+                  { kind: "claimed", confirmation: match.confirmation },
+                  new Map(current).set(input.attemptID, { ...match, completing: true }),
+                ]
+              })
+              if (claim.kind === "expired") yield* close(claim.scope)
+              if (claim.kind === "not_held")
+                return yield* new AuthorizationError({
+                  cause: new ManagedFailure({ cause: "OAuth attempt is not a live held managed attempt" }),
+                })
+              if (claim.kind !== "claimed") return yield* new AttemptNotFoundError(input)
+              const { confirmation } = claim
+              const exit = yield* restore(Effect.suspend(confirmation.confirm)).pipe(Effect.exit)
+              yield* settle(input.attemptID, exit, false)
+              if (Exit.isFailure(exit)) {
+                const error = Cause.squash(exit.cause)
+                const cause = error instanceof AuthorizationError ? error.cause : error
+                return yield* Effect.fail(
+                  new AuthorizationError({
+                    cause: cause instanceof ManagedFailure ? cause : new ManagedFailure({ cause: exit.cause }),
+                  }),
+                )
+              }
+              return {
+                displayName: exit.value.type === "active" ? exit.value.displayName : confirmation.displayName,
+                confirmationRequired: false as const,
+              }
+            }),
+          ).pipe(Effect.withSpan("Integration.oauth.confirm")),
+        // kilocode_change end
+        // kilocode_change start - carry the optional denial into the atomic cancel operation
+        cancel: Effect.fn("Integration.oauth.cancel")(<Denied = never>(
+          input: { readonly integrationID: ID; readonly attemptID: AttemptID },
+          denyManaged?: Denied,
+        ) =>
+          // kilocode_change end
           cancel(
             attempts,
             input,
@@ -847,6 +1144,7 @@ const layer = Layer.effect(
               attemptID: input.attemptID,
               reason: "cancelled",
             }),
+            denyManaged, // kilocode_change
           ),
         ),
       },

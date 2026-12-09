@@ -192,6 +192,8 @@ test("the server gives MCP servers the Kilo client identity", async () => {
       }
       // Every initialize is recorded, including the OAuth challenge that asks the server for its metadata.
       const message = JSON.parse(text)
+      if (message.method === "server/discover")
+        return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
       if (message.method === "initialize") initializes.push(message.params?.clientInfo ?? {})
       // A 401 sends the connect attempt to OAuth.
       return new Response("Unauthorized", { status: 401 })
@@ -235,7 +237,7 @@ test("the server gives MCP servers the Kilo client identity", async () => {
             })
 
           const added = yield* call("PUT", "/api/experimental/mcp/hosted", {
-            config: { type: "remote", url: remote.url.href, protocol: "legacy" },
+            config: { type: "remote", url: remote.url.href },
           })
           expect(added.status).toBe(204)
           yield* eventually(

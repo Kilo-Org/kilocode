@@ -146,6 +146,8 @@ import type {
   IntegrationOauthStatusOutput,
   IntegrationOauthCompleteInput,
   IntegrationOauthCompleteOutput,
+  IntegrationOauthConfirmInput,
+  IntegrationOauthConfirmOutput,
   IntegrationOauthCancelInput,
   IntegrationOauthCancelOutput,
   IntegrationCommandConnectInput,
@@ -1117,7 +1119,12 @@ const EndpointIntegrationOauthConnect =
       raw["integration.oauth.connect"]({
         params: { integrationID: input["integrationID"] },
         query: { location: input["location"] },
-        payload: { methodID: input["methodID"], answer: input["answer"], label: input["label"] },
+        payload: {
+          methodID: input["methodID"],
+          answer: input["answer"],
+          label: input["label"],
+          reconnect: input["reconnect"],
+        },
       }).pipe(Effect.mapError(mapClientError)),
     )
 
@@ -1136,6 +1143,16 @@ const EndpointIntegrationOauthComplete =
         params: { integrationID: input["integrationID"], attemptID: input["attemptID"] },
         query: { location: input["location"] },
         payload: { code: input["code"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointIntegrationOauthConfirm =
+  (raw: RawClient["server.integration"]) => (input: IntegrationOauthConfirmInput) =>
+    preserveEffect<IntegrationOauthConfirmOutput>()(
+      raw["integration.oauth.confirm"]({
+        params: { integrationID: input["integrationID"], attemptID: input["attemptID"] },
+        query: { location: input["location"] },
+        payload: { accept: input["accept"] },
       }).pipe(Effect.mapError(mapClientError)),
     )
 
@@ -1183,6 +1200,7 @@ const adaptGroupIntegration = (raw: RawClient["server.integration"]) => ({
     connect: EndpointIntegrationOauthConnect(raw),
     status: EndpointIntegrationOauthStatus(raw),
     complete: EndpointIntegrationOauthComplete(raw),
+    confirm: EndpointIntegrationOauthConfirm(raw),
     cancel: EndpointIntegrationOauthCancel(raw),
   },
   command: {

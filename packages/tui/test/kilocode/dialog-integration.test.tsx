@@ -26,11 +26,8 @@ const integration = (id: string, name: string, metadata?: IntegrationInfo["metad
   ...(metadata ? { metadata } : {}),
 })
 
-const services: IntegrationInfo[] = [
-  {
-    ...integration("opencode-go", "OpenCode Go"),
-    connections: [{ type: "credential", method: "key", id: "cred_go", label: "Go key" }],
-  },
+const services = [
+  integration("opencode-go", "OpenCode Go"),
   integration("mistral", "Mistral"),
   integration("openai", "OpenAI"),
   integration("opencode", "OpenCode Console"),
@@ -55,11 +52,25 @@ test("lists Kilo first under Popular and OpenCode under Services, as v1", async 
       "Services",
       "Mistral",
       "OpenCode Console",
-      "OpenCode Go",
     ])
+    expect(app.captureCharFrame()).not.toContain("OpenCode Go") // Go is hidden without a saved key.
     // Kilo is preselected: enter opens its key prompt with the v1 hint.
     app.mockInput.pressEnter()
     await app.waitForFrame((frame) => frame.includes("Kilo Gateway key") && frame.includes("https://kilo.ai/gateway"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("lists OpenCode Go when it has a saved credential", async () => {
+  const app = await renderDialog([
+    {
+      ...integration("opencode-go", "OpenCode Go"),
+      connections: [{ type: "credential", method: "key", id: "cred_go", label: "Go key" }],
+    },
+  ])
+  try {
+    await app.waitForFrame((frame) => frame.includes("OpenCode Go"))
   } finally {
     app.renderer.destroy()
   }
@@ -162,7 +173,7 @@ test("maps each Kilo catalog failure to the v1 message", () => {
 function lines(frame: string, names: string[]) {
   return frame
     .split("\n")
-    .map((line) => line.trim().replace(/^✓\s*/, ""))
+    .map((line) => line.trim())
     .flatMap((line) => names.find((name) => line === name || line.startsWith(`${name} `)) ?? [])
 }
 
@@ -221,6 +232,6 @@ async function renderDialog(
     { width: 100, height: 40, kittyKeyboard: true },
   )
   app.renderer.start()
-  await app.waitForFrame((frame) => frame.includes(list[0].name))
+  await app.waitForFrame((frame) => frame.includes("Connect an integration"))
   return app
 }

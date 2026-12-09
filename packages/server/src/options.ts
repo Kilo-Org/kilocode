@@ -13,6 +13,7 @@ export const AppOptions = Schema.Struct({
       channel: Schema.optional(Schema.String),
     }),
   ),
+  managedReconnect: Schema.optional(Schema.Boolean), // kilocode_change(managed-account) - select the runtime docs contract
   database: Schema.optional(Database.Options),
   pty: Schema.optional(PersistentPty.Options),
   events: Schema.optional(

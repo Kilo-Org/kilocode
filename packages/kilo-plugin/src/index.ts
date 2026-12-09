@@ -9,6 +9,7 @@ import { KiloBranchNamePlugin } from "./branch-name"
 import { KiloCommitMessagePlugin } from "./commit-message"
 // kilo_port(gateway:17e39e074eaf) v1 registered the Gateway auth plugin in the upstream plugin list.
 import { KiloGatewayPlugin } from "./gateway"
+import { KiloManagedGatewayPlugin, ManagedAccount } from "./gateway/managed"
 import { OpencodeFreeTier } from "./gateway/opencode"
 import { KiloGatewayPolicyPlugin } from "./gateway/policy"
 import { GatewayOptions } from "./gateway/options"
@@ -24,6 +25,9 @@ import { KiloRemote } from "./remote"
 
 export { KiloSessionSync }
 export { KiloRemote }
+export { KiloGatewayPlugin }
+export { KiloManagedGatewayPlugin, ManagedAccount }
+export type { ManagedAccountController } from "./gateway/managed"
 import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
@@ -142,3 +146,26 @@ export const KiloPostPlugins = [
   // Leads the system prompt with the Kilo persona, after every plugin that replaces the first system part.
   KiloSoulPlugin,
 ] as const
+
+// The `KILO_CLI_TOKEN_ISSUER=uts` (managed account) serve mode. The legacy Gateway plugin, the session sync transport
+// and Pages all read the legacy Kilo credential or start its network at activation, and the Gateway post plugins only
+// serve its model inventory. Replacing/omitting them leaves the managed Gateway as the only Kilo account surface. The
+// host injects `ManagedAccount`; nothing here reads a legacy token or the environment.
+const managedExcluded = new Set<string>([
+  KiloGatewayPlugin.id,
+  KiloSessionSync.plugin.id,
+  KiloPagesPlugin.id,
+  // Codebase indexing waits for the legacy Kilo Gateway account and reads the legacy indexing auth, then can request
+  // the legacy model catalog: it stays out of the managed mode (its `kilocode.indexing` RPC is then method-not-found).
+  KiloIndexingPlugin.id,
+  KiloGatewayPolicyPlugin.id,
+  GatewayOptions.Plugin.id,
+  OpencodeFreeTier.Plugin.id,
+])
+
+/** The plugin lists of the managed account mode: the legacy Gateway entry is replaced in place. */
+type ManagedPlugin = (typeof KiloPlugins)[number] | typeof KiloManagedGatewayPlugin
+export const KiloManagedPlugins: readonly ManagedPlugin[] = KiloPlugins.flatMap((plugin): readonly ManagedPlugin[] =>
+  plugin.id === KiloGatewayPlugin.id ? [KiloManagedGatewayPlugin] : managedExcluded.has(plugin.id) ? [] : [plugin],
+)
+export const KiloManagedPostPlugins = KiloPostPlugins.filter((plugin) => !managedExcluded.has(plugin.id))

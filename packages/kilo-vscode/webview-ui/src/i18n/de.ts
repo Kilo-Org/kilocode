@@ -722,6 +722,7 @@ export const dict = {
   "profile.unavailable":
     "Dein Kilo-Profil konnte nicht geladen werden. Kilo ist möglicherweise gerade nicht erreichbar.",
   "profile.stale": "Dein Profil konnte nicht aktualisiert werden. Es werden die zuletzt geladenen Daten angezeigt.",
+  "profile.rateLimited": "Zu viele Anmeldeversuche. Versuche es in {{seconds}} Sekunden erneut.",
   "profile.action.login": "Mit Kilo Code anmelden",
   "profile.balance.title": "Guthaben",
   "profile.balance.refresh": "Guthaben aktualisieren",
@@ -1352,8 +1353,7 @@ export const dict = {
 
   "settings.display.preview.title": "Vorschau",
   "settings.display.presets.title": "Anzeigevoreinstellungen",
-  "settings.display.presets.description":
-    "Ändert die Anzeigeoptionen unten, nicht die Berechtigungen. Zum Anwenden speichern.",
+  "settings.display.presets.description": "Ändert die Anzeigeoptionen unten, nicht die Berechtigungen.",
   "settings.display.preview.model": "Beispielmodell",
   "settings.display.preview.prompt": "Entferne überflüssige Leerzeichen aus der Begrüßung und prüfe die Tests.",
   "settings.display.preview.reasoning":
