@@ -86,6 +86,8 @@ export async function reverifySelection(
     if (sig.aborted) throw error
     if (error instanceof ManagedAccountError && (error.reason === "cancelled" || error.reason === "account_busy"))
       throw error
+    // A lock or eligibility loss detected after browser authorization keeps the actionable explanation.
+    if (error instanceof ManagedAccountError && error.detail) throw organizationRefusal("denied", error.detail)
     throw new ManagedAccountError("denied")
   }
 }

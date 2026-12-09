@@ -20,8 +20,9 @@ const formatBalance = (amount: number): string => {
 }
 
 const PERSONAL = "personal"
-// A placeholder choice, never a real account: it keeps the controlled trigger unselected and clickable.
-const UNAVAILABLE = "unavailable-account"
+// Picker values live in their own namespace: no organization ID can collide with Personal or the placeholder.
+const ORG = "org:"
+const UNAVAILABLE = "unselected"
 
 interface OrgOption {
   value: string
@@ -42,7 +43,7 @@ export function accountChoices(
   if (orgs.length === 0 && !(personal && current !== null)) return []
   return [
     ...(personal ? [{ value: PERSONAL, label: personalLabel }] : []),
-    ...orgs.map((org) => ({ value: org.id, label: org.name, description: org.role })),
+    ...orgs.map((org) => ({ value: ORG + org.id, label: org.name, description: org.role })),
   ]
 }
 
@@ -120,7 +121,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const currentId = createMemo(() => {
     const data = profileData()
     if (!data) return undefined
-    if (data.profile.organizationID !== null) return data.profile.organizationID
+    if (data.profile.organizationID !== null) return ORG + data.profile.organizationID
     return personal() ? PERSONAL : undefined
   })
 
@@ -133,7 +134,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     const found = currentOrg()
     if (found) return found
     const id = profileData()?.profile.organizationID ?? null
-    if (id !== null) return { value: id, label: profileData()?.profile.organizationName ?? id }
+    if (id !== null) return { value: ORG + id, label: profileData()?.profile.organizationName ?? id }
     return { value: UNAVAILABLE, label: language.t("profile.account.unselected") }
   })
 
@@ -142,23 +143,27 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
   const selectOrg = (option: OrgOption | undefined) => {
     if (!option || option.value === UNAVAILABLE) return
     if (option.value === currentId()) return
-    props.profile.setOrganization(option.value === PERSONAL ? null : option.value)
+    props.profile.setOrganization(option.value === PERSONAL ? null : option.value.slice(ORG.length))
   }
 
   // A refusal belongs to the account it was read from: once that account is gone or moved on, it no longer shows.
   const orgFailure = createMemo(() => {
     const phase = props.profile.orgSwitch()
     if (phase.kind !== "failed") return
-    const data = profileData()
-    if (!data) return
-    if ((data.profile.organizationID ?? null) !== phase.origin) return
+    if (!profileData()) return
+    if (currentId() !== phase.origin) return
     return phase
   })
 
-  const retryable = (target: string | null) => {
+  // A committed switch keeps saying what still needs attention, with no Retry that would repeat the mutation.
+  const orgWarning = createMemo(() => {
+    const phase = props.profile.orgSwitch()
+    return phase.kind === "warning" ? phase : undefined
+  })
+
+  const retryable = (target: string) => {
     const id = currentId()
-    if (target === null) return personal() && id !== PERSONAL
-    return id !== target && orgOptions().some((option) => option.value === target)
+    return id !== target && (target === PERSONAL ? personal() : orgOptions().some((option) => option.value === target))
   }
 
   const handleLogin = () => {
@@ -442,7 +447,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     variant="secondary"
                     size="small"
                     triggerVariant="settings"
-                    disabled={props.profile.orgSwitch().kind === "switching"}
+                    disabled={props.profile.orgSwitch().kind === "switching" || props.profile.signingOut()}
                   />
                 </Card>
               </Show>
@@ -526,6 +531,23 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
               {usage()}
             </div>
+          )}
+        </Show>
+
+        <Show when={orgWarning()}>
+          {(phase) => (
+            <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+              <p
+                role="alert"
+                style={{
+                  "font-size": "var(--kilo-font-size-13)",
+                  color: "var(--vscode-descriptionForeground)",
+                  margin: 0,
+                }}
+              >
+                {phase().message || language.t("profile.organization.failed")}
+              </p>
+            </Card>
           )}
         </Show>
 

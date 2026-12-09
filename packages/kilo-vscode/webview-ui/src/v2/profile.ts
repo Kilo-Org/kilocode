@@ -46,11 +46,20 @@ type DeviceAuthState =
   | ReconnectSettlement
   | (DeviceFlow & { status: "error"; error?: string; rateLimitedSeconds?: number })
 
+/** The picker's value namespace: no organization ID can collide with Personal or the unselected placeholder. */
+const PICKER_PERSONAL = "personal"
+const PICKER_ORG = "org:"
+const pickerOf = (organizationID: string | null) =>
+  organizationID === null ? PICKER_PERSONAL : PICKER_ORG + organizationID
+
 /** The organization switch of the profile panel: one correlated attempt, then its outcome. */
 export type OrgSwitchState =
   | { kind: "idle" }
-  | { kind: "switching"; id: number; target: string | null }
-  | { kind: "failed"; target: string | null; origin: string | null; message: string }
+  | { kind: "switching"; id: number; target: string; email: string | undefined }
+  /** A refusal the user can retry: `origin` is the picker value the account still shows. */
+  | { kind: "failed"; target: string; origin: string | null; email: string | undefined; message: string }
+  /** The selection committed; this is what still needs attention. It never offers a mutation Retry. */
+  | { kind: "warning"; email: string | undefined; message: string }
 
 function live(
   phase: DeviceAuthState,
@@ -123,6 +132,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const [offer, setOffer] = createSignal<number>()
   const [orgSwitch, setOrgSwitch] = createSignal<OrgSwitchState>({ kind: "idle" })
+  const [leaving, setLeaving] = createSignal(false)
   let orgAttempt = 0
   let generation = 0
   let readGeneration = 0
@@ -147,14 +157,21 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
 
-  // A failure belongs to the account it was read from, so a moved selection retires it. A switch in flight is
-  // owned by its own attempt: a publication (a server event, a refresh, a transient clear) never retires it, and a
-  // confirmed sign-out retires it next to the reset of its attempt.
+  // A failure belongs to the account it was read from, so a replaced account or a moved selection retires it. A
+  // switch in flight is owned by its own attempt: a publication (a server event, a refresh, a transient clear) never
+  // retires it, and a confirmed sign-out retires it next to the reset of its attempt. A committed switch's warning
+  // survives a moved selection: the selection is exactly what committed; only another account retires it.
   const publish = (next: ProfileData | null) => {
     setData(next)
+    if (next === null) return
     const phase = orgSwitch()
-    if (phase.kind !== "failed" || next === null) return
-    if ((next.profile.organizationID ?? null) !== phase.origin) setOrgSwitch({ kind: "idle" })
+    const email = next.profile.email
+    if (phase.kind === "failed") {
+      if (phase.email !== email || pickerOf(next.profile.organizationID) !== phase.origin)
+        setOrgSwitch({ kind: "idle" })
+      return
+    }
+    if (phase.kind === "warning" && phase.email !== email) setOrgSwitch({ kind: "idle" })
   }
 
   // A sign-in, sign-out or account change cancels the switch state; its late result is dropped by the attempt id.
@@ -704,17 +721,46 @@ export function createProfile(v2: V2 = useV2()): Profile {
     })
   }
 
+  // The outcome of one settled attempt, applied only for the account that made it.
+  const settleOrganization = (input: {
+    id: number
+    target: string
+    email: string | undefined
+    before: string | undefined
+    refusal: unknown
+  }) => {
+    if (disposed || input.id !== orgAttempt) return
+    if (input.refusal === undefined) return setOrgSwitch({ kind: "idle" })
+    // The account is gone, or another account replaced this one: no outcome of this attempt applies to it.
+    const shown = data()
+    if (shown === null || (shown !== undefined && shown.profile.email !== input.email))
+      return setOrgSwitch({ kind: "idle" })
+    const message = rpcMessage(input.refusal)
+    if (committed(input.refusal))
+      return setOrgSwitch({ kind: "warning", email: shown?.profile.email ?? input.email, message })
+    const moved = shown === undefined ? null : pickerOf(shown.profile.organizationID)
+    // A refusal whose request did settle the choice needs no failure notice.
+    if (moved === input.target && input.before !== input.target) return setOrgSwitch({ kind: "idle" })
+    setOrgSwitch({ kind: "failed", target: input.target, origin: moved, email: shown?.profile.email ?? input.email, message })
+  }
+
   // One organization switch: the picker's generation travels with the choice, so a concurrent switch rejects this
-  // stale one, and only the outcome of this account generation lands. The server's refusal message is shown as it
-  // sent it; a committed switch still refreshes and names whatever remains pending.
+  // stale one, and only the outcome of the account that made the request lands. A committed selection becomes a
+  // warning (never a Retry); a refusal keeps the server's sentence for that account only.
   const switchOrganization = async (organizationID: string | null) => {
-    if (disposed || orgSwitch().kind === "switching") return
+    if (disposed || leaving() || orgSwitch().kind === "switching") return
     const id = ++orgAttempt
-    const before = data()?.profile.organizationID
-    setOrgSwitch({ kind: "switching", id, target: organizationID })
+    const target = pickerOf(organizationID)
+    const owner = data() ?? null
+    const attempt = {
+      target,
+      email: owner?.profile.email,
+      before: owner === null ? undefined : pickerOf(owner.profile.organizationID),
+    }
+    setOrgSwitch({ kind: "switching", id, ...attempt })
     let refusal: unknown
     try {
-      await rpc["organization.set"]({ organizationID, accountVersion: data()?.profile.accountVersion }, { location })
+      await rpc["organization.set"]({ organizationID, accountVersion: owner?.profile.accountVersion }, { location })
     } catch (error) {
       refusal = error
     }
@@ -725,16 +771,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     } catch (error) {
       v2.report(error)
     }
-    if (disposed || id !== orgAttempt) return
-    if (refusal === undefined) return setOrgSwitch({ kind: "idle" })
-    // The account is gone or was replaced: no failure of this attempt applies to it.
-    const shown = data()
-    if (shown === null) return setOrgSwitch({ kind: "idle" })
-    const moved = shown?.profile.organizationID
-    // A refusal whose request did settle the choice needs no failure notice.
-    if (!committed(refusal) && moved === organizationID && before !== organizationID)
-      return setOrgSwitch({ kind: "idle" })
-    setOrgSwitch({ kind: "failed", target: organizationID, origin: moved ?? null, message: rpcMessage(refusal) })
+    settleOrganization({ id, ...attempt, refusal })
   }
 
   onCleanup(() => {
@@ -840,6 +877,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       clearOffer()
       cancelCurrent()
       resetOrgSwitch()
+      setLeaving(true)
       setAuth({ status: "idle" })
       ++readGeneration
       // Environment connections are not credentials and stay signed in. A managed grant must use auth.logout.
@@ -869,6 +907,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
         .catch((error: unknown) => {
           v2.report(error)
         })
+        .finally(() => setLeaving(false))
     },
     setOrganization(organizationID: string | null) {
       void switchOrganization(organizationID).catch(v2.report)
@@ -877,8 +916,11 @@ export function createProfile(v2: V2 = useV2()): Profile {
     retryOrganization() {
       const phase = orgSwitch()
       if (phase.kind !== "failed") return
-      void switchOrganization(phase.target).catch(v2.report)
+      void switchOrganization(phase.target === PICKER_PERSONAL ? null : phase.target.slice(PICKER_ORG.length)).catch(
+        v2.report,
+      )
     },
+    signingOut: leaving,
   }
 }
 
@@ -910,6 +952,8 @@ export type Profile = {
   orgSwitch: () => OrgSwitchState
   /** Retries the failed switch's target while that choice still applies. */
   retryOrganization: () => void
+  /** True while a sign-out is in flight; the account picker stays closed to new switches. */
+  signingOut: () => boolean
 }
 
 // The generated Promise client does not validate response fields. Keep only the user-facing challenge.
@@ -939,11 +983,19 @@ function text(error: unknown) {
   return String(error)
 }
 
-// A v2 RPC failure is `{ type, message, data? }`; the message is the server's user-facing sentence.
+// A real Gateway refusal is a `{ type, message }` object with a declared error name. A transport, decoding or
+// unknown error is not a user-facing sentence: its message may carry raw HTTP or content-type text, so it yields an
+// empty string and the view renders its translated fallback.
+const ORG_REFUSALS: Record<string, true> = {
+  failed: true,
+  unauthorized: true,
+  not_available_in_this_mode: true,
+}
+
 function rpcMessage(error: unknown) {
-  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string")
-    return error.message.trim()
-  return text(error).trim()
+  if (typeof error !== "object" || error === null || !("type" in error)) return ""
+  if (typeof error.type !== "string" || !Object.hasOwn(ORG_REFUSALS, error.type)) return ""
+  return "message" in error && typeof error.message === "string" ? error.message.trim() : ""
 }
 
 // `organization.set` publishes the selection even when finishing the switch failed (`catalog`, `revocation`).

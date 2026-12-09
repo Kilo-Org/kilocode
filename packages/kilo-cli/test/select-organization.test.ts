@@ -392,6 +392,27 @@ test("a blocked organization authorization keeps its actionable detail", async (
   expect(await account.organization()).toBeNull()
 })
 
+test("a lock that appears during browser authorization keeps its detail", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  const laterLock = randomUUID()
+  store.seed({ phase: "active", grant })
+  // The issuer allows the selection first, then reports a lock to another organization while the browser is open.
+  state.contexts = [
+    issuerContext({ enrolled: [{ id: org, managed: true }] }),
+    issuerContext({ enrolled: [{ id: org, managed: true }], locked: laterLock }),
+  ]
+  await expect(account.setOrganization(org, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "organization_locked",
+  })
+  expect(store.record).toEqual({ phase: "active", grant })
+  // The issued policy grant is still revoked, and nothing is published.
+  expect(revoked).toEqual([issued[0]!.refresh])
+  expect(await account.organization()).toBeNull()
+})
+
 test("organizations lists only the locked organization while access is available", async () => {
   const { store, state, account } = setup()
   const grant = grantFor()

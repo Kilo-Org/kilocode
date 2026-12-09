@@ -72,6 +72,8 @@ const listeners = new Set<(event: { location?: { directory?: string } }) => void
 // The organization switch stub: every call is recorded, and a scenario decides how it settles.
 const orgCalls: OrgInput[] = []
 let orgSet: (input: OrgInput) => Promise<unknown> = async () => ({})
+const logoutCalls: number[] = []
+let logoutSet: () => Promise<unknown> = async () => ({})
 
 const gatewayRpc = {
   authStatus: () => scenario.authStatus(),
@@ -84,6 +86,10 @@ const gatewayRpc = {
   "organization.set": (input: OrgInput) => {
     orgCalls.push(input)
     return orgSet(input)
+  },
+  "auth.logout": () => {
+    logoutCalls.push(1)
+    return logoutSet()
   },
 }
 
@@ -518,6 +524,185 @@ try {
   await settle()
   assert.equal(alertText(), undefined, "a late refusal from the signed-out account never shows")
   assert.equal(triggerText(), "Other Team", "the new account keeps its selection")
+
+  // 16. A refusal made by account A never shows on account B that replaced it while the call was pending.
+  const replaced = Promise.withResolvers<unknown>()
+  orgCalls.length = 0
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgSet = async () => {
+    await replaced.promise
+    throw { type: "failed", message: refused }
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  const otherProfile = async (): Promise<KiloGatewayRpc.Profile> => ({
+    ...sampleProfile,
+    email: "other@example.test",
+    organizations: [{ id: "org-other", name: "Other Team", role: "member" }],
+    organizationID: "org-other",
+    accountVersion: "v-other",
+  })
+  const otherStatus = async (): Promise<KiloGatewayRpc.AuthStatus> => ({
+    authenticated: true,
+    organizationID: "org-other",
+    server: "uts",
+    uts: { state: "signed_in", displayName: "Other", version: "v-other" },
+  })
+  scenario = { authStatus: otherStatus, profile: otherProfile, balance: async () => ({ balance: 4.25, accountVersion: "v-other" }) }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Other Team", "another account replaced the requester")
+  replaced.reject(new Error("refused"))
+  await settle()
+  assert.equal(alertText(), undefined, "the previous account's refusal never shows on the new account")
+
+  // 17. A committed switch warning survives an unavailable refresh, never offers Retry, and clears on sign-out.
+  orgCalls.length = 0
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-org-beta"
+    throw { type: "failed", message: committedMessage, data: { committed: true } }
+  }
+  control!.refresh()
+  await settle()
+  await chooseAccount("Beta Team")
+  assert.equal(alertText(), committedMessage, "the committed warning is shown")
+  assert.equal(button("Retry"), undefined, "a committed switch never offers a mutation Retry")
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      throw { type: "failed", message: "Profile fetch failed" }
+    },
+    balance: async () => null,
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(alertText(), committedMessage, "the committed warning survives an unavailable refresh")
+  assert.equal(button("Retry"), undefined, "the warning still offers no Retry")
+  scenario = {
+    authStatus: async () => ({
+      authenticated: false,
+      organizationID: null,
+      server: "uts",
+      uts: { state: "signed_out", version: null },
+    }),
+    profile: profileOf,
+    balance: async () => null,
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(alertText(), undefined, "signing out clears the committed warning")
+
+  // 18. Signing out closes the picker to new switches while it is in flight.
+  const closing = Promise.withResolvers<unknown>()
+  orgCalls.length = 0
+  logoutCalls.length = 0
+  logoutSet = () => closing.promise
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  button("Log Out")!.click()
+  await settle()
+  assert.equal(logoutCalls.length, 1, "sign-out started")
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "the picker is closed while signing out")
+  trigger()!.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }))
+  await settle()
+  assert.equal(accountItem("Beta Team"), undefined, "no switch menu opens while signing out")
+  assert.equal(orgCalls.length, 0, "no switch is dispatched while signing out")
+  scenario = {
+    authStatus: async () => ({
+      authenticated: false,
+      organizationID: null,
+      server: "uts",
+      uts: { state: "signed_out", version: null },
+    }),
+    profile: profileOf,
+    balance: async () => null,
+  }
+  closing.resolve({})
+  await settle()
+  assert.equal(text().includes("Not logged in"), true, "the sign-out completes")
+
+  // 19. A hostile or legacy organization ID cannot collide with Personal or the placeholder.
+  account.organizations = [
+    { id: "personal", name: "Collision Team", role: "member" },
+    { id: "unselected", name: "Placeholder Team", role: "member" },
+  ]
+  account.personal = true
+  account.organizationID = null
+  account.version = "v-collide"
+  orgCalls.length = 0
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-collide-2"
+    return {}
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Personal Account", "Personal is not confused with an organization id 'personal'")
+  await chooseAccount("Collision Team")
+  assert.equal(orgCalls.at(-1)?.organizationID, "personal", "the colliding id switches as a team")
+  await settle()
+  assert.equal(triggerText(), "Collision Team", "the colliding team is selected")
+
+  // 20. A transport or decoding error never becomes the alert text; the translated fallback is shown.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  orgCalls.length = 0
+  orgSet = async () => {
+    throw new Error("UnexpectedStatus: 502: text/html")
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await chooseAccount("Beta Team")
+  assert.equal(alertText(), "Couldn't switch your Kilo account.", "a transport error shows the translated fallback")
+  assert.equal(text().includes("UnexpectedStatus"), false, "raw transport text never reaches the alert")
 } finally {
   dispose()
   root.remove()
