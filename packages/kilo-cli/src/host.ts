@@ -44,6 +44,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
+import { SessionTitle } from "@opencode/core/session/title"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { IntegrationID } from "@opencode/schema/integration-id"
@@ -61,6 +62,7 @@ import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloGatewayModel } from "./gateway-model"
 import { KiloPluginNpm } from "./plugin-npm"
 import { KiloSessionRevert } from "./session-revert"
+import { KiloSessionTitle } from "./session-title"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
 import { Remote } from "./remote"
@@ -301,6 +303,7 @@ export const overrides: LayerNode.Replacements = [
     ),
   ),
   Session.node.replace(KiloSessionRevert.node),
+  SessionTitle.node.replace(KiloSessionTitle.node),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
