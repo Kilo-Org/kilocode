@@ -1,12 +1,20 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 209,
-    "markedLines": 5341,
+    "files": 211,
+    "markedLines": 5354,
     "unmarkedLines": 897,
     "deletedFiles": 0
   },
   "files": {
+    "packages/tui/src/util/connected-provider.ts": {
+      "rung": 3,
+      "seam": "The host supplies an additional keyless provider ID for onboarding and model selection. A catalog of anonymous models does not prove a connection; actual integration connections still count first. Neither a server plugin nor the picker alone controls this shared TUI decision. Without a host override the upstream check is unchanged."
+    },
+    "packages/tui/test/util/connected-provider.test.ts": {
+      "rung": 4,
+      "seam": "Regression case for the host keyless-provider seam: a listed Kilo catalog alone is not connected, while a Gateway credential or an additional config-only provider still counts. Upstream cases are unchanged."
+    },
     "packages/server/test/persistent-pty.test.ts": {
       "rung": 4,
       "seam": "Test-only synchronization: the client sees the attached process exit before the daemon removes its terminal. Await the removal event for that terminal before asserting the final list; listing while actor shutdown is in flight can fail in the pinned @opencode/pty 0.6.0 binary. No runtime change or retry."

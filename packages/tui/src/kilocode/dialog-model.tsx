@@ -55,7 +55,7 @@ export function createKiloModelPicker(input: {
 
   const options = createMemo(() =>
     buildModelPickerOptions({
-      models: models(),
+      models: models().filter((model) => !local.model.isSpeed({ providerID: model.providerID, modelID: model.id })),
       providers: providers(),
       gateway: metadata(),
       favorites: local.model.favorite(),

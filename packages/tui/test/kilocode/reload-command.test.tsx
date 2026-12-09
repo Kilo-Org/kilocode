@@ -11,11 +11,11 @@ test("the reload slash command and its palette entry are removed", async () => {
   await app.waitForFrame((frame) => frame.includes("ctrl+p commands"))
 
   // Prove the completion list renders first: a dead list would also lack `/reload`.
-  app.mockInput.typeText("/")
-  await app.waitForFrame((frame) => frame.includes("/about"))
+  await app.mockInput.typeText("/conn")
+  await app.waitForFrame((frame) => frame.includes("/connect"))
+  app.mockInput.pressKey("u", { ctrl: true })
   // The typed text is now `/relo`; a live slash entry would add `/reload` to the frame.
-  app.mockInput.typeText("relo")
-  await Bun.sleep(100)
+  await app.mockInput.typeText("/relo")
   await app.renderOnce()
   expect(app.captureCharFrame()).not.toContain("/reload")
   // Clear the prompt before unmount. A leftover draft is restored by the next app fixture in this process, which
@@ -25,7 +25,7 @@ test("the reload slash command and its palette entry are removed", async () => {
 
   app.mockInput.pressKey("p", { ctrl: true })
   await app.waitFor(() => app.renderer.currentFocusedEditor instanceof InputRenderable)
-  app.mockInput.typeText("Reload configuration")
+  await app.mockInput.typeText("Reload configuration")
   await app.waitForFrame((frame) => frame.includes("No results found"))
   app.mockInput.pressEscape()
 }, 30000)

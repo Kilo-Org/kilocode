@@ -237,9 +237,10 @@ test("the server gives MCP servers the Kilo client identity", async () => {
               return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
             })
 
-          yield* call("PUT", "/api/experimental/mcp/hosted", {
+          const added = yield* call("PUT", "/api/experimental/mcp/hosted", {
             config: { type: "remote", url: remote.url.href },
           })
+          expect(added.status).toBe(204)
           yield* eventually(
             Effect.sync(() => initializes.length),
             (count) => count > 0,
