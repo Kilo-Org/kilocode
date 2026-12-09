@@ -18,14 +18,23 @@ function real(directory: string) {
   }
 }
 
+function defaultHome() {
+  return process.env.KILO_TEST_HOME ?? process.env.OPENCODE_TEST_HOME ?? process.env.OPENCODE_HOME_DIR ?? os.homedir()
+}
+
 /** False for a filesystem root or the home directory, where indexing would walk the whole disk. */
-export function allowed(directory: string, home = os.homedir()) {
+export function allowed(directory: string, home = defaultHome()) {
   const value = path.win32.normalize(directory)
   const prefix = "\\\\?\\UNC\\"
   const windows = value.toUpperCase().startsWith(prefix) ? `\\\\${value.slice(prefix.length)}` : value
   if (root(directory, path.posix) || root(windows, path.win32)) return false
   const resolved = real(directory)
   if (root(resolved, path)) return false
-  const base = real(home)
-  return process.platform === "win32" ? resolved.toLowerCase() !== base.toLowerCase() : resolved !== base
+  const cleaned = home.replace(/[\r\n]+/g, "").trim()
+  if (!cleaned) return true
+  const base = real(cleaned)
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return resolved.toLowerCase() !== base.toLowerCase()
+  }
+  return resolved !== base
 }

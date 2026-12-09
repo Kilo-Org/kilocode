@@ -3,8 +3,8 @@
 // backend needs a browser extension connected to a hub. Both are read from disk (the hub registry records the connected
 // extension), so the answer costs no server call and never dials a hub.
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import os from "node:os"
 import path from "node:path"
+import { cleanHome } from "../util/env-paths"
 
 /** Which executable the Playwright backend starts: a system channel, or the Chromium the CLI installed. */
 export type Target = "chrome" | "msedge" | "chromium"
@@ -92,8 +92,8 @@ function edgePaths(platform: NodeJS.Platform, home: string, env: Record<string, 
 /** The system browser the Playwright backend prefers, when one is installed. */
 export function systemBrowser(input: Omit<Input, "data" | "state">): Target | undefined {
   const platform = input.platform ?? process.platform
-  const home = input.home ?? os.homedir()
   const env = input.env ?? process.env
+  const home = input.home ?? cleanHome(env)
   const exists = input.reader?.exists ?? reader.exists
   const candidates = (list: (string | undefined)[]) => list.filter((item): item is string => Boolean(item))
   if (candidates(chromePaths(platform, home, env)).some(exists)) return "chrome"
