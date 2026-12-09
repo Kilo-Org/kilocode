@@ -2,7 +2,7 @@
 // outcome. A switch belongs to the account that made it (version when the issuer provides one, else its display
 // email), so another account never inherits its refusal, and a committed selection is a warning, never a Retry.
 import { createSignal } from "solid-js"
-import type { ProfileData, ProfileStatus } from "./profile-account"
+import type { ProfileData } from "./profile-account"
 
 /** The picker's value namespace: no organization ID can collide with Personal or the unselected placeholder. */
 export const PERSONAL_SELECTION = "personal"
@@ -64,7 +64,6 @@ function committed(error: unknown) {
 
 export type OrganizationSwitchHost = {
   data: () => ProfileData | null | undefined
-  status: () => ProfileStatus | undefined
   refresh: () => Promise<void>
   loadUsage: () => void
   report: (error: unknown) => void
@@ -112,8 +111,11 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     const shown = host.data()
     const message = rpcMessage(input.refusal)
     if (committed(input.refusal)) {
-      if (shown === null && host.status() !== "unavailable") return setState({ kind: "idle" })
-      return setState({ kind: "warning", email: shown?.profile.email ?? input.email, message })
+      // The warning belongs to the account that switched: another account replacing it drops the warning, and a
+      // transient clear keeps it under the requester's owner so a later publication can retire it.
+      if (shown !== null && shown !== undefined && shown.profile.email !== input.email)
+        return setState({ kind: "idle" })
+      return setState({ kind: "warning", email: input.email, message })
     }
     if (input.refusal === undefined) return setState({ kind: "idle" })
     if (shown === null || shown === undefined || !sameOwner(shown, input)) return setState({ kind: "idle" })

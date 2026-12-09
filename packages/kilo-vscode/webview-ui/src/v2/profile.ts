@@ -685,7 +685,6 @@ export function createProfile(v2: V2 = useV2()): Profile {
   // The organization switch owns its own attempt state; the profile supplies the account reads it settles against.
   const org = createOrganizationSwitch({
     data,
-    status: profileStatus,
     refresh,
     loadUsage: () => loadUsage(true),
     report: v2.report,
@@ -906,26 +905,4 @@ function text(error: unknown) {
   if (typeof error === "object" && error && "message" in error && typeof error.message === "string")
     return error.message
   return String(error)
-}
-
-// A real Gateway refusal is a `{ type, message }` object with a declared error name. A transport, decoding or
-// unknown error is not a user-facing sentence: its message may carry raw HTTP or content-type text, so it yields an
-// empty string and the view renders its translated fallback.
-const ORG_REFUSALS: Record<string, true> = {
-  failed: true,
-  unauthorized: true,
-  not_available_in_this_mode: true,
-}
-
-function rpcMessage(error: unknown) {
-  if (typeof error !== "object" || error === null || !("type" in error)) return ""
-  if (typeof error.type !== "string" || !Object.hasOwn(ORG_REFUSALS, error.type)) return ""
-  return "message" in error && typeof error.message === "string" ? error.message.trim() : ""
-}
-
-// `organization.set` publishes the selection even when finishing the switch failed (`catalog`, `revocation`).
-function committed(error: unknown) {
-  if (typeof error !== "object" || error === null || !("data" in error)) return false
-  const data = error.data
-  return typeof data === "object" && data !== null && "committed" in data && data.committed === true
 }
