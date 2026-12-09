@@ -214,6 +214,10 @@ describe("Ask agent bash permissions", () => {
       // Clustered short options: write letter not first in its token.
       "git tag -l -lm release v1.0.0",
       "git branch -a -af feature HEAD~1",
+      "git tag -l -lm=release v1.0.0",
+      "git branch -a -aaad feature",
+      "git tag -l -llld v1.0.0",
+      "git tag -l --cl strip v1.0.0",
     ]
 
     for (const cmd of denied) {
