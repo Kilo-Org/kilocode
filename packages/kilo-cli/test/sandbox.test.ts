@@ -211,17 +211,15 @@ test.skipIf(
         )
         const pipes = await Effect.runPromise(daemon.listPipes())
         if (linux) {
-          expect(result.output).toMatchObject({ exitCode: 0, output: expect.any(String) })
+          expect(result.output).toMatchObject({ exitCode: 0 })
           const output = (result.output as { output: string }).output.split("\n")
-          expect(output).toEqual([
-            expect.stringMatching(/^pid:\[\d+\]$/),
-            expect.stringMatching(/^net:\[\d+\]$/),
-            expect.any(String),
-            "hello",
-          ])
+          expect(output).toHaveLength(4)
+          expect(output[0]).toMatch(/^pid:\[\d+\]$/)
+          expect(output[1]).toMatch(/^net:\[\d+\]$/)
           expect(output[0]).not.toBe(await readlink("/proc/self/ns/pid"))
           expect(output[1]).not.toBe(await readlink("/proc/self/ns/net"))
           expect(output[2]!.split(",")).toContain("ro")
+          expect(output[3]).toBe("hello")
           expect(pipes).toHaveLength(0)
           return
         }
