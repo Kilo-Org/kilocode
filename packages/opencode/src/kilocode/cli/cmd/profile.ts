@@ -22,7 +22,7 @@ export function payload(input: {
   return {
     name: input.profile.name ?? null,
     email: input.profile.email,
-    team: org?.name ?? "Personal",
+    team: org?.name || (input.organizationId ?? "Personal"),
     organizationId: input.organizationId ?? null,
     balance: input.balance?.balance ?? 0,
   }
@@ -45,7 +45,14 @@ export type AccountRead =
       profile: { email: string; name: string | null }
       balance?: number
       organization?: string
-      context?: { profile?: { organizations?: Organization[] } }
+      context?: {
+        profile?: { organizations?: Organization[] }
+        state?: {
+          status: string
+          lockedOrganizationId?: string | null
+          lockedOrganization?: { name: string; status: string }
+        }
+      }
     }
   | { state: { state: string; reason?: string; retryAfterSeconds?: number }; profile?: undefined }
 
@@ -61,9 +68,10 @@ function failureMessage(reason: string | undefined, retryAfterSeconds?: number):
   if (reason === "unavailable" || reason === "store_unavailable")
     return "Kilo profile is temporarily unavailable. Check your connection and try again."
   if (reason === "account_busy") return "Another Kilo account operation is running. Try again shortly."
-  if (reason === "inactive") return "Your Kilo sign-in is inactive. Run `kilo account login` to sign in again."
+  if (reason === "inactive")
+    return "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`."
   if (reason === "account_mismatch")
-    return "Kilo could not confirm the signed-in account. Run `kilo account login` to sign in again."
+    return "Kilo could not confirm the signed-in account. Run `kilo account logout`, then `kilo account login`."
   return undefined
 }
 
@@ -125,7 +133,22 @@ export async function handle(args: Args) {
 
   const profile = result.profile
   const balance = "balance" in result ? result.balance : undefined
-  const organizations = result.context?.profile?.organizations
+  const organizationId = result.organization ?? null
+  const state = result.context?.state
+  const lockedOrganization = state?.status === "available" ? state.lockedOrganization : undefined
+  const locked =
+    organizationId !== null &&
+    state?.lockedOrganizationId === organizationId &&
+    lockedOrganization?.status === "available"
+      ? {
+          id: organizationId,
+          name: lockedOrganization.name,
+          role:
+            result.context?.profile?.organizations?.find((item) => item.id === organizationId)?.role ??
+            "member",
+        }
+      : undefined
+  const organizations = locked ? [locked] : result.context?.profile?.organizations
   const info = payload({
     profile: {
       email: profile.email,
@@ -133,7 +156,7 @@ export async function handle(args: Args) {
       ...(organizations === undefined ? {} : { organizations }),
     },
     balance: balance === undefined ? null : { balance },
-    organizationId: result.organization ?? null,
+    organizationId,
   })
 
   if (args.json) {

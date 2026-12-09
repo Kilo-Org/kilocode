@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
+import type { LocalAccount } from "../../../src/kilocode/account/local"
+import { managedAccount } from "../../../src/kilocode/account/serve"
 import { AccountError } from "../../../src/kilocode/account/uts"
 import { format, handle, payload, type AccountRead } from "../../../src/kilocode/cli/cmd/profile"
 
 async function capture(args: { json: boolean; read: () => Promise<AccountRead> }) {
-  const write = process.stdout.write
+  const write = process.stdout.write.bind(process.stdout)
   const log = console.log
   const writes: string[] = []
   const lines: unknown[][] = []
@@ -93,7 +95,7 @@ describe("profile CLI formatting", () => {
 
   test("writes human output for the managed account", async () => {
     const logs: string[] = []
-    const write = process.stdout.write
+    const write = process.stdout.write.bind(process.stdout)
 
     process.stdout.write = ((chunk: string | Uint8Array) => {
       logs.push(String(chunk))
@@ -219,6 +221,16 @@ describe("profile CLI formatting", () => {
     })
   })
 
+  test("falls back to the organization id for an empty organization name", () => {
+    expect(
+      payload({
+        profile: { email: "one@example.com", organizations: [{ id: "org-1", name: "", role: "admin" }] },
+        balance: null,
+        organizationId: "org-1",
+      }).team,
+    ).toBe("org-1")
+  })
+
   test("keeps the stored organization id when the organization list omits it", async () => {
     const { lines } = await capture({
       json: true,
@@ -233,7 +245,35 @@ describe("profile CLI formatting", () => {
     expect(lines).toEqual([
       [
         JSON.stringify(
-          { name: "User One", email: "one@example.com", team: "Personal", organizationId: "org-9", balance: 0 },
+          { name: "User One", email: "one@example.com", team: "org-9", organizationId: "org-9", balance: 0 },
+          null,
+          2,
+        ),
+      ],
+    ])
+  })
+
+  test("uses the locked organization name when the profile list is absent", async () => {
+    const { lines } = await capture({
+      json: true,
+      read: async () => ({
+        state: { state: "signed_in" },
+        profile: { email: "one@example.com", name: "User One" },
+        organization: "org-1",
+        context: {
+          state: {
+            status: "available",
+            lockedOrganizationId: "org-1",
+            lockedOrganization: { name: "Locked Team", status: "available" },
+          },
+        },
+      }),
+    })
+
+    expect(lines).toEqual([
+      [
+        JSON.stringify(
+          { name: "User One", email: "one@example.com", team: "Locked Team", organizationId: "org-1", balance: 0 },
           null,
           2,
         ),
@@ -276,4 +316,39 @@ describe("profile CLI formatting", () => {
     expect(errors).toEqual(["Kilo profile is temporarily unavailable. Check your connection and try again."])
     expect(codes).toEqual([1])
   })
+
+  test("advises signing out before signing in again for an inactive session", async () => {
+    const { errors, codes } = await failing(async () => {
+      throw new AccountError("Kilo sign-in is inactive", "inactive")
+    })
+
+    expect(errors).toEqual([
+      "Your Kilo sign-in is inactive. Run `kilo account logout`, then `kilo account login`.",
+    ])
+    expect(codes).toEqual([1])
+  })
+
+  test("advises signing out before signing in again for a mismatched account", async () => {
+    const { errors, codes } = await failing(async () => {
+      throw new AccountError("Unexpected Kilo profile identity", "account_mismatch")
+    })
+
+    expect(errors).toEqual([
+      "Kilo could not confirm the signed-in account. Run `kilo account logout`, then `kilo account login`.",
+    ])
+    expect(codes).toEqual([1])
+  })
+
+  test(
+    "aborts before a blocked account store read settles",
+    async () => {
+      const pending: LocalAccount = <T>() => Promise.withResolvers<T>().promise
+      const account = managedAccount(pending, () => "fixture-version")
+      const controller = new AbortController()
+      controller.abort()
+
+      await expect(account.profile(false, controller.signal)).rejects.toThrow()
+    },
+    1_000,
+  )
 })
