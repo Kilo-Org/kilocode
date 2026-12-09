@@ -17,13 +17,7 @@ import {
   type PolicyGrant,
 } from "./uts"
 import { waitForAccount } from "./wait"
-import {
-  accountStoreVersion,
-  withAccountStore,
-  type AccountRecord,
-  type AccountStore,
-  type PolicyRevocations,
-} from "./store"
+import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore, type PolicyRevocations } from "./store"
 import { keyringFor } from "./keyring"
 import { windowsLocalAppData } from "./windows-shell"
 
@@ -48,9 +42,7 @@ export function accountLocation(
 }
 
 export function rosterDirectory(dir: string, env: Environment, subject: string) {
-  const partition = createHash("sha256")
-    .update(JSON.stringify([env, subject, null]))
-    .digest("hex")
+  const partition = createHash("sha256").update(JSON.stringify([env, subject, null])).digest("hex")
   return join(dir, "roster-" + partition)
 }
 
@@ -61,12 +53,8 @@ export const localAccount: LocalAccount = async (run) => {
   if (active?.dir !== dir || active.env !== env) {
     active = { dir, env, oauth: client(env) }
   }
-  return withAccountStore(
-    dir,
-    env,
-    (store) => run(store, active!.oauth),
-    undefined,
-    (saved) => keyringFor(dir, saved),
+  return withAccountStore(dir, env, (store) => run(store, active!.oauth), undefined, (saved) =>
+    keyringFor(dir, saved),
   )
 }
 
@@ -171,7 +159,8 @@ export function verifyOrganizationSelection(
   return async (oauth: AccountClient, grant: Grant, policy?: PolicyGrant) => {
     check()
     const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
-    if (state.status !== "available") throw new AccountContextError({ reason: state.reason, message: state.message })
+    if (state.status !== "available")
+      throw new AccountContextError({ reason: state.reason, message: state.message })
     if (Date.now() >= expiresAt) throw new AccountError("Kilo managed account operation failed", "unavailable")
     if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
       throw new AccountContextError({
@@ -203,7 +192,11 @@ export function verifyOrganizationSelection(
         policies.get({ origin, token, account: grant.sub, organization: policy.org, os: policyOs }),
         signal,
       )
-      if (Date.now() >= expiresAt || result.status !== "ok" || (enrollment?.managed && !result.entry.policy.managed))
+      if (
+        Date.now() >= expiresAt ||
+        result.status !== "ok" ||
+        (enrollment?.managed && !result.entry.policy.managed)
+      )
         throw new AccountContextError({
           reason: "policy_unavailable",
           message: "Could not verify the selected organization's policy. Try again.",
@@ -249,22 +242,14 @@ export async function selectPolicyOrganization(
       if (!record.policy) return
       await publish(undefined)
     } else {
-      await oauth.acquirePolicy(
-        org,
-        record.grant,
-        display,
-        open,
-        signal,
-        async (grant, authorized) => {
-          issued = grant
-          await rememberPolicy(grant, version)
-          journaled = true
-          if (!authorized) return
-          await verify?.(oauth, record.grant, grant)
-          await publish(grant)
-        },
-        kind,
-      )
+      await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant, authorized) => {
+        issued = grant
+        await rememberPolicy(grant, version)
+        journaled = true
+        if (!authorized) return
+        await verify?.(oauth, record.grant, grant)
+        await publish(grant)
+      }, kind)
     }
   } catch (error) {
     if (issued) {
@@ -329,12 +314,7 @@ async function revokePolicies(
   return pending.recovery
 }
 
-async function revokeStoredPolicies(
-  store: AccountStore,
-  oauth: AccountClient,
-  signal: AbortSignal,
-  fallback?: PolicyGrant,
-) {
+async function revokeStoredPolicies(store: AccountStore, oauth: AccountClient, signal: AbortSignal, fallback?: PolicyGrant) {
   return revokePolicies(await store.policyRevocations(signal, { fallback }), oauth, signal, store.acknowledgePolicy)
 }
 
@@ -349,21 +329,15 @@ async function revokeStoredRoster(store: AccountStore, oauth: AccountClient, sig
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return
     throw error
   }
-  await withAccountStore(
-    path,
-    env,
-    async (roster) => {
-      const record = await roster.read(signal, "logout")
-      if (record && record.phase !== "enrolling") {
-        roster.fenceRevocation()
-        await oauth.revoke(record.phase === "revoking" ? record.refresh : record.grant.refresh, signal)
-        if (record.phase !== "revoking") oauth.forget(record.grant.sid)
-      }
-      await roster.clear(signal)
-    },
-    undefined,
-    (saved) => keyringFor(path, saved),
-  )
+  await withAccountStore(path, env, async (roster) => {
+    const record = await roster.read(signal, "logout")
+    if (record && record.phase !== "enrolling") {
+      roster.fenceRevocation()
+      await oauth.revoke(record.phase === "revoking" ? record.refresh : record.grant.refresh, signal)
+      if (record.phase !== "revoking") oauth.forget(record.grant.sid)
+    }
+    await roster.clear(signal)
+  }, undefined, (saved) => keyringFor(path, saved))
   await rm(path, { recursive: true, force: true })
 }
 
@@ -411,11 +385,12 @@ export async function revokeAccount(
     record = await store.read(signal, "logout")
   } catch (error) {
     if (!(error instanceof AccountError) || error.reason !== "store_inconsistent") throw error
-    await Promise.all([revokeStoredPolicies(store, oauth, signal), revokeStoredRoster(store, oauth, signal)]).catch(
-      () => {
-        throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
-      },
-    )
+    await Promise.all([
+      revokeStoredPolicies(store, oauth, signal),
+      revokeStoredRoster(store, oauth, signal),
+    ]).catch(() => {
+      throw new AccountError("Kilo sign-out is pending; run account logout again", "revocation_pending")
+    })
     await store.clear(signal)
     return "local_reset"
   }

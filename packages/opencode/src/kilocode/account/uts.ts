@@ -163,13 +163,8 @@ export function managedEventServiceBase(env: Environment): string | undefined {
   if (
     url.protocol !== "http:" ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  )
-    throw new AccountError("Invalid development Event Service endpoint")
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development Event Service endpoint")
   return url.origin
 }
 
@@ -183,13 +178,8 @@ export function managedAutoRoutingBase(env: Environment): string | undefined {
   if (
     url.protocol !== "http:" ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  )
-    throw new AccountError("Invalid development auto-routing endpoint")
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) throw new AccountError("Invalid development auto-routing endpoint")
   return url.origin
 }
 
@@ -476,13 +466,7 @@ export type AccountClient = {
     check: () => void,
     dispatchSignal?: () => AbortSignal,
   ) => Promise<Response>
-  autoRouting: (
-    grant: Grant,
-    url: string,
-    init: RequestInit,
-    signal: AbortSignal,
-    check: () => void,
-  ) => Promise<Response>
+  autoRouting: (grant: Grant, url: string, init: RequestInit, signal: AbortSignal, check: () => void) => Promise<Response>
   hostedCredential: (grant: Grant, scope: HostedScope, signal: AbortSignal) => Promise<string>
   liveConnectCredential: (grant: Grant, signal: AbortSignal) => Promise<{ token: string; expiresAt: number }>
   registerRelaySession: (
@@ -741,15 +725,8 @@ export function client(
   ) {
     const device = signer(grant.key)
     const code =
-      kind === "browser"
-        ? await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
-        : undefined
-    const {
-      answer,
-      sub,
-      sid,
-      org: issuedOrg,
-    } = code
+      kind === "browser" ? await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org) : undefined
+    const { answer, sub, sid, org: issuedOrg } = code
       ? await redeem(code, device, signal, policyTarget)
       : await deviceLogin(POLICY_SCOPE, org, device, display, signal, policyTarget)
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
@@ -791,13 +768,9 @@ export function client(
   async function status(grant: Grant, signal: AbortSignal) {
     const result = checked(
       Status,
-      await json(
-        await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key)).catch(
-          (error: unknown) => {
-            throw scopedRequestFailure(error)
-          },
-        ),
-      ),
+      await json(await post("/introspect", new URLSearchParams({ token: grant.refresh }), signal, signer(grant.key)).catch((error: unknown) => {
+        throw scopedRequestFailure(error)
+      })),
     )
     if (!result.active || result.exp <= Date.now() / 1000) return false
     if (result.iss !== where.issuer || result.sid !== grant.sid || result.sub !== grant.sub)
@@ -831,50 +804,47 @@ export function client(
                 audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
               }
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
-    const {
-      answer,
-      sub,
-      sid,
-      org: issuedOrg,
-      expiresAt,
-    } = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
-      if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new GatewayReauthorizationRequired()
-      }
-      if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
-        if (error.code === "invalid_scope") {
-          throw new AccountError(
-            "Sign out of Kilo and sign in again to authorize hosted sessions",
-            "reconnect_required",
-          )
+    const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
+      (error: unknown) => {
+        if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new GatewayReauthorizationRequired()
         }
-        if (error.status === 403 || error.code === "invalid_target") {
-          throw new AccountError("Kilo refused hosted session access", "denied")
+        if (error instanceof OAuthError && hostedScopes.some((scope) => scope === destination)) {
+          if (error.code === "invalid_scope") {
+            throw new AccountError("Sign out of Kilo and sign in again to authorize hosted sessions", "reconnect_required")
+          }
+          if (error.status === 403 || error.code === "invalid_target") {
+            throw new AccountError("Kilo refused hosted session access", "denied")
+          }
         }
-      }
-      if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new SessionIngestReauthorizationRequired()
-      }
-      if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
-        throw new EventsReauthorizationRequired()
-      }
-      if (typeof destination === "string" && destination.startsWith("auto-routing") && error instanceof OAuthError) {
-        if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
-        if (error.status === 403 || error.code === "invalid_target")
-          throw new AccountError("Kilo refused auto-routing access for this account", "denied")
-      }
-      if (error instanceof OAuthError && error.code === "invalid_grant")
-        throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
-      if (
-        (destination === "live" || destination === "roster" || destination === "registration") &&
-        error instanceof OAuthError &&
-        error.status >= 400 &&
-        error.status < 500 &&
-        error.status !== 429
-      )
-        throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
-      throw scopedRequestFailure(error)
-    })
+        if (destination === "ingest" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new SessionIngestReauthorizationRequired()
+        }
+        if (destination === "events" && error instanceof OAuthError && error.code === "invalid_scope") {
+          throw new EventsReauthorizationRequired()
+        }
+        if (
+          typeof destination === "string" &&
+          destination.startsWith("auto-routing") &&
+          error instanceof OAuthError
+        ) {
+          if (error.code === "invalid_scope") throw new AutoRoutingReauthorizationRequired()
+          if (error.status === 403 || error.code === "invalid_target")
+            throw new AccountError("Kilo refused auto-routing access for this account", "denied")
+        }
+        if (error instanceof OAuthError && error.code === "invalid_grant")
+          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
+        if (
+          (destination === "live" || destination === "roster" || destination === "registration") &&
+          error instanceof OAuthError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429
+        )
+          throw new AccountError("Kilo refused the relay credential exchange", "reconnect_required")
+        throw scopedRequestFailure(error)
+      },
+    )
     if (
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
@@ -1094,7 +1064,11 @@ export function client(
           : method === "POST" || method === "DELETE"
             ? "auto-routing-write"
             : undefined
-      if (url.pathname === "/api/auto-routing/platform-measurements" && method === "GET" && onlyQuery(url, ["router"]))
+      if (
+        url.pathname === "/api/auto-routing/platform-measurements" &&
+        method === "GET" &&
+        onlyQuery(url, ["router"])
+      )
         return "auto-routing-read"
       if (
         /^\/api\/auto-routing\/custom-routers\/[^/]+\/[^/]+\/client-entries$/.test(url.pathname) &&
@@ -1119,7 +1093,13 @@ export function client(
     }
   }
 
-  async function autoRouting(grant: Grant, input: string, init: RequestInit, signal: AbortSignal, check: () => void) {
+  async function autoRouting(
+    grant: Grant,
+    input: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
     const url = new URL(input)
     const destination = autoRoutingDestination(url, (init.method ?? "GET").toUpperCase())
     if (!destination) {
@@ -1156,12 +1136,7 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
-  async function registerRelaySession(
-    grant: Grant,
-    session: { sessionId: string; parentSessionId?: string },
-    signal: AbortSignal,
-    check: () => void,
-  ) {
+  async function registerRelaySession(grant: Grant, session: { sessionId: string; parentSessionId?: string }, signal: AbortSignal, check: () => void) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const token = await scopedToken(grant, "registration", signal)
     signal.throwIfAborted()
@@ -1176,8 +1151,7 @@ export function client(
     } satisfies BunFetchRequestInit)
     void response.body?.cancel().catch(() => {})
     check()
-    if (!response.ok)
-      throw new AccountError("Could not register the session with the relay (HTTP " + response.status + ")")
+    if (!response.ok) throw new AccountError("Could not register the session with the relay (HTTP " + response.status + ")")
   }
 
   async function ingestCredential(grant: Grant, signal: AbortSignal) {
