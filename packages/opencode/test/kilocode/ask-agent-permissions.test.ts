@@ -99,6 +99,8 @@ describe("Ask agent bash permissions", () => {
       "git remote -v",
       "git remote -v show origin",
       "git remote -v get-url origin",
+      "git tag -l 'v1*'",
+      "git ls-remote --heads origin",
     ]
 
     for (const cmd of allowed) {
@@ -183,6 +185,9 @@ describe("Ask agent bash permissions", () => {
       "git diff --output=notes.txt HEAD~1",
       "git ls-remote --upload-pack='touch marker' .",
       "git ls-remote --upload-p='touch marker' .",
+      "git ls-remote --upload='touch marker' .",
+      "git ls-remote --upl='touch marker' .",
+      "git ls-remote --u='touch marker' .",
       "git ls-remote --exec='touch marker' .",
       "git remote -v add evil https://example.com/repo.git",
       "git remote -v set-url origin https://example.com/repo.git",
@@ -194,6 +199,11 @@ describe("Ask agent bash permissions", () => {
       "git branch -r -m old new",
       "git branch -a -c old new",
       "git branch --list -u origin/main feature",
+      "git branch -a -f feature HEAD~1",
+      "git branch --list --force feature",
+      "git tag -l -d v1.0.0",
+      "git tag -l -a v1.0.0 -m release",
+      "git tag -l --delete v1.0.0",
     ]
 
     for (const cmd of denied) {

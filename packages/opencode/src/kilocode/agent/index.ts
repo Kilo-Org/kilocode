@@ -162,6 +162,10 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   // the other side of the connection.
   "git *--output*": "deny",
   "git *--upload-p*": "deny",
+  // Git accepts unambiguous long-flag abbreviations, so `--upload`,
+  // `--upl`, and `--u` all reach --upload-pack on ls-remote (its only
+  // `--u*` option); the prefix forms need their own rule.
+  "git ls-remote *--u*": "deny",
   "git *--exec*": "deny",
   // The `-v` allow on `git remote` is meant for listing, so a write subcommand
   // after it has to be denied explicitly.
@@ -190,6 +194,31 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   "git branch * --edit-description*": "deny",
   "git branch * -t*": "deny",
   "git branch * --track*": "deny",
+  // `-f`/`--force` reset refs even after a list flag, and --create-reflog
+  // mutates config; both are in BRANCH_WRITE (sandbox/git.ts).
+  "git branch * -f*": "deny",
+  "git branch * --force*": "deny",
+  "git branch * --create-reflog*": "deny",
+  // Likewise `git tag -l` is only listing; any TAG_WRITE flag after it
+  // (sandbox/git.ts) annotates, signs, or deletes tags.
+  "git tag * -a*": "deny",
+  "git tag * -d*": "deny",
+  "git tag * -e*": "deny",
+  "git tag * -f*": "deny",
+  "git tag * -m*": "deny",
+  "git tag * -s*": "deny",
+  "git tag * -u*": "deny",
+  "git tag * -F*": "deny",
+  "git tag * --annotate*": "deny",
+  "git tag * --cleanup*": "deny",
+  "git tag * --create-reflog*": "deny",
+  "git tag * --delete*": "deny",
+  "git tag * --edit*": "deny",
+  "git tag * --file*": "deny",
+  "git tag * --force*": "deny",
+  "git tag * --local-user*": "deny",
+  "git tag * --message*": "deny",
+  "git tag * --sign*": "deny",
 }
 
 const exploreBash: Record<string, "allow" | "ask" | "deny"> = {
