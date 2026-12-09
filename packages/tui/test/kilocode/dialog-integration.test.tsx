@@ -118,6 +118,44 @@ test("connects LM Studio without a key, as v1", async () => {
   }
 })
 
+// The managed (UTS) server label is not a Reconnect: a plain /connect still offers the personal account or a team.
+test("opens the account picker after a managed sign-in and applies the chosen team", async () => {
+  const flow = await renderConnect({ auth: { server: "uts" }, status: async () => ({ status: "complete" }) })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    const frame = flow.app.captureCharFrame()
+    expect(frame).toContain("Personal Account")
+    expect(frame).toContain("Acme owner")
+    expect(flow.done()).toBe(0)
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.calls).toEqual([
+      { path: "/api/rpc/kilocode.gateway/profile", body: undefined },
+      { path: "/api/rpc/kilocode.gateway/organization.set", body: { input: { organizationID: "acme" } } },
+    ])
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+// D312: a Reconnect resolves as its own flow and keeps the account it was started for, whatever the server label.
+test("skips the account picker for a Reconnect when the status is not the managed server label", async () => {
+  const flow = await renderConnect({
+    reconnect: true,
+    auth: { server: "https://api.kilo.ai" },
+    status: async () => ({ status: "confirm", confirmation: { email: "fixture@example.test" } }),
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Confirm fixture@example.test"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.app.captureCharFrame()).not.toContain("Select Account")
+    expect(flow.calls).toEqual([])
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
 test("keeps Environment only for a v1-described integration without connect methods", async () => {
   const app = await renderDialog([
     {
@@ -220,4 +258,121 @@ async function renderDialog(
   app.renderer.start()
   await app.waitForFrame((frame) => frame.includes(list[0].name))
   return app
+}
+
+// The managed Kilo sign-in: the OAuth attempt, its terminal status, and the gateway RPCs of a signed-in account.
+async function renderConnect(input: {
+  auth: { server: string }
+  status: () => Promise<unknown>
+  reconnect?: boolean
+}) {
+  const calls: { path: string; body?: unknown }[] = []
+  let done = 0
+  const requests = createFetch(async (url, request) => {
+    const directory = url.searchParams.get("location[directory]") ?? process.cwd()
+    const location = { directory, project: { id: "proj_test", directory, canonical: directory } }
+    if (url.pathname === "/api/integration")
+      return json({
+        location,
+        data: [
+          {
+            id: "kilo",
+            name: "Kilo Gateway",
+            methods: [{ type: "oauth", id: "kilo-device", label: "Kilo Gateway (Device Authorization)" }],
+            connections: [],
+          },
+        ],
+      })
+    if (url.pathname === "/api/model" || url.pathname === "/api/provider") return json({ location, data: [] })
+    if (url.pathname === "/api/rpc/kilocode.gateway/models") return json({ output: [] })
+    if (url.pathname === "/api/rpc/kilocode.gateway/authStatus")
+      return json({
+        output: {
+          authenticated: true,
+          organizationID: null,
+          ...input.auth,
+          uts: { state: "signed_in", displayName: "Fixture" },
+        },
+      })
+    if (url.pathname === "/api/rpc/kilocode.gateway/profile") {
+      calls.push({ path: url.pathname, body: undefined })
+      return json({
+        output: {
+          email: "fixture@example.test",
+          organizations: [{ id: "acme", name: "Acme", role: "owner" }],
+          hasPersonalAccount: true,
+          organizationID: null,
+        },
+      })
+    }
+    if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") {
+      calls.push({ path: url.pathname, body: await request.json() })
+      return json({ output: null })
+    }
+    if (request.method === "POST" && url.pathname === "/api/integration/kilo/connect/oauth")
+      return json({
+        location,
+        data: {
+          attemptID: "att_test",
+          url: "https://kilo.example.test/authorize",
+          instructions: "Authorize Kilo in your browser.",
+          mode: "auto",
+          time: { created: Date.now(), expires: Date.now() + 60_000 },
+        },
+      })
+    if (url.pathname === "/api/integration/kilo/connect/oauth/att_test/confirm")
+      return json({ confirmationRequired: false, displayName: "Fixture" })
+    if (url.pathname === "/api/integration/kilo/connect/oauth/att_test")
+      return json({ location, data: await input.status() })
+    return undefined
+  }, createEventStream())
+
+  function Probe() {
+    const data = useData()
+    const dialog = useDialog()
+    onMount(() => {
+      void data.location.integration
+        .sync()
+        .then(() =>
+          dialog.replace(() => (
+            <DialogIntegration
+              integrationID="kilo"
+              autoConnect
+              reconnect={input.reconnect}
+              onConnected={() => {
+                done++
+              }}
+            />
+          )),
+        )
+    })
+    return null
+  }
+
+  const app = await testRender(
+    () => (
+      <TestTuiContexts>
+        <ConfigProvider config={createTuiResolvedConfig()}>
+          <Keymap.Provider>
+            <ToastProvider>
+              <ClientProvider api={createApi(requests.fetch)}>
+                <DataProvider directory={process.cwd()}>
+                  <LocationProvider>
+                    <ThemeProvider mode="dark" source={emptyThemeSource}>
+                      <DialogProvider>
+                        <Probe />
+                      </DialogProvider>
+                    </ThemeProvider>
+                  </LocationProvider>
+                </DataProvider>
+              </ClientProvider>
+            </ToastProvider>
+          </Keymap.Provider>
+        </ConfigProvider>
+      </TestTuiContexts>
+    ),
+    { width: 100, height: 40, kittyKeyboard: true },
+  )
+  app.renderer.start()
+  return { app, calls, done: () => done }
 }
