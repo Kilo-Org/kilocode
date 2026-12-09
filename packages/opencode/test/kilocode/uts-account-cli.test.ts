@@ -134,6 +134,10 @@ function startProfile() {
           { headers: { etag: '"policy"' } },
         )
       }
+      if (path === "/api/profile/balance") {
+        expect(subjects.get(bearer)).toBeDefined()
+        return Response.json({ balance: 0, isDepleted: false })
+      }
       expect(path).toBe("/api/profile")
       const sub = subjects.get(bearer)
       expect(sub).toBeDefined()
@@ -348,6 +352,45 @@ linux("select-organization personal returns to the personal account", async () =
     expect(record.policy).toBeUndefined()
   }, fileCredentials(storeDir))
 }, 60_000)
+
+linux(
+  "profile reports the selected organization and returns to personal after clearing it",
+  async () => {
+    const dir = home("kilo-cli-profile-org-")
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+
+    const unselected = await run(dir, ["profile", "--json"])
+    expect(unselected.exit).toBe(0)
+    expect(JSON.parse(unselected.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+
+    const org = randomUUID()
+    const storeDir = join(dir, "data", "kilo-uts")
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      const sid = randomUUID()
+      const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+      grants.set(refresh, { sub: policy.sub, sid, org })
+      await store.rememberPolicy(policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy })
+    }, fileCredentials(storeDir))
+
+    const human = await run(dir, ["profile"])
+    expect(human.exit).toBe(0)
+    expect(human.stdout).toContain("Team: Synthetic Org")
+    const selected = await run(dir, ["profile", "--json"])
+    expect(selected.exit).toBe(0)
+    expect(JSON.parse(selected.stdout)).toMatchObject({ team: "Synthetic Org", organizationId: org })
+
+    expect((await run(dir, ["account", "select-organization", "personal"])).exit).toBe(0)
+    const cleared = await run(dir, ["profile", "--json"])
+    expect(cleared.exit).toBe(0)
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+  },
+  120_000,
+)
 
 linux("select-organization refuses to leave a locked or personal-disabled account", async () => {
   const dir = home("kilo-cli-locked-")
