@@ -360,6 +360,54 @@ test("a locked organization with blocked access refuses every selection, includi
   expect(store.record).toEqual({ phase: "active", grant })
 })
 
+test("organizations lists only the locked organization while access is available", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  const locked = randomUUID()
+  const other = randomUUID()
+  state.context = issuerContext({
+    enrolled: [
+      { id: locked, managed: true },
+      { id: other, managed: false },
+    ],
+    profileOrgs: [locked, other],
+    locked,
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([{ id: locked, name: "Required Organization", role: "member", managed: true }])
+})
+
+test("organizations lists nothing while the locked organization blocks access", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  const locked = randomUUID()
+  state.context = issuerContext({
+    enrolled: [{ id: locked, managed: true }],
+    profileOrgs: [locked],
+    locked,
+    blocked: true,
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([])
+})
+
+test("organizations lists only the teams the issuer still enrolls", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  const known = randomUUID()
+  const enrolledOnly = randomUUID()
+  const removed = randomUUID()
+  state.context = issuerContext({
+    enrolled: [
+      { id: known, managed: false },
+      { id: enrolledOnly, managed: true },
+    ],
+    profileOrgs: [known, removed],
+  })
+  const result = await account.organizations(undefined, signal)
+  expect(result.organizations).toEqual([{ id: known, name: "Organization", role: "member", managed: false }])
+})
+
 test("an account without a personal account cannot select personal, even with nothing selected yet", async () => {
   const { store, state, account } = setup()
   const grant = grantFor()

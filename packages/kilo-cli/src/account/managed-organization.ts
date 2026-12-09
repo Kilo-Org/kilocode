@@ -113,22 +113,29 @@ export async function verifyPolicy(
 
 function listedOrganizations(context: ClientContextResult): ManagedOrganization[] {
   const state = context.state
-  const managed = new Map(
-    state.status === "available" ? state.organizations.map((item) => [item.id, item.managed] as const) : [],
-  )
-  const listed: ManagedOrganization[] = (context.profile?.organizations ?? []).map((item) => {
-    const isManaged = managed.get(item.id)
-    return {
-      id: item.id,
-      name: item.name,
-      role: item.role,
-      ...(isManaged !== undefined ? { managed: isManaged } : {}),
-    }
-  })
-  for (const item of state.status === "available" ? state.organizations : []) {
-    if (!listed.some((entry) => entry.id === item.id)) listed.push({ id: item.id, name: "", managed: item.managed })
+  // A context that is unavailable, locked elsewhere or in conflict refuses every selection, so it offers none.
+  if (state.status !== "available") return []
+  // Same eligibility as `verifySelection`: a locked organization is the only choice, and a blocked lock has none.
+  if (state.lockedOrganizationId !== null) {
+    if (state.lockedOrganization.status !== "available") return []
+    const membership = context.profile?.organizations?.find((item) => item.id === state.lockedOrganizationId)
+    const enrollment = state.organizations.find((item) => item.id === state.lockedOrganizationId)
+    return [
+      {
+        id: state.lockedOrganizationId,
+        name: state.lockedOrganization.name,
+        ...(membership?.role ? { role: membership.role } : {}),
+        ...(enrollment ? { managed: enrollment.managed } : {}),
+      },
+    ]
   }
-  return listed
+  // Unlocked: only teams the issuer still enrolls and the picker profile still lists are selectable.
+  const managed = new Map(state.organizations.map((item) => [item.id, item.managed] as const))
+  return (context.profile?.organizations ?? []).flatMap((item) => {
+    const flag = managed.get(item.id)
+    if (flag === undefined) return []
+    return [{ id: item.id, name: item.name, role: item.role, managed: flag }]
+  })
 }
 
 export function buildOrganizations(

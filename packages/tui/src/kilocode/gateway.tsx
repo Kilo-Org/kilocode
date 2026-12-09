@@ -6,6 +6,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { DialogIntegration } from "../component/dialog-integration"
 import { useClient } from "../context/client"
+import { useData } from "../context/data"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
@@ -13,6 +14,7 @@ import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
+import { errorMessage } from "../util/error"
 import { browserLayer } from "./browser"
 import { caffeinateLayer } from "./caffeinate"
 import { aboutCommand } from "./dialog-about"
@@ -61,16 +63,71 @@ export function chooseKiloAccount(dialog: ReturnType<typeof useDialog>, location
 
 function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boolean) => void }) {
   const client = useClient()
+  const data = useData()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const rpc = client.api.rpc(KiloGatewayRpc.Definition)
-  const options = { location: { directory: props.location.directory } }
+  const controller = new AbortController()
+  const options = { location: { directory: props.location.directory }, signal: controller.signal }
   const [profile, setProfile] = createSignal<Profile>()
+  // Fail closed: mask until privacyMode() resolves, matching pii.ts where a failed read counts as on.
+  const [privacy, setPrivacy] = createSignal(true)
+  let disposed = false
+  let selecting = false
+
+  onCleanup(() => {
+    disposed = true
+    controller.abort()
+  })
+
+  // An organization-only managed account has no Kilo provider or catalog before the selection, so the picker
+  // refreshes both before the connection continues.
+  const refresh = async () => {
+    data.location.model.invalidate(props.location)
+    data.location.provider.invalidate(props.location)
+    await Promise.all([
+      data.location.model.sync(props.location),
+      data.location.provider.sync(props.location),
+    ]).catch(() => undefined)
+  }
+
+  const select = async (organizationID: string | null) => {
+    if (selecting || disposed) return
+    selecting = true
+    const outcome = await rpc["organization.set"]({ organizationID }, options).then(
+      () => ({ ok: true as const }),
+      (cause: unknown) => ({ ok: false as const, cause }),
+    )
+    if (disposed) return
+    if (!outcome.ok) {
+      // The managed mode commits the selection before retiring the previous grant or reloading its catalog, so
+      // an error after the commit is a warning; only a status that still names another account rejected it.
+      const status = await rpc.authStatus({}, options).catch(() => undefined)
+      if (disposed) return
+      if (status?.organizationID !== organizationID) {
+        selecting = false
+        toast.show({ variant: "error", message: errorMessage(outcome.cause) })
+        return
+      }
+      toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
+    }
+    await refresh()
+    if (disposed) return
+    props.onDone(true)
+  }
 
   onMount(() => {
+    void privacyMode(client.api, props.location, controller.signal).then((on) => {
+      if (!disposed) setPrivacy(on)
+    })
     rpc.profile({}, options).then(
-      (result) => (result.organizations.length > 0 ? setProfile(result) : props.onDone(true)),
+      (result) => {
+        if (disposed) return
+        if (result.organizations.length > 0) return setProfile(result)
+        props.onDone(true)
+      },
       () => {
+        if (disposed) return
         toast.show({ variant: "warning", message: "Couldn't fetch organizations, using personal account" })
         props.onDone(true)
       },
@@ -91,21 +148,10 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
       >
         {(profile) => (
           <DialogSelect
-            title={`Select Account (${profile().email})`}
+            title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
             options={accountOptions(profile(), profile().organizationID)}
             current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
-            onSelect={(option) =>
-              void rpc["organization.set"]({ organizationID: option.value }, options).then(
-                () => props.onDone(true),
-                () => {
-                  toast.show({
-                    variant: "warning",
-                    message: "Failed to set organization; continuing with current account",
-                  })
-                  props.onDone(true)
-                },
-              )
-            }
+            onSelect={(option) => void select(option.value)}
           />
         )}
       </Show>
