@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - "packages/kilo-docs/**"
+      - ".github/workflows/docs-build.yml" # kilocode_change
   pull_request:
     paths:
       - "packages/kilo-docs/**"
+      - ".github/workflows/docs-build.yml" # kilocode_change
   workflow_dispatch:
 
 # kilocode_change start
@@ -32,3 +34,81 @@ jobs:
 
       - name: Run tests
         run: bun run --filter @kilocode/kilo-docs test
+
+  # kilocode_change start
+  publish:
+    name: Publish production docs
+    needs: build
+    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    environment: production-vercel-docs
+    concurrency:
+      group: production-vercel-docs
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: "false"
+          cache: "false"
+
+      # Same CLI version as Kilo-Org/cloud; verify the registry tarball before
+      # extracting just its executable. No npm install in the credentialed job.
+      - name: Install pinned Vercel CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --retry 3 -o vercel.tgz https://registry.npmjs.org/@vercel/vc-native-linux-x64/-/vc-native-linux-x64-68.7.0.tgz
+          test "$(openssl dgst -sha512 -binary vercel.tgz | openssl base64 -A)" = 'vg5ENbgZev+tTDaVsvSnzlmfw5x1BoSO67+T2AFw/x6tZlM2EGkssOFDupbEbVRh+wPYxV2fAV4PsxqS+0xdiA=='
+          tar -xzOf vercel.tgz package/bin/vercel > vercel
+          chmod 755 vercel
+
+      - name: Pull production build settings
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN}" "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}" "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
+          "$RUNNER_TEMP/vercel" pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      # Use the project's Node 22 runtime. Dependency installs and build scripts
+      # get the pulled build settings, not the deployment token.
+      - name: Build Vercel production output on the runner
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
+            -v "$RUNNER_TEMP/vercel:/usr/local/bin/vercel:ro" \
+            -v "$(command -v bun):/usr/local/bin/bun:ro" \
+            -v "$(command -v bunx):/usr/local/bin/bunx:ro" \
+            node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844 \
+            vercel build --prod
+
+      # A slow build (or a manual re-run) must not roll back newer docs. Ignore
+      # unrelated main commits: they don't trigger a replacement docs build.
+      - name: Check for superseding docs changes
+        id: revision
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/Kilo-Org/kilocode.git refs/heads/main
+          if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Newer docs or workflow changes on main; skipping this deployment.'
+          fi
+
+      - name: Publish prebuilt docs
+        if: steps.revision.outputs.current == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          "$RUNNER_TEMP/vercel" deploy --prebuilt --prod --archive=tgz --meta "kiloCommitSha=$GITHUB_SHA" --token="$VERCEL_TOKEN"
+  # kilocode_change end
