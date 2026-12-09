@@ -482,6 +482,11 @@ smoke(
         })).data,
       )
       yield* attachAndExit(base, visible.id)
+      // kilocode_change start - PTY exit precedes asynchronous removal; await the matching removal before listing.
+      yield* Effect.promise(() => events.next("persistent-pty.removed")).pipe(
+        Effect.repeat({ until: (event) => isRecord(event.data) && event.data.ptyID === visible.id }),
+      )
+      // kilocode_change end
       yield* waitForTerminals(base, sessionID, [])
       yield* Effect.promise(() => events.close())
     }),

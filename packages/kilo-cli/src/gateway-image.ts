@@ -76,7 +76,7 @@ export function model(input: ModelOptions) {
     {
       id: input.id,
       auth: Auth.none,
-      headers: input.headers,
+      transport: { headers: input.headers },
     },
   )
 }

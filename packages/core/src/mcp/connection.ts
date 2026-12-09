@@ -52,8 +52,6 @@ export interface Input {
    */
   readonly shared?: boolean
   readonly clientInfo?: { readonly name: string; readonly version: string }
-  /** Declares MCP Events; see `McpClient.ConnectOptions.events`. */
-  readonly mcpEvents?: boolean
   readonly host?: McpHost.Host // kilocode_change - embedding transport and OAuth hooks
   /** Read on every attempt, so a credential change applies to the next one. */
   readonly authProvider: Effect.Effect<AuthProvider | undefined>
@@ -188,7 +186,7 @@ export function make(input: Input): Connection {
         elicitation: input.elicitation,
         clientInfo: input.clientInfo,
         roots: !input.shared,
-        events: input.mcpEvents,
+        events: true,
         host: input.host, // kilocode_change - embedding transport hooks
       }).pipe(
         Effect.flatMap(

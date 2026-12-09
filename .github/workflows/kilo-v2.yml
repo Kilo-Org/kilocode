@@ -147,6 +147,10 @@ jobs:
         working-directory: packages/server
         run: bun run test ./test/pty-socket.test.ts ./test/pty-transport.test.ts ./test/persistent-pty.test.ts ./test/process.test.ts
 
+      - name: Check sandboxed shell launches on macOS
+        working-directory: packages/kilo-cli
+        run: bun run test ./test/sandbox.test.ts
+
       - name: Run CLI Keychain account tests
         working-directory: packages/kilo-cli
         run: bun run test ./test/mac-keychain-account.test.ts

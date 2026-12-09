@@ -2,12 +2,19 @@ import { expect, test } from "bun:test"
 import { backendSupport } from "@kilocode/sandbox"
 import { KiloHost } from "../src/host"
 import { OpenCode } from "@opencode/client"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { PersistentPty } from "@opencode/core/persistent-pty"
+import { Tool } from "@opencode/core/tool"
+import { Agent } from "@opencode/schema/agent"
 import { KiloSandboxRpc } from "@opencode/schema/kilocode/sandbox"
+import { Location } from "@opencode/schema/location"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readlink, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { SandboxStore } from "../../kilo-plugin/src/sandbox/store"
@@ -15,7 +22,13 @@ import { loadPlugins } from "./lib/plugins"
 
 type Closable = { readonly type: string; readonly data?: Record<string, unknown> }
 
-const boot = (body: (input: { client: ReturnType<typeof OpenCode.make>; directory: string }) => Promise<void>) => async () => {
+type Fixture = {
+  client: ReturnType<typeof OpenCode.make>
+  directory: string
+  context: Context.Context<LocationServiceMap.Service | PersistentPty.Service>
+}
+
+const boot = (body: (input: Fixture) => Promise<void>, options?: { git: boolean }) => async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-sandbox-rpc-")))
   const directory = path.join(root, "repo")
   await Bun.write(path.join(directory, "placeholder.txt"), "hello")
@@ -27,6 +40,10 @@ const boot = (body: (input: { client: ReturnType<typeof OpenCode.make>; director
   }
   Object.keys(previous).forEach((key) => delete process.env[key])
   try {
+    if (options?.git) {
+      const git = Bun.spawnSync(["git", "init", "-q"], { cwd: directory })
+      expect(git.exitCode, git.stderr.toString()).toBe(0)
+    }
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -35,6 +52,7 @@ const boot = (body: (input: { client: ReturnType<typeof OpenCode.make>; director
               {
                 password: "secret",
                 database: { path: ":memory:" },
+                pty: { root: path.join(root, "pty") },
                 models: { fetch: false },
                 fs: { filewatcher: false },
                 config: { directory: path.join(root, "global"), project: false },
@@ -56,7 +74,7 @@ const boot = (body: (input: { client: ReturnType<typeof OpenCode.make>; director
               { preconnect: fetch.preconnect },
             ),
           })
-          yield* Effect.promise(() => body({ client, directory }))
+          yield* Effect.promise(() => body({ client, directory, context }))
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Error")),
     )
@@ -88,8 +106,7 @@ test(
     const collected: Closable[] = []
     const controller = new AbortController()
     const subscription = (async () => {
-      for await (const event of client.event.subscribe({ signal: controller.signal }))
-        collected.push(event as Closable)
+      for await (const event of client.event.subscribe({ signal: controller.signal })) collected.push(event as Closable)
     })()
     const changed = () => collected.filter((event) => event.type === "rpc.kilocode.sandbox.changed")
 
@@ -152,5 +169,77 @@ test(
       await subscription.catch(() => undefined)
     }
   }),
+  30_000,
+)
+
+// Seatbelt is required on macOS, and the Linux sandbox CI job provisions Bubblewrap.
+test.skipIf(
+  process.platform !== "darwin" &&
+    process.env.KILO_REQUIRE_LINUX_SANDBOX !== "1" &&
+    !backendSupport({ mode: "deny", allowedHosts: [] }).available,
+)(
+  "the hosted shell completes its command inside the OS sandbox",
+  boot(
+    async ({ client, directory, context }) => {
+      const linux = process.platform === "linux"
+      const command = linux
+        ? "readlink /proc/self/ns/pid /proc/self/ns/net && findmnt -rn -o VFS-OPTIONS -T .git && cat placeholder.txt"
+        : "cat placeholder.txt"
+      const session = await client.session.create({
+        location: { directory },
+        permissions: [{ action: "shell", resource: "*", effect: "allow" }],
+      })
+      const sessionID = Session.ID.make(session.id)
+      const location = Location.Ref.make({ directory: AbsolutePath.make(session.location.directory) })
+      const sandbox = client.rpc(KiloSandboxRpc.Definition)
+      expect(await sandbox.toggle({ sessionID }, { location })).toMatchObject({ enabled: true, network: true })
+
+      const daemon = Context.get(context, PersistentPty.Service)
+      const locations = Context.get(context, LocationServiceMap.Service)
+      try {
+        const result = await Effect.runPromise(
+          Effect.gen(function* () {
+            const tools = yield* Tool.Service
+            const snapshot = yield* tools.snapshot(undefined, { tools: { direct: new Set(["shell"]) } })
+            return yield* snapshot.execute({
+              sessionID,
+              agent: Agent.ID.make("build"),
+              messageID: SessionMessage.ID.make("msg_sandbox_shell"),
+              call: { type: "tool-call", id: "call-sandbox-shell", name: "shell", input: { command } },
+            })
+          }).pipe(Effect.provide(locations.get(location))),
+        )
+        const pipes = await Effect.runPromise(daemon.listPipes())
+        if (linux) {
+          expect(result.output).toMatchObject({ exitCode: 0 })
+          const output = (result.output as { output: string }).output.split("\n")
+          expect(output).toHaveLength(4)
+          expect(output[0]).toMatch(/^pid:\[\d+\]$/)
+          expect(output[1]).toMatch(/^net:\[\d+\]$/)
+          expect(output[0]).not.toBe(await readlink("/proc/self/ns/pid"))
+          expect(output[1]).not.toBe(await readlink("/proc/self/ns/net"))
+          expect(output[2]!.split(",")).toContain("ro")
+          expect(output[3]).toBe("hello")
+          expect(pipes).toHaveLength(0)
+          return
+        }
+        expect(result.output).toMatchObject({ exitCode: 0, output: "hello" })
+        // On macOS inspect the daemon's actual Seatbelt launch, not just the tool's output.
+        expect(pipes).toHaveLength(1)
+        const pipe = pipes[0]!
+        expect(pipe).toMatchObject({ cwd: location.directory, lifecycle: { status: "exited", exitCode: 0 } })
+        expect(pipe.command).toContain(command)
+        const [program, flag, profile] = pipe.command
+        expect(program).toBe("/usr/bin/sandbox-exec")
+        expect(flag).toBe("-p")
+        expect(profile).toContain("(deny default)")
+        const writable = pipe.command.flatMap((arg) => /^-DALLOW_WRITE_\d+=(.*)$/.exec(arg)?.[1] ?? [])
+        expect(writable).toContain(location.directory)
+      } finally {
+        await Effect.runPromise(daemon.shutdown())
+      }
+    },
+    { git: true },
+  ),
   30_000,
 )

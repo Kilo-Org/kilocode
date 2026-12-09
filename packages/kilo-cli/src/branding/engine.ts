@@ -54,6 +54,8 @@ export function userVisibleSpans(filePath: string, source: string): { normalized
       typeof node.end === "number"
     ) {
       // The static text of a template that names a trace span is part of the name.
+      // Base64.encode(`opencode:${password}`) contains the wire username, not display text.
+      if (grand?.type === "CallExpression" && normalized.slice(grand.start!, (grand.callee as Node).end!) === "Base64.encode") return
       if (!grand || spanName(grand) !== parent)
         spans.push({
           start: node.start,

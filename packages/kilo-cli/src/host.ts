@@ -15,7 +15,6 @@ import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
 import { networkHttpLayer } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
-import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
@@ -46,7 +45,7 @@ import { Session } from "@opencode/core/session"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
-import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
+import { Shell } from "@opencode/core/shell"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { IntegrationID } from "@opencode/schema/integration-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -188,10 +187,9 @@ const plugins = makeGlobalNode({
  * `-automations` (or legacy `-schedules`) entry stays an escape hatch so a release can stop unattended automations
  * without a new build.
  */
-export function schedulingOverrides(overrides: string | undefined) {
+export function schedulingEnabled(overrides: string | undefined) {
   const entries = overrides?.split(",").map((flag) => flag.trim()) ?? []
-  if (entries.some((flag) => flag === "-automations" || flag === "-schedules")) return overrides
-  return [overrides, "automations"].filter(Boolean).join(",")
+  return !entries.some((flag) => flag === "-automations" || flag === "-schedules")
 }
 
 /**
@@ -213,9 +211,6 @@ export const overrides: LayerNode.Replacements = [
   SessionProjector.node.replace(
     KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ),
-  // Read Office documents and notebooks as text through the native read tool (rung 2, service
-  // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
-  ReadToolFileSystem.node.replace(KiloRead.node),
   // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
   // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.
   FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
@@ -263,23 +258,11 @@ export const overrides: LayerNode.Replacements = [
       layer.pipe(Layer.provideMerge(Layer.succeed(ManagedGatewayTransport.Routing, true))),
     ),
   ),
-  // Automations are always on: the wakeup and Flow plugins own Kilo's timed work, so the scheduler reads
-  // `experimental.automations` as on whatever a config says. Only an explicit `-automations` (or legacy `-schedules`)
-  // in OPENCODE_FLAGS turns it off (see schedulingOverrides).
-  // The scheduler resolves flags through each Location's Flag service, which reads the overrides when it is built.
-  Flag.node.replace(
-    Flag.node.mapLayer((layer) =>
-      layer.pipe(
-        Layer.provide(
-          Layer.effect(
-            Flag.Overrides,
-            Effect.gen(function* () {
-              return schedulingOverrides(yield* Flag.Overrides)
-            }),
-          ),
-        ),
-      ),
-    ),
+  // The host keeps timed Flows and wakeups enabled unless the operator set the kill switch.
+  Automation.node.replace(
+    Automation.node.mapLayer((layer) => layer.pipe(Layer.provide(
+      Layer.effect(Automation.EnabledOverride, Effect.map(Flag.Overrides, schedulingEnabled)),
+    ))),
   ),
   // MCP servers see the Kilo client identity, the hosted Kilo client document and its issuer binding, and a
   // non-SSE body on the optional GET stream probe is normalized so it cannot start a reconnect loop. The Pages wrapper
@@ -316,6 +299,7 @@ export const overrides: LayerNode.Replacements = [
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
   // kilo_port(sandbox:b09868b61af4)
   Environment.node.replace(Environment.node.mapLayer(KiloSandbox.environment)),
+  Shell.daemonNode.replace(Shell.daemonNode.mapLayer(KiloSandbox.shellDaemon)),
   UtilPlatform.httpClient.replace(
     UtilPlatform.httpClient.mapLayer((layer) => networkHttpLayer.pipe(Layer.provide(layer))),
   ),

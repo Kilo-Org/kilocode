@@ -6,6 +6,8 @@ import { OpenCode } from "@opencode/client"
 import { Bus } from "@opencode/core/bus"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -40,6 +42,10 @@ test("a server booted with KiloHost.overrides streams session.tool.input.delta w
               LayerNodePlatform.llmClient.replace(Layer.succeedContext(model)),
               SessionRunnerModel.node.replace(
                 Layer.succeed(SessionRunnerModel.Service, {
+                  select: () => Effect.succeed({
+                    info: Model.Info.default(Provider.ID.make("test"), Model.ID.make("stream-test")),
+                    variant: undefined,
+                  }),
                   resolve: () =>
                     Effect.succeed(
                       SessionRunnerModel.resolved(

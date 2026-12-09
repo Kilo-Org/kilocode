@@ -1,9 +1,7 @@
 import { Credential } from "@opencode/core/credential"
 import { FileSystem } from "@opencode/core/filesystem"
-// kilocode_change start - managed-account: reject raw credentials for a plugin-owned integration
 import { Integration } from "@opencode/core/integration"
-import { Plugin } from "@opencode/core/plugin"
-// kilocode_change end
+import { Plugin } from "@opencode/core/plugin" // kilocode_change(managed-account)
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -107,12 +105,13 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
       .handle(
         "credential.remove",
         Effect.fn(function* (ctx) {
-          const credential = yield* Credential.Service
-          // kilocode_change start - managed-account: a managed integration's stored rows stay untouched
-          if (yield* managedCredential(yield* integrationService, ctx.params.credentialID))
+          // Removal goes through Integration so a sign-in method can revoke the credential remotely first.
+          // kilocode_change start - managed-account: never revoke or remove plugin-owned credentials
+          const integrations = yield* integrationService
+          if (yield* managedCredential(integrations, ctx.params.credentialID))
             return HttpServerResponse.jsonUnsafe({ error: "not_available_in_this_mode" }, { status: 403 })
           // kilocode_change end
-          yield* credential.remove(ctx.params.credentialID)
+          yield* integrations.connection.remove(ctx.params.credentialID)
           return HttpApiSchema.NoContent.make()
         }),
       )

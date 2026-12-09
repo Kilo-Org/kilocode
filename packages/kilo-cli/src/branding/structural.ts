@@ -61,12 +61,15 @@ const logic: Record<string, ReadonlyArray<readonly [string, string, number]>> = 
   // rule engine leaves the bare `"opencode"` and dotted or underscored IDs alone,
   // so they are renamed here, and a new upstream tool fails the count.
   "core/src/tool/plugin/opencode.ts": [
-    ['namespace: "opencode"', 'namespace: "kilo"', 6],
+    ['namespace: "opencode"', 'namespace: "kilo"', 4],
     ['name: "opencode"', 'name: "kilo"', 1],
-    ["tools.opencode.session_move", "tools.kilo.session_move", 1],
+    ['namespace: "opencode.session"', 'namespace: "kilo.session"', 2],
+    ["tools.opencode.session.move", "tools.kilo.session.move", 1],
+    ["opencode_session_move", "kilo_session_move", 2],
   ],
   "core/src/tool/plugin/artifact.ts": [['namespace: "opencode"', 'namespace: "kilo"', 4]],
-  "core/src/tool/plugin/automation.ts": [['namespace: "opencode"', 'namespace: "kilo"', 5]],
+  "core/src/tool/plugin/session-search.ts": [["opencode.session", "kilo.session", 4]],
+  "core/src/tool/plugin/session-interrupt.ts": [['namespace: "opencode.session"', 'namespace: "kilo.session"', 1]],
   "core/src/tool/plugin/mcp-resource.ts": [
     ['namespace: "opencode"', 'namespace: "kilo"', 2],
     ["opencode_list_mcp_resources", "kilo_list_mcp_resources", 1],
@@ -74,12 +77,7 @@ const logic: Record<string, ReadonlyArray<readonly [string, string, number]>> = 
   ],
   "core/src/tool/plugin/mcp-events.ts": [['namespace: "opencode"', 'namespace: "kilo"', 1]],
   // Code Mode paths of the tools an automation action may not call.
-  "core/src/automation/code.ts": [['"opencode.', '"kilo.', 8]],
-  // The automation command prompt names the namespace in prose, which the command rule would turn into `kilo2`.
-  "core/src/plugin/command/automation.txt": [
-    ["the `opencode` namespace", "the `kilo` namespace", 1],
-    ["tools.opencode.automation_create", "tools.kilo.automation_create", 1],
-  ],
+  "core/src/automation/code.ts": [['"opencode.session.move"', '"kilo.session.move"', 1]],
 }
 
 const OAUTH_PAGE = "core/src/oauth/page.ts"

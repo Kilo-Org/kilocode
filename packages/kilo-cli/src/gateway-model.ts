@@ -28,7 +28,7 @@ const imageResolverLayer = Layer.effect(
         const settings = selected.settings
         if (typeof settings?.baseURL !== "string") return undefined
         const model = KiloGatewayImage.model({ id: selected.modelID ?? selected.id, baseURL: settings.baseURL, headers: selected.headers })
-        return { model, settings }
+        return ModelResolver.resolvedMedia(model, settings)
       }),
     })
   }),
@@ -89,6 +89,7 @@ const layer = Layer.effect(
         }),
       )
     return SessionRunnerModel.Service.of({
+      select: runner.select,
       resolve: (session, available, request) =>
         runner.resolve(session, available, request).pipe(
           Effect.catch((error) =>

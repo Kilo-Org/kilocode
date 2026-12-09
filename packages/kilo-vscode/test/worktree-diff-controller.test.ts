@@ -15,7 +15,7 @@ type Opts = {
   fetch?: (n: number) => Promise<void>
   ready?: () => Promise<void> | undefined
   git?: GitOps
-  trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string }>
+  trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string; diffBase?: string }>
   diffs?: (id: string, ctx: PanelContext) => DiffFile[]
 }
 
@@ -43,6 +43,10 @@ function make(opts: Opts = {}) {
   const state = {
     getSession: (id: string) => (id === "s1" ? { id: "s1", worktreeId: "w1", createdAt: "" } : undefined),
     getWorktree: (id: string) => trees[id],
+    setDiffBase: (id: string, branch?: string) => {
+      const tree = trees[id]
+      if (tree) tree.diffBase = branch
+    },
   } as unknown as WorktreeStateManager
 
   const controller = new WorktreeDiffController({

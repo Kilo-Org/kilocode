@@ -43,6 +43,7 @@ export const allow: ReadonlyMap<string, string | readonly Identity[]> = new Map<
     "cli/src/services/updater.ts",
     "Updater service fully replaced by KiloUpdater.layer (packages/kilo-cli/src/updater.ts); the upstream method bodies and their strings are unreachable in Kilo.",
   ],
+  ["core/src/codemode/api.ts", "The opencode:// scheme, OPENCODE_FLAGS and opencode_api flag are upstream wire and configuration identifiers."],
   ["cli/src/config/schema.ts", "The config JSON $schema URL is a schema identifier, not host branding."],
   [
     "tui/src/component/dialog-go-upsell.tsx",
@@ -164,6 +165,8 @@ export const allow: ReadonlyMap<string, string | readonly Identity[]> = new Map<
   [
     "core/src/plugin/provider/opencode.ts",
     [
+      ['label: "OpenCode account"', CONSOLE],
+      ['integration.name = "OpenCode"', CONSOLE],
       ["OpenCode Console", CONSOLE],
       ["OpenCode Web Search", "Display name of the web search provider the OpenCode Console serves."],
       ["OpenCode web search", "Errors of the web search request to the OpenCode Console."],

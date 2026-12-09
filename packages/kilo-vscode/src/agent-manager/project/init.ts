@@ -37,6 +37,8 @@ async function loadPersistedState(
   const loaded = await state.load()
   if (!ctx.isCurrent(generation)) return undefined
   if (loaded.status === "loaded" && (state.getWorktrees().length > 0 || state.getSessions().length > 0)) {
+    await clearMissingBases(ctx, generation, log)
+    if (!ctx.isCurrent(generation)) return undefined
     onLoaded?.()
   }
   if (hasStateFile) {
@@ -44,6 +46,18 @@ async function loadPersistedState(
     if (!ctx.isCurrent(generation)) return undefined
   }
   return loaded
+}
+
+/** Use one successful ref listing for the whole project; an unavailable Git must not erase saved choices. */
+async function clearMissingBases(ctx: ProjectContext, generation: number, log: (...args: unknown[]) => void) {
+  const state = ctx.stateManager()
+  const saved = state.getWorktrees().filter((wt) => wt.diffBase)
+  if (!saved.length) return
+  const refs = await ctx.worktreeManager().comparisonBranches().catch((err) => log("Failed to check comparison branches:", err))
+  if (!refs || !ctx.isCurrent(generation)) return
+  for (const wt of saved) {
+    if (wt.diffBase && !refs.has(wt.diffBase)) state.setDiffBase(wt.id, undefined)
+  }
 }
 
 export async function initContextState(

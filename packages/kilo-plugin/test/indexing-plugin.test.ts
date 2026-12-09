@@ -66,7 +66,7 @@ async function run(
   }),
 ) {
   const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
-  dirs.push(directory)
+  if (location === undefined) dirs.push(directory)
   IndexingWorker.override((_directory, _root, hooks) => worker(hooks))
   const unregister = provider
     ? KiloGatewayAccounts.register(directory, provider)
@@ -379,6 +379,7 @@ test("a managed engine remints on an account change and never reaches another or
   })
   const baseURL = `${pinned.url.origin}/api/v1`
   const location = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-pin-")))
+  dirs.push(location)
   let mints = 0
   let mintsBeforeChange = 0
   let armed = false

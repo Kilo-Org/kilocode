@@ -152,6 +152,7 @@ import { createPRReview } from "./pr/review"
 import { createPRDiffCommentState } from "./pr/diff-comment-state"
 import { createRevertFile } from "./revert-file"
 import { DiffScopeControls } from "../diff-viewer/DiffScopeControls"
+import { comparisonBase } from "../../src/agent-manager/worktree-base"
 import { createTabFocus } from "../src/utils/tab-navigation"
 import { createDiffReviewScope } from "./diff-review-scope"
 import { scopeCapabilities } from "./diff-scope-state"
@@ -810,14 +811,12 @@ const AgentManagerContent: Component = () => {
   // Past-chat mentions use the loaded session lists plus the host catalog, so a worktree whose store is not shown yet
   // still offers its sessions.
   const { references, dialogRefs } = createMentionRefs(vscode, registry.active, projectSessionsLive.current, selection)
-  // `@git-changes` in a worktree diffs against the branch the worktree was created from, on its remote when it has one.
   const gitTarget = () => {
     const id = selection()
     if (!id || id === LOCAL) return undefined
     const worktree = worktrees().find((item) => item.id === id)
     if (!worktree) return undefined
-    const base = worktree.remote ? `${worktree.remote}/${worktree.parentBranch}` : worktree.parentBranch
-    return { directory: worktree.path, base }
+    return { directory: worktree.path, base: comparisonBase(worktree) }
   }
   const historySessionIds = createMemo(() => {
     const pid = historyProject()
@@ -2323,6 +2322,7 @@ const AgentManagerContent: Component = () => {
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
         onSelect={activateSelection}
         onOpenComments={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
+        resetReview={composers.resetSource}
         onOpenPR={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
         bindings={kb()}
         t={t}

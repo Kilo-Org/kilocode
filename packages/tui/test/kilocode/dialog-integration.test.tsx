@@ -52,8 +52,8 @@ test("lists Kilo first under Popular and OpenCode under Services, as v1", async 
       "Services",
       "Mistral",
       "OpenCode Console",
-      "OpenCode Go",
     ])
+    expect(app.captureCharFrame()).not.toContain("OpenCode Go") // Go is hidden without a saved key.
     // Kilo is preselected: enter opens its key prompt with the v1 hint.
     app.mockInput.pressEnter()
     await app.waitForFrame((frame) => frame.includes("Kilo Gateway key") && frame.includes("https://kilo.ai/gateway"))
@@ -256,7 +256,7 @@ async function renderDialog(
     { width: 100, height: 40, kittyKeyboard: true },
   )
   app.renderer.start()
-  await app.waitForFrame((frame) => frame.includes(list[0].name))
+  await app.waitForFrame((frame) => frame.includes("Connect an integration"))
   return app
 }
 

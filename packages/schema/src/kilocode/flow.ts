@@ -179,7 +179,7 @@ export const NativeScheduleReference = Schema.Struct({
   type: Schema.tag("native-schedule"),
   scheduleID: ScheduleID,
   /** `hook` rows belong to another schedule owner, such as an agent's wakeup or cron task; they are read-only here. */
-  action: Schema.Literals(["prompt", "hook", "code"]).pipe(optional),
+  action: Schema.Literals(["prompt", "hook", "code", "shell"]).pipe(optional),
 }).annotate({ identifier: "KiloFlow.Reference.NativeSchedule" })
 
 export const Reference = Schema.Union([ManagedReference, NativeScheduleReference]).pipe(
