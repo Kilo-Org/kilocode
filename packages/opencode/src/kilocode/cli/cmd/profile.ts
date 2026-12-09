@@ -1,6 +1,7 @@
 import type { Argv } from "yargs"
-import type { KilocodeBalance, KilocodeProfile } from "@kilocode/kilo-gateway"
+import type { KilocodeBalance, KilocodeProfile, Organization } from "@kilocode/kilo-gateway"
 import { serveAccount } from "../../account/serve"
+import { AccountError } from "../../account/uts"
 import { cmd } from "../../../cli/cmd/cmd"
 import { UI } from "../../../cli/ui"
 
@@ -37,10 +38,34 @@ export function format(info: Info): string {
   return lines.join("\n")
 }
 
-/** The managed account projection the command prints. Structurally the `serveAccount.read(true)` result. */
+/** The managed account projection the command prints. Structurally the `serveAccount.profile` payload. */
 export type AccountRead =
-  | { state: { state: "signed_in"; version?: string | null }; profile: { email: string; name: string | null }; balance?: number }
+  | {
+      state: { state: "signed_in"; version?: string | null }
+      profile: { email: string; name: string | null }
+      balance?: number
+      organization?: string
+      organizations?: Organization[]
+    }
   | { state: { state: string; reason?: string; retryAfterSeconds?: number }; profile?: undefined }
+
+/**
+ * A user-facing message for an account failure reason, or undefined when the reason has no dedicated
+ * wording. Shared by failed account states and thrown `AccountError`s so both read the same way.
+ */
+function failureMessage(reason: string | undefined, retryAfterSeconds?: number): string | undefined {
+  if (reason === "rate_limited")
+    return retryAfterSeconds === undefined
+      ? "Kilo is rate-limiting profile reads. Retry shortly."
+      : `Kilo is rate-limiting profile reads. Retry in ${retryAfterSeconds} seconds.`
+  if (reason === "unavailable" || reason === "store_unavailable")
+    return "Kilo profile is temporarily unavailable. Check your connection and try again."
+  if (reason === "account_busy") return "Another Kilo account operation is running. Try again shortly."
+  if (reason === "inactive") return "Your Kilo sign-in is inactive. Run `kilo account login` to sign in again."
+  if (reason === "account_mismatch")
+    return "Kilo could not confirm the signed-in account. Run `kilo account login` to sign in again."
+  return undefined
+}
 
 interface Args {
   json: boolean
@@ -66,13 +91,22 @@ export const ProfileCommand = cmd({
 export async function handle(args: Args) {
   const error = args.error ?? UI.error
   const exit = args.exit ?? ((code: number) => (process.exitCode = code))
-  const read: () => Promise<AccountRead> = args.read ?? (() => serveAccount.read(true))
+  const read: () => Promise<AccountRead> =
+    args.read ??
+    (async () => {
+      const result = await serveAccount.profile(false, AbortSignal.timeout(30_000))
+      if (!("profile" in result)) return result
+      const { context, ...account } = result
+      return { ...account, organizations: context.profile?.organizations }
+    })
 
   const result = await read().catch((err: unknown) => {
+    const known = err instanceof AccountError ? failureMessage(err.reason, err.retryAfterSeconds) : undefined
     error(
-      err instanceof Error && err.message
-        ? `Could not load your Kilo profile, try again later (${err.message})`
-        : "Could not load your Kilo profile, try again later",
+      known ??
+        (err instanceof Error && err.message
+          ? `Could not load your Kilo profile, try again later (${err.message})`
+          : "Could not load your Kilo profile, try again later"),
     )
     exit(1)
     return undefined
@@ -84,16 +118,11 @@ export async function handle(args: Args) {
       error("Not signed in to Kilo. Run `kilo account login` to sign in.")
     } else if (result.state.state === "pending") {
       error("Kilo sign-in is still pending. Finish signing in and try again.")
-    } else if (result.state.state === "failed" && result.state.reason === "rate_limited") {
-      error(
-        result.state.retryAfterSeconds === undefined
-          ? "Kilo is rate-limiting profile reads. Retry shortly."
-          : `Kilo is rate-limiting profile reads. Retry in ${result.state.retryAfterSeconds} seconds.`,
-      )
-    } else if (result.state.state === "failed" && result.state.reason === "unavailable") {
-      error("Kilo profile is temporarily unavailable. Check your connection and try again.")
     } else {
-      error("Your Kilo session is not active. Run `kilo account status` for details.")
+      error(
+        failureMessage(result.state.reason, result.state.retryAfterSeconds) ??
+          "Your Kilo session is not active. Run `kilo account status` for details.",
+      )
     }
     exit(1)
     return
@@ -105,9 +134,10 @@ export async function handle(args: Args) {
     profile: {
       email: profile.email,
       ...(profile.name == null ? {} : { name: profile.name }),
+      ...(result.organizations === undefined ? {} : { organizations: result.organizations }),
     },
     balance: balance === undefined ? null : { balance },
-    organizationId: null,
+    organizationId: result.organization ?? null,
   })
 
   if (args.json) {
