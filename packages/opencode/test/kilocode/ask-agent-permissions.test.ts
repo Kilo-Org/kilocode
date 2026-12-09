@@ -101,6 +101,7 @@ describe("Ask agent bash permissions", () => {
       "git remote -v get-url origin",
       "git tag -l 'v1*'",
       "git tag -l --format='%(refname)'",
+      "git tag -l --column",
       "git ls-remote --heads origin",
     ]
 
