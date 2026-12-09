@@ -31,7 +31,12 @@ const cli = path.resolve(root, "..", "kilo-cli")
 // build.ts replaces dist, so an independent CLI build cannot inherit a snapshot's stamp.
 const stamp = Bun.file(path.resolve(binary(target), "../../.snapshot-commit"))
 const checkout = async () => {
-  if ((await $`git status --porcelain --untracked-files=normal`.cwd(root).text()).length) return undefined
+  // The host doesn't bundle the extension or its webview. Packaging scripts and workspace dependencies still count.
+  const changes =
+    await $`git status --porcelain --untracked-files=normal -- :/ ':(top,exclude)packages/kilo-vscode/src' ':(top,exclude)packages/kilo-vscode/webview-ui'`
+      .cwd(root)
+      .text()
+  if (changes.length) return undefined
   return (await $`git rev-parse HEAD`.cwd(root).text()).trim()
 }
 const commit = await checkout()
