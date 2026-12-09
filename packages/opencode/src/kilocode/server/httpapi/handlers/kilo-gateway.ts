@@ -24,7 +24,11 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     }) {
       const result = yield* managedAccountOperation(async (account, signal) => {
         if (ctx.query.scope === "policy") return account.profile(ctx.query.refresh === true, signal)
-        return { ...(await account.read(true)), context: undefined, organization: undefined }
+        return {
+          ...(await account.read(true, ctx.query.refresh === true)),
+          context: undefined,
+          organization: undefined,
+        }
       }).pipe(
         Effect.mapError((error) =>
           error.error === "not_available_in_this_mode" ? new AccountUnavailable({ error: error.error }) : error,
@@ -89,13 +93,27 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       }
     })
 
-    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* () {
-      const { state: uts } = yield* managedAccountOperation((account) => account.read()).pipe(
-        Effect.orElseSucceed(() => ({ state: { state: "failed", reason: "unavailable" } as const })),
+    const authStatus = Effect.fn("KiloGatewayHttpApi.authStatus")(function* (ctx: { query: { refresh?: boolean } }) {
+      const result = yield* managedAccountOperation(async (account) => {
+        const read = await account.read(false, ctx.query.refresh === true)
+        return { state: read.state, organization: "profile" in read ? read.organization : undefined }
+      }).pipe(
+        Effect.orElseSucceed(() => ({
+          state: { state: "failed", reason: "unavailable" } as const,
+          organization: undefined,
+        })),
       )
+      const uts = result.state
       // Presence only: the host can prompt the user to sign in without using the legacy credential.
       const legacyAccount = legacyKiloPresent()
-      if (uts.state === "signed_in") return { authenticated: true, type: "oauth" as const, uts, legacyAccount }
+      if (uts.state === "signed_in")
+        return {
+          authenticated: true,
+          type: "oauth" as const,
+          ...(result.organization ? { organizationId: result.organization } : {}),
+          uts,
+          legacyAccount,
+        }
       const noActive = uts.state === "signed_out" || (uts.state === "failed" && uts.reason === "inactive")
       return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
     })

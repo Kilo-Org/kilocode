@@ -3,16 +3,20 @@ import { lstat, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
+import { AccountContextError } from "../permission/account-context-wire"
 import {
   AccountError,
   client,
   environment,
+  managedFetch,
   type AccountClient,
   type Display,
   type Environment,
   type Grant,
   type PolicyGrant,
 } from "./uts"
+import { waitForAccount } from "./wait"
 import { accountStoreVersion, withAccountStore, type AccountRecord, type AccountStore, type PolicyRevocations } from "./store"
 import { keyringFor } from "./keyring"
 import { windowsLocalAppData } from "./windows-shell"
@@ -128,6 +132,77 @@ async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) 
       if (entered || left <= 0 || !(error instanceof AccountError) || error.reason !== "account_busy") throw error
       await sleep(Math.min(50, left))
     }
+  }
+}
+
+const policies = createPolicyClient({ fetch: managedFetch, maxAge: 0 })
+const policyOs =
+  process.platform === "darwin"
+    ? "macos"
+    : process.platform === "win32"
+      ? "windows"
+      : process.platform === "linux"
+        ? "linux"
+        : "other"
+
+/**
+ * Verify one organization selection against the issuer's account context before anything is
+ * published: a locked organization can never be left, a disabled personal account can never be
+ * selected, and a managed organization's policy must verify. Shared by serve and the CLI so a
+ * selection made from either surface obeys the same restrictions.
+ */
+export function verifyOrganizationSelection(
+  org: string | null,
+  signal: AbortSignal,
+  check: () => void = () => signal.throwIfAborted(),
+) {
+  return async (oauth: AccountClient, grant: Grant, policy?: PolicyGrant) => {
+    check()
+    const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
+    if (state.status !== "available")
+      throw new AccountContextError({ reason: state.reason, message: state.message })
+    if (Date.now() >= expiresAt) throw new AccountError("Kilo managed account operation failed", "unavailable")
+    if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
+      throw new AccountContextError({
+        reason: "locked_organization_access_blocked",
+        message: "Access to the required Kilo organization is blocked.",
+      })
+    if (state.lockedOrganizationId && state.lockedOrganizationId !== org)
+      throw new AccountContextError({
+        reason: "organization_locked",
+        message: "This account is restricted to its required organization.",
+      })
+    if (org === null && !state.hasPersonalAccount)
+      throw new AccountContextError({
+        reason: "personal_account_disabled",
+        message: "Personal account access is disabled.",
+      })
+    const enrollment = state.organizations.find((item) => item.id === org)
+    if (
+      org !== null &&
+      (!enrollment || (!state.lockedOrganizationId && !profile?.organizations?.some((item) => item.id === org)))
+    )
+      throw new AccountContextError({
+        reason: "organization_unknown",
+        message: "The selected organization is no longer available.",
+      })
+    if (policy) {
+      const { access: token, expiresAt, origin } = await oauth.policy(policy, signal)
+      const result = await waitForAccount(
+        policies.get({ origin, token, account: grant.sub, organization: policy.org, os: policyOs }),
+        signal,
+      )
+      if (
+        Date.now() >= expiresAt ||
+        result.status !== "ok" ||
+        (enrollment?.managed && !result.entry.policy.managed)
+      )
+        throw new AccountContextError({
+          reason: "policy_unavailable",
+          message: "Could not verify the selected organization's policy. Try again.",
+        })
+    }
+    check()
   }
 }
 

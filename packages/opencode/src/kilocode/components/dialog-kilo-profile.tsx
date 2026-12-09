@@ -57,7 +57,11 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
         {props.profile.name && <text fg={theme.text}>Name: {props.profile.name}</text>}
         {props.profile.email && <text fg={theme.text}>Email: {props.profile.email}</text>}
         <text fg={theme.text}>Team: {teamDisplay}</text>
-        {balanceDisplay && <text fg={theme.text}>Balance: {balanceDisplay}</text>}
+        {balanceDisplay && (
+          <text fg={theme.text}>
+            {props.currentOrgId ? "Personal balance" : "Balance"}: {balanceDisplay}
+          </text>
+        )}
         <box marginTop={1}>
           <box flexDirection="row">
             <text fg={theme.text}>Usage Details: </text>
