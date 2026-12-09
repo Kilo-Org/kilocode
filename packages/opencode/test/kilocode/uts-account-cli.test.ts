@@ -18,6 +18,9 @@ let authorizing: PromiseWithResolvers<void> | undefined
 const grants = new Map<string, { sub: string; sid: string; org?: string }>()
 const subjects = new Map<string, string>()
 const emails = new Map<string, string>()
+const devices = new Map<string, { scope: string; org?: string }>()
+let deviceSubject: string | undefined
+let devicePolicySid: string | undefined
 let revokes = 0
 let inactive = false
 let lockedOrg: string | undefined
@@ -65,14 +68,17 @@ function startIssuer() {
         return new Response("Awaiting organization approval")
       }
       const form = new URLSearchParams(await req.text())
-      if (path === "/device_authorization")
+      if (path === "/device_authorization") {
+        const deviceCode = "code_" + randomUUID()
+        devices.set(deviceCode, { scope: form.get("scope") ?? "", org: form.get("org") ?? undefined })
         return Response.json({
-          device_code: "code_" + randomUUID(),
+          device_code: deviceCode,
           user_code: "BCDF-GHJK",
           verification_uri: issuer + "/device",
           interval: 1,
           expires_in: 60,
         })
+      }
       if (path === "/introspect") {
         const grant = grants.get(form.get("token") ?? "")
         if (!grant || inactive) return Response.json({ active: false })
@@ -94,6 +100,24 @@ function startIssuer() {
       expect(path).toBe("/token")
       expect(req.headers.get("DPoP")).toBeTruthy()
       if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+        const pending = devices.get(form.get("device_code") ?? "")
+        if (!pending) throw new Error("Unknown device code")
+        if (pending.org) {
+          expect(form.get("scope")).toBe(POLICY_SCOPE)
+          if (!deviceSubject) throw new Error("No device subject was configured")
+          const sid = randomUUID()
+          devicePolicySid = sid
+          const refresh =
+            "kilo_rt_" +
+            Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+            randomBytes(32).toString("base64url")
+          grants.set(refresh, { sub: deviceSubject, sid, org: pending.org })
+          return Response.json({
+            ...access(deviceSubject, sid, pending.org),
+            refresh_token: refresh,
+            refresh_token_expires_in: 2_592_000,
+          })
+        }
         expect(form.get("scope")).toBe(PROFILE_SCOPE)
         const sid = randomUUID()
         const sub = "synthetic-" + randomUUID()
@@ -296,12 +320,16 @@ linux("a CLI process can read the selected policy while another waits for browse
   const env = environment(dir)
   const opened = Promise.withResolvers<void>()
   authorizing = opened
-  const selection = Bun.spawn(command(["account", "select-organization", org]), {
-    cwd: dir,
-    env: { ...env, PATH: `${dir}:${env.PATH}` },
-    stdout: "ignore",
-    stderr: "ignore",
-  })
+  const selection = Bun.spawn(
+    ["script", "-qec", command(["account", "select-organization", org]).map(quote).join(" "), "/dev/null"],
+    {
+      cwd: dir,
+      env: { ...env, PATH: `${dir}:${env.PATH}`, DISPLAY: ":0" },
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  )
   try {
     expect(await Promise.race([opened.promise.then(() => true), selection.exited.then(() => false)])).toBe(true)
     const reader = Bun.spawn([process.execPath, "--conditions=browser", "-e", `
@@ -321,7 +349,10 @@ linux("a CLI process can read the selected policy while another waits for browse
     expect(await reader.exited).toBe(0)
     expect(selection.exitCode).toBeNull()
   } finally {
-    selection.kill("SIGTERM")
+    if (selection.exitCode === null) {
+      selection.stdin.write("\x03")
+      selection.stdin.flush()
+    }
     await selection.exited
     authorizing = undefined
   }
@@ -352,6 +383,56 @@ linux("select-organization personal returns to the personal account", async () =
     expect(record.policy).toBeUndefined()
   }, fileCredentials(storeDir))
 }, 60_000)
+
+async function selectOrganizationDevice(dir: string, args: string[]) {
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const storeDir = join(dir, "data", "kilo-uts")
+  let subject = ""
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    subject = record.grant.sub
+  }, fileCredentials(storeDir))
+  const org = randomUUID()
+  // The issuer lists an organization only after it has seen the account's grant for it.
+  grants.set("kilo_rt_known_" + org, { sub: subject, sid: randomUUID(), org })
+  deviceSubject = subject
+  devicePolicySid = undefined
+  try {
+    const selected = await run(dir, ["account", "select-organization", org, ...args])
+    expect(selected.exit).toBe(0)
+    expect(selected.stdout).toContain("Open " + issuer + "/device\nEnter code: BCDF-GHJK")
+    expect(selected.stdout).toContain("Selected Kilo organization " + org)
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      expect(record.policy?.org).toBe(org)
+      expect(record.policy?.sid).toBe(devicePolicySid)
+    }, fileCredentials(storeDir))
+  } finally {
+    deviceSubject = undefined
+    devicePolicySid = undefined
+  }
+}
+
+linux("select-organization chooses the device flow when no terminal is attached", async () => {
+  await selectOrganizationDevice(home("kilo-cli-device-org-auto-"), [])
+}, 60_000)
+
+linux("select-organization accepts an explicit --device flag", async () => {
+  await selectOrganizationDevice(home("kilo-cli-device-org-flag-"), ["--device"])
+}, 60_000)
+
+linux("select-organization refuses the device flag for the personal account", async () => {
+  const rejected = await run(home("kilo-cli-device-personal-"), [
+    "account",
+    "select-organization",
+    "personal",
+    "--device",
+  ])
+  expect(rejected.exit).toBe(1)
+  expect(rejected.stderr).toContain("select-organization <id> [--device]|personal")
+})
 
 linux(
   "profile reports the selected organization and returns to personal after clearing it",

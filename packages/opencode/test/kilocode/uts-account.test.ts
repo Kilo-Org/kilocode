@@ -260,6 +260,119 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
   },
 )
 
+test.each(["match", "wrong-organization", "wrong-subject"] as const)(
+  "device organization selection validates the issued binding: %s",
+  async (binding) => {
+    const org = randomUUID()
+    const policySid = randomUUID()
+    const policyRefresh = refreshOf(policySid)
+    const displayed: unknown[] = []
+    let opened = false
+    let recorded: PolicyGrant | undefined
+    const oauth = client(
+      "development",
+      transport(async (request) => {
+        const form = new URLSearchParams(await request.text())
+        if (request.url === issuer + "/device_authorization") {
+          expect(form.get("client_id")).toBe("kilo-cli")
+          expect(form.get("scope")).toBe(policyScope)
+          expect(form.get("org")).toBe(org)
+          return device()
+        }
+        expect(request.url).toBe(issuer + "/token")
+        if (form.get("grant_type") === "refresh_token") {
+          expect(form.get("refresh_token")).toBe(policyRefresh)
+          expect(form.get("scope")).toBe(policyScope)
+          return tokens(undefined, { scope: policyScope, org, sid: policySid })
+        }
+        expect(form.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+        expect(form.get("device_code")).toBe("device_code")
+        expect(form.get("scope")).toBe(policyScope)
+        expect(form.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        return tokens(policyRefresh, {
+          scope: policyScope,
+          org: binding === "wrong-organization" ? randomUUID() : org,
+          sub: binding === "wrong-subject" ? "other-subject" : sub,
+          sid: policySid,
+        })
+      }),
+      async () => {},
+    )
+    const selected = oauth.acquirePolicy(
+      org,
+      grant,
+      (challenge) => displayed.push(challenge),
+      async () => {
+        opened = true
+      },
+      signal,
+      async (policy) => {
+        recorded = policy
+      },
+      "device",
+    )
+    if (binding !== "match") {
+      await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
+      expect(recorded?.sid).toBe(policySid)
+    } else {
+      const policy = await selected
+      expect(policy.org).toBe(org)
+      expect(policy.sid).toBe(policySid)
+      expect(recorded?.sid).toBe(policySid)
+      expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
+    }
+    expect(opened).toBe(false)
+    expect(displayed).toEqual([
+      { kind: "device", url: issuer + "/device", code: "BCDF-GHJK", expiresAt: expect.any(Number) },
+    ])
+  },
+)
+
+test.each([
+  { error: "access_denied", status: 400, retry: "0", reason: "denied" },
+  { error: "expired_token", status: 400, retry: "0", reason: "expired" },
+] as const)("device organization selection stops on $error", async ({ error, status, retry, reason }) => {
+  const org = randomUUID()
+  let polls = 0
+  let received = false
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url === issuer + "/device_authorization") return device()
+      polls++
+      return failure(error, status, retry)
+    }),
+    async () => {},
+  )
+  const receive = async () => {
+    received = true
+  }
+  await rejects(oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, receive, "device"), { reason })
+  expect(polls).toBe(1)
+  expect(received).toBe(false)
+})
+
+test("organization browser launch failure points at the organization device flow", async () => {
+  const org = randomUUID()
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+  )
+  const open = async () => {
+    throw new Error("no browser handler")
+  }
+  await rejects(
+    oauth.acquirePolicy(org, grant, () => {}, open, signal, async () => {}),
+    new RegExp("Could not open the browser; run account select-organization " + org + " --device instead"),
+  )
+  expect(requests).toEqual([])
+})
+
 test("browser launch failure is reported instead of starting an undisclosed device flow", async () => {
   const requests: string[] = []
   const oauth = client("development", transport((request) => {

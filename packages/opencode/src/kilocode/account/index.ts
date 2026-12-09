@@ -7,9 +7,12 @@ import { enroll, localAccount, revokeAccount, selectPolicyOrganization, verifyOr
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
   const usage =
-    "Usage: " + binary + " account login [--device] | select-organization <id>|personal | status | profile | logout"
+    "Usage: " +
+    binary +
+    " account login [--device] | select-organization <id> [--device]|personal | status | profile | logout"
   const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
+  const device = action === "select-organization" && org !== undefined && rest.length === 1 && rest[0] === "--device"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
     console.log(usage)
     return 0
@@ -18,10 +21,10 @@ export async function runAccount(args: string[], binary: string): Promise<number
     command !== "account" ||
     !action ||
     !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
-    rest.length ||
     (action === "select-organization"
       ? !org && !personal
-      : option !== undefined && (action !== "login" || option !== "--device"))
+      : option !== undefined && (action !== "login" || option !== "--device")) ||
+    (rest.length !== 0 && !device)
   ) {
     console.error(usage)
     return 1
@@ -36,10 +39,14 @@ export async function runAccount(args: string[], binary: string): Promise<number
       await selectPolicyOrganization(
         localAccount,
         org ?? null,
-        () => console.log("Complete organization selection in your browser."),
+        (challenge) => {
+          if (challenge.kind === "browser") console.log("Complete organization selection in your browser.")
+          else console.log("Open " + challenge.url + "\nEnter code: " + challenge.code)
+        },
         openAccountBrowser,
         signal,
         verifyOrganizationSelection(org ?? null, signal),
+        org ? loginFlow(device, process.stdin.isTTY && process.stdout.isTTY) : "browser",
       )
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0
