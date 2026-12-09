@@ -186,15 +186,16 @@ const layer = Layer.effect(
       const untitled = !!before && SessionTitle.isUntitled(before)
       const call: RenameCall = {}
       yield* inner.generate(sessionID, options).pipe(Effect.provideService(RenameTracker, call))
+      const after = yield* store.get(sessionID)
+      if (!after) return
       if (manual) {
         if (call.committed || !untitled) yield* kv.set(key(sessionID), { status: "done" })
         return
       }
       if (!untitled || !call.committed) return
       yield* kv.set(key(sessionID), { status: "initial", title: call.committed })
-      const after = yield* store.get(sessionID)
       // If the turn already succeeded while Pass 1 was in flight, evaluate refinement immediately.
-      if (after && isSucceededIdle(after)) yield* maybeRefine(sessionID)
+      if (isSucceededIdle(after)) yield* maybeRefine(sessionID)
     })
 
     return SessionTitle.Service.of({ generate })

@@ -134,6 +134,7 @@ describe("KiloSessionTitle.shouldRefine", () => {
 let requests: LLMRequest[] = []
 let replies: string[] = []
 let onStream: ((request: LLMRequest) => Effect.Effect<void>) | undefined
+let onStoreGet: ((sessionID: Session.ID, session: Session.Info | undefined) => Effect.Effect<void>) | undefined
 const model = LanguageModel.make({
   id: "title-model",
   provider: "test",
@@ -182,6 +183,22 @@ const smallModels = Layer.mock(Model.Service, {
   get: () => Effect.succeed(undefined),
 })
 
+const wrappedStore = SessionStore.node.mapLayer((native) =>
+  Layer.effect(
+    SessionStore.Service,
+    Effect.gen(function* () {
+      const store = yield* SessionStore.Service
+      return SessionStore.Service.of({
+        ...store,
+        get: (sessionID) =>
+          store.get(sessionID).pipe(
+            Effect.tap((session) => (onStoreGet ? onStoreGet(sessionID, session) : Effect.void)),
+          ),
+      })
+    }),
+  ).pipe(Layer.provide(native)),
+)
+
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
@@ -195,6 +212,7 @@ const it = testEffect(
       SessionTitle.node,
     ]),
     [
+      SessionStore.node.replace(wrappedStore),
       SessionTitle.node.replace(KiloSessionTitle.node),
       llmClient.replace(client),
       Model.node.replace(smallModels),
@@ -333,6 +351,7 @@ beforeEach(() => {
   requests = []
   replies = []
   onStream = undefined
+  onStoreGet = undefined
 })
 
 describe("KiloSessionTitle.node", () => {
@@ -529,7 +548,7 @@ describe("KiloSessionTitle.node", () => {
     }),
   )
 
-  it.effect("does not overwrite a manual rename that races Pass 2 before refinement commits", () =>
+  it.effect("does not overwrite a manual rename that lands between runRefinement and inner.generate", () =>
     Effect.gen(function* () {
       yield* enableTitleAgent
       replies = ["Greeting", "Refined should abort"]
@@ -544,21 +563,66 @@ describe("KiloSessionTitle.node", () => {
       yield* title.generate(sessionID)
       expect((yield* store.get(sessionID))?.title).toBe("Greeting")
 
-      const pass2Started = yield* Deferred.make<void>()
-      const pass2Release = yield* Deferred.make<void>()
-      onStream = () => Deferred.succeed(pass2Started, undefined).pipe(Effect.andThen(Deferred.await(pass2Release)))
+      // Hit the exact gap between runRefinement's title check (read #2) and inner.generate's read (read #3)
+      // so upstream's own CAS sees current.title === session.title and wrapBus's expectedTitle guard must abort.
+      let gets = 0
+      const pass2Finished = yield* Deferred.make<void>()
+      onStoreGet = (id) => {
+        if (id !== sessionID) return Effect.void
+        gets++
+        if (gets === 2) {
+          return bus.publish(SessionEvent.Renamed, { sessionID, title: "User title before inner.generate" }).pipe(
+            Effect.asVoid,
+          )
+        }
+        return Effect.void
+      }
+      onStream = () => Deferred.succeed(pass2Finished, undefined).pipe(Effect.asVoid)
 
       yield* addUserMessage(sessionID, "second turn")
       yield* addUserMessage(sessionID, "third turn")
       yield* completeTurn(sessionID)
-      yield* Deferred.await(pass2Started)
-
-      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "User title during Pass 2" })
-      yield* Deferred.succeed(pass2Release, undefined)
+      yield* Deferred.await(pass2Finished)
       yield* Effect.yieldNow
       yield* Effect.yieldNow
 
-      expect((yield* store.get(sessionID))?.title).toBe("User title during Pass 2")
+      expect(requests).toHaveLength(2)
+      expect((yield* store.get(sessionID))?.title).toBe("User title before inner.generate")
+    }),
+  )
+
+  it.effect("does not recreate KV state when a session is deleted while manual regeneration is in flight", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["Greeting", "Should not persist"]
+      const sessionID = Session.ID.make("ses_title_delete_inflight")
+      yield* insertSession(sessionID)
+
+      const bus = yield* Bus.Service
+      const kv = yield* KV.Service
+      const title = yield* SessionTitle.Service
+
+      yield* addUserMessage(sessionID, "hi")
+      yield* title.generate(sessionID)
+      expect(yield* kv.get(`kilo:session-title:${sessionID}`)).toEqual({
+        status: "initial",
+        title: "Greeting",
+      })
+
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      onStream = () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+
+      const manual = yield* title.generate(sessionID, { source: "manual" }).pipe(Effect.forkScoped)
+      yield* Deferred.await(started)
+
+      yield* bus.publish(SessionEvent.Deleted, { sessionID })
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(manual)
+
+      expect(yield* kv.get(`kilo:session-title:${sessionID}`)).toBeUndefined()
     }),
   )
 
