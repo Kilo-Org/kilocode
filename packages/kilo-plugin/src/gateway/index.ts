@@ -840,14 +840,14 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     // Custom auto routers (ADR 0005) run in the resolved account scope and see the catalog of this location.
     const routerAccount = () => {
       const account = activeAccount()
-      return account
-        ? {
-            server: account.server,
-            token: account.token,
-            organizationID: account.organizationID,
-            version: ctx.app.version,
-          }
-        : undefined
+      if (!account) return undefined
+      return {
+        server: account.server,
+        baseURL: account.baseURL,
+        token: account.token,
+        organizationID: account.organizationID,
+        version: ctx.app.version,
+      }
     }
     // Routers pick a chat model for a session; the provider also registers image models, which are not candidates.
     const catalogModels = ctx.model.list().pipe(

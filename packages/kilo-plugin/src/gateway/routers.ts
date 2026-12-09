@@ -164,7 +164,7 @@ type RouterMethod = Extract<keyof Methods, `routers.${string}` | "autoModel.prev
 type RouterContext = RpcCallContext<(typeof KiloGatewayRpc.Definition.methods)["routers.list"]>
 
 export interface HandlerInput {
-  readonly account: () => KiloCustomRouter.Account | undefined
+  readonly account: () => (KiloCustomRouter.Account & { readonly baseURL?: string }) | undefined
   readonly models: Effect.Effect<readonly Model.Info[]>
   readonly provider: EvalConfigInput["provider"]
   readonly credential: EvalConfigInput["credential"]
@@ -244,10 +244,7 @@ export function handlers(input: HandlerInput): Pick<Methods, RouterMethod | "aut
       call(context, (account) => KiloCustomRouter.evalResult(account, args.result)),
     ...GatewayAutoPreview.handlers({
       models: input.models,
-      scope: () => {
-        const account = input.account()
-        return account ? `${account.server}:${account.organizationID ?? ""}:${account.token}` : "anonymous"
-      },
+      target: () => GatewayAutoPreview.legacyTarget(input.account),
     }),
   }
 }

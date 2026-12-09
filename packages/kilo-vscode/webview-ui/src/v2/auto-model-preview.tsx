@@ -205,7 +205,7 @@ export function AutoModelPreviewCard(props: {
 
         <Show when={!props.loading && props.error}>
           <div class="auto-model-preview-error" role="alert">
-            <span>{language.t("autoModel.preview.error")}</span>
+            <span>{props.error || language.t("autoModel.preview.error")}</span>
             <Show when={props.onRetry}>
               {(retry) => (
                 <Button size="small" variant="secondary" onClick={() => retry()()}>
@@ -228,7 +228,9 @@ export function AutoModelPreviewCard(props: {
               <div class="auto-model-preview-box auto-model-preview-task">
                 <div class="auto-model-preview-micro">{language.t("autoModel.preview.taskCategory")}</div>
                 <div class="auto-model-preview-task-title">{data().task.category}</div>
-                <div class="auto-model-preview-task-summary">{data().task.summary}</div>
+                <Show when={data().task.summary}>
+                  <div class="auto-model-preview-task-summary">{data().task.summary}</div>
+                </Show>
               </div>
 
               <AttributesSection attributes={data().attributes} defaultOpen={props.defaultAttributesOpen} />
@@ -239,16 +241,43 @@ export function AutoModelPreviewCard(props: {
                     profile: profileLabel(language, data().profile),
                   })}
                 </div>
-                <div class="auto-model-preview-selection-row">
-                  <span class="auto-model-preview-selection-name">{data().selection.modelName}</span>
-                  <span class="auto-model-preview-badge auto-model-preview-badge--predicted">
-                    {language.t("autoModel.preview.badge.predicted")}
-                  </span>
-                </div>
-                <p class="auto-model-preview-rationale">{data().selection.rationale}</p>
+                <Show
+                  when={data().selection}
+                  fallback={
+                    <>
+                      <div class="auto-model-preview-selection-row">
+                        <span class="auto-model-preview-selection-name auto-model-preview-selection-name--unavailable">
+                          {language.t("autoModel.preview.badge.unavailable")}
+                        </span>
+                        <span class="auto-model-preview-badge auto-model-preview-badge--unavailable">
+                          {language.t("autoModel.preview.badge.unavailable")}
+                        </span>
+                      </div>
+                      <p class="auto-model-preview-rationale">
+                        {language.t("autoModel.preview.unavailableDescription")}
+                      </p>
+                    </>
+                  }
+                >
+                  {(selection) => (
+                    <>
+                      <div class="auto-model-preview-selection-row">
+                        <span class="auto-model-preview-selection-name">{selection().modelName}</span>
+                        <span class="auto-model-preview-badge auto-model-preview-badge--predicted">
+                          {language.t("autoModel.preview.badge.predicted")}
+                        </span>
+                      </div>
+                      <Show when={selection().rationale}>
+                        {(rationale) => <p class="auto-model-preview-rationale">{rationale()}</p>}
+                      </Show>
+                    </>
+                  )}
+                </Show>
               </div>
 
-              <CandidatesTable candidates={data().candidates} />
+              <Show when={data().candidates.length > 0}>
+                <CandidatesTable candidates={data().candidates} />
+              </Show>
 
               <Show when={data().recommendation}>
                 {(recommendation) => (

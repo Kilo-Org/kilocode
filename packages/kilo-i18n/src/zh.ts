@@ -246,6 +246,8 @@ export const dict = {
   "autoModel.preview.predictedSelection": "预测选择 · {{profile}}",
   "autoModel.preview.badge.predicted": "预测",
   "autoModel.preview.badge.current": "当前",
+  "autoModel.preview.badge.unavailable": "不可用",
+  "autoModel.preview.unavailableDescription": "当前账户或组织的路由策略下没有符合条件的可用模型。",
   "autoModel.preview.table.candidate": "候选模型",
   "autoModel.preview.table.estCost": "预估费用",
   "autoModel.preview.table.taskFit": "任务匹配度",

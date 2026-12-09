@@ -268,6 +268,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Verwachte selectie · {{profile}}",
   "autoModel.preview.badge.predicted": "Verwacht",
   "autoModel.preview.badge.current": "Huidig",
+  "autoModel.preview.badge.unavailable": "Niet beschikbaar",
+  "autoModel.preview.unavailableDescription":
+    "Er is geen geschikt model beschikbaar voor het huidige routeringsbeleid van je account of organisatie.",
   "autoModel.preview.table.candidate": "Kandidaat",
   "autoModel.preview.table.estCost": "Gesch. kosten",
   "autoModel.preview.table.taskFit": "Geschiktheid",

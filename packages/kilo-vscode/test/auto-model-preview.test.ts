@@ -41,8 +41,8 @@ import type { AutoModelPreviewTelemetryPayload } from "../src/shared/auto-model-
 const SAMPLE: KiloGatewayRpc.AutoModelPreviewResult = {
   profile: "efficient",
   task: {
-    category: "Code refactoring & tests",
-    summary: "Updating existing code and adding test coverage",
+    category: "Implementation · Feature Development",
+    summary: "Adding user-facing or system-facing behavior with product or runtime impact.",
   },
   attributes: {
     contextComplexity: "Medium",
@@ -54,30 +54,11 @@ const SAMPLE: KiloGatewayRpc.AutoModelPreviewResult = {
   selection: {
     modelID: "anthropic/claude-sonnet-4.6",
     modelName: "Claude Sonnet",
-    rationale: "A good fit for a focused code change: strong coding performance at a lower estimated cost.",
+    rationale: null,
   },
-  candidates: [
-    {
-      modelID: "anthropic/claude-sonnet-4.6",
-      modelName: "Claude Sonnet",
-      estimatedCostUsd: 0.04,
-      taskFit: "high",
-      predicted: true,
-    },
-    {
-      modelID: "anthropic/claude-opus-4.6",
-      modelName: "Claude Opus",
-      estimatedCostUsd: 0.16,
-      taskFit: "very_high",
-      predicted: false,
-      current: true,
-    },
-  ],
-  recommendation: {
-    suggestedProfile: "frontier",
-    reason: "for this security-sensitive change if you value the extra task fit over the higher estimated cost.",
-  },
-  illustrative: true,
+  candidates: [],
+  recommendation: null,
+  illustrative: false,
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -165,7 +146,7 @@ describe("createAutoModelPreview controller", () => {
       await flush()
 
       expect(controller.loading()).toBe(false)
-      expect(controller.result()?.selection.modelName).toBe("Claude Sonnet")
+      expect(controller.result()?.selection?.modelName).toBe("Claude Sonnet")
       expect(calls).toHaveLength(1)
       expect(calls[0]?.currentModel?.name).toBe("Claude Opus 4.6")
       expect(calls[0]?.profile).toBeUndefined()
@@ -227,7 +208,38 @@ describe("createAutoModelPreview controller", () => {
       controller.refresh()
       await flush()
       expect(controller.error()).toBeUndefined()
-      expect(controller.result()?.task.category).toBe("Code refactoring & tests")
+      expect(controller.result()?.task.category).toBe("Implementation · Feature Development")
+    })
+
+    dispose?.()
+  })
+
+  test("supports live responses with selection: null (Unavailable) and caches them", async () => {
+    let calls = 0
+    let dispose: (() => void) | undefined
+
+    await createRoot(async (cleanup) => {
+      dispose = cleanup
+      const controller = createAutoModelPreview({
+        request: async () => {
+          calls++
+          return { ...SAMPLE, selection: null }
+        },
+        draft: () => ({ text: "Refactor auth helper", goal: false }),
+        model: () => ({ providerID: "kilo", id: "kilo-auto/frontier" }),
+        models: () => [],
+        agent: () => "code",
+        disabled: () => false,
+      })
+
+      controller.toggle()
+      await flush()
+      expect(controller.result()?.selection).toBeNull()
+      expect(controller.result()?.illustrative).toBe(false)
+
+      controller.toggle()
+      controller.toggle()
+      expect(calls).toBe(1)
     })
 
     dispose?.()
@@ -291,7 +303,7 @@ describe("createAutoModelPreview controller", () => {
         outcome: "success",
         modelKind: "auto_efficient",
         profile: "efficient",
-        illustrative: true,
+        illustrative: false,
       })
     })
 

@@ -265,6 +265,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Tahmini seçim · {{profile}}",
   "autoModel.preview.badge.predicted": "Tahmini",
   "autoModel.preview.badge.current": "Mevcut",
+  "autoModel.preview.badge.unavailable": "Kullanılamıyor",
+  "autoModel.preview.unavailableDescription":
+    "Mevcut hesabınızın veya kuruluşunuzun yönlendirme politikası için uygun bir model bulunmuyor.",
   "autoModel.preview.table.candidate": "Aday",
   "autoModel.preview.table.estCost": "Tah. maliyet",
   "autoModel.preview.table.taskFit": "Görev uyumu",

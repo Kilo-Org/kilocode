@@ -1,23 +1,51 @@
 export * as GatewayAutoPreview from "./auto-preview.js"
 
 import { createHash } from "node:crypto"
-import { KiloAutoPreview } from "@kilocode/gateway-core"
-import type { RpcHandlers } from "@opencode/plugin/effect/rpc"
+import { KiloAutoPreview, KiloHeaders, type KiloCustomRouter } from "@kilocode/gateway-core"
+import type { RpcCallContext, RpcHandlers } from "@opencode/plugin/effect/rpc"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import type { Model } from "@opencode/schema/model"
 import { Cause, Deferred, Effect, Exit } from "effect"
 
 type Methods = RpcHandlers<typeof KiloGatewayRpc.Definition>
+type PreviewContext = RpcCallContext<(typeof KiloGatewayRpc.Definition.methods)["autoModel.preview"]>
 
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000
 export const DEFAULT_CACHE_MAX_ENTRIES = 100
 
+export interface LiveTarget {
+  readonly scope: string
+  readonly url: string
+  readonly headers: Record<string, string>
+  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>
+}
+
+export interface ManagedTargetInput {
+  readonly baseURL: string
+  readonly headers: Record<string, string>
+  readonly gatewayFetch?: (accountVersion: string, url: string, init: RequestInit) => Promise<Response>
+  readonly readStatusWithOrg: Effect.Effect<{
+    readonly status: { readonly state: string; readonly version?: string | null }
+    readonly organizationID: string | null
+  }>
+  readonly usablePersonal: (version: string, organizationID: string | null) => Effect.Effect<boolean>
+  readonly readFailure: (error: unknown) => "failed" | "unauthorized" | "not_available_in_this_mode"
+}
+
+export interface PreviewComputeInput {
+  readonly prompt: string
+  readonly profile: KiloAutoPreview.Profile
+  readonly target: LiveTarget | undefined
+}
+
 export interface HandlerInput {
   readonly models: Effect.Effect<readonly Model.Info[]>
-  /** Identifies the active Gateway account/org/catalog epoch; changing it clears cached previews. */
+  /** Resolves the authenticated Gateway preview target; returning `undefined` refuses as `unauthorized`. */
+  readonly target?: () => Effect.Effect<LiveTarget | undefined, KiloAutoPreview.PreviewError>
+  /** Identifies the active Gateway scope when `compute` is overridden in tests. */
   readonly scope?: () => string
-  /** Computes a preview on cache miss. Defaults to the local illustrative stub until Cloud ships. */
-  readonly compute?: (input: KiloAutoPreview.PreviewInput) => Effect.Effect<KiloAutoPreview.PreviewResult, Error>
+  /** Computes a preview on cache miss. Defaults to the live `POST /api/v1/auto-routing/preview` request. */
+  readonly compute?: (input: PreviewComputeInput) => Effect.Effect<KiloAutoPreview.PreviewResult, Error>
   readonly maxEntries?: number
   readonly ttlMs?: number
   readonly now?: () => number
@@ -28,22 +56,13 @@ interface CacheEntry {
   readonly expiresAt: number
 }
 
-function cacheKey(scope: string, payload: KiloAutoPreview.PreviewInput): string {
+function cacheKey(scope: string, prompt: string, profile: KiloAutoPreview.Profile): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
         scope,
-        prompt: payload.prompt,
-        agent: payload.agent ?? null,
-        profile: payload.profile ?? null,
-        currentModel: payload.currentModel
-          ? {
-              providerID: payload.currentModel.providerID,
-              id: payload.currentModel.id,
-              name: payload.currentModel.name ?? null,
-              cost: payload.currentModel.cost ?? null,
-            }
-          : null,
+        prompt: KiloAutoPreview.normalizePrompt(prompt),
+        profile,
       }),
     )
     .digest("hex")
@@ -90,15 +109,112 @@ function createCache(opts: { readonly maxEntries: number; readonly ttlMs: number
   return { inflight, syncScope, get, set }
 }
 
+function resolveModelName(models: readonly Model.Info[], modelID: string): string | undefined {
+  return (
+    models.find((item) => item.providerID === "kilo" && item.id === modelID)?.name ??
+    models.find((item) => item.id === modelID)?.name
+  )
+}
+
+function toRpcError(context: PreviewContext, err: Error) {
+  if (err instanceof KiloAutoPreview.PreviewError) {
+    if (err.kind === "unauthorized") return context.error("unauthorized", err.message)
+    if (err.kind === "not_available_in_this_mode") return context.error("not_available_in_this_mode", err.message)
+  }
+  return context.error("failed", err.message)
+}
+
+export function legacyTarget(
+  readAccount: () => (KiloCustomRouter.Account & { readonly baseURL?: string }) | undefined,
+): Effect.Effect<LiveTarget | undefined, KiloAutoPreview.PreviewError> {
+  return Effect.sync(() => {
+    const account = readAccount()
+    if (!account?.token) return undefined
+    const url = KiloAutoPreview.previewUrl(account.baseURL ?? account.server)
+    return {
+      scope: `legacy:${url}:${account.organizationID ?? ""}:${account.token}`,
+      url,
+      headers: {
+        ...KiloHeaders.provider({
+          version: account.version ?? "unknown",
+          organizationID: account.organizationID,
+        }),
+        authorization: `Bearer ${account.token}`,
+      },
+    }
+  })
+}
+
+export function managedTarget(
+  input: ManagedTargetInput,
+): Effect.Effect<LiveTarget | undefined, KiloAutoPreview.PreviewError> {
+  return Effect.gen(function* () {
+    const run = input.gatewayFetch
+    if (!run) {
+      return yield* Effect.fail(
+        new KiloAutoPreview.PreviewError(
+          "not_available_in_this_mode",
+          "Auto Model preview is not available in this account mode.",
+        ),
+      )
+    }
+    const { status, organizationID } = yield* input.readStatusWithOrg
+    if (status.state !== "signed_in" || !status.version) return undefined
+    if (!(yield* input.usablePersonal(status.version, organizationID))) return undefined
+    const version = status.version
+    return {
+      scope: `managed:${input.baseURL}:${version}:${organizationID ?? ""}`,
+      url: `${input.baseURL}${KiloAutoPreview.PREVIEW_PATH}`,
+      headers: input.headers,
+      fetch: async (url, init) => {
+        try {
+          return await run(version, url, init)
+        } catch (error) {
+          const kind = input.readFailure(error)
+          if (kind === "unauthorized") {
+            throw new KiloAutoPreview.PreviewError("unauthorized", "Sign in again to preview Auto Model selection.")
+          }
+          if (kind === "not_available_in_this_mode") {
+            throw new KiloAutoPreview.PreviewError(
+              "not_available_in_this_mode",
+              "Auto Model preview is not available in this account mode.",
+            )
+          }
+          throw new KiloAutoPreview.PreviewError("unavailable", "Auto Model preview is temporarily unavailable.")
+        }
+      },
+    }
+  })
+}
+
 export function handlers(input: HandlerInput): Pick<Methods, "autoModel.preview"> {
-  const compute = input.compute ?? ((payload) => Effect.sync(() => KiloAutoPreview.preview(payload)))
+  const defaultCompute = (payload: PreviewComputeInput) =>
+    Effect.gen(function* () {
+      const target = payload.target
+      if (!target) {
+        return yield* Effect.fail(
+          new KiloAutoPreview.PreviewError("unauthorized", "Sign in to Kilo Gateway to preview Auto Model selection."),
+        )
+      }
+      const models = yield* input.models
+      return yield* KiloAutoPreview.request({
+        url: target.url,
+        headers: target.headers,
+        prompt: payload.prompt,
+        profile: payload.profile,
+        fetch: target.fetch,
+        resolveModelName: (modelID) => resolveModelName(models, modelID),
+      })
+    })
+
+  const compute = input.compute ?? defaultCompute
   const cache = createCache({
     maxEntries: input.maxEntries ?? DEFAULT_CACHE_MAX_ENTRIES,
     ttlMs: input.ttlMs ?? DEFAULT_CACHE_TTL_MS,
     now: input.now ?? Date.now,
   })
 
-  const run = (key: string, scope: string, payload: KiloAutoPreview.PreviewInput) =>
+  const run = (key: string, scope: string, payload: PreviewComputeInput) =>
     Effect.gen(function* () {
       const cached = cache.get(key)
       if (cached) return cached
@@ -128,37 +244,25 @@ export function handlers(input: HandlerInput): Pick<Methods, "autoModel.preview"
   return {
     "autoModel.preview": (args, context) =>
       Effect.gen(function* () {
-        const prompt = args.prompt.trim()
+        const prompt = KiloAutoPreview.normalizePrompt(args.prompt)
         if (!prompt)
           return yield* Effect.fail(context.error("failed", "Prompt is required to preview Auto Model selection"))
-        const current = args.currentModel ? yield* resolveCurrentModel(args.currentModel, input.models) : undefined
-        const payload: KiloAutoPreview.PreviewInput = {
-          prompt,
-          ...(args.agent ? { agent: args.agent } : {}),
-          ...(current ? { currentModel: current } : {}),
-          ...(args.profile ? { profile: args.profile } : {}),
+        const resolved = input.target
+          ? yield* input.target().pipe(Effect.mapError((err) => toRpcError(context, err)))
+          : undefined
+        if (!input.compute && !resolved) {
+          return yield* Effect.fail(
+            context.error("unauthorized", "Sign in to Kilo Gateway to preview Auto Model selection."),
+          )
         }
-        const scope = cache.syncScope(input.scope?.() ?? "")
-        return yield* run(cacheKey(scope, payload), scope, payload).pipe(
-          Effect.mapError((err) => context.error("failed", err.message)),
+        const profile = KiloAutoPreview.resolveProfile({
+          ...(args.profile ? { profile: args.profile } : {}),
+          ...(args.currentModel ? { currentModel: args.currentModel } : {}),
+        })
+        const scope = cache.syncScope(resolved?.scope ?? input.scope?.() ?? "")
+        return yield* run(cacheKey(scope, prompt, profile), scope, { prompt, profile, target: resolved }).pipe(
+          Effect.mapError((err) => toRpcError(context, err)),
         )
       }),
   }
-}
-
-function resolveCurrentModel(
-  ref: NonNullable<KiloGatewayRpc.AutoModelPreviewInput["currentModel"]>,
-  models: Effect.Effect<readonly Model.Info[]>,
-) {
-  return Effect.gen(function* () {
-    const list = yield* models
-    const found = list.find((item) => item.providerID === ref.providerID && item.id === ref.id)
-    const cost = found?.cost.find((item) => item.tier === undefined) ?? found?.cost[0]
-    return {
-      providerID: ref.providerID,
-      id: ref.id,
-      ...(ref.name ?? found?.name ? { name: ref.name ?? found?.name } : {}),
-      ...(cost ? { cost: { input: cost.input, output: cost.output } } : {}),
-    }
-  })
 }

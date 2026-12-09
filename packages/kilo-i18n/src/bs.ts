@@ -268,6 +268,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Predviđeni izbor · {{profile}}",
   "autoModel.preview.badge.predicted": "Predviđeno",
   "autoModel.preview.badge.current": "Trenutni",
+  "autoModel.preview.badge.unavailable": "Nedostupno",
+  "autoModel.preview.unavailableDescription":
+    "Nijedan odgovarajući model nije dostupan za trenutnu politiku usmjeravanja vašeg računa ili organizacije.",
   "autoModel.preview.table.candidate": "Kandidat",
   "autoModel.preview.table.estCost": "Procijenjeni trošak",
   "autoModel.preview.table.taskFit": "Prikladnost",

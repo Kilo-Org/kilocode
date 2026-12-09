@@ -1,10 +1,36 @@
-// Placeholder Auto Model preview classifier until the Cloud preview endpoint ships.
-// Keeps the exact contract shape of `KiloGatewayRpc.AutoModelPreviewResult` so the plugin can
-// swap this local stub for a Cloud request without changing clients.
+// Live Auto Model draft preview client and classifier taxonomy adapter.
+// Mirrors `POST /api/v1/auto-routing/preview` (Kilo-Org/cloud#13808) and the taxonomy projection
+// in `apps/web/src/lib/auto-model-preview/gateway-client.ts` (Kilo-Org/cloud#13795).
+
+import { Effect, Option, Schema } from "effect"
+import { KiloServer } from "./server.js"
+
+export const PREVIEW_PATH = "/auto-routing/preview"
+export const MAX_PROMPT_CHARS = 8_000
+export const DEFAULT_TIMEOUT_MS = 10_000
 
 export type Profile = "efficient" | "frontier"
 export type RiskLevel = "low" | "medium" | "high"
 export type TaskFit = "low" | "medium" | "high" | "very_high"
+
+export type PreviewErrorKind =
+  | "unauthorized"
+  | "not_available_in_this_mode"
+  | "rate_limited"
+  | "payment_required"
+  | "forbidden"
+  | "invalid"
+  | "unavailable"
+
+export class PreviewError extends Error {
+  readonly kind: PreviewErrorKind
+
+  constructor(kind: PreviewErrorKind, message: string) {
+    super(message)
+    this.name = "AutoPreviewError"
+    this.kind = kind
+  }
+}
 
 export interface CurrentModel {
   readonly providerID: string
@@ -50,6 +76,12 @@ export interface PreviewRecommendation {
   readonly reason: string
 }
 
+export interface PreviewSelection {
+  readonly modelID: string
+  readonly modelName: string
+  readonly rationale: string | null
+}
+
 export interface PreviewResult {
   readonly profile: Profile
   readonly task: {
@@ -57,331 +89,322 @@ export interface PreviewResult {
     readonly summary: string
   }
   readonly attributes: PreviewAttributes
-  readonly selection: {
-    readonly modelID: string
-    readonly modelName: string
-    readonly rationale: string
-  }
+  readonly selection: PreviewSelection | null
   readonly candidates: readonly PreviewCandidate[]
   readonly recommendation: PreviewRecommendation | null
   readonly illustrative: boolean
 }
 
-interface CandidateSeed {
-  readonly modelID: string
-  readonly modelName: string
-  readonly matchers: readonly string[]
-  readonly estimatedCostUsd: number
-  readonly taskFit: TaskFit
+export const GatewayPreviewResponse = Schema.Struct({
+  model: Schema.NullOr(Schema.String),
+  taskType: Schema.String,
+  subtaskType: Schema.String,
+  classifierAttributes: Schema.Struct({
+    contextComplexity: Schema.Literals(["small", "medium", "large"]),
+    reasoningComplexity: Schema.Literals(["low", "medium", "high"]),
+    riskLevel: Schema.Literals(["low", "medium", "high"]),
+    executionMode: Schema.Literals(["answer_only", "code_change", "command_execution", "multi_step_project"]),
+    requiresTools: Schema.Boolean,
+  }),
+})
+export type GatewayPreviewResponse = typeof GatewayPreviewResponse.Type
+
+const decodeGatewayResponse = Schema.decodeUnknownOption(GatewayPreviewResponse)
+
+const CONTEXT_COMPLEXITY_LABELS: Record<
+  GatewayPreviewResponse["classifierAttributes"]["contextComplexity"],
+  string
+> = {
+  small: "Small",
+  medium: "Medium",
+  large: "Large",
 }
 
-interface Scenario {
-  readonly task: {
-    readonly category: string
-    readonly summary: string
-  }
-  readonly attributes: PreviewAttributes
-  readonly tokens: { readonly input: number; readonly output: number }
-  readonly efficientID: string
-  readonly frontierID: string
-  readonly efficientRationale: string
-  readonly frontierRationale: string
-  readonly candidates: readonly CandidateSeed[]
-  readonly efficientRecommendation: PreviewRecommendation
-  readonly frontierRecommendation: PreviewRecommendation
+const REASONING_COMPLEXITY_LABELS: Record<
+  GatewayPreviewResponse["classifierAttributes"]["reasoningComplexity"],
+  string
+> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
 }
 
-const SONNET = "anthropic/claude-sonnet-4.6"
-const OPUS = "anthropic/claude-opus-4.6"
-const FLASH = "google/gemini-2.5-flash"
-
-const MATCHERS: Record<string, readonly string[]> = {
-  [SONNET]: ["claude-sonnet", "sonnet"],
-  [OPUS]: ["claude-opus", "opus"],
-  [FLASH]: ["gemini-2.5-flash", "gemini-flash", "flash"],
+const EXECUTION_MODE_LABELS: Record<
+  GatewayPreviewResponse["classifierAttributes"]["executionMode"],
+  string
+> = {
+  answer_only: "Answer only",
+  code_change: "Code change",
+  command_execution: "Command execution",
+  multi_step_project: "Multi-step project",
 }
 
-function candidate(modelID: string, modelName: string, estimatedCostUsd: number, taskFit: TaskFit): CandidateSeed {
-  return { modelID, modelName, matchers: MATCHERS[modelID] ?? [modelID], estimatedCostUsd, taskFit }
+interface SubtypeEntry {
+  readonly label: string
+  readonly description: string
 }
 
-const SECURITY_PATTERN =
-  /\b(auth|authentication|authorize|authorization|token|jwt|oauth|password|secret|credential|crypto|encrypt|permission|rbac|security|csrf|xss)\b/i
-const ARCHITECTURE_PATTERN =
-  /\b(architect|architecture|migrate|migration|schema|distributed|concurrency|multi-?file|rewrite|redesign|system design)\b/i
-const DEBUG_PATTERN =
-  /\b(bug|fix|crash|error|exception|failing|failure|broken|stack trace|debug|race condition|regression|investigate)\b/i
-const QUESTION_PATTERN =
-  /^\s*(what|why|how|explain|describe|summarize|list|compare|where|when|does|is|can)\b|\b(readme|docs|documentation|typo|comment)\b/i
-const REFACTOR_TEST_PATTERN = /\b(refactor|test|tests|unit test|coverage|helper|cleanup)\b/i
+interface TaskEntry {
+  readonly label: string
+  readonly description: string
+  readonly subtypes: Record<string, SubtypeEntry>
+}
 
-function securityScenario(prompt: string): Scenario {
-  const auth = /\b(auth|authentication|token|jwt|oauth|password|credential)\b/i.test(prompt)
-  const refactorOrTest = REFACTOR_TEST_PATTERN.test(prompt)
+// Mirror of `packages/auto-routing-contracts/src/classifier/taxonomy.json` (version 1) in Kilo-Org/cloud.
+const TASK_TAXONOMY: Record<string, TaskEntry> = {
+  implementation: {
+    label: "Implementation",
+    description:
+      "The user wants new or changed functionality, code, tests, or generated artifacts that add behavior or capability.",
+    subtypes: {
+      feature_development: {
+        label: "Feature Development",
+        description: "Adding user-facing or system-facing behavior with product or runtime impact.",
+      },
+      code_generation: {
+        label: "Code Generation",
+        description:
+          "Creating code, schemas, config, or structured artifacts from a clear specification where integration complexity is limited.",
+      },
+      test_creation: {
+        label: "Test Creation",
+        description: "Adding new tests, fixtures, or validation coverage for behavior that is not primarily broken.",
+      },
+    },
+  },
+  debugging: {
+    label: "Debugging",
+    description: "The user wants to understand, reproduce, or fix broken, failing, flaky, or unexpected behavior.",
+    subtypes: {
+      bug_fixing: {
+        label: "Bug Fixing",
+        description: "Changing code or configuration to correct confirmed broken behavior.",
+      },
+      test_repair: {
+        label: "Test Repair",
+        description: "Fixing failing, flaky, outdated, or incorrectly specified tests.",
+      },
+      root_cause_analysis: {
+        label: "Root Cause Analysis",
+        description: "Tracing where and why a failure occurs before deciding whether or how to fix it.",
+      },
+    },
+  },
+  refactoring: {
+    label: "Refactoring",
+    description:
+      "The user wants behavior-preserving improvement to structure, maintainability, boundaries, naming, or architecture.",
+    subtypes: {
+      code_cleanup: {
+        label: "Code Cleanup",
+        description: "Small to medium behavior-preserving simplification, naming, deduplication, formatting, or organization.",
+      },
+      architecture_improvement: {
+        label: "Architectural Improvement",
+        description:
+          "Changing internal boundaries, dependencies, or module structure to improve maintainability or scalability while preserving behavior.",
+      },
+      migration: {
+        label: "Migration",
+        description: "Moving code, configuration, data, APIs, or dependencies from one pattern or platform to another.",
+      },
+    },
+  },
+  planning_design: {
+    label: "Planning and Design",
+    description:
+      "The user wants a plan, architecture, technical design, taxonomy, tradeoff analysis, or system shape before implementation.",
+    subtypes: {
+      architecture_design: {
+        label: "Architecture Design",
+        description: "Designing components, boundaries, dependencies, data flow, and system responsibilities.",
+      },
+      technical_planning: {
+        label: "Technical Planning",
+        description: "Creating an implementation plan, rollout plan, sequence of steps, or engineering approach.",
+      },
+      system_design: {
+        label: "System Design",
+        description: "Reasoning about scale, reliability, data contracts, failure modes, interfaces, and operational behavior.",
+      },
+    },
+  },
+  investigation: {
+    label: "Investigation",
+    description:
+      "The user wants exploration, understanding, evidence, or research before deciding whether to change anything.",
+    subtypes: {
+      repo_exploration: {
+        label: "Repository Exploration",
+        description:
+          "Searching files, package metadata, configs, tests, commits, or local runtime state to locate relevant code or patterns.",
+      },
+      codebase_understanding: {
+        label: "Codebase Understanding",
+        description: "Explaining how existing code works, including contracts, data flow, dependencies, or behavior.",
+      },
+      external_research: {
+        label: "External Research",
+        description:
+          "Using external docs, package pages, APIs, or web sources to understand current third-party behavior.",
+      },
+    },
+  },
+  agentic_execution: {
+    label: "Agentic Execution",
+    description:
+      "The user primarily wants the agent to operate tools, run commands, inspect state, or complete an operational workflow.",
+    subtypes: {
+      tool_usage: {
+        label: "Tool Usage",
+        description: "Using browser, API, filesystem, search, or specialized tools as the primary requested action.",
+      },
+      terminal_operations: {
+        label: "Terminal Operations",
+        description: "Running shell commands, package scripts, local services, tmux sessions, or process inspection as the primary work.",
+      },
+      multi_step_execution: {
+        label: "Multi-step Execution",
+        description:
+          "Coordinating several tool or environment operations to reach a concrete operational outcome.",
+      },
+    },
+  },
+}
+
+function humanize(value: string): string {
+  const words = value.replace(/_/g, " ").trim()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : value
+}
+
+function lookupTask(taskType: string, subtaskType: string): { readonly category: string; readonly summary: string } {
+  const task = Object.hasOwn(TASK_TAXONOMY, taskType) ? TASK_TAXONOMY[taskType] : undefined
+  const subtask = task && Object.hasOwn(task.subtypes, subtaskType) ? task.subtypes[subtaskType] : undefined
+  const taskLabel = task?.label ?? humanize(taskType)
+  const subtaskLabel = subtask?.label ?? humanize(subtaskType)
   return {
-    task: refactorOrTest
-      ? {
-          category: "Code refactoring & tests",
-          summary: "Updating existing code and adding test coverage",
-        }
-      : {
-          category: "Security-sensitive code change",
-          summary: "Modifying security-critical logic with careful verification",
-        },
-    attributes: {
-      contextComplexity: "Medium",
-      reasoningComplexity: "Medium",
-      risk: { level: "high", detail: auth ? "authentication" : "security" },
-      executionMode: "Code change",
-      toolsRequired: true,
-    },
-    tokens: { input: 10_000, output: 1_500 },
-    efficientID: SONNET,
-    frontierID: OPUS,
-    efficientRationale:
-      "A good fit for a focused code change: strong coding performance at a lower estimated cost.",
-    frontierRationale:
-      "Highest task fit for security-sensitive work where extra verification justifies higher estimated cost.",
-    candidates: [
-      candidate(SONNET, "Claude Sonnet", 0.04, "high"),
-      candidate(OPUS, "Claude Opus", 0.16, "very_high"),
-      candidate(FLASH, "Gemini Flash", 0.01, "medium"),
-    ],
-    efficientRecommendation: {
-      suggestedProfile: "frontier",
-      reason: "for this security-sensitive change if you value the extra task fit over the higher estimated cost.",
-    },
-    frontierRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "if the change is well-scoped with existing tests and you prefer lower estimated cost.",
-    },
+    category: `${taskLabel} · ${subtaskLabel}`,
+    summary: subtask?.description ?? task?.description ?? "",
   }
 }
 
-function architectureScenario(): Scenario {
-  return {
-    task: {
-      category: "Architecture & system design",
-      summary: "Planning cross-cutting structural changes with trade-off analysis",
-    },
-    attributes: {
-      contextComplexity: "High",
-      reasoningComplexity: "High",
-      risk: { level: "medium", detail: "broad blast radius" },
-      executionMode: "Planning & code change",
-      toolsRequired: true,
-    },
-    tokens: { input: 16_000, output: 2_400 },
-    efficientID: SONNET,
-    frontierID: OPUS,
-    efficientRationale:
-      "Balances strong architectural reasoning against a significantly lower estimated cost than frontier models.",
-    frontierRationale:
-      "Best suited for deep multi-file design trade-offs where maximum reasoning accuracy reduces rework.",
-    candidates: [
-      candidate(SONNET, "Claude Sonnet", 0.06, "high"),
-      candidate(OPUS, "Claude Opus", 0.24, "very_high"),
-      candidate(FLASH, "Gemini Flash", 0.02, "low"),
-    ],
-    efficientRecommendation: {
-      suggestedProfile: "frontier",
-      reason: "for high-reasoning architectural work where deeper planning helps avoid costly rework.",
-    },
-    frontierRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "once the architecture is settled and you move into narrower implementation steps.",
-    },
-  }
-}
-
-function debugScenario(): Scenario {
-  return {
-    task: {
-      category: "Debugging & bug fix",
-      summary: "Investigating a failure path and applying a targeted fix",
-    },
-    attributes: {
-      contextComplexity: "Medium",
-      reasoningComplexity: "High",
-      risk: { level: "medium", detail: "regression risk" },
-      executionMode: "Investigation & fix",
-      toolsRequired: true,
-    },
-    tokens: { input: 10_000, output: 1_500 },
-    efficientID: SONNET,
-    frontierID: OPUS,
-    efficientRationale:
-      "Strong tool-assisted debugging and patch accuracy without paying frontier rates for iterative checks.",
-    frontierRationale:
-      "Provides extra reasoning headroom for subtle root-cause analysis across multiple interacting components.",
-    candidates: [
-      candidate(SONNET, "Claude Sonnet", 0.04, "high"),
-      candidate(OPUS, "Claude Opus", 0.15, "very_high"),
-      candidate(FLASH, "Gemini Flash", 0.01, "medium"),
-    ],
-    efficientRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "for targeted debugging where iterative tool verification delivers high accuracy at lower cost.",
-    },
-    frontierRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "unless the bug spans complex concurrency or subtle state interactions.",
-    },
-  }
-}
-
-function questionScenario(): Scenario {
-  return {
-    task: {
-      category: "Explanation & Q&A",
-      summary: "Answering a focused question without modifying code",
-    },
-    attributes: {
-      contextComplexity: "Low",
-      reasoningComplexity: "Low",
-      risk: { level: "low" },
-      executionMode: "Read-only answer",
-      toolsRequired: false,
-    },
-    tokens: { input: 4_000, output: 800 },
-    efficientID: FLASH,
-    frontierID: SONNET,
-    efficientRationale:
-      "Fast, accurate response for a lightweight read-only prompt at a fraction of frontier model cost.",
-    frontierRationale:
-      "Delivers more detailed synthesis when nuance matters, though a lighter model already covers this task well.",
-    candidates: [
-      candidate(FLASH, "Gemini Flash", 0.01, "high"),
-      candidate(SONNET, "Claude Sonnet", 0.04, "very_high"),
-      candidate(OPUS, "Claude Opus", 0.14, "very_high"),
-    ],
-    efficientRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "for fast, low-risk questions where a lightweight model delivers strong answers at minimal cost.",
-    },
-    frontierRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "since read-only questions rarely benefit from frontier-tier pricing.",
-    },
-  }
-}
-
-function generalScenario(): Scenario {
-  return {
-    task: {
-      category: "Focused code change",
-      summary: "Implementing a scoped update in the workspace",
-    },
-    attributes: {
-      contextComplexity: "Medium",
-      reasoningComplexity: "Medium",
-      risk: { level: "low" },
-      executionMode: "Code change",
-      toolsRequired: true,
-    },
-    tokens: { input: 8_000, output: 1_200 },
-    efficientID: SONNET,
-    frontierID: OPUS,
-    efficientRationale:
-      "A strong balance of coding accuracy and lower estimated cost for a scoped implementation task.",
-    frontierRationale:
-      "Offers top task fit when you want maximum reasoning quality despite the higher estimated cost.",
-    candidates: [
-      candidate(SONNET, "Claude Sonnet", 0.03, "high"),
-      candidate(OPUS, "Claude Opus", 0.14, "very_high"),
-      candidate(FLASH, "Gemini Flash", 0.01, "medium"),
-    ],
-    efficientRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "for routine coding tasks where a balanced model keeps quality high while reducing spend.",
-    },
-    frontierRecommendation: {
-      suggestedProfile: "efficient",
-      reason: "to reduce spend on well-scoped changes while maintaining strong coding quality.",
-    },
-  }
-}
-
-function classify(prompt: string, agent?: string): Scenario {
-  if (agent === "ask") return questionScenario()
-  if (SECURITY_PATTERN.test(prompt)) return securityScenario(prompt)
-  if (ARCHITECTURE_PATTERN.test(prompt)) return architectureScenario()
-  if (DEBUG_PATTERN.test(prompt)) return debugScenario()
-  if (QUESTION_PATTERN.test(prompt)) return questionScenario()
-  return generalScenario()
-}
-
-function isAutoModelID(id: string): boolean {
+export function isAutoModelID(id: string): boolean {
   const lower = id.toLowerCase()
   return lower.startsWith("kilo-auto/") || lower.startsWith("auto-")
 }
 
-function profileForModel(current: CurrentModel | undefined): Profile {
-  if (!current || !isAutoModelID(current.id)) return "efficient"
-  return current.id.toLowerCase().includes("frontier") ? "frontier" : "efficient"
+export function resolveProfile(input: {
+  readonly profile?: Profile
+  readonly currentModel?: { readonly id: string }
+}): Profile {
+  if (input.profile) return input.profile
+  if (!input.currentModel || !isAutoModelID(input.currentModel.id)) return "efficient"
+  return input.currentModel.id.toLowerCase().includes("frontier") ? "frontier" : "efficient"
 }
 
-function matchesCurrent(seed: CandidateSeed, current: CurrentModel | undefined): boolean {
-  if (!current) return false
-  const haystack = `${current.id} ${current.name ?? ""}`.toLowerCase()
-  return seed.matchers.some((token) => haystack.includes(token))
+export function normalizePrompt(prompt: string): string {
+  return prompt.trim().slice(0, MAX_PROMPT_CHARS)
 }
 
-function estimateCost(current: CurrentModel, tokens: { readonly input: number; readonly output: number }): number | null {
-  if (!current.cost) return null
-  const raw = (current.cost.input * tokens.input + current.cost.output * tokens.output) / 1_000_000
-  if (!Number.isFinite(raw) || raw < 0) return null
-  if (raw === 0) return 0
-  return Math.max(0.01, Math.round(raw * 100) / 100)
-}
-
-function estimateFit(current: CurrentModel): TaskFit {
-  const value = `${current.id} ${current.name ?? ""}`.toLowerCase()
-  if (/(opus|o3|gpt-5|pro|reasoning|max)/.test(value)) return "very_high"
-  if (/(mini|flash|haiku|nano|lite|small)/.test(value)) return "medium"
-  return "high"
+export function previewUrl(base?: string, env: Record<string, string | undefined> = process.env): string {
+  return `${KiloServer.gateway(base, env)}${PREVIEW_PATH}`
 }
 
 /**
- * Generates an illustrative Auto Model routing preview for the given prompt and optional explicit model.
- * Will be backed by the Cloud auto-routing preview API once available.
+ * Projects the live `POST /api/v1/auto-routing/preview` payload onto `PreviewResult`.
+ * Candidate comparisons and profile recommendations stay empty/`null` until T26 lands.
  */
-export function preview(input: PreviewInput): PreviewResult {
-  const profile: Profile = input.profile ?? profileForModel(input.currentModel)
-  const explicitCurrent = input.currentModel && !isAutoModelID(input.currentModel.id) ? input.currentModel : undefined
-  const scenario = classify(input.prompt.trim(), input.agent)
-  const predictedID = profile === "frontier" ? scenario.frontierID : scenario.efficientID
-  const matched = scenario.candidates.some((seed) => matchesCurrent(seed, explicitCurrent))
-  const candidates: PreviewCandidate[] = scenario.candidates.map((seed) => ({
-    modelID: seed.modelID,
-    modelName: seed.modelName,
-    estimatedCostUsd: seed.estimatedCostUsd,
-    taskFit: seed.taskFit,
-    predicted: seed.modelID === predictedID,
-    ...(matchesCurrent(seed, explicitCurrent) ? { current: true } : {}),
-  }))
-  if (explicitCurrent && !matched) {
-    candidates.push({
-      modelID: explicitCurrent.id,
-      modelName: explicitCurrent.name?.trim() || explicitCurrent.id,
-      estimatedCostUsd: estimateCost(explicitCurrent, scenario.tokens),
-      taskFit: estimateFit(explicitCurrent),
-      predicted: false,
-      current: true,
-    })
-  }
-  const picked = candidates.find((item) => item.predicted) ?? candidates[0]!
+export function mapGatewayResponse(input: {
+  readonly profile: Profile
+  readonly gateway: GatewayPreviewResponse
+  readonly resolveModelName?: (modelID: string) => string | undefined
+}): PreviewResult {
+  const { model, taskType, subtaskType, classifierAttributes } = input.gateway
+  const resolved = model ? input.resolveModelName?.(model)?.trim() || model : null
   return {
-    profile,
-    task: scenario.task,
-    attributes: scenario.attributes,
-    selection: {
-      modelID: picked.modelID,
-      modelName: picked.modelName,
-      rationale: profile === "frontier" ? scenario.frontierRationale : scenario.efficientRationale,
+    profile: input.profile,
+    task: lookupTask(taskType, subtaskType),
+    attributes: {
+      contextComplexity: CONTEXT_COMPLEXITY_LABELS[classifierAttributes.contextComplexity],
+      reasoningComplexity: REASONING_COMPLEXITY_LABELS[classifierAttributes.reasoningComplexity],
+      risk: { level: classifierAttributes.riskLevel },
+      executionMode: EXECUTION_MODE_LABELS[classifierAttributes.executionMode],
+      toolsRequired: classifierAttributes.requiresTools,
     },
-    candidates,
-    recommendation: profile === "frontier" ? scenario.frontierRecommendation : scenario.efficientRecommendation,
-    illustrative: true,
+    selection: model
+      ? {
+          modelID: model,
+          modelName: resolved ?? model,
+          rationale: null,
+        }
+      : null,
+    candidates: [],
+    recommendation: null,
+    illustrative: false,
   }
+}
+
+export function mapGatewayStatus(status: number): PreviewError {
+  if (status === 429) return new PreviewError("rate_limited", "Preview rate limit reached. Try again in a moment.")
+  if (status === 401) return new PreviewError("unauthorized", "Sign in again to preview Auto Model selection.")
+  if (status === 402) return new PreviewError("payment_required", "Add credits to preview Auto Model selection.")
+  if (status === 403)
+    return new PreviewError("forbidden", "Auto Model preview is not allowed by your current organization settings.")
+  if (status === 400 || status === 413) return new PreviewError("invalid", "Prompt could not be previewed.")
+  return new PreviewError("unavailable", "Auto Model preview is temporarily unavailable.")
+}
+
+export interface RequestInput {
+  readonly url: string
+  readonly headers?: Record<string, string>
+  readonly prompt: string
+  readonly profile: Profile
+  readonly resolveModelName?: (modelID: string) => string | undefined
+  readonly timeoutMs?: number
+  readonly fetch?: (url: string, init: RequestInit) => Promise<Response>
+}
+
+export function request(input: RequestInput): Effect.Effect<PreviewResult, PreviewError> {
+  return Effect.gen(function* () {
+    const prompt = normalizePrompt(input.prompt)
+    if (!prompt) return yield* Effect.fail(new PreviewError("invalid", "Prompt is required to preview Auto Model selection"))
+    const send = input.fetch ?? fetch
+    const timeout = Math.max(1, input.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    const headers = new Headers(input.headers)
+    headers.set("content-type", "application/json")
+
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        send(input.url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ prompt, profile: input.profile }),
+          redirect: "error",
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+        }),
+      catch: (cause) =>
+        cause instanceof PreviewError
+          ? cause
+          : new PreviewError("unavailable", "Auto Model preview is temporarily unavailable."),
+    })
+
+    if (!response.ok) return yield* Effect.fail(mapGatewayStatus(response.status))
+
+    const body = yield* Effect.tryPromise({
+      try: () => response.json(),
+      catch: () => new PreviewError("unavailable", "Auto Model preview returned an invalid response."),
+    })
+
+    const parsed = decodeGatewayResponse(body)
+    if (Option.isNone(parsed)) {
+      return yield* Effect.fail(new PreviewError("unavailable", "Auto Model preview returned an unexpected response."))
+    }
+
+    return mapGatewayResponse({
+      profile: input.profile,
+      gateway: parsed.value,
+      resolveModelName: input.resolveModelName,
+    })
+  })
 }

@@ -1,102 +1,207 @@
 import { describe, expect, test } from "bun:test"
+import { Effect, Exit } from "effect"
 import { KiloAutoPreview } from "../src/index.js"
 
-describe("KiloAutoPreview.preview", () => {
-  test("classifies an authentication refactoring prompt with high risk and Frontier guidance", () => {
-    const result = KiloAutoPreview.preview({
-      prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
-      agent: "code",
-      currentModel: { providerID: "kilo", id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" },
-    })
+const LIVE_FIXTURE: KiloAutoPreview.GatewayPreviewResponse = {
+  model: "google/gemini-2.5-flash-lite",
+  taskType: "implementation",
+  subtaskType: "feature_development",
+  classifierAttributes: {
+    contextComplexity: "medium",
+    reasoningComplexity: "medium",
+    riskLevel: "low",
+    executionMode: "code_change",
+    requiresTools: true,
+  },
+}
 
-    expect(result.profile).toBe("efficient")
-    expect(result.illustrative).toBe(true)
-    expect(result.task.category).toBe("Code refactoring & tests")
-    expect(result.attributes.risk).toEqual({ level: "high", detail: "authentication" })
-    expect(result.attributes.toolsRequired).toBe(true)
-    expect(result.selection.modelName).toBe("Claude Sonnet")
-    expect(result.candidates).toHaveLength(3)
-    expect(result.candidates.find((c) => c.predicted)?.modelName).toBe("Claude Sonnet")
-    expect(result.candidates.find((c) => c.current)?.modelName).toBe("Claude Opus")
-    expect(result.recommendation?.suggestedProfile).toBe("frontier")
+describe("KiloAutoPreview", () => {
+  test("resolves efficient vs frontier profile from explicit profile or current auto model", () => {
+    expect(KiloAutoPreview.resolveProfile({ profile: "frontier" })).toBe("frontier")
+    expect(KiloAutoPreview.resolveProfile({ currentModel: { id: "kilo-auto/frontier" } })).toBe("frontier")
+    expect(KiloAutoPreview.resolveProfile({ currentModel: { id: "kilo-auto/efficient" } })).toBe("efficient")
+    expect(KiloAutoPreview.resolveProfile({ currentModel: { id: "anthropic/claude-opus-4.6" } })).toBe("efficient")
+    expect(KiloAutoPreview.resolveProfile({})).toBe("efficient")
   })
 
-  test("appends a distinct explicit current model with estimated cost from pricing", () => {
-    const result = KiloAutoPreview.preview({
-      prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
-      currentModel: {
-        providerID: "kilo",
-        id: "openai/gpt-5.4",
-        name: "GPT-5.4",
-        cost: { input: 5, output: 15 },
+  test("resolves the gateway preview URL across default, AI gateway override, API URL, and custom servers", () => {
+    expect(KiloAutoPreview.previewUrl(undefined, {})).toBe("https://ai-gateway.kilo.ai/api/v1/auto-routing/preview")
+    expect(
+      KiloAutoPreview.previewUrl(undefined, { KILO_AI_GATEWAY_URL: "http://localhost:3010/api/v1" }),
+    ).toBe("http://localhost:3010/api/v1/auto-routing/preview")
+    expect(KiloAutoPreview.previewUrl(undefined, { KILO_API_URL: "http://localhost:3000" })).toBe(
+      "http://localhost:3000/api/gateway/v1/auto-routing/preview",
+    )
+    expect(KiloAutoPreview.previewUrl("https://custom.example.com/prefix", {})).toBe(
+      "https://custom.example.com/prefix/api/gateway/auto-routing/preview",
+    )
+  })
+
+  test("maps live gateway classification, taxonomy labels, attributes, and resolved model name", () => {
+    const result = KiloAutoPreview.mapGatewayResponse({
+      profile: "efficient",
+      gateway: LIVE_FIXTURE,
+      resolveModelName: (id) => (id === "google/gemini-2.5-flash-lite" ? "Gemini 2.5 Flash Lite" : undefined),
+    })
+
+    expect(result).toEqual({
+      profile: "efficient",
+      task: {
+        category: "Implementation · Feature Development",
+        summary: "Adding user-facing or system-facing behavior with product or runtime impact.",
+      },
+      attributes: {
+        contextComplexity: "Medium",
+        reasoningComplexity: "Medium",
+        risk: { level: "low" },
+        executionMode: "Code change",
+        toolsRequired: true,
+      },
+      selection: {
+        modelID: "google/gemini-2.5-flash-lite",
+        modelName: "Gemini 2.5 Flash Lite",
+        rationale: null,
+      },
+      candidates: [],
+      recommendation: null,
+      illustrative: false,
+    })
+  })
+
+  test("maps a null gateway model to selection: null and falls back to humanized labels for unknown taxonomy IDs", () => {
+    const result = KiloAutoPreview.mapGatewayResponse({
+      profile: "frontier",
+      gateway: {
+        model: null,
+        taskType: "planning_design",
+        subtaskType: "technical_planning",
+        classifierAttributes: {
+          contextComplexity: "large",
+          reasoningComplexity: "high",
+          riskLevel: "high",
+          executionMode: "multi_step_project",
+          requiresTools: false,
+        },
       },
     })
 
-    expect(result.candidates).toHaveLength(4)
-    const current = result.candidates.find((c) => c.current)
-    expect(current).toEqual({
-      modelID: "openai/gpt-5.4",
-      modelName: "GPT-5.4",
-      estimatedCostUsd: 0.07,
-      taskFit: "very_high",
-      predicted: false,
-      current: true,
+    expect(result.selection).toBeNull()
+    expect(result.task.category).toBe("Planning and Design · Technical Planning")
+    expect(result.attributes).toEqual({
+      contextComplexity: "Large",
+      reasoningComplexity: "High",
+      risk: { level: "high" },
+      executionMode: "Multi-step project",
+      toolsRequired: false,
+    })
+    expect(result.candidates).toEqual([])
+    expect(result.recommendation).toBeNull()
+    expect(result.illustrative).toBe(false)
+
+    const unknown = KiloAutoPreview.mapGatewayResponse({
+      profile: "efficient",
+      gateway: {
+        ...LIVE_FIXTURE,
+        taskType: "future_category",
+        subtaskType: "custom_subtask",
+      },
+    })
+    expect(unknown.task).toEqual({
+      category: "Future category · Custom subtask",
+      summary: "",
     })
   })
 
-  test("sets estimatedCostUsd to null when an uncatalogued current model has no pricing", () => {
-    const result = KiloAutoPreview.preview({
-      prompt: "Add a dark mode toggle to the settings card.",
-      currentModel: { providerID: "custom", id: "acme/custom-coder", name: "Acme Coder" },
-    })
+  test("posts JSON payload with 8000-char prompt cap, bearer/org headers, and no-store/redirect:error", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const longPrompt = `  ${"a".repeat(9_000)}  `
 
-    const current = result.candidates.find((c) => c.current)
-    expect(current?.modelName).toBe("Acme Coder")
-    expect(current?.estimatedCostUsd).toBeNull()
-  })
-
-  test("classifies read-only questions cleanly with lightweight selection", () => {
-    const result = KiloAutoPreview.preview({
-      prompt: "Explain how session inbox delivery works.",
-      agent: "ask",
-    })
-
-    expect(result.task.category).toBe("Explanation & Q&A")
-    expect(result.attributes.toolsRequired).toBe(false)
-    expect(result.selection.modelName).toBe("Gemini Flash")
-    expect(result.recommendation?.suggestedProfile).toBe("efficient")
-  })
-
-  test("respects explicit frontier profile override", () => {
-    const result = KiloAutoPreview.preview({
-      prompt: "Design a distributed migration architecture for the event store.",
-      profile: "frontier",
-    })
+    const result = await Effect.runPromise(
+      KiloAutoPreview.request({
+        url: "https://ai-gateway.kilo.ai/api/v1/auto-routing/preview",
+        headers: {
+          authorization: "Bearer test-token",
+          "X-KILOCODE-ORGANIZATIONID": "org-123",
+        },
+        prompt: longPrompt,
+        profile: "frontier",
+        resolveModelName: () => "Gemini 2.5 Flash Lite",
+        fetch: async (url, init) => {
+          calls.push({ url, init })
+          return Response.json(LIVE_FIXTURE)
+        },
+      }),
+    )
 
     expect(result.profile).toBe("frontier")
-    expect(result.task.category).toBe("Architecture & system design")
-    expect(result.selection.modelName).toBe("Claude Opus")
-    expect(result.candidates.find((c) => c.predicted)?.modelName).toBe("Claude Opus")
-    expect(result.recommendation?.suggestedProfile).toBe("efficient")
+    expect(result.selection?.modelName).toBe("Gemini 2.5 Flash Lite")
+    expect(result.illustrative).toBe(false)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe("https://ai-gateway.kilo.ai/api/v1/auto-routing/preview")
+    expect(calls[0]?.init.method).toBe("POST")
+    expect(calls[0]?.init.redirect).toBe("error")
+    expect(calls[0]?.init.cache).toBe("no-store")
+    const headers = new Headers(calls[0]?.init.headers)
+    expect(headers.get("authorization")).toBe("Bearer test-token")
+    expect(headers.get("X-KILOCODE-ORGANIZATIONID")).toBe("org-123")
+    expect(headers.get("content-type")).toBe("application/json")
+    const sent = JSON.parse(String(calls[0]?.init.body)) as { prompt: string; profile: string }
+    expect(sent.profile).toBe("frontier")
+    expect(sent.prompt).toHaveLength(KiloAutoPreview.MAX_PROMPT_CHARS)
   })
 
-  test("derives profile from auto models and never appends virtual auto IDs as candidates", () => {
-    const efficient = KiloAutoPreview.preview({
-      prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
-      currentModel: { providerID: "kilo", id: "kilo-auto/efficient", name: "Auto Efficient" },
-    })
-    expect(efficient.profile).toBe("efficient")
-    expect(efficient.candidates).toHaveLength(3)
-    expect(efficient.candidates.some((c) => c.current)).toBe(false)
+  test("maps gateway HTTP error statuses to typed PreviewErrors", async () => {
+    const cases: ReadonlyArray<readonly [number, KiloAutoPreview.PreviewErrorKind]> = [
+      [429, "rate_limited"],
+      [401, "unauthorized"],
+      [402, "payment_required"],
+      [403, "forbidden"],
+      [400, "invalid"],
+      [413, "invalid"],
+      [503, "unavailable"],
+    ]
 
-    const frontier = KiloAutoPreview.preview({
-      prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
-      currentModel: { providerID: "kilo", id: "kilo-auto/frontier", name: "Auto Frontier" },
-    })
-    expect(frontier.profile).toBe("frontier")
-    expect(frontier.selection.modelName).toBe("Claude Opus")
-    expect(frontier.candidates).toHaveLength(3)
-    expect(frontier.candidates.some((c) => c.current)).toBe(false)
-    expect(frontier.recommendation?.suggestedProfile).toBe("efficient")
+    for (const [status, expected] of cases) {
+      const exit = await Effect.runPromiseExit(
+        KiloAutoPreview.request({
+          url: "https://ai-gateway.kilo.ai/api/v1/auto-routing/preview",
+          prompt: "Refactor auth helper",
+          profile: "efficient",
+          fetch: async () => Response.json({ error: "gateway_error" }, { status }),
+        }),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail")
+        expect(failure?._tag === "Fail" && failure.error instanceof KiloAutoPreview.PreviewError).toBe(true)
+        if (failure?._tag === "Fail") {
+          expect(failure.error.kind).toBe(expected)
+        }
+      }
+    }
+  })
+
+  test("fails with unavailable when fetch throws or response schema is invalid", async () => {
+    const networkExit = await Effect.runPromiseExit(
+      KiloAutoPreview.request({
+        url: "http://localhost:3010/api/v1/auto-routing/preview",
+        prompt: "Refactor auth helper",
+        profile: "efficient",
+        fetch: async () => {
+          throw new Error("ECONNREFUSED")
+        },
+      }),
+    )
+    expect(Exit.isFailure(networkExit)).toBe(true)
+
+    const schemaExit = await Effect.runPromiseExit(
+      KiloAutoPreview.request({
+        url: "http://localhost:3010/api/v1/auto-routing/preview",
+        prompt: "Refactor auth helper",
+        profile: "efficient",
+        fetch: async () => Response.json({ unexpected: true }),
+      }),
+    )
+    expect(Exit.isFailure(schemaExit)).toBe(true)
   })
 })

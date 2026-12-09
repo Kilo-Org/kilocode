@@ -256,6 +256,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "الاختيار المتوقّع · {{profile}}",
   "autoModel.preview.badge.predicted": "متوقّع",
   "autoModel.preview.badge.current": "الحالي",
+  "autoModel.preview.badge.unavailable": "غير متاح",
+  "autoModel.preview.unavailableDescription":
+    "لا يتوفر نموذج مؤهل وفقًا لسياسة التوجيه الخاصة بحسابك أو مؤسستك الحالية.",
   "autoModel.preview.table.candidate": "النموذج المرشّح",
   "autoModel.preview.table.estCost": "التكلفة المقدّرة",
   "autoModel.preview.table.taskFit": "ملاءمة المهمة",

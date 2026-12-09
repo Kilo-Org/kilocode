@@ -265,6 +265,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Прогнозований вибір · {{profile}}",
   "autoModel.preview.badge.predicted": "Прогноз",
   "autoModel.preview.badge.current": "Поточна",
+  "autoModel.preview.badge.unavailable": "Недоступно",
+  "autoModel.preview.unavailableDescription":
+    "Немає відповідної моделі для поточної політики маршрутизації вашого облікового запису або організації.",
   "autoModel.preview.table.candidate": "Кандидат",
   "autoModel.preview.table.estCost": "Орієнт. вартість",
   "autoModel.preview.table.taskFit": "Відповідність",

@@ -151,7 +151,10 @@ test.skipIf(!executable)(
     const browser = await chromium.launch({ executablePath: executable, timeout: launchTimeout })
     try {
       const mount = async (query = "", viewport = { width: 390, height: 780 }) => {
-        const missing = new URLSearchParams(query.replace(/^\?/, "")).get("missing") === "1"
+        const search = new URLSearchParams(query.replace(/^\?/, ""))
+        const missing = search.get("missing") === "1"
+        const unavailable = search.get("unavailable") === "1"
+        const withCandidates = search.get("candidates") === "1"
         const context = await browser.newContext({ viewport, deviceScaleFactor: 2 })
         const page = await context.newPage()
         page.setDefaultTimeout(5_000)
@@ -172,17 +175,79 @@ test.skipIf(!executable)(
             previewRequests++
             const parsed = JSON.parse(route.request().postData() ?? "{}") as { input?: KiloAutoPreview.PreviewInput }
             const req = parsed.input ?? { prompt: "" }
-            const result = KiloAutoPreview.preview(req)
+            const profile = KiloAutoPreview.resolveProfile(req)
+            const isQuestion = /^explain\b/i.test(req.prompt.trim())
+            const gateway: KiloAutoPreview.GatewayPreviewResponse = isQuestion
+              ? {
+                  model: unavailable ? null : "google/gemini-2.5-flash-lite",
+                  taskType: "investigation",
+                  subtaskType: "codebase_understanding",
+                  classifierAttributes: {
+                    contextComplexity: "small",
+                    reasoningComplexity: "low",
+                    riskLevel: "low",
+                    executionMode: "answer_only",
+                    requiresTools: false,
+                  },
+                }
+              : {
+                  model: unavailable ? null : "anthropic/claude-sonnet-4.6",
+                  taskType: "refactoring",
+                  subtaskType: "code_cleanup",
+                  classifierAttributes: {
+                    contextComplexity: "medium",
+                    reasoningComplexity: "medium",
+                    riskLevel: "high",
+                    executionMode: "code_change",
+                    requiresTools: true,
+                  },
+                }
+            const base = KiloAutoPreview.mapGatewayResponse({
+              profile,
+              gateway,
+              resolveModelName: (id) =>
+                id === "anthropic/claude-sonnet-4.6"
+                  ? "Claude Sonnet 4.6"
+                  : id === "google/gemini-2.5-flash-lite"
+                    ? "Gemini 2.5 Flash Lite"
+                    : undefined,
+            })
+            const enriched = withCandidates
+              ? {
+                  ...base,
+                  candidates: [
+                    {
+                      modelID: "anthropic/claude-sonnet-4.6",
+                      modelName: "Claude Sonnet 4.6",
+                      estimatedCostUsd: 0.04,
+                      taskFit: "high" as const,
+                      predicted: true,
+                    },
+                    {
+                      modelID: "anthropic/claude-opus-4.6",
+                      modelName: "Claude Opus 4.6",
+                      estimatedCostUsd: 0.16,
+                      taskFit: "very_high" as const,
+                      predicted: false,
+                      current: true,
+                    },
+                  ],
+                  recommendation: {
+                    suggestedProfile: "frontier" as const,
+                    reason: "for this high-risk change if you prefer maximum reasoning quality.",
+                  },
+                }
+              : base
             const output = missing
               ? {
-                  ...result,
+                  ...enriched,
                   attributes: {
-                    ...result.attributes,
+                    ...enriched.attributes,
                     reasoningComplexity: null,
                     toolsRequired: null,
                   },
                 }
-              : result
+              : enriched
             return route.fulfill({ contentType: "application/json", body: JSON.stringify({ output }) })
           }
           if (url.pathname === "/" || url.pathname === "/index.html") {
@@ -257,18 +322,16 @@ test.skipIf(!executable)(
 
         const panelText = (await panel.textContent()) ?? ""
         expect(panelText).toContain("Auto Model preview")
-        expect(panelText).toContain("Code refactoring & tests")
-        expect(panelText).toContain("Updating existing code and adding test coverage")
+        expect(panelText).toContain("Refactoring · Code Cleanup")
         expect(panelText).toContain("Additional attributes")
-        expect(panelText).toContain("High · authentication")
+        expect(panelText).toContain("High")
         expect(panelText).toContain("Predicted selection · Auto Efficient")
-        expect(panelText).toContain("Claude Sonnet")
+        expect(panelText).toContain("Claude Sonnet 4.6")
         expect(panelText).toContain("Predicted")
-        expect(panelText).toContain("~$0.04")
-        expect(panelText).toContain("~$0.16")
-        expect(panelText).toContain("Consider Auto Frontier")
-        expect(panelText).toContain("Illustrative classification")
+        expect(panelText).toContain('Missing attributes display as "Not available."')
+        expect(panelText).not.toContain("Illustrative classification")
         expect(panelText).not.toContain("Current")
+        await expect(auto.page.locator(".auto-model-preview-table").count()).resolves.toBe(0)
 
         // Verify geometry: panel sits strictly above the prompt composer without horizontal overflow.
         const geometry = await auto.page.evaluate(() => {
@@ -308,7 +371,9 @@ test.skipIf(!executable)(
         await auto.page.locator(".auto-model-preview-stale").waitFor({ state: "visible" })
         await trigger.click()
         await auto.page.waitForFunction(() =>
-          document.querySelector(".auto-model-preview-task-title")?.textContent?.includes("Explanation & Q&A"),
+          document
+            .querySelector(".auto-model-preview-task-title")
+            ?.textContent?.includes("Investigation · Codebase Understanding"),
         )
 
         // 6. Clearing the prompt closes the open preview automatically and disables the button again.
@@ -334,8 +399,8 @@ test.skipIf(!executable)(
         await auto.context.close()
       }
 
-      // 8. Explicit model (Claude Opus 4.6): also works and tags the current model in the cost comparison table.
-      const explicit = await mount("?theme=dark&model=explicit")
+      // 8. Explicit model (Claude Opus 4.6) with candidate comparison table (T26 shape): renders Current badge and costs.
+      const explicit = await mount("?theme=dark&model=explicit&candidates=1")
       try {
         const trigger = explicit.page.locator('[data-action="auto-model-preview"]')
         await expect(trigger.isDisabled()).resolves.toBe(true)
@@ -347,14 +412,34 @@ test.skipIf(!executable)(
         await explicit.page.locator(".auto-model-preview-task-title").waitFor({ state: "visible" })
         const text = (await panel.textContent()) ?? ""
         expect(text).toContain("Current")
-        expect(text).toContain("Claude Opus")
+        expect(text).toContain("Claude Opus 4.6")
+        expect(text).toContain("~$0.04")
+        expect(text).toContain("Consider Auto Frontier")
         await assertAccessible(explicit.page, '[data-component="auto-model-preview"]')
         await captureAndVerify(explicit.page, "05-preview-open-dark-explicit-model.png")
       } finally {
         await explicit.context.close()
       }
 
-      // 9. Light Modern theme + missing attributes ("Not available.") + accessibility check.
+      // 9. Unavailable selection (gateway returned model: null): shows Unavailable badge while keeping live classification.
+      const unavailable = await mount("?theme=dark&model=frontier&unavailable=1")
+      try {
+        const trigger = unavailable.page.locator('[data-action="auto-model-preview"]')
+        await unavailable.page.locator("textarea.prompt-input").fill(PROMPT)
+        await trigger.click()
+        const panel = unavailable.page.locator('[data-component="auto-model-preview"]')
+        await panel.waitFor({ state: "visible" })
+        await unavailable.page.locator(".auto-model-preview-task-title").waitFor({ state: "visible" })
+        const text = (await panel.textContent()) ?? ""
+        expect(text).toContain("Refactoring · Code Cleanup")
+        expect(text).toContain("Unavailable")
+        expect(text).toContain("No eligible model is available")
+        await assertAccessible(unavailable.page, '[data-component="auto-model-preview"]')
+      } finally {
+        await unavailable.context.close()
+      }
+
+      // 10. Light Modern theme + missing attributes ("Not available.") + accessibility check.
       const light = await mount("?theme=light&model=auto&missing=1")
       try {
         const trigger = light.page.locator('[data-action="auto-model-preview"]')

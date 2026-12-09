@@ -414,6 +414,13 @@ export const AutoModelPreviewRecommendation = Schema.Struct({
 }).annotate({ identifier: "KiloGateway.AutoModelPreviewRecommendation" })
 export interface AutoModelPreviewRecommendation extends Schema.Schema.Type<typeof AutoModelPreviewRecommendation> {}
 
+export const AutoModelPreviewSelection = Schema.Struct({
+  modelID: Schema.String,
+  modelName: Schema.String,
+  rationale: Schema.NullOr(Schema.String),
+}).annotate({ identifier: "KiloGateway.AutoModelPreviewSelection" })
+export interface AutoModelPreviewSelection extends Schema.Schema.Type<typeof AutoModelPreviewSelection> {}
+
 export const AutoModelPreviewResult = Schema.Struct({
   profile: AutoModelProfile,
   task: Schema.Struct({
@@ -421,11 +428,7 @@ export const AutoModelPreviewResult = Schema.Struct({
     summary: Schema.String,
   }),
   attributes: AutoModelPreviewAttributes,
-  selection: Schema.Struct({
-    modelID: Schema.String,
-    modelName: Schema.String,
-    rationale: Schema.String,
-  }),
+  selection: Schema.NullOr(AutoModelPreviewSelection),
   candidates: Schema.Array(AutoModelPreviewCandidate),
   recommendation: Schema.NullOr(AutoModelPreviewRecommendation),
   illustrative: Schema.Boolean,

@@ -256,6 +256,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "예상 선택 · {{profile}}",
   "autoModel.preview.badge.predicted": "예상",
   "autoModel.preview.badge.current": "현재",
+  "autoModel.preview.badge.unavailable": "사용 불가",
+  "autoModel.preview.unavailableDescription":
+    "현재 계정 또는 조직의 라우팅 정책에서 사용할 수 있는 적합한 모델이 없습니다.",
   "autoModel.preview.table.candidate": "후보",
   "autoModel.preview.table.estCost": "예상 비용",
   "autoModel.preview.table.taskFit": "작업 적합도",

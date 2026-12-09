@@ -13,6 +13,7 @@ import * as GatewayPrivacy from "./privacy"
 import { KiloCustomRouter, KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
 import { KiloGatewayAccounts } from "./accounts"
+import { GatewayAutoPreview } from "./auto-preview.js"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 import {
@@ -637,11 +638,25 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         )
       })
 
+    const autoPreview = GatewayAutoPreview.handlers({
+      models: catalogModels,
+      target: () =>
+        GatewayAutoPreview.managedTarget({
+          baseURL,
+          headers,
+          gatewayFetch: account.gatewayFetch,
+          readStatusWithOrg,
+          usablePersonal,
+          readFailure,
+        }),
+    })
+
     const rpc = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
-        // Custom routers first: the managed overrides below (`auth.logout`, `routers.evalConfig`) must win over
-        // the legacy refusals the router handlers carry.
+        // Custom routers first: the managed overrides below (`autoModel.preview`, `auth.logout`, `routers.evalConfig`)
+        // must win over the legacy refusals or legacy targets the router handlers carry.
         ...routers,
+        ...autoPreview,
         "routers.evalConfig": (_input, context) =>
           Effect.fail(
             context.error(

@@ -261,6 +261,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "予測される選択 · {{profile}}",
   "autoModel.preview.badge.predicted": "予測",
   "autoModel.preview.badge.current": "現在",
+  "autoModel.preview.badge.unavailable": "利用不可",
+  "autoModel.preview.unavailableDescription":
+    "現在のアカウントまたは組織のルーティングポリシーで利用可能な対象モデルがありません。",
   "autoModel.preview.table.candidate": "候補",
   "autoModel.preview.table.estCost": "推定コスト",
   "autoModel.preview.table.taskFit": "タスク適合度",

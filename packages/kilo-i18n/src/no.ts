@@ -263,6 +263,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Forventet valg · {{profile}}",
   "autoModel.preview.badge.predicted": "Forventet",
   "autoModel.preview.badge.current": "Gjeldende",
+  "autoModel.preview.badge.unavailable": "Utilgjengelig",
+  "autoModel.preview.unavailableDescription":
+    "Ingen kvalifisert modell er tilgjengelig for den gjeldende rutingpolicyen for kontoen eller organisasjonen din.",
   "autoModel.preview.table.candidate": "Kandidat",
   "autoModel.preview.table.estCost": "Est. kostnad",
   "autoModel.preview.table.taskFit": "Oppgaveegnethet",

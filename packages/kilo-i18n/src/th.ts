@@ -259,6 +259,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "โมเดลที่คาดว่าจะเลือก · {{profile}}",
   "autoModel.preview.badge.predicted": "คาดการณ์",
   "autoModel.preview.badge.current": "ปัจจุบัน",
+  "autoModel.preview.badge.unavailable": "ไม่พร้อมใช้งาน",
+  "autoModel.preview.unavailableDescription":
+    "ไม่มีโมเดลที่เข้าเงื่อนไขสำหรับนโยบายการกำหนดเส้นทางของบัญชีหรือองค์กรปัจจุบันของคุณ",
   "autoModel.preview.table.candidate": "ตัวเลือก",
   "autoModel.preview.table.estCost": "ค่าใช้จ่ายโดยประมาณ",
   "autoModel.preview.table.taskFit": "ความเหมาะสมกับงาน",

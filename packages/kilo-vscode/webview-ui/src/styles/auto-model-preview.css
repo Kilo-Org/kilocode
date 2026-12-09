@@ -261,6 +261,10 @@
   color: var(--vscode-foreground, var(--text-strong));
 }
 
+.auto-model-preview-selection-name--unavailable {
+  color: var(--vscode-descriptionForeground, var(--text-weak));
+}
+
 .auto-model-preview-badge {
   display: inline-flex;
   align-items: center;
@@ -286,6 +290,12 @@
 .auto-model-preview-badge--current {
   padding: 1px 6px;
   font-size: 10px;
+  background: color-mix(in srgb, var(--vscode-foreground, var(--text-base)) 8%, transparent);
+  border: 1px solid var(--vscode-panel-border, var(--border-weak-base));
+  color: var(--vscode-descriptionForeground, var(--text-weak));
+}
+
+.auto-model-preview-badge--unavailable {
   background: color-mix(in srgb, var(--vscode-foreground, var(--text-base)) 8%, transparent);
   border: 1px solid var(--vscode-panel-border, var(--border-weak-base));
   color: var(--vscode-descriptionForeground, var(--text-weak));

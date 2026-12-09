@@ -266,6 +266,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Selezione prevista · {{profile}}",
   "autoModel.preview.badge.predicted": "Previsto",
   "autoModel.preview.badge.current": "Attuale",
+  "autoModel.preview.badge.unavailable": "Non disponibile",
+  "autoModel.preview.unavailableDescription":
+    "Nessun modello idoneo è disponibile per la politica di routing del tuo account o della tua organizzazione attuale.",
   "autoModel.preview.table.candidate": "Candidato",
   "autoModel.preview.table.estCost": "Costo st.",
   "autoModel.preview.table.taskFit": "Idoneità",

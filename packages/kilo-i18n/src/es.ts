@@ -265,6 +265,9 @@ export const dict = {
   "autoModel.preview.predictedSelection": "Selección prevista · {{profile}}",
   "autoModel.preview.badge.predicted": "Previsto",
   "autoModel.preview.badge.current": "Actual",
+  "autoModel.preview.badge.unavailable": "No disponible",
+  "autoModel.preview.unavailableDescription":
+    "No hay ningún modelo elegible disponible para la política de enrutamiento de tu cuenta u organización actual.",
   "autoModel.preview.table.candidate": "Candidato",
   "autoModel.preview.table.estCost": "Costo est.",
   "autoModel.preview.table.taskFit": "Adecuación",
