@@ -22,6 +22,7 @@ import type { LanguageContextValue } from "../src/context/language"
 import { LocalActivity } from "../src/components/shared/ActivityIcon"
 import { label, type Activity } from "./v2/activity"
 import { useVSCode } from "../src/context/vscode"
+import { WorktreeBaseDialog } from "./WorktreeBaseDialog"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import SectionHeader from "./SectionHeader"
 import { OrphanNotice } from "./orphans/OrphanNotice"
@@ -360,6 +361,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
               }),
             )
           }}
+          onChangeBase={() => dialog.show(() => <WorktreeBaseDialog project={props.project.id} worktree={worktree} close={() => dialog.close()} />)}
           onCopyPath={() => navigator.clipboard.writeText(worktree.path)}
           onOpen={() => post({ type: "agentManager.openWorktree", worktreeId: worktree.id })}
           onOpenComments={() => props.onOpenComments?.(props.project.id, worktree.id)}

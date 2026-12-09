@@ -16,6 +16,7 @@ import { ActivityIcon } from "../src/components/shared/ActivityIcon"
 import { description, label, running, strongest, type Activity } from "./v2/activity"
 import { colorCss } from "./section-colors"
 import { useLanguage } from "../src/context/language"
+import { comparisonBase } from "../../src/agent-manager/worktree-base"
 import { formatRelativeDate } from "../src/utils/date"
 
 import { parseBindingTokens } from "../src/utils/keybind-tokens"
@@ -192,6 +193,7 @@ interface WorktreeItemProps {
   onCopyPath: () => void
   onOpen: () => void
   onUpdateBase?: () => void
+  onChangeBase?: () => void
 }
 
 const MAX_SHORTCUT = 9
@@ -727,11 +729,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
               <div class="am-hover-card-divider" />
               <div class="am-hover-card-row">
                 <span class="am-hover-card-row-label">{t("agentManager.hoverCard.base")}</span>
-                <span class="am-hover-card-row-value">
-                  {props.worktree.remote
-                    ? `${props.worktree.remote}/${props.worktree.parentBranch}`
-                    : props.worktree.parentBranch}
-                </span>
+                <span class="am-hover-card-row-value">{comparisonBase(props.worktree)}</span>
               </div>
             </Show>
             <div class="am-hover-card-divider" />
@@ -879,6 +877,12 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
               <ContextMenu.Item onSelect={() => props.onUpdateBase?.()}>
                 <Icon name="branch" size="small" />
                 <ContextMenu.ItemLabel>{t("agentManager.updateBase.title")}</ContextMenu.ItemLabel>
+              </ContextMenu.Item>
+            </Show>
+            <Show when={props.onChangeBase && !props.stale}>
+              <ContextMenu.Item onSelect={() => props.onChangeBase?.()}>
+                <Icon name="branch" size="small" />
+                <ContextMenu.ItemLabel>{t("agentManager.dialog.baseBranch")}…</ContextMenu.ItemLabel>
               </ContextMenu.Item>
             </Show>
             <ContextMenu.Item onSelect={() => props.onCopyPath()}>
