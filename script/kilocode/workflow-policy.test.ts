@@ -117,7 +117,7 @@ test("docs publishing is keyless and confined to the publish job", () => {
   const { on, permissions, concurrency, jobs } = Bun.YAML.parse(docs) as {
     on: { push?: { paths?: string[] }; pull_request?: { paths?: string[] } }
     permissions: Record<string, string>
-    concurrency: { group?: string; "cancel-in-progress"?: boolean }
+    concurrency: { group?: string; queue?: string; "cancel-in-progress"?: boolean }
     jobs: Record<
       string,
       {
@@ -151,6 +151,7 @@ test("docs publishing is keyless and confined to the publish job", () => {
   // pending production publish: only main pushes and dispatches share the production group.
   expect(concurrency.group).toContain("'production-vercel-docs'")
   expect(concurrency.group).toContain("format('docs-build-{0}', github.run_id)")
+  expect(concurrency.queue).toBe("max")
   expect(concurrency["cancel-in-progress"]).toBe(false)
   expect(jobs.publish.concurrency).toBeUndefined()
   // A re-run of a failed publish is allowed; the revision gate still skips superseded commits.

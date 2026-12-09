@@ -28,12 +28,14 @@ permissions:
 # kilocode_change start
 # One production publish at a time. Only main pushes and dispatches share the
 # production group; a pull request run gets its own group, so it never queues
-# behind or evicts a pending production publish.
+# behind or evicts a pending production publish. `queue: max` keeps up to 100
+# pending runs, so a stale rerun can never evict the latest pending publish.
 concurrency:
   group: >-
     ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
     github.ref == 'refs/heads/main' && 'production-vercel-docs' ||
     format('docs-build-{0}', github.run_id) }}
+  queue: max
   cancel-in-progress: false
 # kilocode_change end
 
@@ -41,6 +43,7 @@ jobs:
   build:
     name: Build docs site
     runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    timeout-minutes: 20 # kilocode_change
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
@@ -69,7 +72,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04-8core-x64
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment: production-vercel-docs
     permissions:
       contents: read
@@ -147,7 +150,7 @@ jobs:
       - name: Deploy docs to production
         id: deploy
         if: steps.revision.outputs.current == 'true'
-        timeout-minutes: 15
+        timeout-minutes: 45
         working-directory: ${{ runner.temp }}/docs-src
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
@@ -210,7 +213,8 @@ jobs:
           for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
             served=false
             for attempt in 1 2 3 4 5 6; do
-              if curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o /dev/null "$url"; then
+              if code=$(curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o /dev/null -w '%{http_code}' "$url") &&
+                [[ "$code" == 200 ]]; then
                 served=true
                 break
               fi
@@ -224,7 +228,8 @@ jobs:
           for url in https://kilocode-docs.vercel.app/docs/kilo-commit.txt https://kilo.ai/docs/kilo-commit.txt; do
             matched=false
             for attempt in 1 2 3 4 5 6; do
-              if curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o "$tmp/commit.txt" "$url" &&
+              if code=$(curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o "$tmp/commit.txt" -w '%{http_code}' "$url") &&
+                [[ "$code" == 200 ]] &&
                 [[ "$(tr -d '[:space:]' < "$tmp/commit.txt")" == "$GITHUB_SHA" ]]; then
                 matched=true
                 break
