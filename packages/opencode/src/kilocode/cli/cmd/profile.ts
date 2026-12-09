@@ -110,7 +110,15 @@ export async function handle(args: Args) {
     args.read ?? (() => serveAccount.profile(false, AbortSignal.timeout(30_000)))
 
   const result = await read().catch((err: unknown) => {
-    const known = err instanceof AccountError ? failureMessage(err.reason, err.retryAfterSeconds) : undefined
+    const aborted =
+      (err instanceof Error || err instanceof DOMException) &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    const known =
+      err instanceof AccountError
+        ? failureMessage(err.reason, err.retryAfterSeconds)
+        : aborted
+          ? failureMessage("unavailable")
+          : undefined
     error(
       known ??
         (err instanceof Error && err.message

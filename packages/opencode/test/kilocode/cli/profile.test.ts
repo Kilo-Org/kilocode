@@ -317,6 +317,15 @@ describe("profile CLI formatting", () => {
     expect(codes).toEqual([1])
   })
 
+  test("reports an aborted profile read as temporarily unavailable", async () => {
+    const { errors, codes } = await failing(async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+    })
+
+    expect(errors).toEqual(["Kilo profile is temporarily unavailable. Check your connection and try again."])
+    expect(codes).toEqual([1])
+  })
+
   test("advises signing out before signing in again for an inactive session", async () => {
     const { errors, codes } = await failing(async () => {
       throw new AccountError("Kilo sign-in is inactive", "inactive")
