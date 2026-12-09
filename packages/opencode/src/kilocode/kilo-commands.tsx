@@ -140,7 +140,10 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         },
       },
 
-      // /profile command
+      // /profile command. Deliberately not gated on the model catalog: it is the recovery
+      // path the sign-in flow points at when the organization profile could not load, which
+      // is exactly when "kilo" may be absent from connected. The handler already turns a
+      // signed-out 401 into sign-in guidance.
       {
         name: "kilo.profile",
         title: "Profile",
@@ -148,8 +151,6 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         category: "Kilo",
         slashName: "profile",
         slashAliases: ["me", "whoami"],
-        enabled: isKiloConnected(),
-        hidden: !isKiloConnected(),
         run: async () => {
           try {
             if (sync.data.config.privacy_mode === true || sync.data.globalConfig.privacy_mode === true) {
@@ -162,7 +163,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             }
 
             // Fetch profile and balance using server endpoint
-            const response = await sdk.client.kilo.profile()
+            const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
               const message =
@@ -260,7 +261,7 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
         run: async () => {
           try {
             // Fetch profile to get organizations
-            const response = await sdk.client.kilo.profile()
+            const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
               const message =
@@ -289,26 +290,62 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                 organizations={profile.organizations!}
                 currentOrgId={currentOrgId}
                 hasPersonalAccount={profile.hasPersonalAccount !== false}
-                onSelect={async (orgId) => {
+                onSelect={async (orgId, signal) => {
                   try {
-                    // Switch to team immediately using server endpoint
-                    const result = await sdk.client.kilo.organization.set({
-                      organizationId: orgId,
-                    })
+                    // Switch to team immediately using server endpoint. The picker's signal
+                    // aborts when it closes, cancelling an uncommitted switch.
+                    const result = await sdk.client.kilo.organization.set(
+                      {
+                        organizationId: orgId,
+                        scope: "policy",
+                      },
+                      { signal },
+                    )
                     if (result.data !== true) {
-                      toast.show({
-                        message: result.error?.message || "Failed to switch team",
-                        variant: "error",
-                      })
+                      const err = result.error
+                      const pendingRevocation =
+                        typeof err === "object" && err !== null && "error" in err && err.error === "revocation_pending"
+                      const ambiguous =
+                        signal.aborted ||
+                        (err instanceof DOMException && err.name === "AbortError") ||
+                        pendingRevocation ||
+                        result.response === undefined ||
+                        result.response.status >= 500
+                      if (ambiguous) {
+                        // The switch may have committed, and the active organization alone
+                        // cannot prove it. Refresh in the background and close the picker
+                        // rather than prompt for a duplicate approval.
+                        void sync.bootstrap({ fatal: false }).catch(() => undefined)
+                        refreshBalance()
+                        if (!signal.aborted) {
+                          toast.show({
+                            variant: "warning",
+                            message: pendingRevocation
+                              ? "Organization change left previous grant revocation pending. Account state is refreshing."
+                              : "Could not confirm whether the organization switch completed. Account state is refreshing.",
+                          })
+                          dialog.clear()
+                        }
+                        return
+                      }
+                      if (signal.aborted) {
+                        void sync.bootstrap({ fatal: false }).catch(() => undefined)
+                        refreshBalance()
+                      }
+                      if (!signal.aborted)
+                        toast.show({
+                          message: result.error?.message || "Failed to switch team",
+                          variant: "error",
+                        })
                       return
                     }
 
-                    // Refresh provider state to reload models with new organization context
+                    // The switch committed even if the picker was dismissed while it ran:
+                    // reconcile account state without touching the dialog stack.
                     await sdk.client.instance.dispose()
-                    await sync.bootstrap()
-
-                    // Update the sidebar balance immediately for the newly selected account
+                    await sync.bootstrap({ fatal: false }).catch(() => undefined)
                     refreshBalance()
+                    if (signal.aborted) return
 
                     // Show success toast
                     const teamName = orgId
@@ -323,6 +360,10 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
                     // Close dialog
                     dialog.clear()
                   } catch (error) {
+                    if (signal.aborted) {
+                      void sync.bootstrap({ fatal: false }).catch(() => undefined)
+                      return
+                    }
                     if (error instanceof DOMException && error.name === "AbortError") return
                     toast.show({
                       message: "Failed to switch team",
