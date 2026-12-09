@@ -302,21 +302,26 @@ test("signals an incompatible service before starting its replacement", async ()
 test("waits for a slow winner while bounding lock probes", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
-  const endpoint = await run(
+  const pending = run( // kilocode_change(service-probes)
     ensure(
       {
         file: registration,
         version: "test",
-        command: fixture.command("coordinated"),
+        command: fixture.command("controlled"), // kilocode_change(service-probes)
       },
       { spawnDelay: 50 },
     ),
   )
+  // kilocode_change start - service-probes: the limit is on live contenders; a clean exit permits another probe.
+  const [winner] = await fixture.waitForStarts(2)
+  await fixture.release(winner, "ready")
+  const endpoint = await pending
+  // kilocode_change end
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
 
   expect(endpoint.url).toBe(info.url)
-  expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: info.pid })
+  expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: winner }) // kilocode_change(service-probes)
   expect((await Bun.file(registration + ".starts").text()).trim().split("\n")).toHaveLength(2)
 })
 
