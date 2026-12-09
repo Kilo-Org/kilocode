@@ -255,11 +255,11 @@ Every PR that changes the map (a proof, a disposition, or a file that closes a c
 Done, and why:
 - kilo_port (11): v1 kilo.ts import, settings and SDK -> core/src/kilocode/gateway.ts provider transform and packageFor; ...
 - ported (30): renamed modules and tests, for example api/url.ts -> kilo-gateway-core/src/server.ts; ...
-- by file name (5): ported tests autocomplete, edit, fim, ...
+- by file name (5): ported tests account, headers, models, ...
 - native (1): 00d34e8d5cd7, upstream Variant.resolve.
 
 Dropped, and why it is not needed:
-- server/routes.ts, server/fim.ts, server/edit.ts: Hono routes with no caller on v1; the live routes are tracked in the server box.
+- server/routes.ts and its route modules: Hono routes with no caller on v1; the live routes are tracked in the server box.
 - types/jsx.d.ts, types/tui.d.ts: type shims for TUI code outside the TUI package.
 
 Still open:

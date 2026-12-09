@@ -24,7 +24,7 @@ const oauthConnect = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
       ...fields,
     }),
     success: Location.response(Integration.Attempt),
-    error: InvalidRequestError,
+    error: [InvalidRequestError, ForbiddenError], // kilocode_change(managed-account) - the local-peer refusal is declared
   })
     .annotateMerge(locationQueryOpenApi)
     .annotateMerge(
@@ -40,7 +40,7 @@ const oauthStatus = <Status extends Schema.Top>(status: Status) =>
     params: { integrationID: Integration.ID, attemptID: Integration.AttemptID },
     query: LocationQuery,
     success: Location.response(status),
-    error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError],
+    error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, ForbiddenError], // kilocode_change(managed-account)
   })
     .annotateMerge(locationQueryOpenApi)
     .annotateMerge(
@@ -196,7 +196,7 @@ const makeIntegrationGroup = <
         query: LocationQuery,
         payload: Schema.Struct({ code: Schema.optional(Schema.String) }),
         success: HttpApiSchema.NoContent,
-        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError],
+        error: [IntegrationNotFoundError, IntegrationAttemptNotFoundError, InvalidRequestError, ForbiddenError], // kilocode_change(managed-account)
       },
     )
       .annotateMerge(locationQueryOpenApi)

@@ -366,7 +366,13 @@ export const Plugin = {
       })
       yield* Effect.forEach(
         requests,
-        (request) => permission.assert({ ...request, ...Permission.invocation(context) }),
+        // kilocode_change start - organization shell profile uses the real interpreter
+        (request) => permission.assert({
+          ...request,
+          ...(request.action === name && { metadata: { ...("metadata" in request ? request.metadata : {}), shell: invocation.shell } }),
+          ...Permission.invocation(context),
+        }),
+        // kilocode_change end
         { discard: true },
       )
       // Approval can outlive the directory, so validate immediately before spawning.

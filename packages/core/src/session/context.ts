@@ -170,6 +170,7 @@ const layer = Layer.effect(
       const fallbackRef = session.model ?? agent.info.model
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
       const tools = yield* registry.snapshot(permissions, {
+        sessionID, // kilocode_change(sandbox) seam - let session-specific tool selection run before snapshot construction
         services,
         api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
           Context.add(Location.Service, location),

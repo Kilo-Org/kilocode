@@ -868,12 +868,10 @@ export function PromptInput(props: {
   // A typed client action runs in the webview without a send, and leaves the attachments in the draft.
   const runAction = () => {
     if (!props.slash || speech.active() || comments().length > 0 || browsers().length > 0) return false
-    const target = parseSlash(props.slash.entries(), paste.plainText(text()).trim())
-    if (target?.entry.kind !== "action") return false
-    slash.close()
-    replaceDraft("", 0)
-    target.entry.run()
-    return true
+    return slash.runTyped(paste.plainText(text()).trim(), replaceDraft, (typed) => {
+      history.append(typed, props.draftKey)
+      history.reset()
+    })
   }
 
   // Goal mode sends the whole draft as the objective of the goal command. Browser references and review comments are

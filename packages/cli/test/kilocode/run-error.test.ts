@@ -9,7 +9,7 @@ const SIGNED_OUT_BODY = JSON.stringify({
   error_type: "authentication_required",
 })
 
-const SIGNED_OUT_LINE = "You've been signed out of Kilo. Run `kilo auth login` to connect to Kilo Gateway."
+const SIGNED_OUT_LINE = "You've been signed out of Kilo. Run `kilo account login` to connect to Kilo Gateway."
 
 describe("kilo run error formatting", () => {
   test("recognizes INVALID_TOKEN only on HTTP 401", () => {
@@ -18,14 +18,14 @@ describe("kilo run error formatting", () => {
     expect(parseKiloErrorCode({ response: { body: SIGNED_OUT_BODY } })).toBeUndefined()
   })
 
-  test("formats a one-line message naming kilo auth login for Kilo errors", () => {
+  test("formats a one-line message naming kilo account login for Kilo errors", () => {
     expect(kiloErrorLine({ status: 401, response: { body: SIGNED_OUT_BODY } })).toBe(SIGNED_OUT_LINE)
     expect(
       kiloErrorLine({ status: 401, response: { body: JSON.stringify({ error: { code: "PAID_MODEL_AUTH_REQUIRED" } }) } }),
-    ).toBe("You need to sign in to use this model. Run `kilo auth login` to connect to Kilo Gateway.")
+    ).toBe("You need to sign in to use this model. Run `kilo account login` to connect to Kilo Gateway.")
     expect(
       kiloErrorLine({ status: 429, response: { body: JSON.stringify({ code: "PROMOTION_MODEL_LIMIT_REACHED" }) } }),
-    ).toBe("You need to sign up to keep going. Run `kilo auth login` to connect to Kilo Gateway.")
+    ).toBe("You need to sign up to keep going. Run `kilo account login` to connect to Kilo Gateway.")
   })
 
   test("leaves non-Kilo, non-401 INVALID_TOKEN, and malformed errors unchanged", () => {
@@ -165,7 +165,7 @@ async function runWithFailure(fail: StructuredRunError, format: "default" | "jso
   }
 }
 
-test("kilo run prints the signed-out line naming kilo auth login on 401 INVALID_TOKEN", async () => {
+test("kilo run prints the signed-out line naming kilo account login on 401 INVALID_TOKEN", async () => {
   const result = await runWithFailure({
     type: "provider.auth",
     message: "Your authentication token is invalid. Please sign in again.",

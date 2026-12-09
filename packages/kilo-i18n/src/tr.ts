@@ -230,4 +230,11 @@ export const dict = {
   "session.recap.label": "Özet",
   "session.recap.generating": "Kaldığınız yer özetleniyor…",
   "session.recap.dismiss": "Kapat",
+
+  // Side question (/btw)
+  "session.btw.description": "Sohbete eklemeden ara bir soru sorun",
+  "session.btw.generating": "Düşünüyor…",
+  "session.btw.empty": "Yanıt döndürülmedi.",
+  "session.btw.copy": "Yanıtı kopyala",
+  "session.btw.dismiss": "Kapat",
 }

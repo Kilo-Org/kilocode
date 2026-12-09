@@ -84,6 +84,7 @@ const scope = {
   directory: "/repo",
   api: {
     rpc: (def: { id: string }) => (def.id === "kilocode.gateway" ? gatewayRpc : usageRpc),
+    integration: { oauth: {} },
   },
   data: {
     on: (type: string, handler: (event: { location?: { directory?: string } }) => void) => {

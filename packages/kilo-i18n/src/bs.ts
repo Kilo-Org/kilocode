@@ -233,4 +233,11 @@ export const dict = {
   "session.recap.label": "Sažetak",
   "session.recap.generating": "Sažimanje mjesta gdje ste stali…",
   "session.recap.dismiss": "Odbaci",
+
+  // Side question (/btw)
+  "session.btw.description": "Postavite usputno pitanje bez dodavanja u razgovor",
+  "session.btw.generating": "Razmišljam…",
+  "session.btw.empty": "Nije vraćen nijedan odgovor.",
+  "session.btw.copy": "Kopiraj odgovor",
+  "session.btw.dismiss": "Odbaci",
 }

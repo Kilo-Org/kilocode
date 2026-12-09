@@ -23,9 +23,11 @@ const MAX_CONTEXT_LENGTH = 8_000
 const MAX_FIRST_MESSAGE_LENGTH = 2_000
 const titleChanged = Symbol("Session title changed")
 
+export type GenerateOptions = { readonly source?: "auto" | "manual" } // kilocode_change(session-title) seam - distinguish auto vs manual title generation
+
 export interface Interface {
   /** Generates an initial title or regenerates one from bounded conversation history. */
-  readonly generate: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  readonly generate: (sessionID: SessionSchema.ID, options?: GenerateOptions) => Effect.Effect<void> // kilocode_change(session-title) seam - accept optional source
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTitle") {}

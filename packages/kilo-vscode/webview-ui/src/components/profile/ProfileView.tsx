@@ -7,7 +7,7 @@ import { Select } from "@kilocode/kilo-ui/select"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
-import type { Profile } from "../../v2/profile"
+import type { Profile, ReconnectSettlement } from "../../v2/profile"
 import DeviceAuthCard from "./DeviceAuthCard"
 import { ProviderUsageCards } from "./ProviderUsageCards"
 
@@ -27,12 +27,58 @@ interface OrgOption {
   description?: string
 }
 
+function ReconnectSettlementCard(props: { profile: Profile; phase: ReconnectSettlement }) {
+  const language = useLanguage()
+  const expired = () => props.phase.reason === "expired"
+  const cleanup = () => props.phase.step === "cleanup" || props.phase.step === "checking-cleanup"
+  return (
+    <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+      <p role="status">
+        {language.t(
+          cleanup()
+            ? "profile.reconnect.cleanupPending"
+            : expired()
+              ? "profile.reconnect.releasingExpired"
+              : props.phase.step !== "ready"
+                ? "profile.reconnect.stopping"
+                : "profile.reconnect.stopUnknown",
+        )}
+      </p>
+      <Show when={props.phase.step === "ready" || props.phase.step === "cleanup"}>
+        <Show when={!expired() || cleanup()}>
+          <Button variant="secondary" onClick={() => props.profile.checkSettlement(props.phase)}>
+            {language.t(cleanup() ? "profile.reconnect.checkRetry" : "profile.reconnect.checkStatus")}
+          </Button>
+        </Show>
+      </Show>
+      <Show when={props.phase.step === "ready" || cleanup()}>
+        <Show
+          when={cleanup()}
+          fallback={
+            <Button variant="ghost" onClick={() => props.profile.releaseSettlement(props.phase)}>
+              {language.t(expired() ? "profile.reconnect.releaseExpired" : "common.cancel")}
+            </Button>
+          }
+        >
+          <Button variant="ghost" onClick={() => props.profile.dismissReconnect(props.phase.flow)}>
+            {language.t("profile.reconnect.back")}
+          </Button>
+        </Show>
+      </Show>
+    </Card>
+  )
+}
+
 const ProfileView: Component<ProfileViewProps> = (props) => {
   const v2 = useV2()
   const language = useLanguage()
   const [target, setTarget] = createSignal<string | null>(null)
   const profileData = () => props.profile.data()
   const profileStatus = () => props.profile.status()
+  const activeAuth = () => {
+    const phase = props.profile.auth()
+    return phase.status === "idle" ? undefined : phase
+  }
 
   const personal = createMemo(() => profileData()?.profile.hasPersonalAccount !== false)
 
@@ -91,16 +137,10 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     props.profile.refresh()
   }
 
-  const authError = () => {
-    const state = props.profile.auth()
-    if (state.rateLimitedSeconds !== undefined)
-      return language.t("profile.rateLimited", { seconds: state.rateLimitedSeconds })
-    return state.error
-  }
-
   const notice = () => {
     if (profileStatus() === "expired") return language.t("profile.expired")
     if (profileStatus() === "unavailable") return language.t("profile.unavailable")
+    if (profileStatus() === "reconnect") return language.t("profile.reconnect")
     return language.t("profile.notLoggedIn")
   }
 
@@ -118,10 +158,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const handleGetPass = () => {
     v2.open("https://kilo.ai/pricing/kilo-pass")
-  }
-
-  const handleCancelLogin = () => {
-    props.profile.cancel()
   }
 
   const usage = () => (
@@ -175,7 +211,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
           fallback={
             <div style={{ display: "flex", "flex-direction": "column", gap: "12px" }}>
               <Show
-                when={props.profile.auth().status !== "idle"}
+                keyed
+                when={activeAuth()}
                 fallback={
                   <>
                     <p
@@ -188,29 +225,104 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                       {notice()}
                     </p>
                     <Show
-                      when={profileStatus() === "unavailable"}
+                      keyed
+                      when={props.profile.offer()}
                       fallback={
-                        <Button variant="primary" onClick={handleLogin}>
-                          {language.t("profile.action.login")}
-                        </Button>
+                        <Show
+                          when={profileStatus() === "unavailable"}
+                          fallback={
+                            <Button
+                              variant="primary"
+                              onClick={profileStatus() === "reconnect" ? () => props.profile.reconnect() : handleLogin}
+                            >
+                              {language.t(
+                                profileStatus() === "reconnect" ? "profile.action.reconnect" : "profile.action.login",
+                              )}
+                            </Button>
+                          }
+                        >
+                          <Button variant="secondary" onClick={handleRefresh}>
+                            {language.t("common.retry")}
+                          </Button>
+                        </Show>
                       }
                     >
-                      <Button variant="secondary" onClick={handleRefresh}>
-                        {language.t("common.retry")}
-                      </Button>
+                      {(offer) => (
+                        <Button variant="primary" onClick={() => props.profile.reconnect(offer)}>
+                          {language.t("profile.reconnect.action")}
+                        </Button>
+                      )}
                     </Show>
                   </>
                 }
               >
-                <DeviceAuthCard
-                  status={props.profile.auth().status}
-                  code={props.profile.auth().code}
-                  verificationUrl={props.profile.auth().verificationUrl}
-                  expiresIn={props.profile.auth().expiresIn}
-                  error={authError()}
-                  onCancel={handleCancelLogin}
-                  onRetry={handleLogin}
-                />
+                {(phase) => {
+                  if (phase.status === "settling") {
+                    return <ReconnectSettlementCard profile={props.profile} phase={phase} />
+                  }
+                  if (phase.status === "stopping-connect") {
+                    return (
+                      <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+                        <p role="status">{language.t("profile.reconnect.stopping")}</p>
+                        <Button variant="ghost" onClick={() => props.profile.dismissReconnect(phase.flow)}>
+                          {language.t("profile.reconnect.back")}
+                        </Button>
+                      </Card>
+                    )
+                  }
+                  if (phase.status === "held" || phase.status === "confirming") {
+                    return (
+                      <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
+                        <strong>{language.t("profile.reconnect.confirmTitle")}</strong>
+                        <div>{phase.confirmation.name || phase.confirmation.displayName}</div>
+                        <div>{phase.confirmation.email}</div>
+                        <Show when={phase.status === "held" && phase.retry}>
+                          <p role="status">{language.t("profile.reconnect.confirmUnknown")}</p>
+                        </Show>
+                        <Button
+                          variant="primary"
+                          disabled={phase.status === "confirming"}
+                          onClick={() => phase.status === "held" && props.profile.confirm(phase)}
+                        >
+                          {language.t(
+                            phase.status === "confirming"
+                              ? "profile.reconnect.confirming"
+                              : phase.retry === "status"
+                                ? "profile.reconnect.checkStatus"
+                                : "profile.reconnect.confirm",
+                          )}
+                        </Button>
+                        <Button variant="ghost" onClick={() => props.profile.cancel(phase.flow, phase.attemptID)}>
+                          {language.t("common.cancel")}
+                        </Button>
+                      </Card>
+                    )
+                  }
+                  const challenge = phase.status === "pending" ? phase.challenge : undefined
+                  const error =
+                    phase.status === "error" &&
+                    (phase.rateLimitedSeconds !== undefined
+                      ? language.t("profile.rateLimited", { seconds: phase.rateLimitedSeconds })
+                      : (phase.error ??
+                        (phase.mode === "reconnect" ? language.t("profile.reconnect.failed") : undefined)))
+                  return (
+                    <DeviceAuthCard
+                      status={phase.status}
+                      reconnect={phase.mode === "reconnect"}
+                      code={challenge?.code}
+                      verificationUrl={challenge?.verificationUrl}
+                      expires={challenge?.expires}
+                      error={error || undefined}
+                      onCancel={() =>
+                        props.profile.cancel(phase.flow, "attemptID" in phase ? phase.attemptID : undefined)
+                      }
+                      onRetry={() => props.profile.retry(phase.flow)}
+                      onDismiss={
+                        phase.mode === "reconnect" ? () => props.profile.dismissReconnect(phase.flow) : undefined
+                      }
+                    />
+                  )
+                }}
               </Show>
             </div>
           }
@@ -227,6 +339,26 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 >
                   {language.t("profile.stale")}
                 </p>
+              </Show>
+              <Show when={data().cleanupPending}>
+                <Card>
+                  <p
+                    style={{
+                      "font-size": "var(--kilo-font-size-13)",
+                      color: "var(--vscode-foreground)",
+                      margin: "0 0 8px 0",
+                    }}
+                  >
+                    {language.t("profile.cleanupPending")}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    onClick={() => props.profile.retryLegacyCleanup()}
+                    disabled={props.profile.cleanupRetrying()}
+                  >
+                    {language.t("common.retry")}
+                  </Button>
+                </Card>
               </Show>
               {/* User header */}
               <Card>

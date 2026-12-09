@@ -79,6 +79,7 @@ test("normalizes a non-SSE stream probe for a real server", async () => {
 test("keeps the host OAuth client identity for the login and leaves the connect provider anonymous", async () => {
   const unused = () => Effect.die("unused credential method")
   const credentials = Credential.Service.of({
+    removeIntegration: () => Effect.die("unused Credential.removeIntegration"),
     refresh: unused,
     all: unused,
     create: unused,

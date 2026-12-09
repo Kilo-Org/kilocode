@@ -5,6 +5,10 @@ import os from "node:os"
 import path from "node:path"
 
 const home = mkdtempSync(path.join(os.tmpdir(), "kilo-cli-test-"))
+process.env.HOME = home
+process.env.USERPROFILE = home
+process.env.LOCALAPPDATA = home
+process.env.KILO_CLI_UTS_ENVIRONMENT = "development"
 process.env.OPENCODE_TEST_HOME = home
 process.env.XDG_DATA_HOME = path.join(home, "data")
 process.env.XDG_CONFIG_HOME = path.join(home, "config")

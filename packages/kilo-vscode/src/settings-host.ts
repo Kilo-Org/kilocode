@@ -12,7 +12,6 @@ import { applyConfigEdits, configWriteQueue, isKiloConfigFile } from "./config-f
 import { configPolicy, type PolicyDocument } from "./config-policy"
 import { fetchCustomProviderModels } from "./custom-provider-models"
 import { local } from "./local"
-import { validAutocompleteSetting } from "./services/autocomplete/settings"
 import { candidateConfigFiles, chooseConfigFile, configDirectories } from "./open-config"
 import { configTargets, type ConfigEntry } from "./config-targets"
 import { resolveKiloProfile, canonicalPath, resolveDataDir, resolveStateDir } from "./settings-paths"
@@ -45,11 +44,6 @@ export const KILO_SETTING_KEYS = [
   "extraCaCerts",
   "languageCommitMessage",
   "indexing.showButtonWhenDisabled",
-  "autocomplete.enableAutoTrigger",
-  "autocomplete.enableSmartInlineTaskKeybinding",
-  "autocomplete.enableChatAutocomplete",
-  "autocomplete.provider",
-  "autocomplete.model",
   "agentManager.autoBranchNaming",
   "agentManager.branchPrefix",
   "agentManager.worktreePool",
@@ -84,7 +78,6 @@ export async function writeKiloSettings(values: Record<string, unknown>) {
   const config = workspace.getConfiguration(NAMESPACE)
   for (const [key, value] of Object.entries(values)) {
     if (!(KILO_SETTING_KEYS as readonly string[]).includes(key)) continue
-    if (key.startsWith("autocomplete.") && !validAutocompleteSetting(key.slice("autocomplete.".length), value)) continue
     await config.update(key, value === null ? undefined : value, true)
   }
 }

@@ -93,9 +93,14 @@ describe("createReviewedDiffRetention", () => {
     const latest = { ...reviewed, after: "changed line" }
     const local = composers.get("p\0local#branch")
     const other = composers.get("p\0other#branch")
+    const background = composers.get("q\0local#branch")
+    background.retain([reviewed], files)
     local.retain([reviewed], files)
     other.retain([reviewed], files)
 
+    composers.resetSource("local", "q")
+    expect(background.retain([latest], files)).toEqual([latest])
+    expect(local.retain([latest], files)).toEqual([reviewed])
     composers.resetSource("local")
 
     expect(local.retain([latest], files)).toEqual([latest])

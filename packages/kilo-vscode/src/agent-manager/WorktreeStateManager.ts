@@ -13,6 +13,7 @@ import * as path from "path"
 import * as fs from "fs"
 import { pathKey } from "./project/paths"
 import type { SidebarTarget } from "./project/route"
+import type { WorktreeBase } from "./worktree-base"
 
 /** Accept a persisted sidebar target only when its shape matches a known kind. */
 function validTarget(value: unknown): SidebarTarget | undefined {
@@ -29,14 +30,10 @@ function validTarget(value: unknown): SidebarTarget | undefined {
   return undefined
 }
 
-export interface Worktree {
+export interface Worktree extends WorktreeBase {
   id: string
   branch: string
   path: string
-  /** Bare branch name (e.g. "main"), without remote prefix. */
-  parentBranch: string
-  /** Remote name (e.g. "origin"). When set, diffs compare against `${remote}/${parentBranch}`. */
-  remote?: string
   createdAt: string
   /** Shared identifier for worktrees created together via multi-version mode. */
   groupId?: string
@@ -70,15 +67,6 @@ export interface Section {
   /** Position among sections. Ungrouped worktrees are always rendered above sections. */
   order: number
   collapsed: boolean
-}
-
-/**
- * Construct the remote-prefixed ref for diff comparisons.
- * Returns `${remote}/${branch}` when a remote is known, otherwise the bare branch.
- * This mirrors Superset's pattern of always diffing against the remote tracking ref.
- */
-export function remoteRef(wt: Pick<Worktree, "parentBranch" | "remote">): string {
-  return wt.remote ? `${wt.remote}/${wt.parentBranch}` : wt.parentBranch
 }
 
 export interface ManagedSession {
@@ -321,6 +309,13 @@ export class WorktreeStateManager {
     if (!wt) return
     wt.label = label || undefined
     this.log(`Updated worktree ${id} label to "${label}"`)
+    void this.save()
+  }
+
+  setDiffBase(id: string, branch?: string): void {
+    const wt = this.worktrees.get(id)
+    if (!wt || wt.diffBase === branch) return
+    wt.diffBase = branch
     void this.save()
   }
 

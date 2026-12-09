@@ -8,7 +8,7 @@ import {
   type ToolCall,
 } from "@opencode/ai/effect"
 import type { Agent } from "@opencode/schema/agent"
-import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
+import { Cause, Clock, Context, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect" // kilocode_change(tool-stream) seam - Context.Reference for opt-in tool-input deltas
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
@@ -67,12 +67,19 @@ const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupte
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
 
+// kilocode_change start - tool-stream seam: opt-in live tool-input delta publishing
+export const StreamToolInput = Context.Reference<boolean>("@opencode/SessionStep/StreamToolInput", {
+  defaultValue: () => false,
+})
+// kilocode_change end
+
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
   const llm = yield* LLMClient.Service
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
+  const streamToolInput = yield* StreamToolInput // kilocode_change(tool-stream) seam - opt-in live tool-input delta publishing
 
   const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
     // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
@@ -97,6 +104,7 @@ export const make = Effect.gen(function* () {
       providerMetadataKey: input.model.model.route.providerMetadataKey ?? input.model.model.provider,
       pendingSnapshot: Fiber.join(pendingStartSnapshot),
       started,
+      streamToolInput, // kilocode_change(tool-stream) seam - opt-in live tool-input delta publishing
     })
     const toolRuns: Array<{
       readonly call: ToolCall

@@ -90,7 +90,7 @@ async function renderSessionError(messages: SessionMessageInfo[], waitFor: (fram
   }
 }
 
-test("production TUI renders the signed-out block with /connect and kilo auth login hints on 401 INVALID_TOKEN", async () => {
+test("production TUI renders the signed-out block with /connect and kilo account login hints on 401 INVALID_TOKEN", async () => {
   const frame = await renderSessionError(
     [
       { type: "user", id: "msg_user", text: "Hello", time: { created: 1 } },
@@ -113,7 +113,7 @@ test("production TUI renders the signed-out block with /connect and kilo auth lo
   )
   expect(frame).toContain("You've been signed out of Kilo")
   expect(frame).toContain("Your Kilo session is no longer valid. Sign in again, then resend your message.")
-  expect(frame).toContain("Run /connect or `kilo auth login` to connect to Kilo Gateway")
+  expect(frame).toContain("Run /connect or `kilo account login` to connect to Kilo Gateway")
 }, 30_000)
 
 test("production TUI renders the signed-out block for an idle execution error on 401 INVALID_TOKEN", async () => {
@@ -136,7 +136,7 @@ test("production TUI renders the signed-out block for an idle execution error on
     (text) => text.includes("You've been signed out of Kilo"),
   )
   expect(frame).toContain("You've been signed out of Kilo")
-  expect(frame).toContain("Run /connect or `kilo auth login` to connect to Kilo Gateway")
+  expect(frame).toContain("Run /connect or `kilo account login` to connect to Kilo Gateway")
 }, 30_000)
 
 test("production TUI falls back to the generic error line for INVALID_TOKEN on non-401 status", async () => {

@@ -1,16 +1,23 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { createRoutes } from "@opencode/server/routes"
+import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { accountLocation } from "../src/account/location"
+import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import { KiloHost } from "../src/host"
 import { loadPlugins } from "./lib/plugins"
 
 const auto = { providerID: "kilo", id: "kilo-auto/frontier", variant: "default" }
+const issuer = "http://localhost:8800"
+const profileURL = "http://localhost:3000/api/profile"
+const gatewayURL = "http://localhost:3010"
+const profile = { id: "fixture-subject", email: "usage@example.test", name: "Usage Fixture" }
 const steps = [
   {
     route: "anthropic/route-tool",
@@ -48,6 +55,21 @@ test("settles Gateway usage per routed step without changing Auto, and retains i
     await Bun.write(path.join(directory, "fixture.txt"), "Known tool result\n")
     const database = path.join(directory, "session.sqlite")
     const saved = await server(directory, database, async (client) => {
+      const rpc = client.rpc(KiloGatewayRpc.Definition)
+      const options = { location: { directory } }
+      expect(await rpc.authStatus({}, options)).toMatchObject({
+        authenticated: true,
+        organizationID: null,
+        server: "uts",
+        uts: { state: "signed_in", displayName: profile.name },
+      })
+      expect(await rpc.profile({}, options)).toMatchObject({
+        email: profile.email,
+        name: profile.name,
+        organizations: [],
+        organizationID: null,
+        hasPersonalAccount: true,
+      })
       const session = await client.session.create({ title: "Usage integration", location: { directory }, model: auto })
       for (const text of [
         "Read fixture.txt, then answer.",
@@ -202,7 +224,7 @@ test.each(["anthropic", "openai"] as const)(
         expect(backend.requests.map((request) => request.sessionID)).toEqual([parent.id, parent.id, child.id])
         expect(backend.requests.every((request) => request.model === auto.id)).toBeTrue()
         expect(backend.requests.map((request) => request.pathname)).toEqual(
-          replies.map(() => `/api/gateway/v1/${dialect === "anthropic" ? "messages" : "responses"}`),
+          replies.map(() => `/api/v1/${dialect === "anthropic" ? "messages" : "responses"}`),
         )
         const stats = await client.session.stats({ project: parent.projectID })
         expect(stats).toMatchObject({ sessions: 1, subagents: 1, prompts: 2, steps: 3 })
@@ -287,25 +309,157 @@ test.each(["openrouter", "anthropic", "openai"] as const)(
   30_000,
 )
 
+const refusal = { code: "PAID_MODEL_AUTH_REQUIRED", message: "Fixture model refused" }
+test.each([
+  ["Responses terminal frame", { type: "response.failed", response: { error: refusal } }],
+  ["bare error frame", refusal],
+] as const)("the managed Gateway reports a %s as a refusal without retrying", async (_kind, frame) => {
+  using backend = gateway("openrouter", [{ route: auto.id, cost: 0, errorFrame: frame }])
+  await isolated(backend.url, async (directory) => {
+    await server(directory, ":memory:", async (client) => {
+      const session = await client.session.create({ title: "Refusal fixture", location: { directory }, model: auto })
+      await client.session.prompt({ sessionID: session.id, text: "Say hello." })
+      await client.session.wait({ sessionID: session.id })
+      const assistant = (await client.session.context({ sessionID: session.id })).find((message) =>
+        message.type === "assistant",
+      )
+      expect(assistant?.error?.message).toContain("You need to sign in")
+      expect(assistant?.error?.response?.body).toContain(refusal.code)
+      expect(backend.requests.map((request) => request.sessionID)).toEqual([session.id])
+    })
+  })
+}, 30_000)
+
+// Windows can hold the SQLite store handle for a moment after shutdown: Bun's finalizer runs on a later
+// collection, so force one between attempts instead of failing the test's cleanup with EBUSY.
+async function removeDirectory(directory: string, retries = 30): Promise<void> {
+  try {
+    await rm(directory, { recursive: true, force: true })
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined
+    if (retries === 0 || (code !== "EBUSY" && code !== "EPERM")) throw error
+    Bun.gc(true)
+    await Bun.sleep(50)
+    return removeDirectory(directory, retries - 1)
+  }
+}
+
 async function isolated(url: string, body: (directory: string) => Promise<void>) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-gateway-usage-"))
   const variables = {
+    HOME: directory,
+    LOCALAPPDATA: directory,
+    USERPROFILE: directory,
+    XDG_DATA_HOME: path.join(directory, "data"),
     KILO_API_URL: url,
-    KILO_API_KEY: "fixture-token",
+    KILO_API_KEY: "legacy-fixture-token",
     KILOCODE_TOKEN: undefined,
     KILO_AUTH_CONTENT: undefined,
     KILO_ORG_ID: undefined,
-    KILO_AI_GATEWAY_URL: undefined,
+    KILO_AI_GATEWAY_URL: `${url}/legacy`,
+    KILO_CLI_UTS_ENVIRONMENT: "development",
     KILO_PLATFORM: undefined,
     KILOCODE_FEATURE: undefined,
+    KILOCODE_VERSION: undefined,
   }
   const previous = Object.fromEntries(Object.keys(variables).map((key) => [key, process.env[key]]))
   apply(variables)
+  const transport = fetch
+  const sid = randomUUID()
+  const refresh =
+    "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const grant = {
+    sub: profile.id,
+    sid,
+    refresh,
+    key: privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url"),
+  }
+  const token = (aud: string, scope: string) => {
+    const claims = {
+      iss: issuer,
+      env: "development",
+      client_id: "kilo-cli",
+      sub: profile.id,
+      sid,
+      aud,
+      scope,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    }
+    return `eyJ9.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.c2ln`
+  }
+  const profileScope = "kilo-api:profile.read"
+  const gatewayScope = "kilo-gateway:inference"
+  const profileBearer = token("kilo-api", profileScope)
+  const gatewayBearer = token("kilo-gateway", gatewayScope)
+  // Substitute only the pinned development endpoints, with an ephemeral loopback port for Gateway wire assertions.
+  async function fetchFixture(input: string | URL | Request, init?: RequestInit) {
+    const request = new Request(input, init)
+    if (request.url === `${issuer}/token`) {
+      const form = new URLSearchParams(await request.text())
+      expect(request.headers.has("DPoP")).toBe(true)
+      expect(form.get("refresh_token") === refresh).toBe(true)
+      const scope = form.get("scope")
+      const audiences: Record<string, string> = {
+        [profileScope]: "kilo-api",
+        [gatewayScope]: "kilo-gateway",
+        "kilo-api:permission-policy.read": "kilo-api",
+        "kilo-api:auto-routing.read": "kilo-api",
+        "kilo-api:auto-routing.write": "kilo-api",
+        "auto-routing:custom-router.decide": "auto-routing",
+        "auto-routing:custom-router.eval-plan": "auto-routing",
+        "auto-routing:custom-router.eval-case": "auto-routing",
+        "auto-routing:custom-router.eval-result": "auto-routing",
+      }
+      const audience = scope ? audiences[scope] : undefined
+      if (!scope || !audience) throw new Error("Unexpected fixture scope")
+      const access = {
+        access_token:
+          scope === profileScope ? profileBearer : scope === gatewayScope ? gatewayBearer : token(audience, scope),
+        scope,
+        expires_in: 600,
+        token_type: "Bearer",
+      }
+      return Response.json({ ...access, issued_tokens: [{ ...access, audience }] })
+    }
+    if (request.url === `${profileURL}?client_context=v1`) {
+      expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)
+      return Response.json({
+        user: profile,
+        organizations: [],
+        selectedOrganizationId: null,
+        hasPersonalAccount: true,
+        clientContext: { status: "available", organizations: [], lockedOrganizationId: null },
+      })
+    }
+    if (request.url === profileURL) {
+      expect(request.headers.get("authorization") === `Bearer ${profileBearer}`).toBe(true)
+      return Response.json({ user: profile })
+    }
+    const target = new URL(request.url)
+    if (target.origin !== gatewayURL || !target.pathname.startsWith("/api/v1/"))
+      throw new Error(`Unexpected outbound fixture destination: ${target.origin}${target.pathname}`)
+    expect(request.headers.get("authorization") === `Bearer ${gatewayBearer}`).toBe(true)
+    expect(request.headers.has("x-api-key")).toBe(false)
+    if (target.pathname !== "/api/v1/models") {
+      // The route's chunk timeout, not Bun's shorter default idle timeout, governs a reasoning stream.
+      expect(init && "timeout" in init ? init.timeout : undefined).toBe(false)
+    }
+    return transport(new Request(new URL(target.pathname + target.search, url), request))
+  }
+  const intercept = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(fetchFixture, { preconnect: transport.preconnect }),
+  )
   try {
+    const { dir, env } = accountLocation()
+    if (!dir.startsWith(directory + path.sep)) throw new Error("Managed account fixture is outside the isolated home")
+    await withAccountStore(dir, env, (store) => store.write({ phase: "active", grant }), undefined, "file")
     await body(directory)
   } finally {
+    intercept.mockRestore()
     apply(previous)
-    await rm(directory, { recursive: true, force: true })
+    await drainAccountMaintenance()
+    await removeDirectory(directory)
   }
 }
 
@@ -315,6 +469,7 @@ async function verifySession(client: ReturnType<typeof OpenCode.make>, sessionID
   expect(session.cost).toBeCloseTo(cost, 10)
 }
 
+// Embedded routes opt this in-process harness into local account trust; the network fence is proven in the server package.
 function server<A>(
   directory: string,
   database: string,
@@ -324,7 +479,7 @@ function server<A>(
     Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(
-          createRoutes(
+          createEmbeddedRoutes(
             {
               password: "secret",
               database: { path: database },
@@ -332,7 +487,6 @@ function server<A>(
               fs: { filewatcher: false },
               config: { directory, project: false },
             },
-            () => [],
             KiloHost.overrides,
           ).pipe(Layer.provide(HttpServer.layerServices)),
         )
@@ -368,6 +522,7 @@ function gateway(
     usage?: object
     tool?: boolean
     text?: string
+    errorFrame?: object
   }[] = [...steps, title, compaction],
 ) {
   const requests: {
@@ -384,9 +539,7 @@ function gateway(
     port: 0,
     async fetch(request) {
       const pathname = new URL(request.url).pathname
-      if (pathname === "/api/profile")
-        return Response.json({ user: { email: "usage@example.test" }, organizations: [], hasPersonalAccount: true })
-      if (pathname.endsWith("/models"))
+      if (pathname === "/api/v1/models")
         return Response.json({
           data: [
             {
@@ -401,8 +554,7 @@ function gateway(
             },
           ],
         })
-      if (pathname === "/api/defaults") return Response.json({ defaultModel: auto.id })
-      if (!/^\/api\/gateway\/v1\/(chat\/completions|messages|responses)$/.test(pathname))
+      if (!/^\/api\/v1\/(chat\/completions|messages|responses)$/.test(pathname))
         return new Response(null, { status: 404 })
       const index = requests.length
       const body = (await request.json()) as { model: string; messages: { role: string; content: unknown }[] }
@@ -416,6 +568,10 @@ function gateway(
       })
       const response = responses[index]
       if (!response) return new Response("Unexpected model request", { status: 500 })
+      if (response.errorFrame)
+        return new Response(`data: ${JSON.stringify(response.errorFrame)}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
       const native = {
         id: `native-${index}`,
         model: "transport/alias",

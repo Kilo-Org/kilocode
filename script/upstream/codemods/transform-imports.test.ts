@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
 import { Project } from "ts-morph"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { transformAllImports, transformImports } from "./transform-imports"
 
@@ -45,18 +47,20 @@ test("leaves the external @opencode-ai packages that upstream v2 still uses", ()
 })
 
 test("renames imports in the Kilo packages too, so Kilo code follows a package rename", async () => {
-  const root = path.join(import.meta.dir, "..", "..", "..")
+  const root = await mkdtemp(path.join(os.tmpdir(), "kilo-import-rename-"))
+  const file = path.join(root, "packages", "kilo-example", "src", "entry.ts")
+  const source = 'import { run } from "@opencode/plugin/runtime"\n'
   const cwd = process.cwd()
-  process.chdir(root)
   try {
+    await Bun.write(file, source)
+    process.chdir(root)
     const results = await transformAllImports(["packages/kilo-*/src/*.ts"])
-    expect(results.flatMap((r) => r.changes.map((c) => [c.before, c.after]))).toContainEqual([
-      "@opencode/plugin/runtime",
-      "@kilocode/plugin/runtime",
+    expect(results.flatMap((r) => r.changes.map((c) => [c.before, c.after]))).toEqual([
+      ["@opencode/plugin/runtime", "@kilocode/plugin/runtime"],
     ])
-    // Dry run: the file is unchanged.
-    expect(await Bun.file("packages/kilo-cli/src/index.ts").text()).toContain('from "@opencode/plugin/runtime"')
+    expect(await Bun.file(file).text()).toBe(source)
   } finally {
     process.chdir(cwd)
+    await rm(root, { recursive: true, force: true })
   }
 })

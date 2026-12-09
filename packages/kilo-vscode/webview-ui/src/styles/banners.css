@@ -307,6 +307,43 @@
 }
 
 /* ============================================
+   /btw Side Question Banner (reuses the recap banner)
+   ============================================ */
+
+.session-btw-question {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-btw-banner[data-status="answered"] .session-btw-question {
+  margin-bottom: 4px;
+}
+
+.session-btw-placeholder {
+  display: block;
+  font-style: italic;
+}
+
+/* Long answers scroll inside the banner so the composer stays in view. */
+.session-btw-answer {
+  max-height: min(40vh, 320px);
+  overflow-y: auto;
+  color: var(--text-base, var(--vscode-foreground));
+  font-size: var(--kilo-font-size-12);
+}
+
+.session-btw-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.session-btw-actions [data-copied] {
+  color: var(--vscode-testing-iconPassed, var(--text-base, var(--vscode-foreground)));
+}
+
+/* ============================================
    Diff Viewer Picker Header (source dropdown)
    ============================================ */
 

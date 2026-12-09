@@ -331,14 +331,14 @@ export class GitOps {
         "--sort=-committerdate",
         "--format=%(refname)\t%(committerdate:iso-strict)",
         "refs/heads/",
-        "refs/remotes/origin/",
+        "refs/remotes/",
       ],
       cwd,
     ).catch((err) => {
       this.log("listBranches: for-each-ref failed", err instanceof Error ? err.message : String(err))
       return ""
     })
-    const { locals, remotes, dates } = parseForEachRefOutput(raw)
+    const { locals, remotes, dates } = parseForEachRefOutput(raw, true)
     return { branches: buildBranchList(locals, remotes, dates, def), defaultBranch: def }
   }
 

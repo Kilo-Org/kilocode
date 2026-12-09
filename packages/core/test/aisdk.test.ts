@@ -3,6 +3,10 @@ import type { LanguageModelV3, LanguageModelV3StreamPart } from "@ai-sdk/provide
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { AISDK } from "@opencode/core/aisdk"
 import { ModelRetry } from "@opencode/core/model-retry"
+// kilocode_change start
+import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
+import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
+// kilocode_change end
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
 import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Model } from "@opencode/core/model"
@@ -799,6 +803,50 @@ it.effect("routes AI SDK requests and responses through HTTP hook middleware", (
     expect(response.events.filter(LLMEvent.is.textDelta).map((event) => event.text)).toEqual(["rewritten"])
   }),
 )
+
+// kilocode_change start
+it.live("the actual SDK sends via the managed Gateway fetch and never follows a redirect", () =>
+  Effect.gen(function* () {
+    let outside = 0
+    let customCalls = 0
+    const arrivals: (string | null)[] = []
+    using foreign = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch() { outside++; return new Response("wrong origin") } })
+    using gateway = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      arrivals.push(request.headers.get("authorization"))
+      return Response.redirect(foreign.url.href, 307)
+    } })
+    const aisdk = yield* AISDK.Service
+    yield* aisdk.hook.sdk((event) => {
+      event.sdk = createOpenAICompatible({ ...event.options, name: "fixture", baseURL: gateway.url.origin + "/v1" })
+    })
+    const providerID = Provider.ID.make("kilo")
+    const resolved = yield* aisdk.model({
+      ...model("@ai-sdk/openai-compatible", {
+        apiKey: "fixture-before-middleware", baseURL: gateway.url.origin + "/v1",
+        fetch: Object.assign(async (input: Request | string | URL, init?: RequestInit) => {
+          customCalls++
+          return fetch(input, init)
+        }, { preconnect: fetch.preconnect }),
+      }), providerID,
+    })
+    const location = { directory: "/fixture-actual-sdk-managed" }
+    yield* Effect.acquireRelease(Effect.sync(() => ManagedGatewayTransport.register(location, (_input, request) =>
+      Effect.gen(function* () {
+        const headers = new Headers(request.headers)
+        headers.set("authorization", "Bearer scoped-fixture")
+        return { request, headers, body: new Uint8Array(yield* Effect.promise(() => request.arrayBuffer())) }
+      }),
+    )), (release) => Effect.sync(release))
+    const exit = yield* LLMClient.generate(ai.request({ model: resolved, prompt: "never redirect fixture" }), {
+      http: ManagedGatewaySend.middleware({ location, ref: Model.Ref.make({ providerID, id: Model.ID.make("catalog-model") }), outboundModelID: "api-model" }),
+    }).pipe(Effect.provide(client), Effect.exit)
+    expect(exit._tag).toBe("Failure")
+    expect(arrivals).toEqual(["Bearer scoped-fixture"])
+    expect(customCalls).toBe(0)
+    expect(outside).toBe(0)
+  }),
+)
+// kilocode_change end
 
 it.effect("sends AI SDK requests directly when no HTTP hook middleware is attached", () =>
   Effect.gen(function* () {

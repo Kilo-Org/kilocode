@@ -94,7 +94,7 @@
   },
   "module:packages/kilo-gateway/src/api/url.ts": {
     "state": "ported",
-    "note": "packages/kilo-gateway-core/src/server.ts gateway, openrouter, apiUrl and modelsUrl. Compared with live main 9e4e3a43c802bd2172cd23dbf2dbaeb6e109905e: inference uses openrouter for custom/token servers, while media/FIM retain gateway; configured KILO_AI_GATEWAY_URL and KILO_API_URL routing remains distinct. account.test.ts covers configured, custom, scoped-token and explicit personal routes.",
+    "note": "packages/kilo-gateway-core/src/server.ts gateway, openrouter, apiUrl and modelsUrl. Compared with live main 9e4e3a43c802bd2172cd23dbf2dbaeb6e109905e: inference uses openrouter for custom/token servers, while media retains gateway; configured KILO_AI_GATEWAY_URL and KILO_API_URL routing remains distinct. account.test.ts covers configured, custom, scoped-token and explicit personal routes.",
     "by": "gateway-account-parity"
   },
   "module:packages/kilo-gateway/src/auth/device-auth-tui.ts": {
@@ -124,18 +124,18 @@
   },
   "module:packages/kilo-gateway/src/edit-prompt.ts": {
     "state": "dropped",
-    "note": "Built the Mercury Next Edit prompt. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Built the Mercury Next Edit prompt. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-gateway/src/edit.ts": {
     "state": "dropped",
-    "note": "Resolved Next Edit targets and extracted fenced edit bodies. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Resolved Next Edit targets and extracted fenced edit bodies. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-gateway/src/fim.ts": {
-    "state": "ported",
-    "note": "packages/kilo-gateway-core/src/autocomplete.ts resolveFimTarget.",
-    "by": "gateway-finish"
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
   },
   "module:packages/kilo-gateway/src/loader.ts": {
     "state": "dropped",
@@ -143,9 +143,9 @@
     "by": "gateway-finish"
   },
   "module:packages/kilo-gateway/src/mistral-fim-endpoint.ts": {
-    "state": "ported",
-    "note": "packages/kilo-gateway-core/src/autocomplete.ts requestMistralFim and clearMistralFimEndpointCache.",
-    "by": "gateway-finish"
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
   },
   "module:packages/kilo-gateway/src/plugin.ts": {
     "state": "ported",
@@ -174,7 +174,7 @@
   },
   "module:packages/kilo-gateway/src/server/fim.ts": {
     "state": "dropped",
-    "note": "Hono route of v1 createKiloRoutes, which had no caller on v1. The live v1 FIM route is packages/opencode/src/kilocode/server/httpapi/handlers/kilo-gateway.ts (server box); v2 resolves the target through the kilocode.gateway RPC.",
+    "note": "Hono route of v1 createKiloRoutes, which had no caller on v1. Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "gateway-finish"
   },
   "module:packages/kilo-gateway/src/server/routes.ts": {
@@ -990,22 +990,22 @@
   },
   "module:packages/opencode/test/kilocode/server/httpapi-kilo-edit.test.ts": {
     "state": "dropped",
-    "note": "Tested the v1 /kilo/edit route. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Tested the v1 /kilo/edit route. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/migrate-default.ts": {
     "state": "dropped",
-    "note": "One-time migration of stored kilo-code.new.autocomplete provider/model values to the unset default. The v2 extension reads new keys (kilo-code.v2.autocomplete.*), which have no stored v1 values to migrate; unset already resolves to the default model (packages/kilo-vscode/src/services/autocomplete/settings.ts readAutocompleteSettings).",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/kilo-vscode/tests/unit/autocomplete-migrate-default.test.ts": {
     "state": "dropped",
-    "note": "Tests the dropped migrate-default.ts migration of kilo-code.new.autocomplete values; v2 reads kilo-code.v2.autocomplete.* keys with no v1 values to migrate.",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/kilo-vscode/docs/error-handling/autocomplete-settings-link.md": {
     "state": "dropped",
-    "note": "Work note for v1 issue #6284 (status bar settings link), not runtime code. The v2 status bar tooltip links to kilo-code.v2.settings with the autocomplete tab (packages/kilo-vscode/src/services/autocomplete/AutocompleteStatusBar.ts).",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "autocomplete-inline"
   },
   "module:packages/opencode/src/kilocode/review/review.txt": {
@@ -2707,22 +2707,1064 @@
   },
   "module:packages/kilo-vscode/src/services/autocomplete/next-edit/constants.ts": {
     "state": "dropped",
-    "note": "Next Edit constants. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Next Edit constants. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/next-edit/types.ts": {
     "state": "dropped",
-    "note": "Next Edit types. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Next Edit types. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/removePrefixOverlap.ts": {
     "state": "dropped",
-    "note": "Removed the prefix that Mercury repeated in its FIM output. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Removed the prefix that Mercury repeated in its FIM output. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
   },
   "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/__tests__/removePrefixOverlap.test.ts": {
     "state": "dropped",
-    "note": "Tested the dropped removePrefixOverlap.ts. Mercury autocomplete and the Next Edit API are retired on v2; Codestral FIM is the only autocomplete path.",
+    "note": "Tested the dropped removePrefixOverlap.ts. Next Edit and the Mercury models are retired on v2.",
     "by": "retire-mercury"
+  },
+  "module:packages/kilo-gateway/src/autocomplete.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-gateway/test/autocomplete.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-gateway/test/fim.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-gateway/test/mistral-fim-endpoint.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/THIRD_PARTY_LICENSES/continue.txt": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/AutocompleteCodeActionProvider.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/AutocompleteServiceManager.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/AutocompleteStatusBar.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/__tests__/AutocompleteServiceManager.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/__tests__/MockWorkspace.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/__tests__/MockWorkspace.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/__tests__/MockWorkspaceEdit.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/__tests__/settings.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/chat-autocomplete/ChatTextAreaAutocomplete.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/chat-autocomplete/chat-autocomplete-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/AutocompleteInlineCompletionProvider.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/AutocompleteTelemetry.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/ErrorBackoff.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/FillInTheMiddle.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/__tests__/AutocompleteContextProvider.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/__tests__/AutocompleteTelemetry.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/__tests__/contextualSkip.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/__tests__/uselessSuggestionFilter.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/contextualSkip.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/getProcessedSnippets.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/inline-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/language-filters/__tests__/markdown.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/language-filters/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/language-filters/markdown.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/telemetry-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/classic-auto-complete/uselessSuggestionFilter.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/context/VisibleCodeTracker.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/context/__tests__/VisibleCodeTracker.spec.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/context/visible-code-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/ARCHITECTURE.md": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/EXAMPLES.md": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/INTEGRATION.md": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/constants/AutocompleteLanguageInfo.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/constants/AutocompleteLanguageInfo.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/ContextRetrievalService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/ImportDefinitionsService.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/ImportDefinitionsService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/ranking/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/RootPathContextService.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/RootPathContextService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/__init__.py": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/base_module.py": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/file1.go": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/file1.php": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/python/classes.py": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__fixtures__/files/python/functions.py": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__test-cases__/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__test-cases__/python.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/__test-cases__/typescript.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/root-path-context/testUtils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/static-context/StaticContextService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/static-context/tree-sitter-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/context/static-context/types.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/filtering/BracketMatchingService.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/filtering/BracketMatchingService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/notebook.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/index.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/postprocessing/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/snippets/getAllSnippets.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/snippets/getAllSnippets.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/snippets/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/AutocompleteTemplate.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/__tests__/formatOpenedFilesContext.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/constructPrefixSuffix.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/filtering.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/formatOpenedFilesContext.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/templating/validation.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/types.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/util/HelperVars.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/util/ast.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/util/openedFilesLruCache.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/util/textSimilarity.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/autocomplete/util/types.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/diff/test-examples/add-comments.py.diff": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/diff/test-examples/fastapi-tabs-vs-spaces.py.diff": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/diff/test-examples/fastapi.py.diff": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/diff/test-examples/mock-llm.ts.diff": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/index.d.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/indexing/ignore.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/indexing/ignore.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/llm/countTokens.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/llm/countTokens.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/llm/llamaTokenizer.d.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/llm/llamaTokenizer.js": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/test/fixtures.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/test/testDir.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/LruCache.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/LruCache.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/filesystem.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/lcs.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/parameters.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/pathToUri.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/ranges.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/treeSitter.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/util/uri.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/vscode-test-harness/src/VSCodeIde.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/vscode-test-harness/src/autocomplete/RecentlyVisitedRangesService.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/vscode-test-harness/src/autocomplete/lsp.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/core/vscode-test-harness/src/autocomplete/recentlyEdited.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/c.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/c_sharp.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/cpp.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/elisp.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/elixir.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/go.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/java.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/javascript.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/ocaml.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/php.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/python.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/ql.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/ruby.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/rust.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/code-snippet-queries/typescript.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/import-queries/cpp.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/import-queries/java.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/import-queries/python.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/import-queries/typescript.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/cpp/function_definition.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/go/function_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/java/method_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/php/class_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/php/function_definition.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/php/method_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/python/class_definition.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/python/function_definition.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/typescript/arrow_function.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/typescript/class_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/typescript/function_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/typescript/generator_function_declaration.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/root-path-context-queries/typescript/method_definition.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/static-context-queries/hole-queries/typescript.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/static-context-queries/relevant-headers-queries/typescript-get-toplevel-headers.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/static-context-queries/relevant-types-queries/typescript-extract-identifiers.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/static-context-queries/relevant-types-queries/typescript-find-typedecl-given-typeidentifier.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-c-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-c_sharp-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-cpp-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-elisp-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-elixir-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-elm-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-go-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-java-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-javascript-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-ocaml-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-php-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-python-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-ql-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-ruby-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-rust-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/continuedev/tree-sitter/tag-queries/tree-sitter-typescript-tags.scm": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/ensure-backend.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/fim.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/index.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/MercuryEditProvider.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/NextEditInlineCompletionProvider.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/NextEditSuggestionManager.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/editHistoryTracker.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/editableRegion.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/log.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/pendingEdit.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/next-edit/recentSnippetsAdapter.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/settings.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/statusbar-utils.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/autocomplete/types.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/ar.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/br.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/bs.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/da.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/de.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/en.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/es.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/fa.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/fr.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/it.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/ja.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/ko.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/nl.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/no.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/pl.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/ru.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/th.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/tr.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/uk.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/zh.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/services/i18n/autocomplete/zht.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/src/shared/autocomplete-models.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-abort-scope.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-code-action-provider.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-error-backoff.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-inline-utils.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-model-selector.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-models-sync.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-selector.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-settings-message.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-statusbar-utils.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/autocomplete-telemetry-utils.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/tests/unit/chat-autocomplete-utils.test.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/webview-ui/src/components/settings/AutocompleteTab.tsx": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/webview-ui/src/components/settings/autocomplete-model-selector.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/kilo-vscode/webview-ui/src/hooks/useGhostText.ts": {
+    "state": "dropped",
+    "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
+    "by": "drop-autocomplete"
+  },
+  "module:packages/opencode/src/kilocode/session/title.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-cli/src/session-title.ts",
+    "note": "Ported as a Rung 2 host wrapper (`KiloSessionTitle.node` replacing `SessionTitle.node` in `packages/kilo-cli/src/host.ts`). Keeps upstream v2's immediate first-turn title generation and adds a one-time contextual refinement pass on `SessionEvent.Execution.Succeeded` once `shouldRefine` sees >= 3 real user turns or a short (< 200 char) first user message with a completed tool call. Delegates Pass 2 to upstream `SessionTitle.generate` (which builds the bounded Original request + Recent conversation prompt and CAS-renames), tracks the exact auto-generated title in KV so manual renames, explicit titles, child sessions, and manual regenerations are never overwritten, and cleans up KV state on `SessionEvent.Deleted`.",
+    "by": "session-title-refinement"
+  },
+  "module:packages/opencode/test/kilocode/session/title.test.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-cli/test/session-title.test.ts",
+    "note": "Ported to `packages/kilo-cli/test/session-title.test.ts`, covering `shouldRefine` (empty/synthetic turns, 1-2 short turns waiting, 3-turn threshold, short prompt + completed tool trigger, running/errored tool exclusion, substantial first prompt waiting for 3 turns) and end-to-end `KiloSessionTitle.node` behavior (initial -> single refinement pass, turn-1 tool refinement including late Pass 1 race, manual rename protection, explicit title and manual regeneration exclusion, child/foreign-location guards, and KV cleanup on delete).",
+    "by": "session-title-refinement"
   }
 }

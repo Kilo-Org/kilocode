@@ -25,6 +25,16 @@ export interface IndexingConfigInput {
   scannerMaxBatchRetries?: number
   fileExtensions?: string[]
   kiloApiKey?: string
+  /** Mints a fresh Kilo Gateway bearer per embedding request; set in-process by the host, never serialized. */
+  kiloTokenProvider?: () => Promise<string | undefined>
+  /** A live organization-policy check before each embedding dispatch; set in-process by the host, never serialized. */
+  verifyByok?: () => Promise<void>
+  /** The host can answer a live organization-policy check, so the worker asks before each embedding dispatch. */
+  policyCheck?: boolean
+  /** The static `kiloApiKey` came from the managed account, so the host must remint it per request. */
+  kiloRemint?: boolean
+  /** The managed Gateway base URL is authoritative: use it verbatim instead of the legacy `/api/gateway` rewrite. */
+  kiloPinned?: boolean
   kiloBaseUrl?: string
   kiloOrganizationId?: string
   openAiKey?: string
@@ -41,6 +51,17 @@ export interface IndexingConfigInput {
   voyageApiKey?: string
 }
 
+function kiloOptionsOf(input: IndexingConfigInput) {
+  if (!input.kiloApiKey && !input.kiloTokenProvider) return undefined
+  return {
+    apiKey: input.kiloApiKey,
+    tokenProvider: input.kiloTokenProvider,
+    baseUrl: input.kiloBaseUrl,
+    organizationId: input.kiloOrganizationId,
+    pinned: input.kiloPinned,
+  }
+}
+
 /**
  * Manages configuration state and validation for the code indexing feature.
  *
@@ -53,7 +74,8 @@ export class CodeIndexConfigManager {
   private static readonly embedderRequirements = new Map(
     Object.entries({
       // Kilo needs a dimension to index, even though its embedder can be constructed without one.
-      kilo: (cfg) => !!(cfg.kiloOptions?.apiKey && cfg.modelId && cfg.currentModelDimension),
+      kilo: (cfg) =>
+        !!((cfg.kiloOptions?.apiKey || cfg.kiloOptions?.tokenProvider) && cfg.modelId && cfg.currentModelDimension),
       openai: (cfg) => !!cfg.openAiOptions?.apiKey,
       ollama: (cfg) => !!cfg.ollamaOptions?.baseUrl,
       "openai-compatible": (cfg) => !!cfg.openAiCompatibleOptions?.baseUrl,
@@ -72,7 +94,13 @@ export class CodeIndexConfigManager {
   private lancedbVectorStoreDirectory?: string
   private modelId?: string
   private modelDimension?: number
-  private kiloOptions?: { apiKey: string; baseUrl?: string; organizationId?: string }
+  private kiloOptions?: {
+    apiKey?: string
+    tokenProvider?: () => Promise<string | undefined>
+    baseUrl?: string
+    organizationId?: string
+    pinned?: boolean
+  }
   private openAiOptions?: { apiKey: string }
   private ollamaOptions?: { baseUrl: string; modelId?: string }
   private openAiCompatibleOptions?: { baseUrl: string; apiKey?: string }
@@ -82,6 +110,7 @@ export class CodeIndexConfigManager {
   private bedrockOptions?: { region: string; profile?: string }
   private openRouterOptions?: { apiKey: string; specificProvider?: string }
   private voyageOptions?: { apiKey: string }
+  private verifyByok?: () => Promise<void>
   private qdrantUrl?: string = "http://localhost:6333"
   private qdrantApiKey?: string
   private searchMinScore?: number
@@ -126,9 +155,7 @@ export class CodeIndexConfigManager {
       this.modelDimension = undefined
     }
 
-    this.kiloOptions = input.kiloApiKey
-      ? { apiKey: input.kiloApiKey, baseUrl: input.kiloBaseUrl, organizationId: input.kiloOrganizationId }
-      : undefined
+    this.kiloOptions = kiloOptionsOf(input)
     this.openAiOptions = input.openAiKey ? { apiKey: input.openAiKey } : undefined
     const url = input.ollamaBaseUrl ?? (input.embedderProvider === "ollama" ? "http://localhost:11434" : undefined)
     this.ollamaOptions = url ? { baseUrl: url, modelId: input.modelId } : undefined
@@ -145,6 +172,7 @@ export class CodeIndexConfigManager {
       ? { apiKey: input.openRouterApiKey, specificProvider: input.openRouterSpecificProvider }
       : undefined
     this.voyageOptions = input.voyageApiKey ? { apiKey: input.voyageApiKey } : undefined
+    this.verifyByok = input.verifyByok
   }
 
   private captureSnapshot(): PreviousConfigSnapshot {
@@ -205,6 +233,7 @@ export class CodeIndexConfigManager {
       bedrockOptions: this.bedrockOptions,
       openRouterOptions: this.openRouterOptions,
       voyageOptions: this.voyageOptions,
+      verifyByok: this.verifyByok,
       qdrantUrl: this.qdrantUrl,
       qdrantApiKey: this.qdrantApiKey,
       searchMinScore: this.currentSearchMinScore,

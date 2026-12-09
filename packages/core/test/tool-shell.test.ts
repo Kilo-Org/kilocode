@@ -1554,6 +1554,13 @@ describe("ShellTool", () => {
             expect(assertions.map((item) => item.action)).toEqual(["shell", "external_directory", "shell", "shell"])
             expect(assertions[1]?.resources).toEqual([path.join(realpathSync(os.homedir()), "*")])
             expect(assertions[0]).toMatchObject({ resources: ["echo $((1 + 1))"], save: ["echo *"] })
+            // kilocode_change start - the resolved interpreter reaches the permission boundary for the organization policy
+            expect(
+              assertions
+                .filter((item) => item.action === "shell")
+                .every((item) => String(item.metadata?.shell).endsWith(shell)),
+            ).toBe(true)
+            // kilocode_change end
             expect(assertions[2]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
             expect(assertions[3]).toMatchObject({ resources: ["pwd"], save: ["pwd *"] })
           }),

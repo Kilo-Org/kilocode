@@ -48,7 +48,7 @@ function send(options: {
   })
 }
 
-it.live("Kilo confirm and cancel admit only the local socket and its own origin", () =>
+it.live("Kilo managed account surface admits only the local socket and its own origin", () =>
   Effect.gen(function* () {
     const directory = (yield* tmpdirScoped("reconnect-local-peer-")).path
     const calls: string[] = []
@@ -66,7 +66,7 @@ it.live("Kilo confirm and cancel admit only the local socket and its own origin"
       undefined,
       undefined,
       [
-        // Only confirm and cancel are wired to the request recorder; no enrollment or credential store is used.
+        // Only the managed OAuth surface and its RPC fence are exercised; no enrollment or credential store is used.
         Integration.node.replace(
           Layer.mock(Integration.Service, {
             revision: () => 0,
@@ -83,9 +83,26 @@ it.live("Kilo confirm and cancel admit only the local socket and its own origin"
             command: { connect: unexpected, status: unexpected, cancel: unexpected },
             get: (id) => Effect.succeed({ id, name: "Fixture", methods: [], connections: [] }),
             oauth: {
-              connect: unexpected,
-              complete: unexpected,
-              status: unexpected,
+              connect: ({ integrationID }) =>
+                Effect.sync(() => {
+                  calls.push(`connect:${integrationID}`)
+                  return new Integration.Attempt({
+                    attemptID: Integration.AttemptID.create(),
+                    url: "https://example.invalid/device",
+                    instructions: "Enter the code",
+                    mode: "auto",
+                    time: { created: 0, expires: 9_999_999_999 },
+                  })
+                }),
+              complete: ({ integrationID }) =>
+                Effect.sync(() => {
+                  calls.push(`complete:${integrationID}`)
+                }),
+              status: ({ integrationID }) =>
+                Effect.sync(() => {
+                  calls.push(`status:${integrationID}`)
+                  return { status: "pending" as const, time: { created: 0, expires: 9_999_999_999 } }
+                }),
               confirm: ({ integrationID }) =>
                 Effect.sync(() => {
                   calls.push(`confirm:${integrationID}`)
@@ -164,12 +181,46 @@ it.live("Kilo confirm and cancel admit only the local socket and its own origin"
     const path = "/api/integration/kilo/connect/oauth/fixture"
     for (const { name, peer, headers, allowed } of cases) {
       const before = calls.length
+      const connect = yield* send({
+        peer,
+        port,
+        path: `/api/integration/kilo/connect/oauth${query}`,
+        method: "POST",
+        headers,
+        payload: { methodID: "device" },
+      })
+      const status = yield* send({ peer, port, path: `${path}${query}`, method: "GET", headers })
+      const complete = yield* send({ peer, port, path: `${path}/complete${query}`, method: "POST", headers, payload: {} })
       const confirm = yield* send({ peer, port, path: `${path}/confirm${query}`, method: "POST", headers })
       const cancel = yield* send({ peer, port, path: `${path}${query}`, method: "DELETE", headers })
+      // No gateway plugin is registered here, so an admitted account RPC answers `rpc.unavailable`, never 403.
+      const profile = yield* send({
+        peer,
+        port,
+        path: `/api/rpc/kilocode.gateway/profile${query}`,
+        method: "POST",
+        headers,
+        payload: { input: {} },
+      })
+      const models = yield* send({
+        peer,
+        port,
+        path: `/api/rpc/kilocode.gateway/models${query}`,
+        method: "POST",
+        headers,
+        payload: { input: {} },
+      })
+      expect(connect.status, `${name}: connect`).toBe(allowed ? 200 : 403)
+      expect(status.status, `${name}: status`).toBe(allowed ? 200 : 403)
+      expect(complete.status, `${name}: complete`).toBe(allowed ? 204 : 403)
       expect(confirm.status, `${name}: confirm`).toBe(allowed ? 200 : 403)
       expect(cancel.status, `${name}: cancel`).toBe(allowed ? 204 : 403)
+      expect(profile.status, `${name}: rpc profile`).toBe(allowed ? 400 : 403)
+      expect(models.status, `${name}: rpc models`).toBe(400)
       if (allowed) expect(JSON.parse(confirm.body)).toEqual(outcome)
-      expect(calls.slice(before), name).toEqual(allowed ? ["confirm:kilo", "cancel:kilo"] : [])
+      expect(calls.slice(before), name).toEqual(
+        allowed ? ["connect:kilo", "status:kilo", "complete:kilo", "confirm:kilo", "cancel:kilo"] : [],
+      )
     }
     const ordinary = yield* send({
       peer: "127.0.0.1",
@@ -180,6 +231,16 @@ it.live("Kilo confirm and cancel admit only the local socket and its own origin"
     })
     expect(ordinary.status).toBe(204)
     expect(calls.at(-1)).toBe("cancel:other")
+    const ordinaryConnect = yield* send({
+      peer: "127.0.0.1",
+      port,
+      path: `/api/integration/other/connect/oauth${query}`,
+      method: "POST",
+      headers: { origin: "http://other.invalid" },
+      payload: { methodID: "device" },
+    })
+    expect(ordinaryConnect.status).toBe(200)
+    expect(calls.at(-1)).toBe("connect:other")
   }),
 )
 

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -11,8 +12,10 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, RateLimitError, type Environment, type Grant } from "../src/account/uts"
-import { accountMetadata, withAccountStore } from "../src/account/store"
+import { AccountError, RateLimitError, type Environment, type Grant, type PolicyGrant } from "../src/account/uts"
+import { ensurePrivateDirectory } from "../src/account/file-store"
+import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
+import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
 const signedInFixture = { state: "signed_in", displayName: "Fixture", version: expect.any(String) } as const
@@ -52,6 +55,7 @@ class MemoryStore implements AccountStore {
   pointer: string | null = null
   revoking = false
   accountId: string | null = null
+  legacyCleanup: LegacyCleanup | null = null
   writes: StoredAccountRecord[] = []
   reads = 0
   metadataCalls = 0
@@ -71,7 +75,16 @@ class MemoryStore implements AccountStore {
 
   async metadata() {
     this.metadataCalls++
-    return { handle: this.pointer, revoking: this.revoking, accountId: this.accountId }
+    return {
+      handle: this.pointer,
+      revoking: this.revoking,
+      accountId: this.accountId,
+      legacyCleanup: this.legacyCleanup,
+    }
+  }
+
+  async clearCleanupPending() {
+    this.legacyCleanup = null
   }
 
   async fenceRevocation() {
@@ -80,15 +93,50 @@ class MemoryStore implements AccountStore {
     this.revoking = true
   }
 
+  policies = new Map<string, { refresh: string; publicationVersion?: string }>()
+
+  async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
+    this.policies.set(policy.sid, { refresh: policy.refresh, publicationVersion })
+  }
+
+  async acknowledgePolicy(sid: string) {
+    this.policies.delete(sid)
+  }
+
+  async policyRevocations(
+    _signal: AbortSignal,
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+  ) {
+    const grants: { sid: string; refresh: string }[] = []
+    let active = options?.fallback
+    for (const [sid, entry] of this.policies) {
+      if (sid === options?.except) continue
+      if (options?.retiring && entry.publicationVersion !== undefined && entry.publicationVersion === this.pointer)
+        continue
+      if (sid === active?.sid) {
+        grants.push(active)
+        active = undefined
+        continue
+      }
+      grants.push({ sid, refresh: entry.refresh })
+    }
+    if (active) grants.push(active)
+    return { grants, recovery: "complete" as const, failed: false }
+  }
+
   async read() {
     this.reads++
     if (this.pointer === null) return undefined
     if (this.revoking && (this.record?.phase === "active" || this.record?.phase === "verifying"))
-      return { phase: "revoking" as const, refresh: this.record.grant.refresh }
+      return {
+        phase: "revoking" as const,
+        refresh: this.record.grant.refresh,
+        ...(this.record.phase === "active" && this.record.policy ? { policy: this.record.policy } : {}),
+      }
     return this.record
   }
 
-  async write(record: StoredAccountRecord) {
+  async write(record: StoredAccountRecord, _signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
     if (this.failRevoking && record.phase === "revoking") {
       this.log.push("native-write-failed")
       throw new AccountError("Kilo could not save the credential; unlock your keyring and retry")
@@ -97,6 +145,7 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
+    this.legacyCleanup = legacyCleanup ?? null
     if (record.phase === "active") this.accountId = record.grant.sub
     if (record.phase === "active" && this.cleanupWait) {
       this.cleanupEntered?.resolve()
@@ -115,6 +164,7 @@ class MemoryStore implements AccountStore {
   async clear() {
     this.pointer = null
     this.revoking = false
+    this.legacyCleanup = null
     this.record = undefined
   }
 }
@@ -151,11 +201,17 @@ function fakeClient(log: string[] = []) {
     receiverClosed: false,
     statusError: undefined as Error | undefined,
     profileError: undefined as Error | undefined,
+    balanceError: undefined as Error | undefined,
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
     subject: "fixture-subject",
+    policyDenied: false,
+    contextOrg: randomUUID(),
   }
   const acquiredKeys: string[] = []
+  const issuedPolicies: PolicyGrant[] = []
+  const gatewayCalls: { url: string; headers: Headers }[] = []
+  const autoRoutingCalls: string[] = []
   async function balance(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
     counts.balance++
     balanceEntered?.resolve()
@@ -165,6 +221,7 @@ function fakeClient(log: string[] = []) {
     balanceResultEntered?.resolve()
     if (balanceResultWait) await balanceResultWait.promise
     if (client.receiverClosed) throw new AccountError("Kilo personal receiver does not accept UTS")
+    if (client.balanceError) throw client.balanceError
     return client.balance
   }
   async function profileSession(_grant: Grant, _signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
@@ -209,6 +266,10 @@ function fakeClient(log: string[] = []) {
       return (await profileSession(grant, signal)).profile
     },
     balance,
+    async authorizeGateway(grant, _request, _signal, beforeSend) {
+      await beforeSend()
+      return { ...grant, access: "fixture-gateway-access", expiresAt: Date.now() + 60_000 }
+    },
     async revoke(refresh) {
       revoked.push(refresh)
       revokeEntered?.resolve()
@@ -221,6 +282,51 @@ function fakeClient(log: string[] = []) {
     forget() {
       counts.forget++
     },
+    async acquirePolicy(org, grant, display, _open, acquireSignal, receive) {
+      acquireSignal.throwIfAborted()
+      const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
+      issuedPolicies.push(policy)
+      display({ kind: "browser", url: "https://uts.test/authorize?org=fixture" })
+      const authorized = !client.policyDenied
+      await receive(policy, authorized)
+      if (!authorized)
+        throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+      return policy
+    },
+    async policy(policy) {
+      return { access: "fixture-policy-access:" + policy.org, expiresAt: Date.now() + 60_000, origin: "https://profile.test" }
+    },
+    async organizations(grant) {
+      return {
+        state: {
+          status: "available" as const,
+          organizations: [{ id: client.contextOrg, managed: true }],
+          lockedOrganizationId: null,
+          hasPersonalAccount: true,
+        },
+        account: grant.sub,
+        profile: {
+          email: client.profile.email,
+          name: client.profile.name ?? undefined,
+          organizations: [{ id: client.contextOrg, name: "Fixture Org", role: "member" }],
+          hasPersonalAccount: true,
+        },
+        expiresAt: Date.now() + 60_000,
+      }
+    },
+    async gateway(_grant, url, init, _signal, check) {
+      await check()
+      gatewayCalls.push({ url, headers: new Headers(init.headers) })
+      return Response.json({ ok: true })
+    },
+    async autoRouting(_grant, url, _init, _signal, check) {
+      await check()
+      autoRoutingCalls.push(url)
+      return Response.json({ ok: true })
+    },
+    async autoRoutingToken(_grant, purpose) {
+      return { access: "fixture-auto-routing:" + purpose, expiresAt: Date.now() + 60_000 }
+    },
   }
   return {
     oauth,
@@ -230,6 +336,9 @@ function fakeClient(log: string[] = []) {
     counts,
     client,
     acquiredKeys,
+    issuedPolicies,
+    gatewayCalls,
+    autoRoutingCalls,
     holdProfile() {
       profileWait = deferred()
       profileEntered = deferred()
@@ -328,6 +437,77 @@ test("device authorization persists the acquired grant before the profile wait, 
   expect(store.record).toBeUndefined()
   expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
   expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
+})
+
+test("a reconnect cleanup survives restart and removes only confirmed rows from the originating profile", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-cleanup-profiles-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  const fake = fakeClient()
+  const local = locked(dir, keys, fake.oauth)
+  const createProfile = async (name: string) => {
+    const file = join(parent, name + ".sqlite")
+    {
+      using db = new Database(file)
+      db.exec("CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT)")
+      db.exec("INSERT INTO credential VALUES ('old', 'kilo'), ('unrelated', 'other')")
+    }
+    const target = await readLegacyCleanup(file)
+    if (!target) throw new Error("Missing fixture credentials")
+    return {
+      file,
+      controller: () => createManagedAccount(local, async () => !!await readLegacyCleanup(file), {
+        database: target.database,
+        ids: async () => (await readLegacyCleanup(file))?.ids ?? [],
+        remove: async (ids) => cleanupLegacyDatabase(target.database, ids),
+      }),
+      rows: () => {
+        using db = new Database(file, { readonly: true })
+        return db.query<{ id: string }, []>("SELECT id FROM credential ORDER BY id").all().map((row) => row.id)
+      },
+    }
+  }
+  try {
+    const a = await createProfile("first")
+    const b = await createProfile("second")
+    const original = a.controller()
+    const authorization = await original.reconnect({ flow: "device" }, signal)
+    fake.gates[0]?.resolve()
+    expect((await authorization.complete()).confirmationRequired).toBe(true)
+    {
+      using db = new Database(a.file)
+      db.exec("INSERT INTO credential VALUES ('later', 'kilo')")
+      db.exec("CREATE TRIGGER block_cleanup BEFORE DELETE ON credential BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    }
+    await authorization.confirm?.()
+    const signedIn = await original.status(signal)
+    expect(signedIn).toEqual({ ...signedInFixture, cleanupPending: true })
+    if (signedIn.state !== "signed_in") throw new Error("Missing the published fixture account")
+    await expect(original.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
+
+    const wrong = b.controller()
+    expect(await wrong.status(signal)).toEqual(signedInFixture)
+    await expect(wrong.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "cleanup_pending" })
+    expect(a.rows()).toEqual(["later", "old", "unrelated"])
+    expect(b.rows()).toEqual(["old", "unrelated"])
+
+    {
+      using db = new Database(a.file)
+      db.exec("DROP TRIGGER block_cleanup")
+    }
+    const resumed = a.controller()
+    expect(await resumed.status(signal)).toEqual(signedIn)
+    await resumed.retryLegacyCleanup(signal)
+    await resumed.retryLegacyCleanup(signal)
+    expect(await resumed.status(signal)).toEqual({ ...signedInFixture, version: signedIn.version })
+    expect(a.rows()).toEqual(["later", "unrelated"])
+    expect(b.rows()).toEqual(["old", "unrelated"])
+    expect(fake.counts.acquire).toBe(1)
+    await resumed.logout(signal)
+    await expect(resumed.retryLegacyCleanup(signal)).rejects.toMatchObject({ reason: "inactive" })
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
 })
 
 test("loopback authorization exposes only the public listener URL and publishes after completion", async () => {
@@ -492,6 +672,98 @@ test("status is served from the validated profile cache and logout forgets the s
   fake.counts.profileSession = 0
   expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   expect(store.reads).toBe(0)
+  expect(fake.counts.profileSession).toBe(0)
+})
+
+test("an inactive balance mint evicts the warm session so status revalidates instead of reporting signed-in", async () => {
+  const { fake, account } = setup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+  expect(await account.status(signal)).toEqual(signedInFixture)
+
+  const inactive = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  fake.client.balanceError = inactive
+  fake.client.profileError = inactive
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect(failed).toBeInstanceOf(ManagedAccountError)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  expect(fake.counts.forget).toBe(1)
+
+  fake.counts.profileSession = 0
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
+  expect(fake.counts.profileSession).toBe(1)
+  const profile = await account.profile(signal).catch((failure: unknown) => failure)
+  expect((profile as ManagedAccountError).reason).toBe("inactive")
+})
+
+test("a profile read in flight during an inactive eviction cannot resurrect the warm session", async () => {
+  const { fake, account } = setup()
+  fake.client.profileTtl = 0
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+
+  fake.client.profileTtl = 60_000
+  const entered = fake.holdProfileResult()
+  const held = account.profile(signal).catch((failure: unknown) => failure)
+  await entered
+  const inactive = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  fake.client.balanceError = inactive
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  fake.releaseProfileResult()
+  const late = await held
+  expect(late).toBeInstanceOf(ManagedAccountError)
+  expect((late as ManagedAccountError).reason).toBe("account_busy")
+
+  fake.client.profileError = inactive
+  fake.counts.profileSession = 0
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
+  expect(fake.counts.profileSession).toBe(1)
+})
+
+test("an inactive mint forgets the oauth mints even when nothing is cached yet", async () => {
+  const { store, fake, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  fake.client.balanceError = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  const failed = await account.balance(signal).catch((failure: unknown) => failure)
+  expect((failed as ManagedAccountError).reason).toBe("inactive")
+  expect(fake.counts.forget).toBe(1)
+})
+
+test("a stale inactive rejection cannot evict the replacement account that replaced its grant mid-flight", async () => {
+  const { store, fake, account } = setup()
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await authorization.complete()
+  expect(await account.status(signal)).toEqual(signedInFixture)
+
+  const balanceEntered = fake.holdBalanceResult()
+  const heldBalance = account.balance(signal).catch((failure: unknown) => failure)
+  await balanceEntered
+
+  // Another process publishes the replacement account; its first read clears the old cache mid-flight.
+  store.seed({ phase: "active", grant: grantFor("replacement-subject") })
+  fake.client.profile = { email: "replacement@example.invalid", name: null }
+  const profileEntered = fake.holdProfileResult()
+  const heldProfile = account.profile(signal).catch((failure: unknown) => failure)
+  await profileEntered
+
+  fake.client.balanceError = new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+  fake.releaseBalanceResult()
+  const balanceFailure = await heldBalance
+  expect((balanceFailure as ManagedAccountError).reason).toBe("inactive")
+  expect(fake.counts.forget).toBe(0)
+
+  fake.releaseProfileResult()
+  expect(await heldProfile).toMatchObject({ email: "replacement@example.invalid" })
+  fake.counts.profileSession = 0
+  expect(await account.status(signal)).toEqual({
+    state: "signed_in",
+    displayName: "replacement@example.invalid",
+    version: expect.any(String),
+  })
   expect(fake.counts.profileSession).toBe(0)
 })
 
@@ -725,6 +997,47 @@ function memoryKeyring(log: string[] = [], beforeWrite?: (value: string) => Prom
   }
 }
 
+test("a failed retired file does not block a keyring grant or its issuer revocation", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-retired-file-failure-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  const fake = fakeClient()
+  const account = createManagedAccount(locked(dir, keys, fake.oauth))
+  try {
+    const grant = grantFor(fake.client.subject)
+    const live = await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
+    const old = randomUUID()
+    const retiredPath = join(dir, "development.secrets", old + ".json")
+    await ensurePrivateDirectory(join(dir, "development.secrets"))
+    await mkdir(retiredPath, { recursive: true, mode: 0o700 })
+    using metadata = new Database(join(dir, "development.keyring.sqlite"))
+    metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, 'file')", [old])
+    expect(await withAccountStore(dir, "development", (store) => store.read(), keys.factory)).toEqual({ phase: "active", grant })
+    expect((await accountMetadata(dir, "development")).handle).toBe(live)
+    expect(metadata.query("SELECT handle FROM retired").get()).toEqual({ handle: old })
+
+    const issuerEntered = fake.holdRevoke()
+    const logout = account.logout(signal)
+    const result = logout.catch((error: unknown) => error)
+    const first = await Promise.race([issuerEntered.then(() => "issuer"), result.then(() => "cleanup")])
+    fake.releaseRevoke()
+    expect(first).toBe("issuer")
+    expect(await result).toMatchObject({ reason: "revocation_pending" })
+    expect(fake.revoked).toEqual([grant.refresh])
+    expect((await accountMetadata(dir, "development")).handle).toBeNull()
+    expect(metadata.query("SELECT handle FROM retired").get()).toEqual({ handle: old })
+
+    await drainAccountMaintenance()
+    await rm(retiredPath, { recursive: true })
+    await account.logout(signal)
+    expect(metadata.query("SELECT handle FROM retired").all()).toEqual([])
+    expect(fake.revoked).toEqual([grant.refresh])
+  } finally {
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
 test("another process clearing the live metadata pointer invalidates the cached status", async () => {
   const { store, fake, account } = setup()
   const authorization = await account.authorize("device", signal)
@@ -741,7 +1054,8 @@ test("another process clearing the live metadata pointer invalidates the cached 
 })
 
 test("the metadata-only fence catches a cross-process logout without keyring or receiver reads", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-fence-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-fence-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   let handles = 0
@@ -773,12 +1087,13 @@ test("the metadata-only fence catches a cross-process logout without keyring or 
     expect(keys.counters.reads).toBe(0)
     expect(fake.counts.profileSession).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("another CLI's canonical revoking fence prevents signed-in status and clears on safe logout", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-interop-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-interop-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   const local: LocalAccount = {
@@ -800,7 +1115,7 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
       "development",
       async (store) => {
         await store.fenceRevocation()
-        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject" })
+        expect(await store.metadata()).toEqual({ handle: expect.any(String), revoking: true, accountId: "fixture-subject", legacyCleanup: null })
         expect(await store.read()).toEqual({ phase: "revoking", refresh: fake.grants[0]!.refresh })
       },
       keys.factory,
@@ -811,17 +1126,18 @@ test("another CLI's canonical revoking fence prevents signed-in status and clear
     await expect(account.profile(signal)).rejects.toMatchObject({ reason: "revocation_pending" })
 
     await account.logout(signal)
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject" })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: "fixture-subject", legacyCleanup: null })
     expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
     expect(keys.items.size).toBe(0)
     expect(await account.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("an old logout cannot clear a newer grant from another controller", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-lock-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-logout-lock-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -848,12 +1164,13 @@ test("an old logout cannot clear a newer grant from another controller", async (
     expect(await b.status(signal)).toEqual(signedInFixture)
     expect(await accountMetadata(dir, "development")).toMatchObject({ revoking: false })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held profile is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-profile-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-profile-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -875,12 +1192,13 @@ test("a held profile is rejected after another controller logs out", async () =>
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.profileSent).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held balance is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-balance-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-balance-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -901,12 +1219,13 @@ test("a held balance is rejected after another controller logs out", async () =>
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.balanceSent).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held profile result is rejected after another controller logs out", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-profile-result-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-profile-result-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -928,12 +1247,13 @@ test("a held profile result is rejected after another controller logs out", asyn
     expect((error as ManagedAccountError).reason).toBe("account_busy")
     expect(first.counts.profileSent).toBe(1)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("a held balance result cannot be labeled with a replacement grant for the same account", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-balance-result-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -963,7 +1283,7 @@ test("a held balance result cannot be labeled with a replacement grant for the s
     expect(await b.status(signal)).toEqual({ ...signedInFixture, version: after.accountVersion })
     expect(await a.balance(signal)).toEqual({ balance: 12.5, isDepleted: false, accountVersion: after.accountVersion })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -984,7 +1304,8 @@ test("a delayed inactive status cannot certify absence after a durable replaceme
 })
 
 test("ordinary logout fences durable metadata before the issuer when the native write fails", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-logout-fence-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-logout-fence-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -1007,12 +1328,13 @@ test("ordinary logout fences durable metadata before the issuer when the native 
     await signingOut
     expect(await b.status(signal)).toEqual({ state: "signed_out", version: null })
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("reads fresh balance values without reopening the native grant on a warm path", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-warm-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const fake = fakeClient()
   const account = createManagedAccount(locked(dir, keys, fake.oauth))
@@ -1051,12 +1373,13 @@ test("reads fresh balance values without reopening the native grant on a warm pa
     await expect(restarted.balance(signal)).rejects.toMatchObject({ reason: "inactive" })
     expect(reopened.counts.balanceSent).toBe(2)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
 test("issuer-first double failure survives a native outage and retries from reopened metadata", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-outage-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-outage-"))
+  const dir = join(parent, "account")
   const log: string[] = []
   const keys = memoryKeyring(log)
   const fake = fakeClient(log)
@@ -1099,13 +1422,28 @@ test("issuer-first double failure survives a native outage and retries from reop
     const reopened = createManagedAccount(restarted)
     await reopened.logout(signal)
     expect(retry.revoked).toEqual([fake.grants[0]!.refresh])
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, legacyCleanup: null })
     expect(keys.items.size).toBe(0)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
+
+test("ordinary sign-in never publishes if a legacy row appears during profile verification", async () => {
+  const { store, fake } = setup()
+  let legacy = false
+  const pendingProfile = fake.holdProfile()
+  const account = createManagedAccount(localTo(store, fake.oauth), async () => legacy)
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]?.resolve()
+  await pendingProfile
+  legacy = true
+  fake.releaseProfile()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.writes.some((record) => record.phase === "active")).toBe(false)
+  expect(fake.revoked).toHaveLength(1)
+})
 
 test("reconnect publishes only after the fresh profile matches the previously verified subject", async () => {
   const { store, fake, account } = setup()
@@ -1226,7 +1564,8 @@ test("a cancelled attempt's confirmation cannot publish the next attempt's verif
 })
 
 test("cancel while the native active write is held cannot commit a first trusted subject", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-cancel-confirm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-cancel-confirm-"))
+  const dir = join(parent, "account")
   const entered = deferred()
   const release = deferred()
   const keys = memoryKeyring([], async (value) => {
@@ -1249,7 +1588,7 @@ test("cancel while the native active write is held cannot commit a first trusted
     authorization.cancel()
     release.resolve()
     expect(await confirming).toMatchObject({ reason: "cancelled" })
-    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null })
+    expect(await accountMetadata(dir, "development")).toEqual({ handle: null, revoking: false, accountId: null, legacyCleanup: null })
     expect(fake.revoked.length).toBe(1)
     expect(fake.revoked[0] === fake.grants[0]?.refresh).toBe(true)
     expect(await account.status(signal)).toEqual({ state: "failed", reason: "cancelled" })
@@ -1260,7 +1599,8 @@ test("cancel while the native active write is held cannot commit a first trusted
     await account.logout(signal)
   } finally {
     release.resolve()
-    await rm(dir, { recursive: true, force: true })
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -1319,7 +1659,8 @@ test("cancel during reconnect revokes the held grant and leaves the prior identi
 })
 
 test("a held confirmation cannot change a newer durable account from another controller", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-held-confirm-"))
+  const parent = await mkdtemp(join(tmpdir(), "kilo-managed-held-confirm-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   const first = fakeClient()
   const second = fakeClient()
@@ -1344,7 +1685,7 @@ test("a held confirmation cannot change a newer durable account from another con
     expect(await b.status(signal)).toEqual(status)
     expect(first.revoked.every((refresh) => refresh !== second.grants[0]?.refresh)).toBe(true)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
 
@@ -1372,4 +1713,70 @@ realStore("persists and clears the managed grant through the Linux Secret Servic
   await account.logout(signal)
   const reopened = createManagedAccount(local)
   expect(await reopened.status(signal)).toEqual({ state: "signed_out", version: null })
+})
+
+test("organizations merges the client context with the local selection", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const result = await account.organizations(true, signal)
+  expect(result.organizations).toEqual([{ id: fake.client.contextOrg, name: "Fixture Org", role: "member", managed: true }])
+  expect(result.selectedOrganizationId).toBeNull()
+  expect(result.hasPersonalAccount).toBe(true)
+  expect(result.lockedOrganizationId).toBeNull()
+  expect(result.profile).toEqual({ email: "fixture@example.invalid", name: "Fixture" })
+  expect(result.accountVersion).toEqual(expect.any(String))
+  expect(await account.organization()).toBeNull()
+})
+
+test("policyToken mints for the selected organization and refuses the personal account", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  const token = await account.policyToken(signal)
+  expect(token.access).toBe("fixture-policy-access:" + org)
+  expect(token.organization).toBe(org)
+  expect(token.origin).toBe("https://profile.test")
+  expect(await account.organization()).toBe(org)
+})
+
+test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  const { accountVersion } = await account.profile(signal)
+  expect(await (await account.gatewayFetch(accountVersion, "https://gateway.test/api/v1/models", {})).json()).toEqual({
+    ok: true,
+  })
+  expect(fake.gatewayCalls.at(-1)?.headers.get("X-KILOCODE-ORGANIZATIONID")).toBe(org)
+  await expect(
+    account.autoRoutingFetch(accountVersion, "https://api.test/api/auto-routing/custom-routers", {}),
+  ).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+  await expect(account.autoRoutingToken(accountVersion, "read", signal)).rejects.toMatchObject({
+    reason: "not_available_in_this_mode",
+  })
+  store.seed({ phase: "active", grant })
+  const personal = await account.profile(signal)
+  expect(
+    await (await account.autoRouting(personal.accountVersion, "https://api.test/api/auto-routing/custom-routers", {})).json(),
+  ).toEqual({ ok: true })
+  expect((await account.autoRoutingToken(personal.accountVersion, "decide", signal)).access).toBe(
+    "fixture-auto-routing:decide",
+  )
+})
+
+test("logout revokes the policy grant beside the personal grant", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  const policy = { ...grantFor(), org: randomUUID() }
+  store.seed({ phase: "active", grant, policy })
+  await account.logout(signal)
+  expect(fake.revoked).toContain(grant.refresh)
+  expect(fake.revoked).toContain(policy.refresh)
+  expect(store.record).toBeUndefined()
+  expect(await account.organization()).toBeNull()
 })
