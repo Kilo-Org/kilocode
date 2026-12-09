@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { binary, prepare, resolveTarget, root } from "./package"
+import { prepare, resolveTarget, root } from "./package"
 
 const mode = Bun.argv[2] ?? "install"
 if (mode !== "build" && mode !== "install") throw new Error(`Unknown mode ${mode}. Use build or install.`)
@@ -28,15 +28,14 @@ console.log(`Commit: ${sha}`)
 console.log(`Mode: ${mode}\n`)
 
 const cli = path.resolve(root, "..", "kilo-cli")
-if (!existsSync(binary(target))) {
-  console.log("Building the Kilo host CLI")
-  const build = Bun.spawn([process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui"], {
-    cwd: cli,
-    stdout: "inherit",
-    stderr: "inherit",
-  })
-  if ((await build.exited) !== 0) throw new Error("CLI build failed")
-}
+// dist survives branch switches. A binary's presence does not tie it to the checkout stamped on this VSIX.
+console.log("Building the Kilo host CLI")
+const build = Bun.spawn([process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui"], {
+  cwd: cli,
+  stdout: "inherit",
+  stderr: "inherit",
+})
+if ((await build.exited) !== 0) throw new Error("CLI build failed")
 
 await prepare(target)
 mkdirSync(out, { recursive: true })
