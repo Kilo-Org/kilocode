@@ -9,7 +9,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
   const usage =
     "Usage: " +
     binary +
-    " account login [--device] | select-organization <id> [--device]|personal | status | profile | logout"
+    " account login [--device] | select-organization <id> [--device] | personal | status | profile | logout"
   const personal = action === "select-organization" && option === "personal"
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   const device = action === "select-organization" && org !== undefined && rest.length === 1 && rest[0] === "--device"
