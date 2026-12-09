@@ -180,11 +180,55 @@ export function createDialogProviderOptions() {
                 inputs = value
               }
 
+              // kilocode_change start - a managed server is recognizable from its own response, even
+              // when this client was not started with the opt-in (a legacy TUI attached to it).
+              // A leftover legacy credential makes this a reconnect: the server then holds the
+              // fresh grant for confirmation instead of publishing it as an ordinary sign-in.
+              const kiloDialog = providerID === "kilo" ? dialog.stack.at(-1) : undefined
+              const reconnect =
+                providerID === "kilo"
+                  ? await sdk.client.kilo
+                      .authStatus()
+                      .then((status) => status.data?.legacyAccount === true)
+                      .catch(() => false)
+                  : false
               const result = await sdk.client.provider.oauth.authorize({
                 providerID,
                 method: index,
                 inputs,
+                ...(reconnect ? { reconnect: true } : {}),
               })
+              if (providerID === "kilo") {
+                const attemptID = result.data?.attemptID
+                const failure = result.error !== undefined && KiloProvider.isManagedKiloFailure(result.error)
+                if (attemptID !== undefined || failure) {
+                  const current = dialog.stack.at(-1) === kiloDialog
+                  // Cancel exactly the attempt this request produced; never the dialog of another one.
+                  if (attemptID !== undefined && !current) {
+                    KiloProvider.cancelKiloDeviceAuthorization(sdk.client, attemptID)
+                    return
+                  }
+                  // The managed server refuses enrollment from a peer it cannot cancel or confirm for
+                  // (a remote or port-forwarded attach). Point the user at the server host instead,
+                  // but only the picker that asked may be cleared.
+                  if (result.error && KiloProvider.isNotAvailableInThisMode(result.error)) {
+                    toast.show({
+                      variant: "error",
+                      message: "Managed Kilo sign-in must run on the server host. Run `kilo account login` there.",
+                    })
+                    if (current) dialog.clear()
+                    return
+                  }
+                  // A managed failure belongs only to the request that was refused. Once the
+                  // original picker is gone it must not clear the dialog that replaced it; a
+                  // sign-in-in-progress refusal also leaves the picker because another attempt owns it.
+                  if (result.error && (!current || KiloProvider.isSignInInProgress(result.error))) {
+                    toast.show({ variant: "error", message: errorMessage(result.error) })
+                    return
+                  }
+                }
+              }
+              // kilocode_change end
               if (result.error) {
                 toast.show({
                   variant: "error",

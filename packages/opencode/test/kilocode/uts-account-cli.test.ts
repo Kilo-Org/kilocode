@@ -20,6 +20,8 @@ const subjects = new Map<string, string>()
 const emails = new Map<string, string>()
 let revokes = 0
 let inactive = false
+let lockedOrg: string | undefined
+let personalDisabled = false
 
 function token(sub: string, sid: string, org?: string) {
   const jwt =
@@ -122,7 +124,8 @@ function startProfile() {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
-      const path = new URL(req.url).pathname
+      const url = new URL(req.url)
+      const path = url.pathname
       const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "")
       const org = policyTokens.get(bearer)
       if (org && path === `/api/organizations/${org}/policy/permission`) {
@@ -131,9 +134,27 @@ function startProfile() {
           { headers: { etag: '"policy"' } },
         )
       }
+      if (path === "/api/profile/balance") {
+        expect(subjects.get(bearer)).toBeDefined()
+        return Response.json({ balance: 0, isDepleted: false })
+      }
       expect(path).toBe("/api/profile")
       const sub = subjects.get(bearer)
       expect(sub).toBeDefined()
+      if (url.searchParams.get("client_context") === "v1") {
+        const known = [...new Set([...grants.values()].flatMap((grant) => (grant.org ? [grant.org] : [])))]
+        return Response.json({
+          user: { id: sub, email: emails.get(sub!), name: "Synthetic" },
+          organizations: known.map((id) => ({ id, name: "Synthetic Org", role: "member" })),
+          hasPersonalAccount: !personalDisabled && !lockedOrg,
+          clientContext: {
+            status: "available",
+            organizations: known.map((id) => ({ id, managed: true })),
+            lockedOrganizationId: lockedOrg ?? null,
+            ...(lockedOrg && { lockedOrganization: { name: "Required Organization", status: "available" } }),
+          },
+        })
+      }
       return Response.json({ user: { id: sub, email: emails.get(sub!), name: "Synthetic" } })
     },
   })
@@ -275,7 +296,7 @@ linux("a CLI process can read the selected policy while another waits for browse
   const env = environment(dir)
   const opened = Promise.withResolvers<void>()
   authorizing = opened
-  const selection = Bun.spawn(command(["account", "select-organization", randomUUID()]), {
+  const selection = Bun.spawn(command(["account", "select-organization", org]), {
     cwd: dir,
     env: { ...env, PATH: `${dir}:${env.PATH}` },
     stdout: "ignore",
@@ -305,6 +326,120 @@ linux("a CLI process can read the selected policy while another waits for browse
     authorizing = undefined
   }
 }, 20_000)
+
+linux("select-organization personal returns to the personal account", async () => {
+  const dir = home("kilo-cli-personal-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const personal = await run(dir, ["account", "select-organization", "personal"])
+  expect(personal.exit).toBe(0)
+  expect(personal.stdout).toContain("Selected Kilo personal account")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    expect(record.policy).toBeUndefined()
+  }, fileCredentials(storeDir))
+}, 60_000)
+
+linux(
+  "profile reports the selected organization and returns to personal after clearing it",
+  async () => {
+    const dir = home("kilo-cli-profile-org-")
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+
+    const unselected = await run(dir, ["profile", "--json"])
+    expect(unselected.exit).toBe(0)
+    expect(JSON.parse(unselected.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+
+    const org = randomUUID()
+    const storeDir = join(dir, "data", "kilo-uts")
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      const sid = randomUUID()
+      const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+      grants.set(refresh, { sub: policy.sub, sid, org })
+      await store.rememberPolicy(policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy })
+    }, fileCredentials(storeDir))
+
+    const human = await run(dir, ["profile"])
+    expect(human.exit).toBe(0)
+    expect(human.stdout).toContain("Team: Synthetic Org")
+    expect(human.stdout).toContain("Personal balance:")
+    const selected = await run(dir, ["profile", "--json"])
+    expect(selected.exit).toBe(0)
+    expect(JSON.parse(selected.stdout)).toMatchObject({ team: "Synthetic Org", organizationId: org })
+
+    expect((await run(dir, ["account", "select-organization", "personal"])).exit).toBe(0)
+    const cleared = await run(dir, ["profile", "--json"])
+    expect(cleared.exit).toBe(0)
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+  },
+  120_000,
+)
+
+linux("select-organization refuses to leave a locked or personal-disabled account", async () => {
+  const dir = home("kilo-cli-locked-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  let seeded: string | undefined
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    seeded = sid
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const preserved = async () => {
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      expect(record.policy?.org).toBe(org)
+      expect(record.policy?.sid).toBe(seeded)
+    }, fileCredentials(storeDir))
+  }
+  try {
+    lockedOrg = org
+    const locked = await run(dir, ["account", "select-organization", "personal"])
+    expect(locked.exit).toBe(1)
+    expect(locked.stderr).toContain("restricted to its required organization")
+    await preserved()
+    const other = await run(dir, ["account", "select-organization", randomUUID()])
+    expect(other.exit).toBe(1)
+    expect(other.stderr).toContain("restricted to its required organization")
+    await preserved()
+    lockedOrg = undefined
+    personalDisabled = true
+    const disabled = await run(dir, ["account", "select-organization", "personal"])
+    expect(disabled.exit).toBe(1)
+    expect(disabled.stderr).toContain("Personal account access is disabled")
+    await preserved()
+  } finally {
+    lockedOrg = undefined
+    personalDisabled = false
+  }
+}, 60_000)
 
 linux(
   "a fresh non-interactive device login signs in without an approval prompt",
