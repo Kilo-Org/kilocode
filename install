@@ -349,14 +349,19 @@ verify_checksum() {
     local archive="$1"
     local name="$2"
     local version="$3"
-    local sums="${TMPDIR:-/tmp}/kilo_install_sums_$$"
+    local sums
+    if ! sums=$(mktemp "${TMPDIR:-/tmp}/kilo_install_sums_XXXXXX"); then
+        print_message error "Error: failed to create a temporary file for the checksum manifest"
+        return 1
+    fi
 
     local status
     status=$(curl -sL -o "$sums" -w "%{http_code}" "https://github.com/Kilo-Org/kilocode/releases/download/v${version}/kilo-cli-SHA256SUMS" || echo "000")
     if [ "$status" = "404" ]; then
-        # Releases published before the checksum manifest existed remain installable.
+        # Releases published before the checksum manifest existed remain installable,
+        # but skipping verification must be loud: warn on stderr, not stdout.
         rm -f "$sums"
-        print_message warning "${MUTED}Warning: no checksum manifest published for v${version}; skipping verification${NC}"
+        echo "Warning: no checksum manifest published for v${version}; skipping verification" >&2
         return 0
     fi
     if [ "$status" != "200" ]; then
