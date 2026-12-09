@@ -12,6 +12,7 @@ import { useLanguage } from "../context/language"
 import { getVSCodeAPI } from "../context/vscode"
 import { formatRelativeDate } from "../utils/date"
 import { useV2Optional, type V2 } from "./client"
+import { historyRoots } from "./history-directory"
 
 const groups = ["time.today", "time.yesterday", "time.thisWeek", "time.thisMonth", "time.older"] as const
 
@@ -44,11 +45,7 @@ export function SessionList(props: {
   const [notice, setNotice] = createSignal("")
   const [removed, setRemoved] = createSignal<ReadonlySet<string>>(new Set())
   const items = createMemo(() =>
-    (
-      props.sessions?.() ??
-      scope?.data.session.list().filter((item) => !item.parentID && item.location.directory === scope.directory) ??
-      []
-    )
+    (props.sessions?.() ?? (scope ? historyRoots(scope.data.session.list(), scope.directory) : []))
       .filter((item) => !removed().has(item.id))
       .toSorted((a, b) => b.time.updated - a.time.updated),
   )
