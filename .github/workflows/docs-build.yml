@@ -72,7 +72,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04-8core-x64
-    timeout-minutes: 60
+    timeout-minutes: 35
     environment: production-vercel-docs
     permissions:
       contents: read
@@ -150,7 +150,7 @@ jobs:
       - name: Deploy docs to production
         id: deploy
         if: steps.revision.outputs.current == 'true'
-        timeout-minutes: 45
+        timeout-minutes: 5
         working-directory: ${{ runner.temp }}/docs-src
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
@@ -160,9 +160,9 @@ jobs:
           VERCEL_TELEMETRY_DISABLED: "1"
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          # In a non-TTY job the CLI writes exactly the deployment URL to stdout and every log
-          # line to stderr, so the last stdout line is the deployment this step created.
-          deployment_output=$("$RUNNER_TEMP/vercel" deploy --prod --archive=tgz --yes --meta "kiloCommitSha=$GITHUB_SHA")
+          # Submit only: --no-wait prints the deployment URL immediately, and the verify step owns
+          # the build deadline so a slow Vercel build can never outlive this job's checks.
+          deployment_output=$("$RUNNER_TEMP/vercel" deploy --prod --archive=tgz --yes --no-wait --meta "kiloCommitSha=$GITHUB_SHA")
           deployment_url=$(printf '%s\n' "$deployment_output" | tail -n 1)
           if [[ ! "$deployment_url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
             echo '::error::Vercel deploy did not print a deployment URL'
@@ -175,7 +175,7 @@ jobs:
       # and the deployment's own commit stamp are compared.
       - name: Verify the deployment serves this commit
         if: steps.revision.outputs.current == 'true'
-        timeout-minutes: 12
+        timeout-minutes: 25
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
@@ -186,10 +186,15 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" > "$tmp/headers"
           host=${DEPLOYMENT_URL#https://}
-          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          deadline=$((SECONDS + 900))
+          deployment_id=''
+          ready=false
+          while ((SECONDS < deadline)); do
             if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
                 -H @"$tmp/headers" --output "$tmp/deployment.json" \
                 "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb"; then
+              candidate=$(jq -r '.id // ""' "$tmp/deployment.json")
+              if [[ "$candidate" =~ ^dpl_[A-Za-z0-9]+$ ]]; then deployment_id=$candidate; fi
               state=$(jq -r '.readyState // ""' "$tmp/deployment.json")
               # A terminal failure never recovers; stop instead of polling to the deadline.
               if [[ "$state" == ERROR || "$state" == CANCELED ]]; then
@@ -201,15 +206,24 @@ jobs:
                   and ((.alias // []) | index("kilocode-docs.vercel.app") != null)
                   and .meta.kiloCommitSha == $sha
                 ' "$tmp/deployment.json" >/dev/null; then
+                ready=true
                 break
               fi
             fi
-            if [[ $attempt -eq 12 ]]; then
-              echo '::error::The production deployment is not the READY production alias for this commit'
-              exit 1
-            fi
-            sleep 5
+            remaining=$((deadline - SECONDS))
+            ((remaining > 0)) || break
+            if ((remaining < 10)); then sleep "$remaining"; else sleep 10; fi
           done
+          if [[ "$ready" != true ]]; then
+            if [[ "$deployment_id" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
+              curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+                -X PATCH -H @"$tmp/headers" \
+                "https://api.vercel.com/v12/deployments/$deployment_id/cancel?teamId=team_ItxRShuUkJaEd9GmXMEEgunb" \
+                >/dev/null || echo '::warning::Failed to cancel timed-out deployment'
+            fi
+            echo '::error::The production deployment did not become the READY production alias for this commit before the deadline'
+            exit 1
+          fi
           for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
             served=false
             for attempt in 1 2 3 4 5 6; do
