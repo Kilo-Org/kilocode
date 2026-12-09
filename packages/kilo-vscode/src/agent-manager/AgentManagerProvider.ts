@@ -4,6 +4,7 @@ import type { OpenCodeClient, OpenCodeEvent, SessionInfo } from "@opencode/clien
 import type { WebviewPanel } from "vscode"
 import type { AgentManagerConnection } from "./connection"
 import { located } from "./connection"
+import { isRestrictedRoot } from "./home-workspace"
 import { createHostAutoApprove, onHostAutoApproveChange } from "./provider-auto-approve"
 import { WorktreeManager } from "./WorktreeManager"
 import { WorktreeStateManager, type Worktree } from "./WorktreeStateManager"
@@ -547,10 +548,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
 
   public async initializeState(): Promise<void> {
     const ctx = this.contexts.active()
-    if (!ctx) {
-      this.pushEmptyState()
-      return
-    }
+    if (!ctx || isRestrictedRoot(ctx.root)) return this.pushEmptyState()
     const state = ctx.stateManager()
     const init = await initContextState(ctx, (...args) => this.log(...args), { onLoaded: () => this.contexts.active()?.id === ctx.id && pushState(this.stateHost(), ctx, { early: true }) })
     if (!init.ok) {
@@ -577,6 +575,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   }
 
   public initExpanded(ctx: ProjectContext): void {
+    if (isRestrictedRoot(ctx.root)) return
     void initContextState(ctx, (...args) => this.log(...args))
       .then((result) => {
         if (!result.current) return
@@ -985,7 +984,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
 
   public async sendRepoInfo(): Promise<void> {
     const ctx = this.context
-    const manager = this.getWorktreeManager()
+    const manager = ctx && !isRestrictedRoot(ctx.root) ? this.getWorktreeManager() : undefined
     if (!manager) return
     try {
       const branch = await manager.currentBranch()

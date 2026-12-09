@@ -15,7 +15,8 @@
     "./browser/backend": "./src/browser/backend.ts",
     "./browser/extension": "./src/browser/extension.ts",
     "./browser/hub": "./src/browser/hub.ts",
-    "./browser/png": "./src/browser/png.ts"
+    "./browser/png": "./src/browser/png.ts",
+    "./indexing/root": "./src/indexing/root.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
