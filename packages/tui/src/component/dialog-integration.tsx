@@ -656,7 +656,7 @@ function OAuthStarting(props: {
   // kilocode_change end
 
   onMount(() => {
-    const start = (reconnect: boolean) => client.api.integration.oauth // kilocode_change
+    void client.api.integration.oauth
       .connect({
         integrationID: props.integration.id,
         location: locationQuery(props.location),
@@ -696,7 +696,7 @@ function OAuthStarting(props: {
             attempt={result.data}
             location={props.location}
             onConnected={props.onConnected}
-            reconnect={reconnect /* kilocode_change */}
+            reconnect={props.reconnect /* kilocode_change */}
           />
         ))
       })
@@ -705,19 +705,6 @@ function OAuthStarting(props: {
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })
-    // kilocode_change start - a plain /connect on a legacy home is the server's reconnect driver too: its verified
-    // subject can finish without a confirmation, so the picker stays skipped for that account
-    const legacy =
-      props.integration.id === "kilo" && !props.reconnect
-        ? client.api
-            .rpc(KiloGatewayRpc.Definition)
-            .authStatus({}, { location: locationQuery(props.location) })
-            .catch(() => undefined)
-        : undefined
-    void Promise.resolve(legacy).then((status) =>
-      start(props.reconnect === true || status?.legacyAccount === true),
-    )
-    // kilocode_change end
   })
 
   return <OAuthView title={props.method.label} message="Starting authorization…" />
@@ -810,7 +797,7 @@ function OAuthAuto(props: {
       toast,
       props.onConnected,
       owns,
-      reconnect,
+      reconnect || (status?.uts?.state === "signed_in" && status.uts.reconnected === true),
     )
   }
   // kilocode_change end

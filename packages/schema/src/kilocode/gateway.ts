@@ -50,6 +50,8 @@ export const ManagedAuthStatus = Schema.Union([
     version: optional(Schema.String),
     /** A verified managed publish still owes the exact legacy Kilo row removal; retry without enrolling. */
     cleanupPending: optional(Schema.Boolean),
+    /** This generation was published by a legacy Reconnect, so the client keeps the signed-in account. */
+    reconnected: optional(Schema.Boolean),
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),
@@ -413,9 +415,15 @@ export const Definition = Rpc.define({
     },
     "organization.set": {
       // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
+      // `failed` carries `committed` when the selection was published but finishing the switch failed.
       input: portable(Schema.Struct({ organizationID: OrganizationID, accountVersion: optional(Schema.String) })),
       output: portable(Schema.Struct({})),
-      errors: Failure,
+      errors: {
+        ...Failure,
+        failed: portable(
+          Schema.Union([Schema.Undefined, Schema.Struct({ committed: Schema.Literal(true) })]),
+        ),
+      },
     },
     modes: {
       input: portable(Schema.Struct({})),

@@ -417,6 +417,23 @@ test("organizations lists only the teams the issuer still enrolls", async () => 
   expect(result.organizations).toEqual([{ id: known, name: "Organization", role: "member", managed: false }])
 })
 
+test("setOrganization rejects a stale expected version and a swap before the mutation", async () => {
+  const { store, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  const version = (await account.profile(signal)).accountVersion
+  await expect(account.setOrganization(org, signal, "stale")).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.record).toEqual({ phase: "active", grant })
+  // A new store handle between the read and the mutation is the same refusal, checked in the mutation snapshot.
+  store.seed({ phase: "active", grant })
+  await expect(account.setOrganization(org, signal, version)).rejects.toMatchObject({ reason: "account_mismatch" })
+  expect(store.record).toEqual({ phase: "active", grant })
+  const current = (await account.profile(signal)).accountVersion
+  const selected = await account.setOrganization(org, signal, current)
+  expect(selected.organization).toBe(org)
+})
+
 test("an account without a personal account cannot select personal, even with nothing selected yet", async () => {
   const { store, state, account } = setup()
   const grant = grantFor()

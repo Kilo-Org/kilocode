@@ -5,6 +5,7 @@ import { openAccountBrowser } from "./browser"
 import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
+  accountVersionFor,
   type AccountClient,
   type ActiveAccount,
   type Attempt,
@@ -357,6 +358,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
   async function setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult> {
     const sig = signal ?? new AbortController().signal
@@ -367,6 +369,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       deps.assertOwner(owner, version)
       if (snap.meta.revoking) throw new ManagedAccountError("revocation_pending")
       if (snap.record?.phase !== "active" || snap.meta.handle === null) throw new ManagedAccountError("inactive")
+      // The picker's generation must still be the exact store snapshot being mutated: a switch in between
+      // rejects here, inside the same snapshot, so no window opens between the check and the publish.
+      if (expectedVersion !== undefined && accountVersionFor(snap.meta.handle) !== expectedVersion)
+        throw new ManagedAccountError("account_mismatch")
       const { grant, policy: previousPolicy } = snap.record
       const handleVersion = snap.meta.handle
       const oauth = snap.oauth

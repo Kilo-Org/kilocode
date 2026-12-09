@@ -154,6 +154,7 @@ export type ManagedAccount = {
   setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
   policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>

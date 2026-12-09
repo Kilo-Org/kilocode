@@ -67,6 +67,7 @@ function profileGateway(profile: Record<string, unknown>) {
         output: { authenticated: true, organizationID: profile.organizationID ?? null, server: "https://api.kilo.ai" },
       })
     if (url.pathname === "/api/rpc/kilocode.gateway/profile") return json({ output: profile })
+    if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") return json({ output: {} })
     if (url.pathname === "/api/rpc/kilocode.gateway/balance") return json({ output: { balance: null } })
     if (url.pathname === "/api/rpc/kilocode.gateway/kiloPass") return json({ output: null })
     if (url.pathname === "/api/rpc/kilocode.gateway/modes") return json({ output: [] })
@@ -100,6 +101,27 @@ describe("TUI /profile and /teams error handling", () => {
       await app.waitForFrame((frame) => normalized(frame).includes(`Team: ${team}`))
       expect(normalized(app.captureCharFrame())).not.toContain("Team: Personal")
     }
+  })
+
+  test("/teams still reaches Personal when the active team is not selectable", async () => {
+    await using app = await createAppFixture({
+      fetch: profileGateway({
+        email: "a@example.test",
+        organizations: [],
+        hasPersonalAccount: true,
+        organizationID: "org-old",
+        organizationName: "Old Team",
+      }),
+    })
+    await app.ready
+    await app.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+    await app.mockInput.typeText("/teams")
+    await app.waitForFrame((frame) => frame.includes("Switch between Kilo Gateway teams"))
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => normalized(frame).includes("Personal Account"))
+    expect(normalized(app.captureCharFrame())).not.toContain("No Teams Available")
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => normalized(frame).includes("Switched to: Personal"))
   })
 
   test("/profile distinguishes a rejected login from an outage", async () => {

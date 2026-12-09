@@ -150,7 +150,11 @@ export interface ManagedAccountController {
    * managed policy) for both, so this surface cannot bypass it. A committed selection whose previous grant
    * revocation is still pending reports `revocationPending` instead of throwing.
    */
-  readonly setOrganization?: (org: string | null, signal?: AbortSignal) => Promise<ManagedSetOrganizationResult>
+  readonly setOrganization?: (
+    org: string | null,
+    signal?: AbortSignal,
+    expectedVersion?: string,
+  ) => Promise<ManagedSetOrganizationResult>
   readonly policyToken?: (signal?: AbortSignal) => Promise<ManagedPolicyToken>
   readonly autoRoutingToken?: (
     accountVersion: string,

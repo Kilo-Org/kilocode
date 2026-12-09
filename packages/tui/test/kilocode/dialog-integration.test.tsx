@@ -154,11 +154,11 @@ test("skips the account picker for an explicit Reconnect that completes without 
   }
 })
 
-// A legacy-only home escalates a plain /connect to the reconnect driver; a remembered subject completes quietly.
-test("skips the account picker for a legacy reconnect that completes without a confirmation", async () => {
+// A legacy-only home escalates a plain /connect to the reconnect driver; a published reconnect marks its version.
+test("keeps the account after a legacy reconnect is published", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
-    legacy: true,
+    reconnected: true,
     status: async () => ({ status: "complete" }),
   })
   try {
@@ -207,7 +207,6 @@ test("waits for the refreshed Kilo catalog before continuing", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
-    catalog: true,
     catalogHold: hold.promise,
   })
   try {
@@ -234,7 +233,6 @@ test("does not continue when the model catalog refresh fails", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
-    catalog: true,
     catalogFail: true,
   })
   try {
@@ -264,16 +262,33 @@ test("stops the connection when the sign-in has no selectable account", async ()
   }
 })
 
-test("keeps the picker open when a signed-out status cannot prove the selection committed", async () => {
+test("does not continue when the refreshed catalog lacks the Kilo provider", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
-    set: () => "rejected",
-    authAfter: () => ({ authenticated: false, organizationID: null }),
+    catalogEmpty: true,
   })
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
-    flow.app.mockInput.pressArrow("down")
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(
+      () => flow.toast()?.message === "Organization selected, but its Kilo model catalog is unavailable",
+    )
+    await Bun.sleep(50)
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("keeps the picker open when the failure does not carry the committed payload", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    set: () => "uncommitted",
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.done()).toBe(0)
@@ -283,24 +298,57 @@ test("keeps the picker open when a signed-out status cannot prove the selection 
   }
 })
 
-test("keeps the picker open when the active team is refused without a version change", async () => {
+test("binds the selection to the displayed account version", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
     profile: { organizationID: "acme", accountVersion: "v-acme" },
     set: () => "rejected",
-    authAfter: () => ({ authenticated: true, organizationID: "acme", uts: { version: "v-acme" } }),
   })
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
     expect(flow.done()).toBe(0)
-    // The picker binds the request to the generation it displayed.
     expect(flow.calls.at(-1)).toEqual({
       path: "/api/rpc/kilocode.gateway/organization.set",
       body: { input: { organizationID: "acme", accountVersion: "v-acme" } },
     })
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("offers a retry when the Kilo account list fails to load", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profileFailures: 1,
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Couldn't load Kilo accounts"))
+    expect(flow.done()).toBe(0)
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("closes the account list failure without connecting", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profileFailures: 99,
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Couldn't load Kilo accounts"))
+    flow.app.mockInput.pressArrow("right")
+    flow.app.mockInput.pressEnter()
+    await Bun.sleep(50)
+    expect(flow.done()).toBe(0)
+    expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
   } finally {
     flow.app.renderer.destroy()
   }
@@ -484,7 +532,7 @@ async function renderConnect(input: {
   auth: { server: string }
   status: () => Promise<unknown>
   reconnect?: boolean
-  legacy?: boolean
+  reconnected?: boolean
   privacy?: boolean
   profile?: {
     organizations?: { id: string; name: string; role?: string }[]
@@ -492,15 +540,11 @@ async function renderConnect(input: {
     organizationID?: string | null
     accountVersion?: string
   }
-  set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected"
-  authAfter?: () => {
-    authenticated?: boolean
-    organizationID?: string | null
-    uts?: { version?: string }
-  }
+  profileFailures?: number
+  set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted"
   hold?: Promise<void>
   catalogHold?: Promise<void>
-  catalog?: boolean
+  catalogEmpty?: boolean
   catalogFail?: boolean
 }) {
   const calls: { path: string; body?: unknown }[] = []
@@ -517,6 +561,7 @@ async function renderConnect(input: {
   let connected: string | undefined
   let selected: string | null = null
   let attempts = 0
+  let profiles = 0
   let aborted = 0
   let held = false
   const requests = createFetch(async (url, request) => {
@@ -538,7 +583,7 @@ async function renderConnect(input: {
       events.push(url.pathname)
       if (held && input.catalogHold) await input.catalogHold
       if (held && input.catalogFail && url.pathname === "/api/model") return new Response(null, { status: 500 })
-      if (!held || input.catalog !== true) return json({ location, data: [] })
+      if (!held || input.catalogEmpty === true) return json({ location, data: [] })
       return json({
         location,
         data:
@@ -550,20 +595,24 @@ async function renderConnect(input: {
     if (url.pathname === "/api/rpc/kilocode.gateway/models") return json({ output: [] })
     if (url.pathname === "/api/rpc/kilocode.privacy/get") return json({ output: { enabled: input.privacy === true } })
     if (url.pathname === "/api/rpc/kilocode.gateway/authStatus") {
-      const after = attempts > 0 ? (input.authAfter?.() ?? {}) : {}
       return json({
         output: {
           authenticated: true,
           organizationID: selected,
           ...input.auth,
-          ...(input.legacy ? { legacyAccount: true } : {}),
-          ...after,
-          uts: { state: "signed_in", displayName: "Fixture", ...(after.uts ?? {}) },
+          uts: {
+            state: "signed_in",
+            displayName: "Fixture",
+            ...(input.reconnected ? { reconnected: true } : {}),
+          },
         },
       })
     }
     if (url.pathname === "/api/rpc/kilocode.gateway/profile") {
+      profiles++
       calls.push({ path: url.pathname, body: undefined })
+      if (profiles <= (input.profileFailures ?? 0))
+        return json({ _tag: "RpcError", type: "failed", message: "profile unavailable" }, { status: 400 })
       return json({ output: profile })
     }
     if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") {
@@ -586,6 +635,17 @@ async function renderConnect(input: {
             _tag: "RpcError",
             type: "failed",
             message: "Organization selected, but its model catalog is unavailable",
+            data: { committed: true },
+          },
+          { status: 400 },
+        )
+      if (outcome === "uncommitted")
+        return json(
+          {
+            _tag: "RpcError",
+            type: "failed",
+            message: "selection rejected",
+            data: { committed: false },
           },
           { status: 400 },
         )

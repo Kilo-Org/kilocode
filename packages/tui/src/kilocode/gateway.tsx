@@ -15,6 +15,7 @@ import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
+import { isRecord } from "../util/record"
 import { browserLayer } from "./browser"
 import { caffeinateLayer } from "./caffeinate"
 import { aboutCommand } from "./dialog-about"
@@ -71,6 +72,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
   const controller = new AbortController()
   const options = { location: { directory: props.location.directory }, signal: controller.signal }
   const [profile, setProfile] = createSignal<Profile>()
+  const [loadError, setLoadError] = createSignal(false)
   // Fail closed: mask until privacyMode() resolves, matching pii.ts where a failed read counts as on.
   const [privacy, setPrivacy] = createSignal(true)
   let disposed = false
@@ -96,7 +98,10 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
       data.location.model.sync(props.location),
       data.location.provider.sync(props.location),
     ])
-    return results.every((item) => item.status === "fulfilled")
+    if (!results.every((item) => item.status === "fulfilled")) return "sync"
+    const providers = data.location.provider.list(props.location) ?? []
+    if (!providers.some((provider) => provider.integrationID === "kilo" || provider.id === "kilo")) return "catalog"
+    return "ok"
   }
 
   const select = async (organizationID: string | null) => {
@@ -112,19 +117,13 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
     )
     if (disposed) return
     if (!outcome.ok) {
-      // The managed mode commits the selection before retiring the previous grant or reloading its catalog, so
-      // an error after the commit is a warning. A matching account alone does not prove a commit: choosing the
-      // active account again, or a signed-out refusal, must keep the picker open.
-      const status = await rpc.authStatus({}, options).catch(() => undefined)
-      if (disposed) return
+      // The managed mode publishes the selection before retiring the previous grant or reloading its catalog,
+      // so a post-commit refusal is a warning. Only that explicit payload proves the commit.
       const committed =
-        status?.authenticated === true &&
-        status.organizationID === organizationID &&
-        (organizationID !== shown.organizationID ||
-          (Boolean(shown.accountVersion) &&
-            status.uts?.state === "signed_in" &&
-            Boolean(status.uts.version) &&
-            status.uts.version !== shown.accountVersion))
+        isRecord(outcome.cause) &&
+        outcome.cause.type === "failed" &&
+        isRecord(outcome.cause.data) &&
+        outcome.cause.data.committed === true
       if (!committed) {
         selecting = false
         toast.show({ variant: "error", message: errorMessage(outcome.cause) })
@@ -132,20 +131,24 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
       }
       toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
     }
-    const synced = await refresh()
+    const state = await refresh()
     if (disposed) return
-    if (!synced) {
+    if (state === "sync") {
       toast.show({ variant: "warning", message: "Organization selected, but failed to refresh models" })
+      stop()
+      return
+    }
+    if (state === "catalog") {
+      toast.show({ variant: "warning", message: "Organization selected, but its Kilo model catalog is unavailable" })
       stop()
       return
     }
     props.onDone(true)
   }
 
-  onMount(() => {
-    void privacyMode(client.api, props.location, controller.signal).then((on) => {
-      if (!disposed) setPrivacy(on)
-    })
+  const load = () => {
+    if (disposed) return
+    setLoadError(false)
     rpc.profile({}, options).then(
       (result) => {
         if (disposed) return
@@ -161,11 +164,16 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
         stop()
       },
       () => {
-        if (disposed) return
-        toast.show({ variant: "warning", message: "Couldn't fetch organizations, using personal account" })
-        props.onDone(true)
+        if (!disposed) setLoadError(true)
       },
     )
+  }
+
+  onMount(() => {
+    void privacyMode(client.api, props.location, controller.signal).then((on) => {
+      if (!disposed) setPrivacy(on)
+    })
+    load()
   })
 
   // The root must be an element, not <Show>. A function root makes the dialog run this component again
@@ -173,21 +181,35 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
   return (
     <box>
       <Show
-        when={profile()}
+        when={!loadError()}
         fallback={
-          <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
-            <text fg={theme.text.muted}>Fetching organizations...</text>
-          </box>
+          <DialogConfirm
+            title="Couldn't load Kilo accounts"
+            message="Could not load your Kilo organizations. Retry to select an account or close and run /teams later."
+            label={{ confirm: "Retry", cancel: "Close" }}
+            closeOnConfirm={false}
+            onConfirm={load}
+            onCancel={() => props.onDone(false)}
+          />
         }
       >
-        {(profile) => (
-          <DialogSelect
-            title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
-            options={accountOptions(profile(), profile().organizationID)}
-            current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
-            onSelect={(option) => void select(option.value)}
-          />
-        )}
+        <Show
+          when={profile()}
+          fallback={
+            <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
+              <text fg={theme.text.muted}>Fetching organizations...</text>
+            </box>
+          }
+        >
+          {(profile) => (
+            <DialogSelect
+              title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
+              options={accountOptions(profile(), profile().organizationID)}
+              current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
+              onSelect={(option) => void select(option.value)}
+            />
+          )}
+        </Show>
       </Show>
     </box>
   )
@@ -460,7 +482,7 @@ async function teams(context: Plugin.Context) {
       message: profileErrorMessage(result.error, "teams"),
     })
   const profile = result.value
-  if (profile.organizations.length === 0)
+  if (profile.organizations.length === 0 && !(profile.hasPersonalAccount && profile.organizationID !== null))
     return context.ui.dialog.alert({
       title: "No Teams Available",
       message: "You're not a member of any teams.\nVisit https://app.kilo.ai to create or join a team.",

@@ -45,6 +45,7 @@ import { GatewayAuthRecovery } from "./auth-recovery.js"
 import { GatewayCatalog } from "./catalog.js"
 import { GatewayCoalesce } from "./coalesce.js"
 import { GatewayOptions } from "./options.js"
+import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
 import * as GatewayPrivacy from "./privacy"
@@ -909,9 +910,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
             if (!account?.token || !KiloAccount.compatible(account))
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
             const profile = yield* KiloProfile.get(account.server, account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => profileFailure(context, error)),
             )
             return {
               email: profile.email,
@@ -980,9 +979,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               return yield* Effect.fail(context.error("failed", "Organization conflicts with the Kilo token scope"))
             }
             const profile = yield* KiloProfile.get(resolved.account.server, resolved.account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => selectionFailure(context, error)),
             )
             if (input.organizationID === null && profile.hasPersonalAccount === false)
               return yield* Effect.fail(context.error("failed", "This Kilo account has no personal account"))
@@ -997,7 +994,9 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               { global: true },
             )
             if (catalog.failed)
-              return yield* Effect.fail(context.error("failed", "Organization selected, but its model catalog is unavailable"))
+              return yield* Effect.fail(
+                context.error("failed", "Organization selected, but its model catalog is unavailable", { committed: true }),
+              )
             return {}
           }),
         modes: (_input, context) =>
