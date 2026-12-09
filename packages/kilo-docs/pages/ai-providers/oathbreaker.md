@@ -1,11 +1,11 @@
 ---
 title: "Using Oathbreaker AI with Kilo Code | Abliterated Open Models"
-description: "Run abliterated GLM-5.3, Kimi K3.1 Pro and DeepSeek V4.1 Flash on Oathbreaker AI's OpenAI-compatible API in Kilo Code. Setup guide for VS Code and the CLI."
+description: "Run abliterated GLM-5.3, Kimi K3.1 Pro, DeepSeek V4.1 Flash and Qwen 4 on Oathbreaker AI's OpenAI-compatible API in Kilo Code. Setup guide for VS Code and the CLI."
 ---
 
 # Using Oathbreaker AI With Kilo Code
 
-Oathbreaker AI serves abliterated versions of open models, including GLM-5.3, Kimi K3.1 Pro and DeepSeek V4.1 Flash, through an OpenAI-compatible API. Abliteration removes a model's refusal behavior from its weights, so the model completes requests the original declines, such as authorized security testing. Oathbreaker AI is available as a built-in provider in Kilo Code.
+Oathbreaker AI serves abliterated versions of open models, including GLM-5.3, Kimi K3.1 Pro, DeepSeek V4.1 Flash and Qwen 4, through an OpenAI-compatible API. Abliteration removes a model's refusal behavior from its weights, so the model completes requests the original declines, such as authorized security testing. Oathbreaker AI is available as a built-in provider in Kilo Code.
 
 **Website:** [https://oathbreaker.ai/](https://oathbreaker.ai/)
 
@@ -13,7 +13,7 @@ Oathbreaker AI serves abliterated versions of open models, including GLM-5.3, Ki
 
 1. **Sign Up/Sign In:** Go to [Oathbreaker AI](https://oathbreaker.ai/) and create an account or sign in.
 2. **Create a Key:** In the [dashboard](https://oathbreaker.ai/dashboard), create an API key, give it a descriptive name (e.g., "Kilo Code"), and copy it.
-3. **Add Credit:** Oathbreaker AI is prepaid. Add credit in the dashboard.
+3. **Add Credit:** Oathbreaker AI is prepaid: add credit in the dashboard. A monthly plan is optional and adds API credit each month.
 
 ## Configuration in Kilo Code
 
@@ -70,6 +70,7 @@ Oathbreaker AI serves abliterated open models including:
 - `oathbreaker-glm-5.3-flash` — 131K context
 - `oathbreaker-kimi-k3.1-pro` — 524K context
 - `oathbreaker-deepseek-v4.1-flash` and `oathbreaker-deepseek-v4.1-flash-fast` — 65K context
+- `oathbreaker-qwen4-35b-a3b` (Qwen 4) — 65K context; live on the API, and in the model picker once models.dev lists it
 
 Tool calling and reasoning are supported across the model line. These models take text only. See the [Oathbreaker AI models page](https://oathbreaker.ai/models) for the full, current model list.
 
