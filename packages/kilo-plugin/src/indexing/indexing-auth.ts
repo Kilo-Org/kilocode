@@ -16,6 +16,10 @@ export type KiloIndexingAuth = {
   apiKey?: string
   baseUrl?: string
   organizationId?: string
+  /** The managed account's opaque identity, so a remint is bound to the account the engine started under. */
+  key?: string
+  /** The bearer demand-mints for a managed (UTS) account; a legacy static credential never does. */
+  managed?: boolean
 }
 
 const providers = [
@@ -61,7 +65,8 @@ function value(input: unknown): boolean {
   return true
 }
 
-function hasOtherProvider(indexing: unknown): boolean {
+/** Whether the config configures another embedder, so the Kilo default must not replace it. */
+export function hasOtherIndexingProvider(indexing: unknown): boolean {
   const cfg = record(indexing)
   return providers.some((provider) => value(cfg[provider]))
 }
@@ -105,7 +110,7 @@ export function hasKiloIndexingAuth(input: Parameters<typeof resolveKiloIndexing
 export function shouldDefaultIndexingToKilo(indexing: unknown, auth: KiloIndexingAuth): boolean {
   const cfg = record(indexing)
   if (cfg.provider !== undefined || !auth.apiKey) return false
-  return !hasOtherProvider(cfg)
+  return !hasOtherIndexingProvider(cfg)
 }
 
 export function indexingWithKiloDefault(

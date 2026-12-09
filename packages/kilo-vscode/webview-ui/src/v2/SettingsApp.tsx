@@ -2,7 +2,7 @@
 // chat transcript, its rich content up front, its notifications or its session list. The Display tab adds the
 // rich-content providers for its transcript preview when that tab opens.
 import { Match, onCleanup, onMount, Switch } from "solid-js"
-import type { ToHost } from "../../../src/protocol"
+import type { ToHost, ToWebview } from "../../../src/protocol"
 import { MarketplaceView } from "../components/marketplace"
 import ProfileView from "../components/profile/ProfileView"
 import { useVSCode } from "../context/vscode"
@@ -35,8 +35,9 @@ export function ProfilePanel(props: { profile?: Profile }) {
   const vscode = useVSCode()
   // Tell the host once the listener is live so a pending signed-out sign-in request starts right away.
   const unsubscribe = vscode.onMessage((raw) => {
-    const message = raw as { type?: string }
+    const message = raw as ToWebview
     if (message.type === "profileLogin") profile.login()
+    if (message.type === "profileVisibility") profile.setVisible(message.visible)
   })
   onCleanup(unsubscribe)
   onMount(() => vscode.postMessage({ type: "profileReady" } satisfies ToHost as never))

@@ -1,7 +1,7 @@
 // The slash command dropdown of the v2 composer and its keyboard and mouse handling.
 import { createEffect, createMemo, createSignal, For, on, Show, type Accessor } from "solid-js"
 import { useLanguage } from "../context/language"
-import { hasChildren, matchSlash, slashQuery, type SlashEntry } from "./slash"
+import { hasChildren, matchSlash, parseSlash, slashQuery, type SlashEntry } from "./slash"
 
 /** Writes the draft and the cursor; the composer keeps its own bookkeeping for a text change. */
 type Replace = (value: string, cursor: number) => void
@@ -33,13 +33,13 @@ export function createSlashMenu(entries: Accessor<SlashEntry[]>, pick?: (entry: 
       replace(rest.trimStart(), 0)
       return
     }
-    if (entry.kind === "action" && !hasChildren(entries(), entry)) {
+    if (entry.kind === "action" && !entry.args && !hasChildren(entries(), entry)) {
       close()
       replace(rest, 0)
-      entry.run()
+      entry.run("")
       return
     }
-    // A command or skill takes arguments, so selecting one writes it into the draft and Enter sends it.
+    // A command, skill or action with arguments takes them, so selecting one writes it into the draft and Enter sends it.
     const prefix = `/${entry.name} `
     replace(prefix + rest, prefix.length)
     if (hasChildren(entries(), entry)) return open(`${entry.name} `, prefix.length)
@@ -53,6 +53,21 @@ export function createSlashMenu(entries: Accessor<SlashEntry[]>, pick?: (entry: 
     show: () => query() !== undefined,
     close,
     select,
+    /**
+     * Runs the client action a sent draft names; false when it names none. An action that needs arguments, such as
+     * /btw, waits for them in the draft instead of running empty, and reports the draft it ran with to `ran`.
+     */
+    runTyped(draft: string, replace: Replace, ran: (draft: string) => void) {
+      const target = parseSlash(entries(), draft)
+      if (target?.entry.kind !== "action") return false
+      close()
+      const rest = target.entry.args && !target.args ? `/${target.entry.name} ` : ""
+      replace(rest, rest.length)
+      if (rest) return true
+      target.entry.run(target.args)
+      if (target.entry.args) ran(draft)
+      return true
+    },
     /** Opens, narrows or closes the menu for the draft and its cursor. */
     input(value: string, cursor: number) {
       const next = slashQuery(entries(), value.slice(0, cursor))

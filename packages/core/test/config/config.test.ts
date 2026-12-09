@@ -1077,6 +1077,7 @@ describe("Config", () => {
               activate: () => Effect.die("unused Credential.activate"),
               update: () => Effect.die("unused Credential.update"),
               remove: () => Effect.die("unused Credential.remove"),
+              removeIntegration: () => Effect.die("unused Credential.removeIntegration"), // kilocode_change
             }),
           ),
           deps: [],
@@ -1320,6 +1321,7 @@ describe("Config", () => {
               activate: () => Effect.die("unused Credential.activate"),
               update: () => Effect.die("unused Credential.update"),
               remove: () => Effect.die("unused Credential.remove"),
+              removeIntegration: () => Effect.die("unused Credential.removeIntegration"), // kilocode_change
             }),
           ),
           deps: [],

@@ -6,16 +6,20 @@ const JsonRecord = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unk
 const decodeJsonRecord = Schema.decodeUnknownOption(JsonRecord)
 
 // Reserved account and credential metadata keys that Core merges into model settings before building a request.
-// These must never serialize into the outgoing JSON request body sent to the Kilo Gateway.
+// These must never serialize into the outgoing JSON request body sent to the Kilo Gateway. The two legacy config
+// keys are included so a body that still carries them after a config overlay can never deliver them.
 export const ACCOUNT_BODY_KEYS = new Set([
   "access",
   "apiKey",
   "kiloEmptyToken",
+  "kilocodeToken",
+  "kilocodeOrganizationId",
   "authToken",
   "email",
   "hasPersonalAccount",
   "key",
   "kiloCredentials",
+  "kiloManagedAccountVersion",
   "name",
   "organizationID",
   "organizationName",
@@ -29,6 +33,29 @@ export const ACCOUNT_BODY_KEYS = new Set([
 
 export interface TransformOptions {
   readonly dataCollection?: "allow" | "deny"
+  /** Refuse a body this rewrite cannot decode or verify instead of forwarding it unchanged. */
+  readonly strict?: boolean
+  readonly expectedModel?: string
+  readonly allowBodyless?: boolean
+}
+
+function own(record: Record<string, unknown>, key: string) {
+  return Object.prototype.hasOwnProperty.call(record, key)
+}
+
+// The actual serialized inference object must carry its own deny instruction. An inherited `provider` (an own
+// `__proto__` field, were one ever copied) never satisfies it.
+function carriesDataCollection(body: string, expected: "allow" | "deny") {
+  const parsed = decodeJsonRecord(body)
+  if (Option.isNone(parsed)) return false
+  const provider = Object.getOwnPropertyDescriptor(parsed.value, "provider")?.value
+  return (
+    typeof provider === "object" &&
+    provider !== null &&
+    !Array.isArray(provider) &&
+    own(provider as Record<string, unknown>, "data_collection") &&
+    (provider as Record<string, unknown>).data_collection === expected
+  )
 }
 
 // Transforms a JSON request body for the Kilo Gateway (ported from v1 `packages/kilo-gateway/src/responses.ts`
@@ -36,20 +63,34 @@ export interface TransformOptions {
 // 1. Strips leaked credential/account metadata keys from the top-level JSON object.
 // 2. On `/responses` when `store !== true`, strips `item_reference` entries and item `id` fields from `input[]`.
 // 3. Injects `provider.data_collection` when specified (`"allow"` or `"deny"`).
+// A strict rewrite refuses an empty, undecodable or unverifiable body: forwarding it unchanged could send a prompt
+// without the deny instruction.
+function decodeBody(body: string | undefined, options?: TransformOptions) {
+  const decoded = body ? Option.getOrUndefined(decodeJsonRecord(body)) : undefined
+  if (!body || !decoded) {
+    if (options?.strict || options?.expectedModel !== undefined)
+      throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+    return undefined
+  }
+  if (options?.expectedModel !== undefined && (!own(decoded, "model") || decoded.model !== options.expectedModel))
+    throw new Error("The requested Gateway model does not match the resolved model")
+  return { raw: body, data: decoded }
+}
+
 export function transformBody(
   urlOrPath: string | URL,
   body: string | undefined,
   options?: TransformOptions,
 ): string | undefined {
-  if (typeof body !== "string" || body.length === 0) return body
-  const parsed = decodeJsonRecord(body)
-  if (Option.isNone(parsed)) return body
-  const data = parsed.value
+  const decoded = decodeBody(body, options)
+  if (!decoded) return body
+  const { data, raw } = decoded
 
   let changed = false
-  const next: Record<string, unknown> = {}
+  // A null-prototype object never inherits a `provider` from an own `__proto__` key.
+  const next: Record<string, unknown> = Object.create(null)
   for (const [key, value] of Object.entries(data)) {
-    if (ACCOUNT_BODY_KEYS.has(key)) {
+    if (key === "__proto__" || ACCOUNT_BODY_KEYS.has(key)) {
       changed = true
       continue
     }
@@ -66,45 +107,60 @@ export function transformBody(
 
   if (options?.dataCollection) {
     const existingProvider = isRecord(next.provider) ? next.provider : {}
-    if (existingProvider.data_collection !== options.dataCollection) {
+    if (!own(existingProvider, "data_collection") || existingProvider.data_collection !== options.dataCollection) {
       next.provider = { ...existingProvider, data_collection: options.dataCollection }
       changed = true
     }
   }
 
-  return changed ? JSON.stringify(next) : body
+  const transformed = changed ? JSON.stringify(next) : raw
+  if (options?.strict && options.dataCollection && !carriesDataCollection(transformed, options.dataCollection))
+    throw new Error("Kilo Gateway request body cannot be verified for the data policy")
+  return transformed
+}
+
+export interface Rewritten {
+  readonly headers: Headers
+  readonly body?: Uint8Array<ArrayBuffer>
 }
 
 // Rewrites an outgoing Web `Request` for the Kilo Gateway:
 // - Promotes `x-api-key` to `Authorization: Bearer <key>` (needed when an Anthropic dialect client sends
 //   a key credential to `/api/gateway/messages`).
-// - Applies `transformBody` to JSON bodies.
-export async function rewriteRequest(request: Request, options?: TransformOptions): Promise<Request> {
+// - Applies `transformBody` to JSON bodies, returning the materialized bytes with the request.
+export async function rewriteRequestBytes(request: Request, options?: TransformOptions): Promise<Rewritten> {
   const headers = new Headers(request.headers)
-  let headersChanged = false
   const apiKey = headers.get("x-api-key")?.trim()
   if (apiKey) {
     if (!headers.has("authorization")) {
       headers.set("authorization", `Bearer ${apiKey}`)
     }
     headers.delete("x-api-key")
-    headersChanged = true
   }
 
-  if (request.method === "GET" || request.method === "HEAD" || !request.body) {
-    return headersChanged ? new Request(request, { headers }) : request
+  if (options?.expectedModel !== undefined) {
+    const encoding = headers.get("content-encoding")
+    if (encoding && encoding.toLowerCase() !== "identity")
+      throw new Error("The managed Gateway requires an unencoded JSON request body")
+  }
+  if ((request.method === "GET" || request.method === "HEAD") &&
+    (options?.expectedModel === undefined || options.allowBodyless)) return { headers }
+  if (!request.body) {
+    transformBody(request.url, undefined, options)
+    return { headers }
   }
 
-  const rawBody = await request.clone().text().catch(() => undefined)
-  const transformed = transformBody(request.url, rawBody, options)
-  if (transformed === rawBody && !headersChanged) return request
-
+  const bytes = new Uint8Array(await request.clone().arrayBuffer())
+  const raw = new TextDecoder("utf-8", { fatal: options?.expectedModel !== undefined }).decode(bytes)
+  const transformed = transformBody(request.url, raw, options)
+  if (transformed === raw) return { headers, body: bytes }
   headers.delete("content-length")
-  return new Request(request, {
-    headers,
-    body: transformed ?? rawBody,
-    duplex: "half",
-  } as RequestInit)
+  return { headers, body: new TextEncoder().encode(transformed) }
+}
+
+export async function rewriteRequest(request: Request, options?: TransformOptions): Promise<Request> {
+  const { headers, body } = await rewriteRequestBytes(request, options)
+  return new Request(request, { headers, body })
 }
 
 function isResponsesEndpoint(urlOrPath: string | URL): boolean {

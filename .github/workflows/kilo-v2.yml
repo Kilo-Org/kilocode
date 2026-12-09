@@ -151,6 +151,10 @@ jobs:
         working-directory: packages/kilo-cli
         run: bun run test ./test/sandbox.test.ts
 
+      - name: Run CLI Keychain account tests
+        working-directory: packages/kilo-cli
+        run: bun run test ./test/mac-keychain-account.test.ts
+
   shared:
     name: shared upstream patches
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -243,7 +247,7 @@ jobs:
       cancel-in-progress: false
     # Rollout requires the automation environment to admit v2. The dedicated ci-kilocode-app-key-v2 policy,
     # pinned to Kilo-Org/kilocode/.github/workflows/kilo-v2.yml@refs/heads/v2 and to the automation
-    # environment, serves the key.
+    # environment, grants the Kilo Maintainer installation token this job mints from STS.
     # Every step can request OIDC: run only trusted code, without PR artifacts, caches or package installs.
     environment: automation
     permissions:
@@ -267,13 +271,6 @@ jobs:
           bun-version-file: package.json
           no-cache: true
 
-      - name: Read the maintainer App key from STS
-        id: creds
-        uses: Kilo-Org/kilocode/.github/actions/kilo-credentials@4a92556e45fa5173f2bbead33cdd010a21554502 # reviewed in #16629
-        with:
-          workload: ci-kilocode-app-key-v2
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       # Use the App for both git and gh so the bot PR starts its checks. Contents writes the branch;
       # pull requests manages the PR, approvals and auto-merge; workflows lets a force-push carry
       # workflow changes from the v2 tip. Limit all three grants to kilocode.
@@ -281,9 +278,6 @@ jobs:
         id: committer
         uses: ./.github/actions/setup-git-committer
         with:
-          # KILO_V2_APP_ID_SOURCE=secret selects the previous ID source without changing main.
-          opencode-app-id: ${{ vars.KILO_V2_APP_ID_SOURCE == 'secret' && secrets.KILO_MAINTAINER_APP_ID || vars.KILO_V2_APP_ID_SOURCE != 'secret' && vars.KILO_MAINTAINER_APP_ID }}
-          opencode-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write
           permission-pull-requests: write
@@ -471,7 +465,7 @@ jobs:
         run: bun run typecheck
 
       - name: Test
-        run: bun test
+        run: bun run test
 
       # Fails when a logic package (packages/kilo-*-core) imports @opencode/*; prints the core-internal imports of adapters.
       - name: Check the Kilo import rule
@@ -526,16 +520,16 @@ jobs:
 
       - name: Test the Kilo sandbox engine
         working-directory: packages/kilo-sandbox
-        run: bun test
+        run: bun run test
 
       # The RPC test covers the publish path, which needs an available backend; Bubblewrap is installed above.
       - name: Test the sandbox RPC with Bubblewrap
         working-directory: packages/kilo-cli
-        run: bun test test/sandbox.test.ts
+        run: bun run test test/sandbox.test.ts
 
       - name: Test the Kilo plugin
         working-directory: packages/kilo-plugin
-        run: bun test
+        run: bun run test
 
       # The Kilo host suite is the slowest one in CI. `check-test` shards it on Linux and Windows through its
       # `test:ci` task, so this job no longer runs it a second time.
@@ -564,7 +558,7 @@ jobs:
 
       - name: Test the VS Code extension
         working-directory: packages/kilo-vscode
-        run: CHROME_PATH=$(node -p 'require("playwright-core").chromium.executablePath()') bun test
+        run: CHROME_PATH=$(node -p 'require("playwright-core").chromium.executablePath()') bun run test
 
       - name: Test VS Code webview accessibility
         working-directory: packages/kilo-vscode

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import { fixture } from "@kilocode/gateway-core/testing"
 import { Permission } from "@opencode/core/permission"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
@@ -9,12 +8,18 @@ import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
 
-// The server the host starts: the upstream routes with the host overrides, as `serve` builds them. The Gateway
-// reads its catalog from a local stand-in for the Kilo API.
-test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Gateway provider", async () => {
-  using backend = fixture()
+// The signed-out host starts the real managed plugin but does not publish an anonymous Gateway provider.
+test("the server activates the managed Gateway without exposing an anonymous provider", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-host-"))
-  process.env.KILO_API_URL = backend.url
+  const env = {
+    HOME: directory,
+    LOCALAPPDATA: directory,
+    USERPROFILE: directory,
+    XDG_DATA_HOME: directory,
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+  }
+  const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
+  Object.assign(process.env, env)
   try {
     await Effect.runPromise(
       Effect.scoped(
@@ -45,11 +50,14 @@ test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Ga
               return { status: response.status, body: await response.json() }
             })
 
+          const activeGateway = { id: "kilocode.gateway.managed", source: { type: "sdk" }, state: { status: "active" } }
           const plugins = yield* eventually(get("/api/plugin"), (result) =>
-            JSON.stringify(result.body).includes("kilocode.gateway"),
+            result.body.data?.some((plugin: { id: string; state: { status: string } }) =>
+              plugin.id === activeGateway.id && plugin.state.status === "active",
+            ),
           )
           expect(plugins.body.data).toContainEqual(
-            expect.objectContaining({ id: "kilocode.gateway", source: { type: "sdk" }, state: { status: "active" } }),
+            expect.objectContaining(activeGateway),
           )
           // Kilo Plan mode replaces the native one.
           expect(plugins.body.data).toContainEqual(
@@ -66,23 +74,16 @@ test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Ga
             expect.objectContaining({ id: "opencode.goal", state: { status: "active" } }),
           )
           // The host times each Kilo plugin activation for the startup ratchet.
-          expect(KiloHost.activations.get("kilocode.gateway")).toBeNumber()
-
-          const provider = yield* eventually(
-            get("/api/provider/kilo"),
-            (result) => result.body.data?.settings?.baseURL === `${backend.url}/api/gateway/v1`,
-          )
-          expect(provider.status).toBe(200)
-          expect(provider.body.data.headers).toMatchObject({
-            "HTTP-Referer": "https://kilocode.ai",
-            "X-Title": "Kilo Code",
-          })
-          expect(backend.requests.some((request) => request.path.includes("models"))).toBe(true)
+          expect(KiloHost.activations.get(activeGateway.id)).toBeNumber()
+          expect((yield* get("/api/provider/kilo")).status).toBe(404)
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
     )
   } finally {
-    delete process.env.KILO_API_URL
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
     await rm(directory, { recursive: true, force: true })
   }
 }, 30_000)

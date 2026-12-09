@@ -27,10 +27,11 @@ const plugin = (
     }),
 })
 
-it.live("returns the typed managed throttle on the connect edge and keeps ordinary errors unchanged", () =>
+it.live("returns the typed managed failures on the connect edge and keeps ordinary errors unchanged", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped("opencode-integration-throttle-")
     const throttleID = Integration.ID.make("managed-throttle")
+    const signedInID = Integration.ID.make("managed-signed-in")
     const ordinaryID = Integration.ID.make("managed-ordinary")
     const plainID = Integration.ID.make("plain-oauth")
     const context = yield* Layer.build(
@@ -56,6 +57,14 @@ it.live("returns the typed managed throttle on the connect edge and keeps ordina
                         cause: new Error("upstream said 429 with a secret"),
                         reason: "rate_limited",
                         retryAfterSeconds: 9_999,
+                      }),
+                    ),
+                  ),
+                  plugin("managed-signed-in", signedInID, () =>
+                    Effect.fail(
+                      new Integration.ManagedFailure({
+                        cause: new Error("already signed in with a secret"),
+                        reason: "already_signed_in",
                       }),
                     ),
                   ),
@@ -94,6 +103,15 @@ it.live("returns the typed managed throttle on the connect edge and keeps ordina
     expect(throttled.retryAfter).toBe("600")
     expect(JSON.parse(throttled.text)).toEqual({ error: "rate_limited", retryAfterSeconds: 600 })
     expect(throttled.text).not.toContain("secret")
+
+    const signedIn = yield* request(signedInID)
+    expect(signedIn.status).toBe(400)
+    expect(JSON.parse(signedIn.text)).toMatchObject({
+      _tag: "InvalidRequestError",
+      kind: "integration_authorization",
+      message: "A Kilo personal account is already signed in.",
+    })
+    expect(signedIn.text).not.toContain("secret")
 
     const ordinary = yield* request(ordinaryID)
     expect(ordinary.status).toBe(400)

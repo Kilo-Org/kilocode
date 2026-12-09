@@ -561,6 +561,7 @@ export type ToWebview =
   | ({ type: "navigate" } & SettingsNavigation)
   /** Tells the Profile panel to start the Kilo Gateway device login immediately. */
   | { type: "profileLogin" }
+  | { type: "profileVisibility"; visible: boolean }
   | { type: "keybindings"; bindings: Record<string, string>; selection: boolean }
   | { type: "clipboardWriteResult"; id: string; ok: boolean; error?: string }
   | { type: "modelSelectorExpandedLoaded"; value: boolean }

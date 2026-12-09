@@ -1,6 +1,7 @@
 // Fast-path entry for `serve --stdio` (used by the VS Code and JetBrains extensions).
 // Skips importing all 40 CLI command specs, `effect/cli`, `KiloUpdater`, `KiloCliConfig`,
 // and the redundant CLI-level layer compilation so the stdio server binds and answers faster.
+import { ensurePluginRuntime } from "@opencode/plugin/runtime"
 import { configureLocalNoProxy, runCliProcess } from "./process-main"
 
 export type StdioServeArgs = {
@@ -49,7 +50,7 @@ export function parseStdioServeArgs(argv: readonly string[]): StdioServeArgs | u
   return { port, hostname, cors: cors.length > 0 ? cors : undefined }
 }
 
-export async function runStdioServe(parsed: StdioServeArgs, ensurePluginRuntime: () => void): Promise<void> {
+export async function runStdioServe(parsed: StdioServeArgs): Promise<void> {
   configureLocalNoProxy()
   ensurePluginRuntime()
 
