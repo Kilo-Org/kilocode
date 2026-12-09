@@ -11,6 +11,7 @@ import * as fs from "fs"
 import * as path from "path"
 import type { SessionInfo } from "@opencode/client"
 import { STATE_DIR } from "../constants"
+import { isRestrictedRoot } from "../home-workspace"
 import type { AgentManagerOutMessage } from "../types"
 import { restoreWorktrees } from "../state-recovery"
 import { reconcileWorktrees, summarize, type WorktreeHealthReport } from "../worktree-reconcile"
@@ -50,6 +51,7 @@ export async function initContextState(
   log: (...args: unknown[]) => void,
   opts?: { warm?: boolean; onLoaded?: () => void },
 ): Promise<ProjectInitResult> {
+  if (isRestrictedRoot(ctx.root)) return { ok: false, refsFixed: 0, current: true }
   // Cached hydration is read-only with respect to the pool. User activation can request warming explicitly.
   const warm = opts?.warm === true || (opts?.warm !== false && ctx.lifecycle === "cold")
   const generation = ctx.generation

@@ -1,4 +1,3 @@
-import { homedir } from "node:os"
 import {
   ColorThemeKind,
   commands,
@@ -14,6 +13,7 @@ import {
   type ExtensionContext,
 } from "vscode"
 import { createAgentManagerConnection } from "./agent-manager/connection"
+import { isRestrictedRoot } from "./agent-manager/home-workspace"
 import { canonicalizePath, samePath } from "./agent-manager/project/paths"
 import { DocumentViewerProvider } from "./DocumentViewerProvider"
 import { AgentManagerProvider } from "./agent-manager/AgentManagerProvider"
@@ -28,7 +28,8 @@ import { DiffSourceCatalog } from "./diff/sources/catalog"
 import { commitMessageCommand, commitMessageLanguage, connect, type GitExports } from "./commit-message"
 import { createCostAlerts } from "./cost-alert"
 import { local } from "./local"
-import { command, indexingEnvironment, manager, serverPlans, settingsEnvironment } from "./server"
+import { command, indexingEnvironment, manager, resolveServerCwd, serverPlans, settingsEnvironment } from "./server"
+import { cleanHome } from "./util/env-paths"
 import { usePlanDir } from "./documents/document-reader"
 import { readKiloSettings } from "./settings-host"
 import { resolveDataDir, resolveKiloProfile, resolveStateDir } from "./settings-paths"
@@ -73,7 +74,16 @@ const V1_IMPORT = "kilo-code.v2.importV1"
 export function activate(context: ExtensionContext) {
   const output = window.createOutputChannel("Kilo Code (v2)")
   const storage = context.globalStorageUri.fsPath
-  const directory = workspace.workspaceFolders?.[0]?.uri.fsPath ?? homedir()
+  const workspaceFolder = workspace.workspaceFolders?.[0]?.uri.fsPath
+  const directory = workspaceFolder ?? cleanHome()
+  const serverCwd = resolveServerCwd(workspace.workspaceFolders, storage)
+  if (workspaceFolder && isRestrictedRoot(workspaceFolder)) {
+    void window.showWarningMessage(
+      l10n.t(
+        "Automatic indexing is disabled in home and filesystem root directories. Open a project folder to enable indexing. File tools remain available.",
+      ),
+    )
+  }
   const alerts = createCostAlerts({
     notify: async (alert) => {
       // This package ships no l10n bundles, so these strings remain English in every VS Code locale.
@@ -190,7 +200,7 @@ export function activate(context: ExtensionContext) {
   let indexing: IndexingHost | undefined
   const server = manager({
     command: serverCommand,
-    cwd: directory,
+    cwd: serverCwd,
     env: process.env,
     settings: serverSettings,
     log: (text) => output.append(text),
@@ -295,7 +305,10 @@ export function activate(context: ExtensionContext) {
     trackCostSession: alerts.track,
     diff: diffs,
     changes,
-    gitStats: (onStats) => gitChanges({ directory, onStats }),
+    gitStats: (onStats) =>
+      workspaceFolder && !isRestrictedRoot(directory)
+        ? gitChanges({ directory, onStats })
+        : { read: () => Promise.resolve(undefined), setVisible: () => {}, dispose: () => {} },
     worktree: {
       continue: (sessionId, progress) => agentManagerRef?.continueFromSidebar(sessionId, progress) ?? Promise.resolve(),
       create: (baseBranch, branchName, requestId) =>
@@ -340,7 +353,7 @@ export function activate(context: ExtensionContext) {
         token.onCancellationRequested(() => abort.abort())
         const run = await importV1({
           command: found,
-          cwd: directory,
+          cwd: serverCwd,
           env: process.env,
           days,
           log: (text) => output.append(text),

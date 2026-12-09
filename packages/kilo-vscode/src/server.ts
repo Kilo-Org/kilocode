@@ -3,11 +3,11 @@
 import type { ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
 import { local } from "./local"
 import { launch } from "./process"
 import { dataPlans } from "./documents/document-reader"
+import { cleanHome, sanitizePathEnv } from "./util/env-paths"
 
 export type Command = { cmd: string; args: string[]; env: Record<string, string> }
 export type Server = { url: string; authorization: string; process: ChildProcess }
@@ -93,7 +93,7 @@ export function serverPlans(cmd: Command | undefined, env: NodeJS.ProcessEnv): s
 export function environment(base: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...Object.fromEntries(
-      Object.entries(base).filter(
+      Object.entries(sanitizePathEnv(base)).filter(
         ([key]) =>
           !V1_ONLY.includes(key) &&
           !PASSWORDS.includes(key) &&
@@ -205,6 +205,19 @@ async function verify(url: string, authorization: string) {
   return undefined
 }
 
+/** Working directory for the spawned server: first workspace folder, else the writable extension storage directory. */
+export function resolveServerCwd(
+  folders: readonly { uri: { fsPath: string } }[] | undefined,
+  storage: string,
+): string {
+  return folders?.[0]?.uri.fsPath ?? storage
+}
+
+/** Ensure the server working directory exists without calling mkdir on an already-existing root or folder. */
+export function ensureServerCwd(dir: string): void {
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+}
+
 export function start(input: {
   command: Command
   cwd: string
@@ -215,7 +228,7 @@ export function start(input: {
 }): Promise<Server> {
   const password = randomBytes(32).toString("hex")
   const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
-  mkdirSync(input.cwd, { recursive: true })
+  ensureServerCwd(input.cwd)
   const child = launch(input.command.cmd, input.command.args, {
     cwd: input.cwd,
     // `serve --stdio` removes OPENCODE_PASSWORD from its own environment before it starts tools.
@@ -456,7 +469,7 @@ function signal(child: ChildProcess, name: NodeJS.Signals) {
 
 function bun(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
   const file = path.join(
-    env.BUN_INSTALL ?? path.join(homedir(), ".bun"),
+    env.BUN_INSTALL ?? path.join(cleanHome(env), ".bun"),
     "bin",
     platform === "win32" ? "bun.exe" : "bun",
   )

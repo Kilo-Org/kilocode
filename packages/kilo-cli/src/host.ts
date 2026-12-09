@@ -21,6 +21,7 @@ import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Database } from "@opencode/core/database/database"
+import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Flag } from "@opencode/core/flag"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
@@ -57,6 +58,7 @@ import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
 import { canonicalLegacyDatabase, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
+import { KiloFileSystemSearch } from "./filesystem-search"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloGatewayModel } from "./gateway-model"
 import { KiloPluginNpm } from "./plugin-npm"
@@ -209,6 +211,9 @@ export const overrides: LayerNode.Replacements = [
   SessionProjector.node.replace(
     KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
   ),
+  // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
+  // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.
+  FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
   // upstream loader. kilo_port(plugin:25cfde80052f)

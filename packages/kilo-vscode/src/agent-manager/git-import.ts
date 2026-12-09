@@ -180,7 +180,11 @@ export function validateGitRef(value: string, label: string): void {
  * and lowercases Windows drive-letter paths (case-insensitive filesystem).
  */
 export function normalizePath(p: string): string {
-  const normalized = p.replace(/\\/g, "/").replace(/\/+$/, "")
+  const slash = p.replace(/\\/g, "/")
+  if (/^\/+$/.test(slash)) return "/"
+  const drive = /^([A-Za-z]):\/+$/.exec(slash)
+  if (drive) return `${drive[1]!.toLowerCase()}:/`
+  const normalized = slash.replace(/\/+$/, "")
   if (/^[A-Za-z]:/.test(normalized)) return normalized.toLowerCase()
   return normalized
 }
