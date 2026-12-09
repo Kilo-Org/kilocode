@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 206,
-    "markedLines": 5287,
+    "markedLines": 5290,
     "unmarkedLines": 889,
     "deletedFiles": 0
   },
@@ -525,7 +525,7 @@
     },
     "packages/core/src/session/title.ts": {
       "rung": 4,
-      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists."
+      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists. Also adds an optional `GenerateOptions` (`source?: \"auto\" | \"manual\"`, rung 3 seam) to `SessionTitle.Interface.generate` so an embedding host wrapper can distinguish explicit regeneration from automatic turn-1 generation without changing upstream behavior."
     },
     "packages/core/src/session/compaction.ts": {
       "rung": 4,
@@ -736,7 +736,7 @@
     },
     "packages/server/src/handlers/session.ts": {
       "rung": 3,
-      "seam": "Forward the `steer` query parameter to `Session.interrupt`. The handler owns the endpoint input and no plugin hook sees it; omitted, the call is unchanged."
+      "seam": "Forward the `steer` query parameter to `Session.interrupt` and `{ source: \"manual\" }` to `SessionTitle.Service.generate` on explicit `{ title: \"\" }` regeneration. The handler owns the endpoint input and no plugin hook sees it; omitted, both calls are unchanged."
     },
     "packages/core/src/plugin.ts": {
       "rung": 3,
