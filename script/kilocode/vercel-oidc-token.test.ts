@@ -133,32 +133,37 @@ function run({
 }
 
 function assertNoLeak(result: RunResult, secrets = [OIDC_TOKEN, ACCESS_TOKEN, MARKER]) {
+  // `::add-mask::` lines are the sanctioned place a token may appear; everything else must not.
   for (const stream of [result.stdout, result.stderr]) {
-    for (const secret of secrets) {
-      expect(stream).not.toContain(secret)
-    }
+    const sanitized = stream
+      .split("\n")
+      .filter((line) => !line.startsWith("::add-mask::"))
+      .join("\n")
+    for (const secret of secrets) expect(sanitized).not.toContain(secret)
   }
 }
 
 test("masks the exchanged token and sets it as the only output", () => {
   const result = run()
   expect(result.status).toBe(0)
-  // The only thing on stdout is the mask command: no other line carries the token.
-  expect(result.stdout).toBe(`::add-mask::${ACCESS_TOKEN}\n`)
+  // The only thing on stdout is the two mask commands: no other line carries a token.
+  expect(result.stdout).toBe(`::add-mask::${OIDC_TOKEN}\n::add-mask::${ACCESS_TOKEN}\n`)
   expect(result.output).toMatch(new RegExp(`^token<<(ghadelimiter_[0-9a-f]{32})\n${ACCESS_TOKEN}\n\\1\n$`))
   expect(result.githubEnv).toBe("")
 })
 
-test("masks before it writes the output", () => {
-  // The trace names the commands in execution order: the mask command runs, then the output
-  // write. A write that came first would publish a value no mask covers yet.
+test("masks the GitHub and Vercel tokens before writing the output", () => {
+  // The trace names the commands in execution order: the GitHub subject token is masked, then the
+  // Vercel token, then the output write. A write that came first would publish a value no mask
+  // covers yet.
   const result = run({ trace: true })
   expect(result.status).toBe(0)
-  const mask = result.stderr.indexOf("::add-mask::")
+  const masks = [...result.stderr.matchAll(/::add-mask::/g)].map((match) => match.index ?? -1)
+  expect(masks.length).toBeGreaterThanOrEqual(2)
   const write = result.stderr.indexOf("token<<")
-  expect(mask).toBeGreaterThanOrEqual(0)
   expect(write).toBeGreaterThanOrEqual(0)
-  expect(mask).toBeLessThan(write)
+  expect(masks[0]).toBeLessThan(masks[1])
+  expect(masks[1]).toBeLessThan(write)
 })
 
 test("requests the policy audience and performs the RFC 8693 exchange", () => {
@@ -210,7 +215,7 @@ test("accepts a lowercase bearer token type", () => {
     exchange: { body: { access_token: ACCESS_TOKEN, token_type: "bearer" } },
   })
   expect(result.status).toBe(0)
-  expect(result.stdout).toBe(`::add-mask::${ACCESS_TOKEN}\n`)
+  expect(result.stdout).toBe(`::add-mask::${OIDC_TOKEN}\n::add-mask::${ACCESS_TOKEN}\n`)
 })
 
 test("requires a Bearer token_type", () => {
@@ -233,7 +238,7 @@ test("rejects a token that masking cannot preserve", () => {
     expect(result.status).not.toBe(0)
     expect(result.output).toBe("")
     expect(result.stdout).toMatch(/returned no usable access token/)
-    assertNoLeak(result, [OIDC_TOKEN, MARKER])
+    assertNoLeak(result, [OIDC_TOKEN, MARKER, token])
   }
 })
 

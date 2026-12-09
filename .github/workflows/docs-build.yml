@@ -96,11 +96,18 @@ jobs:
           [[ "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]]
           git diff --quiet HEAD --
           git fetch --no-tags --depth=1 https://github.com/Kilo-Org/kilocode.git refs/heads/main
-          if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml .github/actions/vercel-oidc-token package.json bun.lock turbo.json; then
-            echo 'current=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'Newer docs, workflow or action changes on main; skipping this deployment.'
-          fi
+          # Exit 1 means "differs" (superseded); anything else is a git failure and must not be
+          # read as "skip this deployment".
+          diff_rc=0
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml .github/actions/vercel-oidc-token package.json bun.lock turbo.json || diff_rc=$?
+          case "$diff_rc" in
+            0) echo 'current=true' >> "$GITHUB_OUTPUT" ;;
+            1) echo 'Newer docs, workflow, action or root build changes on main; skipping this deployment.' ;;
+            *)
+              echo "::error::git diff failed with exit code $diff_rc"
+              exit "$diff_rc"
+              ;;
+          esac
 
       # The deployment uploads the tracked tree without .git. Git LFS files are already
       # materialized in the checkout, so the archive carries their content, not pointers.
@@ -140,7 +147,7 @@ jobs:
       - name: Deploy docs to production
         id: deploy
         if: steps.revision.outputs.current == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 15
         working-directory: ${{ runner.temp }}/docs-src
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
@@ -165,7 +172,7 @@ jobs:
       # and the deployment's own commit stamp are compared.
       - name: Verify the deployment serves this commit
         if: steps.revision.outputs.current == 'true'
-        timeout-minutes: 6
+        timeout-minutes: 12
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
@@ -177,7 +184,7 @@ jobs:
           printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" > "$tmp/headers"
           host=${DEPLOYMENT_URL#https://}
           for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            if curl -q --silent --show-error --fail --proto '=https' --max-time 30 \
+            if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
                 -H @"$tmp/headers" --output "$tmp/deployment.json" \
                 "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb"; then
               state=$(jq -r '.readyState // ""' "$tmp/deployment.json")
@@ -198,16 +205,16 @@ jobs:
               echo '::error::The production deployment is not the READY production alias for this commit'
               exit 1
             fi
-            sleep 10
+            sleep 5
           done
           for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
             served=false
             for attempt in 1 2 3 4 5 6; do
-              if curl -q --silent --show-error --fail --proto '=https' --max-time 30 -o /dev/null "$url"; then
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o /dev/null "$url"; then
                 served=true
                 break
               fi
-              if [[ $attempt -lt 6 ]]; then sleep 10; fi
+              if [[ $attempt -lt 6 ]]; then sleep 5; fi
             done
             if [[ "$served" != true ]]; then
               echo "::error::$url did not load"
@@ -217,12 +224,12 @@ jobs:
           for url in https://kilocode-docs.vercel.app/docs/kilo-commit.txt https://kilo.ai/docs/kilo-commit.txt; do
             matched=false
             for attempt in 1 2 3 4 5 6; do
-              if curl -q --silent --show-error --fail --proto '=https' --max-time 30 -o "$tmp/commit.txt" "$url" &&
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o "$tmp/commit.txt" "$url" &&
                 [[ "$(tr -d '[:space:]' < "$tmp/commit.txt")" == "$GITHUB_SHA" ]]; then
                 matched=true
                 break
               fi
-              if [[ $attempt -lt 6 ]]; then sleep 10; fi
+              if [[ $attempt -lt 6 ]]; then sleep 5; fi
             done
             if [[ "$matched" != true ]]; then
               echo "::error::$url does not serve this commit"

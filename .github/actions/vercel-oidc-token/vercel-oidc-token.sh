@@ -68,6 +68,11 @@ jq -s -e '
     and (.value | type == "string" and test("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\z")))
 ' "$tmp/oidc.json" >/dev/null 2>&1 || fail "GitHub OIDC response holds no token"
 
+# The subject token is itself a bearer credential. Mask it before it is written to a file or
+# exchanged, so no later step can print it unmasked.
+jq -s -r '.[0].value | "::add-mask::" + .' "$tmp/oidc.json" 2>/dev/null ||
+  fail "could not mask the GitHub OIDC token"
+
 # 2. The RFC 8693 exchange. The subject token reaches curl as `name@file`, so no argv element
 # carries it; `--data-urlencode` percent-encodes only the file's content.
 jq -j '.value' "$tmp/oidc.json" >"$tmp/subject-token" 2>/dev/null ||

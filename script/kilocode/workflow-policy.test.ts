@@ -114,8 +114,9 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
 
 test("docs publishing is keyless and confined to the publish job", () => {
   const docs = readFileSync(new URL("docs-build.yml", workflows), "utf8")
-  const { on, concurrency, jobs } = Bun.YAML.parse(docs) as {
+  const { on, permissions, concurrency, jobs } = Bun.YAML.parse(docs) as {
     on: { push?: { paths?: string[] }; pull_request?: { paths?: string[] } }
+    permissions: Record<string, string>
     concurrency: { group?: string; "cancel-in-progress"?: boolean }
     jobs: Record<
       string,
@@ -132,6 +133,8 @@ test("docs publishing is keyless and confined to the publish job", () => {
     .filter(([, job]) => "id-token" in (job.permissions ?? {}))
     .map(([name]) => name)
   expect(tokenJobs).toEqual(["publish"])
+  // Only the publish job may hold id-token; the workflow itself keeps read-only contents.
+  expect(permissions).toEqual({ contents: "read" })
   expect(jobs.publish.permissions).toEqual({ contents: "read", "id-token": "write" })
   // A stored Vercel credential would bypass the OIDC policy and never expire.
   expect(docs).not.toMatch(/secrets\.VERCEL_/)
