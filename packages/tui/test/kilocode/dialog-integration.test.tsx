@@ -260,11 +260,66 @@ test("does not continue when the model catalog refresh fails", async () => {
   }
 })
 
+test("reloads the picker with a fresh account version after a stale rejection", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizationID: "acme", accountVersion: "v1" },
+    nextVersion: "v2",
+    set: (attempt) => (attempt === 1 ? "stale" : "ok"),
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.profiles() === 2)
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(
+      flow.calls.filter((call) => call.path.endsWith("organization.set")).map((call) => call.body),
+    ).toEqual([
+      { input: { organizationID: "acme", accountVersion: "v1" } },
+      { input: { organizationID: "acme", accountVersion: "v2" } },
+    ])
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("offers a retry when the issuer context is unavailable", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizations: [], hasPersonalAccount: false, contextStatus: "unavailable" },
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Couldn't load Kilo accounts"))
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("names a policy conflict when no organization is selectable", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizations: [], hasPersonalAccount: false, contextStatus: "conflict" },
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.toast()?.message).toContain("restricted by more than one organization")
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
 test("stops the connection when the sign-in has no selectable account", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
-    profile: { organizations: [], hasPersonalAccount: false },
+    profile: { organizations: [], hasPersonalAccount: false, contextStatus: "available" },
   })
   try {
     await flow.app.waitFor(() => flow.toast()?.variant === "error")
@@ -553,9 +608,11 @@ async function renderConnect(input: {
     hasPersonalAccount?: boolean
     organizationID?: string | null
     accountVersion?: string
+    contextStatus?: string
   }
+  nextVersion?: string
   profileFailures?: number
-  set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted"
+  set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted" | "stale"
   hold?: Promise<void>
   catalogHold?: Promise<void>
   catalogEmpty?: boolean
@@ -569,6 +626,7 @@ async function renderConnect(input: {
     hasPersonalAccount: input.profile?.hasPersonalAccount ?? true,
     organizationID: input.profile?.organizationID ?? null,
     ...(input.profile?.accountVersion ? { accountVersion: input.profile.accountVersion } : {}),
+    ...(input.profile?.contextStatus ? { contextStatus: input.profile.contextStatus } : {}),
   }
   let toast: ToastContext | undefined
   let done = 0
@@ -627,7 +685,10 @@ async function renderConnect(input: {
       calls.push({ path: url.pathname, body: undefined })
       if (profiles <= (input.profileFailures ?? 0))
         return json({ _tag: "RpcError", type: "failed", message: "profile unavailable" }, { status: 400 })
-      return json({ output: profile })
+      return json({
+        output:
+          profiles > 1 && input.nextVersion ? { ...profile, accountVersion: input.nextVersion } : profile,
+      })
     }
     if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") {
       attempts++
@@ -660,6 +721,16 @@ async function renderConnect(input: {
             type: "failed",
             message: "selection rejected",
             data: { committed: false },
+          },
+          { status: 400 },
+        )
+      if (outcome === "stale")
+        return json(
+          {
+            _tag: "RpcError",
+            type: "failed",
+            message: "That Kilo account is not the account this profile expects.",
+            data: { reason: "account_mismatch" },
           },
           { status: 400 },
         )
@@ -746,6 +817,7 @@ async function renderConnect(input: {
     done: () => done,
     id: () => connected,
     attempts: () => attempts,
+    profiles: () => profiles,
     aborted: () => aborted,
   }
 }

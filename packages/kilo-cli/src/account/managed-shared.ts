@@ -55,6 +55,8 @@ export type ManagedAccountIdentity = { email: string; name: string | null }
 
 export type ManagedCompletion = {
   displayName: string
+  /** The published generation, known at the exact publish point; the reconnect marker binds to it. */
+  accountVersion?: string
   /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
   account?: ManagedAccountIdentity
   confirmationRequired?: true
@@ -69,7 +71,7 @@ export type ManagedAuthorization = {
    * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
    * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
    */
-  confirm?: () => Promise<{ displayName: string }>
+  confirm?: () => Promise<{ displayName: string; accountVersion?: string }>
   cancel: () => void
 }
 
@@ -87,6 +89,8 @@ export type ManagedOrganizations = {
   organizationID: string | null
   /** The selected organization's name even when it is not in `organizations`. */
   organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere"
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }

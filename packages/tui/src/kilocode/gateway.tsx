@@ -126,6 +126,12 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
         outcome.cause.data.committed === true
       if (!committed) {
         selecting = false
+        if (isRecord(outcome.cause) && isRecord(outcome.cause.data) && outcome.cause.data.reason === "account_mismatch") {
+          // The account changed while the picker was open: load the fresh profile and version instead of
+          // retrying the same stale choice.
+          load()
+          return
+        }
         toast.show({ variant: "error", message: errorMessage(outcome.cause) })
         return
       }
@@ -155,6 +161,22 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
         if (result.organizations.length > 0) return setProfile(result)
         if (result.hasPersonalAccount) {
           props.onDone(true)
+          return
+        }
+        // A transient issuer outage is retryable; a policy conflict needs the user to resolve it elsewhere.
+        if (result.contextStatus === "unavailable") {
+          setLoadError(true)
+          return
+        }
+        if (result.contextStatus === "conflict" || result.contextStatus === "locked_elsewhere") {
+          toast.show({
+            variant: "error",
+            message:
+              result.contextStatus === "conflict"
+                ? "Your Kilo account is restricted by more than one organization; ask an administrator to resolve it."
+                : "Your Kilo account is restricted to another organization's sign-in.",
+          })
+          stop()
           return
         }
         toast.show({

@@ -565,7 +565,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     // idempotent and its debt stays persisted until the removal succeeds. A legacy publish also marks its new
     // generation as a Reconnect, so clients keep the confirmed account instead of offering the picker again.
     let reconnectedVersion: string | undefined
-    const published = (legacy: boolean) =>
+    const published = (legacy: boolean, version?: string) =>
       Effect.gen(function* () {
         if (legacy)
           yield* retryCleanup.pipe(
@@ -573,8 +573,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           )
         yield* refreshCatalog()
         yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
-        const current = yield* readStatus
-        reconnectedVersion = legacy && current.state === "signed_in" ? current.version : undefined
+        // The driver reports the exact generation its publish wrote; a later store read could belong to a switch.
+        reconnectedVersion = legacy ? version : undefined
       })
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       beginManagedAuthorization({ account, legacyPresent, published }, flow, reconnect)
@@ -736,6 +736,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 hasPersonalAccount: result.hasPersonalAccount,
                 organizationID: result.selectedOrganizationId,
                 ...(result.organizationName ? { organizationName: result.organizationName } : {}),
+                ...(result.contextStatus ? { contextStatus: result.contextStatus } : {}),
                 accountVersion: result.accountVersion,
               }
             }
@@ -798,6 +799,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               Effect.mapError((error) => {
                 const code = readFailure(error)
                 const message = Integration.ManagedFailureMessage[failureCode(error)]
+                if (failureCode(error) === "account_mismatch")
+                  return context.error("failed", message, { reason: "account_mismatch" })
                 if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
                 if (code === "unauthorized") return context.error("unauthorized", message)
                 return context.error("failed", message)

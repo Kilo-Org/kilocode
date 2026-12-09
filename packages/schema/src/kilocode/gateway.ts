@@ -29,6 +29,8 @@ export const Profile = Schema.Struct({
   organizationID: OrganizationID,
   /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
   organizationName: optional(Schema.String),
+  /** The issuer context the snapshot was read from; a transient outage keeps the picker retryable. */
+  contextStatus: optional(Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere"])),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -421,7 +423,11 @@ export const Definition = Rpc.define({
       errors: {
         ...Failure,
         failed: portable(
-          Schema.Union([Schema.Undefined, Schema.Struct({ committed: Schema.Literal(true) })]),
+          Schema.Union([
+            Schema.Undefined,
+            Schema.Struct({ committed: Schema.Literal(true) }),
+            Schema.Struct({ reason: Schema.Literal("account_mismatch") }),
+          ]),
         ),
       },
     },

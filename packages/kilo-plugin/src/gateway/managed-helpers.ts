@@ -15,10 +15,12 @@ export interface ManagedAuthorization {
   readonly expiresAt?: number
   readonly complete: () => Promise<{
     readonly displayName: string
+    /** The generation the driver published at this exact completion; the reconnect marker binds to it. */
+    readonly accountVersion?: string
     readonly confirmationRequired?: true
     readonly account?: { readonly email: string; readonly name: string | null }
   }>
-  readonly confirm?: () => Promise<{ displayName: string }>
+  readonly confirm?: () => Promise<{ displayName: string; accountVersion?: string }>
   readonly cancel: () => void
 }
 
@@ -84,6 +86,8 @@ export interface ManagedOrganizations {
   readonly selectedOrganizationId: string | null
   /** The selected organization's name even when it is not in `organizations`. */
   readonly organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  readonly contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere"
   readonly hasPersonalAccount: boolean
   readonly lockedOrganizationId: string | null
   readonly lockedOrganization?: { readonly name: string; readonly status: "available" | "access_blocked" }
@@ -449,7 +453,7 @@ export function beginManagedAuthorization(
   input: {
     readonly account: ManagedAccountController
     readonly legacyPresent: Effect.Effect<boolean>
-    readonly published: (legacy: boolean) => Effect.Effect<void>
+    readonly published: (legacy: boolean, version?: string) => Effect.Effect<void>
   },
   flow: "device" | "loopback",
   reconnect: boolean,
@@ -464,7 +468,7 @@ export function beginManagedAuthorization(
         legacy ? input.account.reconnect({ flow }, abort.signal) : input.account.authorize(flow, abort.signal),
       catch: (error) => authorizationFailure(error),
     })
-    const published = input.published(legacy)
+    const published = (version?: string) => input.published(legacy, version)
     let closed = false
     const close = () => {
       if (closed) return
@@ -484,7 +488,9 @@ export function beginManagedAuthorization(
       }).pipe(
         Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
           if (result.confirmationRequired !== true)
-            return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+            return published(result.accountVersion).pipe(
+              Effect.as({ type: "active" as const, displayName: result.displayName }),
+            )
           const { confirm } = attempt
           if (!legacy || !result.account || !confirm)
             return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -495,7 +501,7 @@ export function beginManagedAuthorization(
             ...(result.account.name === null ? {} : { name: result.account.name }),
             confirm: () =>
               Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                Effect.tap(() => published),
+                Effect.tap((result) => published(result.accountVersion)),
                 Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
               ),
           })

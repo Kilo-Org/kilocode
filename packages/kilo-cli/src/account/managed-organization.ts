@@ -160,6 +160,7 @@ export function buildOrganizations(
     profile: context.profile ? { email: context.profile.email, name: context.profile.name ?? null } : profile,
     organizations,
     ...(selectedName === undefined ? {} : { organizationName: selectedName }),
+    contextStatus: state.status,
     selectedOrganizationId: selected,
     organizationID: selected,
     hasPersonalAccount:

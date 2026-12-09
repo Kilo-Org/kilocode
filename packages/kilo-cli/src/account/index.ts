@@ -73,6 +73,7 @@ interface OrganizationSelector {
   readonly setOrganization: (
     organization: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ) => Promise<ManagedSetOrganizationResult>
 }

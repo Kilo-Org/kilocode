@@ -115,7 +115,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     complete: async () => {
       state.signedIn = true
       state.version = input?.auth === "reconnect" ? "v-reconnected" : "v-published"
-      return { displayName: "Fixture" }
+      return { displayName: "Fixture", accountVersion: state.version }
     },
     cancel: () => {},
   })
