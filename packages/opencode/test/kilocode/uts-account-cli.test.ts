@@ -380,6 +380,7 @@ linux(
     const human = await run(dir, ["profile"])
     expect(human.exit).toBe(0)
     expect(human.stdout).toContain("Team: Synthetic Org")
+    expect(human.stdout).toContain("Personal balance:")
     const selected = await run(dir, ["profile", "--json"])
     expect(selected.exit).toBe(0)
     expect(JSON.parse(selected.stdout)).toMatchObject({ team: "Synthetic Org", organizationId: org })
