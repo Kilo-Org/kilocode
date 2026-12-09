@@ -839,6 +839,76 @@ try {
   readGate.resolve()
   await settle()
   assert.equal(logoutCalls.length, 1, "the second click never reaches the logout call")
+
+  // 25. A committed warning belongs to the account that switched: another account replacing it clears it.
+  const replacedCommit = Promise.withResolvers<unknown>()
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  orgCalls.length = 0
+  orgSet = async () => {
+    await replacedCommit.promise
+    throw { type: "failed", message: committedMessage, data: { committed: true } }
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  scenario = {
+    authStatus: otherStatus,
+    profile: otherProfile,
+    balance: async () => ({ balance: 4.25, accountVersion: "v-other" }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Other Team", "another account replaced the switcher")
+  replacedCommit.resolve({})
+  await settle()
+  assert.equal(alertText(), undefined, "a committed warning never shows on the replacing account")
+
+  // 26. A transient provider clear during the switch never discards the committed warning; another account does.
+  const commitGate = Promise.withResolvers<unknown>()
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  orgCalls.length = 0
+  orgSet = async () => {
+    await commitGate.promise
+    throw { type: "failed", message: committedMessage, data: { committed: true } }
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  // The server's own event publishes a transient clear and then the same account's snapshot again.
+  account.version = "v-org-locked-2"
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  commitGate.resolve({})
+  await settle()
+  assert.equal(alertText(), committedMessage, "a transient provider clear keeps the committed warning")
+  scenario = {
+    authStatus: otherStatus,
+    profile: otherProfile,
+    balance: async () => ({ balance: 4.25, accountVersion: "v-other" }),
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(alertText(), undefined, "the replacing account retires the committed warning")
 } finally {
   dispose()
   root.remove()
