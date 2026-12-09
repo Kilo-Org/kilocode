@@ -160,14 +160,24 @@ jobs:
           VERCEL_TELEMETRY_DISABLED: "1"
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
-          # Submit only: --no-wait prints the deployment URL immediately, and the verify step owns
-          # the build deadline so a slow Vercel build can never outlive this job's checks.
-          deployment_output=$("$RUNNER_TEMP/vercel" deploy --prod --archive=tgz --yes --no-wait --meta "kiloCommitSha=$GITHUB_SHA")
-          deployment_url=$(printf '%s\n' "$deployment_output" | tail -n 1)
-          if [[ ! "$deployment_url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
-            echo '::error::Vercel deploy did not print a deployment URL'
+          # Submit only and read the JSON result: the verify step owns the build deadline, and the
+          # deployment id lets it cancel a build that outlives that deadline. `--json` prints
+          # `{id, url, ...}` (or `{deployment:{id, url, ...}}` for a redeploy); `url` is a bare host.
+          deployment_json=$("$RUNNER_TEMP/vercel" deploy --prod --archive=tgz --yes --no-wait --json --meta "kiloCommitSha=$GITHUB_SHA")
+          deployment_id=$(jq -r '.deployment.id // .id // ""' <<< "$deployment_json" 2>/dev/null || true)
+          deployment_url=$(jq -r '.deployment.url // .url // ""' <<< "$deployment_json" 2>/dev/null || true)
+          if [[ "$deployment_url" =~ ^[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
+            deployment_url="https://$deployment_url"
+          fi
+          if [[ ! "$deployment_id" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
+            echo '::error::Vercel deploy did not return a deployment id'
             exit 1
           fi
+          if [[ ! "$deployment_url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
+            echo '::error::Vercel deploy did not return a deployment URL'
+            exit 1
+          fi
+          echo "id=$deployment_id" >> "$GITHUB_OUTPUT"
           echo "url=$deployment_url" >> "$GITHUB_OUTPUT"
 
       # Prove the deployment Vercel built carries this commit, then prove both public hosts serve
@@ -178,23 +188,27 @@ jobs:
         timeout-minutes: 25
         env:
           VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.id }}
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
         run: |
           unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          # The deploy step returns the id before the build starts, so cancellation never depends
+          # on a successful poll.
+          if [[ ! "$DEPLOYMENT_ID" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
+            echo '::error::The deploy step did not return a deployment id'
+            exit 1
+          fi
           umask 077
           tmp=$(mktemp -d)
           trap 'rm -rf -- "$tmp"' EXIT
           printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" > "$tmp/headers"
           host=${DEPLOYMENT_URL#https://}
           deadline=$((SECONDS + 900))
-          deployment_id=''
           ready=false
           while ((SECONDS < deadline)); do
             if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
                 -H @"$tmp/headers" --output "$tmp/deployment.json" \
                 "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb"; then
-              candidate=$(jq -r '.id // ""' "$tmp/deployment.json")
-              if [[ "$candidate" =~ ^dpl_[A-Za-z0-9]+$ ]]; then deployment_id=$candidate; fi
               state=$(jq -r '.readyState // ""' "$tmp/deployment.json")
               # A terminal failure never recovers; stop instead of polling to the deadline.
               if [[ "$state" == ERROR || "$state" == CANCELED ]]; then
@@ -215,14 +229,28 @@ jobs:
             if ((remaining < 10)); then sleep "$remaining"; else sleep 10; fi
           done
           if [[ "$ready" != true ]]; then
-            if [[ "$deployment_id" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
-              curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+            # A rejected cancel can mean the build became READY during the final sleep; re-read
+            # once before declaring failure.
+            if ! curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
                 -X PATCH -H @"$tmp/headers" \
-                "https://api.vercel.com/v12/deployments/$deployment_id/cancel?teamId=team_ItxRShuUkJaEd9GmXMEEgunb" \
-                >/dev/null || echo '::warning::Failed to cancel timed-out deployment'
+                "https://api.vercel.com/v12/deployments/$DEPLOYMENT_ID/cancel?teamId=team_ItxRShuUkJaEd9GmXMEEgunb" \
+                >/dev/null; then
+              echo '::warning::Failed to cancel timed-out deployment; re-reading it once'
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+                  -H @"$tmp/headers" --output "$tmp/deployment.json" \
+                  "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb" &&
+                jq -e --arg sha "$GITHUB_SHA" '
+                  .readyState == "READY" and .target == "production" and .aliasError == null
+                  and ((.alias // []) | index("kilocode-docs.vercel.app") != null)
+                  and .meta.kiloCommitSha == $sha
+                ' "$tmp/deployment.json" >/dev/null; then
+                ready=true
+              fi
             fi
-            echo '::error::The production deployment did not become the READY production alias for this commit before the deadline'
-            exit 1
+            if [[ "$ready" != true ]]; then
+              echo '::error::The production deployment did not become the READY production alias for this commit before the deadline'
+              exit 1
+            fi
           fi
           for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
             served=false
