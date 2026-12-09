@@ -6,6 +6,7 @@ import { createHelpCommand } from "@/kilocode/help-command"
 import { hasLazyCommandSelection } from "@/kilocode/cli/lazy-commands"
 import {
   AutoCommand,
+  CloudCommand,
   ConfigCLICommand,
   DaemonCommand,
   DevAliasCommand,
@@ -43,6 +44,7 @@ export namespace KiloCli {
   export function register<T>(cli: Argv<T>): Argv<T> {
     cli
       .command(KiloConsoleCommand)
+      .command(CloudCommand)
       .command(RollCallCommand)
       .command(ProfileCommand)
       .command(AutoCommand)

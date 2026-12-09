@@ -11,7 +11,7 @@ import type { Manifest } from "./sbom/manifest.ts"
 // published release never changes afterwards. Before that, the draft must hold exactly the
 // expected assets, each bound to a digest recorded by the job that produced it:
 // - the CLI archives, sidecars and checksum file listed by the evidence manifest, whose digest
-//   sbom-cli-windows recorded (CLI_MANIFEST_SHA256; upload-cli checked every entry against it)
+//   sbom-cli-signed recorded (CLI_MANIFEST_SHA256; upload-cli checked every entry against it)
 // - the VS Code packages and their evidence that build-vscode listed (VSIX_SHA256)
 // - the distribution evidence the publish script itself produced and uploaded
 // Every request addresses the release by its database id (KILO_RELEASE).
@@ -67,7 +67,7 @@ export async function check(input: {
   assets: Map<string, string>
   /** Reads the text of an asset (the evidence manifests). */
   read: (name: string) => Promise<string>
-  /** SHA-256 of cli-sbom-evidence.json recorded by sbom-cli-windows. */
+  /** SHA-256 of cli-sbom-evidence.json recorded by sbom-cli-signed. */
   manifest: string
   /** build-vscode's digest list of packages/kilo-vscode/out. */
   vsix: string
@@ -80,7 +80,7 @@ export async function check(input: {
    */
   published?: boolean
 }) {
-  if (!/^[0-9a-f]{64}$/.test(input.manifest)) throw new Error("sbom-cli-windows recorded no CLI manifest digest")
+  if (!/^[0-9a-f]{64}$/.test(input.manifest)) throw new Error("sbom-cli-signed recorded no CLI manifest digest")
   const actual = input.assets.get(MANIFEST)
   if (actual !== input.manifest) return [`${MANIFEST}: digest ${actual ?? "missing"}, expected ${input.manifest}`]
 

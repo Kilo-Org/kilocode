@@ -10,6 +10,8 @@ import type { RGBA } from "@opentui/core"
 import type { ProviderAuthAuthorization, ProviderFailure } from "@kilocode/sdk/v2"
 import { KiloAutoMethod } from "@/kilocode/components/dialog-kilo-auto-method"
 export { selectProvider } from "@/kilocode/anaconda-desktop/tui/setup"
+export { cancelKiloDeviceAuthorization } from "@/kilocode/components/dialog-kilo-auto-method"
+export { isManagedKiloFailure, isNotAvailableInThisMode, isSignInInProgress } from "./managed-failure"
 
 // ---------------------------------------------------------------------------
 // Failed-state gutter/description helpers

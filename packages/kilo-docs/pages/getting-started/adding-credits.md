@@ -15,6 +15,42 @@ These options are available to purchase from your [personal profile page](https:
 
 You can also use subscriptions or credits you may have purchased directly with an AI provider by adding your keys on the [Bring your own Key (BYOK)](https://app.kilo.ai/byok) settings screen. For setup details and supported providers, see [AI Providers documentation](/docs/ai-providers). If your provider is not yet supported, you can also [directly connect your provider](/docs/getting-started/setup-authentication) in the extension and CLI.
 
+## Supported payment methods
+
+Credit purchases and subscriptions on [app.kilo.ai](https://app.kilo.ai) are processed by Stripe and priced in US dollars. Kilo accepts the following payment methods:
+
+| Type | Payment method | Availability |
+|---|---|---|
+| Cards | Credit and debit cards | All regions |
+| Cards | Korean cards | South Korea |
+| Wallet | Apple Pay | All regions |
+| Wallet | Google Pay | All regions |
+| Wallet | Link | All regions |
+| Wallet | Stablecoins and crypto | All regions |
+| Wallet | Cash App Pay | United States |
+| Wallet | Alipay | China |
+| Wallet | WeChat Pay | China |
+| Wallet | Kakao Pay | South Korea |
+| Wallet | Naver Pay | South Korea |
+| Wallet | PAYCO | South Korea |
+| Wallet | Samsung Pay | South Korea |
+| Buy now, pay later | Klarna | All regions |
+| Bank redirect | Bancontact | Belgium |
+| Bank redirect | EPS | Austria |
+| Bank redirect | iDEAL / Wero | Netherlands |
+| Bank transfer | Bank transfers | Europe, United Kingdom, Japan, Mexico, United States |
+| Real-time payments | Pix | Brazil |
+| Real-time payments | UPI | India |
+| Voucher | Multibanco | Portugal |
+
+The checkout page only shows the methods that are eligible for your purchase, so you may see fewer options than this list. Eligibility depends on:
+
+- **Your location and currency.** Regional methods appear only for customers in the listed regions, and some only work when the charge can be made in the local currency.
+- **The type of purchase.** Kilo Pass subscriptions and automatic top-up need a payment method that can be charged again later, so methods that require you to approve each payment are not offered there. A one-time credit purchase offers the widest choice.
+- **Your device and browser.** Apple Pay and Google Pay appear only on devices and browsers where the wallet is set up.
+
+PayPal is not currently supported. Purchases made through Apple in-app purchase in the Kilo mobile app are billed by Apple rather than through the methods above.
+
 ## Transparent Pricing
 
 At Kilo Code, we believe in complete pricing transparency:
