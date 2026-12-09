@@ -613,9 +613,27 @@ class KiloBackendAppServiceTest {
 
         svc.setOrganization("org_1")
         assertEquals("""{"organizationId":"org_1"}""", mock.lastOrganizationSetBody)
+        assertContains(mock.lastOrganizationSetPath.orEmpty(), "scope=policy")
 
         svc.setOrganization(null)
         assertEquals("""{"organizationId":null}""", mock.lastOrganizationSetBody)
+        assertContains(mock.lastOrganizationSetPath.orEmpty(), "scope=policy")
+    }
+
+    @Test
+    fun `refused organization switch surfaces the structured refusal reason`() = runBlocking {
+        val svc = create()
+        svc.connect()
+
+        ready(svc)
+
+        mock.organizationSetStatus = 409
+        mock.organizationSetResponseBody =
+            """{"reason":"organization_locked","message":"This account is restricted to its required organization."}"""
+        val failure = assertFailsWith<LoadFailure> { svc.setOrganization(null) }
+        assertEquals("organization", failure.error.resource)
+        assertEquals(409, failure.error.status)
+        assertEquals("This account is restricted to its required organization.", failure.error.detail)
     }
 
     @Test
@@ -1895,12 +1913,38 @@ class KiloBackendAppServiceTest {
         ready(svc)
 
         val dto = appStateDto(svc.appState.value)
+        // The mock only returns organizations and currentOrgId on the policy-scoped profile,
+        // so these assertions fail if the backend drops the scope again.
+        assertContains(mock.lastProfilePath.orEmpty(), "scope=policy")
         assertEquals("alice@test.com", dto.profile?.email)
         assertEquals("Alice", dto.profile?.name)
         assertEquals("ADMIN", dto.profile?.organizations?.firstOrNull()?.role)
         // The pinned CLI does not expose hasPersonalAccount yet; the mapper defaults it to true.
         assertTrue(dto.profile?.hasPersonalAccount ?: false)
         assertEquals(42.5, dto.profile?.balance?.balance)
+        assertEquals("org_1", dto.profile?.currentOrgId)
+    }
+
+    @Test
+    fun `ready dto honors hasPersonalAccount false from the policy profile`() = runBlocking {
+        mock.profile = """{
+            "profile":{
+                "email":"alice@test.com",
+                "name":"Alice",
+                "organizations":[{"id":"org_1","name":"Acme","role":"ADMIN"}],
+                "hasPersonalAccount":false
+            },
+            "balance":null,
+            "currentOrgId":"org_1"
+        }""".trimIndent()
+        val svc = create()
+        svc.connect()
+
+        ready(svc)
+
+        val dto = appStateDto(svc.appState.value)
+        assertContains(mock.lastProfilePath.orEmpty(), "scope=policy")
+        assertFalse(dto.profile?.hasPersonalAccount ?: true)
         assertEquals("org_1", dto.profile?.currentOrgId)
     }
 
