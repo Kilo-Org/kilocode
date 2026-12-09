@@ -261,17 +261,25 @@ test("does not continue when the model catalog refresh fails", async () => {
 })
 
 test("reloads the picker with a fresh account version after a stale rejection", async () => {
+  const hold = Promise.withResolvers<void>()
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
     profile: { organizationID: "acme", accountVersion: "v1" },
     nextVersion: "v2",
+    profileHold: hold.promise,
     set: (attempt) => (attempt === 1 ? "stale" : "ok"),
   })
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.profiles() === 2)
+    await flow.app.waitForFrame((frame) => frame.includes("Fetching organizations..."))
+    // While the reload is pending there is no choice to submit.
+    flow.app.mockInput.pressEnter()
+    await Bun.sleep(50)
+    expect(flow.attempts()).toBe(1)
+    hold.resolve()
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.done() === 1)
@@ -282,6 +290,7 @@ test("reloads the picker with a fresh account version after a stale rejection", 
       { input: { organizationID: "acme", accountVersion: "v2" } },
     ])
   } finally {
+    hold.resolve()
     flow.app.renderer.destroy()
   }
 })
@@ -294,6 +303,22 @@ test("offers a retry when the issuer context is unavailable", async () => {
   })
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Couldn't load Kilo accounts"))
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("does not offer a retry when Kilo rejects the sign-in", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profile: { organizations: [], hasPersonalAccount: false, contextStatus: "credential_rejected" },
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.toast()?.message).toContain("Kilo rejected your sign-in")
+    expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
     expect(flow.done()).toBe(0)
   } finally {
     flow.app.renderer.destroy()
@@ -612,6 +637,7 @@ async function renderConnect(input: {
   }
   nextVersion?: string
   profileFailures?: number
+  profileHold?: Promise<void>
   set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted" | "stale"
   hold?: Promise<void>
   catalogHold?: Promise<void>
@@ -685,6 +711,7 @@ async function renderConnect(input: {
       calls.push({ path: url.pathname, body: undefined })
       if (profiles <= (input.profileFailures ?? 0))
         return json({ _tag: "RpcError", type: "failed", message: "profile unavailable" }, { status: 400 })
+      if (profiles > 1 && input.profileHold) await input.profileHold
       return json({
         output:
           profiles > 1 && input.nextVersion ? { ...profile, accountVersion: input.nextVersion } : profile,

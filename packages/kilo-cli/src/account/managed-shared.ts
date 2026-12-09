@@ -90,7 +90,7 @@ export type ManagedOrganizations = {
   /** The selected organization's name even when it is not in `organizations`. */
   organizationName?: string
   /** The issuer context the snapshot was read from. */
-  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere"
+  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }

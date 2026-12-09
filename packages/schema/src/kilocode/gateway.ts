@@ -29,8 +29,10 @@ export const Profile = Schema.Struct({
   organizationID: OrganizationID,
   /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
   organizationName: optional(Schema.String),
-  /** The issuer context the snapshot was read from; a transient outage keeps the picker retryable. */
-  contextStatus: optional(Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere"])),
+  /** The issuer context the snapshot was read from; a rejected credential needs a new sign-in. */
+  contextStatus: optional(
+    Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere", "credential_rejected"]),
+  ),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })

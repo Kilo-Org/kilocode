@@ -263,6 +263,7 @@ try {
   }
   control!.refresh()
   await settle()
+  assert.equal(text().includes("Old Team"), true, "the selector trigger names the filtered active team")
   const selector = root.querySelector<HTMLElement>('[data-component="select"]')
   assert.ok(selector, "a filtered active team still exposes the account selector")
   assert.deepEqual(

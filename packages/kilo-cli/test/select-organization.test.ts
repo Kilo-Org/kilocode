@@ -417,6 +417,23 @@ test("organizations lists only the teams the issuer still enrolls", async () => 
   expect(result.organizations).toEqual([{ id: known, name: "Organization", role: "member", managed: false }])
 })
 
+test("organizations reports a rejected credential instead of a retryable outage", async () => {
+  const { store, state, account } = setup()
+  store.seed({ phase: "active", grant: grantFor() })
+  state.context = {
+    state: { status: "unavailable", reason: "credential_rejected", message: "Kilo rejected the credential" },
+    account: "fixture-subject",
+    expiresAt: Date.now() + 60_000,
+  }
+  expect((await account.organizations(undefined, signal)).contextStatus).toBe("credential_rejected")
+  state.context = {
+    state: { status: "unavailable", reason: "context_unavailable", message: "Context fetch failed" },
+    account: "fixture-subject",
+    expiresAt: Date.now() + 60_000,
+  }
+  expect((await account.organizations(undefined, signal)).contextStatus).toBe("unavailable")
+})
+
 test("setOrganization rejects a stale expected version and a swap before the mutation", async () => {
   const { store, account } = setup()
   const grant = grantFor()

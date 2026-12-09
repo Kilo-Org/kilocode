@@ -139,6 +139,13 @@ function listedOrganizations(context: ClientContextResult): ManagedOrganization[
   })
 }
 
+/** The issuer context status carried to clients; a rejected credential needs a fresh sign-in. */
+function issuerStatus(state: ClientContextResult["state"]) {
+  if (state.status === "available") return "available"
+  if (state.status === "unavailable" && state.reason === "credential_rejected") return "credential_rejected"
+  return state.status
+}
+
 export function buildOrganizations(
   account: { accountVersion: string; policy?: PolicyGrant },
   context: ClientContextResult,
@@ -160,7 +167,7 @@ export function buildOrganizations(
     profile: context.profile ? { email: context.profile.email, name: context.profile.name ?? null } : profile,
     organizations,
     ...(selectedName === undefined ? {} : { organizationName: selectedName }),
-    contextStatus: state.status,
+    contextStatus: issuerStatus(state),
     selectedOrganizationId: selected,
     organizationID: selected,
     hasPersonalAccount:

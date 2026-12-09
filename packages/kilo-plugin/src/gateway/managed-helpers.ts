@@ -87,7 +87,7 @@ export interface ManagedOrganizations {
   /** The selected organization's name even when it is not in `organizations`. */
   readonly organizationName?: string
   /** The issuer context the snapshot was read from. */
-  readonly contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere"
+  readonly contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   readonly hasPersonalAccount: boolean
   readonly lockedOrganizationId: string | null
   readonly lockedOrganization?: { readonly name: string; readonly status: "available" | "access_blocked" }

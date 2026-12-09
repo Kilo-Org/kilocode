@@ -152,15 +152,28 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
     props.onDone(true)
   }
 
+  let loadGeneration = 0
   const load = () => {
     if (disposed) return
+    const generation = ++loadGeneration
+    // Clear the old choices while reloading, so Enter cannot submit a stale target and a late reply cannot
+    // restore an older account list.
+    setProfile(undefined)
     setLoadError(false)
     rpc.profile({}, options).then(
       (result) => {
-        if (disposed) return
+        if (disposed || generation !== loadGeneration) return
         if (result.organizations.length > 0) return setProfile(result)
         if (result.hasPersonalAccount) {
           props.onDone(true)
+          return
+        }
+        if (result.contextStatus === "credential_rejected") {
+          toast.show({
+            variant: "error",
+            message: "Kilo rejected your sign-in. Log out and sign in again.",
+          })
+          stop()
           return
         }
         // A transient issuer outage is retryable; a policy conflict needs the user to resolve it elsewhere.
@@ -186,7 +199,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
         stop()
       },
       () => {
-        if (!disposed) setLoadError(true)
+        if (!disposed && generation === loadGeneration) setLoadError(true)
       },
     )
   }

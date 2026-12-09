@@ -135,6 +135,15 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     return orgOptions().find((o) => o.value === currentId())
   })
 
+  // A filtered-out active team still names itself in the trigger instead of rendering blank.
+  const currentChoice = createMemo<OrgOption | undefined>(() => {
+    const found = currentOrg()
+    if (found) return found
+    const id = profileData()?.profile.organizationID ?? null
+    if (id === null) return undefined
+    return { value: id, label: profileData()?.profile.organizationName ?? id }
+  })
+
   const selectOrg = (option: OrgOption | undefined) => {
     if (!option) return
     if (option.value === currentId()) return
@@ -416,7 +425,7 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                   </p>
                   <Select
                     options={orgOptions()}
-                    current={currentOrg()}
+                    current={currentChoice()}
                     value={(o) => o.value}
                     label={(o) => o.label}
                     onSelect={selectOrg}
