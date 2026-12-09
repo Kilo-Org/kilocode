@@ -8,6 +8,13 @@ import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
 import type { Profile, ReconnectSettlement } from "../../v2/profile"
+import {
+  ORG_SELECTION,
+  PERSONAL_SELECTION,
+  UNSELECTED_SELECTION,
+  organizationSelection,
+  selectionOf,
+} from "../../v2/profile-organization"
 import DeviceAuthCard from "./DeviceAuthCard"
 import { ProviderUsageCards } from "./ProviderUsageCards"
 
@@ -18,11 +25,6 @@ export interface ProfileViewProps {
 const formatBalance = (amount: number): string => {
   return `$${amount.toFixed(2)}`
 }
-
-const PERSONAL = "personal"
-// Picker values live in their own namespace: no organization ID can collide with Personal or the placeholder.
-const ORG = "org:"
-const UNAVAILABLE = "unselected"
 
 interface OrgOption {
   value: string
@@ -42,8 +44,8 @@ export function accountChoices(
 ): OrgOption[] {
   if (orgs.length === 0 && !(personal && current !== null)) return []
   return [
-    ...(personal ? [{ value: PERSONAL, label: personalLabel }] : []),
-    ...orgs.map((org) => ({ value: ORG + org.id, label: org.name, description: org.role })),
+    ...(personal ? [{ value: PERSONAL_SELECTION, label: personalLabel }] : []),
+    ...orgs.map((org) => ({ value: organizationSelection(org.id), label: org.name, description: org.role })),
   ]
 }
 
@@ -116,14 +118,9 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     ),
   )
 
-  // The account in use: its team, Personal, or nothing when an org-only account has not selected yet. Falling back
-  // to the first choice would claim that team is selected and drop the click that would authorize it.
-  const currentId = createMemo(() => {
-    const data = profileData()
-    if (!data) return undefined
-    if (data.profile.organizationID !== null) return ORG + data.profile.organizationID
-    return personal() ? PERSONAL : undefined
-  })
+  // The account in use: its team, Personal, or the unselected placeholder for an org-only account that has not
+  // selected yet. Both this view and the store use the same representation, so a refusal's origin always matches.
+  const currentId = createMemo(() => selectionOf(profileData()?.profile))
 
   const currentOrg = createMemo(() => {
     return orgOptions().find((o) => o.value === currentId())
@@ -134,16 +131,18 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     const found = currentOrg()
     if (found) return found
     const id = profileData()?.profile.organizationID ?? null
-    if (id !== null) return { value: ORG + id, label: profileData()?.profile.organizationName ?? id }
-    return { value: UNAVAILABLE, label: language.t("profile.account.unselected") }
+    if (id !== null) return { value: organizationSelection(id), label: profileData()?.profile.organizationName ?? id }
+    return { value: UNSELECTED_SELECTION, label: language.t("profile.account.unselected") }
   })
 
   const showAccounts = createMemo(() => orgOptions().length > 0 || (profileData()?.profile.organizationID ?? null) !== null)
 
   const selectOrg = (option: OrgOption | undefined) => {
-    if (!option || option.value === UNAVAILABLE) return
+    if (!option || option.value === UNSELECTED_SELECTION) return
     if (option.value === currentId()) return
-    props.profile.setOrganization(option.value === PERSONAL ? null : option.value.slice(ORG.length))
+    props.profile.setOrganization(
+      option.value === PERSONAL_SELECTION ? null : option.value.slice(ORG_SELECTION.length),
+    )
   }
 
   // A refusal belongs to the account it was read from: once that account is gone or moved on, it no longer shows.
@@ -163,7 +162,10 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
 
   const retryable = (target: string) => {
     const id = currentId()
-    return id !== target && (target === PERSONAL ? personal() : orgOptions().some((option) => option.value === target))
+    return (
+      id !== target &&
+      (target === PERSONAL_SELECTION ? personal() : orgOptions().some((option) => option.value === target))
+    )
   }
 
   const handleLogin = () => {
