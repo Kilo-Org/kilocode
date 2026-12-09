@@ -526,7 +526,7 @@ describe("managed organizations", () => {
         unsubscribe()
         // The pending revocation surfaces as a failure, but only after the registry moved and the catalog
         // reloaded for the new organization.
-        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true, accountVersion: `v-${orgB}` } })
         expect(changes).toBeGreaterThan(0)
         expect(catalogHits()).toBeGreaterThan(before)
         expect(site.state.org).toBe(orgB)

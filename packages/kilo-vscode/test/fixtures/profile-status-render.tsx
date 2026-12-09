@@ -600,6 +600,7 @@ try {
   control!.refresh()
   await settle()
   assert.equal(alertText(), committedMessage, "the committed warning survives an unavailable refresh")
+  assert.equal(button("Retry"), undefined, "a retained committed warning offers no Retry")
   scenario = {
     authStatus: async () => ({
       authenticated: false,
