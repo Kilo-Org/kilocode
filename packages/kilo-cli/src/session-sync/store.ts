@@ -549,6 +549,13 @@ export function contains(root: string, directory: string) {
 
 export const consent = (db: SQL, directory: string) =>
   db.get<Consent>(sql`SELECT * FROM _kilo_sync_consent WHERE directory=${directory}`).pipe(Effect.orDie)
+
+export const consentsByDepth = (db: SQL) =>
+  db.all<Consent>(sql`SELECT * FROM _kilo_sync_consent ORDER BY length(directory) DESC,directory`).pipe(Effect.orDie)
+
+export const owner = (consents: readonly Consent[], directory: string) =>
+  consents.find((c) => contains(c.directory, directory))
+
 export const epoch = (db: SQL, directory: string) =>
   db.get<{ epoch: number }>(sql`SELECT epoch FROM _kilo_sync_consent_epoch WHERE directory=${directory}`).pipe(
     Effect.orDie,
@@ -716,9 +723,7 @@ export const reconcileRevision = (db: SQL) =>
 // Existing rows are bootstrapped inside one transaction after capture is installed. Later scans only
 // enroll newly discovered sessions/aliases; the SQL triggers own every subsequent version.
 export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db: DB, only?: string, bootstrap = false) {
-  const consents = yield* db
-    .all<Consent>(sql`SELECT * FROM _kilo_sync_consent ORDER BY length(directory) DESC,directory`)
-    .pipe(Effect.orDie)
+  const consents = yield* consentsByDepth(db)
   if (!consents.length) return
   const directories = yield* db
     .all<{ directory: string }>(sql`SELECT DISTINCT directory FROM session_v2 WHERE workspace_id IS NULL`)
@@ -726,12 +731,12 @@ export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db:
   for (const row of directories) {
     const resolved = yield* canonical(row.directory).pipe(Effect.option)
     if (resolved._tag === "None") continue
-    const owner = consents.find((c) => contains(c.directory, resolved.value))
-    if (!owner) continue
+    const pinned = owner(consents, resolved.value)
+    if (!pinned) continue
     yield* db
       .run(
         sql`INSERT INTO _kilo_sync_directory(alias,directory,canonical)
-          VALUES(${row.directory},${owner.directory},${resolved.value})
+          VALUES(${row.directory},${pinned.directory},${resolved.value})
           ON CONFLICT(alias) DO UPDATE SET directory=excluded.directory,canonical=excluded.canonical
           WHERE directory IS NOT excluded.directory OR canonical IS NOT excluded.canonical`,
       )

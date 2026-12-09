@@ -253,7 +253,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     const intent = consentIntent
     if (!(yield* admission) || activeOrganization === undefined) return false
     const organizationID = activeOrganization
-    const consents = yield* db.all<Store.Consent>("SELECT * FROM _kilo_sync_consent ORDER BY length(directory) DESC").pipe(Effect.orDie)
+    const consents = yield* Store.consentsByDepth(db)
     const revision = yield* Store.reconcileRevision(db)
     if (revision !== discoveredRevision || Date.now() - discoveredAt >= 60_000) {
       const directories = yield* db.all<{ directory: string }>("SELECT DISTINCT directory FROM session_v2 WHERE workspace_id IS NULL").pipe(Effect.orDie)
@@ -274,7 +274,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     for (const directory of enrollmentErrors.keys())
       if (!workspaces.has(directory)) enrollmentErrors.delete(directory)
     for (const directory of workspaces) {
-      const pinned = consents.find((c) => Store.contains(c.directory, directory))
+      const pinned = Store.owner(consents, directory)
       if (pinned && pinned.directory !== directory) continue
       const result = yield* Effect.gen(function* () {
         if (pinned && pinned.destination !== origin)
@@ -591,11 +591,13 @@ export const make = Effect.fn("SessionSync.make")(function* (
   })
 
   const status = Effect.fn("SessionSync.status")(function* (input: { directory: string }) {
-    yield* ready(input.directory)
-    const directory = yield* Store.canonical(input.directory).pipe(
-      Effect.orElseSucceed(() => path.resolve(input.directory)),
-    )
-    const c = yield* Store.consent(db, directory)
+    const active = yield* ready(input.directory)
+    const resolved = yield* Store.canonical(input.directory).pipe(Effect.option)
+    const requested = path.resolve(input.directory)
+    const c = resolved._tag === "Some"
+      ? Store.owner(yield* Store.consentsByDepth(db), resolved.value)
+      : yield* Store.consent(db, requested)
+    const directory = c?.directory ?? (resolved._tag === "Some" ? resolved.value : requested)
     const counts = yield* db
       .get<{ sessions: number; pending: number }>(
         sql`SELECT
@@ -611,7 +613,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       .pipe(Effect.orDie)
     return KiloSessionSyncRpc.Status.make({
       directory,
-      enabled: Boolean(c?.enabled),
+      enabled: active && Boolean(c?.enabled),
       pending: counts?.pending ?? 0,
       sessions: counts?.sessions ?? 0,
       ...(c
