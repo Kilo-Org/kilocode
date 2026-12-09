@@ -19,6 +19,7 @@ import {
   createLocalAccount,
   deviceKey,
   discardEnrollment,
+  organizationRefusal,
   revokePolicyGrants,
   revokeStoredPolicies,
   type AccountClient,
@@ -40,6 +41,7 @@ import {
 } from "./managed-shared"
 import { createOrganizationActions } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
+import { OrganizationAccessBlockedError } from "./uts-loopback"
 
 export { ManagedAccountError } from "./managed-shared"
 export type {
@@ -95,6 +97,8 @@ export function createManagedAccount(
   function normalize(error: unknown, signal: AbortSignal) {
     if (error instanceof ManagedAccountError) return error
     if (signal.aborted) return new ManagedAccountError("cancelled")
+    if (error instanceof OrganizationAccessBlockedError)
+      return organizationRefusal("denied", "organization_access_blocked")
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
       return new ManagedAccountError("reauthorize_required", undefined, error.message)

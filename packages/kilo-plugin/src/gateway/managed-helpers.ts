@@ -301,6 +301,29 @@ export function failureCode(error: unknown): FailureCode {
 
 const MAX_RETRY_AFTER_SECONDS = 600
 
+// One allowlisted detail per organization refusal the user can act on. The wire never carries these codes from a
+// driver as copy: only a key listed here maps to a sentence, so a transport string can never reach the UI.
+const organizationDetails: Record<string, string> = {
+  locked_organization_access_blocked: "Access to the required Kilo organization is blocked.",
+  organization_locked: "This account is restricted to its required organization.",
+  personal_account_disabled: "Personal account access is disabled.",
+  organization_unknown: "The selected organization is no longer available.",
+  policy_unavailable: "Could not verify the selected organization's policy. Try again.",
+  organization_access_blocked:
+    "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+}
+
+/**
+ * The sentence for a managed failure: a refusal's allowlisted detail when it has one, else the closed reason's
+ * fixed message. An unknown detail is ignored rather than shown.
+ */
+export function failureMessage(error: unknown): string {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
+  const listed =
+    typeof detail === "string" && Object.hasOwn(organizationDetails, detail) ? organizationDetails[detail] : undefined
+  return listed ?? Integration.ManagedFailureMessage[failureCode(error)]
+}
+
 // The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
 // reports. Other failures never carry a retry hint.
 export function boundedRetryAfter(value: unknown): number | undefined {

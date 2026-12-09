@@ -57,7 +57,10 @@ const sampleProfile: KiloGatewayRpc.Profile = {
 type Scenario = {
   authStatus: () => Promise<KiloGatewayRpc.AuthStatus>
   profile: () => Promise<KiloGatewayRpc.Profile>
+  balance?: () => Promise<KiloGatewayRpc.Balance | null>
 }
+
+type OrgInput = { organizationID: string | null; accountVersion?: string }
 
 let scenario: Scenario = {
   authStatus: async () => ({ authenticated: false, organizationID: null, server: "https://api.kilo.ai" }),
@@ -66,6 +69,9 @@ let scenario: Scenario = {
 
 let profileCalls = 0
 const listeners = new Set<(event: { location?: { directory?: string } }) => void>()
+// The organization switch stub: every call is recorded, and a scenario decides how it settles.
+const orgCalls: OrgInput[] = []
+let orgSet: (input: OrgInput) => Promise<unknown> = async () => ({})
 
 const gatewayRpc = {
   authStatus: () => scenario.authStatus(),
@@ -73,8 +79,12 @@ const gatewayRpc = {
     profileCalls++
     return scenario.profile()
   },
-  balance: async () => ({ balance: 4.25 }),
+  balance: () => scenario.balance?.() ?? Promise.resolve({ balance: 4.25 }),
   kiloPass: async () => null,
+  "organization.set": (input: OrgInput) => {
+    orgCalls.push(input)
+    return orgSet(input)
+  },
 }
 
 const usageRpc = {
@@ -130,6 +140,29 @@ const dispose = render(
 const text = () => root.textContent ?? ""
 const button = (label: string) =>
   [...root.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.trim() === label)
+const trigger = () => root.querySelector<HTMLElement>('[data-slot="select-select-trigger"]')
+const triggerText = () =>
+  trigger()?.querySelector('[data-slot="select-select-trigger-value"]')?.textContent?.trim() ?? ""
+const alertText = () => root.querySelector('[role="alert"]')?.textContent?.trim()
+const accountItem = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[data-slot="select-select-item"]')].find(
+    (node) => node.textContent?.trim() === label,
+  )
+const press = (node: HTMLElement) => {
+  node.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }))
+  node.dispatchEvent(new window.PointerEvent("pointerup", { bubbles: true, button: 0 }))
+  node.click()
+}
+const chooseAccount = async (label: string) => {
+  const picker = trigger()
+  assert.ok(picker, "the account selector is shown")
+  picker.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }))
+  await settle()
+  const item = accountItem(label)
+  assert.ok(item, "the account option is listed: " + label)
+  press(item)
+  await settle()
+}
 
 try {
   // 1. Nobody signed in: plain signed-out copy with the login button.
@@ -272,6 +305,129 @@ try {
     "Personal stays a choice for a filtered active team",
   )
   assert.deepEqual(accountChoices([], false, "org-old", "Personal Account"), [], "no choices without Personal")
+
+  // 9. An org-only account with no selection yet must not claim its only team is selected: that fallback also
+  //    dropped the click which authorizes it, trapping the user. Choosing the team switches with the shown version.
+  const locked = "org-locked"
+  const beta = "org-beta"
+  const account = {
+    organizations: [{ id: locked, name: "Locked Team", role: "member" }] as KiloGatewayRpc.Profile["organizations"],
+    personal: false,
+    organizationID: null as string | null,
+    version: "v-locked",
+  }
+  const profileOf = async (): Promise<KiloGatewayRpc.Profile> => ({
+    ...sampleProfile,
+    organizations: account.organizations,
+    hasPersonalAccount: account.personal,
+    organizationID: account.organizationID,
+    accountVersion: account.version,
+  })
+  const managed = async (): Promise<KiloGatewayRpc.AuthStatus> => ({
+    authenticated: true,
+    organizationID: account.organizationID,
+    server: "uts",
+    uts: { state: "signed_in", displayName: "Test User", version: account.version },
+  })
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgCalls.length = 0
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-" + (input.organizationID ?? "personal")
+    return {}
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(triggerText(), "Select an account", "an org-only account is not shown as already selected")
+  await chooseAccount("Locked Team")
+  const chosen = orgCalls.at(-1)
+  assert.equal(chosen?.organizationID, locked, "choosing the required team switches to it")
+  assert.equal(chosen?.accountVersion, "v-locked", "the switch carries the account version the picker showed")
+  assert.equal(triggerText(), "Locked Team", "the authorized team becomes the selection")
+
+  // 10. A refused switch shows the server's message and a Retry that repeats the same choice.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  orgCalls.length = 0
+  const refused = "This account is restricted to its required organization."
+  orgSet = async () => {
+    throw { type: "failed", message: refused }
+  }
+  control!.refresh()
+  await settle()
+  await chooseAccount("Beta Team")
+  assert.equal(alertText(), refused, "a refused switch shows the server's message")
+  assert.equal(triggerText(), "Locked Team", "a refused switch keeps the current account")
+  const retrySwitch = button("Retry")
+  assert.ok(retrySwitch, "a failed switch offers Retry while the target is still offered")
+  const attempts = orgCalls.length
+  retrySwitch.click()
+  await settle()
+  assert.equal(orgCalls.length, attempts + 1, "Retry repeats the switch")
+  assert.equal(orgCalls.at(-1)?.organizationID, beta, "Retry targets the failed choice")
+
+  // 11. A failure whose target is no longer offered explains it and hides Retry.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  orgCalls.length = 0
+  orgSet = async () => {
+    account.organizations = [{ id: locked, name: "Locked Team", role: "member" }]
+    throw { type: "failed", message: "The selected organization is no longer available." }
+  }
+  control!.refresh()
+  await settle()
+  await chooseAccount("Beta Team")
+  assert.equal(alertText(), "The selected organization is no longer available.", "the refusal stays explained")
+  assert.equal(button("Retry"), undefined, "a target no longer offered cannot be retried")
+  assert.equal(triggerText(), "Locked Team", "the current account is unchanged")
+
+  // 12. A committed switch moves the account and still names what remains, with no Retry for the live choice.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  orgCalls.length = 0
+  const committedMessage = "Organization selected, but its model catalog is unavailable"
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-org-beta"
+    throw { type: "failed", message: committedMessage, data: { committed: true } }
+  }
+  control!.refresh()
+  await settle()
+  await chooseAccount("Beta Team")
+  assert.equal(triggerText(), "Beta Team", "a committed switch shows the new selection")
+  assert.equal(alertText(), committedMessage, "a committed switch still names what remains")
+  assert.equal(button("Retry"), undefined, "a committed switch does not offer Retry")
+
+  // 13. The selector is disabled while a switch is in flight and usable again once it settles.
+  const pending = Promise.withResolvers<unknown>()
+  orgSet = () => pending.promise
+  orgCalls.length = 0
+  account.organizationID = locked
+  account.version = "v-org-locked"
+  control!.refresh()
+  await settle()
+  trigger()!.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, button: 0 }))
+  await settle()
+  const betaItem = accountItem("Beta Team")
+  assert.ok(betaItem, "the Beta Team option is listed")
+  press(betaItem)
+  await settle()
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "the selector is disabled while the switch runs")
+  pending.resolve({})
+  await settle()
+  assert.equal(trigger()?.hasAttribute("disabled"), false, "the selector is usable again")
 } finally {
   dispose()
   root.remove()

@@ -21,6 +21,7 @@ import {
   claimCatalogPublication,
   failedStatus,
   failureCode,
+  failureMessage,
   failureRetryAfter,
   loadManagedCatalog,
   managedRouterAccount,
@@ -798,7 +799,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             }).pipe(
               Effect.mapError((error) => {
                 const code = readFailure(error)
-                const message = Integration.ManagedFailureMessage[failureCode(error)]
+                const message = failureMessage(error)
                 if (failureCode(error) === "account_mismatch")
                   return context.error("failed", message, { reason: "account_mismatch" })
                 if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)

@@ -177,10 +177,30 @@ export class ManagedAccountError extends Error {
     readonly reason: ManagedFailure,
     readonly retryAfterSeconds?: number,
     message?: string,
+    /** Why this refusal happened, for the client's fixed copy; never a provider's text. */
+    readonly detail?: ManagedDetail,
   ) {
     super(message ?? "Kilo managed account operation failed")
     this.name = "ManagedAccountError"
   }
+}
+
+/**
+ * The allowlisted details an organization selection can be refused for. Each maps to fixed user-facing copy in the
+ * plugin, so a driver or issuer string never reaches the UI; `reason` stays the closed failure code every caller
+ * already handles.
+ */
+export type ManagedDetail =
+  | "locked_organization_access_blocked"
+  | "organization_locked"
+  | "personal_account_disabled"
+  | "organization_unknown"
+  | "policy_unavailable"
+  | "organization_access_blocked"
+
+/** A refusal that also names its detail, for the user-facing copy of one organization selection. */
+export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetail) {
+  return new ManagedAccountError(reason, undefined, undefined, detail)
 }
 
 export type StoredAccountRecord =

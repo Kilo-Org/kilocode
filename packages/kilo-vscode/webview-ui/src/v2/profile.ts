@@ -46,6 +46,12 @@ type DeviceAuthState =
   | ReconnectSettlement
   | (DeviceFlow & { status: "error"; error?: string; rateLimitedSeconds?: number })
 
+/** The organization switch of the profile panel: one correlated attempt, then its outcome. */
+export type OrgSwitchState =
+  | { kind: "idle" }
+  | { kind: "switching"; id: number; target: string | null }
+  | { kind: "failed"; target: string | null; origin: string | null; message: string }
+
 function live(
   phase: DeviceAuthState,
 ): phase is Extract<
@@ -116,6 +122,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [usageError, setUsageError] = createSignal<string>()
   const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const [offer, setOffer] = createSignal<number>()
+  const [orgSwitch, setOrgSwitch] = createSignal<OrgSwitchState>({ kind: "idle" })
+  let orgAttempt = 0
   let generation = 0
   let readGeneration = 0
   // Owner tokens for account observations: probes publish in dispatch order, and only while no later refresh
@@ -138,6 +146,20 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let connecting: { flow: number; done: Promise<void> } | undefined
   let cancelling: Promise<boolean> | undefined
   let signingOut: Promise<void> | undefined
+
+  // One account generation owns an org-switch outcome: a sign-out or a moved selection retires a stale failure.
+  const publish = (next: ProfileData | null) => {
+    setData(next)
+    const phase = orgSwitch()
+    if (phase.kind !== "failed" || next === null) return setOrgSwitch({ kind: "idle" })
+    if ((next.profile.organizationID ?? null) !== phase.origin) setOrgSwitch({ kind: "idle" })
+  }
+
+  // A sign-in, sign-out or account change cancels the switch state; its late result is dropped by the attempt id.
+  const resetOrgSwitch = () => {
+    ++orgAttempt
+    if (orgSwitch().kind !== "idle") setOrgSwitch({ kind: "idle" })
+  }
 
   const authStatus = (options?: { signal?: AbortSignal }) => rpc.authStatus({}, { location, ...options })
   // Whether this server connection carries the managed issuer, as its last successful account read showed.
@@ -185,17 +207,17 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const showSnapshot = (next: ProfileRead, current: KiloGatewayRpc.AuthStatus | undefined, phase: DeviceAuthState) => {
     if (next.kind === "ok") {
-      setData(next.data)
+      publish(next.data)
       setProfileStatus(undefined)
       if ((phase.status === "cancelled" || phase.status === "error") && phase.mode === "login")
         setAuth({ status: "idle" })
     } else if (next.kind === "unavailable") {
       const shown = data()
       const version = current?.uts?.state === "signed_in" ? current.uts.version : undefined
-      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) setData(null)
+      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) publish(null)
       setProfileStatus("unavailable")
     } else {
-      setData(null)
+      publish(null)
       setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     }
     if (phase.status === "success") setAuth({ status: "idle" })
@@ -248,7 +270,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
       return
     }
-    if (current.uts) setData(null)
+    if (current.uts) publish(null)
     loadUsage(true)
     return refresh()
   }
@@ -616,7 +638,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     cancelCurrent()
     clearOffer()
     ++readGeneration
-    setData(null)
+    publish(null)
+    resetOrgSwitch()
     setProfileStatus(undefined)
     const phase = { status: "initiating", flow: ++generation, mode } as const
     setAuth(phase)
@@ -675,6 +698,39 @@ export function createProfile(v2: V2 = useV2()): Profile {
       fail(phase, mode === "login" ? { error: text(error) } : {})
       if (mode === "login") void refresh().catch(v2.report)
     })
+  }
+
+  // One organization switch: the picker's generation travels with the choice, so a concurrent switch rejects this
+  // stale one, and only the outcome of this account generation lands. The server's refusal message is shown as it
+  // sent it; a committed switch still refreshes and names whatever remains pending.
+  const switchOrganization = async (organizationID: string | null) => {
+    if (disposed || orgSwitch().kind === "switching") return
+    const id = ++orgAttempt
+    const before = data()?.profile.organizationID
+    setOrgSwitch({ kind: "switching", id, target: organizationID })
+    let refusal: unknown
+    try {
+      await rpc["organization.set"]({ organizationID, accountVersion: data()?.profile.accountVersion }, { location })
+    } catch (error) {
+      refusal = error
+    }
+    if (disposed || id !== orgAttempt) return
+    loadUsage(true)
+    try {
+      await refresh()
+    } catch (error) {
+      v2.report(error)
+    }
+    if (disposed || id !== orgAttempt) return
+    if (refusal === undefined) return setOrgSwitch({ kind: "idle" })
+    // The account is gone or was replaced: no failure of this attempt applies to it.
+    const shown = data()
+    if (shown === null) return setOrgSwitch({ kind: "idle" })
+    const moved = shown?.profile.organizationID
+    // A refusal whose request did settle the choice needs no failure notice.
+    if (!committed(refusal) && moved === organizationID && before !== organizationID)
+      return setOrgSwitch({ kind: "idle" })
+    setOrgSwitch({ kind: "failed", target: organizationID, origin: moved ?? null, message: rpcMessage(refusal) })
   }
 
   onCleanup(() => {
@@ -779,6 +835,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (signingOut) return
       clearOffer()
       cancelCurrent()
+      resetOrgSwitch()
       setAuth({ status: "idle" })
       ++readGeneration
       // Environment connections are not credentials and stay signed in. A managed grant must use auth.logout.
@@ -810,14 +867,13 @@ export function createProfile(v2: V2 = useV2()): Profile {
         })
     },
     setOrganization(organizationID: string | null) {
-      // A failure still refreshes, so the selector shows the account that requests use.
-      void rpc["organization.set"]({ organizationID }, { location })
-        .catch(v2.report)
-        .then(() => {
-          loadUsage(true)
-          return refresh()
-        })
-        .catch(v2.report)
+      void switchOrganization(organizationID).catch(v2.report)
+    },
+    orgSwitch,
+    retryOrganization() {
+      const phase = orgSwitch()
+      if (phase.kind !== "failed") return
+      void switchOrganization(phase.target).catch(v2.report)
     },
   }
 }
@@ -846,6 +902,10 @@ export type Profile = {
   cancel: (flow: number, attemptID?: string) => void
   logout: () => void
   setOrganization: (organizationID: string | null) => void
+  /** The one organization switch in flight, its refusal, or idle. */
+  orgSwitch: () => OrgSwitchState
+  /** Retries the failed switch's target while that choice still applies. */
+  retryOrganization: () => void
 }
 
 // The generated Promise client does not validate response fields. Keep only the user-facing challenge.
@@ -873,4 +933,18 @@ function text(error: unknown) {
   if (typeof error === "object" && error && "message" in error && typeof error.message === "string")
     return error.message
   return String(error)
+}
+
+// A v2 RPC failure is `{ type, message, data? }`; the message is the server's user-facing sentence.
+function rpcMessage(error: unknown) {
+  if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string")
+    return error.message.trim()
+  return text(error).trim()
+}
+
+// `organization.set` publishes the selection even when finishing the switch failed (`catalog`, `revocation`).
+function committed(error: unknown) {
+  if (typeof error !== "object" || error === null || !("data" in error)) return false
+  const data = error.data
+  return typeof data === "object" && data !== null && "committed" in data && data.committed === true
 }

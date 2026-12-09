@@ -7,6 +7,19 @@ const CALLBACK = "/callback"
 const SIGN_IN_TIMEOUT = 600_000
 const CLIENT = "kilo-cli"
 
+/**
+ * The issuer refused this account for the selected organization during browser authorization. The message is the
+ * action the user can take; `reason` names it so a client can map its own fixed copy.
+ */
+export class OrganizationAccessBlockedError extends AccountError {
+  readonly reason = "organization_access_blocked"
+  constructor() {
+    super(
+      "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+    )
+  }
+}
+
 export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
 ) => void
@@ -75,10 +88,7 @@ function respond(response: ServerResponse, status: number, body: string) {
 }
 
 function resultError(result: Extract<Callback, { kind: "error" }>) {
-  if (result.blocked)
-    return new AccountError(
-      "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
-    )
+  if (result.blocked) return new OrganizationAccessBlockedError()
   if (result.error === "temporarily_unavailable")
     return new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
   if (result.error === "access_denied") return new AccountError("Kilo browser sign-in was denied")
