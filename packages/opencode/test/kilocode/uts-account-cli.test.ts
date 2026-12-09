@@ -469,7 +469,7 @@ linux("select-organization refuses the device flag for the personal account", as
     "--device",
   ])
   expect(rejected.exit).toBe(1)
-  expect(rejected.stderr).toContain("select-organization <id> [--device]|personal")
+  expect(rejected.stderr).toContain("select-organization <id> [--device] | personal")
 })
 
 linux(
