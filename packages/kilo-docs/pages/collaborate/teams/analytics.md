@@ -142,6 +142,8 @@ Owners, Admins, and Billing Managers can open **Request Logs** from the organiza
 
 Request Logs are available to every organization. If your organization has Enkrypt enabled, an **Enkrypt** tab appears next to **Requests**.
 
+Individual users can also open **Request Logs** from the personal sidebar to inspect their own Kilo Gateway requests made outside any organization. The page uses the same table, filters, and request details as the organization view, but it omits the User filter and User column and does not include the **Enkrypt** tab, which stays organization-only. A request that belongs to another user or to an organization is not shown.
+
 ## Next Steps
 
 - [Manage team billing settings](/docs/collaborate/teams/billing)
