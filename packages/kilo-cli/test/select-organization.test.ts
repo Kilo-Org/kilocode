@@ -17,6 +17,7 @@ import {
 } from "../src/account/uts"
 import { openAccountBrowser } from "../src/account/browser"
 import type { LegacyCleanup } from "../src/account/store"
+import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
 
 const signal = new AbortController().signal
 
@@ -123,6 +124,7 @@ function setup() {
   const issued: PolicyGrant[] = []
   const state: {
     denied: boolean
+    blocked?: boolean
     context?: ClientContextResult
     contexts: ClientContextResult[]
     policyOrigin?: string
@@ -155,6 +157,8 @@ function setup() {
     async acquirePolicy(org, grant, display, open, acquireSignal, receive) {
       state.open = open
       acquireSignal.throwIfAborted()
+      // The loopback result the issuer sends for an account that cannot authorize this organization.
+      if (state.blocked) throw new OrganizationAccessBlockedError()
       const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
       issued.push(policy)
       display({ kind: "browser", url: "https://uts.test/authorize?org=fixture" })
@@ -341,8 +345,14 @@ test("a locked organization cannot be left for personal or another organization,
   const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: locked }
   store.seed({ phase: "active", grant, policy })
   state.context = issuerContext({ enrolled: [{ id: locked, managed: true }], locked })
-  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({ reason: "denied" })
-  await expect(account.setOrganization(randomUUID(), signal)).rejects.toMatchObject({ reason: "denied" })
+  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "organization_locked",
+  })
+  await expect(account.setOrganization(randomUUID(), signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "organization_locked",
+  })
   expect(store.record).toEqual({ phase: "active", grant, policy })
   expect(revoked).toEqual([])
   expect(issued).toEqual([])
@@ -355,9 +365,52 @@ test("a locked organization with blocked access refuses every selection, includi
   const locked = randomUUID()
   store.seed({ phase: "active", grant })
   state.context = issuerContext({ enrolled: [{ id: locked, managed: true }], locked, blocked: true })
-  await expect(account.setOrganization(locked, signal)).rejects.toMatchObject({ reason: "denied" })
-  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({ reason: "denied" })
+  await expect(account.setOrganization(locked, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "locked_organization_access_blocked",
+  })
+  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "locked_organization_access_blocked",
+  })
   expect(store.record).toEqual({ phase: "active", grant })
+})
+
+test("a blocked organization authorization keeps its actionable detail", async () => {
+  const { store, state, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant })
+  state.context = issuerContext({ enrolled: [{ id: org, managed: true }] })
+  // The issuer's loopback callback refused the account; nothing is published and the refusal stays nameable.
+  state.blocked = true
+  await expect(account.setOrganization(org, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "organization_access_blocked",
+  })
+  expect(store.record).toEqual({ phase: "active", grant })
+  expect(await account.organization()).toBeNull()
+})
+
+test("a lock that appears during browser authorization keeps its detail", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const org = randomUUID()
+  const laterLock = randomUUID()
+  store.seed({ phase: "active", grant })
+  // The issuer allows the selection first, then reports a lock to another organization while the browser is open.
+  state.contexts = [
+    issuerContext({ enrolled: [{ id: org, managed: true }] }),
+    issuerContext({ enrolled: [{ id: org, managed: true }], locked: laterLock }),
+  ]
+  await expect(account.setOrganization(org, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "organization_locked",
+  })
+  expect(store.record).toEqual({ phase: "active", grant })
+  // The issued policy grant is still revoked, and nothing is published.
+  expect(revoked).toEqual([issued[0]!.refresh])
+  expect(await account.organization()).toBeNull()
 })
 
 test("organizations lists only the locked organization while access is available", async () => {
@@ -457,7 +510,10 @@ test("an account without a personal account cannot select personal, even with no
   const org = randomUUID()
   store.seed({ phase: "active", grant })
   state.context = issuerContext({ enrolled: [{ id: org, managed: false }], hasPersonal: false })
-  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({ reason: "denied" })
+  await expect(account.setOrganization(null, signal)).rejects.toMatchObject({
+    reason: "denied",
+    detail: "personal_account_disabled",
+  })
   expect(store.record).toEqual({ phase: "active", grant })
   const selected = await account.setOrganization(org, signal)
   expect(selected.organization).toBe(org)
@@ -469,10 +525,16 @@ test("an organization the issuer no longer offers is refused before any policy g
   const known = randomUUID()
   store.seed({ phase: "active", grant })
   state.context = issuerContext({ enrolled: [{ id: known, managed: false }] })
-  await expect(account.setOrganization(randomUUID(), signal)).rejects.toMatchObject({ reason: "invalid_request" })
+  await expect(account.setOrganization(randomUUID(), signal)).rejects.toMatchObject({
+    reason: "invalid_request",
+    detail: "organization_unknown",
+  })
   // Enrolled by the issuer but absent from the picker profile is not membership either.
   state.context = issuerContext({ enrolled: [{ id: known, managed: false }], profileOrgs: [] })
-  await expect(account.setOrganization(known, signal)).rejects.toMatchObject({ reason: "invalid_request" })
+  await expect(account.setOrganization(known, signal)).rejects.toMatchObject({
+    reason: "invalid_request",
+    detail: "organization_unknown",
+  })
   expect(issued).toEqual([])
   expect(store.record).toEqual({ phase: "active", grant })
 })
@@ -494,7 +556,10 @@ test("a managed organization whose policy does not verify as managed is revoked 
   })
   state.policyOrigin = server.url.origin
   try {
-    await expect(account.setOrganization(org, signal)).rejects.toMatchObject({ reason: "unavailable" })
+    await expect(account.setOrganization(org, signal)).rejects.toMatchObject({
+      reason: "unavailable",
+      detail: "policy_unavailable",
+    })
   } finally {
     void server.stop(true)
   }

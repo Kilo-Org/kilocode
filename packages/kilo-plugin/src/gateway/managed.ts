@@ -21,6 +21,7 @@ import {
   claimCatalogPublication,
   failedStatus,
   failureCode,
+  failureMessage,
   failureRetryAfter,
   loadManagedCatalog,
   managedRouterAccount,
@@ -798,7 +799,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             }).pipe(
               Effect.mapError((error) => {
                 const code = readFailure(error)
-                const message = Integration.ManagedFailureMessage[failureCode(error)]
+                const message = failureMessage(error)
                 if (failureCode(error) === "account_mismatch")
                   return context.error("failed", message, { reason: "account_mismatch" })
                 if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
@@ -814,12 +815,16 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const current = yield* refreshCatalog()
             if (settled.revocationPending === true)
               return yield* Effect.fail(
-                context.error("failed", Integration.ManagedFailureMessage.revocation_pending, { committed: true }),
+                context.error("failed", Integration.ManagedFailureMessage.revocation_pending, {
+                  committed: true,
+                  accountVersion: settled.accountVersion,
+                }),
               )
             if (current && "failure" in current)
               return yield* Effect.fail(
                 context.error("failed", "Organization selected, but its model catalog is unavailable", {
                   committed: true,
+                  accountVersion: settled.accountVersion,
                 }),
               )
             return {}

@@ -6,6 +6,7 @@ import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
   accountVersionFor,
+  organizationRefusal,
   type AccountClient,
   type ActiveAccount,
   type Attempt,
@@ -49,12 +50,14 @@ export async function verifySelection(
     throw new ManagedAccountError(state.reason === "credential_rejected" ? "inactive" : "denied")
   if (Date.now() >= expiresAt) throw new ManagedAccountError("unavailable")
   if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked")
-    throw new ManagedAccountError("denied")
-  if (state.lockedOrganizationId && state.lockedOrganizationId !== org) throw new ManagedAccountError("denied")
-  if (org === null && !state.hasPersonalAccount) throw new ManagedAccountError("denied")
+    throw organizationRefusal("denied", "locked_organization_access_blocked")
+  if (state.lockedOrganizationId && state.lockedOrganizationId !== org)
+    throw organizationRefusal("denied", "organization_locked")
+  if (org === null && !state.hasPersonalAccount)
+    throw organizationRefusal("denied", "personal_account_disabled")
   const enrollment = state.organizations.find((item) => item.id === org)
   if (org !== null && !eligible(enrollment, state.lockedOrganizationId, profile, org))
-    throw new ManagedAccountError("invalid_request")
+    throw organizationRefusal("invalid_request", "organization_unknown")
   sig.throwIfAborted()
   return enrollment
 }
@@ -83,6 +86,8 @@ export async function reverifySelection(
     if (sig.aborted) throw error
     if (error instanceof ManagedAccountError && (error.reason === "cancelled" || error.reason === "account_busy"))
       throw error
+    // A lock or eligibility loss detected after browser authorization keeps the actionable explanation.
+    if (error instanceof ManagedAccountError && error.detail) throw organizationRefusal("denied", error.detail)
     throw new ManagedAccountError("denied")
   }
 }
@@ -109,7 +114,7 @@ export async function verifyPolicy(
   })
   sig.throwIfAborted()
   if (Date.now() >= token.expiresAt || result.status !== "ok" || (enrollment?.managed && !result.entry.policy.managed))
-    throw new ManagedAccountError("unavailable")
+    throw organizationRefusal("unavailable", "policy_unavailable")
 }
 
 function listedOrganizations(context: ClientContextResult): ManagedOrganization[] {

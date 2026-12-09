@@ -91,6 +91,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     catalogFailure: false,
     policyOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
+    detail: undefined as string | undefined,
     hits: [] as { path: string; authorization: string | null }[],
   }
   const server = Bun.serve({
@@ -162,7 +163,9 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
       state.expected = expectedVersion
       if (expectedVersion !== undefined && expectedVersion !== state.version)
         throw Object.assign(new Error("stale"), { reason: "account_mismatch" })
-      if (state.locked && org !== orgA) throw Object.assign(new Error("locked"), { reason: "denied" })
+      if (state.detail) throw Object.assign(new Error("refused"), { reason: "denied", detail: state.detail })
+      if (state.locked && org !== orgA)
+        throw Object.assign(new Error("locked"), { reason: "denied", detail: "organization_locked" })
       state.org = org
       state.version = `v-${org ?? "personal"}`
       return {
@@ -277,11 +280,33 @@ describe("managed organizations", () => {
         site.state.locked = true
         const { rpc } = yield* site.start
         const personal = yield* rpc["organization.set"]({ organizationID: null }).pipe(Effect.flip)
-        expect(personal).toMatchObject({ type: "failed" })
+        expect(personal).toMatchObject({
+          type: "failed",
+          message: "This account is restricted to its required organization.",
+        })
         const other = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
-        expect(other).toMatchObject({ type: "failed" })
+        expect(other).toMatchObject({
+          type: "failed",
+          message: "This account is restricted to its required organization.",
+        })
         expect(site.state.org).toBe(orgA)
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgA })
+      }),
+    ),
+  )
+
+  it.live("an allowlisted refusal detail carries its own message and an unknown one does not", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc } = yield* site.start
+        site.state.detail = "personal_account_disabled"
+        const disabled = yield* rpc["organization.set"]({ organizationID: null }).pipe(Effect.flip)
+        expect(disabled).toMatchObject({ type: "failed", message: "Personal account access is disabled." })
+        // A detail outside the allowlist never becomes copy; the closed reason's fixed message stays.
+        site.state.detail = "issuer said: try later"
+        const unknown = yield* rpc["organization.set"]({ organizationID: null }).pipe(Effect.flip)
+        expect(unknown).toMatchObject({ type: "failed", message: "The Kilo sign-in was denied." })
+        expect(site.state.org).toBeNull()
       }),
     ),
   )
@@ -369,7 +394,7 @@ describe("managed organizations", () => {
         site.state.catalogFailure = true
         const { rpc } = yield* site.start
         const settled = yield* rpc["organization.set"]({ organizationID: orgB }).pipe(Effect.flip)
-        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true, accountVersion: `v-${orgB}` } })
         expect(site.state.org).toBe(orgB)
         expect(yield* rpc.authStatus({})).toMatchObject({ organizationID: orgB })
       }),
@@ -501,7 +526,7 @@ describe("managed organizations", () => {
         unsubscribe()
         // The pending revocation surfaces as a failure, but only after the registry moved and the catalog
         // reloaded for the new organization.
-        expect(settled).toMatchObject({ type: "failed", data: { committed: true } })
+        expect(settled).toMatchObject({ type: "failed", data: { committed: true, accountVersion: `v-${orgB}` } })
         expect(changes).toBeGreaterThan(0)
         expect(catalogHits()).toBeGreaterThan(before)
         expect(site.state.org).toBe(orgB)

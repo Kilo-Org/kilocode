@@ -1184,3 +1184,31 @@ test("acquirePolicy authorizes the org over loopback PKCE and journals through r
   await expect(refused).rejects.toThrow(/did not authorize the selected organization/)
   expect(received.at(-1)?.authorized).toBe(false)
 })
+
+test("a loopback refusal for an organization keeps its blocked reason", async () => {
+  const auth = Promise.withResolvers<URL>()
+  const oauth = client("development", transport(async () => new Response(null, { status: 500 })))
+  const refused = oauth.acquirePolicy(
+    orgId,
+    grant,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    signal,
+    async () => {},
+  )
+  void refused.catch(() => {})
+  const authorize = await auth.promise
+  const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+  callback.searchParams.set("error", "access_denied")
+  callback.searchParams.set("error_description", "the account cannot authorize")
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(200)
+  const error = await refused.catch((value: unknown) => value)
+  expect(error).toMatchObject({ reason: "organization_access_blocked" })
+  expect(error instanceof Error ? error.message : "").toMatch(
+    /could not authorize this account for the selected organization/,
+  )
+})

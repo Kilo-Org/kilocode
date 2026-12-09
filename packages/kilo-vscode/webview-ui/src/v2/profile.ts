@@ -10,6 +10,7 @@ import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
+import { createOrganizationSwitch, type OrgSwitchState } from "./profile-organization"
 
 export type { ProfileData, ProfileStatus }
 
@@ -116,6 +117,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [usageError, setUsageError] = createSignal<string>()
   const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const [offer, setOffer] = createSignal<number>()
+  const [leaving, setLeaving] = createSignal(false)
   let generation = 0
   let readGeneration = 0
   // Owner tokens for account observations: probes publish in dispatch order, and only while no later refresh
@@ -185,17 +187,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const showSnapshot = (next: ProfileRead, current: KiloGatewayRpc.AuthStatus | undefined, phase: DeviceAuthState) => {
     if (next.kind === "ok") {
-      setData(next.data)
+      publish(next.data)
       setProfileStatus(undefined)
       if ((phase.status === "cancelled" || phase.status === "error") && phase.mode === "login")
         setAuth({ status: "idle" })
     } else if (next.kind === "unavailable") {
       const shown = data()
       const version = current?.uts?.state === "signed_in" ? current.uts.version : undefined
-      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) setData(null)
+      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) publish(null)
       setProfileStatus("unavailable")
     } else {
-      setData(null)
+      publish(null)
+      // A confirmed signed-out, expired or legacy account cannot finish a switch: drop its attempt with its state.
+      org.reset()
       setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     }
     if (phase.status === "success") setAuth({ status: "idle" })
@@ -248,7 +252,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
       return
     }
-    if (current.uts) setData(null)
+    if (current.uts) publish(null)
     loadUsage(true)
     return refresh()
   }
@@ -616,7 +620,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     cancelCurrent()
     clearOffer()
     ++readGeneration
-    setData(null)
+    publish(null)
+    org.reset()
     setProfileStatus(undefined)
     const phase = { status: "initiating", flow: ++generation, mode } as const
     setAuth(phase)
@@ -675,6 +680,22 @@ export function createProfile(v2: V2 = useV2()): Profile {
       fail(phase, mode === "login" ? { error: text(error) } : {})
       if (mode === "login") void refresh().catch(v2.report)
     })
+  }
+
+  // The organization switch owns its own attempt state; the profile supplies the account reads it settles against.
+  const org = createOrganizationSwitch({
+    data,
+    refresh,
+    loadUsage: () => loadUsage(true),
+    report: v2.report,
+    signingOut: leaving,
+    disposed: () => disposed,
+    set: (input) => rpc["organization.set"](input, { location }),
+  })
+  // Every published account also reconciles the switch outcome that belongs to it.
+  const publish = (next: ProfileData | null) => {
+    setData(next)
+    org.reconcile(next)
   }
 
   onCleanup(() => {
@@ -776,9 +797,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     },
     cancel,
     logout() {
-      if (signingOut) return
+      // The whole sign-out owns the state through its refresh: a second click never starts a parallel logout.
+      if (leaving()) return
       clearOffer()
       cancelCurrent()
+      org.reset()
+      setLeaving(true)
       setAuth({ status: "idle" })
       ++readGeneration
       // Environment connections are not credentials and stay signed in. A managed grant must use auth.logout.
@@ -808,17 +832,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
         .catch((error: unknown) => {
           v2.report(error)
         })
+        .finally(() => {
+          signingOut = undefined
+          setLeaving(false)
+        })
     },
     setOrganization(organizationID: string | null) {
-      // A failure still refreshes, so the selector shows the account that requests use.
-      void rpc["organization.set"]({ organizationID }, { location })
-        .catch(v2.report)
-        .then(() => {
-          loadUsage(true)
-          return refresh()
-        })
-        .catch(v2.report)
+      void org.switchTo(organizationID).catch(v2.report)
     },
+    orgSwitch: org.state,
+    retryOrganization() {
+      void org.retry()?.catch(v2.report)
+    },
+    signingOut: leaving,
   }
 }
 
@@ -846,6 +872,12 @@ export type Profile = {
   cancel: (flow: number, attemptID?: string) => void
   logout: () => void
   setOrganization: (organizationID: string | null) => void
+  /** The one organization switch in flight, its refusal, or idle. */
+  orgSwitch: () => OrgSwitchState
+  /** Retries the failed switch's target while that choice still applies. */
+  retryOrganization: () => void
+  /** True while a sign-out is in flight; the account picker stays closed to new switches. */
+  signingOut: () => boolean
 }
 
 // The generated Promise client does not validate response fields. Keep only the user-facing challenge.

@@ -427,7 +427,7 @@ export const Definition = Rpc.define({
         failed: portable(
           Schema.Union([
             Schema.Undefined,
-            Schema.Struct({ committed: Schema.Literal(true) }),
+            Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
             Schema.Struct({ reason: Schema.Literal("account_mismatch") }),
           ]),
         ),
