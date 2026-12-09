@@ -2322,6 +2322,7 @@ const AgentManagerContent: Component = () => {
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
         onSelect={activateSelection}
         onOpenComments={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
+        resetReview={composers.resetSource}
         onOpenPR={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
         bindings={kb()}
         t={t}

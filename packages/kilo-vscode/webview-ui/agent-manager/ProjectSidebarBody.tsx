@@ -72,6 +72,7 @@ interface Props {
   onSelectLocal: (projectId: string) => void
   onSelectWorktree: (projectId: string, worktreeId: string) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
+  resetReview: (worktreeId: string, projectId: string) => void
   onOpenPR?: (projectId: string, worktreeId: string) => void
   onCreateSection: (worktreeIds?: string[]) => void
   renamingSection: () => string | undefined
@@ -361,7 +362,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
               }),
             )
           }}
-          onChangeBase={() => dialog.show(() => <WorktreeBaseDialog project={props.project.id} worktree={worktree} close={() => dialog.close()} />)}
+          onChangeBase={() => dialog.show(() => <WorktreeBaseDialog project={props.project.id} worktree={worktree} resetReview={() => props.resetReview(worktree.id, props.project.id)} close={() => dialog.close()} />)}
           onCopyPath={() => navigator.clipboard.writeText(worktree.path)}
           onOpen={() => post({ type: "agentManager.openWorktree", worktreeId: worktree.id })}
           onOpenComments={() => props.onOpenComments?.(props.project.id, worktree.id)}

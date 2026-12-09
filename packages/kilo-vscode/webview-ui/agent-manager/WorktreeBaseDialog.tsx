@@ -5,7 +5,7 @@ import type { BranchInfo, WorktreeState } from "../src/types/messages/agent-mana
 import { remoteRef } from "../../src/agent-manager/worktree-base"
 import { ProjectBranchDialog } from "./ProjectBranchDialog"
 
-export const WorktreeBaseDialog: Component<{ worktree: WorktreeState; project: string; close: () => void }> = (props) => {
+export const WorktreeBaseDialog: Component<{ worktree: WorktreeState; project: string; resetReview: () => void; close: () => void }> = (props) => {
   const vscode = useBridge()
   const { t } = useLanguage()
   const [branches, setBranches] = createSignal<BranchInfo[]>()
@@ -27,7 +27,11 @@ export const WorktreeBaseDialog: Component<{ worktree: WorktreeState; project: s
       selected={props.worktree.diffBase}
       branches={() => branches() ?? []}
       loading={() => !branches()}
-      onSelect={(branch) => vscode.postMessage({ type: "agentManager.setDiffBaseBranch", ...context, branch })}
+      onSelect={(branch) => {
+        if (branch === props.worktree.diffBase) return
+        props.resetReview()
+        vscode.postMessage({ type: "agentManager.setDiffBaseBranch", ...context, branch })
+      }}
       onClose={props.close}
     />
   )
