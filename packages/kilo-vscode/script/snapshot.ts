@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { prepare, resolveTarget, root } from "./package"
+import { binary, prepare, resolveTarget, root } from "./package"
 
 const mode = Bun.argv[2] ?? "install"
 if (mode !== "build" && mode !== "install") throw new Error(`Unknown mode ${mode}. Use build or install.`)
@@ -28,14 +28,29 @@ console.log(`Commit: ${sha}`)
 console.log(`Mode: ${mode}\n`)
 
 const cli = path.resolve(root, "..", "kilo-cli")
-// dist survives branch switches. A binary's presence does not tie it to the checkout stamped on this VSIX.
-console.log("Building the Kilo host CLI")
-const build = Bun.spawn([process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui"], {
-  cwd: cli,
-  stdout: "inherit",
-  stderr: "inherit",
-})
-if ((await build.exited) !== 0) throw new Error("CLI build failed")
+// build.ts replaces dist, so an independent CLI build cannot inherit a snapshot's stamp.
+const stamp = Bun.file(path.resolve(binary(target), "../../.snapshot-commit"))
+const checkout = async () => {
+  if ((await $`git status --porcelain --untracked-files=normal`.cwd(root).text()).length) return undefined
+  return (await $`git rev-parse HEAD`.cwd(root).text()).trim()
+}
+const commit = await checkout()
+if (commit && existsSync(binary(target)) && (await stamp.exists()) && (await stamp.text()) === commit) {
+  console.log("Reusing the Kilo host CLI for this commit")
+} else {
+  console.log("Building the Kilo host CLI")
+  // This is a host-only build; use the workspace install rather than changing the manifest and lockfile.
+  const build = Bun.spawn(
+    [process.execPath, path.join(cli, "script", "build.ts"), "--single", "--skip-web-ui", "--skip-install"],
+    {
+      cwd: cli,
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  )
+  if ((await build.exited) !== 0) throw new Error("CLI build failed")
+  if (commit && (await checkout()) === commit) await Bun.write(stamp, commit)
+}
 
 await prepare(target)
 mkdirSync(out, { recursive: true })
