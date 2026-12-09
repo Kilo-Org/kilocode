@@ -321,7 +321,7 @@ const layer = Layer.effect(
             const settled = yield* evaluateInput(input)
             if (settled.effect !== "deny") return
             return yield* new BlockedError({
-              rules: relevant(input, settled.rules),
+              rules: PermissionPolicy.relevant(settled.policy, input.action),
               permission: input.action,
               resources: input.resources,
               reason: settled.message,
@@ -394,7 +394,7 @@ const layer = Layer.effect(
               yield* Deferred.fail(
                 existing.deferred,
                 new BlockedError({
-                  rules: relevant(existing.request, settled.rules),
+                  rules: PermissionPolicy.relevant(settled.policy, existing.request.action),
                   permission: existing.request.action,
                   resources: existing.request.resources,
                   reason: settled.message,

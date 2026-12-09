@@ -377,7 +377,7 @@ const layer = Layer.effect(
             direct.set(name, tool)
           }
           // Every tool this request offers, directly or inside Code Mode, which a call's `tool.call` may reach.
-          const reachable = new Map([...direct, ...codemodeEntries])
+          const reachable = hidden?.has("execute") ? direct : new Map([...direct, ...codemodeEntries]) // kilocode_change(sandbox) seam - nested calls only see tools offered by this snapshot
           const codemode = !codeModeEnabled || hidden?.has("execute") // kilocode_change(sandbox) seam - also omit the runtime and discovery catalog
             ? undefined
             : (() => {
