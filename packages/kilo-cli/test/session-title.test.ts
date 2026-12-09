@@ -25,7 +25,7 @@ import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { DateTime, Deferred, Effect, Layer, Stream } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Stream } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { KiloSessionTitle } from "../src/session-title"
 
@@ -133,6 +133,7 @@ describe("KiloSessionTitle.shouldRefine", () => {
 
 let requests: LLMRequest[] = []
 let replies: string[] = []
+let onStream: ((request: LLMRequest) => Effect.Effect<void>) | undefined
 const model = LanguageModel.make({
   id: "title-model",
   provider: "test",
@@ -153,10 +154,13 @@ const client = Layer.mock(LLMClient.Service)({
   stream: (request: LLMRequest) => {
     requests.push(request)
     const text = replies.shift() ?? "Generated Title"
-    return Stream.make(
+    const hook = onStream
+    const events = Stream.make(
       LLMEvent.textDelta({ id: "title", text: `${text}\n` }),
       LLMEvent.finish({ reason: { normalized: "stop" } }),
     )
+    if (!hook) return events
+    return Stream.fromEffect(hook(request)).pipe(Stream.flatMap(() => events))
   },
   generate: () => Effect.die("unused"),
 })
@@ -328,6 +332,7 @@ const completeTurn = (sessionID: Session.ID) =>
 beforeEach(() => {
   requests = []
   replies = []
+  onStream = undefined
 })
 
 describe("KiloSessionTitle.node", () => {
@@ -464,12 +469,135 @@ describe("KiloSessionTitle.node", () => {
       expect((yield* store.get(manualID))?.title).toBe("Greeting")
 
       // Explicit regeneration marks the session done so later turns do not auto-overwrite it.
-      yield* title.generate(manualID)
+      yield* title.generate(manualID, { source: "manual" })
       expect((yield* store.get(manualID))?.title).toBe("Manual refresh")
       yield* addUserMessage(manualID, "two")
       yield* addUserMessage(manualID, "three")
       yield* completeTurn(manualID)
       expect((yield* store.get(manualID))?.title).toBe("Manual refresh")
+      expect(requests).toHaveLength(2)
+
+      // Explicit regeneration on an untitled session (e.g. after Pass 1 failed) also marks done.
+      replies = ["Manual from untitled", "Should not overwrite"]
+      const untitledManualID = Session.ID.make("ses_title_manual_untitled")
+      yield* insertSession(untitledManualID)
+      yield* addUserMessage(untitledManualID, "hi")
+      yield* title.generate(untitledManualID, { source: "manual" })
+      expect((yield* store.get(untitledManualID))?.title).toBe("Manual from untitled")
+      yield* addUserMessage(untitledManualID, "two")
+      yield* addUserMessage(untitledManualID, "three")
+      yield* completeTurn(untitledManualID)
+      expect((yield* store.get(untitledManualID))?.title).toBe("Manual from untitled")
+      expect(requests).toHaveLength(3)
+    }),
+  )
+
+  it.effect("does not record a manual rename that lands while Pass 1 is in flight", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["Greeting", "Should not overwrite"]
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      onStream = () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))
+
+      const sessionID = Session.ID.make("ses_title_inflight_rename")
+      yield* insertSession(sessionID)
+
+      const bus = yield* Bus.Service
+      const kv = yield* KV.Service
+      const store = yield* SessionStore.Service
+      const title = yield* SessionTitle.Service
+
+      yield* addUserMessage(sessionID, "hi")
+      const pass1 = yield* title.generate(sessionID).pipe(Effect.forkScoped)
+      yield* Deferred.await(started)
+
+      // User renames while Pass 1 is streaming.
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "User title during Pass 1" })
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(pass1)
+
+      expect((yield* store.get(sessionID))?.title).toBe("User title during Pass 1")
+      expect(yield* kv.get(`kilo:session-title:${sessionID}`)).toBeUndefined()
+
+      onStream = undefined
+      yield* addUserMessage(sessionID, "second turn")
+      yield* addUserMessage(sessionID, "third turn")
+      yield* completeTurn(sessionID)
+      expect((yield* store.get(sessionID))?.title).toBe("User title during Pass 1")
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
+  it.effect("does not overwrite a manual rename that races Pass 2 before refinement commits", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["Greeting", "Refined should abort"]
+      const sessionID = Session.ID.make("ses_title_pass2_race")
+      yield* insertSession(sessionID)
+
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      const title = yield* SessionTitle.Service
+
+      yield* addUserMessage(sessionID, "hi")
+      yield* title.generate(sessionID)
+      expect((yield* store.get(sessionID))?.title).toBe("Greeting")
+
+      const pass2Started = yield* Deferred.make<void>()
+      const pass2Release = yield* Deferred.make<void>()
+      onStream = () => Deferred.succeed(pass2Started, undefined).pipe(Effect.andThen(Deferred.await(pass2Release)))
+
+      yield* addUserMessage(sessionID, "second turn")
+      yield* addUserMessage(sessionID, "third turn")
+      yield* completeTurn(sessionID)
+      yield* Deferred.await(pass2Started)
+
+      yield* bus.publish(SessionEvent.Renamed, { sessionID, title: "User title during Pass 2" })
+      yield* Deferred.succeed(pass2Release, undefined)
+      yield* Effect.yieldNow
+      yield* Effect.yieldNow
+
+      expect((yield* store.get(sessionID))?.title).toBe("User title during Pass 2")
+    }),
+  )
+
+  it.effect("evaluates 3-turn eligibility against uncompacted history after compaction", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["Greeting", "OAuth refresh race after compaction"]
+      const sessionID = Session.ID.make("ses_title_compacted")
+      yield* insertSession(sessionID)
+
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      const title = yield* SessionTitle.Service
+
+      yield* addUserMessage(sessionID, "hey")
+      yield* title.generate(sessionID)
+      yield* completeTurn(sessionID)
+      expect((yield* store.get(sessionID))?.title).toBe("Greeting")
+
+      yield* addUserMessage(sessionID, "can you help?")
+      yield* completeTurn(sessionID)
+
+      // Compact the session so store.context omits the first two user messages.
+      yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+      yield* bus.publish(SessionEvent.Compaction.Ended, {
+        sessionID,
+        reason: "auto",
+        model: { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") },
+        text: "Summary of earlier turns.",
+        cost: Money.USD.zero,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+
+      const refined = yield* waitForRename(sessionID, "OAuth refresh race after compaction")
+      yield* addUserMessage(sessionID, "fix the OAuth refresh token race")
+      yield* completeTurn(sessionID)
+
+      expect(yield* Deferred.await(refined)).toBe("OAuth refresh race after compaction")
+      expect((yield* store.get(sessionID))?.title).toBe("OAuth refresh race after compaction")
       expect(requests).toHaveLength(2)
     }),
   )
@@ -525,6 +653,27 @@ describe("KiloSessionTitle.node", () => {
       yield* bus.publish(SessionEvent.Deleted, { sessionID })
       yield* Effect.yieldNow
       yield* Effect.yieldNow
+      expect(yield* kv.get(`kilo:session-title:${sessionID}`)).toBeUndefined()
+    }),
+  )
+})
+
+const itGlobal = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, KV.node, SessionProjector.node]), [
+    SessionProjector.node.replace(KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer((value) => value))),
+  ]),
+)
+
+describe("KiloSessionTitle.cleanupNode", () => {
+  itGlobal.effect("cleans up KV state on session.deleted without any Location title subscriber", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const kv = yield* KV.Service
+      const sessionID = Session.ID.make("ses_title_orphan_delete")
+      yield* insertSession(sessionID, { title: "Greeting" })
+      yield* kv.set(`kilo:session-title:${sessionID}`, { status: "initial", title: "Greeting" })
+
+      yield* bus.publish(SessionEvent.Deleted, { sessionID })
       expect(yield* kv.get(`kilo:session-title:${sessionID}`)).toBeUndefined()
     }),
   )

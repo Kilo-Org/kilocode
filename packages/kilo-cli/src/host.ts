@@ -208,7 +208,9 @@ export const overrides: LayerNode.Replacements = [
       layer.pipe(Layer.provide(Layer.succeed(SessionStep.StreamToolInput, true))),
     ),
   ),
-  SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
+  SessionProjector.node.replace(
+    KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
+  ),
   // Read Office documents and notebooks as text through the native read tool (rung 2, service
   // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
   ReadToolFileSystem.node.replace(KiloRead.node),
