@@ -508,24 +508,133 @@ test("keeps the OAuth paste prompt layout without new designs", async () => {
   expect(frame.split("Authorize opensend in your browser.").length).toBe(2)
 })
 
-async function renderOAuth(input: { paste?: true; newDesigns: boolean }) {
+// kilocode_change start
+const heldReconnect = { status: "confirm", confirmation: { email: "fixture@example.test" } }
+
+test("a late Reconnect status does not replace the next dialog", async () => {
+  const sent = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<unknown>()
+  await using fixture = await renderOAuth({
+    newDesigns: true,
+    status: () => {
+      sent.resolve()
+      return answer.promise
+    },
+  })
+  await sent.promise
+  await fixture.app.waitForFrame((frame) => frame.includes("Waiting for authorization"))
+  fixture.replace()
+  answer.resolve(heldReconnect)
+  await fixture.app.waitForFrame((frame) => frame.includes("Unrelated dialog"))
+  await fixture.app.renderOnce()
+  expect(fixture.app.captureCharFrame()).not.toContain("fixture@example.test")
+})
+
+test("a late confirmation cannot close a different dialog", async () => {
+  const sent = Promise.withResolvers<void>()
+  const confirm = Promise.withResolvers<void>()
+  await using fixture = await renderOAuth({
+    newDesigns: true,
+    status: async () => heldReconnect,
+    confirm: () => {
+      sent.resolve()
+      return confirm.promise
+    },
+  })
+  await fixture.app.waitForFrame((frame) => frame.includes("fixture@example.test"))
+  fixture.app.mockInput.pressEnter()
+  await sent.promise
+  expect(fixture.app.captureCharFrame()).toContain("fixture@example.test")
+  fixture.replace()
+  await fixture.app.waitFor(() => fixture.cancellations() === 1)
+  confirm.resolve()
+  await fixture.app.waitForFrame((frame) => frame.includes("Unrelated dialog"))
+  await fixture.app.renderOnce()
+  expect(fixture.app.captureCharFrame()).toContain("Unrelated dialog")
+})
+
+test("Reconnect offers only cleanup retry when sign-in succeeded but the old token remains", async () => {
+  const completed = Promise.withResolvers<string | undefined>()
+  await using fixture = await renderOAuth({
+    newDesigns: true,
+    managed: true,
+    status: async () => heldReconnect,
+    confirm: async () => {},
+    onConnected: completed.resolve,
+  })
+  await fixture.app.waitForFrame((frame) => frame.includes("fixture@example.test"))
+  fixture.app.mockInput.pressEnter()
+  const pending = await fixture.app.waitForFrame((frame) => frame.includes("Finish reconnecting to Kilo"))
+  expect(pending).not.toContain("Connected kilo")
+  expect(pending).toContain("Retry")
+  fixture.app.mockInput.pressEnter()
+  expect(await completed.promise).toBe("kilo")
+  expect(fixture.refreshed()).toEqual(new Set(["/api/model", "/api/provider"]))
+  expect(fixture.cancellations()).toBe(0)
+  expect(fixture.enrollments()).toBe(1)
+  expect(fixture.cleanupRetries()).toBe(1)
+})
+// kilocode_change end
+
+// kilocode_change start
+async function renderOAuth(input: {
+  paste?: true
+  newDesigns: boolean
+  status?: () => Promise<unknown>
+  confirm?: () => Promise<void>
+  managed?: boolean
+  onConnected?: (providerID?: string) => void
+}) {
+  let replace: () => void = () => {
+    throw new Error("OAuth fixture dialog is not mounted")
+  }
+  const integrationID = input.managed ? "kilo" : "opensend"
+  const oauth = `/api/integration/${integrationID}/connect/oauth`
+  let enrollments = 0
+  let cleanupRetries = 0
+  let cancellations = 0
+  const refreshed = new Set<string>()
+  // kilocode_change end
   const calls = createFetch(async (url, request) => {
     const directory = decodeURIComponent(request.headers.get("x-opencode-directory") ?? process.cwd())
     const location = { directory, project: { id: "proj_test", directory, canonical: directory } }
+    // kilocode_change start
+    if (url.pathname === "/api/rpc/kilocode.gateway/authStatus" ||
+        url.pathname === "/api/rpc/kilocode.gateway/auth.retryLegacyCleanup") {
+      if (url.pathname.endsWith("/auth.retryLegacyCleanup")) cleanupRetries++
+      const cleanupPending = cleanupRetries === 0
+      return json({ output: {
+        authenticated: true,
+        organizationID: null,
+        server: "uts",
+        legacyAccount: cleanupPending,
+        uts: { state: "signed_in", displayName: "Fixture", cleanupPending },
+      } })
+    }
+    // kilocode_change end
+    // kilocode_change start
+    if (input.onConnected && (url.pathname === "/api/model" || url.pathname === "/api/provider")) {
+      if (cleanupRetries) refreshed.add(url.pathname)
+      return json({ location, data: url.pathname === "/api/provider" ? [{ id: "kilo" }] : [] })
+    }
+    // kilocode_change end
     if (url.pathname === "/api/integration")
       return json({
         location,
         data: [
           {
-            id: "opensend",
-            name: "opensend",
+            id: integrationID, // kilocode_change
+            name: integrationID, // kilocode_change
             methods: [{ type: "oauth", id: "mcp", label: "opensend" }],
             connections: [],
             metadata: { source: "mcp" },
           },
         ],
       })
-    if (request.method === "POST" && url.pathname === "/api/integration/opensend/connect/oauth")
+    // kilocode_change start
+    if (request.method === "POST" && url.pathname === oauth) {
+      enrollments++
+      // kilocode_change end
       return json({
         location,
         data: {
@@ -537,20 +646,38 @@ async function renderOAuth(input: { paste?: true; newDesigns: boolean }) {
           time: { created: Date.now(), expires: Date.now() + 60_000 },
         },
       })
-    if (request.method === "DELETE" && url.pathname === "/api/integration/opensend/connect/oauth/att_test")
+    } // kilocode_change
+    // kilocode_change start
+    if (request.method === "DELETE" && url.pathname === `${oauth}/att_test`) {
+      cancellations++
       return new Response(null, { status: 204 })
-    if (url.pathname === "/api/integration/opensend/connect/oauth/att_test")
-      return json({ location, data: { status: "pending" } })
+    }
+    // kilocode_change end
+    // kilocode_change start
+    if (url.pathname === `${oauth}/att_test/confirm` && input.confirm) {
+      await input.confirm()
+      return json({ confirmationRequired: false, displayName: "Fixture" })
+    }
+    // kilocode_change end
+    if (url.pathname === `${oauth}/att_test`) // kilocode_change
+      return json({ location, data: input.status ? await input.status() : { status: "pending" } }) // kilocode_change
     return undefined
   })
 
   function Probe() {
     const data = useData()
     const dialog = useDialog()
+    replace = () => dialog.replace(() => <text>Unrelated dialog</text>) // kilocode_change
     onMount(() => {
       void data.location.integration
         .sync()
-        .then(() => dialog.replace(() => <DialogIntegration integrationID="opensend" autoConnect />))
+        // kilocode_change start
+        .then(() =>
+          dialog.replace(() => (
+            <DialogIntegration integrationID={integrationID} autoConnect onConnected={input.onConnected} />
+          )),
+        )
+        // kilocode_change end
     })
     return null
   }
@@ -583,6 +710,11 @@ async function renderOAuth(input: { paste?: true; newDesigns: boolean }) {
 
   return {
     app,
+    replace: () => replace(), // kilocode_change
+    enrollments: () => enrollments, // kilocode_change
+    cleanupRetries: () => cleanupRetries, // kilocode_change
+    cancellations: () => cancellations, // kilocode_change
+    refreshed: () => refreshed, // kilocode_change
     [Symbol.asyncDispose]: async () => app.renderer.destroy(),
   }
 }

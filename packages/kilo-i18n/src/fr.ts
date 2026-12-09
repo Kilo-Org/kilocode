@@ -234,4 +234,11 @@ export const dict = {
   "session.recap.label": "Récapitulatif",
   "session.recap.generating": "Résumé de là où vous en étiez…",
   "session.recap.dismiss": "Ignorer",
+
+  // Side question (/btw)
+  "session.btw.description": "Poser une question annexe sans l'ajouter à la conversation",
+  "session.btw.generating": "Réflexion…",
+  "session.btw.empty": "Aucune réponse n'a été renvoyée.",
+  "session.btw.copy": "Copier la réponse",
+  "session.btw.dismiss": "Ignorer",
 }

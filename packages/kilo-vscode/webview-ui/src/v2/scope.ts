@@ -1,5 +1,6 @@
 // The v2 data of one directory over a shared client and event stream. Kept free of JSX and webview contexts, so the
 // extension tests can load it.
+import { touch } from "@kilocode/kilo-ui/tool-motion"
 import type { ModelInfo, OpenCodeClient } from "@opencode/client"
 import { createClientConnection, createData } from "@opencode/client/solid"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
@@ -62,6 +63,11 @@ export function createV2Scope(input: {
   onCleanup(() => {
     lifecycle.disposed = true
   })
+  if (chat) {
+    // Mark live tool calls before `createData` mounts their rows so tool-motion animations play only for streamed updates.
+    onCleanup(input.event.on("session.tool.input.started", (event) => touch(event.data.id)))
+    onCleanup(input.event.on("session.tool.called", (event) => touch(event.data.id)))
+  }
   const dataApi = wrapLocationSync(api, () => data, () => lifecycle.disposed)
   const data = createData({
     api: () => dataApi,

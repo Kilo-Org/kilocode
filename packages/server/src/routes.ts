@@ -57,6 +57,7 @@ import { Api, LegacyDocsApi } from "./api" // kilocode_change(managed-account)
 import { ServerAuth } from "./auth"
 import { SpaceStore } from "./space-store"
 import { CorsConfig } from "./cors"
+import { InProcessLocalAccountPeer } from "./kilocode/account-local-peer" // kilocode_change(managed-account)
 import { handlers } from "./handlers"
 import { authorizationLayer } from "./middleware/authorization"
 import { schemaErrorLayer } from "./middleware/schema-error"
@@ -146,6 +147,7 @@ export function createEmbeddedRoutes(
     options,
     () => [],
     instances ? [Instance.node.replace(instances), ...overrides] : overrides,
+    true, // kilocode_change(managed-account) - embedded composition trusts its transport
   )
 }
 
@@ -155,6 +157,7 @@ function makeRoutes(
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
+  inProcess = false, // kilocode_change(managed-account) - only embedded composition trusts its transport
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
@@ -251,7 +254,7 @@ function makeRoutes(
       const api = HttpApiBuilder.layer(Api, options.managedReconnect ? { openapiPath } : undefined).pipe(
         Layer.merge(docs),
         // kilocode_change end
-        Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),
+        Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)), Layer.provide(Layer.succeed(InProcessLocalAccountPeer, inProcess)))), // kilocode_change(managed-account)
         Layer.provide(formLocationLayer),
         Layer.provide(sessionLocationLayer),
         Layer.provide(layer),

@@ -38,6 +38,8 @@ import { ModelResolver } from "../model-resolver.js" // kilocode_change(gateway)
 import { Instructions } from "../instructions/index.js"
 import { Permission } from "../permission.js"
 import { PluginHooks } from "../plugin/hooks.js"
+import * as ManagedGatewaySend from "../kilocode/managed-gateway-send.js" // kilocode_change
+import * as ManagedGatewayTransport from "../kilocode/managed-gateway-transport.js" // kilocode_change
 import { QuestionTool } from "../tool/plugin/question.js"
 import { Tool } from "../tool.js"
 import { SessionAffinity } from "./affinity.js"
@@ -270,6 +272,10 @@ export const layer = Layer.effect(
     const transport = yield* SessionModelTransport.Service
     const app = yield* App.Service
     const resolver = yield* Effect.serviceOption(ModelResolver.Service) // kilocode_change(gateway) seam - route hook target
+    // kilocode_change start - the Kilo host provides this capability through its App layer; every other host defaults
+    // to false and keeps its configured `kilo` transport.
+    const managedRouting = yield* ManagedGatewayTransport.Routing
+    // kilocode_change end
     const prepare = Effect.fn("SessionModelRequest.prepare")(function* <
       S extends SessionRequest & { tools?: Definitions },
     >(kind: SessionRequestKind, input: Input, shape: (draft: SessionRequest, tools: Definitions) => Effect.Effect<S>) {
@@ -371,6 +377,19 @@ export const layer = Layer.effect(
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
         headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
       }
+      // kilocode_change start
+      // The managed send boundary is shared with stateless generation: it pins the destination, authorizes the exact
+      // account version and evicts the exact refused bearer. The Kilo host's App layer enables it; any other host keeps
+      // its configured transport for the same provider, and a managed Kilo request with no sender is refused inside it.
+      const managedGateway = model.ref.providerID === "kilo" && managedRouting
+      const gatewayInput = {
+        location: session.location,
+        ref: model.ref,
+        // Config may override the provider model id after the picker selection; validate what will receive the prompt.
+        outboundModelID: model.model.id,
+        accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
+      }
+      // kilocode_change end
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
         (yield* hooks.has("session", "http.response", model.ref.providerID))
@@ -379,19 +398,24 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const request = yield* HttpClientRequest.toWeb(req)
               const before = yield* hooks.trigger("session", "http.request", { ...scope, request })
-              // A hook that kept the request object cannot have replaced its body, so the original body is sent as is.
-              // Reading it back would hold a second full copy of the request, screenshots included, for the whole call.
-              const sent =
-                before.request === request
-                  ? HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), req.body)
-                  : before.request.body
-                    ? HttpClientRequest.bodyUint8Array(
-                        HttpClientRequest.fromWeb(before.request),
-                        new Uint8Array(yield* Effect.promise(() => before.request.clone().arrayBuffer())),
-                        before.request.headers.get("content-type") ?? undefined,
-                      )
-                    : HttpClientRequest.fromWeb(before.request)
-              const res = yield* handler(sent)
+              // kilocode_change start
+              const res = yield* (managedGateway
+                ? ManagedGatewaySend.send(gatewayInput, before.request)
+                : Effect.gen(function* () {
+                    const outgoing = before.request
+                    const target = HttpClientRequest.fromWeb(outgoing)
+                    const sent = outgoing === request
+                      ? HttpClientRequest.setBody(target, req.body)
+                      : outgoing.body
+                        ? HttpClientRequest.bodyUint8Array(
+                            target,
+                            new Uint8Array(yield* Effect.promise(() => outgoing.clone().arrayBuffer())),
+                            outgoing.headers.get("content-type") ?? undefined,
+                          )
+                        : target
+                    return yield* handler(sent)
+                  }))
+              // kilocode_change end
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
@@ -400,13 +424,15 @@ export const layer = Layer.effect(
                   { status: res.status, headers: res.headers },
                 ),
               })
-              return HttpClientResponse.fromWeb(sent, after.response)
+              return HttpClientResponse.fromWeb(HttpClientRequest.fromWeb(before.request), after.response) // kilocode_change
             })
-        : undefined
+        : managedGateway // kilocode_change
+          ? ManagedGatewaySend.middleware(gatewayInput) // kilocode_change
+          : undefined // kilocode_change
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const webSocket =
-        input.webSocket === "session" && model.transport === "websocket"
+        !managedGateway && input.webSocket === "session" && model.transport === "websocket" // kilocode_change
           ? transport.bind(
               session.id,
               {

@@ -67,6 +67,7 @@ export interface Policy {
 }
 
 export interface SnapshotOptions {
+  readonly sessionID?: SessionSchema.ID // kilocode_change(sandbox) seam - supply identity for the snapshot hook
   /**
    * With `full_codemode`, Code Mode gets the experimental `path` and `Bun` globals, which act through `services`: the
    * session's Location and file services.
@@ -348,12 +349,22 @@ const layer = Layer.effect(
           const codeModeEnabled = codeModeAvailable(policy)
           const full = codeModeEnabled && options?.services !== undefined && (yield* flags.enabled("full_codemode"))
           const data = state.get()
+          // kilocode_change start - sandbox seam: narrow the specific snapshot, not the shared registry or a later request
+          const selection = options?.sessionID
+            ? yield* hooks.trigger("session", "experimental.tool.snapshot", {
+                sessionID: options.sessionID,
+                tools: Array.from(data.tools.values()),
+                hidden: new Set(options.tools?.hidden),
+                direct: new Set(options.tools?.direct),
+              })
+            : options?.tools
+          // kilocode_change end
           if (catalogData !== data) {
             catalogData = data
             catalogs.clear()
           }
-          const hidden = options?.tools?.hidden
-          const keepDirect = options?.tools?.direct
+          const hidden = selection?.hidden // kilocode_change(sandbox) seam
+          const keepDirect = selection?.direct // kilocode_change(sandbox) seam
           const direct = new Map<string, Tool.Info>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, tool] of data.tools) {
@@ -367,7 +378,7 @@ const layer = Layer.effect(
           }
           // Every tool this request offers, directly or inside Code Mode, which a call's `tool.call` may reach.
           const reachable = new Map([...direct, ...codemodeEntries])
-          const codemode = !codeModeEnabled
+          const codemode = !codeModeEnabled || hidden?.has("execute") // kilocode_change(sandbox) seam - also omit the runtime and discovery catalog
             ? undefined
             : (() => {
                 const key = `${full ? "1" : "0"}\0${codemodeEntries.map(([name]) => name).join("\0")}`

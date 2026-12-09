@@ -53,6 +53,7 @@ export const BaseBranchPicker: Component<BaseBranchPickerProps> = (props) => {
   }
 
   const triggerLabel = () => props.currentBase ?? t("diffViewer.baseBranch.none")
+  const title = () => `${t("agentManager.dialog.baseBranch")}: ${triggerLabel()}`
 
   // Keyboard nav: ArrowDown/ArrowUp moves highlight; index -1 is the auto
   // option; 0..n-1 is the branch list.
@@ -103,7 +104,7 @@ export const BaseBranchPicker: Component<BaseBranchPickerProps> = (props) => {
         placement="bottom-start"
         flip
         trigger={
-          <button class="am-selector-trigger diff-inline-trigger" type="button" title={triggerLabel()}>
+          <button class="am-selector-trigger diff-inline-trigger" type="button" title={title()} aria-label={title()}>
             <span class="am-selector-left">
               <Show when={!props.currentBranch}>
                 <Icon name="branch" size="small" />

@@ -24,9 +24,11 @@ const MAX_FIRST_MESSAGE_LENGTH = 2_000
 // The title moved on while the model was naming it; the newer title wins.
 class TitleChanged extends Data.TaggedError("SessionTitle.TitleChanged") {}
 
+export type GenerateOptions = { readonly source?: "auto" | "manual" } // kilocode_change(session-title) seam - distinguish auto vs manual title generation
+
 export interface Interface {
   /** Generates an initial title or regenerates one from bounded conversation history. */
-  readonly generate: (sessionID: SessionSchema.ID) => Effect.Effect<void>
+  readonly generate: (sessionID: SessionSchema.ID, options?: GenerateOptions) => Effect.Effect<void> // kilocode_change(session-title) seam - accept optional source
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionTitle") {}

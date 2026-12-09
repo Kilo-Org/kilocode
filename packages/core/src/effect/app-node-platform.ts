@@ -14,7 +14,17 @@ const withoutBunTimeout = Layer.effect(
     const client = yield* HttpClient.HttpClient
     return HttpClient.transformResponse(
       client,
-      Effect.provideService(FetchHttpClient.RequestInit, { timeout: false } as BunFetchRequestInit),
+      // kilocode_change start
+      (effect) =>
+        Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) =>
+          effect.pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              ...Option.getOrUndefined(init),
+              timeout: false,
+            } as BunFetchRequestInit),
+          ),
+        ),
+      // kilocode_change end
     )
   }),
 )

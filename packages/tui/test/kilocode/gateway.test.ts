@@ -36,7 +36,7 @@ test("builds the team usage details URL and falls back to the personal URL", () 
   expect(usageDetailsUrl("")).toBe("https://app.kilo.ai/usage")
 })
 
-function failingGateway(type: "unauthorized" | "failed") {
+function failingGateway(type: "unauthorized" | "failed" | "forbidden") {
   return (url: URL) => {
     if (url.pathname === "/api/integration")
       return json({
@@ -44,6 +44,9 @@ function failingGateway(type: "unauthorized" | "failed") {
         data: [{ id: "kilo", name: "Kilo Gateway", methods: [], connections: [] }],
       })
     if (url.pathname === "/api/rpc/kilocode.privacy/get") return json({ output: { enabled: false } })
+    // The local-only refusal is the endpoint's declared ForbiddenError, not an RPC-level failure.
+    if (type === "forbidden" && url.pathname.startsWith("/api/rpc/kilocode.gateway/"))
+      return json({ _tag: "ForbiddenError", message: "Managed account changes require a local request" }, { status: 403 })
     if (url.pathname === "/api/rpc/kilocode.gateway/authStatus")
       return json({ output: { authenticated: true, organizationID: null, server: "https://api.kilo.ai" } })
     if (url.pathname === "/api/rpc/kilocode.gateway/profile")
@@ -66,7 +69,7 @@ describe("TUI /profile and /teams error handling", () => {
     rejected.mockInput.pressEnter()
     await rejected.waitForFrame((frame) => normalized(frame).includes("Kilo did not accept your login"))
     expect(normalized(rejected.captureCharFrame())).toContain(
-      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again.",
+      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again.",
     )
 
     await using outage = await createAppFixture({ fetch: failingGateway("failed") })
@@ -90,7 +93,7 @@ describe("TUI /profile and /teams error handling", () => {
     rejected.mockInput.pressEnter()
     await rejected.waitForFrame((frame) => normalized(frame).includes("Kilo did not accept your login"))
     expect(normalized(rejected.captureCharFrame())).toContain(
-      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again.",
+      "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again.",
     )
 
     await using outage = await createAppFixture({ fetch: failingGateway("failed") })
@@ -103,5 +106,23 @@ describe("TUI /profile and /teams error handling", () => {
     expect(normalized(outage.captureCharFrame())).toContain(
       "Could not load your Kilo teams. Kilo may be unreachable, try again later.",
     )
+  })
+
+  test("/profile and /teams show the local-only refusal instead of an outage", async () => {
+    for (const [command, ready] of [
+      ["/profile", "View your Kilo Gateway profile"],
+      ["/teams", "Switch between Kilo Gateway teams"],
+    ] as const) {
+      await using forbidden = await createAppFixture({ fetch: failingGateway("forbidden") })
+      await forbidden.ready
+      await forbidden.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+      await forbidden.mockInput.typeText(command)
+      await forbidden.waitForFrame((frame) => frame.includes(ready))
+      forbidden.mockInput.pressEnter()
+      await forbidden.waitForFrame((frame) => normalized(frame).includes("only allows account management from its own host"))
+      expect(normalized(forbidden.captureCharFrame())).toContain(
+        "This Kilo server only allows account management from its own host. Sign in on that host with /connect or `kilo account login`.",
+      )
+    }
   })
 })

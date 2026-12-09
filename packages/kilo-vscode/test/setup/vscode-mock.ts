@@ -145,9 +145,7 @@ const mockVscode = {
   languages: {
     getDiagnostics: () => [],
     registerCodeActionsProvider: () => ({ dispose: noop }),
-    registerInlineCompletionItemProvider: () => ({ dispose: noop }),
   },
-  InlineCompletionTriggerKind: { Invoke: 0, Automatic: 1 },
   CancellationTokenSource: class {
     token = { isCancellationRequested: false, onCancellationRequested: noop }
     dispose = noop
@@ -196,13 +194,6 @@ const mockVscode = {
     constructor(
       public start: { line: number; character: number },
       public end: { line: number; character: number },
-    ) {}
-  },
-  InlineCompletionItem: class {
-    constructor(
-      public insertText: string,
-      public range?: unknown,
-      public command?: unknown,
     ) {}
   },
   Disposable: class {

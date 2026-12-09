@@ -200,6 +200,7 @@ const memoryCredentials = (initial: Credential.Info[] = []) => {
         if (row) rows.set(key, new Credential.Info({ ...row, ...updates }))
       }),
     remove: (key) => Effect.sync(() => void rows.delete(key)),
+    removeIntegration: unused, // kilocode_change(managed-account) - this login fixture never removes an integration
   })
 }
 

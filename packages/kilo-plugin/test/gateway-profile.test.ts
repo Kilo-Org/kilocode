@@ -174,6 +174,8 @@ describe("KiloManagedGatewayPlugin authStatus RPC", () => {
           reconnect: unexpected,
           profile: unexpected,
           balance: unexpected,
+          gatewayBase: () => "http://127.0.0.1:1/api/v1",
+          authorizeGateway: unexpected,
           logout: unexpected,
         }),
       )
@@ -183,6 +185,73 @@ describe("KiloManagedGatewayPlugin authStatus RPC", () => {
       status = published
       yield* Deferred.succeed(release, true)
       expect(yield* Fiber.join(reading)).toMatchObject({ authenticated: true, legacyAccount: true, uts: published })
+    }),
+  )
+})
+
+describe("KiloManagedGatewayPlugin legacy cleanup RPC", () => {
+  it.effect("reports a durable cleanup debt as pending in authStatus", () =>
+    Effect.gen(function* () {
+      const unexpected = () => {
+        throw new Error("Unexpected managed account operation")
+      }
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      yield* KiloManagedGatewayPlugin.effect(host).pipe(
+        Effect.provideService(ManagedAccount, {
+          legacyAccountPresent: Effect.succeed(true),
+          status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v1", cleanupPending: true }),
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          gatewayBase: () => "http://127.0.0.1:1/api/v1",
+          authorizeGateway: unexpected,
+          logout: unexpected,
+        }),
+      )
+      const client = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+      expect(yield* client.authStatus({})).toMatchObject({
+        authenticated: true,
+        legacyAccount: true,
+        uts: { state: "signed_in", displayName: "Fixture", cleanupPending: true },
+      })
+    }),
+  )
+
+  it.effect("retries the legacy removal through the RPC without enrolling", () =>
+    Effect.gen(function* () {
+      let retries = 0
+      const unexpected = () => {
+        throw new Error("Unexpected managed account operation")
+      }
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      yield* KiloManagedGatewayPlugin.effect(host).pipe(
+        Effect.provideService(ManagedAccount, {
+          // Signed out keeps the startup heal out of this fake; the RPC itself must not enroll either.
+          status: async () => ({ state: "signed_out", version: null }),
+          retryLegacyCleanup: async () => {
+            retries++
+            if (retries === 1) throw Object.assign(new Error("blocked"), { reason: "cleanup_pending" })
+          },
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          gatewayBase: () => "http://127.0.0.1:1/api/v1",
+          authorizeGateway: unexpected,
+          logout: unexpected,
+        }),
+      )
+      const client = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+      const failed = yield* client["auth.retryLegacyCleanup"]({}).pipe(Effect.flip)
+      expect(failed).toMatchObject({
+        type: "failed",
+        message: "Kilo is signed in, but the old Kilo token could not be removed; retry to finish.",
+      })
+      expect(yield* client["auth.retryLegacyCleanup"]({})).toMatchObject({ authenticated: false })
+      expect(retries).toBe(2)
     }),
   )
 })

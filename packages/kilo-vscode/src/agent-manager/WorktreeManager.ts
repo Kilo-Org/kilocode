@@ -1342,13 +1342,12 @@ export class WorktreeManager {
   }
 
   async refExistsLocally(ref: string): Promise<boolean> {
-    try {
-      await this.git.raw(["rev-parse", "--verify", `${ref}^{commit}`])
-      return true
-    } catch {
-      // ref does not exist
-      return false
-    }
+    return this.git.raw(["rev-parse", "--verify", `${ref}^{commit}`]).then(() => true, () => false)
+  }
+
+  async comparisonBranches(): Promise<Set<string>> {
+    const raw = await this.git.raw(["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads", "refs/remotes"])
+    return new Set(raw.trim().split("\n"))
   }
 
   async derivedFallbackBranches(): Promise<string[]> {

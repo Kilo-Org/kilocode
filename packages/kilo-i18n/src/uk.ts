@@ -230,4 +230,11 @@ export const dict = {
   "session.recap.label": "Підсумок",
   "session.recap.generating": "Підсумовуємо, на чому ви зупинилися…",
   "session.recap.dismiss": "Закрити",
+
+  // Side question (/btw)
+  "session.btw.description": "Поставити побічне запитання, не додаючи його до розмови",
+  "session.btw.generating": "Думаю…",
+  "session.btw.empty": "Відповідь не отримано.",
+  "session.btw.copy": "Копіювати відповідь",
+  "session.btw.dismiss": "Закрити",
 }

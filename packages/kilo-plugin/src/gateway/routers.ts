@@ -34,6 +34,9 @@ export function route(event: Route, input: RouteInput) {
   return Effect.gen(function* () {
     input.routes.delete(key)
     if (event.model.providerID !== "kilo" || !KiloCustomRouter.parseModelID(event.model.id)) return
+    // No client-side router authority (an organization-scoped selection has none): the custom model ID goes to
+    // the Gateway unchanged instead of failing the request with `resolve`'s unauthorized.
+    if (!input.account) return
     const models = yield* input.models
     const servable = (entry: { readonly provider: string; readonly model: string }) =>
       models.some((model) => model.providerID === entry.provider && model.id === entry.model)
@@ -59,6 +62,27 @@ export function route(event: Route, input: RouteInput) {
     input.routes.set(key, { provider: pick.provider, model: pick.model })
     if (input.onClient) yield* input.onClient(pick.provider)
   }).pipe(Effect.orDie)
+}
+
+/**
+ * The `onClient` of one Gateway plugin: the first client pick a provider serves installs the response
+ * stamp for that provider (through the caller's scoped `register`), and later picks reuse it, so providers
+ * that never serve a client pick keep the plain request path.
+ */
+export function stampOnce<E>(
+  routes: RouteInput["routes"],
+  register: (
+    providerID: string,
+    handler: (event: SessionHooks["http.response"]) => Effect.Effect<void>,
+  ) => Effect.Effect<void, E>,
+) {
+  const stamped = new Set<string>()
+  return (providerID: string) =>
+    stamped.has(providerID)
+      ? Effect.void
+      : Effect.sync(() => stamped.add(providerID)).pipe(
+          Effect.andThen(register(providerID, (event) => Effect.sync(() => stamp(event, routes)))),
+        )
 }
 
 // A client pick runs on the owner's own provider, so the served model cannot come from a Gateway response. As on v1,

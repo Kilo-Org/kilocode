@@ -3437,6 +3437,10 @@ export type IntegrationNotFoundError = {
 export const isIntegrationNotFoundError = (value: unknown): value is IntegrationNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "IntegrationNotFoundError"
 
+export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
+export const isForbiddenError = (value: unknown): value is ForbiddenError =>
+  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
+
 export type IntegrationAttemptNotFoundError = {
   readonly _tag: "IntegrationAttemptNotFoundError"
   readonly integrationID: string
@@ -3445,10 +3449,6 @@ export type IntegrationAttemptNotFoundError = {
 }
 export const isIntegrationAttemptNotFoundError = (value: unknown): value is IntegrationAttemptNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "IntegrationAttemptNotFoundError"
-
-export type ForbiddenError = { readonly _tag: "ForbiddenError"; readonly message: string }
-export const isForbiddenError = (value: unknown): value is ForbiddenError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ForbiddenError"
 
 export type IntegrationMethodNotFoundError = {
   readonly _tag: "IntegrationMethodNotFoundError"

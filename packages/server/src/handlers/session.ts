@@ -245,7 +245,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 .rename({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
                 .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
             } else {
-              yield* SessionTitle.Service.use((title) => title.generate(ctx.params.sessionID)).pipe(
+              yield* SessionTitle.Service.use((title) => title.generate(ctx.params.sessionID, { source: "manual" })).pipe( // kilocode_change(session-title) seam - mark explicit regeneration
                 instances.provide(info),
                 locationErrors,
               )

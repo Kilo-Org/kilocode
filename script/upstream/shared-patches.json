@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 189,
-    "markedLines": 4008,
-    "unmarkedLines": 852,
+    "files": 209,
+    "markedLines": 5296,
+    "unmarkedLines": 896,
     "deletedFiles": 0
   },
   "files": {
@@ -19,17 +19,33 @@
       "rung": 4,
       "seam": "Regression case for the host keyless-provider seam: a listed Kilo catalog alone is not connected, while a Gateway credential or an additional config-only provider still counts. Upstream cases are unchanged."
     },
+    "packages/server/test/persistent-pty.test.ts": {
+      "rung": 4,
+      "seam": "Test-only synchronization: the client sees the attached process exit before the daemon removes its terminal. Await the removal event for that terminal before asserting the final list; listing while actor shutdown is in flight can fail in the pinned @opencode/pty 0.6.0 binary. No runtime change or retry."
+    },
     "packages/tui/src/context/prompt.tsx": {
       "rung": 3,
       "seam": "Expose an opt-in reactive accessor for the mounted prompt. The composer-top plugin slot outlives individual prompts, and neither the plugin API nor host composition exposes prompt replacement. Existing current reads stay untracked."
     },
+    "packages/tui/src/ui/dialog-confirm.tsx": {
+      "rung": 3,
+      "seam": "Allow a confirmation that still owns asynchronous work to keep its dialog open. The default continues to close immediately; a plugin cannot retain this component's dialog on confirmation."
+    },
+    "packages/tui/test/cli/tui/dialog-integration.test.tsx": {
+      "rung": 4,
+      "seam": "Exercise a held Reconnect and confirm request through the mounted TUI dialog stack, including cancel during confirmation and resuming the original connection after cleanup. Server-side tests cannot see which dialog owns the attempt or whether the model picker is re-opened."
+    },
     "packages/schema/src/integration.ts": {
       "rung": 4,
-      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema."
+      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema. The closed managed-failure set also carries `reauthorize_required` (an expired Gateway grant) with its one fixed message, so every consumer preserves that remedy instead of collapsing it to a generic failure (+2 marked lines)."
     },
     "packages/server/src/handlers/integration.ts": {
       "rung": 4,
-      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. Confirm requires the local peer; cancel passes that peer decision to the core attempt-map operation so it applies to the attempt's captured owner. A plugin cannot change HTTP dispatch."
+      "seam": "The core-facing HTTP dispatch preserves the explicit reconnect selector and maps managed failures onto typed HTTP refusals or the bounded rate-limit response. The whole managed OAuth surface (connect, status, complete, confirm, cancel) requires the trusted local peer (explicit in-process composition or Node's socket, in `account-local-peer.ts`) and answers the declared ForbiddenError; cancel passes that peer decision to the core attempt-map operation so it applies to the attempt's captured owner. Get and OAuth connect also wait for the Location's plugin activation (the credential handler's precedent): on a cold Location they otherwise 404 or fail the very integration a plugin is about to register, which clients cannot tell from a real absence; list stays snapshot-served for event-refreshed clients. A plugin cannot change HTTP dispatch."
+    },
+    "packages/server/src/handlers/rpc.ts": {
+      "rung": 4,
+      "seam": "The generic RPC dispatch is the only HTTP edge in front of plugin RPCs, and a plugin handler never sees the request socket. The `kilocode.gateway` methods that mutate the local account or read account-scoped data (`account-local-peer.ts` owns the closed list) answer the declared ForbiddenError unless the request is the trusted local peer (explicit in-process composition or Node's socket), exactly like the managed OAuth surface; every other RPC passes unchanged. Dispatch also waits for the Location's plugin activation (the credential handler's precedent) so a cold Location answers the call instead of a spurious `rpc.unavailable`. No plugin or host hook can fence dispatch by peer or delay it until registration."
     },
     "packages/server/src/handlers/credential.ts": {
       "rung": 4,
@@ -70,7 +86,7 @@
     },
     "packages/cli/src/run/noninteractive.ts": {
       "rung": 4,
-      "seam": "`run --auto` replies `once` to every permission request. A request whose metadata sets `interactive: true` is rejected instead, so a headless run cannot approve it; the Kilo sandbox asks `sandbox_escalation` with that flag before a Git command runs outside the sandbox. A plain run's rejected ask now also marks the prompt, and the final error carries the diagnostic from `packages/cli/src/kilocode/run-permission.ts`; `--auto` runs never set the mark, so a rejected escalation stays an expected autonomous outcome. Final errors also pass through `formatKiloRunError` (`packages/cli/src/kilocode/run-error.ts`) so a Kilo Gateway 401 `INVALID_TOKEN` (or Kilo sign-in/sign-up code) prints the one-line message naming `kilo auth login` (+1 marked line). No plugin hook reaches the CLI's permission replies or final error formatting, the host does not own the non-interactive run loop, and that loop owns the exit code, so the Kilo value is a module called from marked lines. Upstream never sets the flag, never marks a run, and never emits Kilo error codes, so its behavior does not change."
+      "seam": "`run --auto` replies `once` to every permission request. A request whose metadata sets `interactive: true` is rejected instead, so a headless run cannot approve it; the Kilo sandbox asks `sandbox_escalation` with that flag before a Git command runs outside the sandbox. A plain run's rejected ask now also marks the prompt, and the final error carries the diagnostic from `packages/cli/src/kilocode/run-permission.ts`; `--auto` runs never set the mark, so a rejected escalation stays an expected autonomous outcome. Final errors also pass through `formatKiloRunError` (`packages/cli/src/kilocode/run-error.ts`) so a Kilo Gateway 401 `INVALID_TOKEN` (or Kilo sign-in/sign-up code) prints the one-line message naming `kilo account login` (+1 marked line). No plugin hook reaches the CLI's permission replies or final error formatting, the host does not own the non-interactive run loop, and that loop owns the exit code, so the Kilo value is a module called from marked lines. Upstream never sets the flag, never marks a run, and never emits Kilo error codes, so its behavior does not change."
     },
     "packages/core/src/tool-output.ts": {
       "rung": 3,
@@ -98,7 +114,15 @@
     },
     ".github/actions/setup-git-committer/action.yml": {
       "rung": 4,
-      "seam": "Upstream deleted this composite action in v2.2.7 (it only used it in `bot-docs-locale.yml`, a workflow Kilo removes), but Kilo's own `kilo-v2.yml` maintainer job still uses it, so Kilo retains the whole file. It also pins `actions/create-github-app-token` to the current release (v3.3.0). No seam: a workflow cannot carry a reusable composite action's steps, and Kilo needs the action. The file is now wholly Kilo-owned content against the pin; the first-line `# kilocode_change - new file` marker covers it. The deletion turned the former single marked pin line into 41 marked lines (the whole file), which is what raises the markedLines budget in the v2.2.7 sync; the file budget (the file already had an entry) and the deletion budget are unchanged. Optional `repositories` and `permission-contents`/`permission-pull-requests`/`permission-workflows` inputs pass through to `create-github-app-token`, so a caller can narrow the token to the repositories and permissions it uses; empty inputs keep the app's full installation scope. The token reaches git through a credential helper under `$RUNNER_TEMP` instead of the origin URL, and the checkout's `includeIf` credentials file is unlinked, as on `main` (+46 marked lines, which raise only the markedLines budget)."
+      "seam": "Upstream deleted this composite action in v2.2.7 (it only used it in `bot-docs-locale.yml`, a workflow Kilo removes), but Kilo's own `kilo-v2.yml` maintainer job still uses it, so Kilo retains the whole file. Kilo's version mints the Kilo Maintainer installation token from Kilo STS through `.github/actions/sts-github-app-token`, so the job holds no App private key, and its `repositories` and `permission-contents`/`permission-pull-requests`/`permission-workflows` inputs pass through to that action, so a caller can narrow the token to the repositories and permissions it uses. The token reaches git through a credential helper under `$RUNNER_TEMP` instead of the origin URL, and the checkout's `includeIf` credentials file is unlinked, as on `main`. No seam: a workflow cannot carry a reusable composite action's steps, and Kilo needs the action. The file is wholly Kilo-owned content against the pin; the first-line `# kilocode_change - new file` marker covers it, and the marked-line budgets carry the whole file."
+    },
+    ".github/actions/sts-github-app-token/action.yml": {
+      "rung": 4,
+      "seam": "Kilo's v2 jobs mint GitHub App installation tokens from Kilo STS (`POST /v1/ci/github-app-token`) with the job's GitHub OIDC token instead of holding an App private key; `main` uses the same action. No seam: GitHub Actions has no built-in STS token exchange, and the action is where the token is masked and written as step outputs. Kilo-owned file; the `# kilocode_change - new file` marker covers every line."
+    },
+    ".github/actions/sts-github-app-token/sts-github-app-token.sh": {
+      "rung": 4,
+      "seam": "The script behind `.github/actions/sts-github-app-token`: it validates the inputs, exchanges the job's OIDC token for a Kilo STS GitHub App installation token, masks it, retries a transient STS refusal, and writes `token` and `expires-at` to `GITHUB_OUTPUT` without touching argv, the environment or the workspace. No seam: a composite action's step runs one script, and the token handling cannot move into the workflow. Kilo-owned file; the `# kilocode_change - new file` marker covers every line."
     },
     ".github/workflows/check.yml": {
       "rung": 3,
@@ -107,6 +131,10 @@
     ".github/workflows/check-test.yml": {
       "rung": 3,
       "seam": "Upstream renamed `test.yml` to `check-test.yml` in v2.2. CI triggers: run the unit and e2e matrix on push to Kilo's `v2` integration branch (upstream's v2 line is `dev`). Skip the `affected` job, and with it the `e2e-suite` jobs that need it and the `e2e` result check that requires `affected` to succeed: they test only `packages/app` and `packages/session-ui`, which Kilo removed (`skipFiles` in script/upstream/utils/config.ts). Job-level lines, so upstream changes to the e2e steps still merge cleanly. `Build workspace libraries` in upstream's `build` job filters only on `@opencode/cli^...`, because turbo fails on the `@opencode/app^...` filter when the package does not exist. CI speed: `Verify packed workerd SDK` runs in its own `sdk` job (at the end of the file), so it no longer waits for the unit tests in `unit`. Jobs that hold the workflow's `checks: write` restore no cache: `unit`, `build`, `sdk` and `e2e-suite` pass `cache: false` to setup-bun, their bare `actions/setup-node` steps set `package-manager-cache: false`, `unit`, `build` and `sdk` run turbo with `TURBO_CACHE=local:w`, so they read no local or remote Turbo cache (Kilo's former Turbo cache step is gone; upstream removed its broken one in v2.0.31), and `e2e-suite` (skipped with `affected`) installs the Playwright browsers instead of restoring upstream's browser cache. Test shards: a `shard` matrix dimension in `unit` (2 Linux, 4 Windows) sets `KILO_TEST_SHARD` and `KILO_TEST_CONCURRENCY`; core, tui and cli run `test:ci` (the Kilo runner, script/kilocode/test/test-runner.ts) at turbo concurrency 3, and the `packages` leg runs the other packages with `test` alongside the Kilo host suite: that suite uses `test:ci` unsplit at concurrency 4 because its one heavy file would be a long pole inside a shard job; failing cases from the runner's JUnit reports become annotations, and the reports are an artifact from every leg that refreshes the shard weights. No seam: workflow triggers, job conditions, jobs, steps, matrix dimensions and job environments cannot be extended from outside the file. Upstream has no cache switch or test shard option. Runner labels use Blacksmith, and checkout uses the pinned Blacksmith action without its shared Git mirror. The other action pins track current releases (`actions/setup-node` v7.1.0, `actions/upload-artifact` v7.0.2, `mikepenz/action-junit-report` v6.6.1) and the generated protocol client is checked next to the generated client. Required-check barriers: `unit-required` (name `unit (linux)`) and `required` (name `test (linux)`) aggregate the `unit` matrix, `build` and `sdk`, so a branch ruleset has stable check names; a draft pull request and a quarantine dispatch skip the matrix and the build on purpose, so both barriers accept `skipped` for exactly those two cases and still fail on any other skip; `--affected` now applies to pull requests only, so pushes and manual runs test the full suite; `test:lint-rules` runs next to the Effect rule tests. No seam: a matrix job cannot publish one stable check name, a ruleset cannot require a job that does not exist, and the test invocation is a run step inside the job."
+    },
+    ".github/workflows/native-key-custody.yml": {
+      "rung": 4,
+      "seam": "Kilo-only workflow for native custody checks on macOS and Windows. GitHub discovers the host matrix and test steps only from a workflow in this directory. The new-file marker covers all 88 nonempty lines."
     },
     ".gitignore": {
       "rung": 3,
@@ -179,7 +207,7 @@
     },
     "packages/protocol/openapi.json": {
       "rung": 3,
-      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce.",
+      "seam": "Generated OpenAPI document for the optional command template and model metadata exposed by the command list API, the optional PTY create size exposed by packages/schema/src/pty.ts, the optional `workspace` restoration outcome on `Session.Revert`, and the `hook` action variant of `Automation.Action` that lets a Kilo-owned plugin own an automation row without admitting a native prompt. The document is generated from the public schema; editing it by hand is not supported. Its unmarked growth in the 2.3.1 sync is this regeneration: the net +12 lines are the `Automation.Action.Hook` component with the removed `Schedule.Action` components. It also documents the optional `steer` query parameter of `session.interrupt` and the `interrupted: false` outcome it can produce. Regenerated for the declared 403 ForbiddenError responses on rpc.call and integration.oauth.{connect,status,complete} (the managed account local-peer refusal): +40 generated lines.",
       "unmarked": "Generated JSON cannot carry marker comments; bun run generate in packages/protocol owns this file."
     },
     "packages/core/package.json": {
@@ -253,7 +281,51 @@
     },
     "packages/core/src/credential.ts": {
       "rung": 3,
-      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. No plugin or host hook owns the pending refresh table."
+      "seam": "Optional per-call refresh deadline. The store owns the single-flight fiber and its file lock: a host-side timeout can return before the old flight is cleared, so an immediate reconnect can join the timed-out attempt. Bound acquisition, exchange and individual joiners without changing the default for other credential consumers. It also exposes a scoped removal against the original database and exact confirmed credential IDs for migration retries; the store owns the database connection and can use it without treating the current profile as the original. No plugin or host hook owns either boundary."
+    },
+    "packages/core/src/effect/app-node-platform.ts": {
+      "rung": 3,
+      "seam": "Compose Bun timeout handling with the caller's fetch options rather than replacing them. The platform layer owns the FetchHttpClient service used by core requests."
+    },
+    "packages/core/src/model-resolver.ts": {
+      "rung": 4,
+      "seam": "Resolve Kilo models against the live managed catalog and preserve the account-bound endpoint and options. A plugin cannot change the generic resolver's credential lookup or stop a stale resolved Kilo model from being reused. The v2.4 media result retains native transport properties alongside the model and the settings used at the managed send boundary."
+    },
+    "packages/core/src/model.ts": {
+      "rung": 4,
+      "seam": "Discover the managed catalog before reading Kilo provider models, without serving an upstream or config model in its place. The model service owns picker snapshots and has no provider-read hook."
+    },
+    "packages/core/src/session/runner/model.ts": {
+      "rung": 4,
+      "seam": "Carry the selected account's model settings to the guarded send path and consult the live managed catalog when a Kilo model is missing from the runner's snapshot. The runner captures both before session hooks run."
+    },
+    "packages/core/test/aisdk.test.ts": {
+      "rung": 4,
+      "seam": "Exercise refusal of a redirected managed Gateway request using the real native session HTTP transport. The existing transport suite supplies the upstream runner fixture."
+    },
+    "packages/core/test/config/config.test.ts": {
+      "rung": 3,
+      "seam": "Complete the shared config test's local credential service fixture with the integration-scoped cleanup method. No config assertion changes."
+    },
+    "packages/core/test/fixture/config-nodes.ts": {
+      "rung": 3,
+      "seam": "Keep the shared config credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/fixture/policy.ts": {
+      "rung": 3,
+      "seam": "Keep the shared policy credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/generate.test.ts": {
+      "rung": 4,
+      "seam": "Exercise the managed send boundary with real stateless generation, proving that installing the privacy policy alone does not disable ordinary transport and that a managed host without a sender fails closed. The shared fixture supplies the app and request services used by the production path. A second test registers the live dispatch guard and proves a non-Kilo stateless text call fails before it reaches the provider."
+    },
+    "packages/core/test/integration.test.ts": {
+      "rung": 3,
+      "seam": "Keep the failing credential fixture compatible with integration-scoped cleanup without performing it."
+    },
+    "packages/core/test/mcp/oauth.test.ts": {
+      "rung": 3,
+      "seam": "Keep the shared MCP credential fixture compatible with integration-scoped cleanup without performing it."
     },
     "packages/core/src/mcp/host.ts": {
       "rung": 3,
@@ -285,7 +357,11 @@
     },
     "packages/core/src/tool.ts": {
       "rung": 3,
-      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The registry's list split and its inventory are private to this service, and no plugin hook observes or changes them. Without the option the native and Code Mode sets are exactly upstream's."
+      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged."
+    },
+    "packages/core/src/session/context.ts": {
+      "rung": 3,
+      "seam": "Pass the session ID into the tool snapshot so the generic snapshot hook can apply that session's policy before the instruction catalog is rendered. The existing request hook runs too late, and the host cannot provide a per-session ID to the location-scoped registry."
     },
     "packages/core/src/codemode/tool.ts": {
       "rung": 3,
@@ -321,11 +397,11 @@
     },
     "packages/core/src/tool/plugin/shell.ts": {
       "rung": 4,
-      "seam": "Two additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default."
+      "seam": "Three additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default. (3) Pass the resolved shell interpreter as `metadata.shell` on the permission assert: a plugin cannot see the interpreter the tool actually selected, and the organization policy evaluates its shell profile against that interpreter. The field is additive; every upstream permission decision ignores it."
     },
     "packages/core/test/tool-shell.test.ts": {
       "rung": 4,
-      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
+      "seam": "Test coverage for the marked live-output progress behavior and model description. The existing progress test asserted a single update, which the new behavior supersedes; the added tests cover streamed output before exit, the bounded large-output preview, the background running state and interruption, plus that the description reaches result metadata and that a command-only call executes successfully. The shell parity test also asserts that the permission boundary receives the resolved interpreter as `metadata.shell`, which the organization policy evaluates its shell profile against. The harness must stay next to the upstream shell tests because it composes the real Job, Session and Shell services."
     },
     "packages/core/src/plugin/sdk.ts": {
       "rung": 3,
@@ -461,15 +537,15 @@
     },
     "packages/core/src/session/runner/publish-llm-event.ts": {
       "rung": 4,
-      "seam": "The publisher discards raw usage after normalization and no public response-finish hook can amend the settlement. Pass the Kilo-owned cost and minimal response identity into the existing step record/native fields, without adding durable events or projections."
+      "seam": "The publisher discards raw usage after normalization and no public response-finish hook can amend the settlement. Pass the Kilo-owned cost and minimal response identity into the existing step record/native fields, without adding durable events or projections. Also adds an opt-in `streamToolInput` flag (rung 3 seam, default false) that passes a batched `SessionEvent.Tool.Input.Delta` callback to `fragments` so clients can render live tool paths and diff counts while arguments stream without changing upstream's default."
     },
     "packages/core/src/session/runner/step.ts": {
       "rung": 4,
-      "seam": "Step settlement has no hook or replaceable service between the publisher record and Step.Ended/Failed. Prefer the optional provider charge from the existing finish record, including zero, before unchanged catalog pricing. Policy is in the Kilo-owned usage module."
+      "seam": "Step settlement has no hook or replaceable service between the publisher record and Step.Ended/Failed. Prefer the optional provider charge from the existing finish record, including zero, before unchanged catalog pricing. Policy is in the Kilo-owned usage module. Also exports the opt-in `StreamToolInput` `Context.Reference` (rung 3 seam, default false) and forwards it to `createLLMEventPublisher` so an embedding host can enable live tool-input deltas through layer composition."
     },
     "packages/core/src/session/title.ts": {
       "rung": 4,
-      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists."
+      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists. Also adds an optional `GenerateOptions` (`source?: \"auto\" | \"manual\"`, rung 3 seam) to `SessionTitle.Interface.generate` so an embedding host wrapper can distinguish explicit regeneration from automatic turn-1 generation without changing upstream behavior."
     },
     "packages/core/src/session/compaction.ts": {
       "rung": 4,
@@ -489,7 +565,7 @@
     },
     "packages/tui/src/routes/session/index.tsx": {
       "rung": 4,
-      "seam": "The production transcript has no plugin renderer slot for assistant footers, token usage rows, or intermediate step labels. Narrow call-outs render Kilo-owned actual-route components while preserving requested Auto identity and upstream rendering. The same closed tool renderers need three transcript behaviors that upstream does not expose: a dismissed question summary, a moved label for a renamed patch target, and a live child line for a subagent with its current tool, retry, tool count, and duration. The Kilo Swarm board_read and board_post tools render through a Kilo-owned BoardTool (packages/tui/src/kilocode/board-tool.tsx) from one import and one Match call-out. No tool renderer hook or generic knob reaches these rows. Browser tool rows (feature `browser`) mask typed text: the tool props, the Code Mode call rows, the subagent live child line and the expanded turn-token table (`turnTokenToolSummary`, exported for its test) pass the input through the Kilo-owned `browserDisplayInput`/`browserDisplayCalls`/`browserDisplayText` (packages/tui/src/kilocode/browser-display.ts), the live child line also leaves out the keys in `ROW_INPUT_OMIT` (Code Mode's `code`, whose program can type text inline), and the turn-token table shows no input at all for Code Mode's own tool (`ROW_PROGRAM_TOOL`, whose whole input is that program, streaming or not), because no renderer hook sees a row's input before it is drawn. Auto-accept mode (feature `sandbox`) replies `once` to every pending permission request in this route and hides the prompt; a request whose metadata sets `interactive: true` (a Kilo sandbox escalation, a sensitive browser step) must still be answered by a person, as `run --auto` already enforces. The auto-approve effect, the prompted list and the tool-row highlight call the Kilo-owned `requiresPerson` predicate (packages/tui/src/kilocode/permission-mode.ts) so the three cannot drift. The TUI plugin API has no hook into this route's permission replies or prompt selection (rung 1), the host cannot reach the TUI process (rung 2), and an inline generic check would repeat the same condition three times (rung 3). Only this route knows when it seeds a resumed --prompt; neither the host nor a plugin can defer that one-shot submission until the saved model appears. Two Match call-outs (assistant footer and idle execution error) plus one import (+3 marked lines) render Kilo-owned `KiloErrorBlock` (`packages/tui/src/kilocode/kilo-errors.tsx`) when the Kilo Gateway rejects a stored credential (`401 INVALID_TOKEN`) or returns a Kilo sign-in/sign-up code, showing `/connect` and `kilo auth login` hints instead of a generic error line; no TUI plugin hook reaches transcript error rendering and non-Kilo errors fall through unchanged."
+      "seam": "The production transcript has no plugin renderer slot for assistant footers, token usage rows, or intermediate step labels. Narrow call-outs render Kilo-owned actual-route components while preserving requested Auto identity and upstream rendering. The same closed tool renderers need three transcript behaviors that upstream does not expose: a dismissed question summary, a moved label for a renamed patch target, and a live child line for a subagent with its current tool, retry, tool count, and duration. The Kilo Swarm board_read and board_post tools render through a Kilo-owned BoardTool (packages/tui/src/kilocode/board-tool.tsx) from one import and one Match call-out. No tool renderer hook or generic knob reaches these rows. Browser tool rows (feature `browser`) mask typed text: the tool props, the Code Mode call rows, the subagent live child line and the expanded turn-token table (`turnTokenToolSummary`, exported for its test) pass the input through the Kilo-owned `browserDisplayInput`/`browserDisplayCalls`/`browserDisplayText` (packages/tui/src/kilocode/browser-display.ts), the live child line also leaves out the keys in `ROW_INPUT_OMIT` (Code Mode's `code`, whose program can type text inline), and the turn-token table shows no input at all for Code Mode's own tool (`ROW_PROGRAM_TOOL`, whose whole input is that program, streaming or not), because no renderer hook sees a row's input before it is drawn. Auto-accept mode (feature `sandbox`) replies `once` to every pending permission request in this route and hides the prompt; a request whose metadata sets `interactive: true` (a Kilo sandbox escalation, a sensitive browser step) must still be answered by a person, as `run --auto` already enforces. The auto-approve effect, the prompted list and the tool-row highlight call the Kilo-owned `requiresPerson` predicate (packages/tui/src/kilocode/permission-mode.ts) so the three cannot drift. The TUI plugin API has no hook into this route's permission replies or prompt selection (rung 1), the host cannot reach the TUI process (rung 2), and an inline generic check would repeat the same condition three times (rung 3). Only this route knows when it seeds a resumed --prompt; neither the host nor a plugin can defer that one-shot submission until the saved model appears. Two Match call-outs (assistant footer and idle execution error) plus one import (+3 marked lines) render Kilo-owned `KiloErrorBlock` (`packages/tui/src/kilocode/kilo-errors.tsx`) when the Kilo Gateway rejects a stored credential (`401 INVALID_TOKEN`) or returns a Kilo sign-in/sign-up code, showing `/connect` and `kilo account login` hints instead of a generic error line; no TUI plugin hook reaches transcript error rendering and non-Kilo errors fall through unchanged."
     },
     "packages/tui/src/routes/session/group-view.tsx": {
       "rung": 4,
@@ -521,7 +597,7 @@
     },
     "packages/plugin/src/effect/session.ts": {
       "rung": 3,
-      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. Both are generic type-only hooks with no Kilo values."
+      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values."
     },
     "packages/core/src/session/model-request.ts": {
       "rung": 3,
@@ -553,7 +629,7 @@
     },
     "packages/core/src/permission.ts": {
       "rung": 3,
-      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change."
+      "seam": "Passes the rules the effect was evaluated against (configured plus project saved rules) and the active unattended rules to the existing permission evaluate hook. The hook event carries only the computed effect, and the plugin API cannot read saved rules or the unattended state, so a hook cannot tell an exact saved approval from a wildcard one. Replacing Permission.node would mirror the whole service for two read-only fields. Upstream behavior does not change. A second addition re-evaluates the permission once an approval settles, so a policy that changed or expired while the prompt was pending denies the call instead of executing under a stale approval. A third re-evaluates a pending prompt before an `always` reply persists its project rule, so a policy switch, expiry, or live denial blocks the request with BlockedError, saves no rule, and leaves sibling prompts pending."
     },
     "packages/plugin/src/effect/permission.ts": {
       "rung": 3,
@@ -680,7 +756,7 @@
     },
     "packages/server/src/handlers/session.ts": {
       "rung": 3,
-      "seam": "Forward the `steer` query parameter to `Session.interrupt`. The handler owns the endpoint input and no plugin hook sees it; omitted, the call is unchanged."
+      "seam": "Forward the `steer` query parameter to `Session.interrupt` and `{ source: \"manual\" }` to `SessionTitle.Service.generate` on explicit `{ title: \"\" }` regeneration. The handler owns the endpoint input and no plugin hook sees it; omitted, both calls are unchanged."
     },
     "packages/core/src/plugin.ts": {
       "rung": 3,
@@ -768,7 +844,7 @@
     },
     "packages/protocol/src/groups/integration.ts": {
       "rung": 4,
-      "seam": "The generated HTTP group adds the held-confirmation route, explicit reconnect selector and local-peer error. A shared endpoint factory derives the released switch-off document without those additions. A plugin cannot add or substitute generated endpoint schemas."
+      "seam": "The generated HTTP group adds the held-confirmation route, explicit reconnect selector and local-peer error: ForbiddenError is declared on the whole managed OAuth surface (connect, status, complete, confirm, cancel) so generated clients surface the local-peer refusal typed. A shared endpoint factory derives the released switch-off document without the confirmation additions. A plugin cannot add or substitute generated endpoint schemas."
     },
     "packages/server/src/api.ts": {
       "rung": 4,
@@ -780,7 +856,11 @@
     },
     "packages/server/src/routes.ts": {
       "rung": 4,
-      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document."
+      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document. Embedded composition also provides the explicit in-process local-account trust (`InProcessLocalAccountPeer`, default false) that network compositions never get; only the routes composition knows whether requests can cross a network boundary."
+    },
+    "packages/protocol/src/groups/rpc.ts": {
+      "rung": 4,
+      "seam": "`rpc.call` declares ForbiddenError so the generated SDK surfaces the managed account dispatch's local-peer refusal as a typed error instead of an unexpected status. The refusal decision lives in the server handler; a plugin cannot extend the shared endpoint error schema."
     }
   }
 }

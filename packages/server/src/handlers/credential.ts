@@ -50,12 +50,8 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
           const credential = yield* Credential.Service
           // kilocode_change start - managed-account: never expose a stored credential a plugin owns
           const integrations = yield* integrationService
-          const all = yield* credential.all()
-          const hidden = new Set<Integration.ID>()
-          for (const integrationID of new Set(all.map((item) => item.integrationID))) {
-            if (yield* integrations.managed(integrationID)) hidden.add(integrationID)
-          }
-          return { data: entries(all.filter((item) => !hidden.has(item.integrationID))) }
+          const hidden = yield* integrations.managedIDs
+          return { data: entries(yield* credential.all(hidden)) }
           // kilocode_change end
         }),
       )
