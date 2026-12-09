@@ -1,3 +1,4 @@
+# kilocode_change - new file
 # Caller: docs-build.yml (publish). The policy pins repository, ref, environment and workflow ref, so
 # the exchanged token opens only the one Vercel project this job deploys.
 name: "Vercel OIDC token"

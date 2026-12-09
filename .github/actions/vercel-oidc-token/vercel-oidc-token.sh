@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# kilocode_change - new file
 #
 # Exchanges this job's GitHub OIDC token for a short-lived Vercel CLI token through one Vercel OIDC
 # policy (RFC 8693 token exchange), masks the token, and sets it as the `token` output. See

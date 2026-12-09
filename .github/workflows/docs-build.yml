@@ -5,11 +5,17 @@ on:
     branches: [main]
     paths:
       - "packages/kilo-docs/**"
+      - "package.json" # kilocode_change
+      - "bun.lock" # kilocode_change
+      - "turbo.json" # kilocode_change
       - ".github/workflows/docs-build.yml" # kilocode_change
       - ".github/actions/vercel-oidc-token/**" # kilocode_change
   pull_request:
     paths:
       - "packages/kilo-docs/**"
+      - "package.json" # kilocode_change
+      - "bun.lock" # kilocode_change
+      - "turbo.json" # kilocode_change
       - ".github/workflows/docs-build.yml" # kilocode_change
       - ".github/actions/vercel-oidc-token/**" # kilocode_change
   workflow_dispatch:
@@ -17,6 +23,18 @@ on:
 # kilocode_change start
 permissions:
   contents: read
+# kilocode_change end
+
+# kilocode_change start
+# One production publish at a time. Only main pushes and dispatches share the
+# production group; a pull request run gets its own group, so it never queues
+# behind or evicts a pending production publish.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+    github.ref == 'refs/heads/main' && 'production-vercel-docs' ||
+    format('docs-build-{0}', github.run_id) }}
+  cancel-in-progress: false
 # kilocode_change end
 
 jobs:
@@ -49,14 +67,10 @@ jobs:
       github.repository_id == '946087422' &&
       github.repository_owner_id == '201822503' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.run_attempt == '1'
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04-8core-x64
     timeout-minutes: 30
     environment: production-vercel-docs
-    concurrency:
-      group: production-vercel-docs
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -82,7 +96,7 @@ jobs:
           [[ "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]]
           git diff --quiet HEAD --
           git fetch --no-tags --depth=1 https://github.com/Kilo-Org/kilocode.git refs/heads/main
-          if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml .github/actions/vercel-oidc-token; then
+          if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml .github/actions/vercel-oidc-token package.json bun.lock turbo.json; then
             echo 'current=true' >> "$GITHUB_OUTPUT"
           else
             echo 'Newer docs, workflow or action changes on main; skipping this deployment.'
@@ -96,6 +110,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docs-src"
           git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$RUNNER_TEMP/docs-src"
+          # The deployed copy carries its own commit so both public hosts can be
+          # proven to serve this exact build, not a stale one.
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/docs-src/packages/kilo-docs/public/kilo-commit.txt"
 
       # Same CLI version as Kilo-Org/cloud; verify the registry tarball before extracting just its
       # executable. No npm install in the credentialed job, and the binary stays off PATH.
@@ -184,15 +201,31 @@ jobs:
             sleep 10
           done
           for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
-            code=''
-            for attempt in 1 2 3; do
-              code=$(curl -q --silent --show-error --proto '=https' --max-time 30 \
-                -o /dev/null -w '%{http_code}' "$url" || true)
-              [[ "$code" == 200 ]] && break
-              [[ $attempt -lt 3 ]] && sleep 5
+            served=false
+            for attempt in 1 2 3 4 5 6; do
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 30 -o /dev/null "$url"; then
+                served=true
+                break
+              fi
+              if [[ $attempt -lt 6 ]]; then sleep 10; fi
             done
-            if [[ "$code" != 200 ]]; then
-              echo "::error::$url returned HTTP ${code:-none}"
+            if [[ "$served" != true ]]; then
+              echo "::error::$url did not load"
+              exit 1
+            fi
+          done
+          for url in https://kilocode-docs.vercel.app/docs/kilo-commit.txt https://kilo.ai/docs/kilo-commit.txt; do
+            matched=false
+            for attempt in 1 2 3 4 5 6; do
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 30 -o "$tmp/commit.txt" "$url" &&
+                [[ "$(tr -d '[:space:]' < "$tmp/commit.txt")" == "$GITHUB_SHA" ]]; then
+                matched=true
+                break
+              fi
+              if [[ $attempt -lt 6 ]]; then sleep 10; fi
+            done
+            if [[ "$matched" != true ]]; then
+              echo "::error::$url does not serve this commit"
               exit 1
             fi
           done

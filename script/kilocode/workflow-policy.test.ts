@@ -114,8 +114,19 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
 
 test("docs publishing is keyless and confined to the publish job", () => {
   const docs = readFileSync(new URL("docs-build.yml", workflows), "utf8")
-  const { jobs } = Bun.YAML.parse(docs) as {
-    jobs: Record<string, { "runs-on"?: string; permissions?: Record<string, string>; steps?: Step[] }>
+  const { on, concurrency, jobs } = Bun.YAML.parse(docs) as {
+    on: { push?: { paths?: string[] }; pull_request?: { paths?: string[] } }
+    concurrency: { group?: string; "cancel-in-progress"?: boolean }
+    jobs: Record<
+      string,
+      {
+        if?: string
+        concurrency?: unknown
+        "runs-on"?: string
+        permissions?: Record<string, string>
+        steps?: Step[]
+      }
+    >
   }
   const tokenJobs = Object.entries(jobs)
     .filter(([, job]) => "id-token" in (job.permissions ?? {}))
@@ -133,4 +144,19 @@ test("docs publishing is keyless and confined to the publish job", () => {
   expect(JSON.parse(readFileSync(new URL("../../packages/kilo-docs/vercel.json", import.meta.url), "utf8"))).toEqual({
     git: { deploymentEnabled: { main: false } },
   })
+  // One production publish at a time, and a pull request run must never queue behind or evict a
+  // pending production publish: only main pushes and dispatches share the production group.
+  expect(concurrency.group).toContain("'production-vercel-docs'")
+  expect(concurrency.group).toContain("format('docs-build-{0}', github.run_id)")
+  expect(concurrency["cancel-in-progress"]).toBe(false)
+  expect(jobs.publish.concurrency).toBeUndefined()
+  // A re-run of a failed publish is allowed; the revision gate still skips superseded commits.
+  expect(jobs.publish.if).not.toContain("run_attempt")
+  // Root build inputs change the deployed site, so they must trigger and supersede a publish.
+  for (const input of ["package.json", "bun.lock", "turbo.json"]) {
+    expect(on.push?.paths).toContain(input)
+    expect(on.pull_request?.paths).toContain(input)
+  }
+  const revision = jobs.publish.steps?.find((step) => step.id === "revision")?.run ?? ""
+  expect(revision).toContain("package.json bun.lock turbo.json")
 })
