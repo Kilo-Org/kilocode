@@ -83,7 +83,7 @@ async function page(stream: Readable, value: ReadToolFileSystem.PageInput, signa
     stream.destroy()
   }
   const kept = recent.slice(-keep)
-  const result = (start: number): ReadToolFileSystem.TextContent => ({
+  const result = (start: number): ReadToolFileSystem.TextPage => ({
     type: "text",
     content: lines.join("\n"),
     offset: Math.max(1, start),

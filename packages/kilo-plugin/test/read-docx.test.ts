@@ -55,7 +55,7 @@ const document = async (paragraphs: string[], extra = "") => {
   return writer.close()
 }
 
-const text = (value: ReadToolFileSystem.Output) => {
+const text = (value: ReadToolFileSystem.TextPage | ReadToolFileSystem.DirectoryContent | ReadToolFileSystem.Media) => {
   if (value.type !== "text") throw new Error(`expected a text page, got ${value.type}`)
   return value
 }

@@ -8,6 +8,7 @@ import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-
 import { createConnectionMetadata, type ConnectionMetadata } from "./connection-metadata"
 import { toFailure, type Failure } from "./error"
 import type { events } from "./events"
+import { listDirectorySessions } from "./history-directory"
 import { createKiloCatalog, failureNeedsSignIn } from "./kilo-catalog"
 import { createKiloModels } from "./kilo-models"
 import { createModelDrafts } from "./model-draft"
@@ -144,10 +145,9 @@ export function createV2Scope(input: {
     clearTimeout(state.retry)
     state.listed = true
     setLoading(true)
-    state.pending = api.session
-      .list({ directory, parentID: null, order: "desc", limit: 50 })
-      .then((response) => {
-        response.data.forEach(data.session.remember)
+    state.pending = listDirectorySessions(api, directory)
+      .then((sessions) => {
+        sessions.forEach(data.session.remember)
         // Clear the failure this list reported, not one a later action owns.
         const reported = state.reported
         if (reported === undefined) return

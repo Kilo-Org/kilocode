@@ -2,22 +2,26 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 209,
-    "markedLines": 5343,
-    "unmarkedLines": 897,
+    "markedLines": 5307,
+    "unmarkedLines": 896,
     "deletedFiles": 0
   },
   "files": {
+    "packages/core/src/config/plugin/skill.ts": {
+      "rung": 3,
+      "seam": "Allow a host to invalidate this location's cached manifest scan before its next config update. The public skill editor only reloads registered transforms; neither it nor the host controls the config plugin's cached source list. The Kilo removal RPC invalidates only after deleting the manifest, including when file watching is disabled. Other updates retain upstream's unchanged-source fast path."
+    },
+    "packages/tui/src/util/connected-provider.ts": {
+      "rung": 3,
+      "seam": "The host supplies an additional keyless provider ID for onboarding and model selection. A catalog of anonymous models does not prove a connection; actual integration connections still count first. Neither a server plugin nor the picker alone controls this shared TUI decision. Without a host override the upstream check is unchanged."
+    },
+    "packages/tui/test/util/connected-provider.test.ts": {
+      "rung": 4,
+      "seam": "Regression case for the host keyless-provider seam: a listed Kilo catalog alone is not connected, while a Gateway credential or an additional config-only provider still counts. Upstream cases are unchanged."
+    },
     "packages/server/test/persistent-pty.test.ts": {
       "rung": 4,
       "seam": "Test-only synchronization: the client sees the attached process exit before the daemon removes its terminal. Await the removal event for that terminal before asserting the final list; listing while actor shutdown is in flight can fail in the pinned @opencode/pty 0.6.0 binary. No runtime change or retry."
-    },
-    "packages/core/test/mcp.test.ts": {
-      "rung": 4,
-      "seam": "Test-only backport of upstream 292cb5a1647: release failed stream opens after advancing the test clock so an HTTP reply cannot race the reconnect delay assertion. Drop the patch when syncing v2.4.1."
-    },
-    "packages/core/test/tool-execute.test.ts": {
-      "rung": 4,
-      "seam": "Backport of the upstream 804b0f23065 regression assertion: rebuilding a Code Mode inventory using the same schema identity must not convert it a second time. Remove the marker when syncing v2.4.3."
     },
     "packages/tui/src/context/prompt.tsx": {
       "rung": 3,
@@ -319,7 +323,7 @@
       "rung": 3,
       "seam": "Keep the failing credential fixture compatible with integration-scoped cleanup without performing it."
     },
-    "packages/core/test/mcp-oauth.test.ts": {
+    "packages/core/test/mcp/oauth.test.ts": {
       "rung": 3,
       "seam": "Keep the shared MCP credential fixture compatible with integration-scoped cleanup without performing it."
     },
@@ -353,7 +357,7 @@
     },
     "packages/core/src/tool.ts": {
       "rung": 3,
-      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged."
+      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged. Nested calls use the same offered set when the host hides execute; a tool available only through Code Mode is not offered in that snapshot."
     },
     "packages/core/src/session/context.ts": {
       "rung": 3,
@@ -377,7 +381,7 @@
     },
     "packages/core/src/tool/runtime.ts": {
       "rung": 4,
-      "seam": "Startup: backport upstream 804b0f23065 until v2.4.3. Repeated registry builds re-convert identical tool schemas as the sandbox wraps tools. Plugins cannot cache the conversion performed by register(). Defect fix: Zod 4.6+ (pinned 4.6.7) emits the non-standard JSON Schema formats `starts_with`, `ends_with` and `includes` next to the equivalent `pattern`, and strict providers reject tool schemas that carry them. The marked block passes the Kilo-owned Zod `override` (`core/src/kilocode/tool/zod-format.ts`) to both Zod conversions in `standardJsonSchema`: Standard JSON Schema `libraryOptions` (Zod vendor only) and the `toJSONSchema` fallback (zod/mini). `pattern` and standard formats stay; Effect Schema and raw JSON Schema tools are untouched. No lower rung: the conversion runs inside the tool runtime when definitions are derived, after every tool editor transform, so a plugin cannot reach every Zod tool (including third-party plugin tools registered later), and request-body hooks would be per-protocol and miss WebSocket transports. Upstream `dev` has the same defect; the block goes away when upstream fixes it. Raises files 124 to 125 and markedLines 2105 to 2112 (7 lines: import plus the 6-line block)."
+      "seam": "Defect fix: Zod 4.6+ (pinned 4.6.7) emits the non-standard JSON Schema formats `starts_with`, `ends_with` and `includes` next to the equivalent `pattern`, and strict providers reject tool schemas that carry them. The marked block passes the Kilo-owned Zod `override` (`core/src/kilocode/tool/zod-format.ts`) to both Zod conversions in `standardJsonSchema`: Standard JSON Schema `libraryOptions` (Zod vendor only) and the `toJSONSchema` fallback (zod/mini). `pattern` and standard formats stay; Effect Schema and raw JSON Schema tools are untouched. No lower rung: the conversion runs inside the tool runtime when definitions are derived, after every tool editor transform, so a plugin cannot reach every Zod tool (including third-party plugin tools registered later), and request-body hooks would be per-protocol and miss WebSocket transports. Upstream `dev` has the same defect; the block goes away when upstream fixes it. Raises files 124 to 125 and markedLines 2105 to 2112 (7 lines: import plus the 6-line block)."
     },
     "packages/core/src/tool/plugin/patch.ts": {
       "rung": 4,
@@ -712,7 +716,7 @@
     },
     "packages/patchmark/test/slow-inputs.test.ts": {
       "rung": 4,
-      "seam": "Kilo CI stability: the 1 MB one-char-at-a-time streaming test keeps its deterministic scan-work assertion, but the wall-clock timeout in the same test is upstream's default, and Windows CI runners crossed it at ~18 s against a 15 s ceiling. The input is reduced to 256 KB, which keeps the identical constant-work-per-character bound, and the timeout is raised to 60 s as a guard for catastrophic regressions only. No seam: bun's per-test timeout and the payload size are inside an upstream test file, and the test suite belongs to the upstream package that Kilo cannot replace (inline patch, option 4). The slow-input linear-time bounds are also Kilo's: they compare one shape at two sizes instead of timing a fixed input, and the blockquote shape counts characters read through `charCodeAt` because a wall-clock ratio there measures the collector. The 58 marked lines this file adds raise only the markedLines budget from 2773 to 2831 (53 for the bounds, 5 for the streamed-table split and the wording fixes that followed review); file, unmarked-line and deletion budgets are unchanged."
+      "seam": "Kilo CI stability: the one-char-at-a-time streaming test uses 256 KB and a 60 s catastrophic timeout but keeps the upstream constant-work-per-character bound. Kilo's other slow-input bounds compare the same shape at two sizes or count source reads directly. The full-table test averages repeated parses per CPU sample so coarse Windows ticks cannot round the small parse down to zero; its 4x input step and 8x growth ceiling are unchanged. These are assertions and inputs in the package's own test harness: no plugin or host seam can set them."
     },
     "packages/server/test/artifact.test.ts": {
       "rung": 4,
@@ -774,17 +778,13 @@
       "rung": 4,
       "seam": "Kilo TUI tests mount the provider tree piecemeal. Upstream's DataProvider now requires ConfigProvider, so the shared fixture supplies a resolved default. A test fixture has no product seam to expose, and the Kilo tests cannot mount the full app shell."
     },
-    "packages/client/test/fixture/service-timing.ts": {
-      "rung": 3,
-      "seam": "The shared service-timing fixture's `accelerate` takes an optional overrides object, so one probe can use a budget other than the accelerated 100 ms. A health probe is not a speed knob: at 100 ms a busy runner made a healthy replacement look unresponsive. Calls that pass no overrides behave exactly as before. No seam: the helper that wraps `Service.ensure`/`Service.stop` is a literal in the shared fixture, and only the caller that needs a longer probe can ask for it."
-    },
     "packages/client/test/promise-service.test.ts": {
       "rung": 4,
       "seam": "The handoff-recovery test uses a 2 s probe for a healthy replacement instead of the accelerated 100 ms budget. The eviction test counts probes at the calling client and runs an early contender that cannot claim an occupied registration, matching the real servers' port contention. These fixture choices belong to the shared lifecycle test."
     },
     "packages/client/test/service.test.ts": {
       "rung": 4,
-      "seam": "The Effect eviction test observes the three probes at the caller and starts an early contender that cannot claim an occupied registration. The fixture and timing are selected at the call site of the shared lifecycle test; the Kilo helpers leave production service behavior unchanged."
+      "seam": "The Effect eviction test observes the three probes at the caller and starts an early contender that cannot claim an occupied registration. The slow-winner test holds both contenders alive until it releases the winner, so its exact count measures concurrent probes. Only the shared lifecycle test can coordinate these fixtures; production service behavior is unchanged."
     },
     "packages/merman/src/state/diagram.test.ts": {
       "rung": 4,

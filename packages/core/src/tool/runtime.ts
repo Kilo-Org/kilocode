@@ -58,7 +58,7 @@ export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool
     )
     const outputSchema = overrides?.output ?? tool.output
     if (outputSchema === undefined) {
-      if ("output" in result) return yield* Effect.die("Tool result declared output without an output schema")
+      if ("output" in result) return yield* Effect.die(new Error("Tool result declared output without an output schema"))
       return {
         output: undefined,
         content: normalizeContent(result.content),
@@ -167,7 +167,6 @@ const validateStandard = (
     }),
   )
 
-// kilocode_change start - startup: backport upstream 804b0f23065 until the v2.4.3 sync
 // Tool lists are rebuilt on every config change in every Location, so convert each schema once.
 const inputJsonSchemas = new WeakMap<object, JsonSchema.JsonSchema>()
 const outputJsonSchemas = new WeakMap<object, JsonSchema.JsonSchema>()
@@ -191,8 +190,6 @@ const outputJsonSchema = (schema: Tool.ValueSchema<any>): JsonSchema.JsonSchema 
   if (isStandardSchema(schema)) return cached(outputJsonSchemas, schema, () => standardJsonSchema(schema, "output"))
   return Schema.isSchema(schema) ? cached(outputJsonSchemas, schema, () => toJsonSchema(schema)) : schema
 }
-
-// kilocode_change end
 
 const standardJsonSchema = (schema: StandardSchemaV1<any, any>, io: "input" | "output"): JsonSchema.JsonSchema => {
   // kilocode_change start - tool-schema-format: drop Zod 4.6 non-standard formats
