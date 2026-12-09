@@ -309,6 +309,23 @@ test("offers a retry when the issuer context is unavailable", async () => {
   }
 })
 
+test("stops without a retry when the profile read rejects the sign-in", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    profileRejected: true,
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    expect(flow.toast()?.message).toContain("Kilo rejected your sign-in")
+    expect(flow.app.captureCharFrame()).not.toContain("Couldn't load Kilo accounts")
+    await Bun.sleep(50)
+    expect(flow.done()).toBe(0)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
 test("does not offer a retry when Kilo rejects the sign-in", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
@@ -637,6 +654,7 @@ async function renderConnect(input: {
   }
   nextVersion?: string
   profileFailures?: number
+  profileRejected?: boolean
   profileHold?: Promise<void>
   set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted" | "stale"
   hold?: Promise<void>
@@ -711,6 +729,8 @@ async function renderConnect(input: {
       calls.push({ path: url.pathname, body: undefined })
       if (profiles <= (input.profileFailures ?? 0))
         return json({ _tag: "RpcError", type: "failed", message: "profile unavailable" }, { status: 400 })
+      if (input.profileRejected)
+        return json({ _tag: "RpcError", type: "unauthorized", message: "Invalid token" }, { status: 400 })
       if (profiles > 1 && input.profileHold) await input.profileHold
       return json({
         output:

@@ -198,8 +198,18 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
         })
         stop()
       },
-      () => {
-        if (!disposed && generation === loadGeneration) setLoadError(true)
+      (cause: unknown) => {
+        if (disposed || generation !== loadGeneration) return
+        // A rejected credential needs a new sign-in, not a retry.
+        if (isRecord(cause) && cause.type === "unauthorized") {
+          toast.show({
+            variant: "error",
+            message: "Kilo rejected your sign-in. Log out and sign in again.",
+          })
+          stop()
+          return
+        }
+        setLoadError(true)
       },
     )
   }
