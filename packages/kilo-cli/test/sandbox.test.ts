@@ -14,7 +14,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readlink, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { SandboxStore } from "../../kilo-plugin/src/sandbox/store"
@@ -178,10 +178,13 @@ test.skipIf(
     process.env.KILO_REQUIRE_LINUX_SANDBOX !== "1" &&
     !backendSupport({ mode: "deny", allowedHosts: [] }).available,
 )(
-  "the process daemon runs the hosted shell tool inside the OS sandbox",
+  "the hosted shell completes its command inside the OS sandbox",
   boot(
     async ({ client, directory, context }) => {
-      const command = "cat placeholder.txt"
+      const linux = process.platform === "linux"
+      const command = linux
+        ? "readlink /proc/self/ns/pid /proc/self/ns/net && findmnt -rn -o VFS-OPTIONS -T .git && cat placeholder.txt"
+        : "cat placeholder.txt"
       const session = await client.session.create({
         location: { directory },
         permissions: [{ action: "shell", resource: "*", effect: "allow" }],
@@ -206,25 +209,34 @@ test.skipIf(
             })
           }).pipe(Effect.provide(locations.get(location))),
         )
-        expect(result.output).toMatchObject({ exitCode: 0, output: "hello" })
-
-        // The daemon records what it actually launched; status or tool output alone also passes for a host shell.
         const pipes = await Effect.runPromise(daemon.listPipes())
+        if (linux) {
+          expect(result.output).toMatchObject({ exitCode: 0, output: expect.any(String) })
+          const output = (result.output as { output: string }).output.split("\n")
+          expect(output).toEqual([
+            expect.stringMatching(/^pid:\[\d+\]$/),
+            expect.stringMatching(/^net:\[\d+\]$/),
+            expect.any(String),
+            "hello",
+          ])
+          expect(output[0]).not.toBe(await readlink("/proc/self/ns/pid"))
+          expect(output[1]).not.toBe(await readlink("/proc/self/ns/net"))
+          expect(output[2]!.split(",")).toContain("ro")
+          expect(pipes).toHaveLength(0)
+          return
+        }
+        expect(result.output).toMatchObject({ exitCode: 0, output: "hello" })
+        // On macOS inspect the daemon's actual Seatbelt launch, not just the tool's output.
         expect(pipes).toHaveLength(1)
         const pipe = pipes[0]!
         expect(pipe).toMatchObject({ cwd: location.directory, lifecycle: { status: "exited", exitCode: 0 } })
         expect(pipe.command).toContain(command)
-        if (process.platform === "darwin") {
-          const [program, flag, profile] = pipe.command
-          expect(program).toBe("/usr/bin/sandbox-exec")
-          expect(flag).toBe("-p")
-          expect(profile).toContain("(deny default)")
-          const writable = pipe.command.flatMap((arg) => /^-DALLOW_WRITE_\d+=(.*)$/.exec(arg)?.[1] ?? [])
-          expect(writable).toContain(location.directory)
-          return
-        }
-        expect(pipe.command).toEqual(expect.arrayContaining(["--unshare-pid", "--unshare-net"]))
-        expect(pipe.command.join("\0")).toContain(["--bind", location.directory, location.directory].join("\0"))
+        const [program, flag, profile] = pipe.command
+        expect(program).toBe("/usr/bin/sandbox-exec")
+        expect(flag).toBe("-p")
+        expect(profile).toContain("(deny default)")
+        const writable = pipe.command.flatMap((arg) => /^-DALLOW_WRITE_\d+=(.*)$/.exec(arg)?.[1] ?? [])
+        expect(writable).toContain(location.directory)
       } finally {
         await Effect.runPromise(daemon.shutdown())
       }

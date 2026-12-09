@@ -94,8 +94,14 @@ function decorateDaemon(base: PersistentPty.Interface): PersistentPty.Interface 
         if (yield* enabled) return yield* new PersistentPty.RequestError({ message: "Missing sandbox launch" })
         return yield* base.createPipe(input)
       }
-      const context = take(token)
+      const context = launches.get(token)
       if (!context) return yield* new PersistentPty.RequestError({ message: "Unknown sandbox launch" })
+      // On Linux --die-with-parent tracks the spawning thread. The daemon's per-request thread exits
+      // after createPipe replies, even while the daemon is healthy. Leave the token for the confined
+      // local spawner, whose parent lives for the duration of the command.
+      if (process.platform === "linux" && (yield* enabled.pipe(Effect.provideContext(context))))
+        return yield* new PersistentPty.UnavailableError({ message: "Bubblewrap requires a stable parent" })
+      release(token)
       const launch = yield* prepare({
         command: input.program,
         args: input.args,
