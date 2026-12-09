@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { randomUUID } from "node:crypto"
 import { constants, lstatSync } from "node:fs"
-import { lstat, mkdir, open } from "node:fs/promises"
+import { lstat, mkdir, open, rename } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
@@ -25,7 +25,42 @@ const Metadata = z.object({
   backend: z.enum(["native", "file"]).nullable().default(null),
 })
 
+const foreignBackends: string[] = ["keyring", "mac-keychain", "windows-credential-manager"]
+
+/**
+ * A metadata row written by a pre-isolation v2 preview build, which shared this file but wrote
+ * backend names and revoking values v1 never writes. Valid v1 rows (backend null, "native", or
+ * "file", and revoking 0 or 1) never match.
+ */
+function isForeignV2Row(row: unknown): boolean {
+  const parsed = z
+    .looseObject({ id: z.unknown().optional(), backend: z.unknown().optional(), revoking: z.unknown().optional() })
+    .safeParse(row)
+  if (!parsed.success || parsed.data.id !== 1) return false
+  const { backend, revoking } = parsed.data
+  return (typeof backend === "string" && foreignBackends.includes(backend)) || revoking === 2 || revoking === 3
+}
+
+/**
+ * Whether a metadata database was written by a pre-isolation v2 preview build, which shared
+ * this file but with its own schema: a `legacy_cleanup` column, a `mac_keychain_items` table,
+ * or an account row [isForeignV2Row] matches. A real v1 database never matches.
+ */
+function hasForeignV2Schema(db: Database): boolean {
+  if (db.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'legacy_cleanup'").get()) return true
+  if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mac_keychain_items'").get()) return true
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account'").get()) return false
+  const columns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('account')").all()
+  if (!columns.some((column) => column.name === "backend")) return false
+  return isForeignV2Row(db.query("SELECT * FROM account WHERE id = 1").get())
+}
+
+function openReadonly(path: string) {
+  return new Database(path, { readonly: true })
+}
+
 function accountVersion(row: unknown): string | null {
+  if (isForeignV2Row(row)) return null
   const { handle, revoking } = Metadata.parse(row)
   return handle && revoking ? `revoking:${handle}` : handle
 }
@@ -91,7 +126,8 @@ export function accountStoreVersion(dir: string, env: Environment): string | nul
       throw new AccountError("Kilo account metadata is not private", "store_unavailable")
     }
   }
-  using metadata = new Database(file, { readonly: true })
+  using metadata = openReadonly(file)
+  if (hasForeignV2Schema(metadata)) return null
   return accountVersion(metadata.query("SELECT * FROM account WHERE id = 1").get())
 }
 
@@ -110,6 +146,28 @@ async function privateMetadata(path: string) {
   ) {
     throw new AccountError("Kilo account metadata is not private", "store_unavailable")
   }
+}
+
+/**
+ * Move a pre-isolation v2 preview metadata database (and its sidecars) aside untouched under a
+ * quarantine name, so v1 can start from a fresh store without discarding the preview's
+ * revocation metadata. Only a foreign schema is quarantined; a v1 database is left exactly
+ * as found. The caller holds the account lock, so no other process can race the rename.
+ */
+async function quarantineForeignMetadata(path: string) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.size === 0) return
+  const foreign = (() => {
+    using db = openReadonly(path)
+    return hasForeignV2Schema(db)
+  })()
+  if (!foreign) return
+  const target = `${path}.v2-quarantine.${Date.now()}`
+  await rename(path, target)
+  for (const suffix of ["-wal", "-shm"]) {
+    await rename(path + suffix, target + suffix).catch(() => undefined)
+  }
+  await protect(path)
 }
 
 export async function withAccountStore<T>(
@@ -142,6 +200,7 @@ export async function withAccountStore<T>(
     // Keep the lifetime lock separate from metadata so pointer commits never release it.
     const metadataPath = join(dir, env + ".keyring.sqlite")
     await privateMetadata(metadataPath)
+    await quarantineForeignMetadata(metadataPath)
     await protect(metadataPath)
     using metadata = new Database(metadataPath)
     metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
@@ -171,6 +230,11 @@ export async function withAccountStore<T>(
     if (!metadata.query("SELECT 1 FROM pragma_table_info('policy_revocations') WHERE name = 'publication_version'").get()) {
       metadata.run("ALTER TABLE policy_revocations ADD COLUMN publication_version TEXT")
     }
+    // A foreign-backend row in an otherwise v1 database cannot be parsed by the custody
+    // schemas below; drop only those rows (a foreign-schema database was quarantined whole
+    // above, with its rows preserved).
+    metadata.run("DELETE FROM retired WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
+    metadata.run("DELETE FROM policy_revocations WHERE backend IS NOT NULL AND backend NOT IN ('native', 'file')")
     let factory = native
     let backendName: AccountBackend | null = null
     let chosenBackend: AccountBackend | undefined

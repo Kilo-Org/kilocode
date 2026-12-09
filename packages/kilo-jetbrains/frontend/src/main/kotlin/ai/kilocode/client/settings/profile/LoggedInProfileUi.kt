@@ -374,7 +374,9 @@ internal class LoggedInProfileUi(
         val keys: List<Pair<String?, String>> = (if (personal) listOf(null to KiloBundle.message("profile.personalAccount")) else emptyList()) +
                 orgs.map { it.id to it.name }
 
-        val target = keys.indexOfFirst { it.first == profile.currentOrgId }.takeIf { it >= 0 } ?: 0
+        // An unavailable context can carry neither organizations nor a personal account: the
+        // model is then empty, and deselecting (-1) is the only legal index left.
+        val target = if (keys.isEmpty()) -1 else keys.indexOfFirst { it.first == profile.currentOrgId }.takeIf { it >= 0 } ?: 0
 
         currentOrgId = profile.currentOrgId
 
