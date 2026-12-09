@@ -87,7 +87,7 @@ export function localBranchName(info: PRInfo): string {
   return info.headRefName
 }
 
-export function parseForEachRefOutput(raw: string): {
+export function parseForEachRefOutput(raw: string, qualifiedRemotes = false): {
   locals: Set<string>
   remotes: Set<string>
   dates: Map<string, string>
@@ -99,14 +99,14 @@ export function parseForEachRefOutput(raw: string): {
   for (const line of raw.split("\n")) {
     if (!line) continue
     const [ref, date] = line.split("\t")
-    if (ref.includes("HEAD")) continue
+    if (ref.endsWith("/HEAD")) continue
 
     if (ref.startsWith("refs/heads/")) {
       const name = ref.slice(11)
       locals.add(name)
       if (date && !dates.has(name)) dates.set(name, date)
-    } else if (ref.startsWith("refs/remotes/origin/")) {
-      const name = ref.slice(20)
+    } else if (ref.startsWith(qualifiedRemotes ? "refs/remotes/" : "refs/remotes/origin/")) {
+      const name = ref.slice(qualifiedRemotes ? "refs/remotes/".length : "refs/remotes/origin/".length)
       remotes.add(name)
       if (date && !dates.has(name)) dates.set(name, date)
     }

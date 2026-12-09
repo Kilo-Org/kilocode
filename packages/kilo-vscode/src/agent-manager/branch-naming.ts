@@ -1,7 +1,8 @@
 import type { OpenCodeClient } from "@opencode/client"
 import { KiloBranchNameRpc } from "@opencode/schema/kilocode/branch-name"
 import { semanticBranchName } from "./branch-name"
-import { remoteRef, type WorktreeStateManager } from "./WorktreeStateManager"
+import type { WorktreeStateManager } from "./WorktreeStateManager"
+import { remoteRef } from "./worktree-base"
 import type { WorktreeManager } from "./WorktreeManager"
 
 /** Maximum prompts considered for automatic naming before disarming. */
