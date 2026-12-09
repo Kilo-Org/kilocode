@@ -268,7 +268,7 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
     const policyRefresh = refreshOf(policySid)
     const displayed: unknown[] = []
     let opened = false
-    let recorded: PolicyGrant | undefined
+    let recorded: { policy: PolicyGrant; authorized: boolean } | undefined
     const oauth = client(
       "development",
       transport(async (request) => {
@@ -307,19 +307,21 @@ test.each(["match", "wrong-organization", "wrong-subject"] as const)(
         opened = true
       },
       signal,
-      async (policy) => {
-        recorded = policy
+      async (policy, authorized) => {
+        recorded = { policy, authorized }
       },
       "device",
     )
     if (binding !== "match") {
       await rejects(selected, { reason: binding === "wrong-subject" ? "account_mismatch" : "denied" })
-      expect(recorded?.sid).toBe(policySid)
+      expect(recorded?.policy.sid).toBe(policySid)
+      expect(recorded?.authorized).toBe(false)
     } else {
       const policy = await selected
       expect(policy.org).toBe(org)
       expect(policy.sid).toBe(policySid)
-      expect(recorded?.sid).toBe(policySid)
+      expect(recorded?.policy.sid).toBe(policySid)
+      expect(recorded?.authorized).toBe(true)
       expect((await oauth.policy(policy, signal)).expiresAt).toBeGreaterThan(Date.now())
     }
     expect(opened).toBe(false)
@@ -351,6 +353,25 @@ test.each([
   await rejects(oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, receive, "device"), { reason })
   expect(polls).toBe(1)
   expect(received).toBe(false)
+})
+
+test("browser organization selection reports an unavailable callback listener", async () => {
+  const org = randomUUID()
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+    async () => {},
+    async () => undefined,
+  )
+  await rejects(
+    oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, async () => {}),
+    /Kilo callback listener unavailable/,
+  )
+  expect(requests).toEqual([])
 })
 
 test("organization browser launch failure points at the organization device flow", async () => {

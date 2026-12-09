@@ -14,6 +14,7 @@ const PROFILE_SCOPE = "kilo-api:profile.read"
 const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const policyTokens = new Map<string, string>()
 let authorizing: PromiseWithResolvers<void> | undefined
+let authorizeRequests = 0
 
 const grants = new Map<string, { sub: string; sid: string; org?: string }>()
 const subjects = new Map<string, string>()
@@ -63,9 +64,12 @@ function startIssuer() {
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname
-      if (path === "/authorize" && authorizing) {
-        authorizing.resolve()
-        return new Response("Awaiting organization approval")
+      if (path === "/authorize") {
+        authorizeRequests++
+        if (authorizing) {
+          authorizing.resolve()
+          return new Response("Awaiting organization approval")
+        }
       }
       const form = new URLSearchParams(await req.text())
       if (path === "/device_authorization") {
@@ -384,7 +388,7 @@ linux("select-organization personal returns to the personal account", async () =
   }, fileCredentials(storeDir))
 }, 60_000)
 
-async function selectOrganizationDevice(dir: string, args: string[]) {
+async function prepareOrganizationDevice(dir: string) {
   expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
   const storeDir = join(dir, "data", "kilo-uts")
   let subject = ""
@@ -398,29 +402,63 @@ async function selectOrganizationDevice(dir: string, args: string[]) {
   grants.set("kilo_rt_known_" + org, { sub: subject, sid: randomUUID(), org })
   deviceSubject = subject
   devicePolicySid = undefined
+  return { org, storeDir }
+}
+
+async function assertOrganizationSelected(storeDir: string, org: string) {
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    expect(record.policy?.org).toBe(org)
+    expect(record.policy?.sid).toBe(devicePolicySid)
+  }, fileCredentials(storeDir))
+}
+
+/** Runs the command under a terminal, so `loginFlow` sees a TTY like a local desktop shell. */
+function browserTerminal(dir: string, args: string[]) {
+  const child = Bun.spawn(["script", "-qec", command(args).map(quote).join(" "), "/dev/null"], {
+    cwd: dir,
+    env: { ...environment(dir), DISPLAY: ":0" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  return settle(child)
+}
+
+linux("select-organization chooses the device flow when no terminal is attached", async () => {
+  const dir = home("kilo-cli-device-org-auto-")
+  const { org, storeDir } = await prepareOrganizationDevice(dir)
+  authorizeRequests = 0
   try {
-    const selected = await run(dir, ["account", "select-organization", org, ...args])
+    const selected = await run(dir, ["account", "select-organization", org])
     expect(selected.exit).toBe(0)
     expect(selected.stdout).toContain("Open " + issuer + "/device\nEnter code: BCDF-GHJK")
     expect(selected.stdout).toContain("Selected Kilo organization " + org)
-    await withAccountStore(storeDir, "development", async (store) => {
-      const record = await store.read()
-      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
-      expect(record.policy?.org).toBe(org)
-      expect(record.policy?.sid).toBe(devicePolicySid)
-    }, fileCredentials(storeDir))
+    expect(authorizeRequests).toBe(0)
+    await assertOrganizationSelected(storeDir, org)
   } finally {
     deviceSubject = undefined
     devicePolicySid = undefined
   }
-}
-
-linux("select-organization chooses the device flow when no terminal is attached", async () => {
-  await selectOrganizationDevice(home("kilo-cli-device-org-auto-"), [])
 }, 60_000)
 
-linux("select-organization accepts an explicit --device flag", async () => {
-  await selectOrganizationDevice(home("kilo-cli-device-org-flag-"), ["--device"])
+linux("select-organization accepts --device in a browser-capable terminal", async () => {
+  const dir = home("kilo-cli-device-org-flag-")
+  const { org, storeDir } = await prepareOrganizationDevice(dir)
+  authorizeRequests = 0
+  try {
+    const selected = await browserTerminal(dir, ["account", "select-organization", org, "--device"])
+    expect(selected.exit).toBe(0)
+    expect(selected.output).toContain("Open " + issuer + "/device")
+    expect(selected.output).toContain("Enter code: BCDF-GHJK")
+    expect(selected.output).toContain("Selected Kilo organization " + org)
+    expect(authorizeRequests).toBe(0)
+    await assertOrganizationSelected(storeDir, org)
+  } finally {
+    deviceSubject = undefined
+    devicePolicySid = undefined
+  }
 }, 60_000)
 
 linux("select-organization refuses the device flag for the personal account", async () => {

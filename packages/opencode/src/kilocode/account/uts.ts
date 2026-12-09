@@ -501,6 +501,7 @@ export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+  authorization: BrowserAuthorization = loopback,
 ): AccountClient {
   const where = location(env)
   const grantScope = [
@@ -724,11 +725,15 @@ export function client(
     kind: "browser" | "device" = "browser",
   ) {
     const device = signer(grant.key)
-    const code =
-      kind === "browser" ? await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org) : undefined
-    const { answer, sub, sid, org: issuedOrg } = code
-      ? await redeem(code, device, signal, policyTarget)
-      : await deviceLogin(POLICY_SCOPE, org, device, display, signal, policyTarget)
+    let issued: Issued
+    if (kind === "device") {
+      issued = await deviceLogin(POLICY_SCOPE, org, device, display, signal, policyTarget)
+    } else {
+      const code = await authorization(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
+      if (!code) throw new AccountError("Kilo callback listener unavailable")
+      issued = await redeem(code, device, signal, policyTarget)
+    }
+    const { answer, sub, sid, org: issuedOrg } = issued
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
@@ -759,7 +764,7 @@ export function client(
       return grant.data
     }
     const code =
-      kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+      kind === "browser" ? await authorization(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) return complete(await redeem(code, device, signal))
     return complete(await deviceLogin(grantScope, undefined, device, display, signal))
@@ -1172,7 +1177,7 @@ export function client(
   ) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const device = signer(key)
-    const code = await loopback(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
+    const code = await authorization(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
     if (!code) throw new AccountError("Kilo callback listener unavailable")
     const { answer, sub, sid, org } = await redeem(code, device, signal, rosterTarget)
     if (sub !== accountId || org !== undefined || !answer.refresh_token_expires_in)
@@ -1219,6 +1224,15 @@ export type Display = (
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
+type BrowserAuthorization = (
+  issuer: string,
+  scope: string,
+  jkt: string,
+  display: Display,
+  open: (url: string) => Promise<unknown>,
+  signal: AbortSignal,
+  org?: string,
+) => Promise<AuthorizationCode | undefined>
 
 async function loopback(
   issuer: string,
@@ -1228,7 +1242,7 @@ async function loopback(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   org?: string,
-) {
+): Promise<AuthorizationCode | undefined> {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
   const callback = Promise.withResolvers<Callback>()
