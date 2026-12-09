@@ -213,6 +213,7 @@ export async function selectPolicyOrganization(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   verify?: (oauth: AccountClient, account: Grant, policy?: PolicyGrant) => Promise<void>,
+  kind: "browser" | "device" = "browser",
 ) {
   const { record, oauth, version, rememberPolicy } = await run(async (store, oauth) => ({
     record: await store.read(signal),
@@ -248,7 +249,7 @@ export async function selectPolicyOrganization(
         if (!authorized) return
         await verify?.(oauth, record.grant, grant)
         await publish(grant)
-      })
+      }, kind)
     }
   } catch (error) {
     if (issued) {
