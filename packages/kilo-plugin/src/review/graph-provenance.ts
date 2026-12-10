@@ -50,8 +50,10 @@ type LineTouch = PromptRef & { readonly tool: string }
  * so attribution survives line-number shifts across multiple edits. Returns an empty map when no session
  * messages are available (CI, PRs, fresh checkouts), preserving strict progressive enhancement.
  */
+export type ProvenanceMessage = SessionMessage.Info | SessionMessage.MediaInfo
+
 export function deriveSessionProvenance(input: {
-  readonly messages: readonly SessionMessage.Info[]
+  readonly messages: readonly ProvenanceMessage[]
   readonly hunks: readonly { readonly id: string; readonly file: string; readonly added: readonly string[] }[]
   readonly directory: string
 }): Record<string, HunkProvenance> {
@@ -107,7 +109,7 @@ export function deriveSessionProvenance(input: {
  * changed during the current execution (and Cycle 2 only re-reviews files edited by Cycle 1's autofix).
  */
 export function extractCurrentTurnTouchedFiles(input: {
-  readonly messages: readonly SessionMessage.Info[]
+  readonly messages: readonly ProvenanceMessage[]
   readonly directory: string
 }): Set<string> {
   const startIdx = findLatestTouchStartIndex(input.messages)
@@ -121,7 +123,7 @@ export function extractCurrentTurnTouchedFiles(input: {
   return touched
 }
 
-function findLatestTouchStartIndex(messages: readonly SessionMessage.Info[]): number {
+function findLatestTouchStartIndex(messages: readonly ProvenanceMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i]!
     if (msg.type === "synthetic" && isAutoReviewText(msg.text)) return i + 1
@@ -132,7 +134,7 @@ function findLatestTouchStartIndex(messages: readonly SessionMessage.Info[]): nu
   return -1
 }
 
-function findTurnStartIndex(messages: readonly SessionMessage.Info[], latestHumanIdx: number): number {
+function findTurnStartIndex(messages: readonly ProvenanceMessage[], latestHumanIdx: number): number {
   for (let i = latestHumanIdx - 1; i >= 0; i--) {
     if (messages[i]!.type === "idle") return i + 1
   }
@@ -140,7 +142,7 @@ function findTurnStartIndex(messages: readonly SessionMessage.Info[], latestHuma
 }
 
 function collectAssistantTouchedFiles(
-  msg: Extract<SessionMessage.Info, { readonly type: "assistant" }>,
+  msg: Extract<ProvenanceMessage, { readonly type: "assistant" }>,
   directory: string,
   touched: Set<string>,
 ) {
@@ -178,7 +180,7 @@ function collectAssistantTouchedFiles(
 }
 
 function indexAssistantMessage(
-  msg: Extract<SessionMessage.Info, { readonly type: "assistant" }>,
+  msg: Extract<ProvenanceMessage, { readonly type: "assistant" }>,
   prompt: PromptRef,
   directory: string,
   lineIndex: Map<string, Map<string, LineTouch>>,

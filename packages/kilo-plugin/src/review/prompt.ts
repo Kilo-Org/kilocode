@@ -43,6 +43,8 @@ export function generatePrompt(
     readonly inheritModel?: boolean
     /** Context window of the model that performs the review; batching is sized to it. */
     readonly contextTokens?: number
+    /** When true, do not ask the model to spawn sub-agents (e.g. delegation was explicitly denied). */
+    readonly disableDelegation?: boolean
   },
 ) {
   const { activeGraph, packed, batches, unindexed } = resolveGraphContext(scope, graph, options?.contextTokens)
@@ -50,6 +52,7 @@ export function generatePrompt(
   const parallelism = options?.parallelism ?? args.parallelism
   const subagentModel = options?.subagentModel ?? args.model
   const inheritModel = options?.inheritModel ?? args.inheritModel
+  const disableDelegation = options?.disableDelegation === true
   return [
     role(autonomous),
     guidance({ guidance: args.guidance }),
@@ -60,10 +63,10 @@ export function generatePrompt(
       ? [changeGraphSection({ graph: activeGraph, batches: packed, unindexed, reviewId })]
       : []),
     focus(),
-    workflow({ scope, batches, unindexed, reviewId, parallelism, subagentModel, inheritModel }),
+    workflow({ scope, batches, unindexed, reviewId, parallelism, subagentModel, inheritModel, disableDelegation }),
     howToReview(),
     ...(autonomous ? [] : [output({ header: header(scope) })]),
-    postReview(autonomous, batches !== undefined && reviewId !== undefined),
+    postReview(autonomous, !disableDelegation && batches !== undefined && reviewId !== undefined),
   ]
     .filter((v) => v !== undefined)
     .join("\n\n---\n\n")
@@ -391,7 +394,21 @@ function workflow(input: {
   parallelism?: number
   subagentModel?: Model.Ref
   inheritModel?: boolean
+  disableDelegation?: boolean
 }) {
+  if (input.disableDelegation) {
+    const batchGuidance =
+      input.batches && input.reviewId
+        ? `Use \`review_get_batch\` with \`reviewId: "${input.reviewId}"\` (and \`review_get_callers\` for truncated external callers) to inspect each batch directly in this session, plus read any \`unindexed-files\`.`
+        : "Read the changes directly in this session using the commands above."
+    return `## Required Workflow
+
+1. Sub-agent delegation is unavailable or was declined for this session. Do NOT call the \`subagent\` tool; perform the entire review inline yourself.
+2. ${batchGuidance}
+3. Evaluate every batch across all applicable tracks (${TRACKS.join(", ")}) as lenses.
+4. Check new additions for duplication against existing code and cite existing files/symbols when flagging drift risk.
+5. Re-check each final line against the diff (or listed external caller) before reporting it. Prefer no findings over weak findings.`
+  }
   const lens = `Tell each sub-agent to evaluate its batch across all applicable tracks (${TRACKS.join(", ")}) as lenses`
   const uncovered = input.unindexed?.length
     ? " The files under `unindexed-files` in the Semantic Change Graph belong to no batch: review them yourself with the commands above, and do not skip them."

@@ -126,6 +126,33 @@ export function reviewGraph(context: Plugin.Context) {
   const offEvent = rpc.events.on("graphUpdated", (event) => {
     store.set(event.data.sessionID, event.data.graph)
   })
+  const offBatch = rpc.events.on("batchUpdated", (event) => {
+    const current = store.get(event.data.sessionID)
+    if (!current || current.reviewId !== event.data.reviewId || !current.batches) {
+      void store.load(event.data.sessionID)
+      return
+    }
+    store.set(event.data.sessionID, {
+      ...current,
+      batches: current.batches.map((b) =>
+        b.id === event.data.batchId
+          ? { ...b, status: event.data.status, findingsCount: event.data.findingsCount }
+          : b,
+      ),
+      updatedAt: event.data.updatedAt,
+    })
+  })
+  const offCancelled = rpc.events.on("graphCancelled", (event) => {
+    const current = store.get(event.data.sessionID)
+    if (!current || current.reviewId !== event.data.reviewId || !current.batches) return
+    store.set(event.data.sessionID, {
+      ...current,
+      batches: current.batches.map((b) =>
+        b.status === "pending" || b.status === "running" ? { ...b, status: "cancelled" } : b,
+      ),
+      updatedAt: event.data.updatedAt,
+    })
+  })
   const offStatus = rpc.events.on("statusUpdated", (event) => {
     statusStore.set(event.data.sessionID, event.data.status)
   })
@@ -292,6 +319,8 @@ export function reviewGraph(context: Plugin.Context) {
     clearArm()
     disposeRoot()
     offEvent()
+    offBatch()
+    offCancelled()
     offStatus()
     offConnected()
   }

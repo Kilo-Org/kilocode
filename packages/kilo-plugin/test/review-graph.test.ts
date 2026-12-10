@@ -931,7 +931,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
                 {
                   targetId: "H1",
                   file: "src/auth.ts",
-                  line: 2,
+                  line: 1,
                   track: "business logic",
                   severity: "WARNING",
                   confidence: 85,

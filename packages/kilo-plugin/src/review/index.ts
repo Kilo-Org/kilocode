@@ -35,8 +35,10 @@ import {
 } from "./graph-summary"
 import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
 import { initScope, type Scope } from "./scope"
+import { resolveCallerDiscoveryAccess } from "./permissions"
 import { generatePrompt } from "./prompt"
 import { readReviewSettings, writeReviewSettings } from "./settings"
+import { loadRenames, type RenameQuery } from "./snapshot"
 
 export const name = "review"
 export const description = "review changes; use --help for targets, options, and guidance"
@@ -68,12 +70,22 @@ export const Plugin = define({
         getStatus: ({ sessionID }) => Effect.succeed(controller.getStatus(sessionID)),
         cancel: ({ sessionID }) => controller.cancel(sessionID).pipe(Effect.map((cancelled) => ({ cancelled }))),
         getSettings: () => readReviewSettings(ctx.storage),
-        setSettings: (patch) => writeReviewSettings(ctx.storage, patch).pipe(Effect.tap(publishSettings)),
+        setSettings: (patch) =>
+          writeReviewSettings(ctx.storage, patch).pipe(
+            Effect.tap((settings) =>
+              patch.autoReviewEnabled === false ? controller.cancelByKind("autoreview").pipe(Effect.asVoid) : Effect.void,
+            ),
+            Effect.tap(publishSettings),
+          ),
       })
       .pipe(
         Effect.tap((registration) =>
           Effect.sync(() => {
             graphStore.setEmitter((event) => registration.events.emit("graphUpdated", event).pipe(Effect.asVoid))
+            graphStore.setDeltaEmitters({
+              batchUpdated: (event) => registration.events.emit("batchUpdated", event).pipe(Effect.asVoid),
+              graphCancelled: (event) => registration.events.emit("graphCancelled", event).pipe(Effect.asVoid),
+            })
             controller.setEmitter((event) => registration.events.emit("statusUpdated", event).pipe(Effect.asVoid))
             emitSettings = (settings) => registration.events.emit("settingsUpdated", settings).pipe(Effect.asVoid)
           }),
@@ -99,11 +111,19 @@ export const Plugin = define({
         )
     }
 
+    const isChildOf = (sessionID: SessionID, parentSessionID: SessionID) =>
+      typeof ctx.session.get === "function"
+        ? ctx.session.get({ sessionID }).pipe(
+            Effect.map((session) => session.parentID === parentSessionID),
+            Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false))),
+          )
+        : Effect.succeed(false)
+
     if (ctx.tool) {
       yield* ctx.tool
         .transform((editor) => {
           if (!reviewStore.hasRuns()) return
-          for (const tool of makeReviewTools(reviewStore)) editor.add(tool)
+          for (const tool of makeReviewTools(reviewStore, isChildOf)) editor.add(tool)
         })
         .pipe(
           Effect.catchCause((cause) =>
@@ -169,8 +189,21 @@ export const Plugin = define({
                         }),
                       )
                     : []
+                  const renameQuery = scopeRenameQuery(scope)
+                  const [access, renames] = shouldBuildGraph
+                    ? yield* Effect.all([
+                        resolveCallerDiscoveryAccess(ctx, input.sessionID, resolvedEnv.directory),
+                        renameQuery ? loadRenames(resolvedEnv.directory, renameQuery) : Effect.succeed(undefined),
+                      ])
+                    : [undefined, undefined]
                   const graph = shouldBuildGraph
-                    ? yield* buildChangeGraph({ patches: patches!, directory: resolvedEnv.directory, messages }).pipe(
+                    ? yield* buildChangeGraph({
+                        patches: patches!,
+                        directory: resolvedEnv.directory,
+                        access,
+                        renames,
+                        messages,
+                      }).pipe(
                           // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
                           Effect.catchCause((cause) => {
                             if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
@@ -185,10 +218,14 @@ export const Plugin = define({
                   const contextTokens = yield* resolveReviewContextTokens(ctx, input.sessionID, subagentModel)
                   const run =
                     graph && graph.stats.totalHunks > 0
-                      ? reviewStore.register({ graph, batches: packReviewBatches(graph, { contextTokens }) })
+                      ? reviewStore.register({
+                          graph,
+                          batches: packReviewBatches(graph, { contextTokens }),
+                          parentSessionID: input.sessionID,
+                        })
                       : undefined
 
-                  const handledByHarness = yield* tryManualHarnessFanOut({
+                  const harnessResult = yield* tryManualHarnessFanOut({
                     ctx,
                     bus,
                     scope,
@@ -199,7 +236,7 @@ export const Plugin = define({
                     handle,
                     input,
                   })
-                  if (handledByHarness) return
+                  if (harnessResult.handled) return
 
                   if (run && graph) {
                     const bound = yield* handle.bindReview(run.reviewId)
@@ -227,6 +264,7 @@ export const Plugin = define({
                     subagentModel,
                     inheritModel: args.inheritModel,
                     contextTokens,
+                    disableDelegation: harnessResult.delegationDenied,
                   })
 
                   yield* ctx.session
@@ -252,6 +290,7 @@ export const Plugin = define({
             }
             if (outcome.kind === "cancelled") {
               if (outcome.reviewId) {
+                reviewStore.get(outcome.reviewId)?.close()
                 yield* graphStore.markCancelled({ sessionID: input.sessionID, reviewId: outcome.reviewId })
               }
               yield* publishReviewStatusNotice({
@@ -285,13 +324,15 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
   readonly input: CommandInvocation
 }) {
   const { ctx, bus, scope, args, graph, run, graphStore, handle, input } = params
-  if (!run || !graph) return false
-  if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") return false
+  if (!run || !graph) return { handled: false, delegationDenied: false }
+  if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") {
+    return { handled: false, delegationDenied: false }
+  }
 
   const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
   // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
   const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
-  if (!started) return true
+  if (!started) return { handled: true, delegationDenied: false }
   yield* publishReviewGraphNotice({
     bus,
     graphStore,
@@ -314,6 +355,16 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
     guidance: args.guidance,
     onBatchDone: handle.markBatchCompleted,
   })
+  if (summary.delegationDenied) {
+    const description = "Review: sub-agent delegation not permitted; reviewing inline"
+    yield* publishNotice(
+      bus,
+      input.sessionID,
+      `${description}. Continuing with an inline review without spawning sub-agents.`,
+      description,
+    )
+    return { handled: false, delegationDenied: true }
+  }
   // The unique reviewId means late children from this attempt cannot land in a different run, so the standard
   // prompt below can still review the same diff. Report the harness failure instead of continuing silently.
   if (summary.submittedBatches.length === 0) {
@@ -324,18 +375,23 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
       `${description}. Every harness review sub-agent failed or timed out; continuing with the standard review workflow.`,
       description,
     )
-    return false
+    return { handled: false, delegationDenied: false }
   }
 
   const unindexed = unindexedFiles(scope, graph)
-  if (summary.findings.length === 0 && unindexed.length === 0 && summary.missingBatches.length === 0) {
+  if (
+    summary.findings.length === 0 &&
+    unindexed.length === 0 &&
+    summary.missingBatches.length === 0 &&
+    summary.incompleteBatches.length === 0
+  ) {
     const report = formatCleanApprovalReport({ scope, summary })
     yield* bus.publish(SessionEvent.Synthetic, {
       sessionID: input.sessionID,
       text: report,
       description: "Review: APPROVE (0 issues)",
     })
-    return true
+    return { handled: true, delegationDenied: false }
   }
 
   const synthesis = formatManualReviewSynthesisPrompt({
@@ -354,7 +410,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
       delivery: input.delivery,
     })
     .pipe(Effect.asVoid)
-  return true
+  return { handled: true, delegationDenied: false }
 })
 
 const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentModel")(function* (
@@ -372,3 +428,21 @@ const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentMo
   if (!(yield* hasConfiguredReviewModel(ctx))) return undefined
   return yield* resolveReviewModel(ctx, sessionID, false)
 })
+
+function scopeRenameQuery(scope: Scope): RenameQuery | undefined {
+  switch (scope.target) {
+    case "uncommitted":
+      return { mode: "working" }
+    case "staged":
+      return { mode: "staged" }
+    case "branch":
+    case "worktree":
+      return { mode: "branch", base: scope.base.ref }
+    case "commit":
+      return { mode: "commit", ref: scope.ref }
+    case "unpushed":
+    case "pull-request":
+    case "pull-request-local":
+      return undefined
+  }
+}

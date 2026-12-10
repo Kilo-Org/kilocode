@@ -437,4 +437,74 @@ describe("TUI review graph store and session panel", () => {
     await setup.waitFor(() => savedPatches.some((p) => p.reviewParallelism === 1))
     expect(savedPatches).toContainEqual({ reviewParallelism: 1 })
   }, 30_000)
+
+  test("applies batchUpdated and graphCancelled delta events in place without refetching full graph", async () => {
+    const [route, setRoute] = createSignal<{ type: "home" } | { type: "session"; sessionID: string }>({
+      type: "session",
+      sessionID: "ses_delta_tui",
+    })
+    const listeners = new Map<string, (event: { data: unknown }) => void>()
+    let getGraphCalls = 0
+    const initial = makeSummary("ses_delta_tui")
+    const cleanup = reviewGraph({
+      client: {
+        rpc: () => ({
+          getGraph: async () => {
+            getGraphCalls += 1
+            return initial
+          },
+          getStatus: async () => ({
+            active: false,
+            kind: null,
+            phase: null,
+            reviewId: null,
+            completedBatches: 0,
+            totalBatches: 0,
+          }),
+          events: {
+            on: (name: string, fn: (event: { data: unknown }) => void) => {
+              listeners.set(name, fn)
+              return () => listeners.delete(name)
+            },
+          },
+        }),
+      },
+      data: {
+        session: { get: () => ({ location: { directory } }) },
+        on: () => () => {},
+      },
+      ui: {
+        router: { current: route },
+        panel: { open: () => false, close: () => {}, current: () => undefined },
+        slot: () => () => {},
+      },
+      keymap: { layer: () => () => {} },
+    } as unknown as Plugin.Context)
+
+    try {
+      await Promise.resolve()
+      expect(getGraphCalls).toBe(1)
+      listeners.get("batchUpdated")?.({
+        data: {
+          sessionID: "ses_delta_tui",
+          reviewId: initial.reviewId,
+          batchId: "B1",
+          status: "done",
+          findingsCount: 3,
+          updatedAt: 999,
+        },
+      })
+      listeners.get("graphCancelled")?.({
+        data: {
+          sessionID: "ses_delta_tui",
+          reviewId: initial.reviewId,
+          updatedAt: 1000,
+        },
+      })
+      expect(getGraphCalls).toBe(1)
+      setRoute({ type: "home" })
+    } finally {
+      cleanup()
+    }
+  })
 })

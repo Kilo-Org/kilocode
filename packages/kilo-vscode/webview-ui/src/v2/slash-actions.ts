@@ -51,7 +51,6 @@ const SCOPES = [
   { scope: "--staged", hints: ["staged"] },
   { scope: "--unpushed", hints: ["unpushed"] },
   { scope: "--branch", hints: ["branch"] },
-  { scope: "--quick", hints: ["quick", "fast"] },
 ] as const
 
 /**

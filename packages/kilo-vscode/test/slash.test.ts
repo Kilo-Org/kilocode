@@ -62,7 +62,6 @@ describe("slash catalog merge", () => {
       "review --staged",
       "review --unpushed",
       "review --branch",
-      "review --quick",
     ])
     expect(names(reviewScopes(commands, true))[0]).toBe("review --worktree")
     expect(reviewScopes([], true)).toEqual([])
@@ -146,7 +145,7 @@ describe("slash matching", () => {
   const entries = mergeCatalog({
     actions: [action("new", ["clear"])],
     commands,
-    nested: reviewScopes(commands, false).filter((entry) => /staged|quick/.test(entry.name)),
+    nested: reviewScopes(commands, false).filter((entry) => /staged|branch/.test(entry.name)),
     skills: [skill("reviewer", "second opinion"), skill("pdf", "read a deploy log")],
   })
 
@@ -176,12 +175,11 @@ describe("slash matching", () => {
   })
 
   test("a nested query lists the children of its command", () => {
-    expect(names(matchSlash(entries, "review "))).toEqual(["review --staged", "review --quick"])
-    expect(names(matchSlash(entries, "review --"))).toEqual(["review --staged", "review --quick"])
+    expect(names(matchSlash(entries, "review "))).toEqual(["review --staged", "review --branch"])
+    expect(names(matchSlash(entries, "review --"))).toEqual(["review --staged", "review --branch"])
     expect(names(matchSlash(entries, "review --st"))).toEqual(["review --staged"])
-    expect(names(matchSlash(entries, "review q"))).toEqual(["review --quick"])
-    expect(names(matchSlash(entries, "review fast"))).toEqual(["review --quick"])
-    expect(slashQuery(entries, "/review --quick")).toBe("review --quick")
+    expect(names(matchSlash(entries, "review b"))).toEqual(["review --branch"])
+    expect(slashQuery(entries, "/review --branch")).toBe("review --branch")
     const allScopes = mergeCatalog({ actions: [], commands, nested: reviewScopes(commands, true), skills: [] })
     expect(names(matchSlash(allScopes, "review --"))).toEqual([
       "review --worktree",
@@ -189,7 +187,6 @@ describe("slash matching", () => {
       "review --staged",
       "review --unpushed",
       "review --branch",
-      "review --quick",
     ])
     expect(names(matchSlash(allScopes, "review --work"))).toEqual(["review --worktree"])
     expect(names(matchSlash(allScopes, "review --un"))).toEqual(["review --uncommitted", "review --unpushed"])

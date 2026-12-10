@@ -172,6 +172,23 @@ export const StatusUpdated = Schema.Struct({
   status: ReviewStatus,
 }).annotate({ identifier: "KiloReview.StatusUpdated" })
 
+export interface BatchUpdated extends Schema.Schema.Type<typeof BatchUpdated> {}
+export const BatchUpdated = Schema.Struct({
+  sessionID: SessionID,
+  reviewId: Schema.String,
+  batchId: Schema.String,
+  status: BatchStatus,
+  findingsCount: Schema.Int,
+  updatedAt: Schema.Int,
+}).annotate({ identifier: "KiloReview.BatchUpdated" })
+
+export interface GraphCancelled extends Schema.Schema.Type<typeof GraphCancelled> {}
+export const GraphCancelled = Schema.Struct({
+  sessionID: SessionID,
+  reviewId: Schema.String,
+  updatedAt: Schema.Int,
+}).annotate({ identifier: "KiloReview.GraphCancelled" })
+
 export function formatModelRef(
   ref: { readonly providerID: string; readonly id: string; readonly variant?: string } | null | undefined,
   fallbackLabel = "default",
@@ -213,6 +230,8 @@ export const Definition = Rpc.define({
   },
   events: {
     graphUpdated: { schema: portable(GraphUpdated) },
+    batchUpdated: { schema: portable(BatchUpdated) },
+    graphCancelled: { schema: portable(GraphCancelled) },
     statusUpdated: { schema: portable(StatusUpdated) },
     settingsUpdated: { schema: portable(ReviewSettings) },
   },

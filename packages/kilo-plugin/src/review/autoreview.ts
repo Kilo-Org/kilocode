@@ -1,29 +1,37 @@
 import type { Bus } from "@opencode/core/bus"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import type { FileDiff } from "@opencode/schema/file-diff"
 import type { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import type { SessionID } from "@opencode/schema/session-id"
 import { SessionEvent } from "@opencode/schema/session-event"
-import type { SessionMessage } from "@opencode/schema/session-message"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect, Exit, Stream } from "effect"
+import {
+  findLatestHumanPromptId,
+  isLatestUserMessageManualReview,
+  loadCurrentTurnMessages,
+  resolveAutoReviewModelStrict,
+  resolveScopedAutoReview,
+  revalidateBeforeFixEnqueue,
+  selectAutoReviewBatches,
+} from "./autoreview-scope"
 import { createReviewController, type ReviewRunController, type ReviewRunOutcome } from "./controller"
 import type { Env } from "./env"
 import { buildChangeGraph, computePatchesHash, type ChangeGraph } from "./graph"
-import { packReviewBatches } from "./graph-format"
-import { extractCurrentTurnTouchedFiles, isManualReviewPrompt, isReviewPrompt } from "./graph-provenance"
+import { packReviewBatches, unindexedFiles } from "./graph-format"
+import { extractCurrentTurnTouchedFiles } from "./graph-provenance"
 import {
   formatBlockingFixDirective,
   isHarnessReviewSession,
   resolveReviewContextTokens,
-  resolveReviewModel,
   resolveReviewParallelism,
   runHarnessBatchFanOut,
 } from "./graph-runner"
 import { publishReviewGraphNotice, publishReviewStatusNotice, type ReviewGraphStore } from "./graph-summary"
 import type { ReviewStore } from "./graph-tools"
+import { resolveCallerDiscoveryAccess } from "./permissions"
 import { generatePrompt } from "./prompt"
-import { initScope, size, type Scope } from "./scope"
+import type { Scope } from "./scope"
+import { loadRenames } from "./snapshot"
 import {
   AUTOREVIEW_MODEL_STORAGE_KEY,
   AUTOREVIEW_STORAGE_KEY,
@@ -47,6 +55,8 @@ export const AUTOREVIEW_DESCRIPTION = "toggle opt-in automatic code review after
 export const MAX_AUTOREVIEW_CYCLES = 2
 /** Attempts one `session.execution.succeeded` event may chain before it stops re-evaluating. */
 export const MAX_AUTOREVIEW_RETRIGGERS = MAX_AUTOREVIEW_CYCLES + 1
+/** Maximum sub-agent batches automatic review will dispatch per turn; remainder is handed off to manual `/review`. */
+export const MAX_AUTOREVIEW_BATCHES_PER_TURN = 12
 
 /** A `CRITICAL`/`WARNING` below this confidence is surfaced to the operator but never auto-fixed. */
 export const MIN_BLOCKING_CONFIDENCE = 80
@@ -344,6 +354,8 @@ const handleAutoReviewCommand = Effect.fn("KiloReview.handleAutoReviewCommand")(
     }
     case "disable": {
       yield* writeAutoReviewEnabled(ctx.storage, false)
+      yield* controller.cancel(cmd.sessionID)
+      yield* controller.cancelByKind("autoreview")
       yield* notifySettings()
       tracker.resetAll()
       const text = "Auto-review disabled."
@@ -461,38 +473,27 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
     return false
   }
   const env = Effect.isEffect(input.env) ? yield* input.env : input.env
-
-  const scope = yield* initScope({ target: { kind: "uncommitted" }, guidance: "" }, env).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : Effect.logWarning("Auto-review could not resolve uncommitted scope", {
-            sessionID,
-            cause: Cause.pretty(cause),
-          }).pipe(Effect.as(undefined)),
-    ),
-  )
-  if (!scope || !("patches" in scope) || !scope.patches || scope.patches.length === 0) return false
-
-  const messages = yield* ctx.session.context({ sessionID }).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.interrupt
-        : Effect.logWarning("Auto-review could not load session context", {
-            sessionID,
-            cause: Cause.pretty(cause),
-          }).pipe(Effect.as([] as SessionMessage.Info[])),
-    ),
-  )
+  const messages = yield* loadCurrentTurnMessages(ctx, sessionID)
 
   // Manual `/review` turns (including fixes applied via the post-review question tool) must not spawn `/autoreview`.
   if (isLatestUserMessageManualReview(messages)) return false
 
   const touchedFiles = extractCurrentTurnTouchedFiles({ messages, directory: env.directory })
-  const scopedPatches = scope.patches.filter((patch) => touchedFiles.has(patch.file))
-  if (scopedPatches.length === 0) return false
+  if (touchedFiles.size === 0) return false
 
-  const scopedScope = narrowUncommittedScope(scope, scopedPatches)
+  const resolvedScope = yield* resolveScopedAutoReview(env, sessionID, touchedFiles)
+  if (resolvedScope.kind === "empty") return false
+  if (resolvedScope.kind === "error") {
+    yield* publishNotice(
+      bus,
+      sessionID,
+      `Auto-review skipped: ${resolvedScope.reason} Run \`/review\` manually to inspect changes.`,
+      "Auto-review skipped",
+    )
+    return false
+  }
+  const { scope: scopedScope, patches: scopedPatches } = resolvedScope
+
   const contentHash = computePatchesHash(scopedPatches)
   const latestUserPromptId = findLatestHumanPromptId(messages)
   const decision = tracker.evaluate({ sessionID, contentHash, latestUserPromptId })
@@ -512,7 +513,18 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
           kind: "autoreview",
           work: (handle) =>
             Effect.gen(function* () {
-              const graph = yield* buildChangeGraph({ patches: scopedPatches, directory: env.directory, messages }).pipe(
+              const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
+              const [access, renames] = yield* Effect.all([
+                resolveCallerDiscoveryAccess(ctx, sessionID, env.directory),
+                loadRenames(env.directory, { mode: "working" }),
+              ])
+              const graph = yield* buildChangeGraph({
+                patches: scopedPatches,
+                directory: env.directory,
+                access,
+                renames,
+                messages,
+              }).pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterruptsOnly(cause)
                     ? Effect.interrupt
@@ -522,19 +534,43 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                       }).pipe(Effect.as(undefined)),
                 ),
               )
-              if (!graph || graph.stats.totalHunks === 0) return false
+              if (!graph) return { enqueued: false, stale: false }
+              const uncovered = unindexedFiles(scopedScope, graph)
+              if (graph.stats.totalHunks === 0) {
+                if (uncovered.length > 0) {
+                  tracker.completeTurn(sessionID)
+                  const notice = `${description}: INCOMPLETE (unindexed modified file(s): ${uncovered.join(", ")}). No approval issued — run \`/review\` manually to inspect them.`
+                  yield* publishNotice(bus, sessionID, notice, description)
+                }
+                return { enqueued: false, stale: false }
+              }
 
               return yield* Effect.gen(function* () {
-                const reviewModel = yield* resolveReviewModel(ctx, sessionID, true)
+                const modelResolution = yield* resolveAutoReviewModelStrict(ctx, sessionID)
+                if (modelResolution.kind === "no-small-model") {
+                  tracker.completeTurn(sessionID)
+                  const notice = `${description}: skipped (no fast/small model available for automatic dispatch; configure one with \`/autoreview --model <provider/model>\` or run \`/review\` manually).`
+                  yield* publishNotice(bus, sessionID, notice, "Auto-review skipped")
+                  return { enqueued: false, stale: false }
+                }
+                const reviewModel = modelResolution.model
                 const contextTokens = yield* resolveReviewContextTokens(ctx, sessionID, reviewModel)
-                const run = reviewStore.register({ graph, batches: packReviewBatches(graph, { contextTokens }) })
-                const description = `Auto-review cycle ${decision.cycle}/${MAX_AUTOREVIEW_CYCLES}`
-                const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
+                const allBatches = packReviewBatches(graph, { contextTokens })
+                const { dispatched, skipped: budgetSkipped } = selectAutoReviewBatches(
+                  allBatches,
+                  MAX_AUTOREVIEW_BATCHES_PER_TURN,
+                )
+                const run = reviewStore.register({ graph, batches: dispatched, parentSessionID: sessionID })
+                const budgetNote =
+                  budgetSkipped.length > 0
+                    ? ` (capped at ${dispatched.length}/${allBatches.length} batch(es); ${budgetSkipped.length} deferred to manual /review)`
+                    : ""
+                const statusText = `${description}: reviewing ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)${budgetNote}...`
                 // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
                 const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
                 // Bind the cycle only once this run owns the session: recording the hash before that would leave the
                 // content marked reviewed when another review won the handle, so the next trigger skips it as unchanged.
-                if (!started) return false
+                if (!started) return { enqueued: false, stale: false }
                 tracker.beginCycle(sessionID, contentHash)
                 yield* publishReviewGraphNotice({
                   bus,
@@ -557,27 +593,53 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                     preferSmallModel: true,
                     onBatchDone: handle.markBatchCompleted,
                   })
+                  if (summary.delegationDenied) {
+                    tracker.completeTurn(sessionID)
+                    const skippedMsg = `${description}: skipped (sub-agent delegation was denied). Run \`/review\` manually to inspect changes.`
+                    yield* publishNotice(bus, sessionID, skippedMsg, "Auto-review skipped")
+                    return { enqueued: false, stale: false }
+                  }
                   const blocking = summary.findings.filter(
                     (f) =>
                       (f.severity === "CRITICAL" || f.severity === "WARNING") && f.confidence >= MIN_BLOCKING_CONFIDENCE,
                   )
                   if (blocking.length > 0) {
+                    const valid = yield* revalidateBeforeFixEnqueue({
+                      ctx,
+                      env,
+                      sessionID,
+                      handle,
+                      touchedFiles,
+                      latestUserPromptId,
+                      contentHash,
+                    })
+                    if (valid.kind === "abort") return { enqueued: false, stale: false }
+                    if (valid.kind === "stale") {
+                      tracker.abortTurn(sessionID)
+                      return { enqueued: false, stale: true }
+                    }
                     const directive = formatBlockingFixDirective({
                       cycle: decision.cycle,
                       maxCycles: MAX_AUTOREVIEW_CYCLES,
                       findings: blocking,
                       missingBatches: summary.missingBatches,
+                      incompleteBatches: summary.incompleteBatches,
+                      reviewedFiles: scopedPatches.map((p) => p.file),
                     })
                     yield* ctx.session.synthetic({ sessionID, text: directive, description, delivery: "queue" })
-                    return true
+                    return { enqueued: true, stale: false }
                   }
-                  // Never report APPROVE for a review that did not finish: a batch that failed, timed out, or never
-                  // submitted leaves findings unknown, so the cycle has to say so instead of ending on approval.
-                  if (summary.missingBatches.length > 0) {
+                  const incompleteReasons = collectIncompleteReasons({
+                    missingBatches: summary.missingBatches,
+                    incompleteBatches: summary.incompleteBatches,
+                    uncoveredFiles: uncovered,
+                    budgetSkippedCount: budgetSkipped.length,
+                  })
+                  if (incompleteReasons.length > 0) {
                     tracker.completeTurn(sessionID)
-                    const incomplete = `${description}: INCOMPLETE (${summary.submittedBatches.length}/${run.batches.length} batch(es) submitted; missing ${summary.missingBatches.join(", ")}). No approval issued — auto-review will not retry this turn; run \`/review\` to inspect the changes.`
+                    const incomplete = `${description}: INCOMPLETE (${incompleteReasons.join("; ")}). No approval issued — auto-review will not retry this turn; run \`/review\` to inspect remaining changes.`
                     yield* publishNotice(bus, sessionID, incomplete, description)
-                    return false
+                    return { enqueued: false, stale: false }
                   }
                   // Clean pass: mark this human turn complete so no second auto-review cycle can ever fire on it.
                   tracker.completeTurn(sessionID)
@@ -590,9 +652,23 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                       : ""
                   const approved = `${description}: APPROVE (0 blocking issues across ${summary.submittedBatches.length}/${run.batches.length} batch(es)).${caveat}`
                   yield* publishNotice(bus, sessionID, approved, description)
-                  return false
+                  return { enqueued: false, stale: false }
                 }
 
+                const valid = yield* revalidateBeforeFixEnqueue({
+                  ctx,
+                  env,
+                  sessionID,
+                  handle,
+                  touchedFiles,
+                  latestUserPromptId,
+                  contentHash,
+                })
+                if (valid.kind === "abort") return { enqueued: false, stale: false }
+                if (valid.kind === "stale") {
+                  tracker.abortTurn(sessionID)
+                  return { enqueued: false, stale: true }
+                }
                 if (ctx.tool) {
                   yield* ctx.tool.reload().pipe(
                     Effect.catchCause((cause) =>
@@ -612,7 +688,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   contextTokens,
                 })
                 yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
-                return true
+                return { enqueued: true, stale: false }
               }).pipe(
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
@@ -634,11 +710,11 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   Effect.andThen(
                     Effect.logWarning("Auto-review cycle failed", { sessionID, cause: Cause.pretty(cause) }),
                   ),
-                  Effect.as({ kind: "completed" as const, value: false }),
+                  Effect.as({ kind: "completed" as const, value: { enqueued: false, stale: false } }),
                 ),
           ),
         )
-      return yield* settleAutoReviewOutcome({ outcome, sessionID, bus, graphStore, tracker })
+      return yield* settleAutoReviewOutcome({ outcome, sessionID, bus, reviewStore, graphStore, tracker })
     }
     default: {
       const _: never = decision
@@ -647,18 +723,36 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
   }
 })
 
+function collectIncompleteReasons(input: {
+  readonly missingBatches: readonly string[]
+  readonly incompleteBatches: readonly string[]
+  readonly uncoveredFiles: readonly string[]
+  readonly budgetSkippedCount: number
+}): string[] {
+  const reasons: string[] = []
+  if (input.missingBatches.length > 0) reasons.push(`missing ${input.missingBatches.join(", ")}`)
+  if (input.incompleteBatches.length > 0) reasons.push(`partial ${input.incompleteBatches.join(", ")}`)
+  if (input.uncoveredFiles.length > 0) reasons.push(`unindexed ${input.uncoveredFiles.join(", ")}`)
+  if (input.budgetSkippedCount > 0) {
+    reasons.push(`${input.budgetSkippedCount} batch(es) exceeded per-turn auto-review budget`)
+  }
+  return reasons
+}
+
 const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(function* (input: {
-  readonly outcome: ReviewRunOutcome<boolean>
+  readonly outcome: ReviewRunOutcome<{ readonly enqueued: boolean; readonly stale: boolean }>
   readonly sessionID: SessionID
   readonly bus: Bus.Interface
+  readonly reviewStore: ReviewStore
   readonly graphStore?: ReviewGraphStore
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
 }) {
-  const { outcome, sessionID, bus, graphStore, tracker } = input
+  const { outcome, sessionID, bus, reviewStore, graphStore, tracker } = input
   if (outcome.kind === "cancelled") {
     tracker.abortTurn(sessionID)
-    if (outcome.reviewId && graphStore) {
-      yield* graphStore.markCancelled({ sessionID, reviewId: outcome.reviewId })
+    if (outcome.reviewId) {
+      reviewStore.get(outcome.reviewId)?.close()
+      if (graphStore) yield* graphStore.markCancelled({ sessionID, reviewId: outcome.reviewId })
     }
     yield* publishNotice(bus, sessionID, "Auto-review cancelled.", "Auto-review cancelled")
     return false
@@ -671,37 +765,13 @@ const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(
     })
     return false
   }
-  if (outcome.value) {
+  if (outcome.value.stale) return true
+  if (outcome.value.enqueued) {
     tracker.clearPendingRerun(sessionID)
     return false
   }
   return tracker.consumePendingRerun(sessionID)
 })
-
-function narrowUncommittedScope(scope: Scope, patches: readonly FileDiff.Info[]): Scope {
-  if (scope.target !== "uncommitted") return scope
-  const fileSet = new Set(patches.map((p) => p.file))
-  const files = scope.files.filter((f) => fileSet.has(f.file))
-  return { ...scope, files, patches, size: size(files) }
-}
-
-function isLatestUserMessageManualReview(messages: readonly SessionMessage.Info[]): boolean {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!
-    if (msg.type === "user") return isManualReviewPrompt(msg.text)
-  }
-  return false
-}
-
-function findLatestHumanPromptId(messages: readonly SessionMessage.Info[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!
-    if (msg.type === "user" && !isReviewPrompt(msg.text)) {
-      return msg.id
-    }
-  }
-  return undefined
-}
 
 export function publishNotice(bus: Bus.Interface, sessionID: SessionID, text: string, toastTitle: string) {
   return Effect.gen(function* () {

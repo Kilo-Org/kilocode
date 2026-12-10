@@ -34,6 +34,10 @@ export interface ReviewGraphStore {
     readonly reviewId: string
   }) => Effect.Effect<void>
   readonly setEmitter: (emit: (event: KiloReviewRpc.GraphUpdated) => Effect.Effect<void, unknown>) => void
+  readonly setDeltaEmitters: (emitters: {
+    readonly batchUpdated: (event: KiloReviewRpc.BatchUpdated) => Effect.Effect<void, unknown>
+    readonly graphCancelled: (event: KiloReviewRpc.GraphCancelled) => Effect.Effect<void, unknown>
+  }) => void
 }
 
 function formatHunkRange(hunk: IndexedHunk): string {
@@ -121,11 +125,17 @@ export function stripUiOnlyReviewMessages(draft: Pick<SessionRequest, "messages"
 export function createReviewGraphStore(): ReviewGraphStore {
   const summaries = new Map<SessionID, KiloReviewRpc.GraphSummary>()
   let emit: (event: KiloReviewRpc.GraphUpdated) => Effect.Effect<void, unknown> = () => Effect.void
+  let emitBatch: (event: KiloReviewRpc.BatchUpdated) => Effect.Effect<void, unknown> = () => Effect.void
+  let emitCancelled: (event: KiloReviewRpc.GraphCancelled) => Effect.Effect<void, unknown> = () => Effect.void
 
   return {
     get: (sessionID) => summaries.get(sessionID) ?? null,
     setEmitter: (next) => {
       emit = next
+    },
+    setDeltaEmitters: (emitters) => {
+      emitBatch = emitters.batchUpdated
+      emitCancelled = emitters.graphCancelled
     },
     publish: ({ sessionID, run, graph, title }) =>
       Effect.gen(function* () {
@@ -164,17 +174,26 @@ export function createReviewGraphStore(): ReviewGraphStore {
       Effect.gen(function* () {
         const current = summaries.get(sessionID)
         if (!current || current.reviewId !== reviewId || !current.batches) return
+        const existing = current.batches.find((b) => b.id === batchId)
+        if (!existing) return
+        const nextFindingsCount = findingsCount ?? existing.findingsCount
+        const updatedAt = Date.now()
         const updated: KiloReviewRpc.GraphSummary = {
           ...current,
           batches: current.batches.map((b) =>
-            b.id === batchId
-              ? { ...b, status, findingsCount: findingsCount ?? b.findingsCount }
-              : b,
+            b.id === batchId ? { ...b, status, findingsCount: nextFindingsCount } : b,
           ),
-          updatedAt: Date.now(),
+          updatedAt,
         }
         summaries.set(sessionID, updated)
-        yield* emit({ sessionID, graph: updated }).pipe(
+        yield* emitBatch({
+          sessionID,
+          reviewId,
+          batchId,
+          status,
+          findingsCount: nextFindingsCount,
+          updatedAt,
+        }).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -190,15 +209,16 @@ export function createReviewGraphStore(): ReviewGraphStore {
       Effect.gen(function* () {
         const current = summaries.get(sessionID)
         if (!current || current.reviewId !== reviewId || !current.batches) return
+        const updatedAt = Date.now()
         const updated: KiloReviewRpc.GraphSummary = {
           ...current,
           batches: current.batches.map((b) =>
             b.status === "pending" || b.status === "running" ? { ...b, status: "cancelled" } : b,
           ),
-          updatedAt: Date.now(),
+          updatedAt,
         }
         summaries.set(sessionID, updated)
-        yield* emit({ sessionID, graph: updated }).pipe(
+        yield* emitCancelled({ sessionID, reviewId, updatedAt }).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt

@@ -15,6 +15,7 @@ export interface ActiveReviewHandle {
   readonly bindReview: (reviewId: string) => Effect.Effect<boolean>
   readonly setRunning: (input: { readonly reviewId: string; readonly totalBatches: number }) => Effect.Effect<boolean>
   readonly markBatchCompleted: () => Effect.Effect<void>
+  readonly isActive: () => boolean
 }
 
 export type ReviewRunOutcome<A> =
@@ -32,6 +33,7 @@ export interface ReviewRunController {
     readonly work: (handle: ActiveReviewHandle) => Effect.Effect<A, E, R>
   }) => Effect.Effect<ReviewRunOutcome<A>, E, R>
   readonly cancel: (sessionID: SessionID) => Effect.Effect<boolean>
+  readonly cancelByKind: (kind: KiloReviewRpc.ReviewKind) => Effect.Effect<number>
 }
 
 type ActiveEntry = {
@@ -74,6 +76,17 @@ export function createReviewController(): ReviewRunController {
         entry.cancelled = true
         yield* Deferred.succeed(entry.cancelSignal, undefined).pipe(Effect.ignore)
         return true
+      }),
+    cancelByKind: (kind) =>
+      Effect.gen(function* () {
+        let count = 0
+        for (const entry of entries.values()) {
+          if (entry.status.kind !== kind || entry.cancelled) continue
+          entry.cancelled = true
+          count += 1
+          yield* Deferred.succeed(entry.cancelSignal, undefined).pipe(Effect.ignore)
+        }
+        return count
       }),
     run: ({ sessionID, kind, work }) =>
       Effect.gen(function* () {
@@ -131,6 +144,7 @@ export function createReviewController(): ReviewRunController {
               }
               yield* publish(sessionID, entry.status)
             }),
+          isActive: () => entries.get(sessionID) === entry && !entry.cancelled,
         }
 
         return yield* Effect.gen(function* () {

@@ -2,13 +2,16 @@ import { Environment } from "@opencode/core/environment/index"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
-import type { SessionMessage } from "@opencode/schema/session-message"
 import { isSupportedGrammarExtension } from "@kilocode/kilo-indexing/tree-sitter"
-import { parsePatch } from "diff"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import { findExternalCallers, loadCachedLanguageParsers, type ParserMap, type SyntaxNode } from "./graph-callers"
-import { deriveSessionProvenance, HunkProvenance } from "./graph-provenance"
+import { hunkEditSpans, indexHunks, rangeOverlapsEditSpans } from "./graph-hunks"
+import { deriveSessionProvenance, HunkProvenance, type ProvenanceMessage } from "./graph-provenance"
+import type { CallerDiscoveryAccess } from "./permissions"
+import { readRepoFileText, resolveCanonicalRoot } from "./safe-read"
+
+export { hunkEditSpans, indexHunks }
 
 /** Minimum identical-shape hunks required before collapsing into an echo class (precision over recall). */
 const ECHO_THRESHOLD = 3
@@ -54,6 +57,12 @@ const isNumberNodeType = Schema.is(
   Schema.Literals(["number", "integer", "float", "integer_literal", "float_literal", "int_literal"]),
 )
 
+export const LineSpan = Schema.Struct({
+  start: Schema.Int,
+  end: Schema.Int,
+}).annotate({ identifier: "ChangeGraph.LineSpan" })
+export type LineSpan = typeof LineSpan.Type
+
 export const IndexedHunk = Schema.Struct({
   id: Schema.String,
   file: FileDiff.Info.fields.file,
@@ -64,6 +73,7 @@ export const IndexedHunk = Schema.Struct({
   oldLines: Schema.Int,
   newStart: Schema.Int,
   newLines: Schema.Int,
+  editSpans: Schema.optionalKey(Schema.Array(LineSpan)),
   removed: Schema.Array(Schema.String),
   added: Schema.Array(Schema.String),
   enclosingSymbol: Schema.optionalKey(Schema.String),
@@ -178,11 +188,14 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   readonly path?: string
   readonly ripgrep?: Ripgrep.Interface
   readonly environment?: Environment.Interface
-  readonly messages?: readonly SessionMessage.Info[]
+  readonly access?: CallerDiscoveryAccess
+  readonly renames?: ReadonlyMap<string, string>
+  readonly messages?: readonly ProvenanceMessage[]
 }) {
-  const rawHunks = indexHunks(input.patches)
-  const files = unique(input.patches.map((patch) => patch.file))
-  const { fileSymbols, parsers } = yield* Effect.promise((signal) => parseFileSymbols(files, input.directory, signal))
+  const rawHunks = indexHunks(input.patches, input.renames)
+  const { fileSymbols, parsers } = yield* Effect.promise((signal) =>
+    parseFileSymbols(input.patches, rawHunks, input.directory, signal),
+  )
   const { enriched, changedSymbols } = enrichHunks(rawHunks, fileSymbols, parsers)
   const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
   const serviceRipgrep = yield* Effect.serviceOption(Ripgrep.Service)
@@ -194,6 +207,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
     path: input.path ?? process.env.PATH,
     ripgrep: input.ripgrep ?? Option.getOrUndefined(serviceRipgrep),
     environment: input.environment ?? Option.getOrUndefined(serviceEnvironment),
+    access: input.access,
     parsers,
     collectReferences: collectIdentifierReferences,
   })
@@ -222,11 +236,12 @@ export function buildDeterministicGraph(input: {
   readonly patches: readonly FileDiff.Info[]
   readonly fileSymbols?: Readonly<Record<string, FileSymbols>>
   readonly externalCallers?: readonly ExternalCaller[]
-  readonly messages?: readonly SessionMessage.Info[]
+  readonly messages?: readonly ProvenanceMessage[]
   readonly directory?: string
   readonly parsers?: ParserMap
+  readonly renames?: ReadonlyMap<string, string>
 }): ChangeGraph {
-  const rawHunks = indexHunks(input.patches)
+  const rawHunks = indexHunks(input.patches, input.renames)
   const { enriched, changedSymbols } = enrichHunks(rawHunks, input.fileSymbols ?? {}, input.parsers)
   const provenance =
     input.messages && input.messages.length > 0
@@ -239,39 +254,6 @@ export function buildDeterministicGraph(input: {
     externalCallers: input.externalCallers ?? [],
     provenance,
     parsers: input.parsers,
-  })
-}
-
-/** Parses `FileDiff.Info.patch` strings via `diff` (`parsePatch`) into stably addressed hunks. */
-export function indexHunks(patches: readonly FileDiff.Info[]): IndexedHunkDraft[] {
-  let seq = 0
-  return patches.flatMap((fileDiff) => {
-    // Only git-style `rename from` patches carry the previous path. The patch tool reports a rename as `moved` with a
-    // plain update diff, which has no old path to link, so that hunk is indexed without `oldFile` and no rename edge.
-    const oldFile = fileDiff.patch.match(/^rename from (.+)$/m)?.[1]?.trim()
-    const parsed = fileDiff.patch.trim() ? parsePatch(fileDiff.patch) : []
-    return parsed
-      .flatMap((entry) => entry.hunks)
-      .map((hunk) => {
-        seq += 1
-        return {
-          id: `H${seq}`,
-          file: fileDiff.file,
-          ...(oldFile ? { oldFile } : {}),
-          status: fileDiff.status,
-          ...(fileDiff.moved ? { moved: true } : {}),
-          oldStart: hunk.oldStart,
-          oldLines: hunk.oldLines,
-          newStart: hunk.newStart,
-          newLines: hunk.newLines,
-          removed: hunk.lines.filter((line) => line.startsWith("-")).map((line) => line.slice(1)),
-          added: hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)),
-          // Symbol attribution is filled in by `attachSymbols`; indexing alone defines no symbols.
-          symbolsDefined: [],
-          exportedSymbols: [],
-          symbolsReferenced: [],
-        }
-      })
   })
 }
 
@@ -299,19 +281,21 @@ function attachSymbols(
       }
     }
     const isPureDeletion = hunk.newLines === 0
-    // `symbols` comes from the post-change file on disk. `diff`'s `parsePatch` normalizes `+k,0` pure deletions to
-    // `newStart = k + 1` (the line immediately after the removed block), so a definition straddles that gap iff
-    // `startLine < newStart <= endLine`. Never match old-file coordinates against new-file definitions or references.
+    // `symbols` comes from the post-change file on disk. Use exact edit spans (never surrounding unchanged context)
+    // for symbol attribution so whole-file or wide-context diffs never pick up unrelated exports or references.
+    // For pure deletions (`newLines === 0`), `newStart` is the insertion gap in the post-change file.
+    const editSpans = isPureDeletion ? [] : hunkEditSpans(hunk)
     const start = hunk.newStart
-    const end = hunk.newStart + hunk.newLines - 1
     const enclosing = [...symbols.definitions]
       .filter((def) =>
-        isPureDeletion ? def.startLine < start && def.endLine >= start : def.startLine <= end && def.endLine >= start,
+        isPureDeletion
+          ? def.startLine < start && def.endLine >= start
+          : rangeOverlapsEditSpans(editSpans, def.startLine, def.endLine),
       )
       .sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine))[0]
     const matchedDefs = isPureDeletion
       ? []
-      : symbols.definitions.filter((def) => def.nameLine >= start && def.nameLine <= end)
+      : symbols.definitions.filter((def) => rangeOverlapsEditSpans(editSpans, def.nameLine, def.nameLine))
     // A name removed by this hunk does not exist in the post-change file, so a same-named definition matched against
     // new-file coordinates is only real when the hunk re-adds that name.
     const presentInNewFile = (def: FileSymbols["definitions"][number]) =>
@@ -339,7 +323,7 @@ function attachSymbols(
     const astRefs = isPureDeletion
       ? []
       : symbols.references
-          .filter((ref) => ref.line >= start && ref.line <= end && !definedSet.has(ref.name))
+          .filter((ref) => rangeOverlapsEditSpans(editSpans, ref.line, ref.line) && !definedSet.has(ref.name))
           .map((ref) => ref.name)
     const removedRefs =
       removedSymbols.references.length > 0
@@ -712,13 +696,12 @@ function addSymbolDefUseEdges(
 function addRenameEdges(hunks: readonly IndexedHunk[], add: (edge: CausalEdge) => void) {
   // Index removed text once per hunk so rename matching is O(hunks x removed lines) instead of
   // O(renamed hunks x hunks x removed lines) on large generated patch sets.
-  const removedByHunk = hunks.map((hunk) => ({ id: hunk.id, text: hunk.removed.join("\n") }))
+  const removedByHunk = hunks.map((hunk) => ({ id: hunk.id, file: hunk.file, text: hunk.removed.join("\n") }))
   for (const src of hunks.filter((hunk) => hunk.oldFile)) {
     const oldStem = path.basename(src.oldFile!, path.extname(src.oldFile!))
-    if (oldStem.length < 3) continue
     for (const other of removedByHunk) {
       if (other.id === src.id) continue
-      if (other.text.includes(oldStem)) {
+      if (other.file === src.oldFile || (oldStem.length >= 3 && other.text.includes(oldStem))) {
         add({ fromId: src.id, toId: other.id, kind: "rename", symbol: oldStem })
       }
     }
@@ -833,14 +816,31 @@ function assembleGraph(input: {
   }
 }
 
-async function parseFileSymbols(files: readonly string[], directory: string, signal?: AbortSignal) {
+function capturedFileText(patch: FileDiff.Info, hunks: readonly IndexedHunkDraft[]): string | undefined {
+  if (patch.status !== "added") return undefined
+  const fileHunks = hunks.filter((h) => h.file === patch.file)
+  if (fileHunks.length !== 1) return undefined
+  const hunk = fileHunks[0]!
+  if (hunk.newStart !== 1 || hunk.removed.length > 0 || hunk.added.length === 0) return undefined
+  return hunk.added.join("\n")
+}
+
+async function parseFileSymbols(
+  patches: readonly FileDiff.Info[],
+  rawHunks: readonly IndexedHunkDraft[],
+  directory: string,
+  signal?: AbortSignal,
+) {
   if (signal?.aborted) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
+  const files = unique(patches.map((patch) => patch.file))
   const supported = files.filter((file) => isSupportedGrammarExtension(path.extname(file).toLowerCase().slice(1)))
   if (supported.length === 0) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
   const parsers = await loadCachedLanguageParsers(supported, signal)
   if (!parsers || signal?.aborted) return { fileSymbols: {} as Record<string, FileSymbols>, parsers: undefined }
 
+  const patchByFile = new Map(patches.map((patch) => [patch.file, patch]))
+  const canonicalRoot = await resolveCanonicalRoot(directory)
   const fileSymbols: Record<string, FileSymbols> = {}
   await Promise.all(
     supported.map(async (file) => {
@@ -848,9 +848,10 @@ async function parseFileSymbols(files: readonly string[], directory: string, sig
       const ext = path.extname(file).toLowerCase().slice(1)
       const entry = parsers[ext]
       if (!entry) return
-      const content = await Bun.file(path.join(directory, file))
-        .text()
-        .catch(() => undefined)
+      const patch = patchByFile.get(file)
+      const content =
+        (patch ? capturedFileText(patch, rawHunks) : undefined) ??
+        (await readRepoFileText(directory, file, { canonicalRoot, signal }))
       if (!content || signal?.aborted) return
       fileSymbols[file] = extractSymbolsWithParser(content, entry, ext)
     }),

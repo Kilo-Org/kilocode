@@ -4,6 +4,9 @@ import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kiloc
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import type { ExternalCaller, IndexedHunkDraft } from "./graph"
+import { lineInHunkEditSpans } from "./graph-hunks"
+import type { CallerDiscoveryAccess } from "./permissions"
+import { readRepoFileText, resolveCanonicalRoot } from "./safe-read"
 
 const MAX_MATCHES_PER_CHUNK = 1_000
 const SYMBOLS_PER_SCAN = 20
@@ -126,6 +129,7 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
   readonly path: string | undefined
   readonly ripgrep?: Ripgrep.Interface
   readonly environment?: Environment.Interface
+  readonly access?: CallerDiscoveryAccess
   readonly parsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
 }) {
@@ -136,22 +140,35 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
   const scan = Effect.gen(function* () {
     const perChunk = yield* Effect.forEach(
       chunks,
-      (symbols) =>
-        input.ripgrep && input.environment
+      (symbols) => {
+        const pattern = `\\b(${symbols.map(escapeRegex).join("|")})\\b`
+        if (input.access && !input.access.canSearch(pattern)) return Effect.succeed([] as Omit<ExternalCaller, "id">[])
+        return input.ripgrep && input.environment
           ? searchChunkWithService({
               ripgrep: input.ripgrep,
               environment: input.environment,
               symbols,
+              pattern,
               directory: input.directory,
               hunks: input.hunks,
+              access: input.access,
             })
           : Effect.promise((signal) =>
-              searchChunkWithRg({ symbols, directory: input.directory, path: input.path, hunks: input.hunks, signal }),
-            ),
+              searchChunkWithRg({
+                symbols,
+                pattern,
+                directory: input.directory,
+                path: input.path,
+                hunks: input.hunks,
+                access: input.access,
+                signal,
+              }),
+            )
+      },
       { concurrency: SCAN_CONCURRENCY },
     )
 
-    const rawMatches = perChunk.flat()
+    const rawMatches = perChunk.flat().filter((match) => !input.access || input.access.canRead(match.file))
     if (rawMatches.length === 0) return [] as ExternalCaller[]
 
     const verified = yield* verifyCallersWithTreeSitter({
@@ -183,16 +200,17 @@ function searchChunkWithService(input: {
   readonly ripgrep: Ripgrep.Interface
   readonly environment: Environment.Interface
   readonly symbols: readonly string[]
+  readonly pattern: string
   readonly directory: string
   readonly hunks: readonly IndexedHunkDraft[]
+  readonly access?: CallerDiscoveryAccess
 }) {
-  const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
   const regexes = symbolRegexes(input.symbols)
   return input.ripgrep
     .grep({
       environment: input.environment,
       cwd: input.directory,
-      pattern,
+      pattern: input.pattern,
       caseSensitive: true,
       limit: MAX_MATCHES_PER_CHUNK,
     })
@@ -200,9 +218,11 @@ function searchChunkWithService(input: {
       Effect.map((rows) => {
         const matches: Omit<ExternalCaller, "id">[] = []
         for (const row of rows) {
+          const file = row.entry.path.replace(/^\.\//, "")
+          if (input.access && !input.access.canRead(file)) continue
           matches.push(
             ...collectSymbolMatches({
-              file: row.entry.path.replace(/^\.\//, ""),
+              file,
               line: row.line,
               text: row.text,
               hunks: input.hunks,
@@ -250,6 +270,7 @@ const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeS
       : undefined
   const parsers: ParserMap = { ...input.existingParsers, ...extraParsers }
 
+  const canonicalRoot = yield* Effect.promise(() => resolveCanonicalRoot(input.directory))
   const verifiedGroups = yield* Effect.forEach(
     candidateFiles,
     (file) =>
@@ -259,6 +280,7 @@ const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeS
           fileMatches: byFile.get(file)!,
           defFilesBySymbol,
           directory: input.directory,
+          canonicalRoot,
           parsers,
           collectReferences: input.collectReferences,
           signal,
@@ -275,6 +297,7 @@ async function verifyCandidateFile(input: {
   readonly fileMatches: readonly Omit<ExternalCaller, "id">[]
   readonly defFilesBySymbol: ReadonlyMap<string, ReadonlySet<string>>
   readonly directory: string
+  readonly canonicalRoot?: string
   readonly parsers: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
   readonly signal: AbortSignal
@@ -283,9 +306,10 @@ async function verifyCandidateFile(input: {
   const ext = path.extname(input.file).toLowerCase().slice(1)
   const entry = input.parsers[ext]
   if (!entry) return []
-  const content = await Bun.file(path.join(input.directory, input.file))
-    .text()
-    .catch(() => undefined)
+  const content = await readRepoFileText(input.directory, input.file, {
+    canonicalRoot: input.canonicalRoot,
+    signal: input.signal,
+  })
   if (!content || input.signal.aborted) return []
 
   // Cheap pre-parse filter: skip Tree-sitter parsing entirely for unrelated files that don't even mention
@@ -359,13 +383,15 @@ function importsLinkToDefinition(importTexts: readonly string[], symbol: string,
 
 async function searchChunkWithRg(input: {
   readonly symbols: readonly string[]
+  readonly pattern: string
   readonly directory: string
   readonly path: string | undefined
   readonly hunks: readonly IndexedHunkDraft[]
+  readonly access?: CallerDiscoveryAccess
   readonly signal?: AbortSignal
 }) {
   if (input.signal?.aborted) return []
-  const pattern = `\\b(${input.symbols.map(escapeRegex).join("|")})\\b`
+  const pattern = input.pattern
   const regexes = symbolRegexes(input.symbols)
   let proc: ReturnType<typeof Bun.spawn>
   try {
@@ -417,9 +443,11 @@ async function searchChunkWithRg(input: {
       if (!rawLine.trim()) return
       const decoded = decodeRgMatch(rawLine)
       if (Option.isNone(decoded)) return
+      const file = rgText(decoded.value.data.path).replace(/^\.\//, "")
+      if (input.access && !input.access.canRead(file)) return
       matches.push(
         ...collectSymbolMatches({
-          file: rgText(decoded.value.data.path).replace(/^\.\//, ""),
+          file,
           line: decoded.value.data.line_number,
           text: rgText(decoded.value.data.lines),
           hunks: input.hunks,
@@ -466,9 +494,7 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 function isInsideChangedHunk(file: string, line: number, hunks: readonly IndexedHunkDraft[]) {
-  return hunks.some(
-    (hunk) => hunk.file === file && hunk.newLines > 0 && line >= hunk.newStart && line <= hunk.newStart + hunk.newLines - 1,
-  )
+  return hunks.some((hunk) => hunk.file === file && hunk.newLines > 0 && lineInHunkEditSpans(hunk, line))
 }
 
 function escapeRegex(text: string) {

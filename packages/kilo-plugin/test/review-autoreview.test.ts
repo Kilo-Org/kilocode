@@ -582,7 +582,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
                   risk: mode === "blocking" ? "medium" : "low",
                   findings,
                 },
-                {} as never,
+                { sessionID: input.sessionID } as never,
               )
             }),
           wait: () => Effect.void,
@@ -1333,7 +1333,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
                         ]
                       : [],
                 },
-                {} as never,
+                { sessionID: input.sessionID } as never,
               )
               return {} as never
             }),
@@ -1492,7 +1492,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
                   risk: "low",
                   findings: [],
                 },
-                {} as never,
+                { sessionID: input.sessionID } as never,
               )
               return {} as never
             }),
