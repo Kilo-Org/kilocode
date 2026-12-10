@@ -74,7 +74,7 @@ export class TerminalRouter {
   private readonly creating = new Set<string>()
 
   constructor(private readonly deps: TerminalRoutingDeps) {
-    const saved = deps.storage?.read()
+    const saved = deps.storage?.read?.()
     this.layouts = saved?.layouts ?? {}
     this.manager = this.createManager(saved?.tabs)
   }
@@ -89,9 +89,11 @@ export class TerminalRouter {
   }
 
   private persist(): void {
-    void this.deps.storage?.write({ tabs: this.manager.snapshot(), layouts: { ...this.layouts } }).catch((error) => {
-      this.deps.log(`Could not save terminal tabs: ${getErrorMessage(error)}`)
-    })
+    void this.deps.storage
+      ?.write?.({ tabs: this.manager.snapshot(), layouts: { ...this.layouts } })
+      ?.catch((error) => {
+        this.deps.log(`Could not save terminal tabs: ${getErrorMessage(error)}`)
+      })
   }
 
   snapshot(projectId: string | undefined): TerminalSnapshot {
