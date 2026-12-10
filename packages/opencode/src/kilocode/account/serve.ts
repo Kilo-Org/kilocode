@@ -502,7 +502,8 @@ export function managedAccount(
   }
 
   async function profile(refresh: boolean, signal: AbortSignal) {
-    const result = await read(true, refresh)
+    const result = await waitForAccount(read(true, refresh), signal)
+    signal.throwIfAborted()
     if (!("profile" in result)) return result
     const owner = state
     const snapshot = cached
@@ -512,7 +513,8 @@ export function managedAccount(
     const context = await lease.oauth.organizations(lease.grant, signal, refresh)
     signal.throwIfAborted()
     if (state !== owner || lease.version !== version() || cached !== snapshot || flightGeneration !== generation) {
-      const again = await read(true, refresh)
+      const again = await waitForAccount(read(true, refresh), signal)
+      signal.throwIfAborted()
       if (!("profile" in again)) return again
       throw fail("account_busy")
     }

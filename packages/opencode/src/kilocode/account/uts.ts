@@ -451,6 +451,7 @@ export type AccountClient = {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    kind?: "browser" | "device",
   ) => Promise<PolicyGrant>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
@@ -500,6 +501,7 @@ export function client(
   env: Environment,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
   wait: Wait = (ms, signal) => sleep(ms, undefined, { signal }),
+  authorization: BrowserAuthorization = loopback,
 ): AccountClient {
   const where = location(env)
   const grantScope = [
@@ -654,6 +656,65 @@ export function client(
     return retryUnavailable(() => tokens(params, device, exchangeSignal, target), deadline, exchangeSignal, wait)
   }
 
+  async function deviceLogin(
+    scope: string,
+    org: string | undefined,
+    device: ReturnType<typeof signer>,
+    display: Display,
+    signal: AbortSignal,
+    target: Target = profileTarget,
+  ): Promise<Issued> {
+    const started = Date.now()
+    const form = new URLSearchParams({ scope })
+    if (org) form.set("org", org)
+    const challenge = checked(Device, await json(await post("/device_authorization", form, signal)))
+    const verify = where.issuer + "/device"
+    if (
+      challenge.verification_uri !== verify ||
+      (challenge.verification_uri_complete !== undefined &&
+        challenge.verification_uri_complete !== verify + "#user_code=" + challenge.user_code)
+    ) {
+      throw new AccountError("Unexpected Kilo device verification URL")
+    }
+    const deadline = started + challenge.expires_in * 1000
+    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
+    const params = tokenParams(
+      { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: challenge.device_code },
+      target,
+    )
+    const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    let interval = challenge.interval * 1000
+    let delay = interval
+    for (;;) {
+      try {
+        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
+        await wait(delay, pollSignal)
+        return await tokens(params, device, pollSignal, target)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
+        if (error instanceof OAuthError) {
+          if (error.status === 400 && error.code === "access_denied")
+            throw new AccountError("Kilo device sign-in was denied", "denied")
+          if (error.status === 400 && error.code === "expired_token")
+            throw new AccountError("Kilo device code expired", "expired")
+          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
+          else if (
+            !(
+              (error.status === 400 && error.code === "authorization_pending") ||
+              (error.status === 503 && error.code === "temporarily_unavailable")
+            )
+          )
+            throw error
+          delay = Math.max(interval, error.retryAfter)
+          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
+        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+          delay *= 2
+        } else throw error
+      }
+    }
+  }
+
   async function acquirePolicy(
     org: string,
     grant: Grant,
@@ -661,11 +722,18 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    kind: "browser" | "device" = "browser",
   ) {
     const device = signer(grant.key)
-    const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
-    if (!code) throw new AccountError("Kilo callback listener unavailable")
-    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
+    let issued: Issued
+    if (kind === "device") {
+      issued = await deviceLogin(POLICY_SCOPE, org, device, display, signal, policyTarget)
+    } else {
+      const code = await authorization(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
+      if (!code) throw new AccountError("Kilo callback listener unavailable")
+      issued = await redeem(code, device, signal, policyTarget)
+    }
+    const { answer, sub, sid, org: issuedOrg } = issued
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
@@ -696,59 +764,10 @@ export function client(
       return grant.data
     }
     const code =
-      kind === "browser" ? await loopback(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
+      kind === "browser" ? await authorization(where.issuer, grantScope, device.jkt, display, open, signal) : undefined
     if (kind === "browser" && !code && !browserFallback) throw new AccountError("Kilo callback listener unavailable")
     if (code) return complete(await redeem(code, device, signal))
-    const started = Date.now()
-    const challenge = checked(
-      Device,
-      await json(await post("/device_authorization", new URLSearchParams({ scope: grantScope }), signal)),
-    )
-    const verify = where.issuer + "/device"
-    if (
-      challenge.verification_uri !== verify ||
-      (challenge.verification_uri_complete !== undefined &&
-        challenge.verification_uri_complete !== verify + "#user_code=" + challenge.user_code)
-    ) {
-      throw new AccountError("Unexpected Kilo device verification URL")
-    }
-    const deadline = started + challenge.expires_in * 1000
-    display({ kind: "device", url: verify, code: challenge.user_code, expiresAt: deadline })
-    const params = tokenParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: challenge.device_code,
-    })
-    const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
-    let interval = challenge.interval * 1000
-    let delay = interval
-    for (;;) {
-      try {
-        if (delay >= deadline - Date.now()) throw new AccountError("Kilo device code expired", "expired")
-        await wait(delay, pollSignal)
-        return complete(await tokens(params, device, pollSignal))
-      } catch (error) {
-        signal.throwIfAborted()
-        if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
-        if (error instanceof OAuthError) {
-          if (error.status === 400 && error.code === "access_denied")
-            throw new AccountError("Kilo device sign-in was denied", "denied")
-          if (error.status === 400 && error.code === "expired_token")
-            throw new AccountError("Kilo device code expired", "expired")
-          if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
-          else if (
-            !(
-              (error.status === 400 && error.code === "authorization_pending") ||
-              (error.status === 503 && error.code === "temporarily_unavailable")
-            )
-          )
-            throw error
-          delay = Math.max(interval, error.retryAfter)
-          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
-          delay *= 2
-        } else throw error
-      }
-    }
+    return complete(await deviceLogin(grantScope, undefined, device, display, signal))
   }
 
   async function status(grant: Grant, signal: AbortSignal) {
@@ -1158,7 +1177,7 @@ export function client(
   ) {
     if (!where.ingest) throw new AccountError("Remote access is unavailable in staging", "not_available_in_this_mode")
     const device = signer(key)
-    const code = await loopback(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
+    const code = await authorization(where.issuer, ROSTER_GRANT_SCOPE, device.jkt, display, open, signal)
     if (!code) throw new AccountError("Kilo callback listener unavailable")
     const { answer, sub, sid, org } = await redeem(code, device, signal, rosterTarget)
     if (sub !== accountId || org !== undefined || !answer.refresh_token_expires_in)
@@ -1205,6 +1224,15 @@ export type Display = (
 
 type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
+type BrowserAuthorization = (
+  issuer: string,
+  scope: string,
+  jkt: string,
+  display: Display,
+  open: (url: string) => Promise<unknown>,
+  signal: AbortSignal,
+  org?: string,
+) => Promise<AuthorizationCode | undefined>
 
 async function loopback(
   issuer: string,
@@ -1214,7 +1242,7 @@ async function loopback(
   open: (url: string) => Promise<unknown>,
   signal: AbortSignal,
   org?: string,
-) {
+): Promise<AuthorizationCode | undefined> {
   const state = randomBytes(32).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
   const callback = Promise.withResolvers<Callback>()
@@ -1294,7 +1322,13 @@ async function loopback(
       deadline.addEventListener("abort", abort, { once: true })
       void callback.promise.then(ready.resolve)
       void open(url).catch(() =>
-        ready.reject(new AccountError("Could not open the browser; run account login --device instead")),
+        ready.reject(
+          new AccountError(
+            "Could not open the browser; run account " +
+              (org === undefined ? "login --device" : "select-organization " + org + " --device") +
+              " instead",
+          ),
+        ),
       )
     }
     const result = await ready.promise.finally(() => deadline.removeEventListener("abort", abort))
