@@ -325,8 +325,9 @@ export const ProjectList: Component<Props> = (props) => {
       }
       onReorder={(order) => vscode.postMessage({ type: "agentManager.setProjectOrder", order })}
       count={(projectId) => {
-        const state = props.states[projectId]
-        return state ? state.worktrees.length + 1 : undefined
+        const current = store(projectId)
+        if (!props.states[projectId] || !current) return undefined
+        return current.worktrees().length + current.pending().length + 1
       }}
       body={(project) => (
         <ProjectSidebarBody
