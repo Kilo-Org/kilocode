@@ -293,8 +293,11 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
     env,
     fixGuard,
     inbox,
-    onStaleDelivery: (sessionID) =>
-      Effect.sync(() => tracker.abortTurn(sessionID)).pipe(Effect.andThen(scheduleTrigger(sessionID))),
+    // When an event stream is attached, wait for the interrupted fix turn to settle (`session.execution.interrupted`)
+    // before scheduling re-evaluation so our own interrupt never cancels the follow-up review.
+    onStaleDelivery: ctx.event
+      ? undefined
+      : (sessionID) => Effect.sync(() => tracker.forget(sessionID)).pipe(Effect.andThen(scheduleTrigger(sessionID))),
   })
 
   yield* ctx.command.transform((editor) =>
@@ -339,14 +342,22 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
             case "session.inbox.cancelled":
               fixGuard.onInboxCancelled(event.data.sessionID, event.data.inboxID)
               return
-            case "session.execution.interrupted":
+            case "session.execution.interrupted": {
               fixGuard.onExecutionSettled(event.data.sessionID)
+              const selfInterrupt = fixGuard.consumeSelfInterrupt(event.data.sessionID)
+              if (selfInterrupt === "reevaluate") {
+                tracker.forget(event.data.sessionID)
+                yield* scheduleTrigger(event.data.sessionID)
+                return
+              }
+              if (selfInterrupt === "retracted") return
               if (event.data.reason === "user") {
                 tracker.abortTurn(event.data.sessionID)
                 yield* controller.cancel(event.data.sessionID)
                 yield* fixGuard.retractSession(event.data.sessionID, ctx, inbox)
               }
               return
+            }
             case "session.execution.failed":
               fixGuard.onExecutionSettled(event.data.sessionID)
               tracker.abortTurn(event.data.sessionID)
@@ -379,7 +390,7 @@ const installAutoReviewFixHooks = Effect.fn("KiloReview.installAutoReviewFixHook
   readonly env: Env | Effect.Effect<Env>
   readonly fixGuard: AutoReviewFixGuard
   readonly inbox: Option.Option<SessionInbox.Interface>
-  readonly onStaleDelivery: (sessionID: SessionID) => Effect.Effect<void>
+  readonly onStaleDelivery?: (sessionID: SessionID) => Effect.Effect<void>
 }) {
   const { ctx, bus, env, fixGuard, inbox, onStaleDelivery } = input
   if (ctx.permission && typeof ctx.permission.hook === "function") {
@@ -463,7 +474,8 @@ const handleAutoReviewCommand = Effect.fn("KiloReview.handleAutoReviewCommand")(
     }
     case "cancel": {
       const cancelled = yield* controller.cancel(cmd.sessionID)
-      if (!cancelled) {
+      const retracted = yield* fixGuard.retractSession(cmd.sessionID, ctx, inbox)
+      if (!cancelled && !retracted) {
         const text = "No review is currently running for this session."
         yield* bus.publish(SessionEvent.Synthetic, { sessionID: cmd.sessionID, text, description: text })
       }
@@ -749,31 +761,21 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                       incompleteBatches: summary.incompleteBatches,
                       reviewedFiles,
                     })
-                    const fixId = fixGuard.nextFixId()
-                    const admitted = yield* ctx.session.synthetic({
+                    const enqueued = yield* admitAutoReviewFixDirective({
+                      ctx,
+                      inbox,
+                      fixGuard,
                       sessionID,
-                      text: directive,
-                      description,
-                      delivery: "queue",
-                      metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId },
-                    })
-                    fixGuard.register({
-                      fixId,
-                      sessionID,
-                      messageID: admitted?.id,
                       directory: env.directory,
                       sessionDirectory: session.location.directory,
-                      allowedFiles: reviewedFiles,
+                      directive,
+                      description,
+                      reviewedFiles,
                       touchedFiles,
                       contentHash,
                       latestUserPromptId,
                     })
-                    // Close the TOCTOU window if opt-out raced with `ctx.session.synthetic` admission.
-                    if (!(yield* readAutoReviewEnabled(ctx.storage))) {
-                      yield* fixGuard.retractSession(sessionID, ctx, inbox)
-                      return { enqueued: false, stale: false }
-                    }
-                    return { enqueued: true, stale: false }
+                    return { enqueued, stale: false }
                   }
                   const incompleteReasons = collectIncompleteReasons({
                     missingBatches: summary.missingBatches,
@@ -848,6 +850,55 @@ function collectIncompleteReasons(input: {
   }
   return reasons
 }
+
+const admitAutoReviewFixDirective = Effect.fn("KiloReview.admitAutoReviewFixDirective")(function* (input: {
+  readonly ctx: Context
+  readonly inbox: Option.Option<SessionInbox.Interface>
+  readonly fixGuard: AutoReviewFixGuard
+  readonly sessionID: SessionID
+  readonly directory: string
+  readonly sessionDirectory: string
+  readonly directive: string
+  readonly description: string
+  readonly reviewedFiles: readonly string[]
+  readonly touchedFiles: ReadonlySet<string>
+  readonly contentHash: string
+  readonly latestUserPromptId: string | undefined
+}): Effect.fn.Return<boolean, unknown> {
+  const { ctx, inbox, fixGuard, sessionID } = input
+  const fixId = fixGuard.nextFixId()
+  // Register before admission so an immediate `SessionExecution.wake` sees the tracked fix in `session.context`.
+  fixGuard.register({
+    fixId,
+    sessionID,
+    messageID: undefined,
+    directory: input.directory,
+    sessionDirectory: input.sessionDirectory,
+    allowedFiles: input.reviewedFiles,
+    touchedFiles: input.touchedFiles,
+    contentHash: input.contentHash,
+    latestUserPromptId: input.latestUserPromptId,
+  })
+  const admitted = yield* ctx.session
+    .synthetic({
+      sessionID,
+      text: input.directive,
+      description: input.description,
+      delivery: "queue",
+      metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId },
+    })
+    .pipe(Effect.onError(() => Effect.sync(() => fixGuard.discardIfMatches(sessionID, fixId))))
+  const attached = fixGuard.attachMessageID(sessionID, fixId, admitted?.id)
+  // Close the TOCTOU window if opt-out or retraction raced with `ctx.session.synthetic` admission.
+  if (attached === "attached" && (yield* readAutoReviewEnabled(ctx.storage))) return true
+  const retracted = yield* fixGuard.retractSession(sessionID, ctx, inbox)
+  if (!retracted && admitted?.id && Option.isSome(inbox)) {
+    yield* inbox.value
+      .cancel({ sessionID, id: admitted.id })
+      .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)))
+  }
+  return false
+})
 
 const settleAutoReviewOutcome = Effect.fn("KiloReview.settleAutoReviewOutcome")(function* (input: {
   readonly outcome: ReviewRunOutcome<{ readonly enqueued: boolean; readonly stale: boolean }>

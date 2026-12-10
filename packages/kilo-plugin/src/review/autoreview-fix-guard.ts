@@ -26,11 +26,12 @@ const READ_ONLY_ACTIONS = new Set(["read", "glob", "grep", "list", "question", "
 const PERMITTED_FIX_ACTIONS = new Set([...READ_ONLY_ACTIONS, "edit"])
 
 export type AutoReviewFixState = "admitted" | "active" | "retracted"
+export type AutoReviewSelfInterrupt = "reevaluate" | "retracted"
 
 export interface ActiveAutoReviewFix {
   readonly fixId: string
   readonly sessionID: SessionID
-  readonly messageID: SessionMessage.ID | undefined
+  messageID: SessionMessage.ID | undefined
   readonly directory: string
   readonly sessionDirectory: string
   readonly allowedFiles: ReadonlySet<string>
@@ -38,6 +39,7 @@ export interface ActiveAutoReviewFix {
   readonly contentHash: string
   readonly latestUserPromptId: string | undefined
   readonly verifiedFiles: Set<string>
+  readonly pendingReads: Map<string, readonly string[]>
   state: AutoReviewFixState
   verifiedAtDelivery: boolean
 }
@@ -55,6 +57,13 @@ export interface AutoReviewFixGuard {
     readonly contentHash: string
     readonly latestUserPromptId: string | undefined
   }) => ActiveAutoReviewFix
+  readonly attachMessageID: (
+    sessionID: SessionID,
+    fixId: string,
+    messageID: SessionMessage.ID | undefined,
+  ) => "attached" | "retracted" | "missing"
+  readonly discardIfMatches: (sessionID: SessionID, fixId: string) => void
+  readonly consumeSelfInterrupt: (sessionID: SessionID) => AutoReviewSelfInterrupt | undefined
   readonly get: (sessionID: SessionID) => ActiveAutoReviewFix | undefined
   readonly retractSession: (
     sessionID: SessionID,
@@ -213,11 +222,30 @@ const checkDeliverySnapshot = Effect.fn("KiloReview.checkDeliverySnapshot")(func
   return "ok"
 })
 
+const abortDelivery = Effect.fn("KiloReview.abortDelivery")(function* (
+  sessionID: SessionID,
+  reason: AutoReviewSelfInterrupt,
+  ctx: Context,
+  selfInterrupts: Map<SessionID, AutoReviewSelfInterrupt>,
+) {
+  selfInterrupts.set(sessionID, reason)
+  // Mark the active coordinator execution as user-interrupted before interrupting this fiber so SessionExecution
+  // releases the SQLite write-ahead execution claim instead of leaving a `"shutdown"` recovery claim behind.
+  if (typeof ctx.session.interrupt === "function") {
+    yield* ctx.session
+      .interrupt({ sessionID })
+      .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)))
+  }
+  return yield* Effect.interrupt
+})
+
 const handleStaleOrOptedOutDelivery = Effect.fn("KiloReview.handleStaleOrOptedOutDelivery")(function* (input: {
   readonly record: ActiveAutoReviewFix
   readonly draft: SessionContext
   readonly check: "opted-out" | "stale"
+  readonly ctx: Context
   readonly bus: Bus.Interface
+  readonly selfInterrupts: Map<SessionID, AutoReviewSelfInterrupt>
   readonly onStaleDelivery?: (sessionID: SessionID) => Effect.Effect<void>
 }) {
   input.record.state = "retracted"
@@ -232,8 +260,19 @@ const handleStaleOrOptedOutDelivery = Effect.fn("KiloReview.handleStaleOrOptedOu
   if (input.check === "stale" && input.onStaleDelivery) {
     yield* input.onStaleDelivery(input.draft.sessionID)
   }
-  return yield* Effect.interrupt
+  const reason: AutoReviewSelfInterrupt = input.check === "stale" ? "reevaluate" : "retracted"
+  return yield* abortDelivery(input.draft.sessionID, reason, input.ctx, input.selfInterrupts)
 })
+
+function recordPendingRead(record: ActiveAutoReviewFix, event: PermissionEvaluation) {
+  const callID = event.source?.id
+  if (!callID || event.resources.length === 0) return
+  const resolved = event.resources.flatMap((resource) => {
+    const rel = resolveResourceToRepoRelative(resource, record.directory, record.sessionDirectory)
+    return rel && record.allowedFiles.has(rel) ? [rel] : []
+  })
+  if (resolved.length > 0) record.pendingReads.set(callID, resolved)
+}
 
 /**
  * Runtime guard enforcing both open auto-review security invariants without any upstream Core patch:
@@ -243,6 +282,7 @@ const handleStaleOrOptedOutDelivery = Effect.fn("KiloReview.handleStaleOrOptedOu
  */
 export function createAutoReviewFixGuard(): AutoReviewFixGuard {
   const active = new Map<SessionID, ActiveAutoReviewFix>()
+  const selfInterrupts = new Map<SessionID, AutoReviewSelfInterrupt>()
 
   return {
     nextFixId: () => {
@@ -266,11 +306,26 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
         contentHash: input.contentHash,
         latestUserPromptId: input.latestUserPromptId,
         verifiedFiles: new Set(),
+        pendingReads: new Map(),
         state: "admitted",
         verifiedAtDelivery: false,
       }
       active.set(input.sessionID, record)
       return record
+    },
+    attachMessageID: (sessionID, fixId, messageID) => {
+      const record = active.get(sessionID)
+      if (!record || record.fixId !== fixId) return "missing"
+      record.messageID = messageID
+      return record.state === "retracted" ? "retracted" : "attached"
+    },
+    discardIfMatches: (sessionID, fixId) => {
+      if (active.get(sessionID)?.fixId === fixId) active.delete(sessionID)
+    },
+    consumeSelfInterrupt: (sessionID) => {
+      const reason = selfInterrupts.get(sessionID)
+      if (reason !== undefined) selfInterrupts.delete(sessionID)
+      return reason
     },
     get: (sessionID) => active.get(sessionID),
     retractSession: (sessionID, ctx, inbox) =>
@@ -301,7 +356,9 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
 
         if (record?.state === "retracted") {
           stripFixMessages(draft)
-          if (hasTrackedFixMessage) return yield* Effect.interrupt
+          if (hasTrackedFixMessage) {
+            return yield* abortDelivery(draft.sessionID, "retracted", deps.ctx, selfInterrupts)
+          }
           active.delete(draft.sessionID)
           return
         }
@@ -309,7 +366,9 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
 
         if (!record || (latestFixId !== undefined && latestFixId !== record.fixId)) {
           stripFixMessages(draft)
-          if (latestFixId !== undefined) return yield* Effect.interrupt
+          if (latestFixId !== undefined) {
+            return yield* abortDelivery(draft.sessionID, "retracted", deps.ctx, selfInterrupts)
+          }
           return
         }
 
@@ -326,7 +385,9 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
           record,
           draft,
           check,
+          ctx: deps.ctx,
           bus: deps.bus,
+          selfInterrupts,
           onStaleDelivery: deps.onStaleDelivery,
         })
       }),
@@ -340,12 +401,20 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
         }
         return
       }
+      if (event.action === "read") recordPendingRead(record, event)
       evaluateActiveFixPermission(record, event)
     },
     onToolExecuteAfter: (event) => {
-      if (event.tool !== "read" || event.status !== "completed") return
+      if (event.tool !== "read") return
       const record = active.get(event.sessionID)
       if (!record || record.state !== "active") return
+      const tracked = record.pendingReads.get(event.id)
+      record.pendingReads.delete(event.id)
+      if (event.status !== "completed") return
+      if (tracked && tracked.length > 0) {
+        for (const rel of tracked) record.verifiedFiles.add(rel)
+        return
+      }
       const rawPath = readToolPath(event.input)
       if (!rawPath) return
       const rel = resolveResourceToRepoRelative(rawPath, record.directory, record.sessionDirectory)
@@ -365,6 +434,7 @@ export function createAutoReviewFixGuard(): AutoReviewFixGuard {
     },
     forget: (sessionID) => {
       active.delete(sessionID)
+      selfInterrupts.delete(sessionID)
     },
   }
 }
