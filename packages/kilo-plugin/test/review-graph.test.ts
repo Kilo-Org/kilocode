@@ -1,4 +1,5 @@
 import type { SessionMessage } from "@opencode/schema/session-message"
+import { Environment } from "@opencode/core/environment/index"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { Entry, Match } from "@opencode/schema/filesystem"
 import { RelativePath } from "@opencode/schema/schema"
@@ -634,21 +635,24 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       ]
 
       let grepCalls = 0
-      const stubRipgrep = Layer.succeed(Ripgrep.Service, {
-        find: () => Effect.succeed([]),
-        glob: () => Effect.succeed([]),
-        grep: (input) => {
-          grepCalls += 1
-          if (!input.pattern.includes("checkSession")) return Effect.succeed([])
-          const entry = Entry.make({ path: RelativePath.make("src/consumer.ts"), type: "file" })
-          return Effect.succeed([
-            // Line 2 is a comment -> Tree-sitter must filter it out
-            Match.make({ entry, line: 2, offset: 0, text: "// comment mentioning checkSession should be rejected", submatches: [] }),
-            // Line 4 is a real AST call -> Tree-sitter must keep it
-            Match.make({ entry, line: 4, offset: 0, text: "  return checkSession(id)", submatches: [] }),
-          ])
-        },
-      })
+      const stubRipgrep = Layer.merge(
+        Layer.succeed(Environment.Service, Environment.bare()),
+        Layer.succeed(Ripgrep.Service, {
+          find: () => Effect.succeed([]),
+          glob: () => Effect.succeed([]),
+          grep: (input) => {
+            grepCalls += 1
+            if (!input.pattern.includes("checkSession")) return Effect.succeed([])
+            const entry = Entry.make({ path: RelativePath.make("src/consumer.ts"), type: "file" })
+            return Effect.succeed([
+              // Line 2 is a comment -> Tree-sitter must filter it out
+              Match.make({ entry, line: 2, offset: 0, text: "// comment mentioning checkSession should be rejected", submatches: [] }),
+              // Line 4 is a real AST call -> Tree-sitter must keep it
+              Match.make({ entry, line: 4, offset: 0, text: "  return checkSession(id)", submatches: [] }),
+            ])
+          },
+        }),
+      )
 
       // Pass path: "" to prove PATH rg is never needed when Ripgrep.Service is in context.
       const graph = await Effect.runPromise(

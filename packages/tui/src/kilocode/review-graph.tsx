@@ -9,7 +9,6 @@ import { MouseButton, TextAttributes, type ScrollBoxRenderable } from "@opentui/
 import { createEffect, createMemo, createRoot, createSignal, For, on, Show } from "solid-js"
 import { Spinner } from "../component/spinner"
 import { useTheme, useThemes } from "../context/theme"
-import { usePlugin } from "../plugin/context"
 import { getScrollAcceleration } from "../util/scroll"
 import { kiloCopy, kiloPlural } from "./copy"
 import { openReviewParallelismPicker, openReviewSettingsPicker } from "./review-settings"
@@ -554,7 +553,6 @@ export function ReviewGraphPanel(props: {
 }) {
   const theme = useTheme()
   const themes = useThemes()
-  const plugins = usePlugin()
   const [hoverClose, setHoverClose] = createSignal(false)
   const [hoverCancel, setHoverCancel] = createSignal(false)
   const [cursor, setCursor] = createSignal(0)
@@ -758,12 +756,10 @@ export function ReviewGraphPanel(props: {
                   width="100%"
                   syntaxStyle={themes.currentSyntax()}
                   content={props.graph?.markdown ?? ""}
-                  internalBlockMode="top-level"
                   tableOptions={{ style: "grid", cellPaddingX: 1 }}
                   conceal={true}
                   fg={theme.markdown.text}
                   bg={theme.background.base}
-                  renderNode={plugins.markdown()}
                 />
               }
             >

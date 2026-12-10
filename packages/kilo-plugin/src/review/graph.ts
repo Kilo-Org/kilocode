@@ -1,3 +1,4 @@
+import { Environment } from "@opencode/core/environment/index"
 import { Ripgrep } from "@opencode/core/ripgrep"
 import { FileDiff } from "@opencode/schema/file-diff"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
@@ -176,6 +177,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   readonly directory: string
   readonly path?: string
   readonly ripgrep?: Ripgrep.Interface
+  readonly environment?: Environment.Interface
   readonly messages?: readonly SessionMessage.Info[]
 }) {
   const rawHunks = indexHunks(input.patches)
@@ -184,12 +186,14 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   const { enriched, changedSymbols } = enrichHunks(rawHunks, fileSymbols, parsers)
   const exportedSymbols = new Set(enriched.flatMap((hunk) => hunk.exportedSymbols))
   const serviceRipgrep = yield* Effect.serviceOption(Ripgrep.Service)
+  const serviceEnvironment = yield* Effect.serviceOption(Environment.Service)
   const externalCallers = yield* findExternalCallers({
     symbols: exportedSymbols,
     hunks: enriched,
     directory: input.directory,
     path: input.path ?? process.env.PATH,
     ripgrep: input.ripgrep ?? Option.getOrUndefined(serviceRipgrep),
+    environment: input.environment ?? Option.getOrUndefined(serviceEnvironment),
     parsers,
     collectReferences: collectIdentifierReferences,
   })

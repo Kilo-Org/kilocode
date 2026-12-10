@@ -19,7 +19,7 @@ import { SessionSchema } from "@opencode/core/session/schema"
 import { SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { describe, expect, test } from "bun:test"
-import { DateTime, Effect, Layer, LayerMap, Schema } from "effect"
+import { DateTime, Effect, Layer, Schema } from "effect"
 import { testEffect } from "../../lib/effect"
 
 const locationsLayer = () => {
@@ -31,7 +31,7 @@ const locationsLayer = () => {
   )
   return Layer.effect(
     LocationServiceMap.Service,
-    LayerMap.make(
+    LocationServiceMap.make(
       () =>
         // SAFETY: SessionExecution only reads SessionRunner.Service from the resolved location graph.
         runner as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,

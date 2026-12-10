@@ -11,7 +11,7 @@ const PARALLELISM_PRESETS = [1, 2, 4, 8, 12, 16, 24, 32] as const
 export type ReviewSettingsRpc = Pick<RpcClient<typeof KiloReviewRpc.Definition>, "getSettings" | "setSettings">
 
 function formatModelLabel(ref: Model.Ref | null, fallback: string): string {
-  return Model.Ref.format(ref, fallback)
+  return KiloReviewRpc.formatModelRef(ref, fallback)
 }
 
 function formatParallelismLabel(value: number | null, fallback: string): string {

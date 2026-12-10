@@ -119,6 +119,14 @@ describe("TUI review graph store and session panel", () => {
             loaded.push(sessionID)
             return makeSummary(sessionID)
           },
+          getStatus: async () => ({
+            active: false,
+            kind: null,
+            phase: null,
+            reviewId: null,
+            completedBatches: 0,
+            totalBatches: 0,
+          }),
           events: { on: () => () => {} },
         }),
       },

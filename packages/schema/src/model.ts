@@ -40,15 +40,6 @@ export const Ref = Schema.Struct({
           ...(variant ? { variant: VariantID.make(variant) } : {}),
         })
       },
-      format: (
-        ref: { readonly providerID: string; readonly id: string; readonly variant?: string } | null | undefined,
-        fallbackLabel = "default",
-      ) => {
-        if (!ref) return fallbackLabel
-        return ref.variant && ref.variant !== "default"
-          ? `${ref.providerID}/${ref.id}#${ref.variant}`
-          : `${ref.providerID}/${ref.id}`
-      },
     })),
   )
 export interface Ref extends Schema.Schema.Type<typeof Ref> {}

@@ -156,7 +156,7 @@ export function parseParallelismFlag(raw: string): ParsedParallelismFlag {
 }
 
 export function formatModelRef(ref: Model.Ref | null | undefined, fallbackLabel = "default"): string {
-  return Model.Ref.format(ref, fallbackLabel)
+  return KiloReviewRpc.formatModelRef(ref, fallbackLabel)
 }
 
 export function formatParallelism(value: number | null | undefined, fallbackLabel = `default (${DEFAULT_REVIEW_PARALLELISM})`): string {

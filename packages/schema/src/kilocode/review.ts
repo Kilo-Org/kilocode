@@ -172,6 +172,16 @@ export const StatusUpdated = Schema.Struct({
   status: ReviewStatus,
 }).annotate({ identifier: "KiloReview.StatusUpdated" })
 
+export function formatModelRef(
+  ref: { readonly providerID: string; readonly id: string; readonly variant?: string } | null | undefined,
+  fallbackLabel = "default",
+) {
+  if (!ref) return fallbackLabel
+  return ref.variant && ref.variant !== "default"
+    ? `${ref.providerID}/${ref.id}#${ref.variant}`
+    : `${ref.providerID}/${ref.id}`
+}
+
 export const Definition = Rpc.define({
   id: "kilocode.review",
   methods: {

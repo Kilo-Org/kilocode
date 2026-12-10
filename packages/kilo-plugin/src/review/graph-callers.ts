@@ -1,3 +1,4 @@
+import type { Environment } from "@opencode/core/environment/index"
 import type { Ripgrep } from "@opencode/core/ripgrep"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { Effect, Option, Schema } from "effect"
@@ -124,6 +125,7 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
   readonly directory: string
   readonly path: string | undefined
   readonly ripgrep?: Ripgrep.Interface
+  readonly environment?: Environment.Interface
   readonly parsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
 }) {
@@ -135,8 +137,14 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
     const perChunk = yield* Effect.forEach(
       chunks,
       (symbols) =>
-        input.ripgrep
-          ? searchChunkWithService({ ripgrep: input.ripgrep, symbols, directory: input.directory, hunks: input.hunks })
+        input.ripgrep && input.environment
+          ? searchChunkWithService({
+              ripgrep: input.ripgrep,
+              environment: input.environment,
+              symbols,
+              directory: input.directory,
+              hunks: input.hunks,
+            })
           : Effect.promise((signal) =>
               searchChunkWithRg({ symbols, directory: input.directory, path: input.path, hunks: input.hunks, signal }),
             ),
@@ -173,6 +181,7 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
 
 function searchChunkWithService(input: {
   readonly ripgrep: Ripgrep.Interface
+  readonly environment: Environment.Interface
   readonly symbols: readonly string[]
   readonly directory: string
   readonly hunks: readonly IndexedHunkDraft[]
@@ -181,6 +190,7 @@ function searchChunkWithService(input: {
   const regexes = symbolRegexes(input.symbols)
   return input.ripgrep
     .grep({
+      environment: input.environment,
       cwd: input.directory,
       pattern,
       caseSensitive: true,
