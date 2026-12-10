@@ -504,6 +504,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       organizationID: string,
       accountVersion: string,
       stillActive: () => boolean,
+      onAuthRefusal?: () => Effect.Effect<void>,
     ) =>
       Effect.gen(function* () {
         const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
@@ -516,9 +517,10 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         let step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
         let retried = false
         if (step.kind === "done" && step.result?.status === "unavailable" && step.result.reason === "authorization") {
-          // A single-flighted request may have joined an older flight's expired bearer; force a fresh mint and retry once.
-          // Once an authorization refusal was observed, only a valid, live, unexpired policy clears it (all failures stay non-transient).
+          // A single-flighted request may have joined an older flight's expired bearer; fail closed immediately
+          // so guards never authorize work while recovery is in flight, then force a fresh mint and retry once.
           retried = true
+          if (onAuthRefusal) yield* onAuthRefusal()
           step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive, true)
         }
         if (step.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
@@ -550,12 +552,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
 
     type SettledPolicySnapshot = Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>
 
-    const settleRenewal = (gen: number, scheduled: SettledPolicySnapshot, outcome: FetchOutcome) =>
+    const settleRenewal = (
+      gen: number,
+      scheduled: SettledPolicySnapshot,
+      matches: () => boolean,
+      outcome: FetchOutcome,
+    ) =>
       Effect.gen(function* () {
-        if (closed || gen !== generation || current !== scheduled) return
+        if (closed || gen !== generation || !matches()) return
         if (outcome.snapshot.state !== "unavailable") {
           const still = yield* stillLive(scheduled.organizationID, scheduled.accountVersion)
-          if (closed || gen !== generation || current !== scheduled) return
+          if (closed || gen !== generation || !matches()) return
           const valid =
             still &&
             (outcome.snapshot.state === "personal" ||
@@ -567,7 +574,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         }
         const expired = scheduled.expiresAt === undefined || Date.now() >= scheduled.expiresAt
         const live = outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
-        if (closed || gen !== generation || current !== scheduled) return
+        if (closed || gen !== generation || !matches()) return
         if (!live) yield* publish(outcome.snapshot)
         else scheduleRefresh(scheduled, true)
       }).pipe(semaphore.withPermits(1))
@@ -578,13 +585,26 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       Effect.gen(function* () {
         if (closed || current !== scheduled) return
         const gen = generation
+        let expected: OrganizationPolicySnapshot = scheduled
+        const onAuthRefusal = () =>
+          Effect.gen(function* () {
+            if (closed || gen !== generation || current !== expected) return
+            const blocked: OrganizationPolicySnapshot = {
+              state: "unavailable",
+              organizationID: scheduled.organizationID,
+              accountVersion: scheduled.accountVersion,
+            }
+            yield* publish(blocked)
+            expected = current
+          }).pipe(semaphore.withPermits(1))
         const outcome = yield* fetchSnapshot(
           gen,
           scheduled.organizationID,
           scheduled.accountVersion,
-          () => !closed && current === scheduled,
+          () => !closed && current === expected,
+          onAuthRefusal,
         )
-        yield* settleRenewal(gen, scheduled, outcome)
+        yield* settleRenewal(gen, scheduled, () => current === expected, outcome)
       }).pipe(Effect.catchCause(() => Effect.void))
 
     const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>

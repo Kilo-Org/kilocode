@@ -1487,27 +1487,42 @@ describe("organization permission policy", () => {
           realClearTimeout(id)
         }) as typeof clearTimeout
         let hits = 0
+        const retryEntered = Promise.withResolvers<void>()
+        const retryGate = Promise.withResolvers<void>()
+        const retrySettled = Promise.withResolvers<void>()
         const server = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
-          fetch() {
+          async fetch() {
             hits++
             if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
             if (hits === 2) return new Response("forbidden", { status: 403 })
+            retryEntered.resolve()
+            await retryGate.promise
             return new Response("overloaded", { status: 503 })
           },
         })
         try {
           let reloads = 0
+          let transform: ((editor: never) => void) | undefined
           const ctx = {
             location: { directory },
-            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            provider: {
+              transform: (fn: (editor: never) => void) => {
+                transform = fn
+                return Effect.void
+              },
+              reload: () => Effect.sync(() => reloads++),
+            },
             permission: { hook: () => Effect.void },
             session: { hook: () => Effect.void },
             event: { subscribe: () => Stream.never },
           }
           const account = controller({
-            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            status: async () => {
+              if (hits >= 3) retrySettled.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
             organization: async () => orgA,
             policyToken: async (_signal, options) => ({
               access: options?.fresh ? "fresh-retry-token" : "initial-token",
@@ -1521,18 +1536,27 @@ describe("organization permission policy", () => {
             Effect.provideService(ManagedAccount, account),
           )
           const baseline = reloads
-          const settled = Promise.withResolvers<OrganizationPolicySnapshot>()
-          const unsub = subscribeOrganizationPolicy(directory, (snap) => settled.resolve(snap))
           setSystemTime(start + 270_000)
           scheduled.shift()?.()
-          const blocked = yield* Effect.promise(() => settled.promise)
-          unsub()
-          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          // While the fresh-bearer retry is still pending, guards must already fail closed and remove BYOK.
+          yield* Effect.promise(() => retryEntered.promise)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
+          const removedDuringRetry: string[] = []
+          transform?.({
+            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
+            remove: (id: string) => removedDuringRetry.push(id),
+          } as never)
+          expect(removedDuringRetry).toEqual(["openai"])
           expect(reloads).toBeGreaterThan(baseline)
+          // Completing the retry with 503 keeps the policy unavailable.
+          retryGate.resolve()
+          yield* Effect.promise(() => retrySettled.promise)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
         } finally {
           globalThis.setTimeout = realSetTimeout
           globalThis.clearTimeout = realClearTimeout
           setSystemTime()
+          retryGate.resolve()
           server.stop(true)
         }
       }),
