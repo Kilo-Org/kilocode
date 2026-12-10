@@ -164,7 +164,15 @@ export async function runAccount(args: string[], binary: string, services: Accou
           const policy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
           const policies = cachedPolicies(record)
           if (record.phase !== "revoking")
-            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}), ...(policies.length ? { policies } : {}) }, signal)
+            await store.write(
+              {
+                phase: "revoking",
+                refresh,
+                ...(policy ? { policy } : {}),
+                ...(policies.length ? { policies } : {}),
+              },
+              signal,
+            )
           await oauth.revoke(refresh, signal)
           await drainPolicies(policies)
           await store.clear(signal, "issuer_revoked")

@@ -409,7 +409,13 @@ function credentialStore(
     },
     async policyRevocations(
       signal: AbortSignal,
-      options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
+      options?: {
+        fallback?: PolicyGrant
+        fallbacks?: PolicyGrant[]
+        except?: string
+        keep?: string[]
+        retiring?: boolean
+      },
     ): Promise<PolicyRevocations> {
       const { fallback, fallbacks, except, keep, retiring } = options ?? {}
       const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())

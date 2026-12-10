@@ -94,7 +94,13 @@ class MemoryStore implements AccountStore {
 
   async policyRevocations(
     _signal: AbortSignal,
-    options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
+    options?: {
+      fallback?: PolicyGrant
+      fallbacks?: PolicyGrant[]
+      except?: string
+      keep?: string[]
+      retiring?: boolean
+    },
   ) {
     const grants: { sid: string; refresh: string }[] = []
     const keep = new Set(options?.keep ?? [])
@@ -140,7 +146,10 @@ function setup() {
     context?: ClientContextResult
     contexts: ClientContextResult[]
     policyOrigin?: string
-    policyMint?: (grant: PolicyGrant, sig: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
+    policyMint?: (
+      grant: PolicyGrant,
+      sig: AbortSignal,
+    ) => Promise<{ access: string; expiresAt: number; origin: string }>
     acquireHook?: (
       org: string,
       grant: Grant,
@@ -322,7 +331,7 @@ test("a cached org grant rejected with invalid_grant is evicted and falls back t
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request) => {
-      const org = new URL(request.url).searchParams.get("organizationId") ?? orgA
+      const org = new URL(request.url).pathname.split("/")[3] ?? orgA
       return Response.json(
         { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
         { headers: { etag: '"fixture"' } },
@@ -439,7 +448,9 @@ test("cancelling an in-flight org switch aborts loopback, keeps the previous org
   expect(store.policies.has(latePolicy.sid)).toBe(false)
   expect(await account.organization()).toBe(orgA)
   expect(store.record?.phase === "active" ? store.record.policy : undefined).toEqual(policyA)
-  expect(store.record?.phase === "active" ? store.record.policies?.map((entry) => entry.org) : undefined).toEqual([orgA])
+  expect(store.record?.phase === "active" ? store.record.policies?.map((entry) => entry.org) : undefined).toEqual([
+    orgA,
+  ])
 })
 
 test("an unauthorized policy grant is revoked and never published", async () => {

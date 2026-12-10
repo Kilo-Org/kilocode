@@ -234,7 +234,13 @@ export interface AccountStore {
   acknowledgePolicy?(sid: string): Promise<void>
   policyRevocations?(
     signal: AbortSignal,
-    options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
+    options?: {
+      fallback?: PolicyGrant
+      fallbacks?: PolicyGrant[]
+      except?: string
+      keep?: string[]
+      retiring?: boolean
+    },
   ): Promise<PolicyRevocations>
 }
 
