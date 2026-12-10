@@ -41,7 +41,6 @@ export interface Runtime {
   readonly text: (input: {
     readonly prompt: string
     readonly system: string
-    readonly temperature: number
     readonly model?: Model.Ref
   }) => Effect.Effect<string, unknown>
 }
@@ -247,7 +246,6 @@ export const generate = Effect.fn("RecapGenerate.generate")(function* (
     .text({
       system: PROMPT,
       prompt: `Recent session conversation (oldest to newest):\n\n${transcript}`,
-      temperature: 0.2,
       ...(model ? { model } : {}),
     })
     .pipe(
