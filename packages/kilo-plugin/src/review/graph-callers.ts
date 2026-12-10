@@ -1,7 +1,7 @@
 import type { Environment } from "@opencode/core/environment/index"
 import type { Ripgrep } from "@opencode/core/ripgrep"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
-import { Effect, Option, Schema, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import path from "node:path"
 import type { ExternalCaller, IndexedHunkDraft } from "./graph"
 import { lineInHunkEditSpans } from "./graph-hunks"
@@ -97,9 +97,9 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
     const allowedChunks = yield* Effect.filter(chunkArray(candidates, SYMBOLS_PER_SCAN), (symbols) =>
       access.canSearch(symbolPattern(symbols)),
     )
-    if (allowedChunks.length === 0) return []
+    if (allowedChunks.length === 0) return Stream.empty
     const canonicalRoot = yield* Effect.promise(() => resolveCanonicalRoot(input.directory))
-    if (!canonicalRoot) return []
+    if (!canonicalRoot) return Stream.empty
     const listed = yield* listCandidatePaths(input)
     const files = [
       ...new Set(
@@ -109,7 +109,7 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
         }),
       ),
     ].sort()
-    if (files.length === 0) return []
+    if (files.length === 0) return Stream.empty
 
     const extraParsers = yield* Effect.promise((signal) =>
       loadCachedLanguageParsers(
@@ -121,7 +121,7 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
     const symbols = allowedChunks.flat().sort((a, b) => b.length - a.length || a.localeCompare(b))
     const pattern = new RegExp(symbolPattern(symbols), "g")
     const defFilesBySymbol = definingFiles(input.hunks)
-    const verified = yield* Stream.fromIterable(files).pipe(
+    return Stream.fromIterable(files).pipe(
       Stream.mapEffect(
         (file) =>
           Effect.gen(function* () {
@@ -145,13 +145,15 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
         ),
       ),
       Stream.take(MAX_MATCHES_PER_CHUNK * allowedChunks.length),
-      Stream.runCollect,
     )
-    return verified.map((match, i) => ({ id: `E${i + 1}`, ...match }))
   })
 
-  const bounded = yield* scan.pipe(Effect.timeoutOption(EXTERNAL_CALLER_TIMEOUT))
-  return Option.getOrElse(bounded, () => [] as ExternalCaller[])
+  // Stop the scan at the deadline without discarding callers already collected.
+  const verified = yield* Stream.unwrap(scan).pipe(
+    Stream.interruptWhen(Effect.sleep(EXTERNAL_CALLER_TIMEOUT)),
+    Stream.runCollect,
+  )
+  return verified.map((match, i) => ({ id: `E${i + 1}`, ...match }))
 })
 
 function listCandidatePaths(input: {

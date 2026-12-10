@@ -222,6 +222,18 @@ export const Plugin = define({
                       Effect.ensuring(Effect.sync(() => run.close())),
                     )
                     if (handled) return
+                  } else if (graph && graph.stats.totalHunks > 0) {
+                    const reviewId = `preview_${crypto.randomUUID()}`
+                    if (!(yield* handle.bindReview(reviewId))) return
+                    yield* publishReviewGraphNotice({
+                      bus,
+                      graphStore,
+                      sessionID: input.sessionID,
+                      graph,
+                      run: { reviewId, batches: packReviewBatches(graph, { contextTokens }) },
+                      statusText: `Review graph preview: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s)`,
+                      preview: true,
+                    })
                   }
                   const resolvedParallelism = yield* resolveReviewParallelism(ctx, args.parallelism)
                   const promptParallelism =

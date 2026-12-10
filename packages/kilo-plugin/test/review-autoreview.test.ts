@@ -128,7 +128,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
     })
   })
 
-  test("generateAutoReviewPrompt embeds ChangeGraph, reviewId, structured tools, and autonomous CRITICAL/WARNING fix directive", () => {
+  test("inline auto-review includes a graph preview but no delegation, structured tools, or fixes", () => {
     const patches: FileDiff.Info[] = [
       {
         file: "src/auth.ts",
@@ -146,17 +146,18 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       patches,
     }
 
-    const prompt = generateAutoReviewPrompt({ scope, graph, reviewId: "rev_abc123", cycle: 1 })
+    const prompt = generateAutoReviewPrompt({ scope, graph, cycle: 1 })
     expect(prompt).toContain("AUTONOMOUS AUTO-REVIEW CYCLE 1/2")
-    expect(prompt).toContain("Do NOT call the question tool.")
-    expect(prompt).toContain("CRITICAL** and **WARNING")
-    expect(prompt).toContain("reviewId=rev_abc123")
-    expect(prompt).toContain("review_submit_batch")
-    expect(prompt).toContain("review_get_results")
-    // Autonomous mode must not embed contradictory human-review no-edit / question directives.
-    expect(prompt).not.toContain("<user-guidance>")
+    expect(prompt).toContain("<change-graph>")
+    expect(prompt).toContain("Do NOT call the `subagent` tool")
+    expect(prompt).toContain("Read the captured changes included above")
+    expect(prompt).toContain("INCOMPLETE rather than APPROVE")
+    expect(prompt).not.toContain("`git diff")
+    expect(prompt).toContain("without making edits or calling the question tool")
+    expect(prompt).not.toContain("reviewId=")
+    expect(prompt).not.toContain("review_get_")
+    expect(prompt).not.toContain("review_submit_batch")
     expect(prompt).not.toContain("Example question tool call")
-    expect(prompt).not.toContain("not permission to edit")
   })
 
   test("registerAutoReview triggers on session.execution.succeeded after /autoreview --enable, skips child/foreign sessions and unchanged diffs", async () => {
@@ -328,13 +329,15 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             expect(yield* Queue.take(idleEvents)).toBe(rootSessionID)
             expect(syntheticCalls).toHaveLength(1)
             expect(syntheticCalls[0]!.sessionID).toBe(rootSessionID)
-            expect(toolReloads).toBe(1)
-            expect(reviewStore.hasRuns()).toBe(true)
+            expect(toolReloads).toBe(0)
+            expect(reviewStore.hasRuns()).toBe(false)
             expect(syntheticCalls[0]!.description).toContain("Auto-review cycle 1/2")
             expect(syntheticCalls[0]!.text).toContain("AUTONOMOUS AUTO-REVIEW CYCLE 1/2")
             expect(syntheticCalls[0]!.text).toContain("<change-graph>")
             expect(syntheticCalls[0]!.text).toContain("src/auth.ts")
             expect(syntheticCalls[0]!.text).not.toContain("src/stale-morning.ts")
+            expect(syntheticCalls[0]!.text).not.toContain("review_get_")
+            expect(syntheticCalls[0]!.text).not.toContain("review_submit_batch")
 
             // 4. Same root session finishing again with unchanged diff MUST NOT re-trigger
             yield* Queue.offer(events, { type: "session.execution.succeeded", data: { sessionID: rootSessionID } })

@@ -138,6 +138,7 @@ export function loadRenames(
 const exec = promisify(execFile)
 const SCOPED_GIT_TIMEOUT_MS = 30_000
 const SCOPED_GIT_MAX_BYTES = 10_000_000
+const UNTRACKED_READ_BATCH_SIZE = 8
 
 // `core.quotePath=false` leaves UTF-8 as-is but Git still C-quotes control characters, quotes, and backslashes.
 function quoteGitPath(path: string) {
@@ -230,7 +231,12 @@ export function loadScopedUncommittedPatches(
     const changedInWorktree = new Set([...working.map((diff) => diff.file), ...untracked])
     const split = new Set(index.filter((diff) => changedInWorktree.has(diff.file)).map((diff) => diff.file))
     const canonicalRoot = untracked.length > 0 ? await resolveCanonicalRoot(directory) : undefined
-    const untrackedPatches = await Promise.all(untracked.map((file) => untrackedPatch(directory, file, canonicalRoot, signal)))
+    const untrackedPatches: FileDiff.Info[] = []
+    for (let i = 0; i < untracked.length; i += UNTRACKED_READ_BATCH_SIZE) {
+      signal.throwIfAborted()
+      const batch = untracked.slice(i, i + UNTRACKED_READ_BATCH_SIZE)
+      untrackedPatches.push(...await Promise.all(batch.map((file) => untrackedPatch(directory, file, canonicalRoot, signal))))
+    }
     const patches = new Map([...index, ...working, ...untrackedPatches].map((patch) => [patch.file, patch]))
     for (const file of split) patches.set(file, { file, status: "modified", additions: 0, deletions: 0, patch: "" })
     return { patches: [...patches.values()], split: [...split] }

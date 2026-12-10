@@ -8,7 +8,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Effect, Schema } from "effect"
 import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
@@ -19,7 +19,7 @@ import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
 import { unindexedFiles } from "../src/review/graph-format"
 import { deriveSessionProvenance, extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
-import { loadRenames } from "../src/review/snapshot"
+import { loadRenames, loadScopedUncommittedPatches } from "../src/review/snapshot"
 
 const sessionID = SessionID.make("ses_autoreview_scope")
 
@@ -117,6 +117,36 @@ test("scoped Git returns full patches with exact literal paths and preserves Git
     if (process.platform !== "win32") expect(byFile.get(quoted)?.patch).toContain(`diff --git "a/${quoted.replace("\t", "\\t")}"`)
     expect(byFile.get(untracked)?.patch).toContain("+new text\n\\ No newline at end of file\n")
     expect(unindexedFiles(result.scope, buildDeterministicGraph({ patches: result.patches }))).toEqual([])
+  }),
+)
+
+test("scoped Git bounds concurrent untracked reads and captures every selected file", () =>
+  withRepo(async (directory) => {
+    const files = Array.from({ length: 19 }, (_, i) => `new-${String(i).padStart(2, "0")}.txt`)
+    for (const file of [...files, "untouched.txt"]) await writeFile(path.join(directory, file), `${file}\n`)
+
+    const safeRead = await import("../src/review/safe-read")
+    const read = safeRead.readRepoFileText
+    let active = 0
+    let peak = 0
+    using reads = spyOn(safeRead, "readRepoFileText").mockImplementation(async (...args) => {
+      peak = Math.max(peak, ++active)
+      try {
+        return await read(...args)
+      } finally {
+        active--
+      }
+    })
+
+    const result = await Effect.runPromise(loadScopedUncommittedPatches(directory, new Set(files.toReversed())))
+    expect(reads).toHaveBeenCalledTimes(files.length)
+    expect(peak).toBeLessThanOrEqual(8)
+    expect(result.split).toEqual([])
+    expect(result.patches.map((patch) => patch.file)).toEqual(files)
+    for (const patch of result.patches) {
+      expect(patch).toMatchObject({ status: "added", additions: 1, deletions: 0 })
+      expect(patch.patch).toContain(`+${patch.file}\n`)
+    }
   }),
 )
 

@@ -30,6 +30,7 @@ import { publishReviewGraphNotice, publishReviewStatusNotice, type ReviewGraphSt
 import type { ReviewStore } from "./graph-tools"
 import { resolveCallerDiscoveryAccess } from "./permissions"
 import { generatePrompt } from "./prompt"
+import { AUTO_REVIEW_CYCLE_MARKER } from "./prompt-safety"
 import type { Scope } from "./scope"
 import { loadRenames } from "./snapshot"
 import {
@@ -215,27 +216,20 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
   }
 }
 
-/**
- * Generates the agent-in-the-loop auto-review prompt. Reuses the exact `ChangeGraph` + Track 1 structured tool
- * pipeline from `/review`, replacing the human-facing `question` workflow with a bounded autonomous fix directive
- * scoped strictly to high-confidence `CRITICAL` and `WARNING` findings.
- */
+/** Reports inline when the host cannot run and validate assigned workers. */
 export function generateAutoReviewPrompt(input: {
   readonly scope: Scope
   readonly graph: ChangeGraph
-  readonly reviewId: string
   readonly cycle: number
-  readonly maxCycles?: number
-  readonly contextTokens?: number
 }) {
-  const max = input.maxCycles ?? MAX_AUTOREVIEW_CYCLES
-  return generatePrompt(
+  const prompt = generatePrompt(
     { target: { kind: "uncommitted" }, guidance: "" },
     input.scope,
     input.graph,
-    input.reviewId,
-    { autonomous: { cycle: input.cycle, maxCycles: max }, contextTokens: input.contextTokens },
+    undefined,
+    { disableDelegation: true, reportOnly: true },
   )
+  return `${AUTO_REVIEW_CYCLE_MARKER} ${input.cycle}/${MAX_AUTOREVIEW_CYCLES} (inline report only)\n\n` + prompt
 }
 
 /**
@@ -550,8 +544,25 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                 return { enqueued: false, stale: false }
               }
 
-              return yield* Effect.gen(function* () {
-                const modelResolution = yield* resolveAutoReviewModelStrict(ctx, sessionID)
+               return yield* Effect.gen(function* () {
+                 if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") {
+                   const valid = yield* revalidateBeforeFixEnqueue({
+                     ctx,
+                     env,
+                     sessionID,
+                     handle,
+                     touchedFiles,
+                     latestUserPromptId,
+                     contentHash,
+                   })
+                   if (valid.kind !== "ok") return { enqueued: false, stale: valid.kind === "stale" }
+                   tracker.beginCycle(sessionID, contentHash)
+                   const text = generateAutoReviewPrompt({ scope: scopedScope, graph, cycle: decision.cycle })
+                   yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
+                   tracker.completeTurn(sessionID)
+                   return { enqueued: true, stale: false }
+                 }
+                 const modelResolution = yield* resolveAutoReviewModelStrict(ctx, sessionID)
                 if (modelResolution.kind === "no-small-model") {
                   tracker.completeTurn(sessionID)
                   const notice = `${description}: skipped (no fast/small model available for automatic dispatch; configure one with \`/autoreview --model <provider/model>\` or run \`/review\` manually).`
@@ -592,8 +603,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   statusText,
                 })
 
-                // Prefer harness-driven wave fan-out (zero Lead Turn 1 overhead, zero top-level wakeup when clean).
-                if (typeof ctx.session.create === "function" && typeof ctx.session.wait === "function") {
+                 // Harness-driven wave fan-out needs no top-level wakeup when clean.
                   const summary = yield* runHarnessBatchFanOut({
                     ctx,
                     bus,
@@ -662,39 +672,6 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   const approved = `${description}: APPROVE (0 blocking issues across ${summary.submittedBatches.length}/${run.batches.length} batch(es)).${caveat}`
                   yield* publishNotice(bus, sessionID, approved, description)
                   return { enqueued: false, stale: false }
-                }
-
-                const valid = yield* revalidateBeforeFixEnqueue({
-                  ctx,
-                  env,
-                  sessionID,
-                  handle,
-                  touchedFiles,
-                  latestUserPromptId,
-                  contentHash,
-                })
-                if (valid.kind === "abort") return { enqueued: false, stale: false }
-                 if (valid.kind === "stale") return { enqueued: false, stale: true }
-                if (ctx.tool) {
-                  yield* ctx.tool.reload().pipe(
-                    Effect.catchCause((cause) =>
-                      Cause.hasInterruptsOnly(cause)
-                        ? Effect.interrupt
-                        : Effect.logWarning("Could not reload /review structured tools for auto-review", {
-                            cause: Cause.pretty(cause),
-                          }),
-                    ),
-                  )
-                }
-                const text = generateAutoReviewPrompt({
-                  scope: scopedScope,
-                  graph,
-                  reviewId: run.reviewId,
-                  cycle: decision.cycle,
-                  contextTokens,
-                })
-                yield* ctx.session.synthetic({ sessionID, text, description, delivery: "queue" })
-                return { enqueued: true, stale: false }
               }).pipe(
                 Effect.onExit((exit) =>
                   Effect.sync(() => {

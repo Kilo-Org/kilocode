@@ -18,9 +18,10 @@ export interface ReviewGraphStore {
   readonly get: (sessionID: SessionID) => KiloReviewRpc.GraphSummary | null
   readonly publish: (input: {
     readonly sessionID: SessionID
-    readonly run: ReviewRun
+    readonly run: Pick<ReviewRun, "reviewId" | "batches">
     readonly graph: ChangeGraph
     readonly title: string
+    readonly preview?: boolean
   }) => Effect.Effect<KiloReviewRpc.GraphSummary>
   readonly updateBatchStatus: (input: {
     readonly sessionID: SessionID
@@ -137,7 +138,7 @@ export function createReviewGraphStore(): ReviewGraphStore {
       emitBatch = emitters.batchUpdated
       emitCancelled = emitters.graphCancelled
     },
-    publish: ({ sessionID, run, graph, title }) =>
+    publish: ({ sessionID, run, graph, title, preview }) =>
       Effect.gen(function* () {
         const { mermaid, markdown } = projectReviewGraph(graph, run.batches)
         const summary: KiloReviewRpc.GraphSummary = {
@@ -146,7 +147,7 @@ export function createReviewGraphStore(): ReviewGraphStore {
           title,
           markdown,
           mermaid,
-          batches: buildBatchSummaries(graph, run.batches),
+          ...(preview ? {} : { batches: buildBatchSummaries(graph, run.batches) }),
           stats: {
             files: graph.stats.totalFiles,
             hunks: graph.stats.totalHunks,
@@ -266,9 +267,10 @@ export const publishReviewGraphNotice = Effect.fn("KiloReview.publishReviewGraph
   readonly bus: Bus.Interface
   readonly graphStore?: ReviewGraphStore
   readonly sessionID: SessionID
-  readonly run: ReviewRun
+  readonly run: Pick<ReviewRun, "reviewId" | "batches">
   readonly graph: ChangeGraph
   readonly statusText: string
+  readonly preview?: boolean
 }) {
   const summary = input.graphStore
     ? yield* input.graphStore.publish({
@@ -276,6 +278,7 @@ export const publishReviewGraphNotice = Effect.fn("KiloReview.publishReviewGraph
         run: input.run,
         graph: input.graph,
         title: input.statusText,
+        preview: input.preview,
       })
     : projectReviewGraph(input.graph, input.run.batches)
 

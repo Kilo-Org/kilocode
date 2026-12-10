@@ -8,9 +8,11 @@ import { Permission } from "@opencode/core/permission"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { ProjectTable } from "@opencode/core/project/sql"
 import { SessionTable } from "@opencode/core/session/sql"
+import { RelativePath } from "@opencode/schema/schema"
 import { SessionID } from "@opencode/schema/session-id"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Context, Effect } from "effect"
+import { Context, Deferred, Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"
@@ -192,5 +194,72 @@ it.live("caller discovery skips enumeration when policy or the local filesystem 
       })
       expect(callers).toEqual([])
     }
+  }),
+)
+
+it.effect("caller discovery keeps verified callers when a pending read authorization times out", () =>
+  Effect.gen(function* () {
+    const { directory } = yield* Location.Service
+    const files = ["a-denied.ts", "b-open.ts", "c-pending.ts"]
+    yield* Effect.promise(() =>
+      Promise.all(files.map((file, i) => writeFile(path.join(directory, file), `adjustScore(${i})\n`))),
+    )
+
+    const verified = yield* Deferred.make<void>()
+    const pending = yield* Deferred.make<void>()
+    let interrupted = false
+    let searchAllowed = false
+    const scan = yield* findExternalCallers({
+      directory,
+      path: undefined,
+      symbols: new Set(["adjustScore"]),
+      hunks: [],
+      environment: { ...Environment.bare(), local: true },
+      ripgrep: {
+        find: () =>
+          Effect.sync(() => {
+            expect(searchAllowed).toBe(true)
+            return files.map((file) => ({ path: RelativePath.make(file), type: "file" as const }))
+          }),
+        glob: () => Effect.die("Unexpected glob"),
+        grep: () => Effect.die("Unexpected content search"),
+      },
+      access: {
+        canSearch: () =>
+          Effect.sync(() => {
+            searchAllowed = true
+            return true
+          }),
+        canRead: (file) => {
+          if (file !== "c-pending.ts") return Effect.succeed(file === "b-open.ts")
+          return Deferred.succeed(pending, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                interrupted = true
+              }),
+            ),
+          )
+        },
+      },
+      collectReferences: (root) => {
+        expect(root.text).toBe("adjustScore(1)\n")
+        Deferred.doneUnsafe(verified, Effect.void)
+        return root.descendantsOfType("identifier").flatMap((node) =>
+          node ? [{ name: node.text, line: node.startPosition.row + 1 }] : [],
+        )
+      },
+    }).pipe(Effect.forkChild)
+
+    yield* Deferred.await(verified)
+    yield* Deferred.await(pending)
+    yield* TestClock.adjust("4 seconds")
+    expect(scan.pollUnsafe()).toBeUndefined()
+    yield* TestClock.adjust("1 second")
+
+    expect(yield* Fiber.join(scan)).toEqual([
+      { id: "E1", file: "b-open.ts", symbol: "adjustScore", line: 1, snippet: "adjustScore(1)" },
+    ])
+    expect(interrupted).toBe(true)
   }),
 )

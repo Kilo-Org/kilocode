@@ -750,11 +750,23 @@ printf '%s\\n' '${JSON.stringify(response)}'
     }),
   )
 
-  it.effect("manual /review harness fan-out publishes RPC review graph, UI-only notice, and strips it from model hooks", () =>
+  it.live("manual /review publishes tracked harness graphs and display-only repository-policy graphs", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service
       const bus = yield* Bus.Service
-      const publicLocation = LocationSchema.PublicRef.make(location({ directory }))
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-graph-"))),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      )
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          ["-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args],
+          { cwd: root },
+        )
+      git("init", "--quiet")
+      const projectLocation = location({ directory: AbsolutePath.make(root) })
+      const publicLocation = LocationSchema.PublicRef.make(projectLocation)
       const syntheticEvents: Array<{ text: string; description?: string; metadata?: Record<string, unknown> }> = []
       const unsubscribe = yield* bus.listen((event) =>
         Effect.sync(() => {
@@ -782,6 +794,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const sessionID = Session.ID.make("ses_review_fanout")
       const context = host({
         ...spawnHost(),
+        location: projectLocation,
         vcs: {
           ...host({}).vcs,
           get: () =>
@@ -851,7 +864,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       // RPC graphUpdated emitted & queryable via getGraph
       expect(rpcEvents.some((e) => e.name === "graphUpdated")).toBe(true)
       const getGraph = rpcHandlers.get("kilocode.review.getGraph")!
-      const stored = (yield* getGraph({ sessionID })) as { markdown: string; mermaid: string; stats: { batches: number } } | null
+      const stored = (yield* getGraph({ sessionID })) as { reviewId: string; markdown: string; mermaid: string; batches?: unknown[]; stats: { batches: number } } | null
       expect(stored).not.toBeNull()
       expect(stored!.mermaid).toContain("flowchart TD")
       expect(stored!.markdown).toContain("```mermaid")
@@ -882,6 +895,26 @@ printf '%s\\n' '${JSON.stringify(response)}'
         expect(draft.messages).toHaveLength(1)
         expect(draft.messages[0]!.content).toBe("user prompt")
       }
+
+      writeFileSync(path.join(root, "REVIEW.md"), "Check for incorrect results.\n")
+      git("add", "REVIEW.md")
+      git("commit", "--quiet", "-m", "Add repository review policy")
+      const childrenBeforePolicy = childSeq
+      yield* command.execute({
+        name: "review",
+        invocation: { sessionID, prompt: { text: "--uncommitted" }, delivery: "steer" },
+      })
+      const preview = (yield* getGraph({ sessionID })) as NonNullable<typeof stored>
+      expect(preview.reviewId).not.toBe(stored!.reviewId)
+      expect(preview.markdown).toContain("src/a.ts")
+      expect(preview.batches).toBeUndefined()
+      expect(rpcEvents.filter((event) => event.name === "graphUpdated")).toHaveLength(2)
+      expect(syntheticEvents.find((event) => event.metadata?.reviewId === preview.reviewId)?.metadata?.uiOnly).toBe(true)
+      expect(childSeq).toBe(childrenBeforePolicy)
+      expect(parentPrompts.at(-1)).toContain("REVIEW.md")
+      expect(parentPrompts.at(-1)).toContain("Group the review policy into")
+      expect(parentPrompts.at(-1)).not.toContain("review_get_")
+      expect(parentPrompts.at(-1)).not.toContain("review_submit_batch")
     }),
   )
 
