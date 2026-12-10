@@ -9,7 +9,10 @@ import { observe, report } from "../src/terminal-activity/observer"
 import { screenActivity } from "../src/terminal-activity/screen"
 
 const packet = (state: string, time: number, agent = "kilo") => `\x1b]777;${agent};activity;1;${state};${time}\x07`
-const write = (term: Terminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve))
+async function write(observer: ReturnType<typeof observe>, term: Terminal, data: string) {
+  observer.writeReports(data)
+  await new Promise<void>((resolve) => term.write(data, resolve))
+}
 const screen = () => {
   const term = new Terminal({ allowProposedApi: true })
   return { term, [Symbol.dispose]: () => term.dispose() }
@@ -37,20 +40,20 @@ test("semantic Pi reports override the screen, expire, and do not survive a chan
   const observer = observe(term, "foreground", () => now)
   observer.foreground({ agent: "pi", pid: 1 })
   const split = packet("waiting", now, "pi")
-  await write(term, `\x1b[32m⠋ Working... (esc to interrupt)\x1b[0m${split.slice(0, 10)}`)
+  await write(observer, term, `\x1b[32m⠋ Working... (esc to interrupt)\x1b[0m${split.slice(0, 10)}`)
   expect(observer.state()).toBe("busy")
-  await write(term, split.slice(10))
+  await write(observer, term, split.slice(10))
   expect(observer.state()).toBe("waiting")
-  await write(term, packet("busy", now - 1, "pi"))
+  await write(observer, term, packet("busy", now - 1, "pi"))
   expect(observer.state()).toBe("waiting")
   now += 1
-  await write(term, packet("idle", now, "pi"))
+  await write(observer, term, packet("idle", now, "pi"))
   expect(observer.state()).toBe("idle")
   now += 15_000
   expect(observer.state()).toBe("busy")
-  await write(term, "\r\x1b[2KPi prompt")
+  await write(observer, term, "\r\x1b[2KPi prompt")
   expect(observer.state()).toBe("idle")
-  await write(term, packet("waiting", now, "pi"))
+  await write(observer, term, packet("waiting", now, "pi"))
   observer.foreground(null)
   expect(observer.state()).toBe("idle")
   observer.foreground({ agent: "pi", pid: 2 })
@@ -60,26 +63,29 @@ test("semantic Pi reports override the screen, expire, and do not survive a chan
 test("unknown foreground jobs cannot activate screen patterns or reports; no native probe permits reports only", async () => {
   using native = screen()
   const observer = observe(native.term, "foreground", () => 100_000)
-  await write(native.term, `Working...\r\n${packet("busy", 100_000)}`)
+  await write(observer, native.term, `Working...\r\n${packet("busy", 100_000)}`)
   expect(observer.state()).toBe("idle")
   using generic = screen()
   const semantic = observe(generic.term, "reports", () => 100_000)
-  await write(generic.term, "Working...")
+  await write(semantic, generic.term, "Working...")
   expect(semantic.state()).toBe("idle")
-  await write(generic.term, packet("busy", 100_000))
+  await write(semantic, generic.term, packet("busy", 100_000))
   expect(semantic.state()).toBe("busy")
 })
 
-test("the rollout flag leaves Kilo reports and their existing expiry intact", async () => {
-  using fixture = screen()
+test("the reports-only reader handles split OSC packets without a VT and preserves expiry", () => {
   let now = 100_000
-  const observer = observe(fixture.term, "kilo", () => now)
-  await write(fixture.term, packet("busy", now, "pi"))
+  const observer = observe(undefined, "kilo", () => now)
+  observer.writeReports(packet("busy", now, "pi"))
   expect(observer.state()).toBe("idle")
-  await write(fixture.term, packet("retry", now))
+  const retry = packet("retry", now).replace("\x07", "\x1b\\")
+  for (const char of retry) observer.writeReports(char)
   expect(observer.state()).toBe("retry")
   now += 15_000
   expect(observer.state()).toBe("idle")
+  observer.writeReports("\x1b]777;" + "x".repeat(1_000_000))
+  observer.writeReports("\x07" + packet("busy", now).replace("\x1b]", "\x9d").replace("\x07", "\x9c"))
+  expect(observer.state()).toBe("busy")
 })
 
 test("an unavailable process probe falls back to fresh reports but does not use screen evidence", async () => {
@@ -89,11 +95,11 @@ test("an unavailable process probe falls back to fresh reports but does not use 
   const observer = observe(fixture.term, "foreground", () => now)
   try {
     expect(await sampleForeground([1], path.join(dir, "missing-ps"))).toEqual({ kind: "unavailable" })
-    await write(fixture.term, `Working...\r\n${packet("waiting", now, "pi")}`)
+    await write(observer, fixture.term, `Working...\r\n${packet("waiting", now, "pi")}`)
     expect(observer.state()).toBe("idle")
     observer.foreground(undefined)
     expect(observer.state()).toBe("waiting")
-    await write(fixture.term, packet("busy", now, "kilo"))
+    await write(observer, fixture.term, packet("busy", now, "kilo"))
     expect(observer.state()).toBe("busy")
     now += 15_000
     expect(observer.state()).toBe("idle")

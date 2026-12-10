@@ -8,6 +8,7 @@ import { ShellSelect } from "@opencode/core/shell/select"
 import { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import type { observe } from "./observer"
+import { createScreenWriter } from "./writer"
 
 // Entries are owned by PTY subscriptions, including when there are no display sockets. The RPC only reads them.
 const entries = new Map<
@@ -20,24 +21,37 @@ let delay = 1_000
 function schedule() {
   if (timer || ![...entries.values()].some((entry) => entry.detect)) return
   timer = setTimeout(async () => {
-    const snapshot = [...entries.values()].filter((entry) => entry.detect)
-    if (snapshot.length > 0) {
-      const { sampleForeground } = await import("./foreground")
-      const probe = await sampleForeground(snapshot.map((entry) => entry.pid))
-      if (probe.kind === "ready") {
-        delay = 1_000
-        for (const entry of snapshot) entry.observer.foreground(probe.jobs.get(entry.pid) ?? null)
-      } else {
-        if (delay === 1_000) console.warn(`Terminal activity foreground probe ${probe.kind}; retrying with backoff`)
-        delay = Math.min(delay * 2, 60_000)
-        // Include terminals created while the probe was in flight.
-        for (const entry of entries.values()) if (entry.detect) entry.observer.foreground(undefined)
+    try {
+      const snapshot = [...entries.values()].filter((entry) => entry.detect)
+      if (snapshot.length > 0) {
+        const { sampleForeground } = await import("./foreground")
+        const probe = await sampleForeground(snapshot.map((entry) => entry.pid))
+        if (probe.kind === "ready") {
+          delay = 1_000
+          for (const entry of snapshot) entry.observer.foreground(probe.jobs.get(entry.pid) ?? null)
+        } else {
+          probeFailed(probe.kind)
+        }
       }
+    } catch (error) {
+      probeFailed(error)
+    } finally {
+      timer = undefined
+      schedule()
     }
-    timer = undefined
-    schedule()
   }, delay)
   timer.unref()
+}
+
+function probeFailed(reason: unknown) {
+  if (delay === 1_000) console.warn("Terminal activity foreground probe failed; retrying with backoff", reason)
+  delay = Math.min(delay * 2, 60_000)
+  for (const entry of entries.values()) if (entry.detect) entry.observer.foreground(undefined)
+}
+
+async function createScreen(size?: { cols: number; rows: number }) {
+  const { Terminal } = await import("@xterm/headless")
+  return new Terminal({ ...dimensions(size), scrollback: 0, allowProposedApi: true })
 }
 
 function dimensions(size?: { cols: number; rows: number }) {
@@ -65,9 +79,8 @@ export const terminalActivityPty = Pty.node.replace(
                 const { nativeForeground } = yield* Effect.promise(() => import("./foreground"))
                 const detect = enabled && nativeForeground
                 const { observe } = yield* Effect.promise(() => import("./observer"))
-                const { Terminal } = yield* Effect.promise(() => import("@xterm/headless"))
-                const size = dimensions(input.size)
-                const terminal = new Terminal({ ...size, scrollback: 0, allowProposedApi: true })
+                const terminal = detect ? yield* Effect.promise(() => createScreen(input.size)) : undefined
+                const writer = terminal && createScreenWriter(terminal)
                 let attached: Pty.Attachment | undefined
                 let closed = false
                 const close = () => {
@@ -76,17 +89,24 @@ export const terminalActivityPty = Pty.node.replace(
                   attached?.detach()
                   entries.delete(info.id)
                   screens.delete(info.id)
-                  terminal.dispose()
+                  writer?.dispose()
+                  terminal?.dispose()
                 }
                 yield* Effect.gen(function* () {
                   const observer = observe(
                     terminal,
                     enabled ? (detect && delay === 1_000 ? "foreground" : "reports") : "kilo",
+                    Date.now,
+                    writer?.ready,
                   )
+                  const write = (chunk: string) => {
+                    observer.writeReports(chunk)
+                    writer?.write(chunk)
+                  }
                   attached = yield* pty.attach(info.id, {
                     onData: (chunk) => {
                       try {
-                        terminal.write(chunk)
+                        write(chunk)
                       } catch {
                         close()
                       }
@@ -94,11 +114,12 @@ export const terminalActivityPty = Pty.node.replace(
                     onEnd: close,
                   })
                   entries.set(info.id, { pid: info.pid, detect, location, observer })
-                  screens.set(info.id, (next) => {
-                    const size = dimensions(next)
-                    terminal.resize(size.cols, size.rows)
-                  })
-                  terminal.write(attached.replay)
+                  if (terminal)
+                    screens.set(info.id, (next) => {
+                      const size = dimensions(next)
+                      terminal.resize(size.cols, size.rows)
+                    })
+                  write(attached.replay)
                   attached.activate()
                   schedule()
                 }).pipe(
