@@ -85,11 +85,7 @@ Turn automated reviews on or off for an individual repository to override the in
 
 ## Assign repositories across sub-organizations
 
-{% callout type="info" %}
-Repository assignment applies to organizations with a parent organization and direct sub-organizations. See [Manage sub-organizations](/docs/collaborate/enterprise/sub-organizations).
-{% /callout %}
-
-When one GitHub organization serves several Kilo organizations, you can choose which Kilo organization reviews each repository. The assigned organization runs the review with its own Code Review configuration and credits.
+For organizations with one or more [sub-organizations](/docs/collaborate/enterprise/sub-organizations), you can choose which Kilo organization reviews each repository in a shared GitHub organization. The assigned organization runs the review with its own Code Review configuration and credits.
 
 You do not need to move the GitHub App installation to the parent organization. Any organization in the family can hold the installation, whether it is the parent or a sub-organization.
 
@@ -102,10 +98,13 @@ You do not need to move the GitHub App installation to the parent organization. 
 
 ### Before you assign a repository
 
-1. Confirm you are an Owner or Admin of the installation organization or its parent, and of the organization you are assigning to. Parent Owners and Admins have inherited access to sub-organizations.
+The receiving organization must connect the GitHub organization before you can assign a repository to it. Kilo rejects an assignment to an organization that has not connected it.
+
+1. Confirm you are an Owner or Admin of the installation organization or its parent, and of the organization you are assigning to. Parent Owners and Admins inherit this access in each direct sub-organization. Billing Managers cannot assign repositories.
 2. Open the organization that will receive the repository and go to **Integrations → GitHub**.
 3. Click **Connect GitHub** and attach the same GitHub organization. You must be an active owner of that GitHub organization.
-4. Enable and configure Code Reviews in the receiving organization, as described in [Step 2](#step-2:-configure-the-review-agent).
+
+Then enable and configure Code Reviews in the receiving organization, as described in [Step 2](#step-2:-configure-the-review-agent). You can do this before or after assigning repositories, but reviews for assigned repositories do not run until Code Reviews is enabled there.
 
 ### Assign a repository
 
