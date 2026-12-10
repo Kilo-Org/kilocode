@@ -17,6 +17,7 @@ import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
 import type { AgentManagerInMessage, AgentManagerOutMessage, TerminalFont, TerminalPlacement } from "./types"
 import { TerminalManager } from "./terminal-manager"
+import { terminalActivity } from "./terminal-activity"
 import { terminalContext, type SavedTerminals, type TerminalLayout, type TerminalSnapshot } from "./terminal-layout"
 
 export interface TerminalRoutingDeps {
@@ -58,6 +59,7 @@ function isTerminalMessage(m: AgentManagerInMessage): m is RoutedTerminalMessage
 }
 
 export class TerminalRouter {
+  readonly activity: ReturnType<typeof terminalActivity>
   private manager: TerminalManager
   /** Keep failed cleanup reachable after a panel replaces its manager. */
   private readonly retired = new Set<TerminalManager>()
@@ -77,6 +79,12 @@ export class TerminalRouter {
     const saved = deps.storage?.read?.()
     this.layouts = saved?.layouts ?? {}
     this.manager = this.createManager(saved?.tabs)
+    this.activity = terminalActivity({
+      connection: deps.connection,
+      ptyFor: (id) => this.manager.ptyFor(id),
+      post: (states) => deps.post({ type: "agentManager.terminal.activity", states }),
+      log: deps.log,
+    })
   }
 
   private createManager(saved?: SavedTerminals["tabs"]): TerminalManager {

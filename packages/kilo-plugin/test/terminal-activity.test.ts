@@ -4,7 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { foreground, sampleForeground } from "../src/terminal-activity/foreground"
-import { observe, report, screenActivity } from "../src/terminal-activity/observer"
+import { observe, report } from "../src/terminal-activity/observer"
+
+import { screenActivity } from "../src/terminal-activity/screen"
 
 const packet = (state: string, time: number, agent = "kilo") => `\x1b]777;${agent};activity;1;${state};${time}\x07`
 const write = (term: Terminal, data: string) => new Promise<void>((resolve) => term.write(data, resolve))
