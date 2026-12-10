@@ -28,6 +28,7 @@ import type { InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
+import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
 import type {
   ActivateSelectionIn,
   SelectionActivatedMessage,
@@ -393,11 +394,6 @@ interface ImportResultMessage {
   errorCode?: WorktreeSetupErrorCode
 }
 
-interface KeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
-}
-
 interface CaffeinationMessage {
   type: "agentManager.caffeination"
   enabled: boolean
@@ -614,7 +610,7 @@ export type AgentManagerOutMessage =
   | SendInitialMessage
   | BranchesMessage
   | ImportResultMessage
-  | KeybindingsMessage
+  | AgentManagerKeybindingsMessage
   | CaffeinationMessage
   | RepoInfoMessage
   | ApplyWorktreeDiffResultMessage

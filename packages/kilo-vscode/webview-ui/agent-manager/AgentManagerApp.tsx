@@ -177,7 +177,17 @@ import { createMarkdownRender } from "./review-preferences"
 import { buildShortcutCategories } from "./shortcuts"
 import { ShortcutsDialog } from "./ShortcutsDialog"
 import { defaultBindings } from "./keybind-defaults"
-import { createChatFocus, createDraftFocus, createFocusBridge, createMainSurface, createPromptFocus, forgetTerminalFocus } from "./focus"
+import {
+  createChatFocus,
+  createFocusBridge,
+  createMainSurface,
+  createPromptFocus,
+  forgetTerminalFocus,
+  keepsFocus,
+  rememberedSide,
+  type FocusOwner,
+} from "./focus"
+import type { HostChords } from "./chords"
 import { createAppDiffPanelFocus } from "./diff-panel-focus"
 import { clampPanelWidth, createPanelResize, maxPanelWidth, minPanelWidth, SidePanel } from "./side-panel-layout"
 import { createSidePanel, sideHostNeeded } from "./side-panel-state"
@@ -215,6 +225,7 @@ const AgentManagerContent: Component = () => {
   let sidebarSearchMenu: SidebarSearchMenuRef | undefined
   let worktreeDelete: WorktreeDelete | undefined
   const [kb, setKb] = createSignal<Record<string, string>>(defaultBindings)
+  const [chords, setChords] = createSignal<HostChords>({ main: [], side: [] })
   const [setup, setSetup] = createSignal<SetupState>({ active: false, message: "" })
   const worktrees = () => registry.active().worktrees()
   const managedSessions = () => registry.active().managedSessions()
@@ -505,6 +516,7 @@ const AgentManagerContent: Component = () => {
     term: () => terms.activeId(),
     history,
     review: reviewActive,
+    context: terms.sideKey,
   })
   createEffect(
     on(
@@ -513,43 +525,34 @@ const AgentManagerContent: Component = () => {
       { defer: true },
     ),
   )
-  type FocusOwner = "prompt" | { terminal: string }
   const focusMemory = new Map<string, FocusOwner>()
-  const prompt = createPromptFocus(terms, requestChatFocus)
-  const focusKey = () => `${terms.sideKey()}:${sessions.currentSessionID() ?? activePendingId() ?? "new"}`
-  const forgetSessionFocus = (sessionID: string) => {
-    for (const key of focusMemory.keys()) if (key.endsWith(`:${sessionID}`)) focusMemory.delete(key)
-  }
-  const forgetContextFocus = (context: string) => {
-    for (const key of focusMemory.keys()) if (key.startsWith(`${context}:`)) focusMemory.delete(key)
-  }
+  const prompt = createPromptFocus(terms, requestChatFocus, terms.sideKey)
+  const focusKey = terms.sideKey
+  const forgetContextFocus = (context: string) => focusMemory.delete(context)
   const main = createMainSurface({
     terms,
     covered: () => history() || reviewActive(),
     session: () => sessions.currentSessionID(),
     prompt: requestChatFocus,
-    remember: (owner) => focusMemory.set(focusKey(), owner),
+    remember: (key, owner) => focusMemory.set(key, owner),
   })
   const focusCtl = createFocusBridge({
     prompt,
     post: (target) => to({ type: "agentManagerFocusChanged", target }),
-    remember: () => focusMemory.set(focusKey(), "prompt"),
+    remember: (owner) => focusMemory.set(focusKey(), owner),
     surface: main,
   })
   const terminalVisible = () => sidePanel() === SidePanel.Terminal && !history() && !reviewActive()
-  const focusOnDraftChange = createDraftFocus({ key: focusKey, memory: focusMemory, terms, terminalVisible })
-  const restoreFocus = (owner = focusMemory.get(focusKey())) => {
-    if (prompt.active()) return
-    const key = focusKey()
-    if (owner && owner !== "prompt") {
-      const context = terms.sideKey()
-      const terminal = terms.sidesForContext(context).find((term) => term.id === owner.terminal)
-      if (terminal && terminalVisible()) {
-        terms.setSideActive(context, terminal.id)
-        terms.requestFocus(terminal.id)
-        return
-      }
-      if (!terminal) focusMemory.delete(key)
+  const sideToFocus = () =>
+    terminalVisible() ? rememberedSide(focusMemory.get(focusKey()), terms.sidesForContext(focusKey())) : undefined
+  const focusOnDraftChange = () => !main.terminal() && !sideToFocus()
+  const restoreFocus = () => {
+    if (prompt.active() || main.covered() || keepsFocus(document.activeElement)) return
+    const side = sideToFocus()
+    if (side) {
+      terms.setSideActive(focusKey(), side)
+      terms.requestFocus(side)
+      return
     }
     main.focus()
   }
@@ -565,17 +568,7 @@ const AgentManagerContent: Component = () => {
     clearTerminal: () => terms.setActiveId(undefined),
     track: () => undefined,
   })
-  createEffect(
-    on(
-      focusKey,
-      (key, previous) => {
-        // Read the owner now: the restored main terminal records its own focus before the microtask runs.
-        const owner = focusMemory.get(key)
-        if (previous !== undefined) queueMicrotask(() => restoreFocus(owner))
-      },
-      { defer: true },
-    ),
-  )
+  createEffect(on(focusKey, () => restoreFocus(), { defer: true }))
   const ambientSetup = createAmbientSetup({
     terms,
     selection: () => {
@@ -1418,7 +1411,6 @@ const AgentManagerContent: Component = () => {
       setActivePending: setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
       selectSession: (id) => sessions.selectSession(id),
-      forgetFocus: forgetSessionFocus,
       local: localSet(),
       dismiss: dismissSession,
       removeLocal: evictLocal,
@@ -1549,6 +1541,11 @@ const AgentManagerContent: Component = () => {
   })
   const tabIds = drag.ids
   const tabScroll = useTabScroll(tabIds, visibleTabId)
+  const focusMainTerminal = (id: string) =>
+    batch(() => {
+      termHandlers.activate(id)
+      terms.requestFocus(id)
+    })
   const focusTab = (id: string) =>
     focusCurrentTab({
       id,
@@ -1563,7 +1560,7 @@ const AgentManagerContent: Component = () => {
       setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
       selectSession: (sessionID) => sessions.selectSession(sessionID),
-      activateTerminal: termHandlers.activate,
+      activateTerminal: focusMainTerminal,
     })
   const tabFocus = createTabFocus({ ids: () => tabIds(), select: focusTab })
   const cycleTerminal = (direction: "previous" | "next") => {
@@ -1631,7 +1628,7 @@ const AgentManagerContent: Component = () => {
       stateLabel: (state) => t(`session.activity.${state}`),
       tabLookup,
       adjacentHint,
-      activateTerminal: termHandlers.activate,
+      activateTerminal: focusMainTerminal,
       deactivateTerminal: termHandlers.deactivate,
       closeTerminal: (terminalID) => tabFocus.run(() => termHandlers.closeTerminal(terminalID)),
       terminalMiddleClick: (terminalID, event) =>
@@ -2002,7 +1999,7 @@ const AgentManagerContent: Component = () => {
         jump: (index) => projectNav.jump(index),
       },
       openHistory: () => openHistory(),
-      press: (event) => sideCtl.press(event),
+      chords,
       isDiffFocusTarget: (target) => diffPanels.isFocusTarget(target),
       selection,
       confirmWorktree: () => closeSelectedWorktree("confirm"),
@@ -2132,7 +2129,7 @@ const AgentManagerContent: Component = () => {
         return
       }
       if (message.type === "agentManager.keybindings") {
-        applyKeybindings(message, setKb)
+        applyKeybindings(message, setKb, setChords)
         return
       }
       if (message.type === "agentManager.focusContextRequested") {
@@ -2376,7 +2373,7 @@ const AgentManagerContent: Component = () => {
 
   const renderMain = () => (
     <div class={`am-main-pane ${terms.activeId() ? "am-main-pane-terminal-active" : ""}`}>
-      {renderTerminalLayer({ state: terms, onFocusPrompt: focusCtl.focus, onFocusChange: focusCtl.report })}
+      {renderTerminalLayer({ state: terms, focusOnActivate: () => !sideToFocus(), onFocusChange: focusCtl.report })}
       <Show when={contextEmpty()}>
         <div class="am-empty-state">
           <Show
@@ -2599,7 +2596,6 @@ const AgentManagerContent: Component = () => {
             visible={() => sidePanel() === SidePanel.Terminal}
             nextKeybind={kb().nextTerminal ?? ""}
             closeKeybind={kb().closeTab ?? ""}
-            onFocusPrompt={focusCtl.focus}
             onFocusChange={focusCtl.report}
             onSelect={(id) => termHandlers.selectSide(id)}
             onClose={(id) => {

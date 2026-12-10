@@ -11,11 +11,16 @@ import {
 
 export type AgentManagerFocusTarget = "prompt" | "mainTerminal" | "sideTerminal" | "other"
 
-/** What a context remembers to focus: its main surface ("prompt", the composer or main terminal) or a side terminal. */
+/** Last surface to hold input in a project/worktree. Visibility is still owned by the tab and panel state. */
 export type FocusOwner = "prompt" | { terminal: string }
 
 export function forgetTerminalFocus(memory: Map<string, FocusOwner>, id: string): void {
   for (const [key, owner] of memory) if (owner !== "prompt" && owner.terminal === id) memory.delete(key)
+}
+
+export function rememberedSide(owner: FocusOwner | undefined, sides: readonly { id: string }[]) {
+  if (!owner || owner === "prompt") return undefined
+  return sides.find((term) => term.id === owner.terminal)?.id
 }
 
 /**
@@ -60,26 +65,6 @@ export function sessionReplacesTerminal(
   terms: { activeId: () => string | undefined; setActiveId: (id: undefined) => void },
 ): void {
   if (session && terms.activeId()) terms.setActiveId(undefined)
-}
-
-/**
- * The focus owner a focused terminal stands for. A side terminal is remembered by id; a main terminal is the main
- * surface, so a later restore (window refocus, Cmd+Shift+M's own reveal) does not fall back to a side terminal that
- * had focus before.
- */
-export function terminalOwner(
-  id: string,
-  terms: { contextFor: (id: string) => string | undefined; sidesForContext: (key: string) => { id: string }[] },
-): FocusOwner | undefined {
-  const key = terms.contextFor(id)
-  if (!key) return undefined
-  return terms.sidesForContext(key).some((term) => term.id === id) ? { terminal: id } : "prompt"
-}
-
-/** Whether a terminal's delayed repaint may still take focus from the current owner. */
-export function repaintMayFocus(active: Element | null, host: Element): boolean {
-  if (!active || active === active.ownerDocument?.body || host.contains(active)) return true
-  return active.matches('[role="tab"]')
 }
 
 /** Resolve focus from the current DOM owner, not focus event order. */
@@ -150,13 +135,12 @@ export function createMainSurface(deps: {
     currentKey: () => string | undefined
     requestFocus: (id: string) => void
     focusedId: () => string | undefined
-    sidesForContext: (key: string) => { id: string }[]
   }
   covered: () => boolean
   session: () => string | undefined
   prompt: (force: boolean) => void
   /** Records the focus owner of the visible context, which window refocus and context switches restore. */
-  remember: (owner: FocusOwner) => void
+  remember: (context: string, owner: FocusOwner) => void
 }) {
   const terms = deps.terms
   const terminal = () => {
@@ -170,8 +154,9 @@ export function createMainSurface(deps: {
     on(
       terms.focusedId,
       (id) => {
-        const owner = id ? terminalOwner(id, terms) : undefined
-        if (owner) deps.remember(owner)
+        if (!id) return
+        const key = terms.contextFor(id)
+        if (key && key === terms.currentKey()) deps.remember(key, { terminal: id })
       },
       { defer: true },
     ),
@@ -193,7 +178,7 @@ export function createMainSurface(deps: {
 export function createFocusBridge(deps: {
   prompt: { active: () => boolean; focus: () => void }
   post: (target: AgentManagerFocusTarget) => void
-  remember: () => void
+  remember: (owner: FocusOwner) => void
   /** The main tab surface. While History or review covers it, the shortcut leaves it, and its terminal, as they are. */
   surface: { terminal: () => string | undefined; focusTerminal: (id: string) => void; covered: () => boolean }
 }) {
@@ -213,13 +198,14 @@ export function createFocusBridge(deps: {
   return {
     report,
     prompt: (focused: boolean) => {
-      if (focused) deps.remember()
+      if (focused) deps.remember("prompt")
       report()
     },
     focus: () => {
       if (deps.surface.covered()) return
       // The explicit shortcut also becomes what a restore returns to, instead of a side terminal focused earlier.
-      deps.remember()
+      const id = deps.surface.terminal()
+      deps.remember(id ? { terminal: id } : "prompt")
       deps.post(main(true))
     },
   }
@@ -233,6 +219,7 @@ export function createChatFocus(deps: {
   term: () => string | undefined
   history: () => boolean
   review: () => boolean
+  context: () => string
 }) {
   const focus = (force: boolean) => {
     if ((!force && (!document.hasFocus() || deps.term())) || deps.history() || deps.review()) return
@@ -251,47 +238,32 @@ export function createChatFocus(deps: {
     )
   }
   return (force = false) => {
-    queueMicrotask(() => focus(force))
+    const context = deps.context()
+    const current = (force = false) => {
+      if (deps.context() === context) focus(force)
+    }
+    queueMicrotask(() => current(force))
     requestAnimationFrame(() => {
-      focus(false)
+      current()
       requestAnimationFrame(() => {
-        focus(false)
-        requestAnimationFrame(() => focus(false))
+        current()
+        requestAnimationFrame(() => current())
       })
     })
-  }
-}
-
-/**
- * Whether the composer mounted for a context takes focus, as v1's draft change did, or a visible terminal keeps it.
- * A side terminal remembered for the context keeps focus; a main terminal or the composer takes it.
- */
-export function createDraftFocus(deps: {
-  key: () => string
-  memory: Map<string, FocusOwner>
-  terms: { sideKey: () => string; sidesForContext: (key: string) => { id: string }[] }
-  terminalVisible: () => boolean
-}) {
-  return () => {
-    const key = deps.key()
-    const owner = deps.memory.get(key)
-    if (!owner || owner === "prompt") return true
-    if (!deps.terms.sidesForContext(deps.terms.sideKey()).some((term) => term.id === owner.terminal)) {
-      deps.memory.delete(key)
-      return true
-    }
-    return !deps.terminalVisible()
   }
 }
 
 export function createPromptFocus(
   terms: { setActiveId: (id: undefined) => void; setFocusedId: (id: undefined) => void },
   focus: (force?: boolean) => void,
+  context: () => string,
 ) {
   let until = 0
+  let owner: string | undefined
   return {
-    active: () => Date.now() < until,
+    active: () => owner === context() && Date.now() < until,
     focus: () => {
+      owner = context()
       until = Date.now() + 500
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       terms.setActiveId(undefined)

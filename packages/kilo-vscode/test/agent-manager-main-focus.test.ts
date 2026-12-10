@@ -3,14 +3,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import { Window } from "happy-dom"
 import {
-  createDraftFocus,
   createFocusBridge,
   createMainFocus,
   dropForeignTerminal,
   keepsFocus,
-  repaintMayFocus,
+  rememberedSide,
   sessionReplacesTerminal,
-  terminalOwner,
   terminalActivation,
   terminalHasFocus,
 } from "../webview-ui/agent-manager/focus"
@@ -20,7 +18,7 @@ function bridge(terminal: string | undefined, covered = false) {
   const ctl = createFocusBridge({
     prompt: { active: () => false, focus: () => calls.push("prompt") },
     post: (target) => calls.push(`post:${target}`),
-    remember: () => calls.push("remember"),
+    remember: (owner) => calls.push(`remember:${owner === "prompt" ? owner : owner.terminal}`),
     surface: {
       terminal: () => terminal,
       focusTerminal: (id) => calls.push(`terminal:${id}`),
@@ -36,7 +34,7 @@ describe("Agent Manager main focus", () => {
 
     test.ctl.focus()
 
-    expect(test.calls).toEqual(["remember", "terminal:terminal:1", "post:mainTerminal"])
+    expect(test.calls).toEqual(["remember:terminal:1", "terminal:terminal:1", "post:mainTerminal"])
   })
 
   it("focuses the composer of a session main tab", () => {
@@ -44,7 +42,7 @@ describe("Agent Manager main focus", () => {
 
     test.ctl.focus()
 
-    expect(test.calls).toEqual(["remember", "prompt", "post:prompt"])
+    expect(test.calls).toEqual(["remember:prompt", "prompt", "post:prompt"])
   })
 
   it("leaves History or review and the terminal under it alone", () => {
@@ -97,26 +95,6 @@ describe("Agent Manager main focus", () => {
     expect(focus(true)).toBe("prompt")
     expect(focus()).toBe("prompt")
     expect(calls).toEqual([true, false])
-  })
-})
-
-describe("terminalOwner", () => {
-  const terms = {
-    contextFor: (id: string) => (id === "terminal:gone" ? undefined : "p:wt-1"),
-    sidesForContext: () => [{ id: "terminal:side" }],
-  }
-
-  it("remembers a side terminal by id", () => {
-    expect(terminalOwner("terminal:side", terms)).toEqual({ terminal: "terminal:side" })
-  })
-
-  it("remembers a focused main terminal as the main surface", () => {
-    // Otherwise the window refocus after Cmd+Shift+M restored the side terminal focused earlier.
-    expect(terminalOwner("terminal:main", terms)).toBe("prompt")
-  })
-
-  it("ignores a terminal that no longer exists", () => {
-    expect(terminalOwner("terminal:gone", terms)).toBeUndefined()
   })
 })
 
@@ -179,48 +157,19 @@ describe("dropForeignTerminal", () => {
   })
 })
 
-describe("createDraftFocus", () => {
-  const scene = (owner: "prompt" | { terminal: string } | undefined, sides = [{ id: "terminal:side" }]) => {
-    const memory = new Map<string, "prompt" | { terminal: string }>()
-    if (owner) memory.set("p:local:ses", owner)
-    return {
-      memory,
-      focus: createDraftFocus({
-        key: () => "p:local:ses",
-        memory,
-        terms: { sideKey: () => "p:local", sidesForContext: () => sides },
-        terminalVisible: () => true,
-      }),
-    }
-  }
+describe("rememberedSide", () => {
+  const sides = [{ id: "side:a" }, { id: "side:b" }]
 
-  it("lets a context without a remembered side terminal take focus", () => {
-    expect(scene(undefined).focus()).toBe(true)
-    expect(scene("prompt").focus()).toBe(true)
+  it("does not give the main terminal intermediate focus on a return to the side terminal", () => {
+    const side = rememberedSide({ terminal: "side:b" }, sides)
+    expect(side).toBe("side:b")
+    expect(terminalActivation({ active: true, wasActive: false, serial: 0, previous: 0, focusOnActivate: !side })).toEqual({ focus: false })
   })
 
-  it("keeps a visible remembered side terminal in control", () => {
-    expect(scene({ terminal: "terminal:side" }).focus()).toBe(false)
-  })
-
-  it("forgets a side terminal that no longer exists", () => {
-    const test = scene({ terminal: "terminal:gone" })
-
-    expect(test.focus()).toBe(true)
-    expect(test.memory.has("p:local:ses")).toBe(false)
-  })
-
-  it("lets the composer take focus when the remembered terminal is hidden", () => {
-    const memory = new Map<string, "prompt" | { terminal: string }>([["p:local:ses", { terminal: "terminal:side" }]])
-
-    const focus = createDraftFocus({
-      key: () => "p:local:ses",
-      memory,
-      terms: { sideKey: () => "p:local", sidesForContext: () => [{ id: "terminal:side" }] },
-      terminalVisible: () => false,
-    })
-
-    expect(focus()).toBe(true)
+  it("leaves the main surface in control for a closed or foreign side terminal", () => {
+    expect(rememberedSide("prompt", sides)).toBeUndefined()
+    expect(rememberedSide({ terminal: "main:a" }, sides)).toBeUndefined()
+    expect(rememberedSide({ terminal: "side:gone" }, sides)).toBeUndefined()
   })
 })
 
@@ -290,25 +239,6 @@ describe("keepsFocus", () => {
       '<div class="am-side-terminal-layer"><div class="am-terminal-host"><textarea></textarea></div></div>',
     )
     expect(keepsFocus(layer.querySelector("textarea"), doc)).toBe(false)
-  })
-})
-
-describe("repaintMayFocus", () => {
-  const window = new Window({ url: "http://localhost" })
-  const doc = window.document as unknown as Document
-  doc.body.innerHTML =
-    '<div class="main"><textarea class="terminal-input"></textarea></div><div class="side"><textarea></textarea></div>' +
-    '<div role="tab"></div>'
-  const host = doc.querySelector(".main")!
-
-  it("retries focus from the page body, the terminal itself or its tab", () => {
-    expect(repaintMayFocus(doc.body, host)).toBe(true)
-    expect(repaintMayFocus(doc.querySelector(".terminal-input"), host)).toBe(true)
-    expect(repaintMayFocus(doc.querySelector('[role="tab"]'), host)).toBe(true)
-  })
-
-  it("does not take focus back from a side terminal restored after the activation", () => {
-    expect(repaintMayFocus(doc.querySelector(".side textarea"), host)).toBe(false)
   })
 })
 

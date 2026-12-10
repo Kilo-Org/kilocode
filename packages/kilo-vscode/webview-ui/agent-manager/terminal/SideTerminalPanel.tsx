@@ -43,7 +43,6 @@ interface Props {
   closeKeybind: string
   /** Deliberately stop a running script terminal. */
   onStop: (terminalId: string) => void
-  onFocusPrompt: () => void
   onFocusChange?: (focused: boolean) => void
 }
 
@@ -135,7 +134,6 @@ export const SideTerminalPanel: Component<Props> = (props) => {
         state: props.state,
         contextKey: props.contextKey,
         visible: props.visible,
-        onFocusPrompt: props.onFocusPrompt,
         onFocusChange: props.onFocusChange,
       })}
       <Show when={props.visible() && sides().length === 0 && pending()}>
