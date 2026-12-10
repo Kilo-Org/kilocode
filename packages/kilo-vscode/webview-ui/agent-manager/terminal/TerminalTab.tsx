@@ -18,7 +18,6 @@ import type { ScriptTerminalStatus, TerminalFont } from "./state"
 import { createInputBuffer, createReplayGate, createWriteBatcher } from "./replay"
 import { TerminalSocket } from "./socket"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
-import { createActivityTracker } from "./activity"
 import { createOscScanner } from "./osc"
 import { createTerminalKeyHandler } from "./keys"
 import { readColorScheme, readTerminalTheme } from "./theme"
@@ -42,7 +41,6 @@ import {
   resolveLinkAtClick,
   resumeTerminalRender,
 } from "./ghostty"
-import type { Activity } from "../v2/activity"
 import { repaintMayFocus, terminalActivation } from "../focus"
 import { hasPopup } from "../../src/utils/focus"
 import {
@@ -81,7 +79,6 @@ interface Props {
    *  sent by the shell or running programs. The state layer mirrors it
    *  into the tab label. */
   onTitleChange?: (title: string) => void
-  onActivityChange?: (state: Activity) => void
   /** Provider-owned script status (Run/Setup), used to annotate the
    *  output when a script ends in failure. */
   status?: () => ScriptTerminalStatus | undefined
@@ -262,12 +259,8 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     }),
   )
 
-  const activity = createActivityTracker((state) => {
-    props.onActivityChange?.(closed || socket.ended() ? "idle" : state)
-  })
   const osc = createOscScanner({
     onTitle: (title) => props.onTitleChange?.(title),
-    onOsc777: (data) => activity.handle(data),
     onClipboard: copyText,
   })
   const decscusr = createDecscusrScanner((nextStyle, nextBlink) => cursor.setStyle(nextStyle, nextBlink))
@@ -312,7 +305,6 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     t,
     log,
     batcher,
-    clearActivity: activity.clear,
     isClosed: () => closed,
     isWriting: () => writing,
     shouldFlushEcho: consumeInteractiveEcho,
@@ -420,7 +412,6 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     handleMessage,
     dispose: () => {
       closed = true
-      activity.dispose()
       osc.clear()
       decscusr.clear()
       batcher.cancel()
@@ -536,13 +527,12 @@ function createSocketController(opts: {
   t: (key: string) => string
   log: (...args: unknown[]) => void
   batcher: ReturnType<typeof createWriteBatcher>
-  clearActivity: () => void
   isClosed: () => boolean
   isWriting: () => boolean
   shouldFlushEcho: (size: number) => boolean
   consumeUser: () => boolean
 }) {
-  const { term, props, vscode, t, log, batcher, clearActivity, isClosed, isWriting, shouldFlushEcho, consumeUser } =
+  const { term, props, vscode, t, log, batcher, isClosed, isWriting, shouldFlushEcho, consumeUser } =
     opts
   let ws: TerminalSocket | undefined
   const input = createInputBuffer()
@@ -689,7 +679,6 @@ function createSocketController(opts: {
       ws = undefined
       clearTimers()
       socketEnded = true
-      clearActivity()
       noteFailure()
       if (!opened && !attached) {
         attached = true

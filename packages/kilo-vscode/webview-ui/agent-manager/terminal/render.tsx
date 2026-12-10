@@ -130,7 +130,6 @@ export function renderTerminalLayer(props: {
                     onFocusChange={focus(props.state, term.id, props.onFocusChange)}
                     onFocusPrompt={props.onFocusPrompt}
                     onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                    onActivityChange={(state) => props.state.setActivity(term.id, state)}
                   />
                 </Suspense>
               </div>
@@ -183,7 +182,6 @@ export function renderSideTerminalLayer(props: {
                   onFocusChange={focus(props.state, term.id, props.onFocusChange)}
                   onFocusPrompt={props.onFocusPrompt}
                   onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                  onActivityChange={(state) => props.state.setActivity(term.id, state)}
                 />
               </Suspense>
             </div>

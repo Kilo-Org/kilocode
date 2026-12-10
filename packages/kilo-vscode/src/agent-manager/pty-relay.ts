@@ -16,6 +16,7 @@ import type { RawData } from "ws"
 import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
 import { ptySocketUrl } from "./terminal-manager"
+import { terminalActivity } from "./terminal-activity"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 
 /** The server PTY a webview terminal currently streams. */
@@ -71,11 +72,23 @@ export class PtyRelay {
   /** Open requests awaiting a ticket; a close, terminal close, reset or dispose removes the token. */
   private readonly tokens = new Map<string, Pending>()
   private disposed = false
+  private readonly activity: ReturnType<typeof terminalActivity>
 
-  constructor(private readonly deps: PtyRelayDeps) {}
+  constructor(private readonly deps: PtyRelayDeps) {
+    this.activity = terminalActivity({
+      connection: deps.connection,
+      ptyFor: deps.terminal,
+      post: (states) => deps.post({ type: "agentManager.terminal.activity", states }),
+      log: deps.log,
+    })
+  }
 
-  /** True for the socket messages this relay owns. */
-  handle(m: AgentManagerInMessage): boolean {
+  /** True for the PTY messages this relay owns. */
+  handle(m: AgentManagerInMessage | { type: "agentManager.terminal.activity.request"; ids: unknown }): boolean {
+    if (m.type === "agentManager.terminal.activity.request") {
+      if (Array.isArray(m.ids)) void this.activity(m.ids.slice(0, 100).filter((id): id is string => typeof id === "string"))
+      return true
+    }
     if (m.type === "agentManager.terminal.socket.open") {
       void this.open(m.socketId, m.terminalId)
       return true

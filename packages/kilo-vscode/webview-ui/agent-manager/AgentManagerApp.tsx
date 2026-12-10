@@ -491,7 +491,7 @@ const AgentManagerContent: Component = () => {
   const terms = createTerminalState(() => {
     const sel = selection()
     return sel === null ? null : nsKey(sel)
-  })
+  }, { subscribe: onHostMessage, send: to })
   const resolveTerminal = createEmbeddedTerminalReader({
     key: (context) => nsKey(context ?? LOCAL),
     local: LOCAL,

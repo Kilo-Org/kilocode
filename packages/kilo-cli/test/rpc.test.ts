@@ -3,6 +3,7 @@ import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode } from "@opencode/client"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
+import { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
@@ -80,12 +81,55 @@ function apply(variables: Record<string, string | undefined>) {
 
 function gateway(client: ReturnType<typeof OpenCode.make>, directory: string) {
   return {
+    client,
     rpc: client.rpc(KiloGatewayRpc.Definition),
     sync: client.rpc(KiloSessionSyncRpc.Definition),
     options: { location: { directory } },
     usage: client.rpc(ProviderUsage.Definition),
   }
 }
+
+test(
+  "terminal agent activity changes on a real PTY with no display socket",
+  boot(async ({ client, options }) => {
+    const directory = options.location.directory
+    const script = path.join(directory, "pi.js")
+    const signal = path.join(directory, "activity")
+    await Bun.write(signal, "busy")
+    await Bun.write(script, `
+      const file = Bun.file(process.argv[2]);
+      setInterval(async () => process.stdout.write(
+        "\\x1b]777;pi;activity;1;" + (await file.text()) + ";" + Date.now() + "\\x07"
+      ), 50);
+    `)
+    const { data: pty } = await client.pty.create({
+      ...options,
+      command: process.execPath,
+      args: [script, signal],
+      env: { KILO_TERMINAL_ACTIVITY: "1" },
+    })
+    const read = () => client.rpc(KiloTerminalActivityRpc.Definition).snapshot({ ids: [pty.id] }, options)
+    const wait = async (state: KiloTerminalActivityRpc.State = "idle") => {
+      const deadline = Date.now() + 5_000
+      while (Date.now() < deadline) {
+        if (((await read())[pty.id] ?? "idle") === state) return
+        await Bun.sleep(50)
+      }
+      expect((await read())[pty.id] ?? "idle").toBe(state)
+    }
+    try {
+      await wait("busy")
+      await Bun.write(signal, "waiting")
+      await wait("waiting")
+      await Bun.write(signal, "idle")
+      await wait()
+    } finally {
+      await client.pty.remove({ ...options, ptyID: pty.id })
+    }
+    expect(await read()).toEqual({})
+  }),
+  30_000,
+)
 
 test(
   "a legacy environment token does not authenticate or populate the managed Gateway",

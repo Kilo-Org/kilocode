@@ -1,27 +1,47 @@
-import { isActivity, type Activity } from "../v2/activity"
+import { batch, createSignal, onCleanup, onMount } from "solid-js"
+import type { ExtensionMessage } from "../../src/types/messages/agent-manager"
+import type { Activity } from "../v2/activity"
+import type { TerminalStateControls } from "./state"
 
-export function createActivityTracker(report: (state: Activity) => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const clear = () => {
-    clearTimeout(timer)
-    timer = undefined
-    report("idle")
+export type ActivityFeed = {
+  subscribe: (callback: (message: ExtensionMessage) => void) => () => void
+  send: (msg: unknown) => void
+}
+
+export function connectTerminalActivity(terms: TerminalStateControls, feed: ActivityFeed) {
+  onMount(() => {
+    const unsubscribe = feed.subscribe((message) => {
+      if (message.type === "agentManager.terminal.activity") terms.syncActivity(message.states)
+      if (message.type === "agentManager.terminal.restarted") terms.setActivity(message.terminalId, "idle")
+    })
+    const timer = setInterval(() => {
+      const ids = [...terms.all(), ...terms.sides()].flatMap((term) => (term.kind ? [] : [term.id]))
+      if (ids.length > 0) feed.send({ type: "agentManager.terminal.activity.request", ids })
+    }, 1_000)
+    onCleanup(() => {
+      clearInterval(timer)
+      unsubscribe()
+    })
+  })
+}
+
+export function createTerminalActivity(tracked: (id: string) => boolean) {
+  const [activities, setActivities] = createSignal<Record<string, Activity>>({})
+  const activity = (id: string): Activity => activities()[id] ?? "idle"
+  const setActivity = (id: string, state: Activity) => {
+    if (!tracked(id)) return
+    setActivities((prev) => {
+      if ((prev[id] ?? "idle") === state) return prev
+      const next = { ...prev }
+      if (state === "idle") delete next[id]
+      else next[id] = state
+      return next
+    })
   }
-  const handle = (data: string) => {
-    if (!data.startsWith("kilo;activity;")) return false
-    const [, , version, state, stamp, extra] = data.split(";")
-    const time = Number(stamp)
-    const age = Date.now() - time
-    if (version !== "1" || extra !== undefined || !isActivity(state) || !Number.isSafeInteger(time)) return true
-    if (age < -5_000 || age >= 15_000) return true
-    clearTimeout(timer)
-    report(state)
-    timer = setTimeout(clear, Math.min(15_000, 15_000 - age))
-    return true
-  }
-  return {
-    handle,
-    clear,
-    dispose: clear,
-  }
+  const syncActivity = (states: Record<string, Activity>) =>
+    batch(() => {
+      for (const id of new Set([...Object.keys(activities()), ...Object.keys(states)]))
+        setActivity(id, states[id] ?? "idle")
+    })
+  return { activity, setActivity, syncActivity }
 }

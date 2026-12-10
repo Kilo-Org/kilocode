@@ -1,0 +1,82 @@
+import type { Terminal } from "@xterm/headless"
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { Agent } from "./foreground"
+
+const TTL = 15_000
+type State = KiloTerminalActivityRpc.State
+type Job = { pid: number; agent: Agent }
+
+export function report(data: string, now: number) {
+  const packet = /^(kilo|pi);activity;1;(idle|busy|waiting|retry|error|done);(\d{1,16})$/.exec(data)
+  if (!packet) return
+  const time = Number(packet[3])
+  if (!Number.isSafeInteger(time) || time > now + 5_000 || time + TTL <= now) return
+  return { agent: packet[1] as "kilo" | "pi", state: packet[2] as State, time, expires: Math.min(now, time) + TTL }
+}
+
+// Match live UI controls, not arbitrary progress words. See mxhm/herdr's per-agent screen rules.
+export function screenActivity(agent: Agent, lines: string[]): State {
+  const screen = lines.join("\n").toLowerCase()
+  const footer = lines.slice(-5)
+  if (agent === "pi") {
+    if (footer.some((line) => /^(?:[⠁-⣿]\s+)?working(?:\.{3}|…)(?:\s*\(esc to interrupt\))?$/i.test(line)))
+      return "busy"
+    return "idle"
+  }
+  if (agent === "codex") {
+    if (/press enter to confirm or esc to cancel|enter to submit (?:answer|all)/.test(screen)) return "waiting"
+    if (/would you like to run the following command/.test(screen) && /yes, proceed/.test(screen)) return "waiting"
+    if (
+      footer.some((line) => /^[•◦]?\s*(?:working|waiting for background terminal) \(.+esc to interrupt\)$/i.test(line))
+    )
+      return "busy"
+    return "idle"
+  }
+  if (agent === "claude") {
+    if (
+      /do you want to (?:proceed|make this edit)|allow this (?:command|tool)/.test(screen) &&
+      /(?:^|\n)[❯>]?\s*1\. yes\b/.test(screen)
+    )
+      return "waiting"
+    if (footer.some((line) => /^[✻✶✳✢·✽✷✸✹✺✼].+\(.*esc to interrupt.*\)$/i.test(line))) return "busy"
+    return "idle"
+  }
+  if (/permission required|permission request/.test(screen) && /allow once/.test(screen) && /reject/.test(screen))
+    return "waiting"
+  if (footer.some((line) => /^(?:[│┃╹]\s*)?esc interrupt$/i.test(line))) return "busy"
+  return "idle"
+}
+
+export function observe(terminal: Terminal, mode: "kilo" | "reports" | "foreground", now = Date.now) {
+  let latest: ReturnType<typeof report>
+  let job: Job | null = null
+  terminal.parser.registerOscHandler(777, (data) => {
+    const next = report(data, now())
+    if (mode === "kilo" && next?.agent !== "kilo") return true
+    if (next && (!latest || next.agent !== latest.agent || next.time >= latest.time)) latest = next
+    return true
+  })
+  return {
+    foreground(next: Job | null) {
+      if (latest && job?.agent === latest.agent && job.pid !== next?.pid) latest = undefined
+      job = next
+    },
+    state(): State {
+      // Unsupported/unavailable foreground APIs cannot provide fallback. Explicit heartbeats still expire normally.
+      if (latest && latest.expires > now() && (mode !== "foreground" || job?.agent === latest.agent))
+        return latest.state
+      if (!job) return "idle"
+      const buffer = terminal.buffer.active
+      const lines = Array.from(
+        { length: terminal.rows },
+        (_, i) =>
+          buffer
+            .getLine(buffer.baseY + i)
+            ?.translateToString(true)
+            .trim() ?? "",
+      )
+      const bottom = Math.max(buffer.cursorY, lines.findLastIndex(Boolean))
+      return screenActivity(job.agent, lines.slice(Math.max(0, bottom - 11), bottom + 1))
+    },
+  }
+}

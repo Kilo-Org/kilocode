@@ -2,12 +2,10 @@
  * Typed message contracts for the Agent Manager extension ↔ webview boundary.
  *
  * These types must stay in sync with webview-ui/src/types/messages.ts.
- * The webview side re-uses the types directly; this file provides the
- * extension-side equivalents so onMessage() and postToWebview() are
- * type-checked rather than relying on Record<string, unknown> casts.
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { BrowserElement } from "../services/browser-automation"
 import type {
   BrowserCursor,
@@ -640,6 +638,7 @@ export type AgentManagerOutMessage =
   | TerminalFontChangedMessage
   | ScriptTerminalsMessage
   | TerminalSocketOpenedMessage
+  | { type: "agentManager.terminal.activity"; states: Record<string, KiloTerminalActivityRpc.State> }
   | TerminalSocketMessage
   | TerminalSocketClosedMessage
 

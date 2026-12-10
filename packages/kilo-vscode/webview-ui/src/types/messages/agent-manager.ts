@@ -1,10 +1,9 @@
 /**
  * The Agent Manager message contract between the panel webview and the extension host.
  *
- * The panel posts and receives only these messages. Session data itself does not travel through this channel:
- * the webview reads sessions from the v2 server through the relay.
  */
 
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { BrowserElement } from "../../../../src/services/browser-automation"
 import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
 import type {
@@ -786,6 +785,7 @@ export type AgentManagerExtensionMessage =
   | AgentManagerTerminalCancelledMessage
   | AgentManagerScriptTerminalsMessage
   | AgentManagerTerminalSocketOpenedMessage
+  | { type: "agentManager.terminal.activity"; states: Record<string, KiloTerminalActivityRpc.State> }
   | AgentManagerTerminalSocketMessage
   | AgentManagerTerminalSocketClosedMessage
   | AgentManagerRunStatusMessage
