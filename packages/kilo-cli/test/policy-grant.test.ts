@@ -306,9 +306,10 @@ test("policy_cache handles clear(), missing keyring secret eviction, ON CONFLICT
     )
     {
       using db = new Database(join(dir, "development.keyring.sqlite"))
-      db.run("INSERT INTO policy_revocations (handle, backend, stored, publication_version) VALUES (?, NULL, 0, NULL)", [
-        legacy.sid,
-      ])
+      db.run(
+        "INSERT INTO policy_revocations (handle, backend, stored, publication_version) VALUES (?, NULL, 0, NULL)",
+        [legacy.sid],
+      )
     }
     await withAccountStore(
       dir,

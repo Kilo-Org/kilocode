@@ -388,8 +388,7 @@ function credentialStore(
       .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
       .get(sid)
     const existingBackend = existing?.backend ? Backend.parse(existing.backend) : undefined
-    const backend =
-      existingBackend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const backend = existingBackend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
     const inserted = existing
       ? 0
       : journal.run(
