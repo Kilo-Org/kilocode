@@ -22,11 +22,11 @@ import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Agent } from "@opencode/schema/agent"
-import { Document } from "@opencode/schema/config"
+import { Document, Info } from "@opencode/schema/config"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import { DateTime, Effect, Exit, Fiber, Layer, Schedule, Stream } from "effect"
+import { DateTime, Effect, Exit, Fiber, Layer, Schedule, Schema, Stream } from "effect"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { HttpClientRequest } from "effect/http"
@@ -626,6 +626,57 @@ it.live("does not poll a failing catalog from the privacy policy while idle", ()
           expect(site.state.requests - idle).toBe(0)
         }),
       ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("adds the instant fallback to managed toggle models but not to a renamed config model", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        const catalogID = "fixture/toggle"
+        site.state.payload = [
+          {
+            id: catalogID,
+            name: "Managed toggle",
+            context_length: 100_000,
+            max_completion_tokens: 4096,
+            supported_parameters: ["tools", "reasoning"],
+            opencode: { reasoning_options: [{ type: "toggle" }] },
+          },
+        ]
+        site.state.config = [
+          new Document({
+            type: "document",
+            info: Schema.decodeUnknownSync(Info)({
+              providers: {
+                kilo: {
+                  models: {
+                    "fixture/renamed-toggle": {
+                      modelID: catalogID,
+                      variants: [{ id: "instant", settings: { reasoning: { effort: "high" } } }],
+                    },
+                  },
+                },
+              },
+            }),
+          }),
+        ]
+        const { modelsReady } = yield* site.start
+        yield* modelsReady
+        const models = yield* ModelService.Service
+        const instant = (modelID: string) =>
+          Effect.map(models.get(Provider.ID.make("kilo"), Model.ID.make(modelID)), (model) =>
+            (model?.variants ?? []).filter((variant) => variant.id === Model.VariantID.make("instant")),
+          )
+        expect((yield* instant(catalogID)).map((variant) => variant.settings)).toEqual([
+          { reasoning: { enabled: false } },
+        ])
+        expect((yield* instant("fixture/renamed-toggle")).map((variant) => variant.settings)).toEqual([
+          { reasoning: { effort: "high" } },
+        ])
+      }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
 )
