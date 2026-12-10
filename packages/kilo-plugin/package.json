@@ -26,6 +26,7 @@
     "generate:browser-contract": "bun script/generate-browser-tool-contract.ts"
   },
   "dependencies": {
+    "@xterm/headless": "6.0.0",
     "@effect/platform-node": "catalog:",
     "@kilocode/gateway-core": "workspace:*",
     "@kilocode/kilo-i18n": "workspace:*",
@@ -39,13 +40,11 @@
     "@opencode/schema": "workspace:*",
     "@opencode/util": "workspace:*",
     "@playwright/mcp": "0.0.81",
-    "@xterm/headless": "6.0.0",
     "effect": "catalog:",
     "jsonc-parser": "3.3.1",
     "mammoth": "1.12.0",
     "npm-package-arg": "13.0.2",
     "playwright-core": "1.64.0-alpha-2026-09-14",
-    "re2js": "2.10.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

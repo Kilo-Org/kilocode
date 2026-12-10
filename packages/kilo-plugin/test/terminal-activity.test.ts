@@ -161,4 +161,8 @@ test("known agents default to idle, and specific visible permission controls bea
   expect(screenActivity("opencode", ["⠙ esc interrupt · 1 subagent · Build · gpt-5 · ctrl+y menu"])).toBe("busy")
   expect(screenActivity("kilo", ["* ctrl+c stop"])).toBe("busy")
   expect(screenActivity("kilo", ["explain how to stop · Build"])).toBe("idle")
+  expect(screenActivity("droid", ["Please login with your Factory account to continue.", "", "> Login", "Exit"])).toBe(
+    "waiting",
+  )
+  expect(screenActivity("droid", ["Login", "Exit"])).toBe("idle")
 })

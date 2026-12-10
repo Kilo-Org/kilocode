@@ -1,4 +1,0 @@
-catalog.json contains agent detection rules from herdrdev/herdr,
-src/detect/manifests at fc0f99a5c54e40e60270c4f91c20ebaef03bb924.
-https://github.com/herdrdev/herdr/tree/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/src/detect/manifests
-Converted from TOML to JSON; retained aliases and rules. Apache License 2.0 (see LICENSE).

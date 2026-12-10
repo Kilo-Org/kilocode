@@ -1,7 +1,6 @@
 import type { Terminal } from "@xterm/headless"
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { Agent } from "./foreground"
-import { manifestActivity } from "./herdr"
 
 const TTL = 15_000
 type State = KiloTerminalActivityRpc.State
@@ -15,8 +14,9 @@ export function report(data: string, now: number) {
   return { agent: packet[1] as "kilo" | "pi", state: packet[2] as State, time, expires: Math.min(now, time) + TTL }
 }
 
-// Match live UI controls, not arbitrary progress words. See mxhm/herdr's per-agent screen rules.
-export function screenActivity(agent: Agent, lines: string[], title = "", progress = ""): State {
+// Match live UI controls, not arbitrary progress words.
+export function screenActivity(agent: Agent, lines: string[]): State {
+  if (agent === "droid") return droidLogin(lines) ? "waiting" : "idle"
   const screen = lines.join("\n").toLowerCase()
   const footer = lines.slice(-5)
   if (agent === "pi") {
@@ -50,8 +50,12 @@ export function screenActivity(agent: Agent, lines: string[], title = "", progre
     if (footer.some((line) => /(?:^| · )(?:esc|ctrl\+c) to interrupt(?: · |$)/i.test(line))) return "busy"
     return "idle"
   }
-  if (agent !== "opencode" && agent !== "kilo") return manifestActivity(agent, lines, title, progress)
   return openCodeActivity(screen, footer)
+}
+
+// Observed in the logged-out Factory CLI 0.56.4: a prompt followed by two selectable actions.
+function droidLogin(lines: string[]) {
+  return /Please login with your Factory account to continue\.\n+>?\s*Login\n>?\s*Exit(?:\n|$)/.test(lines.join("\n"))
 }
 
 function openCodeActivity(screen: string, footer: string[]): State {
@@ -70,15 +74,6 @@ function openCodeActivity(screen: string, footer: string[]): State {
 
 export function observe(terminal: Terminal, mode: "kilo" | "reports" | "foreground", now = Date.now) {
   let latest: ReturnType<typeof report>
-  let title = ""
-  let progress = ""
-  terminal.onTitleChange((value) => {
-    title = value.slice(0, 512)
-  })
-  terminal.parser.registerOscHandler(9, (value) => {
-    if (value.startsWith("4;")) progress = value.slice(0, 64)
-    return false
-  })
   // Null means the probe found no supported foreground agent; undefined means no probe is available.
   let job: Job | null | undefined = mode === "foreground" ? null : undefined
   terminal.parser.registerOscHandler(777, (data) => {
@@ -106,9 +101,7 @@ export function observe(terminal: Terminal, mode: "kilo" | "reports" | "foregrou
             .trim() ?? "",
       )
       const bottom = Math.max(buffer.cursorY, lines.findLastIndex(Boolean))
-      const recent = lines.slice(Math.max(0, bottom - 11), bottom + 1)
-      if (["claude", "pi", "codex", "kilo", "opencode"].includes(job.agent)) return screenActivity(job.agent, recent)
-      return screenActivity(job.agent, lines.slice(Math.max(0, bottom - 39), bottom + 1), title, progress)
+      return screenActivity(job.agent, lines.slice(Math.max(0, bottom - 11), bottom + 1))
     },
   }
 }
