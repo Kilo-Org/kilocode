@@ -14,7 +14,9 @@
   },
   "access": {
     "credentials_required": true,
-    "auth": ["apiKey"],
+    "auth": [
+      "apiKey"
+    ],
     "basis": "reported",
     "note": "Captured per provider route: an OpenRouter key must resolve before the route is pinned. A keyless pin surfaces only at the next rebuild as a generic provider-configuration error."
   },
@@ -23,12 +25,12 @@
     "currency": "USD",
     "tokens": {
       "per": 1,
-      "input": 2e-06,
-      "output": 1e-05,
-      "cache_read": 1e-07,
+      "input": 0.000002,
+      "output": 0.00001,
+      "cache_read": 1E-7,
       "cache_write": {
-        "PT5M": 2.5e-06,
-        "PT1H": 4e-06
+        "PT5M": 0.0000025,
+        "PT1H": 0.000004
       }
     },
     "calls": {
