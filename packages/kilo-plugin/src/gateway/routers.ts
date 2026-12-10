@@ -2,12 +2,12 @@ export * as GatewayRouters from "./routers.js"
 
 import { KiloCustomRouter } from "@kilocode/gateway-core"
 import type { RpcCallContext, RpcHandlers } from "@opencode/plugin/effect/rpc"
-import type { SessionHooks } from "@opencode/plugin/effect/session"
+import type { SessionDomain, SessionHooks } from "@opencode/plugin/effect/session"
 import type { Credential } from "@opencode/schema/credential"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import type { Provider } from "@opencode/schema/provider"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Scope } from "effect"
 import { GatewayRefusal } from "./refusal.js"
 
 // Custom auto routers (ADR 0005, v1 #15183 and #15245). The routing decision and the Cloud contract live in
@@ -69,6 +69,31 @@ export function route(event: Route, input: RouteInput) {
  * stamp for that provider (through the caller's scoped `register`), and later picks reuse it, so providers
  * that never serve a client pick keep the plain request path.
  */
+/**
+ * Dispatches custom-router decisions during inference. The response stamp runs only for providers that served a
+ * client pick, so other providers keep the plain request path (a session HTTP hook makes the request builder copy
+ * every request body). The hooks live in the activation scope, so a reload disposes them with the rest of the plugin.
+ */
+export function hook(
+  session: Pick<SessionDomain, "hook">,
+  input: Omit<RouteInput, "account" | "routes" | "onClient"> & {
+    readonly account: () => KiloCustomRouter.Account | undefined
+  },
+) {
+  return Effect.gen(function* () {
+    const scope = yield* Scope.Scope
+    const routes = new Map<string, { provider: string; model: string }>()
+    const onClient = stampOnce(routes, (providerID, handler) =>
+      session.hook("http.response", handler, { providerID }).pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
+    )
+    // No provider filter: every request clears the session's previous client route, so a later direct request to
+    // the same provider is never stamped. `route` itself only routes `kilo` custom routers.
+    yield* session.hook("route", (event) =>
+      route(event, { account: input.account(), routes, models: input.models, machineID: input.machineID, onClient }),
+    )
+  })
+}
+
 export function stampOnce<E>(
   routes: RouteInput["routes"],
   register: (

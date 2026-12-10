@@ -530,24 +530,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     // Dispatch managed custom-router decisions during inference, as the legacy Gateway does: without this
     // hook a router registered through `routers.add` would never execute. The decision worker is reached
     // through the managed `access("decide")` mint of the settled account generation.
-    const scope = yield* Scope.Scope
-    const clientRoutes = new Map<string, { provider: string; model: string }>()
-    const stampProvider = GatewayRouters.stampOnce(clientRoutes, (providerID, handler) =>
-      ctx.session
-        .hook("http.response", handler, { providerID })
-        .pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
-    )
-    // No provider filter: every request clears the session's previous client route, so a later direct request
-    // to the same provider is never stamped. `route` itself only routes `kilo` custom routers.
-    yield* ctx.session.hook("route", (event) =>
-      GatewayRouters.route(event, {
-        account: routerAccount(),
-        routes: clientRoutes,
-        models: catalogModels,
-        machineID: identity.machineID,
-        onClient: stampProvider,
-      }),
-    )
+    yield* GatewayRouters.hook(ctx.session, {
+      account: routerAccount,
+      models: catalogModels,
+      machineID: identity.machineID,
+    })
     // Warm the picker at startup; later discovery rechecks the account even when startup found no grant.
     const loadWithRetry = Effect.gen(function* () {
       for (let attempt = 0; attempt < 6; attempt++) {

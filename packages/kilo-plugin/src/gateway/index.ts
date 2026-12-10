@@ -839,26 +839,11 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.map((result) => result.data.filter((model) => (model.type ?? "chat") === "chat")),
       Effect.orElseSucceed(() => []),
     )
-    const clientRoutes = new Map<string, { provider: string; model: string }>()
-    // The response stamp runs only for providers that served a client pick, so other providers keep the plain
-    // request path (a session HTTP hook makes the request builder copy every request body). The hooks live in
-    // the activation scope, so a reload disposes them with the rest of the plugin.
-    const stampProvider = GatewayRouters.stampOnce(clientRoutes, (providerID, handler) =>
-      ctx.session
-        .hook("http.response", handler, { providerID })
-        .pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
-    )
-    // No provider filter: every request clears the session's previous client route, so a later direct request to
-    // the same provider is never stamped. `route` itself only routes `kilo` custom routers.
-    yield* ctx.session.hook("route", (event) =>
-      GatewayRouters.route(event, {
-        account: routerAccount(),
-        routes: clientRoutes,
-        models: catalogModels,
-        machineID: identity.machineID,
-        onClient: stampProvider,
-      }),
-    )
+    yield* GatewayRouters.hook(ctx.session, {
+      account: routerAccount,
+      models: catalogModels,
+      machineID: identity.machineID,
+    })
 
     const registration = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
