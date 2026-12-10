@@ -162,7 +162,7 @@ function bind(view: Window, opts: { arm: () => void; confirm: () => void; select
   const dispose = bindAppKeys({
     handlers,
     openHistory: () => {},
-    press: () => false,
+    chords: () => ({ main: [], side: [] }),
     isDiffFocusTarget: () => false,
     selection: opts.selection ?? (() => "wt-a"),
     confirmWorktree: opts.confirm,

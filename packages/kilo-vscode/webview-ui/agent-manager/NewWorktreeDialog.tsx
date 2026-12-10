@@ -1,5 +1,6 @@
 import { type Component, For, Show, createSignal, createEffect, createMemo, on, onMount, onCleanup } from "solid-js"
 import type { AgentInfo, CommandInfo, ModelInfo, ProviderInfo } from "@opencode/client"
+import { panelLaunchId } from "./launch-focus"
 import type {
   AgentManagerBranchesMessage,
   AgentManagerImportResultMessage,
@@ -132,7 +133,7 @@ export const NewWorktreeDialog: Component<{
   projectId?: string
   projects?: () => AgentProjectSnapshot[]
   activeProjectId?: string
-  onCreate?: (projectId: string) => void
+  onCreate?: (projectId: string, requestId?: string) => void
   worktrees?: () => WorktreeReference[]
   mode: ModeRouter
   /** Store of the project the dialog creates in; its directory holds the model, agent and command catalogs. */
@@ -456,7 +457,6 @@ export const NewWorktreeDialog: Component<{
     return selection.canSubmit(compareMode() ? modelAllocations() : undefined)
   }
   const total = () => (compareMode() ? totalAllocations(modelAllocations()) : versions())
-  const submissionMode = () => (compareMode() ? "compare_models" : versions() > 1 ? "multiple_versions" : "single")
 
   // Mention files keep their name and span, so the new session's transcript highlights each mention in place.
   const resolveFiles = (text: string | undefined) => {
@@ -485,17 +485,17 @@ export const NewWorktreeDialog: Component<{
     setStarting(true)
 
     const payload = submitPayload(false, prompt().trim(), slash.commands())
-    const defaultAgent = props.agents[0]?.id
-    const selectedAgent = agent() !== defaultAgent ? agent() : undefined
+    const selectedAgent = agent() !== props.agents[0]?.id ? agent() : undefined
     const isCompare = compareMode()
     const allocations = isCompare ? allocationsToArray(modelAllocations()) : undefined
     const sel = isCompare ? null : model()
     const target = project()
-    if (target) props.onCreate?.(target)
-
+    const requestId = panelLaunchId()
+    if (target) props.onCreate?.(target, requestId)
     vscode.postMessage({
       type: "agentManager.createMultiVersion",
       projectId: target,
+      requestId,
       text: payload.text,
       command: payload.command,
       arguments: payload.arguments,

@@ -499,6 +499,83 @@ printf '%s\\n' '${JSON.stringify(response)}'
     30_000,
   )
 
+  it.live("detects REVIEW.md at the project root on every review and instructs the model to read it", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-command-"))),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      )
+      // The session sits in a subdirectory: the policy still comes from the project root.
+      mkdirSync(path.join(root, "packages"))
+      const command = yield* Command.Service
+      const projectLocation = location(
+        { directory: AbsolutePath.make(path.join(root, "packages")) },
+        { projectDirectory: AbsolutePath.make(root) },
+      )
+      const publicLocation = LocationSchema.PublicRef.make(projectLocation)
+      const prompts: string[] = []
+      const context = host({
+        location: projectLocation,
+        vcs: {
+          ...host({}).vcs,
+          get: () =>
+            Effect.succeed({ location: publicLocation, data: { provider: "git", branch: { current: "main" } } }),
+          branch: { list: () => Effect.succeed({ location: publicLocation, data: ["main"] }) },
+        },
+        command: { list: () => Effect.die("unused command.list"), transform: command.transform, reload: command.reload },
+        session: {
+          prompt: (input) =>
+            Effect.sync(() => {
+              prompts.push(input.text)
+              return {} as never
+            }),
+        },
+      })
+      yield* KiloReview.Plugin.effect(context)
+      const run = (text = "--staged") =>
+        command.execute({
+          name: "review",
+          invocation: { sessionID: Session.ID.make("ses_review_policy"), prompt: { text }, delivery: "steer" },
+        })
+
+      yield* run()
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+      expect(prompts.at(-1)).not.toContain("with the `read` tool")
+
+      // Without --local-policy, an uncommitted REVIEW.md in a non-git directory is ignored (falls back to built-in).
+      writeFileSync(path.join(root, "REVIEW.md"), "Flag AGENTS.md style violations.\n")
+      yield* run()
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+
+      // With --local-policy, REVIEW.md is detected at execute time and read via the read tool (never injected). The
+      // read targets the exact root file the harness validated, not a path relative to the session subdirectory.
+      yield* run("--staged --local-policy")
+      expect(prompts.at(-1)).toContain(
+        `Read it with the \`read\` tool using these exact arguments: \`${JSON.stringify({ path: path.join(root, "REVIEW.md") })}\`.`,
+      )
+      expect(prompts.at(-1)).not.toContain("Flag AGENTS.md style violations.")
+      expect(prompts.at(-1)).not.toContain("the only permitted review topics")
+
+      // An invalid local policy (e.g. a line over 2,000 chars) falls back to built-in policy and notifies the user.
+      const bus = yield* Bus.Service
+      const toasts: string[] = []
+      const unsubscribe = yield* bus.listen((event) =>
+        Effect.sync(() => {
+          if (event.type === "tui.toast.show") toasts.push((event.data as { message: string }).message)
+        }),
+      )
+      yield* Effect.addFinalizer(() => unsubscribe)
+      writeFileSync(path.join(root, "REVIEW.md"), "x".repeat(2001))
+      yield* run("--staged --local-policy")
+      expect(prompts.at(-1)).toContain("the only permitted review topics")
+      expect(toasts.at(-1)).toContain("2000 characters")
+
+      rmSync(path.join(root, "REVIEW.md"))
+      yield* run("--staged --local-policy")
+      expect(prompts.at(-1)).toBe(prompts[0])
+    }),
+  )
+
   it.effect("fails without prompting when there is nothing to review", () =>
     Effect.gen(function* () {
       const command = yield* Command.Service

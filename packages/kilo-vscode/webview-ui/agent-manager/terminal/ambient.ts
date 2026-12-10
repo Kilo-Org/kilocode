@@ -12,7 +12,6 @@
 
 import { createEffect, createSignal, type Accessor } from "solid-js"
 import type { ScriptTerminalStatus, TerminalStateControls } from "./state"
-import type { TerminalTabStateWithContext } from "./state"
 import { SidePanel } from "../side-panel-layout"
 
 interface AmbientSetupDeps {
@@ -40,11 +39,6 @@ export function keepTerminalStack(
   terminals: number,
 ): boolean {
   return showTerminalStack(history, selection, contextEmpty) || terminals > 0
-}
-
-/** Setup output owns progress/error presentation when its terminal exists. */
-export function hasSetupTerminal(selection: string | null, terminals: TerminalTabStateWithContext[]): boolean {
-  return selection !== null && terminals.some((term) => term.contextKey === selection && term.kind === "setup")
 }
 
 /**

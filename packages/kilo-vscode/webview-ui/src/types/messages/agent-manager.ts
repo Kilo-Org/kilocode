@@ -6,6 +6,11 @@
  */
 
 import type { BrowserElement } from "../../../../src/services/browser-automation"
+import type {
+  AgentManagerMultiVersionProgressMessage,
+  AgentManagerWorktreeSetupMessage,
+  PendingCheckoutReservation,
+} from "../../../../src/shared/worktree-setup"
 import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
 import type {
   BrowserCursor,
@@ -23,6 +28,8 @@ import type {
   PRReviewResult,
 } from "../../../../src/shared/pr-comment-actions"
 import type { PRReactionContent, PRStatus } from "../../../agent-manager/pr/pr-types"
+import type { AgentManagerKeybindingsMessage } from "../../../agent-manager/chords"
+export type { AgentManagerKeybindingsMessage }
 
 export type {
   PRState,
@@ -257,20 +264,7 @@ export interface AgentManagerRepoInfoMessage {
   projectId?: string
 }
 
-/** Worktree setup progress. */
-export interface AgentManagerWorktreeSetupMessage {
-  type: "agentManager.worktreeSetup"
-  /** Owning project; absent in single-project mode. */
-  projectId?: string
-  /** Quick-create request this message belongs to, when it reports one. */
-  requestId?: string
-  status: "creating" | "starting" | "ready" | "error"
-  message: string
-  sessionId?: string
-  branch?: string
-  worktreeId?: string
-  errorCode?: WorktreeErrorCode
-}
+export type { AgentManagerWorktreeSetupMessage }
 
 /** Session added to an existing worktree, which needs no setup overlay. */
 export interface AgentManagerSessionAddedMessage {
@@ -481,22 +475,8 @@ export interface AgentManagerRunStatusMessage extends RunStatus {
   type: "agentManager.runStatus"
 }
 
-/** Resolved keybindings for agent manager actions. */
-export interface AgentManagerKeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
-}
-
 /** Multi-version creation progress. */
-export interface AgentManagerMultiVersionProgressMessage {
-  type: "agentManager.multiVersionProgress"
-  /** Owning project; absent in single-project mode. */
-  projectId?: string
-  status: "creating" | "done"
-  total: number
-  completed: number
-  groupId?: string
-}
+export type { AgentManagerMultiVersionProgressMessage, PendingCheckoutReservation }
 
 export interface AgentManagerBranchesMessage {
   type: "agentManager.branches"
@@ -1175,6 +1155,7 @@ export interface CreateMultiVersionRequest {
   /** Per-version model allocations for multi-model comparison mode. */
   variant?: string
   modelAllocations?: ModelAllocation[]
+  requestId?: string
 }
 
 /** Persist tab order for a context (worktree ID or "local"). */

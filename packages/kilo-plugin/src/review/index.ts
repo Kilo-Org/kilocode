@@ -34,6 +34,7 @@ import {
   type ReviewGraphStore,
 } from "./graph-summary"
 import { createReviewStore, makeReviewTools, type ReviewRun } from "./graph-tools"
+import { resolvePolicySource } from "./policyText"
 import { initScope, type Scope } from "./scope"
 import { resolveCallerDiscoveryAccess } from "./permissions"
 import { generatePrompt } from "./prompt"
@@ -176,6 +177,7 @@ export const Plugin = define({
 
                   const resolvedEnv = yield* env
                   const scope = yield* initScope(args, resolvedEnv)
+                  const policy = yield* resolvePolicyWithToast(bus, resolvedEnv, scope, args.localPolicy)
                   const patches = "patches" in scope ? scope.patches : undefined
                   const shouldBuildGraph = Boolean(patches && patches.length > 0)
                   const messages = shouldBuildGraph
@@ -225,17 +227,20 @@ export const Plugin = define({
                         })
                       : undefined
 
-                  const harnessResult = yield* tryManualHarnessFanOut({
-                    ctx,
-                    bus,
-                    scope,
-                    args,
-                    graph,
-                    run,
-                    graphStore,
-                    handle,
-                    input,
-                  })
+                  const harnessResult =
+                    policy.kind === "none"
+                      ? yield* tryManualHarnessFanOut({
+                          ctx,
+                          bus,
+                          scope,
+                          args,
+                          graph,
+                          run,
+                          graphStore,
+                          handle,
+                          input,
+                        })
+                      : { handled: false, delegationDenied: false }
                   if (harnessResult.handled) return
 
                   if (run && graph) {
@@ -265,6 +270,7 @@ export const Plugin = define({
                     inheritModel: args.inheritModel,
                     contextTokens,
                     disableDelegation: harnessResult.delegationDenied,
+                    policy,
                   })
 
                   yield* ctx.session
@@ -428,6 +434,30 @@ const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentMo
   if (!(yield* hasConfiguredReviewModel(ctx))) return undefined
   return yield* resolveReviewModel(ctx, sessionID, false)
 })
+
+function resolvePolicyWithToast(
+  bus: Bus.Interface,
+  resolvedEnv: { readonly directory: string; readonly githubRepos?: ReadonlySet<string> },
+  scope: Scope,
+  localPolicy: boolean | undefined,
+) {
+  return Effect.gen(function* () {
+    const policy = yield* resolvePolicySource({
+      directory: resolvedEnv.directory,
+      scope,
+      githubRepos: resolvedEnv.githubRepos,
+      localPolicy,
+    })
+    if (policy.kind === "none" && policy.reason) {
+      yield* bus.publish(TuiEvent.ToastShow, {
+        message: policy.reason,
+        variant: "warning",
+        duration: 10_000,
+      })
+    }
+    return policy
+  })
+}
 
 function scopeRenameQuery(scope: Scope): RenameQuery | undefined {
   switch (scope.target) {

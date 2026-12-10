@@ -48,6 +48,7 @@ export const Args = Schema.Struct({
   model: Schema.optional(Model.Ref),
   variant: Schema.optional(Model.VariantID),
   inheritModel: Schema.optional(Schema.Boolean),
+  localPolicy: Schema.optional(Schema.Boolean),
   guidance: Schema.String.annotate({
     description: 'Focus instructions supplied via `--attn`. "" when there is none.',
   }),
@@ -129,6 +130,7 @@ export const CliFlags = Schema.Struct({
   model: Schema.optional(ModelOptionFlag),
   variant: Schema.optional(VariantOptionFlag),
   "inherit-model": Schema.optional(Schema.Boolean),
+  "local-policy": Schema.optional(Schema.Boolean),
   parallelism: Schema.optional(ParallelismFlag),
   attn: Schema.optional(Schema.Array(AttnFlag)),
 })
@@ -150,6 +152,7 @@ const PARSE_OPTIONS = {
   model: { type: "string" },
   variant: { type: "string" },
   "inherit-model": { type: "boolean" },
+  "local-policy": { type: "boolean" },
   parallelism: { type: "string" },
   attn: { type: "string", multiple: true },
 } as const
@@ -182,6 +185,12 @@ Execution overrides (for this run only):
   --variant <name>                 override sub-agent reasoning variant
   --inherit-model                  use the top-level session's model and variant for all sub-agents
   --parallelism <${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}>              max parallel review sub-agents for this run
+
+Policy:
+  REVIEW.md is read from the base revision. PRs named by number or URL
+  use the built-in policy by default.
+  --local-policy       use REVIEW.md from the live working tree when available.
+                       Only use this flag in a checkout you trust.
 
 Guidance:
   --attn "<prompt>"                focus instructions for the reviewer (repeatable)
@@ -407,6 +416,7 @@ function toReviewCommand(flags: CliFlags): ReviewCommand {
       ...(model !== undefined ? { model } : {}),
       ...(variant !== undefined ? { variant } : {}),
       ...(flags["inherit-model"] ? { inheritModel: true } : {}),
+      ...(flags["local-policy"] ? { localPolicy: true } : {}),
       guidance,
     },
   }
