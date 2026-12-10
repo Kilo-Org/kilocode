@@ -3,6 +3,7 @@
 import type { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { ManagedSessionState } from "./managed-sessions"
+import type { AutoModelPreviewTelemetryPayload } from "./shared/auto-model-preview-telemetry"
 import type { ReviewCommentData, ReviewCommentEntry } from "./shared/review-comments"
 import { getDisplayPreset, type WorkStyle, type WorkStyleState } from "./shared/work-style-presets"
 
@@ -307,6 +308,7 @@ export type Ui =
   | { type: "syncDismissedNotifications"; ids: string[] }
   | ModelPreferenceMessage
   | { type: "trackCostSession"; sessionID: string }
+  | { type: "autoModelPreviewTelemetry"; event: AutoModelPreviewTelemetryPayload }
   | { type: "webviewFocusChanged"; focused: boolean }
   | { type: "setLanguage"; locale: string }
   | { type: "saveImage"; dataUrl: string; filename: string; sessionID?: string }

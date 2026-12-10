@@ -13,6 +13,7 @@ import {
 } from "vscode"
 import { getErrorMessage } from "./agent-manager/errors"
 import { createAutoApproveState } from "./auto-approve-state"
+import { captureAutoModelPreviewTelemetry } from "./services/auto-model-preview-telemetry"
 import { t } from "./services/i18n"
 import { notifyHostAutoApprove, setHostAutoApprove } from "./agent-manager/provider-auto-approve"
 import type { SettingsHandler } from "./agent-manager/project/settings"
@@ -503,6 +504,22 @@ export function wire(input: {
     return true
   }
 
+  const handleIndexingAndTelemetry = (message: ToHost): boolean => {
+    if (message.type === "requestIndexingSettings") {
+      void indexing.requestSettings(message.projectId)
+      return true
+    }
+    if (message.type === "setIndexingConsent") {
+      void indexing.setConsent(message.projectId, message.enabled)
+      return true
+    }
+    if (message.type === "autoModelPreviewTelemetry") {
+      captureAutoModelPreviewTelemetry(message.event)
+      return true
+    }
+    return false
+  }
+
   // Leaf host actions that carry no state, kept together so the main handler stays within the complexity limit.
   const handleLeafMessage = (message: ToHost): boolean => {
     if (handleServerStatus(message)) return true
@@ -558,15 +575,7 @@ export function wire(input: {
       })
       return true
     }
-    if (message.type === "requestIndexingSettings") {
-      void indexing.requestSettings(message.projectId)
-      return true
-    }
-    if (message.type === "setIndexingConsent") {
-      void indexing.setConsent(message.projectId, message.enabled)
-      return true
-    }
-    return false
+    return handleIndexingAndTelemetry(message)
   }
 
   const subscription = webview.onDidReceiveMessage((message: ToHost) => {

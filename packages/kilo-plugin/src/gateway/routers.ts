@@ -8,6 +8,7 @@ import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Model } from "@opencode/schema/model"
 import type { Provider } from "@opencode/schema/provider"
 import { Effect, Schema } from "effect"
+import { GatewayAutoPreview } from "./auto-preview.js"
 import { GatewayRefusal } from "./refusal.js"
 
 // Custom auto routers (ADR 0005, v1 #15183 and #15245). The routing decision and the Cloud contract live in
@@ -158,12 +159,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 type Methods = RpcHandlers<typeof KiloGatewayRpc.Definition>
-type RouterMethod = Extract<keyof Methods, `routers.${string}`>
+type RouterMethod = Extract<keyof Methods, `routers.${string}` | "autoModel.preview">
 // Every `routers.*` method has the same errors.
 type RouterContext = RpcCallContext<(typeof KiloGatewayRpc.Definition.methods)["routers.list"]>
 
 export interface HandlerInput {
-  readonly account: () => KiloCustomRouter.Account | undefined
+  readonly account: () => (KiloCustomRouter.Account & { readonly baseURL?: string }) | undefined
   readonly models: Effect.Effect<readonly Model.Info[]>
   readonly provider: EvalConfigInput["provider"]
   readonly credential: EvalConfigInput["credential"]
@@ -241,6 +242,10 @@ export function handlers(input: HandlerInput): Pick<Methods, RouterMethod | "aut
       ),
     "routers.evalResult": (args, context) =>
       call(context, (account) => KiloCustomRouter.evalResult(account, args.result)),
+    ...GatewayAutoPreview.handlers({
+      models: input.models,
+      target: () => GatewayAutoPreview.legacyTarget(input.account),
+    }),
   }
 }
 

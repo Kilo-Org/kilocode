@@ -156,3 +156,26 @@ test(
   }),
   30_000,
 )
+
+test(
+  "autoModel.preview rejects empty prompts and refuses signed-out callers as unauthorized",
+  boot(async (gateway, backend) => {
+    await expect(gateway.rpc["autoModel.preview"]({ prompt: "   " }, gateway.options)).rejects.toMatchObject({
+      type: "failed",
+    })
+    await expect(
+      gateway.rpc["autoModel.preview"](
+        {
+          prompt: "Refactor the authentication helper to handle expired tokens and add tests.",
+          agent: "code",
+          currentModel: { providerID: "kilo", id: "anthropic/claude-opus-4.6", name: "Claude Opus 4.6" },
+        },
+        gateway.options,
+      ),
+    ).rejects.toMatchObject({
+      type: "unauthorized",
+    })
+    expect(backend.requests).toEqual([])
+  }),
+  30_000,
+)
