@@ -540,13 +540,25 @@ test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention an
   try {
     const grant = grantFor()
     await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
-    const blocker = new Database(join(dir, "account.db"))
+    const blocker = new Database(join(dir, "development.lock.sqlite"))
     try {
+      let released = false
       blocker.run("BEGIN IMMEDIATE")
       // Real SQLite BEGIN IMMEDIATE contention across two connections requires real elapsed time for the async retry loop.
-      const timer = setTimeout(() => blocker.run("COMMIT"), 120)
+      const timer = setTimeout(() => {
+        released = true
+        blocker.run("COMMIT")
+      }, 120)
       try {
-        const read = await withAccountStore(dir, "development", (store) => store.read(), keys.factory)
+        const read = await withAccountStore(
+          dir,
+          "development",
+          (store) => {
+            expect(released).toBe(true)
+            return store.read()
+          },
+          keys.factory,
+        )
         expect(read).toEqual({ phase: "active", grant })
       } finally {
         clearTimeout(timer)
