@@ -4,7 +4,7 @@ import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContexts } from "./project/contexts"
 import { canonicalizePath, samePath } from "./project/paths"
 import { browserMessage, handleBrowserMessage } from "./browser-message"
-import { revealOnPanel, shouldReveal } from "./browser-reveal"
+import { shouldReveal } from "./browser-reveal"
 
 type Panel = Pick<PanelContext, "visible" | "onDidChangeVisibility" | "onDidDispose">
 
@@ -42,16 +42,17 @@ export function createBrowserLifecycle(input: {
       return (await input.host.approveBrowserNavigation?.(url.origin)) === true
     },
   )
-  const post = (state: BrowserState, reveal = false) => {
+  const post = (state: BrowserState, navigation = false) => {
     // Browser entries opened for sidebar or editor-tab sessions carry no Agent
     // Manager project. The tab browser owns and renders those, so Agent Manager
     // must not broadcast them or reveal its own panel.
     if (!state.projectId) return
     const active = input.contexts().active()
-    if (shouldReveal(state, reveal, active?.id)) {
+    const reveal = shouldReveal(state, navigation, active?.id)
+    if (reveal) {
       input.openPanel()
     }
-    input.post(browserMessage(state, revealOnPanel(state, reveal, active?.id)))
+    input.post(browserMessage(state, reveal))
   }
   const off = browser.subscribe(post)
   const frames = browser.frames((frame) => {
