@@ -395,6 +395,46 @@ describe("SourceController.revertFile", () => {
 })
 
 describe("SourceController.requestFile", () => {
+  it("retries a pending detail if a changed summary was published during the read", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let text = "first"
+    const detail = (after: string) => ({
+      file: "a.ts",
+      before: "base",
+      after,
+      additions: 1,
+      deletions: 1,
+      stamp: after,
+    })
+    const { controller, posted } = make({
+      workspace: {
+        descriptor: WORKSPACE_DESC,
+        async fetch() {
+          return { diffs: [detail(text)] }
+        },
+        async fetchFile() {
+          const value = text
+          if (value === "first") {
+            entered.resolve()
+            await release.promise
+          }
+          return detail(value)
+        },
+      },
+    })
+    controller.setContext({ workspaceRoot: "/repo" })
+    await controller.activate("workspace", { poll: false })
+    const request = controller.requestFile("a.ts")
+    await entered.promise
+    text = "second"
+    await controller.invalidate()
+    release.resolve()
+    await request
+    expect(byType(posted, "diffViewer.diffFile").map((msg) => msg.diff)).toEqual([detail("second")])
+    controller.stop()
+  })
+
   it("posts null when the source does not support per-file detail", async () => {
     const session: DiffSource = {
       descriptor: SESSION_DESC,

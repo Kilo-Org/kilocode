@@ -172,6 +172,12 @@ export class SourceController {
     await this.fetch(source, epoch, true, true)
   }
 
+  /** Recheck a live source without showing initial loading. Hidden sources recheck on resume. */
+  async invalidate(): Promise<void> {
+    const source = this.active
+    if (source) await this.fetch(source, this.epoch, false, true)
+  }
+
   /**
    * Lazy detail load for a single file. Forwards to the active source's
    * `fetchFile`. Posts `diff: null` when the source can't resolve the file
@@ -190,9 +196,16 @@ export class SourceController {
     // detail work enters the shared Git semaphore.
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     if (this.epoch !== epoch) return
-    const diff = await source.fetchFile(file).catch(() => null)
-    if (this.epoch !== epoch) return
-    this.send(this.messages.diffFile(source, file, diff))
+    while (this.epoch === epoch) {
+      const summary = this.lastHash
+      const diff = await source.fetchFile(file).catch(() => null)
+      if (this.epoch !== epoch) return
+      // The webview joins a stale-detail refresh to any pending request. If a
+      // summary arrived meanwhile, don't let an older detail satisfy that request.
+      if (summary !== this.lastHash) continue
+      this.send(this.messages.diffFile(source, file, diff))
+      return
+    }
   }
 
   dispose(): void {

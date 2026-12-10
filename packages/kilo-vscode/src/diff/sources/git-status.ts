@@ -62,7 +62,6 @@ export function createFileEntry(
 /** Stamp image entries on their blob refs so cache invalidation tracks the
  *  encoded sides, not only the numstat counts. */
 export function stamp(entry: FileEntry, before: string, after: string): FileEntry {
-  if (!imageMime(entry.file)) return entry
   return { ...entry, stamp: `${entry.status}:${before}:${after}` }
 }
 
@@ -208,5 +207,5 @@ export async function diskStamp(dir: string, file: string): Promise<string> {
   if (!full) return "missing"
   const stat = await fs.lstat(full).catch(() => undefined)
   if (!stat) return "missing"
-  return `${stat.size}:${stat.mtimeMs}`
+  return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`
 }
