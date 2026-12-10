@@ -1149,24 +1149,40 @@ try {
   assert.equal(usageRefreshCalls - usageCallsBeforeB, 1, "same-switch provider.updated does not trigger a second usage refresh")
 
   // 31. A newer external account change arriving during a post-switch refresh is NOT swallowed:
-  //     the observed AuthStatus is retained and applied once the first refresh settles with no redundant authStatus RPC.
+  //     the first read captures and publishes stale v-ext-1, and the retained AuthStatus triggers the follow-up to v-ext-2.
   const holdFirst = Promise.withResolvers<void>()
   let firstRead = true
+  let firstAuthCalls = 0
+  const callsBeforeExt = profileCalls
   orgSet = async (input) => {
     account.organizationID = input.organizationID
     account.version = "v-ext-1"
     return {}
   }
   scenario = {
-    authStatus: managed,
+    authStatus: async () => {
+      const call = ++firstAuthCalls
+      // Calls 1 & 3 belong to the first read (v-ext-1); call 2 is the external provider.updated probe (v-ext-2);
+      // calls 4+ belong to the follow-up refresh triggered solely by the retained pendingStatus.
+      const org = call === 1 || call === 3 ? beta : locked
+      const version = call === 1 || call === 3 ? "v-ext-1" : "v-ext-2"
+      return {
+        authenticated: true,
+        organizationID: org,
+        server: "uts",
+        uts: { state: "signed_in", displayName: "Test User", version },
+      }
+    },
     profile: async () => {
       if (firstRead) {
         firstRead = false
+        const stale = await profileOf()
         await holdFirst.promise
+        return stale
       }
       return profileOf()
     },
-    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+    balance: async () => ({ balance: 4.25, accountVersion: firstAuthCalls <= 3 ? "v-ext-1" : "v-ext-2" }),
   }
   await startSwitch("Beta Team")
   // While the post-switch refresh for v-ext-1 is held, an external client switches to Locked Team (v-ext-2)
@@ -1177,6 +1193,7 @@ try {
   await settle()
   holdFirst.resolve()
   await settle()
+  assert.equal(profileCalls - callsBeforeExt, 2, "first read published v-ext-1 and retained status triggered follow-up")
   assert.equal(triggerText(), "Locked Team", "retained external AuthStatus observation updates to Locked Team")
   // 32. Pending Waiting + Cancel card remains visible and usable even if showAccounts() becomes false mid-switch.
   const pendingHidden = Promise.withResolvers<unknown>()
@@ -1263,17 +1280,19 @@ try {
     },
     balance: async () => ({ balance: 4.25, accountVersion: account.version }),
   }
+  let clearedBeforeSetReturn = false
   orgSet = async (input) => {
     account.organizationID = input.organizationID
     account.version = "v-empty-2"
     for (const listener of listeners) listener({ location: { directory: "/repo" } })
     await settle()
-    // The provider refresh failed transiently and cleared data() to null because version changed.
-    assert.equal(control!.data(), null, "transient provider refresh cleared data() to null")
+    // Record the observed null snapshot into a flag so the assertion runs in the test body (not inside switchTo catch).
+    clearedBeforeSetReturn = control!.data() === null
     return {}
   }
   await chooseAccount("Beta Team")
   await settle()
+  assert.equal(clearedBeforeSetReturn, true, "transient provider refresh cleared data() to null before set returned")
   assert.equal(triggerText(), "Beta Team", "empty snapshot was not treated as moved; post-switch refresh recovered Beta Team")
 
   // 34. A stale retained pendingStatus observation is fenced when a newer manual refresh supersedes it.

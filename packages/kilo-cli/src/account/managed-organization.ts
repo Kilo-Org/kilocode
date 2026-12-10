@@ -273,7 +273,13 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
   }
 
-  function publishSelection(grant: Grant, handleVersion: string, policy: PolicyGrant | undefined, sig: AbortSignal) {
+  function publishSelection(
+    grant: Grant,
+    handleVersion: string,
+    policy: PolicyGrant | undefined,
+    sig: AbortSignal,
+    fromCache = false,
+  ) {
     return deps.queued(() =>
       deps.local.run(async (store, liveOauth) => {
         sig.throwIfAborted()
@@ -282,6 +288,11 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         const live = await store.read(sig)
         if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
           throw new ManagedAccountError("account_busy")
+        if (fromCache && policy && live.policy?.sid !== policy.sid) {
+          // Refuse to re-insert or publish a cached grant that another process evicted while validation ran.
+          if ((await store.cachedPolicy?.(policy.org, grant, sig))?.sid !== policy.sid)
+            throw new ManagedAccountError("account_busy")
+        }
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
         if (live.policy) await store.rememberPolicy(live.policy)
         if (policy && policy.sid !== live.policy?.sid) await store.rememberPolicy(policy)
@@ -337,7 +348,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     try {
       await verifyPolicy(input.oauth, input.grant, input.cached, input.enrollment, input.sig, true)
       input.sig.throwIfAborted()
-      const account = await publishSelection(input.grant, input.handleVersion, input.cached, input.sig)
+      const account = await publishSelection(input.grant, input.handleVersion, input.cached, input.sig, true)
       const revocationPending = await retireOrphans(input.oauth)
       return {
         organization: input.org,

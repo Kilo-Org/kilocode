@@ -183,6 +183,7 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
         const other = grantFor("sub-b")
         const otherPolicy = { ...grantFor("sub-b"), org: randomUUID() }
         await store.write({ phase: "active", grant: other })
+        expect(await store.cachedPolicy(policyA.org, grant, signal)).toBeUndefined()
         await store.cachePolicy(otherPolicy)
         expect(await store.cachedPolicy(policyA.org, other, signal)).toBeUndefined()
         expect((await store.policyRevocations(signal, { retiring: true })).grants.length).toBe(MAX_CACHED_POLICIES + 1)

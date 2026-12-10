@@ -404,8 +404,10 @@ test("cached org grant validates live refresh, evicts without touching active or
     transientFailure = false
 
     // invalid_grant evicts the stale cached grant without rotating accountVersion or downgrading Org B
-    // if the fallback browser flow is cancelled.
+    // if the fallback browser flow is cancelled; even when immediate revoke fails, evictPolicy removes
+    // the cache row while the journal row survives for later retirement.
     rejectGrant = staleA.refresh
+    state.failRevoke = true
     const cancelFallback = new AbortController()
     state.acquireHook = async (_org, _grant, sig) => {
       cancelFallback.abort()
@@ -413,19 +415,22 @@ test("cached org grant validates live refresh, evicts without touching active or
       throw new Error("unreachable")
     }
     await expect(account.setOrganization(orgA, cancelFallback.signal)).rejects.toMatchObject({ reason: "cancelled" })
-    expect(revoked).toEqual([staleA.refresh])
+    expect(revoked).toEqual([])
     expect(store.cache.has(orgA)).toBe(false)
-    expect(store.policies.has(staleA.sid)).toBe(false)
+    expect(store.policies.has(staleA.sid)).toBe(true)
     expect(await account.organization()).toBe(orgB)
     expect((await account.profile(signal)).accountVersion).toBe(orgBSelected.accountVersion)
     expect(store.record).toEqual({ phase: "active", grant, policy: activeB })
 
-    // Next selection of Org A has no cached entry and acquires via browser loopback.
+    // Next selection of Org A has no cached entry, acquires via browser loopback, and retires staleA once revoke works.
+    state.failRevoke = false
     state.acquireHook = undefined
     const result = await account.setOrganization(orgA, signal)
     expect(result.organization).toBe(orgA)
     expect(issued).toHaveLength(3)
     expect(issued[2]!.org).toBe(orgA)
+    expect(revoked).toEqual([staleA.refresh])
+    expect(store.policies.has(staleA.sid)).toBe(false)
     expect(store.policies.has(issued[2]!.sid)).toBe(true)
     expect(await account.organization()).toBe(orgA)
   } finally {
@@ -707,6 +712,43 @@ test("evictCached does not evict or revoke a cached grant if a concurrent change
   expect(store.cache.get(orgA)).toEqual(cachedA)
   expect(revoked).toEqual([])
   expect(store.policies.has(cachedA.sid)).toBe(true)
+})
+
+test("a concurrent eviction prevents an in-flight cached validation from re-inserting and publishing the evicted sid", async () => {
+  const { store, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+  await account.setOrganization(orgA, signal)
+  await account.setOrganization(orgB, signal)
+  const cachedA = issued[0]!
+  const activeB = issued[1]!
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      const org = new URL(request.url).pathname.split("/")[3] ?? orgA
+      return Response.json(
+        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { headers: { etag: '"fixture"' } },
+      )
+    },
+  })
+  state.policyMint = async () => {
+    // Simulate a concurrent eviction removing cachedA from policy_cache while verification is in flight.
+    await store.evictPolicy(orgA, cachedA.sid)
+    return { access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin }
+  }
+  try {
+    await expect(account.setOrganization(orgA, signal)).rejects.toMatchObject({ reason: "account_busy" })
+    expect(store.cache.has(orgA)).toBe(false)
+    expect(await account.organization()).toBe(orgB)
+    expect(store.record).toEqual({ phase: "active", grant, policy: activeB })
+  } finally {
+    void server.stop(true)
+  }
 })
 
 test("an unauthorized policy grant is revoked and never published", async () => {
