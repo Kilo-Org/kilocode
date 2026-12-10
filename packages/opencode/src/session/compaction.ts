@@ -24,6 +24,7 @@ import { KiloCompactionPayloadRecovery } from "@/kilocode/session/compaction-pay
 import { KiloCompactionChunks } from "@/kilocode/session/compaction-chunks"
 import { SessionExport } from "@/kilocode/session-export"
 import { KiloSession } from "@/kilocode/session"
+import { KiloSessionCompaction } from "@/kilocode/session/compaction"
 // kilocode_change end
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -586,6 +587,13 @@ const layer = Layer.effect(
           yield* session.updateMessage(processor.message)
           fallback = "stop"
         }
+      }
+      const sealed = KiloSessionCompaction.seal(processor.message, fallback)
+      fallback = sealed.fallback
+      if (sealed.changed) yield* session.updateMessage(processor.message)
+      if (sealed.failed && processor.message.error) {
+        yield* Effect.logError("compaction failed", { "session.id": input.sessionID, error: processor.message.error })
+        yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: processor.message.error })
       }
       // kilocode_change end
 
