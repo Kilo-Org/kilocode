@@ -11,7 +11,9 @@ import { useViewActive } from "./view-active"
 export type RecapState = KiloRecapRpc.State
 
 function visible(state: RecapState | null | undefined): RecapState | undefined {
-  return state?.status === "ready" && state.text?.trim() ? state : undefined
+  const text = state?.text?.trim()
+  // Older generators stored a clipped fragment when the model exceeded its budget.
+  return state?.status === "ready" && text && !/(?:…|\.{3})$/.test(text) ? state : undefined
 }
 
 export function createRecap(input: {

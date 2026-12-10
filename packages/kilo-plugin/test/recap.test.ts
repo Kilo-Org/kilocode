@@ -79,17 +79,24 @@ describe("RecapGenerate helpers", () => {
     expect(RecapGenerate.resolveSettings({ enabled: false }, { KILO_SESSION_RECAP: "1" }).enabled).toBe(true)
   })
 
-  test("strips reasoning tags, echoed labels, whitespace, and caps long recaps on a word boundary", () => {
-    expect(RecapGenerate.clean("<think>internal</think>\nRecap: Fixing auth token refresh.\nNext: add retry test.")).toBe(
-      "Fixing auth token refresh. Next: add retry test.",
-    )
+  test("strips reasoning and labels and returns one complete sentence", () => {
+    const recap = "Token refresh in auth.ts now works; retry tests come next."
+    expect(RecapGenerate.clean(`<think>internal</think>\nRecap:   ${recap}\nMore detail.`)).toBe(recap)
     expect(RecapGenerate.clean("Summary:   ")).toBeNull()
+    expect(RecapGenerate.clean("检查已完成。接下来运行测试。")).toBe("检查已完成。")
+  })
 
-    const long = Array.from({ length: 60 }, (_, index) => `word${index}`).join(" ")
-    const capped = RecapGenerate.clean(long)
-    expect(capped).not.toBeNull()
-    expect(capped!.length).toBeLessThanOrEqual(RecapGenerate.MAX_CHARS)
-    expect(capped!.endsWith("…")).toBe(true)
+  test("keeps a fitting opening sentence without clipping an overlong one", () => {
+    const atLimit = `${"x".repeat(RecapGenerate.MAX_CHARS - 1)}.`
+    expect(RecapGenerate.clean(`${atLimit} More detail.`)).toBe(atLimit)
+    expect(RecapGenerate.clean(`x${atLimit}`)).toBeNull()
+  })
+
+  test("omits unfinished output and keeps a complete sentence before an ellipsized tail", () => {
+    for (const ending of ["", "…", "..."]) {
+      expect(RecapGenerate.clean(`Token refresh still needs${ending}`)).toBeNull()
+      expect(RecapGenerate.clean(`Token refresh works. Retry tests still need${ending}`)).toBe("Token refresh works.")
+    }
   })
 
   test("counts only real user turns and computes cursor from latest user/assistant message", () => {
@@ -233,7 +240,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
           if (input.generation?.temperature !== undefined) return yield* Effect.fail("Unsupported parameter: temperature")
           if (textDelayMs > 0) yield* Effect.sleep(`${textDelayMs} millis`)
           prompts.push(input.prompt)
-          return `Debugging login token refresh race (${prompts.length}). Next: implement single-flight lock.`
+          return `Login refresh attempt ${prompts.length} exposed a race that needs a single-flight lock.`
         }),
       image: () => Effect.die(new Error("unused")),
       decisions: () => Effect.die(new Error("unused")),
@@ -258,7 +265,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     }
     expect(first).toMatchObject({
       status: "ready",
-      text: "Debugging login token refresh race (1). Next: implement single-flight lock.",
+      text: "Login refresh attempt 1 exposed a race that needs a single-flight lock.",
       cursorMessageID: "msg_a3",
       source: "auto",
     })
@@ -294,7 +301,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     }
     expect(manual).toMatchObject({
       status: "ready",
-      text: "Debugging login token refresh race (2). Next: implement single-flight lock.",
+      text: "Login refresh attempt 2 exposed a race that needs a single-flight lock.",
       source: "manual",
     })
 

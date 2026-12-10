@@ -16,10 +16,12 @@ const MAX_ASSISTANT_TEXT_CHARS = 1_500
 const MAX_TOOL_CHARS = 220
 const MAX_TOOLS_PER_MESSAGE = 6
 const TIMEOUT = Duration.seconds(20)
+const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" })
 
 export const PROMPT = [
   "Write a brief orientation recap for a user returning to this session after stepping away (do not continue the conversation or ask the user questions).",
-  `Use one plain sentence of about 20 words, at most ${MAX_CHARS} characters. No markdown, bullets, headings, or introductory phrases.`,
+  `Write one complete, plain sentence of about 10–14 words, at most ${MAX_CHARS} characters. End with sentence punctuation, never an ellipsis.`,
+  "No markdown, bullets, headings, or introductory phrases.",
   "Start by stating the high-level task — what the user is building, fixing, or investigating, not low-level implementation details.",
   "Then state the concrete next step or where things paused. Skip status reports, file lists, and commit recaps.",
 ].join(" ")
@@ -215,7 +217,7 @@ function clipBalanced(text: string, max: number) {
   return `${text.slice(0, head)} … ${text.slice(-tail)}`
 }
 
-/** Normalize model output into plain inline prose capped at MAX_CHARS on a word boundary. */
+/** Keep the opening sentence only when it fits in full. */
 export function clean(raw: string) {
   const stripped = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -223,12 +225,9 @@ export function clean(raw: string) {
     .trim()
     .replace(/^(?:recap|summary)\s*:\s*/i, "")
     .trim()
-  if (!stripped) return null
-  if (stripped.length <= MAX_CHARS) return stripped
-  const slice = stripped.slice(0, MAX_CHARS - 1)
-  const boundary = slice.lastIndexOf(" ")
-  const cut = boundary > MAX_CHARS * 0.6 ? slice.slice(0, boundary) : slice
-  return `${cut.replace(/[.,;:\s]+$/, "")}…`
+  const sentence = sentences.segment(stripped).containing(0)?.segment.trim()
+  if (!sentence || sentence.length > MAX_CHARS || /…|\.{3}/u.test(sentence)) return null
+  return /\p{Sentence_Terminal}[\p{Pe}\p{Pf}"']*$/u.test(sentence) ? sentence : null
 }
 
 export const generate = Effect.fn("RecapGenerate.generate")(function* (
