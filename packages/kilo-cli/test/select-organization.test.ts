@@ -1171,3 +1171,35 @@ test("auto-routing reauthorization keeps its reason and recovery message", async
   expect(error).toMatchObject({ reason: "reauthorize_required" })
   expect(error instanceof Error ? error.message : "").toContain("kilo account logout")
 })
+
+test("in-flight acquisition pins publicationVersion against concurrent retirement, and cancel during journaling unpins on revoke failure", async () => {
+  const { store, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+  await account.setOrganization(orgA, signal)
+  const liveHandle = store.pointer!
+
+  const cancelDuringJournal = new AbortController()
+  let observedPinDuringJournal: string | undefined
+  const origRemember = store.rememberPolicy.bind(store)
+  store.rememberPolicy = async (policy, publicationVersion) => {
+    observedPinDuringJournal = publicationVersion
+    await origRemember(policy, publicationVersion)
+    // Simulate user cancelling right while journalPolicy is awaiting.
+    cancelDuringJournal.abort()
+  }
+  state.failRevoke = true
+  await expect(account.setOrganization(orgB, cancelDuringJournal.signal)).rejects.toMatchObject({
+    reason: "revocation_pending",
+  })
+  store.rememberPolicy = origRemember
+  const cancelledGrant = issued.at(-1)!
+  // Active acquisition was pinned to liveHandle while journaling, then revokeIssued unpinned it for retirement.
+  expect(observedPinDuringJournal).toBe(liveHandle)
+  expect(store.policies.get(cancelledGrant.sid)).toEqual({
+    refresh: cancelledGrant.refresh,
+    publicationVersion: undefined,
+  })
+})

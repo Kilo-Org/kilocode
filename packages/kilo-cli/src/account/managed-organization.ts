@@ -330,17 +330,23 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     )
   }
 
-  async function journalPolicy(policyGrant: PolicyGrant) {
+  async function journalPolicy(policyGrant: PolicyGrant, handleVersion: string | undefined) {
     await deps.queued(() =>
       deps.local.run(async (store) => {
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
-        await store.rememberPolicy(policyGrant)
+        await store.rememberPolicy(policyGrant, handleVersion)
       }),
     )
   }
 
   async function revokeIssued(oauth: AccountClient, issued: PolicyGrant, journaled: boolean) {
     const { sid, refresh } = issued
+    // Unpin any publication_version on the journaled row before revoking so even if revocation fails
+    // (for example after a cancel that landed while journalPolicy was awaiting), retireOrphans retires it.
+    if (journaled)
+      await deps
+        .queued(() => deps.local.run(async (store) => store.evictPolicy?.(issued.org, sid)))
+        .catch(() => undefined)
     for (let remaining = journaled ? 0 : 2; ; remaining--) {
       try {
         await oauth.revoke(refresh, AbortSignal.timeout(10_000))
@@ -435,10 +441,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       input.interaction?.open ?? openAccountBrowser,
       input.sig,
       async (policyGrant, authorized) => {
-        // Record and durably journal the issued grant unpinned BEFORE honoring cancellation so even if
-        // cancellation lands while journaling or immediate revocation fails, the grant is never pinned or leaked.
+        // Record and durably journal the issued grant BEFORE honoring cancellation: active acquisitions stay
+        // pinned to handleVersion against concurrent retireOrphans, and revokeIssued unpins on cancel/failure.
         input.issued.grant = policyGrant
-        await journalPolicy(policyGrant)
+        await journalPolicy(policyGrant, input.sig.aborted ? undefined : input.handleVersion)
         input.issued.journaled = true
         input.sig.throwIfAborted()
         if (!authorized) return
