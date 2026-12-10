@@ -793,7 +793,11 @@ function App() {
         suggested: data.session.list().length > 0,
         slash: { name: "sessions", aliases: ["resume", "continue"] },
         run: () => {
-          dialog.replace(() => <DialogSessionList />)
+          dialog.replace(() => ( // kilocode_change start - cloud seam: session picker contributions
+            <Slot path="session.list" plugins={plugins}>
+              <DialogSessionList />
+            </Slot>
+          )) // kilocode_change end
         },
       },
       {

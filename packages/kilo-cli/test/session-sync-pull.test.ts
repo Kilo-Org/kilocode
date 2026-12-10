@@ -45,6 +45,7 @@ type PeerSession = {
 const peer = () => {
   const sessions = new Map<string, PeerSession>()
   const grants = new Map<string, { userID: string; tenant: { type: "user" | "organization"; id: string } }>()
+  grants.set("grant:alice:personal", { userID: "alice", tenant: { type: "user", id: "alice" } })
   const blobs = new Map<string, Uint8Array>()
   const bodies: string[] = []
   const control = { deleteMode: "ok" as "ok" | "forbidden" | "retryable" | "invalid" }
@@ -91,6 +92,21 @@ const peer = () => {
       }
       const grant = grants.get(token)
       if (!grant) return error("invalid_grant", 401)
+      if (url.pathname === "/v1/sessions" && request.method === "GET") {
+        // The creator index includes this user's sessions across personal and organization tenants.
+        const items = [...sessions].flatMap(([sessionID, state]) => {
+          if (state.creatorID !== grant.userID || state.deleted) return []
+          const entity = Schema.decodeUnknownSync(Schema.Struct({
+            title: Schema.String,
+            time: Schema.Struct({ created: Schema.Number, updated: Schema.Number }),
+          }))(state.entities.get(`session/${sessionID}`))
+          return [{
+            sessionID, tenant: state.tenant, title: entity.title, archived: false,
+            createdAt: entity.time.created, updatedAt: entity.time.updated,
+          }]
+        })
+        return Response.json({ version: 1, items, cursor: null })
+      }
       const match = /^\/v1\/sessions\/([^/]+)(?:\/(entities|batches|blobs))?(?:\/([0-9a-f]{64}))?$/.exec(url.pathname)
       if (!match?.[1]) return error("not_found", 404)
       const sessionID = decodeURIComponent(match[1])
@@ -336,6 +352,63 @@ const allow = (db: Store.DB, directory: string, destination: string) =>
     tenant: { type: "user", id: "alice" },
     userID: "alice",
   })
+
+it.live("cloud-only history filters by tenant and previews without joining until continued locally", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    const s = yield* boot(f)
+    const access = Effect.succeed({
+      token: "grant:alice:personal", destination: f.backend.url, userID: "alice", organizationID: null,
+    })
+    const sessionID = Session.ID.make("ses_history_personal")
+    const mobile = { sourceID: randomUUID(), client: "mobile" as const, joinedAt: 10 }
+    for (const [id, tenant, title] of [
+      [sessionID, { type: "user", id: "alice" }, "Personal chat"],
+      ["ses_history_org", { type: "organization", id: "team" }, "Team chat"],
+    ] as const) {
+      f.backend.sessions.set(id, {
+        creatorID: "alice", tenant, deleted: false, position: 3, revision: 0,
+        sources: [mobile], entities: new Map(), lastReceipt: null,
+      })
+      f.backend.putEntities(id, [
+        { op: "put", kind: "session", id, value: sessionEntity({ id, title, created: 10, updated: 20 }) },
+      ])
+    }
+    f.backend.putEntities(sessionID, [
+      { op: "put", kind: "message", id: "msg_u", value: { seq: 1, message: userMessage("msg_u", "hello", 10) } },
+      { op: "put", kind: "message", id: "msg_a", value: { seq: 2, message: assistantMessage("msg_a", "hi", 11, 12) } },
+    ])
+
+    const page = yield* s.sync.history.list({ directory: f.directory }, access)
+    expect(page.sessions).toEqual([{ sessionID, title: "Personal chat", updatedAt: 20 }])
+    const selection = { directory: f.directory, sessionID, scope: page.scope, project: { id: "fixture-project", directory: f.root } }
+    expect(yield* s.sync.history.preview(selection, access)).toEqual({
+      messages: [{ role: "user", text: "hello" }, { role: "assistant", text: "hi" }],
+    })
+    const stale = { ...selection, scope: "stale" }
+    const rejected = { _tag: "Failure", failure: { code: "account_changed" } }
+    expect(yield* s.sync.history.list(stale, access).pipe(Effect.result)).toMatchObject(rejected)
+    expect(yield* s.sync.history.preview(stale, access).pipe(Effect.result)).toMatchObject(rejected)
+    expect(yield* s.sync.history.continueLocal(stale, access).pipe(Effect.result)).toMatchObject(rejected)
+    const sessions = s.db.all<{ id: string }>(sql`SELECT id FROM session_v2`)
+    const messages = s.db.all<{ id: string }>(sql`SELECT id FROM session_message WHERE session_id=${sessionID} ORDER BY seq`)
+    expect(yield* sessions).toEqual([])
+    expect(yield* messages).toEqual([])
+    expect(f.backend.sessions.get(sessionID)?.sources).toEqual([mobile])
+
+    expect(yield* s.sync.history.continueLocal(selection, access)).toMatchObject({ sessionID })
+    expect(yield* sessions).toEqual([{ id: sessionID }])
+    expect(yield* s.db.get(sql`SELECT project_id,path FROM session_v2 WHERE id=${sessionID}`)).toEqual({
+      project_id: "fixture-project", path: "workspace",
+    })
+    expect(yield* messages).toEqual([{ id: "msg_u" }, { id: "msg_a" }])
+    expect((yield* s.sync.history.list({ directory: f.directory, scope: page.scope }, access)).sessions).toEqual([])
+    // A second picker may still show the row after another client imported it and started editing.
+    yield* s.db.run(sql`UPDATE session_v2 SET title='Local edit' WHERE id=${sessionID}`)
+    expect(yield* s.sync.history.continueLocal(selection, access)).toEqual({ sessionID })
+    expect(yield* s.db.get(sql`SELECT title FROM session_v2 WHERE id=${sessionID}`)).toEqual({ title: "Local edit" })
+  }),
+)
 
 it.live("pull imports a foreign session under the same id in sequence order and binds it to the cwd", () =>
   Effect.gen(function* () {

@@ -1,23 +1,24 @@
-// The Agent Manager session history: the sessions of the project, with a Worktree tab when the project has worktree
-// sessions. Each row renames and deletes through the store of the session's directory.
+import type { SessionInfo } from "@opencode/client"
 import { Button } from "@kilocode/kilo-ui/button"
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js"
-import { useLanguage } from "../src/context/language"
-import type { V2 } from "../src/v2/client"
-import { SessionList } from "../src/v2/history"
-import type { SessionInfo } from "../src/types/messages/agent-manager"
-import { tabForKey } from "../src/utils/tab-navigation"
+import { useLanguage } from "../context/language"
+import { tabForKey } from "../utils/tab-navigation"
+import type { V2 } from "./client"
+import { CloudSessionList } from "./CloudSessionList"
+import { SessionList } from "./history"
 
-type Source = "local" | "worktree"
+type Source = "local" | "cloud" | "worktree"
 
 export default function HistoryView(props: {
-  sessions: () => SessionInfo[]
+  scope?: V2
+  sessions?: () => SessionInfo[]
   /** Limits the Local tab to these sessions. */
   sessionIds?: () => ReadonlySet<string> | undefined
   /** The worktree sessions; the Worktree tab shows while set. */
   worktreeSessionIds?: () => ReadonlySet<string> | undefined
-  store: (id: string) => V2 | undefined
+  store?: (id: string) => V2 | undefined
   onSelectSession: (id: string) => void
+  onContinue?: (id: string) => void
   onBack: () => void
   /** Extra row actions of the Local tab. */
   rowActions?: (session: SessionInfo) => JSX.Element
@@ -26,7 +27,11 @@ export default function HistoryView(props: {
   const [tab, setTab] = createSignal<Source>(props.worktreeSessionIds?.() ? "worktree" : "local")
   const panels: Partial<Record<Source, HTMLDivElement>> = {}
   const tabs: Partial<Record<Source, HTMLButtonElement>> = {}
-  const sources = (): Source[] => (props.worktreeSessionIds?.() ? ["local", "worktree"] : ["local"])
+  const sources = (): Source[] => [
+    "local",
+    ...(props.scope ? ["cloud" as const] : []),
+    ...(props.worktreeSessionIds?.() ? ["worktree" as const] : []),
+  ]
   const move = (event: KeyboardEvent, current: Source) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const next = tabForKey(sources(), current, event.key)
@@ -35,7 +40,7 @@ export default function HistoryView(props: {
     tabs[next]?.focus()
   }
   const within = (ids: ReadonlySet<string> | undefined) => () =>
-    ids ? props.sessions().filter((item) => ids.has(item.id)) : props.sessions()
+    props.sessions?.().filter((item) => !ids || ids.has(item.id)) ?? []
 
   createEffect(() => {
     if (tab() === "worktree" && !props.worktreeSessionIds?.()) setTab("local")
@@ -88,17 +93,23 @@ export default function HistoryView(props: {
         </Button>
         <div class="history-view-tabs" role="tablist" aria-label={language.t("session.history.sources")}>
           {button("local", language.t("session.tab.local"))}
+          <Show when={props.scope}>{button("cloud", language.t("session.tab.cloud"))}</Show>
           <Show when={props.worktreeSessionIds?.()}>{button("worktree", language.t("session.tab.worktree"))}</Show>
         </div>
       </div>
       {panel("local", () => (
         <SessionList
           onOpen={props.onSelectSession}
-          sessions={() => within(props.sessionIds?.())()}
+          sessions={props.sessions && (() => within(props.sessionIds?.())())}
           store={props.store}
           rowActions={props.rowActions}
         />
       ))}
+      <Show when={props.scope} keyed>
+        {(scope) =>
+          panel("cloud", () => <CloudSessionList scope={scope} onOpen={props.onContinue ?? props.onSelectSession} />)
+        }
+      </Show>
       <Show when={props.worktreeSessionIds?.()}>
         {(ids) =>
           panel("worktree", () => (

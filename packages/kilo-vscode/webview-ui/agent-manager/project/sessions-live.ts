@@ -3,6 +3,25 @@ import type { ManagedSessionState } from "../../src/types/messages/agent-manager
 import type { ProjectSessionInfo, SessionInfo } from "../../src/types/messages/agent-manager"
 import { isKnownRootSession } from "../navigate"
 
+/** Project catalogs include worktree sessions even before their directory's client store has loaded. */
+export function projectHistory(
+  local: SessionInfo[],
+  projects: Array<string | undefined>,
+  catalogs: Record<string, ProjectSessionInfo[]>,
+  worktrees: ReadonlySet<string>,
+) {
+  const known = new Map(local.map((session) => [session.id, session]))
+  for (const project of projects) {
+    if (!project) continue
+    for (const session of catalogs[project] ?? []) {
+      if (!known.has(session.id)) known.set(session.id, session)
+    }
+  }
+  return [...known.values()]
+    .filter((session) => isKnownRootSession(session) || worktrees.has(session.id))
+    .toSorted((a, b) => b.time.updated - a.time.updated)
+}
+
 /**
  * Sidebar session lists per project. Background projects use the pushed
  * snapshot; the active project is overlaid with the live session store so a

@@ -233,4 +233,16 @@ export const dict = {
   "session.btw.empty": "Der blev ikke returneret noget svar.",
   "session.btw.copy": "Kopiér svar",
   "session.btw.dismiss": "Afvis",
+
+  // Cloud session picker
+  "session.history.cloud": "Sky",
+  "session.history.loading": "Indlæser",
+  "session.history.more": "Indlæs flere",
+  "session.history.back": "Gå tilbage",
+  "session.history.retry": "Prøv igen",
+  "session.history.preview": "Forhåndsvisning",
+  "session.history.emptyPreview": "Intet at forhåndsvise",
+  "session.history.user": "Bruger",
+  "session.history.assistant": "Assistent",
+  "session.history.continueLocal": "Fortsæt lokalt",
 }

@@ -404,6 +404,24 @@ function setup(log: string[] = []) {
   return { store, fake, account }
 }
 
+test("Session Sync returns the active tenant and withholds a mint after an account switch", async () => {
+  const { store, fake, account } = setup()
+  const grant = grantFor()
+  const policy = { ...grantFor(), org: randomUUID() }
+  const destination = "http://localhost:8817"
+  fake.oauth.sessionSyncAccess = async current => ({ token: current.sid, destination })
+  await expect(account.sessionSyncAccess()).rejects.toMatchObject({ reason: "inactive" })
+  store.seed({ phase: "active", grant })
+  expect(await account.sessionSyncAccess()).toEqual({ token: grant.sid, destination, userID: grant.sub, organizationID: null })
+  store.seed({ phase: "active", grant, policy })
+  expect(await account.sessionSyncAccess()).toEqual({ token: policy.sid, destination, userID: grant.sub, organizationID: policy.org })
+  fake.oauth.sessionSyncAccess = async () => {
+    store.seed({ phase: "active", grant: grantFor("replacement") })
+    return { token: "stale", destination }
+  }
+  await expect(account.sessionSyncAccess()).rejects.toMatchObject({ reason: "account_busy" })
+})
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()

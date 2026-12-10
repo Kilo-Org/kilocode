@@ -228,4 +228,16 @@ export const dict = {
   "session.btw.empty": "반환된 답변이 없습니다.",
   "session.btw.copy": "답변 복사",
   "session.btw.dismiss": "닫기",
+
+  // Cloud session picker
+  "session.history.cloud": "클라우드",
+  "session.history.loading": "로딩 중",
+  "session.history.more": "더 불러오기",
+  "session.history.back": "뒤로 가기",
+  "session.history.retry": "재시도",
+  "session.history.preview": "미리보기",
+  "session.history.emptyPreview": "미리 볼 내용이 없습니다",
+  "session.history.user": "사용자",
+  "session.history.assistant": "어시스턴트",
+  "session.history.continueLocal": "로컬에서 계속",
 }

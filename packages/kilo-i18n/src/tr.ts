@@ -237,4 +237,16 @@ export const dict = {
   "session.btw.empty": "Yanıt döndürülmedi.",
   "session.btw.copy": "Yanıtı kopyala",
   "session.btw.dismiss": "Kapat",
+
+  // Cloud session picker
+  "session.history.cloud": "Cloud",
+  "session.history.loading": "Yükleniyor",
+  "session.history.more": "Daha fazla yükle",
+  "session.history.back": "Geri git",
+  "session.history.retry": "Tekrar Dene",
+  "session.history.preview": "Önizleme",
+  "session.history.emptyPreview": "Önizlenecek bir şey yok",
+  "session.history.user": "Kullanıcı",
+  "session.history.assistant": "Asistan",
+  "session.history.continueLocal": "Yerel olarak devam et",
 }

@@ -237,4 +237,16 @@ export const dict = {
   "session.btw.empty": "Відповідь не отримано.",
   "session.btw.copy": "Копіювати відповідь",
   "session.btw.dismiss": "Закрити",
+
+  // Cloud session picker
+  "session.history.cloud": "Хмарний",
+  "session.history.loading": "Завантаження",
+  "session.history.more": "Завантажити більше",
+  "session.history.back": "Назад",
+  "session.history.retry": "Спробувати ще раз",
+  "session.history.preview": "Попередній перегляд",
+  "session.history.emptyPreview": "Немає вмісту для попереднього перегляду",
+  "session.history.user": "Користувач",
+  "session.history.assistant": "Асистент",
+  "session.history.continueLocal": "Продовжити локально",
 }

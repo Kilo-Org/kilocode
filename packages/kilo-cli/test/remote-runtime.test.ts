@@ -21,6 +21,9 @@ import os from "node:os"
 import { Remote } from "../src/remote"
 import { SessionSync } from "../src/session-sync"
 
+const unexpectedHistory = () => Effect.die("unexpected history request")
+const noHistory = { list: unexpectedHistory, preview: unexpectedHistory, continueLocal: unexpectedHistory }
+
 // Real WebSockets and the production heartbeat use the platform clock; wait on observed
 // socket/event conditions rather than guessing a delay or advancing only one side's clock.
 const until = async (predicate: () => boolean) => {
@@ -154,6 +157,7 @@ test("remote hosts use the explicit workspace and restore ownership before any n
   let synced: KiloSessionSync.LiveContext["sessions"][number][] = []
   const status = KiloSessionSyncRpc.Status.make({ directory: root, enabled: true, pending: 0, sessions: 1 })
   const sync = KiloSessionSync.Service.of({
+    history: noHistory,
     live: (launchDirectory, sessionIDs) =>
       Effect.suspend(() => {
         liveReads++
@@ -578,6 +582,7 @@ test("idle workspace eviction closes host scopes without evicting owned or in-fl
   let registrations = 0
   const status = KiloSessionSyncRpc.Status.make({ directory: root, enabled: true, pending: 0, sessions: 1 })
   const sync = KiloSessionSync.Service.of({
+    history: noHistory,
     live: () =>
       Effect.promise<KiloSessionSync.LiveContext>(async () => {
         if (hold) {

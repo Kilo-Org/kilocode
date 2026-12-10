@@ -47,6 +47,7 @@ const SlotParent = createContext<string>()
 
 // `input` is required exactly when the path publishes a non-empty input.
 type SlotProps<Path extends SlotPath> = ParentProps<{ readonly path: Path }> &
+  { readonly plugins?: Pick<ReturnType<typeof usePlugin>, "slots"> } & // kilocode_change(cloud) seam - slots in dialogs outside PluginProvider
   ({} extends SlotMap[Path] ? { readonly input?: SlotMap[Path] } : { readonly input: SlotMap[Path] })
 
 // One named boundary of the host UI's slot tree. The host's own content are
@@ -55,7 +56,7 @@ type SlotProps<Path extends SlotPath> = ParentProps<{ readonly path: Path }> &
 // Placement policy lives in resolveSlots; this component only renders its
 // own path's buckets.
 export function Slot<Path extends SlotPath>(props: SlotProps<Path>) {
-  const plugins = usePlugin()
+  const plugins = props.plugins ?? usePlugin() // kilocode_change(cloud) seam - use the caller's registry for dialogs
   // A slot's path is its identity for the whole mount; instances are
   // reference-counted so the same path may be mounted several times (one
   // composer footer per session tab).

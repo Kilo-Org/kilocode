@@ -217,4 +217,16 @@ export const dict = {
   "session.btw.empty": "未傳回任何回答。",
   "session.btw.copy": "複製回答",
   "session.btw.dismiss": "忽略",
+
+  // Cloud session picker
+  "session.history.cloud": "雲端",
+  "session.history.loading": "載入中",
+  "session.history.more": "載入更多",
+  "session.history.back": "上一頁",
+  "session.history.retry": "重試",
+  "session.history.preview": "預覽",
+  "session.history.emptyPreview": "沒有可預覽的內容",
+  "session.history.user": "使用者",
+  "session.history.assistant": "助理",
+  "session.history.continueLocal": "在本機繼續",
 }

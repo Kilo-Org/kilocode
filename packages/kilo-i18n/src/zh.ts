@@ -218,4 +218,16 @@ export const dict = {
   "session.btw.empty": "未返回任何回答。",
   "session.btw.copy": "复制回答",
   "session.btw.dismiss": "忽略",
+
+  // Cloud session picker
+  "session.history.cloud": "云端",
+  "session.history.loading": "加载中",
+  "session.history.more": "加载更多",
+  "session.history.back": "返回",
+  "session.history.retry": "重试",
+  "session.history.preview": "预览",
+  "session.history.emptyPreview": "没有可预览的内容",
+  "session.history.user": "用户",
+  "session.history.assistant": "助手",
+  "session.history.continueLocal": "在本地继续",
 }

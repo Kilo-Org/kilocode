@@ -144,6 +144,13 @@ export type ManagedAccount = {
   gatewayFetch(accountVersion: string, url: string, init: RequestInit): Promise<Response>
   /** The locally selected organization UUID, or null for the personal account / a signed-out account. */
   organization(): Promise<string | null>
+  /** Host-only Session Sync credential; never expose this object over RPC. */
+  sessionSyncAccess(signal?: AbortSignal): Promise<{
+    token: string
+    destination: string
+    userID: string
+    organizationID: string | null
+  }>
   organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
   /**
    * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears
@@ -290,6 +297,7 @@ export interface AccountClient {
     purpose: AutoRoutingPurpose,
     signal: AbortSignal,
   ): Promise<{ access: string; expiresAt: number }>
+  sessionSyncAccess?(grant: Grant, signal: AbortSignal): Promise<{ token: string; destination: string }>
 }
 
 export type LocalAccount = {

@@ -228,4 +228,16 @@ export const dict = {
   "session.btw.empty": "لم تُرجَع أي إجابة.",
   "session.btw.copy": "نسخ الإجابة",
   "session.btw.dismiss": "رفض",
+
+  // Cloud session picker
+  "session.history.cloud": "السحابة",
+  "session.history.loading": "جارٍ التحميل",
+  "session.history.more": "تحميل المزيد",
+  "session.history.back": "رجوع",
+  "session.history.retry": "إعادة المحاولة",
+  "session.history.preview": "معاينة",
+  "session.history.emptyPreview": "لا يوجد ما يمكن معاينته",
+  "session.history.user": "المستخدم",
+  "session.history.assistant": "المساعد",
+  "session.history.continueLocal": "المتابعة محليًا",
 }

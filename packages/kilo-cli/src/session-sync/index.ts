@@ -13,18 +13,18 @@ import { sql } from "drizzle-orm"
 import path from "node:path"
 import { Store } from "./store"
 import { Pull } from "./pull"
+import { createHistory, type HistoryPull } from "./history"
+import { snapshotReader, sessionUrl } from "./snapshot"
 import { Assets } from "./assets"
 import { admitChange } from "./packet-admission"
 import { settings } from "./settings"
 import {
   Failure,
   Grant,
-  Page,
   Receipt,
   State,
   type Change,
   type BlobRef,
-  AssetMapping,
   classifyConflict,
   decode,
   DeletedState,
@@ -393,104 +393,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     )
   })
 
-  const sessionUrl = (c: Store.Consent, sessionID: string) =>
-    `${c.destination}/v1/sessions/${encodeURIComponent(sessionID)}`
-
-  const decodeText = (bytes: Uint8Array) =>
-    Effect.try({
-      try: () => JSON.parse(new TextDecoder().decode(bytes)) as unknown,
-      catch: () => fail("invalid_response", "The sync service returned an invalid response"),
-    })
-
-  const readState = Effect.fn("SessionSync.readState")(function* (c: Store.Consent, sessionID: string) {
-    const url = sessionUrl(c, sessionID)
-    let state = yield* authenticated(c, url).pipe(
-      Effect.flatMap((value) => decode(State, value)),
-      Effect.catch((error) =>
-        error.code === "session_deleted" ? Effect.fail(fail("session_deleted", deletedMessage)) : Effect.fail(error),
-      ),
-    )
-    if (state.sessionID !== sessionID)
-      return yield* fail("invalid_response", "The sync service returned another session")
-    if (state.deleted) return yield* fail("session_deleted", deletedMessage)
-    if (state.creatorID !== c.user_id || !sameTenant(state.tenant, { type: c.tenant_type, id: c.tenant_id }))
-      return yield* fail("source_conflict", "The cloud session belongs to another producer or account")
-    const joined =
-      state.sources === undefined ? state.sourceID === c.source_id : state.sources.some((source) => source.sourceID === c.source_id)
-    if (!joined) {
-      state = yield* authenticated(c, url, "PUT", JSON.stringify({ version: 1, sourceID: c.source_id, client: "cli" })).pipe(
-        Effect.flatMap((value) => decode(State, value)),
-        Effect.catch((error) =>
-          error.code === "session_deleted" ? Effect.fail(fail("session_deleted", deletedMessage)) : Effect.fail(error),
-        ),
-      )
-      if (state.deleted) return yield* fail("session_deleted", deletedMessage)
-    }
-    return state as Extract<State, { deleted: false }>
-  })
-
-  const downloadEntities = Effect.fn("SessionSync.downloadEntities")(function* (
-    c: Store.Consent,
-    sessionID: string,
-    state: Extract<State, { deleted: false }>,
-  ) {
-    const url = sessionUrl(c, sessionID)
-    const entities: Pull.ResolvedEntity[] = []
-    const blobs: { hash: string; bytes: number; data: Uint8Array; mime?: string; messageID?: string }[] = []
-    let cursor: string | null = null
-    let revision: number | undefined
-    let position = state.position
-    while (true) {
-      const query = new URLSearchParams({ limit: "100" })
-      if (cursor) query.set("cursor", cursor)
-      if (revision !== undefined) query.set("revision", String(revision))
-      const page = yield* authenticatedBytes(c, `${url}/entities?${query.toString()}`).pipe(
-        Effect.flatMap(decodeText),
-        Effect.flatMap((value) => decode(Page, value)),
-      )
-      if (page.sessionID !== sessionID)
-        return yield* fail("invalid_response", "The sync service returned another session")
-      if (revision === undefined) {
-        revision = page.revision
-        position = page.position
-      }
-      for (const entity of page.entities) {
-        if ("value" in entity) {
-          entities.push({ kind: entity.kind, id: entity.id, value: entity.value, sourceID: entity.sourceID })
-          continue
-        }
-        const bytes = yield* authenticatedBytes(c, `${url}/blobs/${entity.blob.hash}`)
-        if (bytes.byteLength !== entity.blob.bytes || digest(bytes) !== entity.blob.hash)
-          return yield* fail("asset_error", "A synced blob did not match its content hash")
-        const value = yield* decodeText(bytes)
-        const parsed = yield* decode(Schema.Json, value)
-        entities.push({ kind: entity.kind, id: entity.id, value: parsed, sourceID: entity.sourceID })
-      }
-      if (!page.next) break
-      cursor = page.next
-    }
-    for (const entity of entities) {
-      if (entity.kind !== "asset") continue
-      const mapping = Schema.decodeUnknownOption(AssetMapping)(entity.value)
-      if (mapping._tag === "None") continue
-      const data = yield* authenticatedBytes(c, `${url}/blobs/${mapping.value.blob.hash}`)
-      if (data.byteLength !== mapping.value.blob.bytes || digest(data) !== mapping.value.blob.hash)
-        return yield* fail("asset_error", "A synced asset blob did not match its content hash")
-      blobs.push({
-        hash: mapping.value.blob.hash,
-        bytes: mapping.value.blob.bytes,
-        data,
-        ...(mapping.value.mime === undefined ? {} : { mime: mapping.value.mime }),
-        ...(mapping.value.entity === undefined ? {} : { messageID: mapping.value.entity.id.split("/")[0]! }),
-      })
-    }
-    return { state, snapshot: Pull.buildSnapshot(entities, position), position, blobs }
-  })
-
-  const downloadSnapshot = Effect.fn("SessionSync.downloadSnapshot")(function* (c: Store.Consent, sessionID: string) {
-    const state = yield* readState(c, sessionID)
-    return yield* downloadEntities(c, sessionID, state)
-  })
+  const reader = snapshotReader(authenticated, authenticatedBytes)
 
   const resolvers = Effect.fn("SessionSync.resolvers")(function* (
     catalog?: readonly { providerID: string; id: string }[],
@@ -528,8 +431,8 @@ export const make = Effect.fn("SessionSync.make")(function* (
     replaceLocal?: boolean
     asNew?: boolean
     models?: readonly { providerID: string; id: string }[]
-  }) {
-    const c = yield* consentFor(input.directory)
+  }, history?: HistoryPull) {
+    const c = history?.consent ?? (yield* consentFor(input.directory))
     const directory = c.directory
     if (input.asNew) {
       const newID = yield* Pull.copyAsNew(db, input.sessionID)
@@ -544,7 +447,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       })
     }
     const local = yield* db.get<Store.SessionRow>(sql`SELECT * FROM _kilo_sync_session WHERE id=${input.sessionID}`).pipe(Effect.orDie)
-    const downloaded = yield* downloadSnapshot(c, input.sessionID)
+    const downloaded = yield* (history?.reader ?? reader).downloadSnapshot(c, input.sessionID)
     const { resolveModel, resolveAgent } = yield* resolvers(input.models)
     const unacked = local && !input.replaceLocal ? yield* Store.unackedMessageSeqs(db, local) : []
     const kind = classifyConflict(unacked, downloaded.snapshot.maxSeq)
@@ -553,24 +456,26 @@ export const make = Effect.fn("SessionSync.make")(function* (
         "diverged",
         `This session has diverged from the synced copy. Run kilo2 sync pull ${input.sessionID} --replace-local to discard the unsynced local messages and load the latest.`,
       )
+    if (history) yield* history.check
+    const acknowledgement = {
+      position: downloaded.position,
+      ackBatch: downloaded.state.lastReceipt?.batchID ?? null,
+      ackDigest: downloaded.state.lastReceipt?.digest ?? null,
+    }
     const imported = yield* Pull.importSnapshot(db, downloaded.snapshot, {
       sessionID: input.sessionID,
       directory,
       sourceID: c.source_id,
-      position: downloaded.position,
-      ackBatch: downloaded.state.deleted ? null : (downloaded.state.lastReceipt?.batchID ?? null),
-      ackDigest: downloaded.state.deleted ? null : (downloaded.state.lastReceipt?.digest ?? null),
+      ...acknowledgement,
       replaceLocal: input.replaceLocal,
+      historySource: history?.consent,
+      project: history?.project,
       resolveModel,
       resolveAgent,
       blobs: downloaded.blobs,
     })
     if (unacked.length && kind === "fast-forward" && local)
-      yield* Store.rebatchAfter(db, local, {
-        position: downloaded.position,
-        ackBatch: downloaded.state.deleted ? null : (downloaded.state.lastReceipt?.batchID ?? null),
-        ackDigest: downloaded.state.deleted ? null : (downloaded.state.lastReceipt?.digest ?? null),
-      })
+      yield* Store.rebatchAfter(db, local, acknowledgement)
     verified.delete(input.sessionID)
     const message =
       imported.outcome === "restored"
@@ -775,7 +680,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
             ? last !== null
             : last === null || last.batchID !== session.ack_batch || last.digest !== session.ack_digest)
       if (conflict) {
-        const downloaded = yield* downloadEntities(c, session.id, state).pipe(Effect.option)
+        const downloaded = yield* reader.downloadEntities(c, session.id, state).pipe(Effect.option)
         if (downloaded._tag === "None")
           return yield* fail(
             "position_conflict",
@@ -1096,6 +1001,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
   })
 
   const service = KiloSessionSync.Service.of({
+    history: createHistory(db, (input, source) => lock.withPermit(pullSession(input, source))),
     live,
     liveTicket,
     livePosition,

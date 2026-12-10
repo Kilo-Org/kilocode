@@ -1,7 +1,7 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 215,
+    "files": 216,
     "markedLines": 5498,
     "unmarkedLines": 900,
     "deletedFiles": 0
@@ -504,11 +504,11 @@
     },
     "packages/plugin/src/tui/context.ts": {
       "rung": 3,
-      "seam": "Declare the `home.bottom` slot path in the public `SlotMap`, so a TUI plugin can render below the home prompt, as the v1 `home_bottom` slot allowed (Kilo Gateway news uses it). The v2 home screen publishes only `home.footer` and `home.footer.status`; a `before`/`after` claim on those places content at the bottom of the screen, not below the prompt. Also declare `app.header` for plugin status above the main view; existing slots are below the view or inside the session composer/sidebar, so none can supply a process-wide header indicator. Rungs 1 and 2 cannot add a slot path: `SlotMap` is the closed public type of the plugin API. Two generic lines with no Kilo value."
+      "seam": "Declare the `home.bottom` slot path in the public `SlotMap`, so a TUI plugin can render below the home prompt, as the v1 `home_bottom` slot allowed (Kilo Gateway news uses it). The v2 home screen publishes only `home.footer` and `home.footer.status`; a `before`/`after` claim on those places content at the bottom of the screen, not below the prompt. Also declare `app.header` for plugin status above the main view; existing slots are below the view or inside the session composer/sidebar, so none can supply a process-wide header indicator. Rungs 1 and 2 cannot add a slot path: `SlotMap` is the closed public type of the plugin API. Two generic lines with no Kilo value. Declare `session.list` so plugins can contribute to the native session picker; the other slots are not mounted inside that dialog."
     },
     "packages/tui/src/app.tsx": {
       "rung": 4,
-      "seam": "The optional `app.header` slot above the main view and session tabs remains a generic rung-3 seam. Existing slots cannot place a process-wide status indicator there; without a claim it renders nothing. The Kilo launch-prompt provider is rung 4: only App holds the original --prompt object above the keyed session views. A server plugin, host override or TUI slot cannot bind that draft to its session across route remounts."
+      "seam": "The optional `app.header` slot above the main view and session tabs remains a generic rung-3 seam. Existing slots cannot place a process-wide status indicator there; without a claim it renders nothing. The Kilo launch-prompt provider is rung 4: only App holds the original --prompt object above the keyed session views. A server plugin, host override or TUI slot cannot bind that draft to its session across route remounts. Wrap the native session picker in its optional `session.list` slot (rung 3). The app owns the picker command and dialog; existing slots do not render there."
     },
     "packages/tui/src/mini/runtime.lifecycle.ts": {
       "rung": 4,
@@ -885,6 +885,10 @@
     "packages/protocol/src/groups/rpc.ts": {
       "rung": 4,
       "seam": "`rpc.call` declares ForbiddenError so the generated SDK surfaces the managed account dispatch's local-peer refusal as a typed error instead of an unexpected status. The refusal decision lives in the server handler; a plugin cannot extend the shared endpoint error schema."
+    },
+    "packages/tui/src/plugin/render.tsx": {
+      "rung": 3,
+      "seam": "Allow a slot to receive its caller’s slot registry. The dialog host renders outside PluginProvider; the session list command must pass its registry across that boundary. Existing slots continue to use their nearest provider."
     }
   }
 }

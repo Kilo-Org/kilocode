@@ -593,6 +593,9 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Çalışma ağacı",
   "session.cloud.repoOnly": "Yalnızca bu depo",
+  "session.cloud.continueLocal": "Yerelde devam et",
+  "session.cloud.user": "Kullanıcı",
+  "session.cloud.assistant": "Asistan",
   "session.cloud.import": "Buluttan içe aktar",
   "feedback.button": "Geri Bildirim ve Destek",
   "feedback.dialog.message":

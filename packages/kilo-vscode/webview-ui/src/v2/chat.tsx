@@ -1,5 +1,4 @@
 // The sidebar: history or one session laid out like main's ChatView (transcript, docks, prompt).
-import { Button } from "@kilocode/kilo-ui/button"
 import type { ToolActions } from "@kilocode/kilo-ui/message-part"
 import {
   createEffect,
@@ -15,12 +14,11 @@ import {
 } from "solid-js"
 import type { GitChangesStats, ToHost, ToWebview } from "../../../src/protocol"
 import { injectedMetadata } from "../../../src/shared/injected-prompt"
-import { useLanguage } from "../context/language"
 import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { useWorkStyle } from "../context/work-style"
 import type { ReferenceHandler } from "./append-ready"
 import { useV2 } from "./client"
-import { SessionList } from "./history"
+import HistoryView from "./history-view"
 import { recordForkHandoff } from "../../../src/agent-manager/fork-handoff"
 import { createLocalTabs } from "./local-tabs"
 import { SessionTabStrip } from "./session-tabs"
@@ -38,7 +36,6 @@ import { focusPrompt } from "../utils/tab-navigation"
 
 export function Chat() {
   const v2 = useV2()
-  const language = useLanguage()
   const work = useWorkStyle()
   const tabs = createLocalTabs()
   const [view, setView] = createSignal<"chat" | "history">("chat")
@@ -60,13 +57,11 @@ export function Chat() {
   const transfer = createWorktreeTransfer()
   // A turn's changes belong to its tab, so switching tabs returns to that tab's chat.
   createEffect(on(tabs.active, () => setChanges(false), { defer: true }))
-  let history: HTMLDivElement | undefined
   createEffect(
     on(view, (value) => {
       if (value !== "history") return
       // A TUI server sharing the profile can write sessions without emitting events on this connection.
       void v2.refreshSessions()
-      requestAnimationFrame(() => history?.querySelector<HTMLInputElement>('[data-slot="list-search"] input')?.focus())
     }),
   )
   const startSession = () => {
@@ -332,16 +327,7 @@ export function Chat() {
   return (
     <Switch>
       <Match when={view() === "history"}>
-        <div class="history-view">
-          <div class="history-view-header">
-            <Button variant="ghost" size="small" icon="arrow-left" onClick={() => setView("chat")}>
-              {language.t("common.goBack")}
-            </Button>
-          </div>
-          <div class="history-view-content" ref={history}>
-            <SessionList onOpen={open} />
-          </div>
-        </div>
+        <HistoryView scope={v2} onSelectSession={open} onBack={() => setView("chat")} />
       </Match>
       <Match when={view() === "chat"}>
         <SessionView

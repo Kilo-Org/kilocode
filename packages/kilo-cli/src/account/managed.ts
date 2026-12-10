@@ -1,6 +1,7 @@
 import {
   AutoRoutingReauthorizationRequired,
   GatewayReauthorizationRequired,
+  SessionSyncReauthorizationRequired,
   RateLimitError,
   environment,
   gatewayBaseURL,
@@ -100,7 +101,11 @@ export function createManagedAccount(
     if (error instanceof OrganizationAccessBlockedError)
       return organizationRefusal("denied", "organization_access_blocked")
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
-    if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
+    if (
+      error instanceof AutoRoutingReauthorizationRequired ||
+      error instanceof GatewayReauthorizationRequired ||
+      error instanceof SessionSyncReauthorizationRequired
+    )
       return new ManagedAccountError("reauthorize_required", undefined, error.message)
     return new ManagedAccountError(classify(error))
   }
@@ -692,7 +697,25 @@ export function createManagedAccount(
     }
   }
 
-
+  async function sessionSyncAccess(signal = AbortSignal.timeout(30_000)) {
+    try {
+      const owner = activeOwner(signal)
+      const version = generation
+      const account = await active(signal, owner, version)
+      const grant = account.policy ?? account.grant
+      if (!account.oauth.sessionSyncAccess) throw new ManagedAccountError("not_available_in_this_mode")
+      if (grant.sub !== account.grant.sub) throw new ManagedAccountError("account_mismatch")
+      const access = await account.oauth.sessionSyncAccess(grant, signal).catch(async (error: unknown) => {
+        await evictInactive(error, account.oauth, grant.refresh, account.handle)
+        throw error
+      })
+      await durableFence(account.handle, owner, version)
+      assertOwner(owner, version)
+      return { ...access, userID: grant.sub, organizationID: account.policy?.org ?? null }
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
 
   function logout(signal: AbortSignal): Promise<void> {
     if (attempt.kind === "sign_out") return attempt.promise
@@ -792,6 +815,7 @@ export function createManagedAccount(
     authorizeGateway,
     gatewayFetch,
     organization,
+    sessionSyncAccess,
     organizations,
     setOrganization,
     policyToken,

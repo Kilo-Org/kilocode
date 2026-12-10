@@ -607,6 +607,9 @@ export const dict = {
   "session.tab.cloud": "Nuvem",
   "session.tab.worktree": "Árvore de trabalho",
   "session.cloud.repoOnly": "Apenas este repositório",
+  "session.cloud.continueLocal": "Continuar localmente",
+  "session.cloud.user": "Usuário",
+  "session.cloud.assistant": "Assistente",
   "session.cloud.import": "Importar da nuvem",
   "feedback.button": "Feedback e suporte",
   "feedback.dialog.message":

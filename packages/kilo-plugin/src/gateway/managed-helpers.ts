@@ -148,6 +148,13 @@ export interface ManagedAccountController {
   // credential: tokens are minted per call inside the driver and only the minted bearer crosses back.
   /** The locally selected organization UUID, or null for the personal account. Reads the store, mints nothing. */
   readonly organization?: () => Promise<string | null>
+  /** One short-lived bearer for the pinned Session Sync receiver and selected tenant. */
+  readonly sessionSyncAccess?: (signal: AbortSignal) => Promise<{
+    token: string
+    destination: string
+    userID: string
+    organizationID: string | null
+  }>
   readonly organizations?: (refresh?: boolean, signal?: AbortSignal) => Promise<ManagedOrganizations>
   /**
    * Selects an organization (acquiring and publishing its policy grant) or clears the selection for `null`. The

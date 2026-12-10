@@ -4,12 +4,14 @@ import { Plugin } from "@opencode/plugin/tui"
 import { copySession } from "./copy-session"
 import { recap } from "./recap"
 import { sandbox } from "./sandbox"
+import { cloudSessionPicker } from "./cloud-session-picker"
 
 export default Plugin.define({
   id: "kilocode.session",
   setup(context) {
     copySession(context)
     sandbox(context)
+    if (process.env.OPENCODE_APP_DIR_NAME === "kilo2") cloudSessionPicker(context)
     return recap(context)
   },
 })

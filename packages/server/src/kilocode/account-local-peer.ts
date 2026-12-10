@@ -86,6 +86,6 @@ const LOCAL_ACCOUNT_RPC_METHODS: Record<string, true> = {
 }
 
 export function requiresLocalAccountPeer(rpcID: string, method: string): boolean {
+  if (rpcID === "kilocode.session-history") return true
   return rpcID === "kilocode.gateway" && LOCAL_ACCOUNT_RPC_METHODS[method] === true
 }
-

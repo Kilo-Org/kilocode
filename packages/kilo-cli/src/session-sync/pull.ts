@@ -11,6 +11,8 @@ import { Slug } from "@opencode/core/util/slug"
 import { DateTime, Effect, Schema } from "effect"
 import { eq, sql } from "drizzle-orm"
 import { Store, type DB } from "./store"
+import { pinHistorySource } from "./history-binding"
+import path from "node:path"
 import { fail, Failure, MessageEnvelope, reconstructMessage, type Kind } from "./protocol"
 
 export type ResolvedEntity = { kind: Kind; id: string; value: Schema.Json; sourceID?: string | null }
@@ -63,6 +65,8 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
     ackDigest: string | null
     blobs?: readonly { hash: string; bytes: number; data: Uint8Array; mime?: string; messageID?: string }[]
     replaceLocal?: boolean
+    historySource?: Store.Consent
+    project?: { id: string; directory: string }
     resolveModel: (model: { providerID: string; id: string; variant?: string }) => boolean
     resolveAgent: (agent: string) => boolean
   },
@@ -88,6 +92,7 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
           .where(eq(SessionTable.id, Session.ID.make(input.sessionID)))
           .get()
           .pipe(Effect.orDie)
+        yield* pinHistorySource(tx, input.historySource, !!existing)
         const syncRow = yield* tx
           .get<{ local_deleted: number }>(sql`SELECT local_deleted FROM _kilo_sync_session WHERE id=${input.sessionID}`)
           .pipe(Effect.orDie)
@@ -95,17 +100,17 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
         const sameDirectory = yield* tx
           .get<{ project_id: string }>(sql`SELECT project_id FROM session_v2 WHERE directory=${input.directory} LIMIT 1`)
           .pipe(Effect.orDie)
-        const projectID = Project.ID.make(existing?.project_id ?? sameDirectory?.project_id ?? Project.ID.global)
+        const placement = importPlacement(input, existing, sameDirectory)
         yield* tx
           .insert(ProjectTable)
-          .values({ id: projectID, worktree: AbsolutePath.make(input.directory), sandboxes: [] })
+          .values({ id: placement.projectID, worktree: placement.worktree, sandboxes: [] })
           .onConflictDoNothing()
           .run()
           .pipe(Effect.orDie)
         const info = SessionTransfer.syncedSessionInfo(snapshot.session, {
           sessionID: input.sessionID,
           directory: input.directory,
-          projectID,
+          projectID: placement.projectID,
           resolveModel: input.resolveModel,
           resolveAgent: input.resolveAgent,
         })
@@ -122,10 +127,11 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
             .insert(SessionTable)
             .values({
               id: Session.ID.make(input.sessionID),
-              project_id: projectID,
+              project_id: placement.projectID,
               parent_id: info?.parentID,
               slug: Slug.create(),
               directory: AbsolutePath.make(input.directory),
+              path: placement.subpath,
               title: info?.title,
               version: "2",
               metadata: info?.metadata,
@@ -254,6 +260,19 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
     )
     .pipe(Effect.catch((error) => (error instanceof Failure ? Effect.fail(error) : Effect.die(error))))
 })
+
+function importPlacement(
+  input: { directory: string; project?: { id: string; directory: string } },
+  existing: { project_id: string } | undefined,
+  neighbor: { project_id: string } | undefined,
+) {
+  const project = input.project
+  return {
+    projectID: Project.ID.make(existing?.project_id ?? project?.id ?? neighbor?.project_id ?? Project.ID.global),
+    worktree: AbsolutePath.make(project?.directory ?? input.directory),
+    subpath: project && path.relative(project.directory, input.directory).split(path.sep).join("/"),
+  }
+}
 
 export const copyAsNew = Effect.fn("SessionSync.Pull.copyAsNew")(function* (db: DB, sessionID: string) {
   const newID = Session.ID.create()
