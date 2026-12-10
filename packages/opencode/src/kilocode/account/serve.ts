@@ -241,9 +241,9 @@ export function managedAccount(
     const armed = Promise.withResolvers<void>()
     const until = performance.now() + timeout
     const deadline = AbortSignal.timeout(timeout)
+    let message: string | undefined
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
-      let message: string | undefined
       try {
         if (storeReadReleased) await waitForStoreRead(storeReadReleased, signal)
         return await run(async (store, oauth) => {
