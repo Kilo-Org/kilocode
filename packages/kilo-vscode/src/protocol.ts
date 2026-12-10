@@ -584,7 +584,8 @@ export type ToWebview =
   | {
       type: "configLoaded"
       global: ConfigFileContent
-      inheritedSessionSync?: boolean
+      /** Effective global preference, unavailable if either global file could not be read or validated. */
+      sessionSync?: boolean
       project: ConfigFileContent
       policy?: ConfigPolicy
       error?: string
@@ -594,7 +595,9 @@ export type ToWebview =
       id: number
       ok: boolean
       error?: string
-      /** The written document, so the panel updates its raw file without a second read of every config file. */
+      /** Effective preference after a successful session_sync write. */
+      sessionSync?: boolean
+      /** The written document when it is the scope's raw target. */
       file?: ConfigFileContent & { scope: ConfigScope }
     }
   | { type: "vscodeSettingsLoaded"; values: Record<string, unknown> }

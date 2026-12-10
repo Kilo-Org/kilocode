@@ -4,8 +4,7 @@
 // entries, then reads and writes them with `jsonc-parser` so comments survive.
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { parse } from "jsonc-parser/lib/esm/main.js"
-import { commands, workspace, Uri, window, type ExtensionContext } from "vscode"
+import { commands, RelativePattern, workspace, Uri, window, type ExtensionContext } from "vscode"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import type { SettingsHandler } from "./agent-manager/project/settings"
 import { browserSettingsService, type Service as BrowserSettings } from "./browser-settings"
@@ -15,7 +14,14 @@ import { fetchCustomProviderModels } from "./custom-provider-models"
 import { local } from "./local"
 import { candidateConfigFiles, chooseConfigFile, configDirectories } from "./open-config"
 import { configTargets, type ConfigEntry } from "./config-targets"
-import { resolveKiloProfile, canonicalPath, resolveDataDir, resolveStateDir } from "./settings-paths"
+import {
+  resolveKiloProfile,
+  canonicalPath,
+  resolveDataDir,
+  resolveGlobalConfigDir,
+  resolveStateDir,
+} from "./settings-paths"
+import { sessionSyncConfig, sessionSyncEdit } from "./session-sync-config"
 import { command, type Manager } from "./server"
 import type {
   AgentManagerSettings,
@@ -106,6 +112,8 @@ export function settingsHost(input: {
   // The dev entry (`script/dev-isolated.ts`) keeps everything under `KILO_V2_PROFILE`, and `server.ts` defaults that
   // to the extension storage. A bundled server inherits the host environment and uses XDG paths directly.
   const profile = resolveKiloProfile(input.context)
+  // The dev entry drops inherited config-directory overrides when it starts the server in its own profile.
+  const sessionSyncDirectory = resolveGlobalConfigDir(profile ? {} : process.env, profile)
   const browser =
     input.browserSettings ??
     browserSettingsService({
@@ -127,6 +135,18 @@ export function settingsHost(input: {
     if (KILO_SETTING_KEYS.some((key) => event.affectsConfiguration(`${NAMESPACE}.${key}`)))
       input.post({ type: "vscodeSettingsLoaded", values: readKiloSettings() })
   })
+
+  // Watch the files themselves: an edit to a Kilo-only field need not change the decoded server config.
+  const pattern = new RelativePattern(Uri.file(sessionSyncDirectory), `{${KiloConfigFiles.names.join(",")}}`)
+  const watcher = workspace.createFileSystemWatcher(pattern)
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
+  const refresh = () => {
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => void readConfig(), 100)
+  }
+  watcher.onDidCreate(refresh)
+  watcher.onDidChange(refresh)
+  watcher.onDidDelete(refresh)
 
   const entries = async () => {
     const server = await input.server.get()
@@ -203,10 +223,11 @@ export function settingsHost(input: {
     try {
       const list = await entries()
       const files = await targets(list)
-      const [global, project] = await Promise.all([read(files.global), read(files.project)])
-      // When both global files exist, a JSONC file without session_sync inherits it from JSON.
-      const lower = path.join(path.dirname(files.global), KiloConfigFiles.names[0]!)
-      const inheritedSessionSync = lower === files.global || parse(await read(lower), [], { allowTrailingComma: true })?.session_sync !== false
+      const [global, project, preference] = await Promise.all([
+        read(files.global),
+        read(files.project),
+        sessionSyncConfig(sessionSyncDirectory).catch(() => undefined),
+      ])
       const texts = new Map([
         [files.global, global],
         [files.project, project],
@@ -214,7 +235,7 @@ export function settingsHost(input: {
       input.post({
         type: "configLoaded",
         global: { path: files.global, text: global },
-        inheritedSessionSync,
+        sessionSync: preference?.enabled,
         project: { path: files.project, text: project },
         policy: configPolicy(await policyDocuments(list, texts), files),
       })
@@ -234,9 +255,14 @@ export function settingsHost(input: {
     void configWriteQueue(async () => {
       try {
         const files = await targets()
-        const file = await canonicalPath(files[scope])
+        const sessionSync = sessionSyncEdit(scope, edits)
+        const preference = sessionSync === undefined ? undefined : await sessionSyncConfig(sessionSyncDirectory)
+        const target = await canonicalPath(files[scope])
+        const file = preference ? await canonicalPath(preference.file) : target
+        if (file !== target && edits.some((edit) => edit.path[0] !== "session_sync"))
+          throw new Error("These edits target different global configuration files")
         if (!isKiloConfigFile(file)) throw new Error(`Refused a config write outside a Kilo config file: ${file}`)
-        const existing = await read(file)
+        const existing = preference?.text ?? (await read(file))
         if (existing.trim().length === 0 && edits.every((edit) => edit.value === undefined)) {
           input.post({ type: "configWritten", id, ok: true, file: { scope, path: files[scope], text: existing } })
           return
@@ -244,7 +270,13 @@ export function settingsHost(input: {
         const text = applyConfigEdits(existing, edits)
         await mkdir(path.dirname(file), { recursive: true })
         await writeFile(file, text)
-        input.post({ type: "configWritten", id, ok: true, file: { scope, path: files[scope], text } })
+        input.post({
+          type: "configWritten",
+          id,
+          ok: true,
+          sessionSync,
+          file: file === target ? { scope, path: files[scope], text } : undefined,
+        })
       } catch (error) {
         input.post({
           type: "configWritten",
@@ -443,6 +475,8 @@ export function settingsHost(input: {
     handle,
     dispose() {
       listener.dispose()
+      clearTimeout(refreshTimer)
+      watcher.dispose()
     },
   }
 }

@@ -3,9 +3,10 @@
 export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sessies synchroniseren met Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
-    "Maak een back-up van je gesprekken, bekijk ze op je telefoon of ga verder met Cloud Agent. Met bediening op afstand kun je ook vanaf je telefoon of browser werken in een actieve sessie op je computer.",
+    "Maak een back-up van je gesprekken, bekijk ze op je telefoon of ga verder met Cloud Agent. Met Remote-bediening kun je ook vanaf je telefoon of browser werken in een actieve sessie op je computer.",
   "settings.aboutKiloCode.sessionSync.off":
     "Nieuwe sessies en wijzigingen op dit apparaat worden niet gesynchroniseerd met Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Niet beschikbaar",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Voor meer gebruiksstatistieken, gebruik ",

@@ -1,9 +1,10 @@
 export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Синхронизировать сеансы с Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
-    "Сохраняйте резервные копии разговоров, просматривайте их на телефоне или продолжайте работу с Cloud Agent. Включите удалённое управление, чтобы работать в активном сеансе на компьютере с телефона или из браузера.",
+    "Сохраняйте резервные копии разговоров, просматривайте их на телефоне или продолжайте работу с Cloud Agent. Включите управление Remote, чтобы работать в активном сеансе на компьютере с телефона или из браузера.",
   "settings.aboutKiloCode.sessionSync.off":
     "Новые сеансы и изменения на этом устройстве не будут синхронизироваться с Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Недоступно",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Для получения дополнительной статистики использования используйте ",

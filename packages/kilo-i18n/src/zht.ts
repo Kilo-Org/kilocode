@@ -1,9 +1,10 @@
 export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "與 Kilo Cloud 同步工作階段",
   "settings.aboutKiloCode.sessionSync.description":
-    "備份對話，在手機上查看，或使用 Cloud Agent 繼續工作。啟用遠端控制後，也可以透過手機或瀏覽器操作正在執行的桌面工作階段。",
+    "備份對話，在手機上查看，或使用 Cloud Agent 繼續工作。啟用 Remote 控制後，也可以透過手機或瀏覽器操作正在執行的桌面工作階段。",
   "settings.aboutKiloCode.sessionSync.off":
     "此裝置上的新工作階段和更新不會同步至 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.unavailable": "無法使用",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "如需更多使用統計資訊，請",

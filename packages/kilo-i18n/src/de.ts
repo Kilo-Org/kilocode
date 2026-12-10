@@ -1,9 +1,10 @@
 export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sitzungen mit Kilo Cloud synchronisieren",
   "settings.aboutKiloCode.sessionSync.description":
-    "Sichere deine Gespräche, sieh sie dir auf dem Smartphone an oder setze sie mit Cloud Agent fort. Mit aktivierter Fernsteuerung kannst du laufende Desktop-Sitzungen auch vom Smartphone oder Browser aus bedienen.",
+    "Sichern Sie Ihre Gespräche, sehen Sie sie auf dem Smartphone an oder setzen Sie sie mit Cloud Agent fort. Wenn die Remote-Steuerung aktiviert ist, können Sie eine laufende Desktop-Sitzung auch vom Smartphone oder Browser aus bedienen.",
   "settings.aboutKiloCode.sessionSync.off":
     "Neue Sitzungen und Änderungen auf diesem Gerät werden nicht mit Kilo Cloud synchronisiert.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Nicht verfügbar",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Für weitere Nutzungsstatistiken ",

@@ -1,9 +1,10 @@
 export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Oturumları Kilo Cloud ile eşitle",
   "settings.aboutKiloCode.sessionSync.description":
-    "Konuşmalarınızı yedekleyin, telefonunuzda görüntüleyin veya Cloud Agent ile devam edin. Uzaktan denetim açıkken telefonunuzdan ya da tarayıcınızdan etkin bir masaüstü oturumunda da çalışabilirsiniz.",
+    "Konuşmalarınızı yedekleyin, telefonunuzda görüntüleyin veya Cloud Agent ile devam edin. Remote kontrolü açıkken telefonunuzdan ya da tarayıcınızdan etkin bir masaüstü oturumunda da çalışabilirsiniz.",
   "settings.aboutKiloCode.sessionSync.off":
     "Bu cihazdaki yeni oturumlar ve değişiklikler Kilo Cloud ile eşitlenmez.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Kullanılamıyor",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Daha fazla kullanım istatistiği için ",
