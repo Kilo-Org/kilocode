@@ -83,6 +83,7 @@ export const NewWorktreeDialog: Component<{
   onClose: () => void
   defaultBase?: (projectId: string) => string | undefined
   launch?: WorktreeLaunch
+  onLaunchChange?: (launch: WorktreeLaunch) => void
   projectId?: string
   projects?: () => AgentProjectSnapshot[]
   activeProjectId?: string
@@ -199,7 +200,7 @@ export const NewWorktreeDialog: Component<{
   const { selection, model, agent, variants, effectiveVariant, selectAgent, selectModel, selectVariant } = preferences
   const [modelAllocations, setModelAllocations] = createSignal<ModelAllocations>(new Map())
   const [starting, setStarting] = createSignal(false)
-  const [launch, setLaunch] = createSignal(props.launch ?? "agent")
+  const launch = () => props.launch ?? "agent"
   const terminal = () => launch() === "terminal"
   const [enhancing, setEnhancing] = createSignal(false)
   const [branchName, setBranchName] = createSignal("")
@@ -870,7 +871,7 @@ export const NewWorktreeDialog: Component<{
                       disabled={starting() || speech.active()}
                       onClick={() => {
                         finishEnhance()
-                        setLaunch(value)
+                        props.onLaunchChange?.(value)
                       }}
                     >
                       {t(value === "agent" ? "agentManager.dialog.agentSession" : "agentManager.tab.terminal")}

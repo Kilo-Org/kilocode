@@ -30,7 +30,7 @@ export async function createMultiVersion(
   ctx: ProjectContext,
   host: MultiVersionHost,
   msg: Extract<AgentManagerInMessage, { type: "agentManager.createMultiVersion" }>,
-): Promise<boolean> {
+): Promise<void> {
   const text = msg.text?.trim() || undefined
 
   const worktreeName = msg.name?.trim() || undefined
@@ -176,7 +176,6 @@ export async function createMultiVersion(
   }
 
   host.log(`Multi-version creation complete: ${created.length}/${versions} versions`)
-  return created.length > 0
 }
 
 interface VersionSpec {

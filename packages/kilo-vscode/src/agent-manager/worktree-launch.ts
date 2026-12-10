@@ -1,14 +1,27 @@
 import { randomUUID } from "node:crypto"
 import { TERMINAL_PREFIX } from "../shared/terminal-tab-id"
-import type { WorktreeLaunch, WorktreeLaunchOptions } from "../shared/worktree-launch"
+import { isWorktreeLaunch, type WorktreeLaunchOptions } from "../shared/worktree-launch"
 import { sanitizeBranchName } from "./branch-name"
 import { getErrorMessage } from "./errors"
 import type { Host } from "./host"
 import type { ProjectContext } from "./project/context"
 import { createLifecycleWorktree, type LifecycleHost } from "./provider-lifecycle"
 import type { TerminalRouter } from "./terminal-routing"
+import type { AgentManagerOutMessage } from "./types"
 
 type LaunchStore = Pick<Host, "getWorktreeLaunch" | "saveWorktreeLaunch">
+
+export async function setWorktreeLaunch(
+  host: { host: LaunchStore; post: (message: AgentManagerOutMessage) => void; log: (...args: unknown[]) => void },
+  launch: unknown,
+  seq?: number,
+): Promise<void> {
+  if (!isWorktreeLaunch(launch)) return
+  await host.host
+    .saveWorktreeLaunch?.(launch)
+    ?.catch((error: unknown) => host.log("Could not save worktree launch:", error))
+  host.post({ type: "agentManager.worktreeLaunch", launch: host.host.getWorktreeLaunch?.() ?? launch, seq })
+}
 
 export async function launchWorktree(
   ctx: ProjectContext,
@@ -18,26 +31,16 @@ export async function launchWorktree(
   opts: WorktreeLaunchOptions,
 ): Promise<void> {
   const launch = opts.launch ?? storage.getWorktreeLaunch?.() ?? "agent"
-  const created =
-    launch === "terminal"
-      ? await createTerminalWorktree(
-          ctx,
-          host,
-          (id) => terminals.create(`${TERMINAL_PREFIX}${randomUUID()}`, "tab", id),
-          opts,
-        )
-      : await createLifecycleWorktree(ctx, host, opts)
-  if (created) await rememberWorktreeLaunch(host, storage, launch)
-}
-
-export async function rememberWorktreeLaunch(
-  host: LifecycleHost,
-  storage: LaunchStore,
-  launch: WorktreeLaunch,
-): Promise<void> {
-  if (!storage.saveWorktreeLaunch || launch === storage.getWorktreeLaunch?.()) return
-  await storage.saveWorktreeLaunch(launch).catch((error: unknown) => host.log("Could not save worktree launch:", error))
-  host.push()
+  if (launch === "agent") {
+    await createLifecycleWorktree(ctx, host, opts)
+    return
+  }
+  await createTerminalWorktree(
+    ctx,
+    host,
+    (id) => terminals.create(`${TERMINAL_PREFIX}${randomUUID()}`, "tab", id),
+    opts,
+  )
 }
 
 async function createTerminalWorktree(
@@ -45,7 +48,7 @@ async function createTerminalWorktree(
   host: Pick<LifecycleHost, "createOnDisk" | "runSetup" | "post">,
   openTerminal: (worktreeId: string) => Promise<string | undefined>,
   opts: WorktreeLaunchOptions,
-): Promise<boolean> {
+): Promise<void> {
   const name = opts.name?.trim() || undefined
   const created = await host.createOnDisk({
     baseBranch: opts.baseBranch,
@@ -54,7 +57,7 @@ async function createTerminalWorktree(
     name: opts.branchName || name,
     label: opts.branchName || name,
   })
-  if (!created) return false
+  if (!created) return
   const message = {
     type: "agentManager.worktreeSetup",
     projectId: ctx.id,
@@ -68,12 +71,10 @@ async function createTerminalWorktree(
     if (!terminalId) {
       // The terminal router reports the failure; end setup without removing the usable checkout.
       host.post({ ...message, status: "error", message: "", silentError: true })
-      return false
+      return
     }
     host.post({ ...message, status: "ready", message: "Worktree ready", terminalId })
-    return true
   } catch (error) {
     host.post({ ...message, status: "error", message: getErrorMessage(error) })
   }
-  return false
 }

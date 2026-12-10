@@ -30,6 +30,10 @@ export class VscodeHost implements Host {
     read: () => this.context.workspaceState.get<SavedTerminals>("agentManager.terminals"),
     write: async (value: SavedTerminals) => this.context.workspaceState.update("agentManager.terminals", value),
   }
+  private pendingLaunch: { value: WorktreeLaunch; seq: number } | undefined
+  private launchWrite: Promise<void> = Promise.resolve()
+  private launchSeq = 0
+
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly panel: { server: Manager; directory: string },
@@ -202,11 +206,20 @@ export class VscodeHost implements Host {
   }
 
   getWorktreeLaunch(): WorktreeLaunch {
+    if (this.pendingLaunch) return this.pendingLaunch.value
     return this.context.globalState.get(WORKTREE_LAUNCH_KEY) === "terminal" ? "terminal" : "agent"
   }
 
   async saveWorktreeLaunch(launch: WorktreeLaunch): Promise<void> {
-    await this.context.globalState.update(WORKTREE_LAUNCH_KEY, launch)
+    const seq = ++this.launchSeq
+    this.pendingLaunch = { value: launch, seq }
+    const write = this.launchWrite.then(() => this.context.globalState.update(WORKTREE_LAUNCH_KEY, launch))
+    this.launchWrite = write.catch(() => undefined)
+    try {
+      await write
+    } finally {
+      if (this.pendingLaunch?.seq === seq) this.pendingLaunch = undefined
+    }
   }
 
   getPRMergeMethod(repo: string): PRMergeMethod | undefined {

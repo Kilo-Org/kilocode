@@ -12,7 +12,7 @@ import type {
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
 import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
-import type { WorktreeLaunch, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
   BrowserFrame,
@@ -750,6 +750,7 @@ export type AgentManagerExtensionMessage =
   | BrowserDevtoolsMessage
   | AgentManagerRepoInfoMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | AgentManagerSessionAddedMessage
   | AgentManagerSessionForkedMessage
   | AgentManagerWorktreeActivityMessage
@@ -1473,6 +1474,7 @@ export type AgentManagerWebviewMessage =
   | ToggleCaffeinationRequest
   | SetReviewDiffStyleRequest
   | SetReviewMarkdownRenderRequest
+  | SetWorktreeLaunchMessage
   | RequestBranchesMessage
   | ImportFromBranchRequest
   | ImportFromPRRequest

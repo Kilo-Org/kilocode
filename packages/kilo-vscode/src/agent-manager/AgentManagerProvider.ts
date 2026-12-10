@@ -11,7 +11,7 @@ import { WorktreeStateManager, type Worktree } from "./WorktreeStateManager"
 import { GitOps } from "./GitOps"
 import type { GitExecutable } from "../util/git-executable"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
-import { launchWorktree, rememberWorktreeLaunch } from "./worktree-launch"
+import { launchWorktree } from "./worktree-launch"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { AgentManagerOutMessage, AgentManagerInMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -933,8 +933,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   ): Promise<null> {
     await this.waitForStateReady("onCreateMultiVersion")
     const ctx = this.context
-    if (ctx && (await createMultiVersion(ctx, this.multiVersionHost, msg)))
-      await rememberWorktreeLaunch(this.lifecycleHost, this.host, "agent")
+    if (ctx) await createMultiVersion(ctx, this.multiVersionHost, msg)
     return null
   }
 

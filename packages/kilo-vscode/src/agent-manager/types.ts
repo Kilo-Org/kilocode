@@ -8,7 +8,7 @@
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
-import type { WorktreeLaunch, WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
   AgentManagerMultiVersionProgressMessage,
   AgentManagerWorktreeSetupMessage,
@@ -576,6 +576,7 @@ export type AgentManagerOutMessage =
   | WorktreeStatsMessage
   | LocalStatsMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -1371,6 +1372,7 @@ export type AgentManagerInMessage =
   | SetSidebarCollapsedIn
   | SetReviewDiffStyleIn
   | SetReviewMarkdownRenderIn
+  | SetWorktreeLaunchMessage
   | SetDefaultBaseBranchIn
   | ImportFromBranchIn
   | ImportFromPRIn

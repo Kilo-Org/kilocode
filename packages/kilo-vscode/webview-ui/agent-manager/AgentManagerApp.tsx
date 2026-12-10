@@ -203,6 +203,7 @@ import {
   type EditPreviewDiff,
 } from "./edit-preview"
 import { NewWorktreeDialog } from "./NewWorktreeDialog"
+import { createWorktreeLaunchPreference } from "./worktree-launch"
 import { ResizeHandle } from "@kilocode/kilo-ui/resize-handle"
 import "./agent-manager.css"
 import "./agent-manager-review.css"
@@ -240,7 +241,7 @@ const AgentManagerContent: Component = () => {
   const [restricted, setRestricted] = createSignal(false)
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
-  const [worktreeLaunch, setWorktreeLaunch] = createSignal<AgentManagerStateMessage["worktreeLaunch"]>()
+  const worktreeLaunch = createWorktreeLaunchPreference(vscode)
   const activeProjectId = createMemo(() => projectList().find((p) => p.active)?.id ?? currentProjectId())
   // Agent Manager owns worktree creation and movement, so its chat row reports transfer progress from the host.
   const transfer = createWorktreeTransfer({ project: activeProjectId })
@@ -1869,7 +1870,8 @@ const AgentManagerContent: Component = () => {
             projects={projectList}
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
-            launch={worktreeLaunch()}
+            launch={worktreeLaunch.value()}
+            onLaunchChange={worktreeLaunch.set}
             onCreate={onCreate}
             worktrees={dialogRefs}
             store={store}
@@ -2044,8 +2046,8 @@ const AgentManagerContent: Component = () => {
       terminalDispatch(message as unknown as Parameters<typeof terminalDispatch>[0])
       stateHandlers.projects(message)
       stateHandlers.browser(message)
+      worktreeLaunch.handle(message)
       if (message.type === "agentManager.state") {
-        setWorktreeLaunch(message.worktreeLaunch)
         browser.bind().browser(message.browserAutomation === true)
         preserveSidebarScroll(() => stateHandlers.state(message))
         return

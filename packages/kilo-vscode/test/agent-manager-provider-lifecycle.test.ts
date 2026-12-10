@@ -23,7 +23,7 @@ import { createMultiVersion } from "../src/agent-manager/provider-multi-version"
 import type { AgentManagerOutMessage } from "../src/agent-manager/types"
 import { fileSessionLocally } from "../src/agent-manager/route-session"
 import { restoreWorktrees } from "../src/agent-manager/state-recovery"
-import { launchWorktree } from "../src/agent-manager/worktree-launch"
+import { launchWorktree, setWorktreeLaunch } from "../src/agent-manager/worktree-launch"
 import type { WorktreeLaunch } from "../src/shared/worktree-launch"
 import { command, start, stop } from "../src/server"
 
@@ -208,17 +208,22 @@ describe("Agent Manager worktree lifecycle", () => {
     expect(result?.session.id).toBe("created")
   })
 
-  it("sets up the checkout before opening one main shell and remembers Terminal only after launch", async () => {
+  it("sets up the checkout before opening one main shell and uses the saved toggle for Quick Create", async () => {
     const wt = state.getWorktrees()[0]!
     const gate = Promise.withResolvers<string | undefined>()
     const opening = Promise.withResolvers<void>()
     let launch: WorktreeLaunch = "agent"
+    const posted: unknown[] = []
     const storage = {
       getWorktreeLaunch: () => launch,
-      saveWorktreeLaunch: async (value: WorktreeLaunch) => {
+      saveWorktreeLaunch: mock(async (value: WorktreeLaunch) => {
         launch = value
-      },
+      }),
     }
+    await setWorktreeLaunch({ host: storage, post: (msg) => posted.push(msg), log: host.log }, "terminal", 1)
+    expect(storage.getWorktreeLaunch()).toBe("terminal")
+    expect(posted).toEqual([{ type: "agentManager.worktreeLaunch", launch: "terminal", seq: 1 }])
+
     host.createOnDisk = async (options) => {
       expect(options).toMatchObject({ branchName: "feature", baseBranch: "main", label: "Feature" })
       return checkout()
@@ -245,18 +250,58 @@ describe("Agent Manager worktree lifecycle", () => {
       { launch: "terminal", name: "Feature", baseBranch: "main" },
     )
     await opening.promise
-    expect(launch).toBe("agent")
     expect(calls).toEqual(["setup", "shell"])
     gate.resolve("terminal:one")
     await pending
-    expect(storage.getWorktreeLaunch()).toBe("terminal")
+    expect(calls.at(-1)).toBe("post:agentManager.worktreeSetup")
     expect(create).toHaveBeenCalledTimes(1)
     expect(state.getSessions()).toEqual([])
 
-    // No explicit launch choice means Quick Create will use the saved mode.
+    // Quick Create (no explicit launch) reads the current saved toggle.
     host.createOnDisk = async () => checkout()
     await launchWorktree(ctx, host, storage, { create }, {})
     expect(create).toHaveBeenCalledTimes(2)
+
+    // Toggling back to Agent session persists immediately and switches Quick Create back to chat.
+    await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
+    await setWorktreeLaunch({ host: storage, post: (msg) => posted.push(msg), log: host.log }, "agent", 2)
+    expect(storage.getWorktreeLaunch()).toBe("agent")
+    expect(posted.at(-1)).toEqual({ type: "agentManager.worktreeLaunch", launch: "agent", seq: 2 })
+    host.createSession = async () => ({ id: "ses_quick" }) as never
+    await launchWorktree(ctx, host, storage, { create }, {})
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(state.getSessions().map((session) => session.id)).toEqual(["ses_quick"])
+  })
+
+  it("does not overwrite a newer toggle when an in-flight terminal launch finishes", async () => {
+    host.createOnDisk = async () => checkout()
+    const opening = Promise.withResolvers<void>()
+    const terminal = Promise.withResolvers<string>()
+    let launch: WorktreeLaunch = "terminal"
+    const storage = {
+      getWorktreeLaunch: () => launch,
+      saveWorktreeLaunch: mock(async (value: WorktreeLaunch) => {
+        launch = value
+      }),
+    }
+    const pending = launchWorktree(
+      ctx,
+      host,
+      storage,
+      {
+        create: () => {
+          opening.resolve()
+          return terminal.promise
+        },
+      },
+      { launch: "terminal" },
+    )
+    await opening.promise
+    await setWorktreeLaunch({ host: storage, post: () => {}, log: host.log }, "agent", 1)
+    terminal.resolve("terminal:late")
+    await pending
+    expect(storage.getWorktreeLaunch()).toBe("agent")
+    expect(storage.saveWorktreeLaunch).toHaveBeenCalledTimes(1)
   })
 
   it("leaves the saved mode alone on Git, setup, and shell failure", async () => {

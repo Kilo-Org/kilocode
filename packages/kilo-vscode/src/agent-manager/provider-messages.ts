@@ -28,6 +28,7 @@ import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { ProjectContexts } from "./project/contexts"
 import { fileSessionLocally } from "./route-session"
+import { setWorktreeLaunch } from "./worktree-launch"
 
 const OPEN_LOCALLY_FAILED = "Could not move the conversation to Local. It still runs in its worktree."
 const OPEN_LOCALLY_QUEUED = "The conversation will move to Local when its current step finishes."
@@ -94,6 +95,10 @@ export interface MessageHost {
 }
 
 export async function handleMessage(m: AgentManagerInMessage, host: MessageHost): Promise<void> {
+  if (m.type === "agentManager.setWorktreeLaunch") {
+    await setWorktreeLaunch(host, m.launch, m.seq)
+    return
+  }
   if (await handleProjectMessage(m, host.projects)) return
   const ctx = host.projectFor(m)
   if (!ctx) {
