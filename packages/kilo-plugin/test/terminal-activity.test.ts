@@ -173,4 +173,20 @@ test("known agents default to idle, and specific visible permission controls bea
     "waiting",
   )
   expect(screenActivity("droid", ["Login", "Exit"])).toBe("idle")
+  expect(
+    screenActivity("droid", [
+      "Please login with your Factory account to continue.",
+      "> Login",
+      "Exit",
+      "$ droid exec check",
+    ]),
+  ).toBe("idle")
+  expect(
+    screenActivity("droid", [
+      "Please login with your Factory account to continue.",
+      "Login",
+      "> Sign in to a Factory Custom Deployment",
+      "Exit",
+    ]),
+  ).toBe("waiting")
 })

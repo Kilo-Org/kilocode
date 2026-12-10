@@ -20,12 +20,17 @@ function pi({ lines, footer }: Screen) {
   return "idle"
 }
 
-function codex({ screen, footer }: Screen) {
+function codex({ lines, screen, footer }: Screen) {
   if (/press enter to confirm or esc to cancel|enter to submit (?:answer|all)/.test(screen)) return "waiting"
   if (/would you like to run the following command/.test(screen) && /yes, proceed/.test(screen)) return "waiting"
-  if (footer.some((line) => /^[•◦]?\s*(?:working|waiting for background terminal) \(.+esc to interrupt\)$/i.test(line)))
-    return "busy"
-  return "idle"
+  const working = /^[•◦]?\s*(?:working|waiting for background terminal) \(.+esc to interrupt\)$/i
+  // The padded composer can push the status above the footer. Only its last preceding nonblank row is live.
+  const status = lines.findLastIndex((line) => working.test(line))
+  if (status < 0) return "idle"
+  const prompt = lines.findLastIndex((line) => /^›(?:\s|$)/.test(line))
+  const footerStart = lines.length - footer.length
+  if (prompt <= status) return status >= footerStart ? "busy" : "idle"
+  return prompt >= footerStart && lines.slice(status + 1, prompt).every((line) => !line) ? "busy" : "idle"
 }
 
 function claude({ screen, footer }: Screen) {
@@ -40,9 +45,11 @@ function claude({ screen, footer }: Screen) {
   return "idle"
 }
 
-// Observed in the logged-out Factory CLI 0.56.4: a prompt followed by two selectable actions.
+// Factory 1.31 adds a custom-deployment option between Login and Exit.
 function droid({ lines }: Screen) {
-  return /Please login with your Factory account to continue\.\n+>?\s*Login\n>?\s*Exit(?:\n|$)/.test(lines.join("\n"))
+  return /Please login with your Factory account to continue\.\n+>?\s*Login\n(?:>?\s*Sign in to a Factory Custom Deployment\n)?>?\s*Exit\s*$/.test(
+    lines.join("\n"),
+  )
     ? "waiting"
     : "idle"
 }
@@ -50,6 +57,8 @@ function droid({ lines }: Screen) {
 function openCode({ screen, footer }: Screen) {
   if (/permission required|permission request/.test(screen) && /allow once/.test(screen) && /reject/.test(screen))
     return "waiting"
+  // OpenCode's block animation shares a row with the interrupt key and right-aligned shortcuts.
+  if (footer.some((line) => /^[■⬝]{8}\s+[\w+-]+ interrupt(?:\s{2,}|$)/i.test(line))) return "busy"
   if (
     footer.some(
       (line) =>
