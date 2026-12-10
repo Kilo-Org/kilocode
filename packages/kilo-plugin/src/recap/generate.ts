@@ -6,7 +6,7 @@ import { Cause, Duration, Effect, Option } from "effect"
 
 export const DEFAULT_AWAY_MS = 3 * 60_000
 export const DEFAULT_MIN_TURNS = 3
-export const MAX_CHARS = 400
+export const MAX_CHARS = 160
 export const MAX_TRANSCRIPT_CHARS = 14_000
 const MAX_ANCHOR_CHARS = 3_500
 const MAX_COMPACTION_CHARS = 3_000
@@ -19,7 +19,7 @@ const TIMEOUT = Duration.seconds(20)
 
 export const PROMPT = [
   "Write a brief orientation recap for a user returning to this session after stepping away (do not continue the conversation or ask the user questions).",
-  "Write 1-2 short plain sentences (strictly under 400 characters, no markdown, no bullets, no headings).",
+  `Use one plain sentence of about 20 words, at most ${MAX_CHARS} characters. No markdown, bullets, headings, or introductory phrases.`,
   "Start by stating the high-level task — what the user is building, fixing, or investigating, not low-level implementation details.",
   "Then state the concrete next step or where things paused. Skip status reports, file lists, and commit recaps.",
 ].join(" ")

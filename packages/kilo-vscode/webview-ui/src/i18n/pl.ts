@@ -1381,6 +1381,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Pokaż przepustowość tokenów",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatyczne podsumowania sesji",
+  "settings.display.sessionRecap.description": "Wyświetlaj podsumowanie, gdy wracasz do sesji po przerwie.",
   "settings.display.autoApprovalReason.title": "Pokaż powód automatycznego zatwierdzenia",
   "settings.display.autoApprovalReason.description":
     "Pokazuje, dlaczego wywołanie narzędzia zostało automatycznie zatwierdzone, na przykład pasująca reguła uprawnień lub wartość domyślna agenta.",

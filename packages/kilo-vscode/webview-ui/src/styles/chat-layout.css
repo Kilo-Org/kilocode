@@ -599,6 +599,7 @@
 }
 
 .chat-view .message-list-content > .revert-banner,
+.chat-view .message-list-content > [data-component="v2-recap"],
 .chat-view .message-list-content > [data-component="question-dock"],
 .chat-view .message-list-content > .vscode-session-turn[role="status"],
 .chat-view .message-list-content > [data-component="suggest-bar"] {
@@ -618,11 +619,11 @@
   margin-block: var(--prompt-gutter) var(--prompt-min-gutter);
 }
 
-/* The startup error, the session recap, and the permission card live in the
+/* The startup error, the /btw banner, and the permission card live in the
    composer column, so they need the same readable lane as the composer rather
    than the full width of a wide surface such as Agent Manager. */
 .chat-view .chat-input > .startup-error-banner,
-.chat-view .chat-input > .session-recap-banner,
+.chat-view .chat-input > .session-btw-banner,
 .chat-view .chat-input > [data-component="permission-shortcuts"] {
   box-sizing: border-box;
   width: min(calc(100% - var(--prompt-gutter) - var(--prompt-gutter)), var(--chat-readable-width));
@@ -653,7 +654,7 @@
 /* Margins don't collapse in a flex column, so drop the halves that used to
    overlap and keep the spacing around the card identical. */
 .chat-input:has(> [data-component="permission-shortcuts"]) > .startup-error-banner,
-.chat-input:has(> [data-component="permission-shortcuts"]) > .session-recap-banner {
+.chat-input:has(> [data-component="permission-shortcuts"]) > .session-btw-banner {
   margin-bottom: 0;
 }
 

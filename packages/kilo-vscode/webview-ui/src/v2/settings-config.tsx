@@ -235,6 +235,17 @@ export function createSettingsConfig() {
 
   const unset = (path: string[], scope?: SettingsScope) => set(path, undefined, scope)
 
+  const recapPath = ["session_recap", "enabled"]
+  const sessionRecapEnabled = () => {
+    const saved = (scope: SettingsScope) => {
+      const recap = raw(scope).session_recap
+      const enabled = typeof recap === "boolean" ? recap : readPath(recap, ["enabled"])
+      return typeof enabled === "boolean" ? enabled : undefined
+    }
+    const next = pending(recapPath) && optimisticValue(recapPath)
+    return next && typeof next.value === "boolean" ? next.value : (saved("project") ?? saved("global") ?? true)
+  }
+
   const setSetting = (key: KiloSettingKey, value: unknown) => {
     const writeValue = clone(value ?? null)
     setSettingsValues((current) => ({ ...current, [key]: writeValue }))
@@ -251,6 +262,8 @@ export function createSettingsConfig() {
     value,
     optimistic: optimisticValue,
     pending,
+    sessionRecapEnabled,
+    setSessionRecapEnabled: (enabled: boolean) => set(recapPath, enabled),
     set,
     unset,
     setting: (key: KiloSettingKey) => settingsValues()[key],

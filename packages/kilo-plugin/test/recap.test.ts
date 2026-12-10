@@ -79,7 +79,7 @@ describe("RecapGenerate helpers", () => {
     expect(RecapGenerate.resolveSettings({ enabled: false }, { KILO_SESSION_RECAP: "1" }).enabled).toBe(true)
   })
 
-  test("strips reasoning tags, echoed labels, whitespace, and caps at 400 chars on a word boundary", () => {
+  test("strips reasoning tags, echoed labels, whitespace, and caps long recaps on a word boundary", () => {
     expect(RecapGenerate.clean("<think>internal</think>\nRecap: Fixing auth token refresh.\nNext: add retry test.")).toBe(
       "Fixing auth token refresh. Next: add retry test.",
     )

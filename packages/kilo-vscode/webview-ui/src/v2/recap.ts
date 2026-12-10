@@ -11,8 +11,7 @@ import { useViewActive } from "./view-active"
 export type RecapState = KiloRecapRpc.State
 
 function visible(state: RecapState | null | undefined): RecapState | undefined {
-  if (!state || state.status === "dismissed") return undefined
-  return state
+  return state?.status === "ready" && state.text?.trim() ? state : undefined
 }
 
 export function createRecap(input: {

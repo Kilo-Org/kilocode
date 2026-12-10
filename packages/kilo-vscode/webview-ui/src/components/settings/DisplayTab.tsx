@@ -199,6 +199,19 @@ const DisplayTab: Component = () => {
           </Switch>
         </SettingsRow>
 
+        <SettingsRow
+          title={language.t("settings.display.sessionRecap.title")}
+          description={language.t("settings.display.sessionRecap.description")}
+        >
+          <Switch
+            checked={config.sessionRecapEnabled()}
+            onChange={(checked) => void config.setSessionRecapEnabled(checked)}
+            hideLabel
+          >
+            {language.t("settings.display.sessionRecap.title")}
+          </Switch>
+        </SettingsRow>
+
         <div
           class="settings-display-presets"
           role="group"
