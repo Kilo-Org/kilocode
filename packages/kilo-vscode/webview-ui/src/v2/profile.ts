@@ -132,6 +132,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let statusRefreshEpoch = 0
   let postSwitchRefresh: number | undefined
   let visibility = 0
+  let visible = false
   let watchingOffer = false
   let observingOffer = false
   let offerTimer: ReturnType<typeof setTimeout> | undefined
@@ -734,6 +735,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     org.reset()
     clearOffer()
     clearTimeout(timer)
+    const phase = auth()
     if (
       live(phase) &&
       "attemptID" in phase &&
