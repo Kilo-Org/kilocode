@@ -65,11 +65,6 @@ export function route(event: Route, input: RouteInput) {
 }
 
 /**
- * The `onClient` of one Gateway plugin: the first client pick a provider serves installs the response
- * stamp for that provider (through the caller's scoped `register`), and later picks reuse it, so providers
- * that never serve a client pick keep the plain request path.
- */
-/**
  * Dispatches custom-router decisions during inference. The response stamp runs only for providers that served a
  * client pick, so other providers keep the plain request path (a session HTTP hook makes the request builder copy
  * every request body). The hooks live in the activation scope, so a reload disposes them with the rest of the plugin.
@@ -94,6 +89,11 @@ export function hook(
   })
 }
 
+/**
+ * The `onClient` of one Gateway plugin: the first client pick a provider serves installs the response
+ * stamp for that provider (through the caller's scoped `register`), and later picks reuse it, so providers
+ * that never serve a client pick keep the plain request path.
+ */
 export function stampOnce<E>(
   routes: RouteInput["routes"],
   register: (
