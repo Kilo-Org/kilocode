@@ -228,8 +228,9 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
 
     let textDelayMs = 0
     const fakeGenerate = {
-      text: (input: { prompt: string }) =>
+      text: (input: Generate.TextInput) =>
         Effect.gen(function* () {
+          if (input.generation?.temperature !== undefined) return yield* Effect.fail("Unsupported parameter: temperature")
           if (textDelayMs > 0) yield* Effect.sleep(`${textDelayMs} millis`)
           prompts.push(input.prompt)
           return `Debugging login token refresh race (${prompts.length}). Next: implement single-flight lock.`
