@@ -45,7 +45,7 @@ export function createGatewayActions(deps: GatewayDeps) {
     if (deps.getCached()?.handle !== account.handle) deps.setCached(account)
   }
 
-  async function policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken> {
+  async function policyToken(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<ManagedPolicyToken> {
     const sig = signal ?? AbortSignal.timeout(30_000)
     try {
       const owner = deps.activeOwner(sig)
@@ -63,7 +63,7 @@ export function createGatewayActions(deps: GatewayDeps) {
       if (!policy) throw new ManagedAccountError("not_available_in_this_mode")
       const mint = account.oauth.policyToken ?? account.oauth.policy
       if (!mint) throw new ManagedAccountError("not_available_in_this_mode")
-      const token = await mint(policy, sig).catch(async (error: unknown) => {
+      const token = await mint(policy, sig, options).catch(async (error: unknown) => {
         await deps.evictInactive(error, account.oauth, policy.refresh, account.handle)
         throw error
       })

@@ -156,7 +156,7 @@ export type ManagedAccount = {
     expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
-  policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>
+  policyToken(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<ManagedPolicyToken>
   autoRoutingToken(
     accountVersion: string,
     purpose: AutoRoutingPurpose,

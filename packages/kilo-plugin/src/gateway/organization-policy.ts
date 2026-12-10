@@ -337,13 +337,15 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       for (const listener of listeners.get(directory) ?? []) listener(next)
     }
 
-    const scheduleRefresh = (next: OrganizationPolicySnapshot) => {
+    const scheduleRefresh = (next: OrganizationPolicySnapshot, retry = false) => {
       clearTimer()
       if (closed || (next.state !== "active" && next.state !== "disabled") || next.expiresAt === undefined) return
       const remaining = next.expiresAt - Date.now()
-      if (remaining < 4_000) return
-      const lead = Math.min(30_000, Math.max(1_000, Math.floor(remaining / 4)))
-      const delay = remaining - lead
+      const delay = retry
+        ? Math.min(10_000, Math.floor(remaining / 2))
+        : remaining < 4_000
+          ? 0
+          : remaining - Math.min(30_000, Math.max(1_000, Math.floor(remaining / 4)))
       if (delay < 1_000) return
       const scheduled = next
       timer = setTimeout(() => {
@@ -467,9 +469,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       organizationID: string,
       accountVersion: string,
       stillActive: () => boolean,
+      fresh = false,
     ) =>
       Effect.gen(function* () {
-        const minted = yield* attempt((signal) => account.policyToken!(signal))
+        const minted = yield* attempt((signal) =>
+          account.policyToken!(signal, fresh ? { fresh: true } : undefined),
+        )
         if (gen !== generation) return { kind: "stale" as const }
         if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
         const token = minted.value
@@ -509,23 +514,26 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           })
         if (!account.policyToken) return yield* fail("mint_unavailable")
         let step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
+        let retried = false
         if (step.kind === "done" && step.result?.status === "unavailable" && step.result.reason === "authorization") {
-          // A single-flighted request may have joined an older flight's expired bearer; re-mint and retry once.
-          const retry = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
-          if (retry.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
-          if (retry.kind === "fail") return yield* fail(retry.reason, false)
-          step = retry
+          // A single-flighted request may have joined an older flight's expired bearer; force a fresh mint and retry once.
+          // Once an authorization refusal was observed, only a valid, live, unexpired policy clears it (all failures stay non-transient).
+          retried = true
+          step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive, true)
         }
         if (step.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
-        if (step.kind === "fail") return yield* fail(step.reason, step.transient)
+        if (step.kind === "fail") return yield* fail(step.reason, !retried && step.transient)
         if (!(yield* stillLive(organizationID, accountVersion))) return yield* fail("still_live_failed")
         const { token, result } = step
         if (!result || result.status !== "ok")
-          return yield* fail(result ? `policy_${result.reason}` : "policy_failed", result?.reason === "transport")
+          return yield* fail(
+            result ? `policy_${result.reason}` : "policy_failed",
+            !retried && result?.reason === "transport",
+          )
         const policy = result.entry.policy
         const validatedAt = result.entry.validatedAt
         const expiresAt = Math.min(token.expiresAt, validatedAt + policy.max_age_seconds * 1000)
-        if (Date.now() >= expiresAt) return yield* fail("expired_in_transit", true)
+        if (Date.now() >= expiresAt) return yield* fail("expired_in_transit", !retried)
         const flags = flagsOf(policy)
         const settled: OrganizationPolicySnapshot = {
           state: policy.managed ? "active" : "disabled",
@@ -561,6 +569,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         const live = outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
         if (closed || gen !== generation || current !== scheduled) return
         if (!live) yield* publish(outcome.snapshot)
+        else scheduleRefresh(scheduled, true)
       }).pipe(semaphore.withPermits(1))
 
     // Runs renewal network I/O outside `semaphore` so live permission/BYOK checks against an unexpired policy

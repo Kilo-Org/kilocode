@@ -1914,3 +1914,23 @@ test("policyToken marks UTS 503 and transport failures transient while keeping 4
   expect(errBad.reason).toBe("unavailable")
   expect(errBad.transient).toBeUndefined()
 })
+
+test("policyToken forwards { fresh: true } to bypass the cached bearer", async () => {
+  const store = new MemoryStore()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant: grantFor(), policy: { ...grantFor(), org } })
+  const seen: (boolean | undefined)[] = []
+  const oauth = {
+    policyToken: async (_policy: PolicyGrant, _sig: AbortSignal, opts?: { fresh?: boolean }) => {
+      seen.push(opts?.fresh)
+      return { access: opts?.fresh ? "fresh-token" : "cached-token", expiresAt: Date.now() + 60_000, origin: "https://api.test" }
+    },
+  } as unknown as AccountClient
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+  expect((await account.policyToken(signal)).access).toBe("cached-token")
+  expect((await account.policyToken(signal, { fresh: true })).access).toBe("fresh-token")
+  expect(seen).toEqual([undefined, true])
+})

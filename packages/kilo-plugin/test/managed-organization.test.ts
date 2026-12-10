@@ -1096,7 +1096,7 @@ describe("organization permission policy", () => {
         const realClearTimeout = globalThis.clearTimeout
         const fakeTimers = new Set<object>()
         globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
+          if (typeof ms === "number" && ms >= 10_000 && ms <= 280_000) {
             scheduled.push(fn)
             const handle = { unref() {} }
             fakeTimers.add(handle)
@@ -1169,19 +1169,19 @@ describe("organization permission policy", () => {
           expect(reloads).toBe(baseline)
           expect(scheduled.length).toBe(1)
 
-          // 2. Transient 500 before expiry preserves the still-valid snapshot without premature outage.
+          // 2. Transient 500 before expiry preserves the still-valid snapshot and rearms a bounded retry timer.
           setSystemTime(start + 540_000)
-          const transientTimer = scheduled.shift()
-          transientTimer?.()
+          scheduled.shift()?.()
           yield* Effect.promise(() => thirdSettled.promise)
           yield* refreshOrganizationPolicy(directory)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           expect(reloads).toBe(baseline)
+          expect(scheduled.length).toBe(1)
 
-          // 3. Definitive 401 before expiry fails closed immediately and reloads providers.
+          // 3. Rearmed retry hitting definitive 401 before expiry fails closed immediately and reloads providers.
           const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
           const unsubDenied = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
-          transientTimer?.()
+          scheduled.shift()?.()
           const blocked = yield* Effect.promise(() => denied.promise)
           unsubDenied()
           expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
@@ -1419,11 +1419,13 @@ describe("organization permission policy", () => {
             event: { subscribe: () => Stream.never },
           }
           const demandMinted = Promise.withResolvers<void>()
+          const freshFlags: (boolean | undefined)[] = []
           const account = controller({
             status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
             organization: async () => orgA,
-            policyToken: async () => {
+            policyToken: async (_signal, options) => {
               mints++
+              freshFlags.push(options?.fresh)
               if (mints === 3) demandMinted.resolve()
               return {
                 access: mints === 2 ? "stale-token" : "fresh-token",
@@ -1449,11 +1451,88 @@ describe("organization permission policy", () => {
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           expect(seen).toContain("Bearer stale-token")
           expect(seen.at(-1)).toBe("Bearer fresh-token")
+          expect(freshFlags).toContain(true)
         } finally {
           globalThis.setTimeout = realSetTimeout
           globalThis.clearTimeout = realClearTimeout
           setSystemTime()
           gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("fails closed when a background 403 policy refusal is followed by a 503 retry failure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const start = Date.now()
+        setSystemTime(start)
+        const directory = `/tmp/kilo-org-policy-403-503-${crypto.randomUUID()}`
+        const scheduled: (() => void)[] = []
+        const realSetTimeout = globalThis.setTimeout
+        const realClearTimeout = globalThis.clearTimeout
+        const fakeTimers = new Set<object>()
+        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+          if (typeof ms === "number" && ms >= 10_000 && ms <= 280_000) {
+            scheduled.push(fn)
+            const handle = { unref() {} }
+            fakeTimers.add(handle)
+            return handle as unknown as ReturnType<typeof setTimeout>
+          }
+          return realSetTimeout(fn, ms)
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+          realClearTimeout(id)
+        }) as typeof clearTimeout
+        let hits = 0
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            if (hits === 2) return new Response("forbidden", { status: 403 })
+            return new Response("overloaded", { status: 503 })
+          },
+        })
+        try {
+          let reloads = 0
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async (_signal, options) => ({
+              access: options?.fresh ? "fresh-retry-token" : "initial-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const baseline = reloads
+          const settled = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snap) => settled.resolve(snap))
+          setSystemTime(start + 270_000)
+          scheduled.shift()?.()
+          const blocked = yield* Effect.promise(() => settled.promise)
+          unsub()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          globalThis.setTimeout = realSetTimeout
+          globalThis.clearTimeout = realClearTimeout
+          setSystemTime()
           server.stop(true)
         }
       }),

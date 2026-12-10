@@ -160,7 +160,7 @@ export interface ManagedAccountController {
     signal?: AbortSignal,
     expectedVersion?: string,
   ) => Promise<ManagedSetOrganizationResult>
-  readonly policyToken?: (signal?: AbortSignal) => Promise<ManagedPolicyToken>
+  readonly policyToken?: (signal?: AbortSignal, options?: { fresh?: boolean }) => Promise<ManagedPolicyToken>
   readonly autoRoutingToken?: (
     accountVersion: string,
     purpose: KiloCustomRouter.Purpose,
