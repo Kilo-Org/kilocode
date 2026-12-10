@@ -46,6 +46,7 @@ import { KiloQuestionPlugin } from "./question"
 import { KiloWakeupPlugin } from "./wakeup"
 // kilo_port(agent-manager:648a508ad347) the protection guard now lives in the Agent Manager plugin.
 import { KiloAgentManagerPlugin } from "./agent-manager"
+import { KiloTerminalActivityPlugin } from "./terminal-activity"
 import { KiloBackgroundJobs } from "./background-jobs"
 import { KiloSessionDrain } from "./session-drain"
 import { KiloSubagentDelegationPlugin } from "./subagent-delegation"
@@ -111,6 +112,7 @@ export const KiloPlugins = [
   KiloSettingsPlugin,
   KiloBranchNamePlugin,
   KiloAgentManagerPlugin,
+  KiloTerminalActivityPlugin,
   // Per-job list and stop for the background subagents of one session.
   KiloBackgroundJobs.Plugin,
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)

@@ -10,6 +10,7 @@ import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { PRMergeMethod } from "./types"
+import type { SavedTerminals } from "./terminal-layout"
 import { repoName, validateCloneUrl } from "./project/clone"
 import { checkoutRoot, samePath } from "./project/paths"
 import { integratedBrowserEnabled } from "../services/browser-automation/chrome-setting"
@@ -17,12 +18,22 @@ import { t } from "../services/i18n"
 import { keybindings, watchKeybindings } from "../kilo-provider/shortcut-context"
 import { createPanel } from "./panel"
 import type { Manager } from "../server"
+import type { WorktreeLaunch } from "../shared/worktree-launch"
 
 const PR_MERGE_METHODS_KEY = "agentManager.prMergeMethod"
 const PROJECTS_KEY = "agentManager.projects"
+const WORKTREE_LAUNCH_KEY = "agentManager.worktreeLaunch"
 const NAMESPACE = "kilo-code.v2.agentManager"
 
 export class VscodeHost implements Host {
+  readonly terminals = {
+    read: () => this.context.workspaceState.get<SavedTerminals>("agentManager.terminals"),
+    write: async (value: SavedTerminals) => this.context.workspaceState.update("agentManager.terminals", value),
+  }
+  private pendingLaunch: { value: WorktreeLaunch; seq: number } | undefined
+  private launchWrite: Promise<void> = Promise.resolve()
+  private launchSeq = 0
+
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly panel: { server: Manager; directory: string },
@@ -192,6 +203,23 @@ export class VscodeHost implements Host {
 
   async writeProjects(value: unknown): Promise<void> {
     await this.context.globalState.update(PROJECTS_KEY, value)
+  }
+
+  getWorktreeLaunch(): WorktreeLaunch {
+    if (this.pendingLaunch) return this.pendingLaunch.value
+    return this.context.globalState.get(WORKTREE_LAUNCH_KEY) === "terminal" ? "terminal" : "agent"
+  }
+
+  async saveWorktreeLaunch(launch: WorktreeLaunch): Promise<void> {
+    const seq = ++this.launchSeq
+    this.pendingLaunch = { value: launch, seq }
+    const write = this.launchWrite.then(() => this.context.globalState.update(WORKTREE_LAUNCH_KEY, launch))
+    this.launchWrite = write.catch(() => undefined)
+    try {
+      await write
+    } finally {
+      if (this.pendingLaunch?.seq === seq) this.pendingLaunch = undefined
+    }
   }
 
   getPRMergeMethod(repo: string): PRMergeMethod | undefined {

@@ -962,6 +962,11 @@ export const dict = {
   "settings.experimental.batch.description": "여러 도구 호출의 배치 처리 활성화",
   "settings.experimental.imageGeneration.title": "이미지 생성",
   "settings.experimental.imageGeneration.description": "AI 이미지 생성 활성화",
+  "settings.agentBehaviour.delegation.title": "하위 에이전트에 위임",
+  "settings.agentBehaviour.delegation.description": "Kilo가 백그라운드 하위 에이전트를 사용하는 시점입니다. 자동이 기본값이며 권한을 부여하거나 에이전트 수 제한을 설정하지 않습니다.",
+  "settings.agentBehaviour.delegation.only_when_asked": "요청 시에만",
+  "settings.agentBehaviour.delegation.auto": "자동",
+  "settings.agentBehaviour.delegation.prefer_parallel": "병렬 작업 선호",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "메인 세션과 해당 세션의 작업을 맡은 하위 에이전트(중첩된 하위 에이전트 포함)가 보드를 공유합니다. 모든 작업에 사용하지 말고, 해결책을 병렬로 시도하거나 서로 보완하는 작업을 수행할 때 사용하세요.",

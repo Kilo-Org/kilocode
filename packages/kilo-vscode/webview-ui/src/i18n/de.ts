@@ -991,6 +991,11 @@ export const dict = {
   "settings.experimental.batch.description": "Bündelung mehrerer Werkzeugaufrufe aktivieren",
   "settings.experimental.imageGeneration.title": "Bildgenerierung",
   "settings.experimental.imageGeneration.description": "KI-Bildgenerierung aktivieren",
+  "settings.agentBehaviour.delegation.title": "Delegation an Unteragenten",
+  "settings.agentBehaviour.delegation.description": "Wann Kilo Hintergrund-Unteragenten verwendet. Automatisch ist die Voreinstellung und erteilt keine Berechtigungen und legt keine Agentenobergrenze fest.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Nur auf Anfrage",
+  "settings.agentBehaviour.delegation.auto": "Automatisch",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Paralleles Arbeiten bevorzugen",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Teilen Sie ein Board zwischen einer Hauptsitzung und ihren mit Aufgaben betrauten Unteragenten, einschließlich verschachtelter Unteragenten. Nutzen Sie es für parallele Lösungsversuche oder sich ergänzende Arbeiten, nicht für jede Aufgabe.",

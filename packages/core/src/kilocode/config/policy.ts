@@ -36,6 +36,7 @@ const Retention = Schema.Struct({
 })
 
 const ReasoningDisplay = Schema.Literals(["expanded", "preview", "headline"])
+const Delegation = Schema.Literals(["only_when_asked", "auto", "prefer_parallel"])
 
 // The browser bridge (SPEC: `browser.backend` / `observation` / `allow_sensitive` / `headless` / `target`). The
 // defaults live in the browser tool plugin, not here: an absent key means "use the documented default", which depends
@@ -103,6 +104,9 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   }),
   shared_agent_board: Schema.Boolean.pipe(optional).annotate({
     description: "Share a board between a main session and its task subagents, including nested subagents",
+  }),
+  subagent_delegation: Delegation.pipe(optional).annotate({
+    description: "When to delegate work to background agents (default: auto)",
   }),
   sandbox: Sandbox.pipe(optional).annotate({ description: "Sandbox configuration for agent tools" }),
   browser: Browser.pipe(optional).annotate({
@@ -172,6 +176,7 @@ const settings = {
   auto_collapse_reasoning: { schema: Schema.Boolean, expected: "a boolean" },
   reasoning_display: { schema: ReasoningDisplay, expected: 'one of "expanded", "preview", "headline"' },
   shared_agent_board: { schema: Schema.Boolean, expected: "a boolean" },
+  subagent_delegation: { schema: Delegation, expected: 'one of "only_when_asked", "auto", "prefer_parallel"' },
   sandbox: { schema: Sandbox, expected: "an object with optional enabled, network, writable_paths and allowed_hosts" },
   browser: {
     schema: Browser,
@@ -548,3 +553,10 @@ export function reviewConfig(entries: readonly Config.Entry[]): KiloReviewRpc.Co
 }
 
 export const get = (config: Interface) => config.entries().pipe(Effect.map(fromEntries))
+
+export function subagentDelegation(entries: readonly Config.Entry[]) {
+  return entries.reduce<typeof Delegation.Type>(
+    (mode, entry) => entry.type === "document" && entry.info instanceof Info ? entry.info.subagent_delegation ?? mode : mode,
+    "auto",
+  )
+}

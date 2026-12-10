@@ -965,6 +965,11 @@ export const dict = {
   "settings.experimental.batch.description": "Schakel batching van meerdere tool calls in",
   "settings.experimental.imageGeneration.title": "Afbeeldingsgeneratie",
   "settings.experimental.imageGeneration.description": "AI-afbeeldingsgeneratie inschakelen",
+  "settings.agentBehaviour.delegation.title": "Delegeren aan subagenten",
+  "settings.agentBehaviour.delegation.description": "Wanneer Kilo achtergrondsubagenten gebruikt. Automatisch is de standaard en verleent geen machtigingen en stelt geen limiet aan het aantal agenten.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Alleen op verzoek",
+  "settings.agentBehaviour.delegation.auto": "Automatisch",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Parallel werken heeft de voorkeur",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Deel een bord tussen een hoofdsessie en de subagenten die haar taken uitvoeren, inclusief geneste subagenten. Gebruik het voor parallelle oplossingspogingen of werkzaamheden die elkaar aanvullen, niet voor elke taak.",

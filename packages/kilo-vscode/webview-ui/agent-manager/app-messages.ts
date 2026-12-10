@@ -55,6 +55,7 @@ export function applySetupMessage(
     evictLocal: (id: string) => void
     requestChatFocus: (force?: boolean) => void
     saveTabMemory: () => void
+    openTerminalWorktree: (projectId: string, worktreeId: string) => void
   },
 ) {
   updateSetup(msg.projectId ? deps.ensure(msg.projectId) : deps.active(), msg)
@@ -69,13 +70,21 @@ export function applySetupMessage(
     if (!msg.silentError) deps.showError(msg)
     return
   }
-  if (msg.status !== "ready" || !msg.sessionId) return
+  if (msg.status !== "ready" || (!msg.sessionId && !msg.terminalId)) return
+  applySetupReady(msg, deps)
+}
+
+function applySetupReady(msg: AgentManagerWorktreeSetupMessage, deps: Parameters<typeof applySetupMessage>[1]) {
   if (deps.shouldFocus && !deps.shouldFocus(msg.requestId)) {
     deps.creation.setup({ ...msg, status: "error" })
     return
   }
+  if (msg.terminalId && msg.projectId && msg.worktreeId) {
+    deps.openTerminalWorktree(msg.projectId, msg.worktreeId)
+    return
+  }
   deps.creation.setup(msg)
-  if (!deps.isActivePayload(msg.projectId)) return
+  if (!msg.sessionId || !deps.isActivePayload(msg.projectId)) return
   const worktree = msg.worktreeId ?? deps.managedSessions().find((session) => session.id === msg.sessionId)?.worktreeId
   if (worktree && deps.selection() !== worktree) deps.saveTabMemory()
   deps.selectSession(msg.sessionId)

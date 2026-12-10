@@ -10,7 +10,7 @@ import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
-import { createOrganizationSwitch, type OrgSwitchState } from "./profile-organization"
+import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
 
 export type { ProfileData, ProfileStatus }
 
@@ -128,6 +128,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let invalidated = 0
   let issuer: "legacy" | "managed" | undefined
   let refreshing: number | undefined
+  let activeRefresh: Promise<void> | undefined
+  let statusRefreshEpoch = 0
+  let postSwitchRefresh: number | undefined
+  let pendingStatus: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
   let visibility = 0
   let visible = false
   let watchingOffer = false
@@ -231,17 +235,46 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const epoch = invalidated
     // An explicit refresh owns publication over every probe dispatched before it.
     if (manual) applied = ++observation
-    try {
-      const { next, current } = await readSnapshot()
-      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
-      published = read
-      showSnapshot(next, current, phase)
-    } finally {
-      if (refreshing === read) refreshing = undefined
-    }
+    const priorPublished = published
+    const run = (async () => {
+      let deferred: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
+      try {
+        const { next, current } = await readSnapshot()
+        if (!disposed && read === readGeneration && epoch === invalidated && auth() === phase && !signingOut) {
+          published = read
+          showSnapshot(next, current, phase)
+        }
+      } finally {
+        if (refreshing === read) {
+          refreshing = undefined
+          activeRefresh = undefined
+        }
+        if (postSwitchRefresh === read) {
+          postSwitchRefresh = undefined
+          deferred = pendingStatus
+          pendingStatus = undefined
+        }
+      }
+      if (
+        deferred &&
+        !disposed &&
+        !signingOut &&
+        auth() === phase &&
+        published <= read &&
+        deferred.read >= priorPublished &&
+        deferred.token === applied
+      ) {
+        // Apply the retained fenced observation directly with no redundant authStatus RPC: same-switch
+        // readings become a no-op, while a newer external change triggers one clean follow-up refresh.
+        noteIssuer(deferred.status)
+        await applyAccountStatus(deferred.status)
+      }
+    })()
+    activeRefresh = run
+    return run
   }
 
-  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus) => {
+  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus, observed?: { read: number; token: number }) => {
     const action = accountAction(data(), current, held, profileStatus())
     held = action === "hold"
     updateOffer(current)
@@ -252,11 +285,15 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
       return
     }
-    if (current.uts) publish(null)
+    if (action === "clear") publish(null)
+    if (action === "refresh" && postSwitchRefresh !== undefined && refreshing === postSwitchRefresh) {
+      if (observed) pendingStatus = { status: current, read: observed.read, token: observed.token }
+      return
+    }
+    ++statusRefreshEpoch
     loadUsage(true)
     return refresh()
   }
-
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return
@@ -274,7 +311,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
           if (disposed || read < published || token <= applied || auth() !== phase || signingOut) return
           applied = token
           noteIssuer(current)
-          return applyAccountStatus(current)
+          return applyAccountStatus(current, { read, token })
         })
         .catch(v2.report)
     }),
@@ -301,7 +338,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (disposed || showing !== visibility || read < published || token <= applied) return
       applied = token
       noteIssuer(current)
-      await applyAccountStatus(current)
+      await applyAccountStatus(current, { read, token })
     } catch (error) {
       if (!disposed && showing === visibility && read >= published && token > applied) v2.report(error)
     } finally {
@@ -683,16 +720,36 @@ export function createProfile(v2: V2 = useV2()): Profile {
   }
 
   // The organization switch owns its own attempt state; the profile supplies the account reads it settles against.
+  let switchEpoch = 0
   const org = createOrganizationSwitch({
     data,
-    refresh,
-    loadUsage: () => loadUsage(true),
-    report: v2.report,
     signingOut: leaving,
     disposed: () => disposed,
-    set: (input) => rpc["organization.set"](input, { location }),
+    report: v2.report,
+    set: (input) => {
+      switchEpoch = statusRefreshEpoch
+      return rpc["organization.set"](
+        { organizationID: input.organizationID, accountVersion: input.accountVersion },
+        { location, signal: input.signal },
+      )
+    },
+    sync: async ({ committed, beforeVersion, target }) => {
+      if (committed && statusRefreshEpoch > switchEpoch) {
+        await activeRefresh
+        const shown = data()
+        const afterVersion = shown?.profile.accountVersion
+        const moved =
+          beforeVersion !== undefined
+            ? afterVersion !== undefined && afterVersion !== beforeVersion
+            : shown !== null && shown !== undefined && selectionOf(shown.profile) === target
+        if (moved) return
+      }
+      if (committed) loadUsage(true)
+      const run = refresh()
+      postSwitchRefresh = refreshing
+      await run
+    },
   })
-  // Every published account also reconciles the switch outcome that belongs to it.
   const publish = (next: ProfileData | null) => {
     setData(next)
     org.reconcile(next)
@@ -700,6 +757,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   onCleanup(() => {
     disposed = true
+    org.reset()
     clearOffer()
     clearTimeout(timer)
     const phase = auth()
@@ -840,6 +898,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
     setOrganization(organizationID: string | null) {
       void org.switchTo(organizationID).catch(v2.report)
     },
+    cancelOrganization() {
+      org.cancel()
+    },
     orgSwitch: org.state,
     retryOrganization() {
       void org.retry()?.catch(v2.report)
@@ -876,6 +937,8 @@ export type Profile = {
   orgSwitch: () => OrgSwitchState
   /** Retries the failed switch's target while that choice still applies. */
   retryOrganization: () => void
+  /** Cancels the in-flight organization switch, restoring the current account. */
+  cancelOrganization: () => void
   /** True while a sign-out is in flight; the account picker stays closed to new switches. */
   signingOut: () => boolean
 }

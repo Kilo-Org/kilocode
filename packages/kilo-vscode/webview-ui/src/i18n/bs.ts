@@ -971,6 +971,11 @@ export const dict = {
   "settings.experimental.batch.description": "Omogući batch obradu poziva alata",
   "settings.experimental.imageGeneration.title": "Generisanje slika",
   "settings.experimental.imageGeneration.description": "Omogući AI generisanje slika",
+  "settings.agentBehaviour.delegation.title": "Delegiranje podagentima",
+  "settings.agentBehaviour.delegation.description": "Kada Kilo koristi pozadinske podagente. Automatski je zadano i ne dodjeljuje dozvole niti postavlja ograničenje broja agenata.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Samo na zahtjev",
+  "settings.agentBehaviour.delegation.auto": "Automatski",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Daj prednost paralelnom radu",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Dijelite ploču između glavne sesije i njenih podagenata za zadatke, uključujući ugniježđene podagente. Koristite je za paralelne pokušaje rješavanja problema ili rad na zadacima koji se međusobno nadopunjuju, a ne za svaki zadatak.",

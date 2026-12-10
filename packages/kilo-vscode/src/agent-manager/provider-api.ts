@@ -1,6 +1,7 @@
 // Public provider surface (focus, sidebar entry points, diagnostics, shutdown) split out of
 // AgentManagerProvider so the class file stays readable. Every function receives the provider as a host value.
 import type { ProjectContext } from "./project/context"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { ProjectContexts } from "./project/contexts"
 import type { ProjectScope } from "./project/scope"
 import type { AgentManagerConnection } from "./connection"
@@ -8,7 +9,6 @@ import type { Host, OutputHandle, PanelContext } from "./host"
 import type { GitOps } from "./GitOps"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { WorktreeManager } from "./WorktreeManager"
-import type { TerminalRouter } from "./terminal-routing"
 import type { WorktreeDiffController } from "./worktree-diff-controller"
 import type { DiffSourceCatalog } from "../diff/sources/catalog"
 import type { CaffeinationService } from "../services/caffeination"
@@ -40,7 +40,6 @@ export interface ProviderApiHost {
   readonly healthScheduler: { dispose(): void }
   readonly projectPollers: { dispose(): void }
   readonly relay: { dispose(): void }
-  readonly terminalRouter: TerminalRouter
   readonly scripts: { dispose(): Promise<void> }
   readonly caffeination: CaffeinationService
   readonly orchestration: { dispose(): void }
@@ -63,7 +62,7 @@ export interface ProviderApiHost {
   getWorktreeManager(): WorktreeManager | undefined
   createWorktreeOnDisk(opts?: CreateWorktreeOnDiskOptions): Promise<CreateWorktreeOnDiskResult | null>
   runSetupScriptForWorktree(path: string, branch: string | undefined, id: string): Promise<void>
-  onCreateWorktree(baseBranch?: string, branchName?: string, requestId?: string): Promise<null>
+  onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
   onDeleteWorktree(id: string): Promise<null>
   registerWorktreeSession(sessionId: string, directory: string): void
   notifyWorktreeReady(
@@ -195,7 +194,7 @@ export async function createFromSidebar(
   p.openPanel()
   if (!p.panel || !(await p.waitForPanelReady(p.panel))) return
   await p.waitForStateReady("createFromSidebar")
-  await p.onCreateWorktree(baseBranch, branchName, requestId)
+  await p.onCreateWorktree({ baseBranch, branchName, requestId })
 }
 
 export async function openAdvancedWorktree(p: ProviderApiHost): Promise<void> {
@@ -244,7 +243,6 @@ export async function disposeAsync(p: ProviderApiHost): Promise<void> {
   p.prBridge.poller.stop()
   p.run.dispose()
   p.relay.dispose()
-  await p.terminalRouter.dispose()
   const panel = p.panel
   p.panel = undefined
   panel?.dispose()

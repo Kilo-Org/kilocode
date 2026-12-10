@@ -5,7 +5,7 @@ import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
 import type { ProjectContexts } from "./project/contexts"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
-import type { PanelContext } from "./host"
+import type { Host, PanelContext } from "./host"
 import type { AgentManagerConnection } from "./connection"
 import type { GitStatsPoller, WorktreePresenceResult } from "./GitStatsPoller"
 import type { PRStatusBridge } from "./pr-status-bridge"
@@ -29,6 +29,7 @@ import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
 
 export interface ProviderStateHost {
+  readonly host?: Pick<Host, "getWorktreeLaunch">
   readonly contexts: ProjectContexts
   readonly panel: PanelContext | undefined
   readonly connection: AgentManagerConnection
@@ -65,7 +66,7 @@ export async function requestState(p: ProviderStateHost): Promise<void> {
   // A freshly mounted webview owns no terminal sockets, so sockets left by a previous instance are unreachable and
   // must not keep forwarding frames.
   p.relay.reset()
-  await p.terminalRouter.dispose()
+  p.terminalRouter.retryDismissed()
   await p.scripts.manager.snapshot()
   void p.activity.sync(true)
   // If persisted state is already in memory while git discovery/reconciliation is still running, push it at once
@@ -225,7 +226,9 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     sidebarCollapsed: state.getSidebarCollapsed(),
     reviewDiffStyle: state.getReviewDiffStyle(),
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(target.id),
     isGitRepo: true,
     restricted: isRestrictedRoot(target.root),
     browserAutomation: p.browserAutomation(),
@@ -257,14 +260,18 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
 export function pushEmptyState(p: ProviderStateHost): void {
   void p.activity.sync()
   p.staleIds.clear()
+  const projectId = p.contexts.active()?.id
   p.postToWebview({
     type: "agentManager.state",
+    projectId,
     worktrees: [],
     sessions: [],
     staleWorktreeIds: [],
     reviewDiffStyle: "unified",
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(projectId),
     isGitRepo: false,
     restricted: isRestrictedRoot(p.contexts.active()?.root),
     browserAutomation: p.browserAutomation(),

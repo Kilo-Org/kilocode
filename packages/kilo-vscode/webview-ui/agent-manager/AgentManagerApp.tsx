@@ -83,6 +83,7 @@ import {
   replaceRememberedTab,
   selectLocalAction,
   selectWorktreeAction,
+  contextHasNoTabs,
   vacantWorktreeTab,
 } from "./selection-actions"
 import { createProjectRegistry, type PersistedProjectTabs } from "./project/registry"
@@ -142,7 +143,7 @@ import {
   keepTerminalStack,
 } from "./terminal"
 import { SideTerminalPanel } from "./terminal/SideTerminalPanel"
-import { createEmbeddedTerminalReader } from "./terminal/output"
+import { createTerminalLayout } from "./terminal/layout"
 import { focusCurrentTab, renderTab, renderTerminalLayer, renderNewTabButton } from "./tab-rendering"
 import { useTabScroll } from "./tab-scroll"
 import { setTabWidths } from "./tab-widths"
@@ -202,6 +203,7 @@ import {
   type EditPreviewDiff,
 } from "./edit-preview"
 import { NewWorktreeDialog } from "./NewWorktreeDialog"
+import { createWorktreeLaunchPreference } from "./worktree-launch"
 import { ResizeHandle } from "@kilocode/kilo-ui/resize-handle"
 import "./agent-manager.css"
 import "./agent-manager-review.css"
@@ -239,6 +241,7 @@ const AgentManagerContent: Component = () => {
   const [restricted, setRestricted] = createSignal(false)
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
+  const worktreeLaunch = createWorktreeLaunchPreference(vscode)
   const activeProjectId = createMemo(() => projectList().find((p) => p.active)?.id ?? currentProjectId())
   // Agent Manager owns worktree creation and movement, so its chat row reports transfer progress from the host.
   const transfer = createWorktreeTransfer({ project: activeProjectId })
@@ -508,15 +511,10 @@ const AgentManagerContent: Component = () => {
   const terms = createTerminalState(() => {
     const sel = selection()
     return sel === null ? null : nsKey(sel)
-  })
-  const resolveTerminal = createEmbeddedTerminalReader({
-    key: (context) => nsKey(context ?? LOCAL),
-    local: LOCAL,
-    side: (key) => terms.sidesForContext(key),
-    tabs: (key) => terms.forSelection(key),
-    focused: terms.focusedId,
-    sideActive: terms.sideActiveFor,
-    active: terms.activeId,
+  }, { subscribe: onHostMessage, send: (msg) => vscode.postMessage(msg) })
+  const { restore, restoreActive, resolveTerminal } = createTerminalLayout({
+    terms, project: currentProjectId, activeProject: activeProjectId, selection, font: terminalFont,
+    store: registry.ensure, panels, activate: (id) => termHandlers.activate(id), post: to,
   })
   const requestChatFocus = createChatFocus({
     term: () => terms.activeId(),
@@ -678,7 +676,7 @@ const AgentManagerContent: Component = () => {
       order: () => store().tabOrder(),
       setOrder: (value) => store().setTabOrder(value),
       persist: (key, order) => {
-        if (store() === registry.active()) tabState.persistOrder(key, order)
+        tabState.persistOrder(key, order, store().id === "single" ? undefined : store().id)
       },
       localSessionIDs: () => store().tabs.ids(),
       sessions: () =>
@@ -907,19 +905,8 @@ const AgentManagerContent: Component = () => {
     if (sel) return activeWorktreeSessions()
     return []
   })
-  const contextEmpty = createMemo(() => {
-    const sel = selection()
-    if (terms.current().length > 0) return false
-    if (sel === LOCAL) return localSessionIDs().length === 0
-    if (sel) {
-      const closed = closedSessions()
-      return (
-        activeWorktreeSessions().length === 0 &&
-        managedSessions().every((ms) => ms.worktreeId !== sel || closed.has(ms.id))
-      )
-    }
-    return false
-  })
+  const contextEmpty = createMemo(() => contextHasNoTabs({ selection: selection(), terminals: terms.current().length,
+    locals: localSessionIDs, worktreeSessions: activeWorktreeSessions, managed: managedSessions, closed: closedSessions }))
   const showDetailStack = createMemo(
     () =>
       !restricted() &&
@@ -1033,7 +1020,7 @@ const AgentManagerContent: Component = () => {
       .filter((item) => item.worktreeId === worktreeId && !closed.has(item.id))
       .map((item) => item.id)
     selectWorktreeAction(selectionDeps, worktreeId, sessionsForWorktree(worktreeId), ids)
-    requestChatFocus()
+    main.focus()
   }
   // The session the chat shows. A worktree reads from the store of its own directory, so it never shows a session
   // that runs elsewhere: setup progress or a stale host entry can select a worktree while the current session belongs
@@ -1162,6 +1149,8 @@ const AgentManagerContent: Component = () => {
     pending: isPending,
     setTabs: setLocalSessionIDs,
     terminals: () => terms.forSelection(nsKey(LOCAL)),
+    restoreTerminals: restore,
+    restoreActiveTerminal: restoreActive,
     draft: addPendingTab,
     restore: {
       selectLocal,
@@ -1742,11 +1731,9 @@ const AgentManagerContent: Component = () => {
       if (current && localSessionIDs().includes(current) && !isPending(current)) return current
       return localSessionIDs().find((id) => !isPending(id))
     }
-    if (current) {
-      const item = managedSessions().find((entry) => entry.id === current)
-      if (item?.worktreeId === sel) return current
-    }
-    return managedSessions().find((entry) => entry.worktreeId === sel)?.id
+    const tabs = activeWorktreeSessions().filter((entry) => !isPending(entry.id))
+    if (tabs.some((entry) => entry.id === current)) return current
+    return tabs[0]?.id
   })
   const review = createDiffReviewScope({
     ctx: diffCtx,
@@ -1881,6 +1868,8 @@ const AgentManagerContent: Component = () => {
             projects={projectList}
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
+            launch={worktreeLaunch.value()}
+            onLaunchChange={worktreeLaunch.set}
             onCreate={onCreate}
             worktrees={dialogRefs}
             store={store}
@@ -2055,6 +2044,7 @@ const AgentManagerContent: Component = () => {
       terminalDispatch(message as unknown as Parameters<typeof terminalDispatch>[0])
       stateHandlers.projects(message)
       stateHandlers.browser(message)
+      worktreeLaunch.handle(message)
       if (message.type === "agentManager.state") {
         browser.bind().browser(message.browserAutomation === true)
         preserveSidebarScroll(() => stateHandlers.state(message))
@@ -2086,6 +2076,11 @@ const AgentManagerContent: Component = () => {
             evictLocal,
             requestChatFocus,
             saveTabMemory,
+            openTerminalWorktree: (projectId, worktreeId) => {
+              creation.abandon(projectId)
+              closeHistory()
+              activateSelection({ projectId, kind: "worktree", worktreeId })
+            },
           })
           applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
             ensure: (pid) => registry.ensure(pid),
@@ -2250,7 +2245,6 @@ const AgentManagerContent: Component = () => {
     selectLocal()
     to({ type: "agentManager.requestState" })
     to({ type: "agentManager.requestProjects" })
-    if (localSessionIDs().length === 0) addPendingTab()
   })
   let markedWorktrees = false
   createEffect(() => {
@@ -2677,7 +2671,7 @@ const AgentManagerContent: Component = () => {
         t={t}
         bindings={kb}
         selection={selection}
-        empty={() => restricted() || contextEmpty()}
+        empty={() => restricted() || (selection() === LOCAL && contextEmpty())}
         collapsed={sidebarCollapsed()}
         onToggleSidebar={toggleSidebar}
         scroll={tabScroll}

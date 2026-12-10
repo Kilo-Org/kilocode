@@ -124,13 +124,13 @@ export function renderTerminalLayer(props: {
                   <TerminalTab
                     terminalId={term.id}
                     restartable={term.kind === undefined}
+                    restored={term.restored}
                     active={visible()}
                     focusOnActivate={props.focusOnActivate()}
                     focusSerial={focusSerial(props.state, term.id)}
                     font={term.font}
                     onFocusChange={focus(props.state, term.id, props.onFocusChange)}
                     onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                    onActivityChange={(state) => props.state.setActivity(term.id, state)}
                   />
                 </Suspense>
               </div>
@@ -178,10 +178,10 @@ export function renderSideTerminalLayer(props: {
                   font={term.font}
                   status={() => props.state.scriptStatus(term.id)}
                   restartable={term.kind === undefined}
+                  restored={term.restored}
                   pending={term.pending === true}
                   onFocusChange={focus(props.state, term.id, props.onFocusChange)}
                   onTitleChange={(title) => props.state.setTitle(term.id, title)}
-                  onActivityChange={(state) => props.state.setActivity(term.id, state)}
                 />
               </Suspense>
             </div>

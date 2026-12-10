@@ -12,6 +12,7 @@ import {
 import { BrowserHub } from "@kilocode/kilo-plugin/browser/hub"
 import { PagesAuth } from "@kilocode/kilo-plugin/pages/auth"
 import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
+import { terminalActivityPty } from "@kilocode/kilo-plugin/terminal-activity"
 import { networkHttpLayer } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
@@ -199,6 +200,7 @@ export function schedulingEnabled(overrides: string | undefined) {
  * `.kilo2`, worktree boundary).
  */
 export const overrides: LayerNode.Replacements = [
+  terminalActivityPty,
   KiloWorkflowDelivery.override,
   KiloQuietChild.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),

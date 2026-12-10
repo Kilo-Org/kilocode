@@ -991,6 +991,11 @@ export const dict = {
   "settings.experimental.batch.description": "Enable batching of multiple tool calls",
   "settings.experimental.imageGeneration.title": "Image Generation",
   "settings.experimental.imageGeneration.description": "Enable AI image generation",
+  "settings.agentBehaviour.delegation.title": "Subagent delegation",
+  "settings.agentBehaviour.delegation.description": "When Kilo uses background agents. Auto is the default, and it never grants permissions or sets a worker limit.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Only when asked",
+  "settings.agentBehaviour.delegation.auto": "Auto",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Prefer parallel",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Share a board between a main session and its task subagents, including nested subagents. Use it for parallel solution attempts or complementary work, not every task.",
@@ -1438,6 +1443,7 @@ export const dict = {
   "profile.switchingAccount": "Switching account…",
   "profile.account.unselected": "Select an account",
   "profile.organization.failed": "Couldn't switch your Kilo account.",
+  "profile.organization.waiting": "Waiting for browser approval…",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 

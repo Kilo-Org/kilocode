@@ -2,12 +2,11 @@
  * Typed message contracts for the Agent Manager extension ↔ webview boundary.
  *
  * These types must stay in sync with webview-ui/src/types/messages.ts.
- * The webview side re-uses the types directly; this file provides the
- * extension-side equivalents so onMessage() and postToWebview() are
- * type-checked rather than relying on Record<string, unknown> casts.
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
   AgentManagerMultiVersionProgressMessage,
   AgentManagerWorktreeSetupMessage,
@@ -30,6 +29,7 @@ import type { OrphanDirectory, WorktreeHealth } from "./worktree-reconcile"
 import type { RunStatus } from "./run/manager"
 import type { InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
+import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
 import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
@@ -69,7 +69,7 @@ export type { TerminalFont }
 export type { ProjectSnapshot }
 
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
-export type TerminalPlacement = "tab" | "side"
+export type { TerminalPlacement }
 
 // ---------------------------------------------------------------------------
 // Shared payload types
@@ -172,6 +172,7 @@ interface LocalStatsMessage {
 
 interface StateMessage {
   type: "agentManager.state"
+  terminals?: TerminalSnapshot
   worktrees: Worktree[]
   sessions: ManagedSession[]
   sections?: Section[]
@@ -187,6 +188,7 @@ interface StateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -257,7 +259,7 @@ interface TerminalErrorMessage {
   terminalId?: string
   /** Set when the error answers a specific create request. */
   createId?: string
-  message: string
+  message?: string
 }
 
 /** A create request whose PTY was closed before it could become a tab, for example because its project was removed. */
@@ -572,6 +574,7 @@ export type AgentManagerOutMessage =
   | WorktreeStatsMessage
   | LocalStatsMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -612,6 +615,7 @@ export type AgentManagerOutMessage =
   | TerminalFontChangedMessage
   | ScriptTerminalsMessage
   | TerminalSocketOpenedMessage
+  | { type: "agentManager.terminal.activity"; states: Record<string, KiloTerminalActivityRpc.State> }
   | TerminalSocketMessage
   | TerminalSocketClosedMessage
 
@@ -619,14 +623,10 @@ export type AgentManagerOutMessage =
 // Webview → Extension messages (onMessage)
 // ---------------------------------------------------------------------------
 
-interface CreateWorktreeIn {
+interface CreateWorktreeIn extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
-  baseBranch?: string
-  branchName?: string
   /** Target project. Must match the active project when present; mismatches are dropped. */
   projectId?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Request the current project catalog. */
@@ -1284,25 +1284,6 @@ interface TerminalRestartIn {
   rows?: number
 }
 
-interface TerminalSocketOpenIn {
-  type: "agentManager.terminal.socket.open"
-  socketId: string
-  terminalId: string
-}
-
-interface TerminalSocketSendIn {
-  type: "agentManager.terminal.socket.send"
-  socketId: string
-  data: string | Uint8Array
-}
-
-interface TerminalSocketCloseIn {
-  type: "agentManager.terminal.socket.close"
-  socketId: string
-  code?: number
-  reason?: string
-}
-
 /** All messages the Agent Manager expects from the webview (onMessage input). */
 interface BrowserRequestIn {
   type:
@@ -1390,6 +1371,7 @@ export type AgentManagerInMessage =
   | SetSidebarCollapsedIn
   | SetReviewDiffStyleIn
   | SetReviewMarkdownRenderIn
+  | SetWorktreeLaunchMessage
   | SetDefaultBaseBranchIn
   | ImportFromBranchIn
   | ImportFromPRIn
@@ -1438,6 +1420,4 @@ export type AgentManagerInMessage =
   | TerminalStopIn
   | TerminalResizeIn
   | TerminalRestartIn
-  | TerminalSocketOpenIn
-  | TerminalSocketSendIn
-  | TerminalSocketCloseIn
+  | TerminalRequest

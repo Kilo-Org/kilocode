@@ -159,6 +159,7 @@ Kilo adds these top-level keys to `kilo2.json`:
 | `privacy_mode` | Blurs account email, balance and team in the TUI. Any `true` in any config turns it on. |
 | `hide_prompt_training_models` | Hides Gateway models that may train on prompts and denies provider data collection. |
 | `shared_agent_board` | Default on. Gives a session and its subagents `board_read` and `board_post` while another board participant exists and has not finished; a session alone on its board gets neither, and one whose peers have finished keeps `board_read`. |
+| `subagent_delegation` | When to use background agents: `only_when_asked` waits for an explicit request; `auto` (default) delegates substantial independent work when it materially saves time or improves verification; `prefer_parallel` starts useful independent work early. Choose it in VS Code under Kilo Settings → Agent Behaviour → Agents, or set it in global or project `kilo2.json` for the CLI. “Work solo” overrides the preference for a request. This is prompt guidance, not a permission or worker cap. |
 | `commit_message` | `{ "prompt": "..." }` replaces the commit-message prompt. |
 | `review` | `{ "parallelism": 16 }` sets the maximum number of parallel `/review` and `/autoreview` sub-agents (`1–64`, default `16`). |
 | `reasoning_display` | `expanded`, `preview` or `headline` (`auto_collapse_reasoning` is deprecated). |

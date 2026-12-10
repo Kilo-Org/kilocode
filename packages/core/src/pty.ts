@@ -96,7 +96,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Pty") {}
 
-const layer = Layer.effect(
+export const layer = Layer.effect( // kilocode_change(terminal-activity) seam - let hosts compose the default PTY service with extra dependencies
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service

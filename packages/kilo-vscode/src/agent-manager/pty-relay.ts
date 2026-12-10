@@ -43,7 +43,7 @@ interface Entry {
 
 const CLOSED = 1000
 const UNAVAILABLE = 4500
-/** The PTY behind the terminal is gone, which the webview recovers from by starting a new shell. */
+/** The PTY behind the terminal is gone. */
 const EXPIRED = Symbol("expired")
 
 function reason(value: Buffer | undefined): string {
@@ -74,13 +74,12 @@ export class PtyRelay {
   /** Open requests awaiting a ticket; a close, terminal close, reset or dispose removes the token. */
   private readonly tokens = new Map<string, Pending>()
   private disposed = false
-
   constructor(private readonly deps: PtyRelayDeps) {}
 
-  /** True for the socket messages this relay owns. */
+  /** True for the PTY messages this relay owns. */
   handle(m: AgentManagerInMessage): boolean {
     if (m.type === "agentManager.terminal.socket.open") {
-      void this.open(m.socketId, m.terminalId)
+      void this.open(m.socketId, m.terminalId, m.cursor)
       return true
     }
     if (m.type === "agentManager.terminal.socket.send") {
@@ -112,10 +111,15 @@ export class PtyRelay {
    * its own sockets.
    */
   reset(): void {
+    const pending = [...this.tokens.keys()]
     this.tokens.clear()
-    const entries = [...this.sockets.values()]
+    const entries = [...this.sockets.entries()]
     this.sockets.clear()
-    for (const entry of entries) entry.socket.close()
+    for (const [, entry] of entries) entry.socket.close()
+    if (this.disposed) return
+    // A project state push can mount a new socket before requestState is handled.
+    // Notify any still-listening client so it reattaches instead of stalling.
+    for (const id of [...pending, ...entries.map(([id]) => id)]) this.closed(id, CLOSED, "detached")
   }
 
   dispose(): void {
@@ -123,7 +127,7 @@ export class PtyRelay {
     this.reset()
   }
 
-  private async open(socketId: string, terminalId: string): Promise<void> {
+  private async open(socketId: string, terminalId: string, cursor?: number): Promise<void> {
     if (this.disposed) return
     // A duplicate id replaces the previous socket instead of leaking it.
     this.close(socketId)
@@ -131,7 +135,7 @@ export class PtyRelay {
     if (!target) return this.closed(socketId, PTY_GONE, TERMINAL_UNAVAILABLE)
     const token = Symbol(socketId)
     this.tokens.set(socketId, { terminalId, token })
-    const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited).catch(
+    const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited, cursor).catch(
       (error: unknown) => {
         this.deps.log(`PTY socket ${socketId} could not get a ticket: ${getErrorMessage(error)}`)
         return ptyMissing(error, target.ptyID) ? EXPIRED : undefined
@@ -152,7 +156,9 @@ export class PtyRelay {
     const socket = new WebSocket(url)
     const entry: Entry = { terminalId, socket }
     this.sockets.set(socketId, entry)
-    socket.on("open", () => this.deps.post({ type: "agentManager.terminal.socket.opened", socketId }))
+    socket.on("open", () => {
+      if (this.sockets.get(socketId) === entry) this.deps.post({ type: "agentManager.terminal.socket.opened", socketId })
+    })
     socket.on("message", (data, binary) => {
       if (this.sockets.get(socketId) !== entry) return
       const body = bytes(data)
@@ -172,7 +178,7 @@ export class PtyRelay {
         type: "agentManager.terminal.socket.closed",
         socketId,
         code,
-        // The tab recovers from a gone PTY by its reason, so the server's wording must not leak through.
+        // Distinguish a gone PTY from a missing tab mapping without exposing the server's wording.
         reason: code === PTY_GONE ? PTY_EXITED : reason(value),
       })
     })

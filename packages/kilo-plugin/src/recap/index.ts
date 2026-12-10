@@ -84,7 +84,6 @@ export const Plugin = define({
           return generateService.value.text({
             prompt: input.prompt,
             system: input.system,
-            generation: { temperature: input.temperature },
             ...(input.model ? { model: input.model } : {}),
           })
         }

@@ -9,17 +9,15 @@
  * connect route.
  */
 
-import { Component, createEffect, onCleanup, onMount } from "solid-js"
+import { Component, createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { FitAddon, Terminal, type Ghostty } from "ghostty-web"
 import { useBridge } from "../v2/vscode"
 import type { InMessage, VSCodeContext } from "../v2/bridge"
 import { useLanguage } from "../../src/context/language"
 import type { ScriptTerminalStatus, TerminalFont } from "./state"
-import { createInputBuffer, createReplayGate, createWriteBatcher } from "./replay"
-import { closeAction, recoversOnInput } from "../../../src/agent-manager/pty-close"
-import { TerminalSocket } from "./socket"
+import { createWriteBatcher } from "./replay"
+import { createTerminalConnection, type Recovery } from "./connection"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
-import { createActivityTracker } from "./activity"
 import { createOscScanner } from "./osc"
 import { createTerminalKeyHandler } from "./keys"
 import { readColorScheme, readTerminalTheme } from "./theme"
@@ -43,7 +41,6 @@ import {
   resolveLinkAtClick,
   resumeTerminalRender,
 } from "./ghostty"
-import type { Activity } from "../v2/activity"
 import { terminalActivation } from "../focus"
 import { hasPopup } from "../../src/utils/focus"
 import {
@@ -78,11 +75,11 @@ interface Props {
    *  sent by the shell or running programs. The state layer mirrors it
    *  into the tab label. */
   onTitleChange?: (title: string) => void
-  onActivityChange?: (state: Activity) => void
   /** Provider-owned script status (Run/Setup), used to annotate the
    *  output when a script ends in failure. */
   status?: () => ScriptTerminalStatus | undefined
   restartable?: boolean
+  restored?: boolean
   /** The PTY does not exist yet; the socket opens when the host reports it created. */
   pending?: boolean
 }
@@ -94,6 +91,7 @@ interface EarlyMessages {
 }
 
 interface MountedTerminal {
+  recover: () => void
   noteFailure: () => void
   syncActivation: (active: boolean, serial: number) => void
   handleMessage: (message: InMessage) => void
@@ -110,6 +108,8 @@ export const TerminalTab: Component<Props> = (props) => {
   const vscode = useBridge()
   const { t } = useLanguage()
   let host!: HTMLDivElement
+  const [recovery, setRecovery] = createSignal<Recovery>()
+  let recover: (() => void) | undefined
 
   const log = (...args: unknown[]) => console.warn(`[Kilo New][Ghostty][${props.terminalId}]`, ...args)
 
@@ -140,7 +140,8 @@ export const TerminalTab: Component<Props> = (props) => {
 
     const attach = (ghostty: Ghostty) => {
       if (closed) return
-      mounted = mountTerminal({ ghostty, host, props, vscode, t, log, early })
+      mounted = mountTerminal({ ghostty, host, props, vscode, t, log, early, setRecovery })
+      recover = mounted.recover
       mounted.syncActivation(props.active, props.focusSerial ?? 0)
       mounted.noteFailure()
     }
@@ -173,7 +174,21 @@ export const TerminalTab: Component<Props> = (props) => {
     })
   })
 
-  return <div ref={host} class="am-terminal-host" data-terminal-id={props.terminalId} />
+  return (
+    <>
+      <div ref={host} class="am-terminal-host" data-terminal-id={props.terminalId} />
+      <Show when={recovery()}>
+        {(state) => (
+          <div class="am-terminal-recovery">
+            <span role="status">{t(state() === "ended" ? "agentManager.terminal.ended" : "agentManager.terminal.connectionError")}</span>
+            <button type="button" class="am-empty-button" onClick={() => recover?.()}>
+              {t(state() === "ended" ? "agentManager.terminal.start" : "common.retry")}
+            </button>
+          </div>
+        )}
+      </Show>
+    </>
+  )
 }
 
 interface MountContext {
@@ -184,6 +199,7 @@ interface MountContext {
   t: (key: string) => string
   log: (...args: unknown[]) => void
   early: EarlyMessages
+  setRecovery: (state: Recovery | undefined) => void
 }
 
 function mountTerminal(ctx: MountContext): MountedTerminal {
@@ -258,13 +274,11 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     }),
   )
 
-  const activity = createActivityTracker((state) => {
-    props.onActivityChange?.(closed || socket.ended() ? "idle" : state)
-  })
   const osc = createOscScanner({
     onTitle: (title) => props.onTitleChange?.(title),
-    onOsc777: (data) => activity.handle(data),
-    onClipboard: copyText,
+    onClipboard: (text) => {
+      if (!socket.isHistoricalReplay()) copyText(text)
+    },
   })
   const decscusr = createDecscusrScanner((nextStyle, nextBlink) => cursor.setStyle(nextStyle, nextBlink))
   const batcher = createWriteBatcher((data, callback) => {
@@ -301,14 +315,13 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     return true
   }
 
-  const socket = createSocketController({
+  const socket = createTerminalConnection({
     term,
     props,
     vscode,
     t,
-    log,
     batcher,
-    clearActivity: activity.clear,
+    setRecovery: ctx.setRecovery,
     isClosed: () => closed,
     isWriting: () => writing,
     shouldFlushEcho: consumeInteractiveEcho,
@@ -411,12 +424,12 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] })
 
   return {
+    recover: socket.recover,
     noteFailure: socket.noteFailure,
     syncActivation: repaint.syncActivation,
     handleMessage,
     dispose: () => {
       closed = true
-      activity.dispose()
       osc.clear()
       decscusr.clear()
       batcher.cancel()
@@ -521,228 +534,6 @@ function bindHostEvents(opts: {
     host.removeEventListener("click", onClick, true)
     window.removeEventListener(APPEND_REVIEW_COMMENTS, onReviewComments)
     for (const name of userEvents) host.removeEventListener(name, markUser, true)
-  }
-}
-
-function createSocketController(opts: {
-  term: Terminal
-  props: Props
-  vscode: VSCodeContext
-  t: (key: string) => string
-  log: (...args: unknown[]) => void
-  batcher: ReturnType<typeof createWriteBatcher>
-  clearActivity: () => void
-  isClosed: () => boolean
-  isWriting: () => boolean
-  shouldFlushEcho: (size: number) => boolean
-  consumeUser: () => boolean
-}) {
-  const { term, props, vscode, t, log, batcher, clearActivity, isClosed, isWriting, shouldFlushEcho, consumeUser } =
-    opts
-  let ws: TerminalSocket | undefined
-  const input = createInputBuffer()
-  let restartRequested = false
-  // A shell that exits from its startup script must not spawn in a loop.
-  let autoRestart = true
-  let disconnected = false
-  let readyTimer: ReturnType<typeof setTimeout> | undefined
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
-  let streamed = false
-  let socketEnded = false
-  let opened = false
-  let attached = false
-  let failureWritten = false
-
-  const writeLine = (data: string) => batcher.write(`${data}\r\n`)
-
-  const clearTimers = () => {
-    clearTimeout(readyTimer)
-    readyTimer = undefined
-    clearTimeout(fallbackTimer)
-    fallbackTimer = undefined
-  }
-
-  const noteFailure = () => {
-    if (failureWritten || (!streamed && !socketEnded)) return
-    const status = props.status?.()
-    if (status?.kind !== "setup") return
-    if (status.state === "failed") {
-      failureWritten = true
-      writeLine(`\r\n\x1b[31m[${t("agentManager.terminal.setupFailed")}]\x1b[0m`)
-      return
-    }
-    if (status.state === "exited" && status.exitCode !== 0) {
-      failureWritten = true
-      writeLine(`\r\n\x1b[31m[${t("agentManager.terminal.setupFailedCode")} ${status.exitCode ?? "?"}]\x1b[0m`)
-    }
-  }
-
-  const requestRestart = () => {
-    if (restartRequested) return
-    restartRequested = true
-    vscode.postMessage({
-      type: "agentManager.terminal.restart",
-      terminalId: props.terminalId,
-      cols: term.cols,
-      rows: term.rows,
-    })
-  }
-
-  const flush = (all = false) => {
-    if (ws?.readyState !== TerminalSocket.OPEN) return
-    clearTimers()
-    const data = input.take()
-    if (data && (all || /[^\r\n]/.test(data))) ws.send(data)
-    disconnected = false
-    restartRequested = false
-  }
-
-  const scheduleFlush = () => {
-    if (!disconnected) return
-    clearTimeout(readyTimer)
-    readyTimer = setTimeout(() => {
-      readyTimer = undefined
-      flush()
-    }, 100)
-  }
-
-  const replay = createReplayGate({
-    write: (data, callback) => batcher.write(data, callback),
-    flush: () => flush(true),
-  })
-
-  const send = (data: string) => {
-    const wasUser = consumeUser()
-    if (wasUser && !isWriting()) autoRestart = true
-    const reply = isWriting() || (replay.draining() && !wasUser)
-    if (props.restartable && (replay.blocked() || disconnected || ws?.readyState !== TerminalSocket.OPEN)) {
-      input.add(data, reply)
-      if (recoversOnInput({ disconnected, reply })) requestRestart()
-      return
-    }
-    if (ws?.readyState === TerminalSocket.OPEN) ws.send(data)
-  }
-
-  const handleMessage = (next: TerminalSocket, payload: string | ArrayBuffer) => {
-    if (typeof payload === "string") {
-      if (!replay.output(payload)) {
-        input.clear()
-        next.close(4009, "terminal replay exceeded limit")
-        return
-      }
-      // Flush startup capability probes and small interactive keystroke echoes
-      // immediately (at most once per frame) while coalescing large bursts per rAF.
-      if (!streamed || shouldFlushEcho(payload.length)) batcher.flush()
-      scheduleFlush()
-      return
-    }
-    const bytes = new Uint8Array(payload)
-    if (replay.frame(bytes)) {
-      // Flush the replay boundary immediately so `blocked` clears and startup
-      // query replies leave for the PTY on the same turn without waiting 16ms.
-      batcher.flush()
-      return
-    }
-    if (!replay.output(bytes)) {
-      input.clear()
-      next.close(4009, "terminal replay exceeded limit")
-      return
-    }
-    if (!streamed || shouldFlushEcho(bytes.byteLength)) batcher.flush()
-    scheduleFlush()
-  }
-
-  const open = () => {
-    if (isClosed()) return
-    if (ws && ws.readyState !== TerminalSocket.CLOSING && ws.readyState !== TerminalSocket.CLOSED) return
-    replay.attach(disconnected)
-    const next = new TerminalSocket(vscode, props.terminalId)
-    ws = next
-    opened = false
-    next.onopen = () => {
-      if (isClosed() || ws !== next) return
-      opened = true
-      socketEnded = false
-      if (props.restartable && disconnected) {
-        fallbackTimer = setTimeout(() => {
-          fallbackTimer = undefined
-          flush()
-        }, 1_000)
-      }
-    }
-    next.onmessage = (event) => {
-      if (isClosed() || ws !== next) return
-      const first = !streamed
-      handleMessage(next, event.data)
-      if (first && !(event.data instanceof ArrayBuffer && new Uint8Array(event.data)[0] === 0x00)) {
-        streamed = true
-      }
-    }
-    next.onerror = () => {
-      if (isClosed() || ws !== next) return
-      writeLine(`\r\n\x1b[90m[${t("agentManager.terminal.connectionError")}]\x1b[0m`)
-    }
-    next.onclose = (event) => {
-      if (isClosed() || ws !== next) return
-      ws = undefined
-      clearTimers()
-      socketEnded = true
-      clearActivity()
-      noteFailure()
-      const action = closeAction({
-        event,
-        opened,
-        attached,
-        restartable: props.restartable ?? false,
-        armed: autoRestart,
-      })
-      if (action === "retry") {
-        attached = true
-        open()
-        return
-      }
-      if (props.restartable) {
-        disconnected = true
-        restartRequested = false
-      }
-      if (action === "restart") {
-        autoRestart = false
-        writeLine("")
-        requestRestart()
-        return
-      }
-      const key = action === "endedRestartable" ? "agentManager.terminal.endedRestartable" : "agentManager.terminal.ended"
-      writeLine(`\r\n\x1b[90m[${t(key)}]\x1b[0m`)
-    }
-  }
-
-  const restarted = () => {
-    ws?.close()
-    ws = undefined
-    open()
-  }
-
-  const dispose = () => {
-    replay.cancel()
-    clearTimers()
-    try {
-      ws?.close()
-    } catch (error) {
-      log("ws.close() threw", error)
-    }
-  }
-
-  return {
-    open,
-    restarted,
-    send,
-    noteFailure,
-    clearRestart: () => {
-      restartRequested = false
-    },
-    connected: () => ws !== undefined,
-    ended: () => socketEnded,
-    dispose,
   }
 }
 

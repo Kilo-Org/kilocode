@@ -1,9 +1,9 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 210,
-    "markedLines": 5323,
-    "unmarkedLines": 896,
+    "files": 211,
+    "markedLines": 5325,
+    "unmarkedLines": 900,
     "deletedFiles": 0
   },
   "files": {
@@ -635,9 +635,13 @@
       "rung": 3,
       "seam": "Optional read-only `rules` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change."
     },
+    "packages/schema/src/config/flag.ts": {
+      "rung": 4,
+      "seam": "Register the release-off terminal_agent_activity flag. The shared experimental flag registry feeds config and the location Flag service; it has no plugin or host registration API. Existing Kilo OSC reports do not depend on the flag. Its generated config field adds one unmarked promise SDK line and three OpenAPI lines."
+    },
     "packages/core/src/pty.ts": {
       "rung": 3,
-      "seam": "Optional `allowExited` attach input and optional `size` on create. `allowExited` attaches to an exited session to replay its retained output, then delivers the end event with the exit code; the Agent Manager shows the output of a setup or run script that finished before its tab connected. `size` spawns the PTY at the client's dimensions, as `PersistentPty.CreateInput` already does, so the shell's first bytes are not wrapped for 80 columns before the client resizes it. Upstream keeps exited sessions and their output (`pty.list` returns them), but `attach` refuses them, and no plugin hook or layer reaches the create or attach path. Omitted input keeps upstream behavior and node-pty's default size."
+      "seam": "Optional `allowExited` attach input and optional `size` on create. `allowExited` attaches to an exited session to replay its retained output, then delivers the end event with the exit code; the Agent Manager shows the output of a setup or run script that finished before its tab connected. `size` spawns the PTY at the client's dimensions, as `PersistentPty.CreateInput` already does, so the shell's first bytes are not wrapped for 80 columns before the client resizes it. Upstream keeps exited sessions and their output (`pty.list` returns them), but `attach` refuses them, and no plugin hook reaches the create or attach path. Omitted input keeps upstream behavior and node-pty's default size. Export the unchanged PTY layer so a host can decorate the owner with its own dependencies; mapLayer alone cannot add the location Flag dependency."
     },
     "packages/server/src/handlers/pty.ts": {
       "rung": 3,

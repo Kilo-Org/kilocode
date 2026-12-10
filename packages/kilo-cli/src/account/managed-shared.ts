@@ -147,8 +147,8 @@ export type ManagedAccount = {
   organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
   /**
    * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears
-   * the selection for `null` and revokes the prior policy grant. Returns the new account version; when the new
-   * selection committed but retiring a previous grant is pending, `revocationPending` is set instead of throwing.
+   * the selection for `null` without revoking any cached per-org policy grant. Returns the new account version;
+   * when the new selection committed but retiring an orphaned grant is pending, `revocationPending` is set.
    */
   setOrganization(
     org: string | null,
@@ -218,6 +218,9 @@ export interface AccountStore {
   clearCleanupPending(): Promise<void>
   rememberPolicy?(policy: PolicyGrant, publicationVersion?: string): Promise<void>
   acknowledgePolicy?(sid: string): Promise<void>
+  cachePolicy?(policy: PolicyGrant): Promise<void>
+  cachedPolicy?(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined>
+  evictPolicy?(org: string, sid: string): Promise<void>
   policyRevocations?(
     signal: AbortSignal,
     options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
@@ -256,8 +259,16 @@ export interface AccountClient {
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ): Promise<PolicyGrant>
-  policy?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
-  policyToken?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
+  policy?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
+  policyToken?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
   clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   gateway?(
