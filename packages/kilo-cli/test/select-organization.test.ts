@@ -544,6 +544,59 @@ test("a failed store.write during publication does not expose the unpublished gr
   store.write = origWrite
 })
 
+test("an in-transit expired bearer returning 401 does not evict or revoke the cached refresh grant", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+
+  let rejectBearer = false
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      if (rejectBearer) return new Response(null, { status: 401 })
+      const org = new URL(request.url).pathname.split("/")[3] ?? orgA
+      return Response.json(
+        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { headers: { etag: '"fixture"' } },
+      )
+    },
+  })
+  let expireBearer = false
+  state.policyMint = async () => ({
+    access: "fixture-policy-token",
+    expiresAt: expireBearer ? Date.now() - 1 : Date.now() + 60_000,
+    origin: server.url.origin,
+  })
+  state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: true },
+      { id: orgB, managed: true },
+    ],
+  })
+  try {
+    await account.setOrganization(orgA, signal)
+    await account.setOrganization(orgB, signal)
+    expect(issued).toHaveLength(2)
+
+    // Bearer expires in transit and policy endpoint answers 401: surface unavailable without evicting or revoking.
+    rejectBearer = true
+    expireBearer = true
+    await expect(account.setOrganization(orgA, signal)).rejects.toMatchObject({
+      reason: "unavailable",
+      detail: "policy_unavailable",
+    })
+    expect(issued).toHaveLength(2)
+    expect(revoked).toEqual([])
+    expect(store.cache.has(orgA)).toBe(true)
+    expect(await account.organization()).toBe(orgB)
+  } finally {
+    void server.stop(true)
+  }
+})
+
 test("an unauthorized policy grant is revoked and never published", async () => {
   const { store, revoked, issued, state, account } = setup()
   const grant = grantFor()

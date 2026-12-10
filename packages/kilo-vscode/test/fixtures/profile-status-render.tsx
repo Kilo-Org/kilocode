@@ -1149,7 +1149,7 @@ try {
   assert.equal(usageRefreshCalls - usageCallsBeforeB, 1, "same-switch provider.updated does not trigger a second usage refresh")
 
   // 31. A newer external account change arriving during a post-switch refresh is NOT swallowed:
-  //     it queues one follow-up check and updates to the newer external org once the first refresh finishes.
+  //     the observed AuthStatus is retained and applied once the first refresh settles with no redundant authStatus RPC.
   const holdFirst = Promise.withResolvers<void>()
   let firstRead = true
   orgSet = async (input) => {
@@ -1169,15 +1169,15 @@ try {
     balance: async () => ({ balance: 4.25, accountVersion: account.version }),
   }
   await startSwitch("Beta Team")
-  // While the post-switch refresh for v-ext-1 is held, an external client switches to Locked Team (v-ext-2).
-  for (const listener of listeners) listener({ location: { directory: "/repo" } })
-  await settle()
+  // While the post-switch refresh for v-ext-1 is held, an external client switches to Locked Team (v-ext-2)
+  // and provider.updated observes v-ext-2.
   account.organizationID = locked
   account.version = "v-ext-2"
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
   holdFirst.resolve()
   await settle()
-  assert.equal(triggerText(), "Locked Team", "queued follow-up refresh catches the newer external org change")
-
+  assert.equal(triggerText(), "Locked Team", "retained external AuthStatus observation updates to Locked Team")
   // 32. Pending Waiting + Cancel card remains visible and usable even if showAccounts() becomes false mid-switch.
   const pendingHidden = Promise.withResolvers<unknown>()
   account.organizations = [
@@ -1276,11 +1276,9 @@ try {
   await settle()
   assert.equal(triggerText(), "Beta Team", "empty snapshot was not treated as moved; post-switch refresh recovered Beta Team")
 
-  // 34. A stale queued pendingStatusRefresh follow-up authStatus probe cannot overwrite a newer manual refresh.
+  // 34. A stale retained pendingStatus observation is fenced when a newer manual refresh supersedes it.
   const holdSwitchRead = Promise.withResolvers<void>()
-  const holdFollowProbe = Promise.withResolvers<void>()
   let blockNextProfile = true
-  let blockFollowProbe = false
   account.organizationID = locked
   account.version = "v-fence-1"
   scenario = {
@@ -1296,20 +1294,7 @@ try {
     return {}
   }
   scenario = {
-    authStatus: async () => {
-      // Intercept specifically the queued follow-up authStatus probe (after v-fence-2 has published).
-      if (blockFollowProbe && control!.data()?.profile.accountVersion === "v-fence-2") {
-        blockFollowProbe = false
-        await holdFollowProbe.promise
-        return {
-          authenticated: true,
-          organizationID: locked,
-          server: "uts",
-          uts: { state: "signed_in", displayName: "Test User", version: "v-fence-stale" },
-        }
-      }
-      return managed()
-    },
+    authStatus: managed,
     profile: async () => {
       if (blockNextProfile) {
         blockNextProfile = false
@@ -1320,24 +1305,24 @@ try {
     balance: async () => ({ balance: 4.25, accountVersion: account.version }),
   }
   await startSwitch("Beta Team")
+  // An external provider.updated observes v-fence-stale while postSwitchRefresh is held.
+  account.organizationID = locked
+  account.version = "v-fence-stale"
   for (const listener of listeners) listener({ location: { directory: "/repo" } })
   await settle()
-  blockFollowProbe = true
-  holdSwitchRead.resolve()
-  await settle()
-  assert.equal(control!.data()?.profile.accountVersion, "v-fence-2", "post-switch refresh published v-fence-2")
-  assert.equal(blockFollowProbe, false, "queued follow-up probe entered flight before manual refresh")
-  // Now a newer manual refresh publishes v-fence-3 while the queued follow-up probe is still in flight.
+  // Before postSwitchRefresh resolves, a newer manual refresh publishes v-fence-3 (bumping applied/published).
   account.organizationID = beta
   account.version = "v-fence-3"
-  const callsBeforeStaleFollow = profileCalls
+  const callsBeforeManual = profileCalls
   control!.refresh()
   await settle()
   const callsAfterManual = profileCalls
-  assert.equal(callsAfterManual, callsBeforeStaleFollow + 1, "manual refresh published v-fence-3")
-  holdFollowProbe.resolve()
+  assert.equal(callsAfterManual, callsBeforeManual + 1, "manual refresh published v-fence-3")
+  assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "manual refresh won")
+  // Now release the old postSwitchRefresh: its retained v-fence-stale observation is fenced and dropped.
+  holdSwitchRead.resolve()
   await settle()
-  assert.equal(profileCalls, callsAfterManual, "stale queued follow-up probe was fenced and triggered no extra refresh")
+  assert.equal(profileCalls, callsAfterManual, "stale retained observation was fenced and triggered no extra refresh")
   assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "newer manual publication stays intact")
 } finally {
   dispose()

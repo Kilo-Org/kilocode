@@ -191,3 +191,49 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
     await rm(parent, { recursive: true, force: true })
   }
 })
+
+test("rememberPolicy and cachePolicy reuse an existing policy_revocations backend across account backend migration", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-policy-backend-"))
+  const dir = join(parent, "account")
+  const keyringItems = memoryKeyring()
+  const fileItems = memoryKeyring()
+  const grant = grantFor("sub-a")
+  const policy = { ...grantFor("sub-a"), org: randomUUID() }
+  const fileStore = (_dir: string, env: Environment, handle: string) => fileItems.factory(env, handle)
+  try {
+    // 1. Account starts on file custody and journals the policy grant there.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant })
+        await store.rememberPolicy(policy)
+      },
+      keyringItems.factory,
+      "file",
+      fileStore,
+    )
+    expect(fileItems.items.get("development:" + policy.sid)).toBe(policy.refresh)
+    expect(keyringItems.items.has("development:" + policy.sid)).toBe(false)
+
+    // 2. Account migrates to keyring custody; caching the already-journaled sid reuses its file backend
+    //    without writing a duplicate secret into keyring.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant, policy })
+        await store.cachePolicy(policy)
+        expect(await store.cachedPolicy(policy.org, grant, signal)).toEqual(policy)
+      },
+      keyringItems.factory,
+      "keyring",
+      fileStore,
+    )
+    expect(fileItems.items.get("development:" + policy.sid)).toBe(policy.refresh)
+    expect(keyringItems.items.has("development:" + policy.sid)).toBe(false)
+  } finally {
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
+  }
+})

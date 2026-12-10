@@ -131,7 +131,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let activeRefresh: Promise<void> | undefined
   let statusRefreshEpoch = 0
   let postSwitchRefresh: number | undefined
-  let pendingStatusRefresh = false
+  let pendingStatus: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
   let visibility = 0
   let visible = false
   let watchingOffer = false
@@ -236,7 +236,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     // An explicit refresh owns publication over every probe dispatched before it.
     if (manual) applied = ++observation
     const run = (async () => {
-      let followUp = false
+      let deferred: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
       try {
         const { next, current } = await readSnapshot()
         if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
@@ -249,27 +249,29 @@ export function createProfile(v2: V2 = useV2()): Profile {
         }
         if (postSwitchRefresh === read) {
           postSwitchRefresh = undefined
-          followUp = pendingStatusRefresh
-          pendingStatusRefresh = false
+          deferred = pendingStatus
+          pendingStatus = undefined
         }
       }
-      if (followUp && !disposed && !signingOut && auth() === phase) {
-        // Re-check once through the same observation/generation fence as provider.updated: same-switch events
-        // become a no-op, newer external changes refresh once, and stale probes never overwrite newer state.
-        const followRead = readGeneration
-        const token = ++observation
-        const current = await authStatus().catch(() => undefined)
-        if (!current || disposed || followRead < published || token <= applied || auth() !== phase || signingOut) return
-        applied = token
-        noteIssuer(current)
-        await applyAccountStatus(current)
+      if (
+        deferred &&
+        !disposed &&
+        !signingOut &&
+        auth() === phase &&
+        deferred.read >= published &&
+        deferred.token === applied
+      ) {
+        // Apply the retained fenced observation directly with no redundant authStatus RPC: same-switch
+        // readings become a no-op, while a newer external change triggers one clean follow-up refresh.
+        noteIssuer(deferred.status)
+        await applyAccountStatus(deferred.status)
       }
     })()
     activeRefresh = run
     return run
   }
 
-  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus) => {
+  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus, observed?: { read: number; token: number }) => {
     const action = accountAction(data(), current, held, profileStatus())
     held = action === "hold"
     updateOffer(current)
@@ -282,7 +284,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     }
     if (action === "clear") publish(null)
     if (action === "refresh" && postSwitchRefresh !== undefined && refreshing === postSwitchRefresh) {
-      pendingStatusRefresh = true
+      if (observed) pendingStatus = { status: current, read: observed.read, token: observed.token }
       return
     }
     ++statusRefreshEpoch
@@ -306,7 +308,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
           if (disposed || read < published || token <= applied || auth() !== phase || signingOut) return
           applied = token
           noteIssuer(current)
-          return applyAccountStatus(current)
+          return applyAccountStatus(current, { read, token })
         })
         .catch(v2.report)
     }),
@@ -333,7 +335,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (disposed || showing !== visibility || read < published || token <= applied) return
       applied = token
       noteIssuer(current)
-      await applyAccountStatus(current)
+      await applyAccountStatus(current, { read, token })
     } catch (error) {
       if (!disposed && showing === visibility && read >= published && token > applied) v2.report(error)
     } finally {

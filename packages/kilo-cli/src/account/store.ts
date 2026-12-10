@@ -384,11 +384,17 @@ function credentialStore(
     // in-flight browser authorization can journal its grant before any publish attempts the store lock.
     using journal = openDatabase(metadataPath, { readwrite: true, create: false })
     journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
-    const backend = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
-    const inserted = journal.run(
-      "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
-      [sid, backend, publicationVersion ?? null],
-    ).changes
+    const existing = Revocations.parse(journal.query("SELECT * FROM policy_revocations WHERE handle = ?").all(sid)).at(
+      0,
+    )
+    const backend =
+      existing?.backend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const inserted = existing
+      ? 0
+      : journal.run(
+          "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
+          [sid, backend, publicationVersion ?? null],
+        ).changes
     const item = factoryFor(journal)(backend)(env, sid)
     if (inserted || (await item.read()) !== refresh) await item.write(refresh)
     journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])

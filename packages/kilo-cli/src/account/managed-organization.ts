@@ -117,6 +117,8 @@ export async function verifyPolicy(
     os: policyOs,
   })
   sig.throwIfAborted()
+  // If the bearer expired in transit, never evict or revoke the cached refresh grant; surface transient unavailable.
+  if (Date.now() >= token.expiresAt) throw organizationRefusal("unavailable", "policy_unavailable")
   if (result.status === "unavailable" && result.reason === "authorization") {
     if (fromCache) {
       oauth.forget(policy.refresh)
@@ -124,8 +126,7 @@ export async function verifyPolicy(
     }
     throw organizationRefusal("unavailable", "policy_unavailable")
   }
-  if (Date.now() >= token.expiresAt || result.status !== "ok")
-    throw organizationRefusal("unavailable", "policy_unavailable")
+  if (result.status !== "ok") throw organizationRefusal("unavailable", "policy_unavailable")
   if (enrollment?.managed && !result.entry.policy.managed) {
     if (fromCache) throw new ManagedAccountError("inactive")
     throw organizationRefusal("unavailable", "policy_unavailable")
