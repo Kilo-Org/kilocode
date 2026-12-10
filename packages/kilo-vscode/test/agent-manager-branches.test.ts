@@ -72,4 +72,40 @@ describe("branch list blockers", () => {
     })
     expect(healthy.posts.at(-1)).not.toHaveProperty("errorCode")
   })
+
+  it("includes worktreeId and silentError when import rollback fails after adding a worktree", async () => {
+    const posts: AgentManagerOutMessage[] = []
+    const host = {
+      manager: () => ({
+        repo: "/repo/main",
+        createWorktree: async () => ({ branch: "feat", path: "/repo/.kilo/worktrees/feat", parentBranch: "main" }),
+        removeWorktree: async () => {
+          throw new Error("rollback failed")
+        },
+      }),
+      state: () => ({
+        addWorktree: () => ({ id: "wt-import-1" }),
+        removeWorktree: () => [],
+      }),
+      post: (message: AgentManagerOutMessage) => posts.push(message),
+      push: () => {},
+      setup: async () => {},
+      session: async () => null,
+      register: () => {},
+      ready: () => {},
+      log: () => {},
+    } as unknown as WorktreeImporterHost
+
+    await new WorktreeImporter(host).branch("feat", "p1")
+
+    const errorSetup = posts.find((m) => m.type === "agentManager.worktreeSetup" && m.status === "error")
+    expect(errorSetup).toMatchObject({
+      type: "agentManager.worktreeSetup",
+      projectId: "p1",
+      status: "error",
+      worktreeId: "wt-import-1",
+      silentError: true,
+    })
+    expect(posts.at(-1)).toMatchObject({ type: "agentManager.importResult", projectId: "p1", success: false })
+  })
 })

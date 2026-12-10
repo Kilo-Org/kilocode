@@ -217,7 +217,13 @@ export class WorktreeStateManager {
       createdAt: new Date().toISOString(),
     }
     if (params.remote) wt.remote = params.remote
-    if (params.groupId) wt.groupId = params.groupId
+    if (params.groupId) {
+      wt.groupId = params.groupId
+      // Earlier siblings may already have been moved while this checkout was in progress.
+      const sibling = this.getWorktrees().find((item) => item.groupId === params.groupId)
+      if (sibling?.pinned) wt.pinned = true
+      if (sibling?.sectionId) wt.sectionId = sibling.sectionId
+    }
     if (params.label) wt.label = params.label
     if (params.branchOwned !== undefined) wt.branchOwned = params.branchOwned
     this.worktrees.set(id, wt)
@@ -601,12 +607,7 @@ export class WorktreeStateManager {
     const sec: Section = { id, name, color, order, collapsed: false }
     this.sections.set(id, sec)
     this.worktreeOrder.push(id)
-    if (worktreeIds) {
-      for (const wtId of worktreeIds) {
-        const wt = this.worktrees.get(wtId)
-        if (wt) wt.sectionId = id
-      }
-    }
+    if (worktreeIds) this.assignSection(worktreeIds, id)
     this.setNormalizedWorktreeOrder(this.worktreeOrder)
     this.log(`Added section ${id}: "${name}"`)
     void this.save()
@@ -674,22 +675,17 @@ export class WorktreeStateManager {
   }
 
   moveToSection(worktreeIds: string[], sectionId: string | null): void {
-    // Expand to include all multi-version siblings (same groupId)
-    const expanded = new Set(worktreeIds)
-    for (const wtId of worktreeIds) {
-      const wt = this.worktrees.get(wtId)
-      if (!wt?.groupId) continue
-      for (const sibling of this.worktrees.values()) {
-        if (sibling.groupId === wt.groupId) expanded.add(sibling.id)
-      }
-    }
-    for (const wtId of expanded) {
-      const wt = this.worktrees.get(wtId)
-      if (!wt) continue
-      wt.sectionId = sectionId ?? undefined
-    }
+    this.assignSection(worktreeIds, sectionId ?? undefined)
     this.setNormalizedWorktreeOrder(this.worktreeOrder)
     void this.save()
+  }
+
+  private assignSection(ids: string[], sectionId: string | undefined) {
+    const groups = new Set(ids.map((id) => this.worktrees.get(id)?.groupId))
+    const selected = new Set(ids)
+    for (const wt of this.worktrees.values()) {
+      if (selected.has(wt.id) || (wt.groupId && groups.has(wt.groupId))) wt.sectionId = sectionId
+    }
   }
 
   // ---------------------------------------------------------------------------

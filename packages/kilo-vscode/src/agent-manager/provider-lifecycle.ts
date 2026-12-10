@@ -105,8 +105,16 @@ export interface LifecycleHost {
     id: string,
     timing?: Timing,
     model?: { providerID: string; modelID: string; variant?: string },
+    requestId?: string,
+    groupId?: string,
   ) => Promise<SessionInfo | null>
-  notifyReady: (sessionId: string, result: CreateWorktreeResult, worktreeId?: string) => void
+  notifyReady: (
+    sessionId: string,
+    result: CreateWorktreeResult,
+    worktreeId?: string,
+    background?: boolean,
+    requestId?: string,
+  ) => void
   abort: (sessionIds: string[]) => Promise<void>
   push: () => void
   register: (sessionId: string, dir: string) => void
@@ -154,7 +162,7 @@ export async function createLifecycleWorktree(
       await host.runSetup(created.result.path, created.result.branch, created.worktree.id, early)
       timing.mark("setup")
     },
-    () => host.createSession(created.result.path, created.result.branch, created.worktree.id, timing),
+    () => host.createSession(created.result.path, created.result.branch, created.worktree.id, timing, undefined, opts.requestId),
   )
   const { session, ready } = prepared
   await prepared.done
@@ -189,7 +197,7 @@ export async function createLifecycleWorktree(
   host.register(session.id, created.result.path)
   timing.mark("state")
   // Push state before the webview receives the initial message so the worktree mapping exists.
-  host.notifyReady(session.id, created.result, created.worktree.id)
+  host.notifyReady(session.id, created.result, created.worktree.id, undefined, opts.requestId)
   timing.mark("ready")
   timing.end()
   host.log(`Created worktree ${created.worktree.id} with session ${session.id}`)

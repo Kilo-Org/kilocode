@@ -1,6 +1,7 @@
 import { createEffect, on } from "solid-js"
 import {
   focusQuestionOption,
+  hasDialog,
   hasPopup,
   hasQuestionOption,
   hasTextSelection,
@@ -238,7 +239,7 @@ export function createChatFocus(deps: {
     if ((!force && (!document.hasFocus() || deps.term())) || deps.history() || deps.review()) return
     // A focused diff viewport keeps focus; delayed prompt recovery must not steal it.
     if (!force && ownsFocusRegion()) return
-    if (hasPopup()) return
+    if (hasPopup() || hasDialog()) return
     if (preservesTextFocus(document.activeElement) || (!force && isTextControl(document.activeElement))) return
     if (!force && document.activeElement?.matches('[role="tab"]')) return
     if (!force && document.activeElement?.closest('[data-component="question-dock"]')) return

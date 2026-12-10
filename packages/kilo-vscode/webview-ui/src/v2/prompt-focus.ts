@@ -1,6 +1,7 @@
 // Prompt focus restoration and keep-alive slot activation handling for PromptInput.
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js"
 import {
+  hasDialog,
   hasPopup,
   hasQuestionOption,
   hasTextSelection,
@@ -43,6 +44,7 @@ export function bindPromptFocus(opts: {
     const allowed = () => {
       const el = opts.input()
       if (disposed || !opts.viewActive() || !el?.isConnected) return false
+      if (hasDialog()) return false
       if (force) return true
       const active = document.activeElement
       if (ownsFocusRegion(active) || (active !== el && isTextControl(active))) return false
