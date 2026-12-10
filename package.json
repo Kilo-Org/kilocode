@@ -327,9 +327,9 @@
     "gitlab-ai-provider@6.12.1": "patches/gitlab-ai-provider@6.12.1.patch",
     "@gitlab/gitlab-ai-provider@3.6.0": "patches/@gitlab%2Fgitlab-ai-provider@3.6.0.patch",
     "@ai-sdk/openai-compatible@2.0.54": "patches/@ai-sdk%2Fopenai-compatible@2.0.54.patch",
-    "@ai-sdk/google@3.0.86": "patches/@ai-sdk%2Fgoogle@3.0.86.patch",
     "@ai-sdk/groq@3.0.45": "patches/@ai-sdk%2Fgroq@3.0.45.patch",
-    "babel-plugin-module-resolver@5.0.2": "patches/babel-plugin-module-resolver@5.0.2.patch"
+    "babel-plugin-module-resolver@5.0.2": "patches/babel-plugin-module-resolver@5.0.2.patch",
+    "@ai-sdk/google@3.0.152": "patches/@ai-sdk%2Fgoogle@3.0.152.patch"
   },
   "version": "7.8.44",
   "peerDependencies": {}
