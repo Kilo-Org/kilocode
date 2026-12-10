@@ -36,9 +36,11 @@ import {
   flagsOf,
   organizationPolicySnapshot,
   organizationPolicyState,
+  refreshOrganizationPolicy,
   shellKind,
   subscribeOrganizationPolicy,
   statements,
+  type OrganizationPolicySnapshot,
 } from "../src/gateway/organization-policy"
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 
@@ -1083,45 +1085,54 @@ describe("organization permission policy", () => {
     ),
   )
 
-  it.live("keeps BYOK providers during an in-flight refresh of the same organization, then evicts on failure", () =>
+  it.live("refreshes a verified policy before expiry without dropping BYOK, keeps valid policy on transient error, and fails closed on 401", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const start = Date.now()
         setSystemTime(start)
         const directory = `/tmp/kilo-org-policy-refresh-${crypto.randomUUID()}`
-        const entered = Promise.withResolvers<void>()
-        const gate = Promise.withResolvers<void>()
+        const scheduled: (() => void)[] = []
+        const realSetTimeout = globalThis.setTimeout
+        const realClearTimeout = globalThis.clearTimeout
+        const fakeTimers = new Set<object>()
+        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
+            scheduled.push(fn)
+            const handle = { unref() {} }
+            fakeTimers.add(handle)
+            return handle as unknown as ReturnType<typeof setTimeout>
+          }
+          return realSetTimeout(fn, ms)
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+          realClearTimeout(id)
+        }) as typeof clearTimeout
         let hits = 0
+        const thirdDone = Promise.withResolvers<void>()
         const server = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
           async fetch() {
             hits++
             if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
-            entered.resolve()
-            await gate.promise
-            return new Response("failed", { status: 500 })
+            if (hits === 2) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            if (hits === 3) {
+              thirdDone.resolve()
+              return new Response("transient", { status: 500 })
+            }
+            return new Response("denied", { status: 401 })
           },
         })
         try {
           let reloads = 0
-          let transform: ((editor: never) => void) | undefined
-          const hooks: ((event: never) => Effect.Effect<void>)[] = []
           const ctx = {
             location: { directory },
             provider: {
-              transform: (fn: (editor: never) => void) => {
-                transform = fn
-                return Effect.void
-              },
+              transform: () => Effect.void,
               reload: () => Effect.sync(() => reloads++),
             },
-            permission: {
-              hook: (_name: string, fn: (event: never) => Effect.Effect<void>) => {
-                hooks.push(fn)
-                return Effect.void
-              },
-            },
+            permission: { hook: () => Effect.void },
             session: { hook: () => Effect.void },
             event: { subscribe: () => Stream.never },
           }
@@ -1139,29 +1150,45 @@ describe("organization permission policy", () => {
           yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
             Effect.provideService(ManagedAccount, account),
           )
-          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
-          const hook = hooks.at(0)
-          if (!hook) throw new Error("expected a permission hook")
-          setSystemTime(start + 301_000)
+          const initial = organizationPolicySnapshot(directory)
+          expect(initial).toMatchObject({ state: "active", organizationID: orgA })
+          expect(scheduled.length).toBe(1)
           const baseline = reloads
-          const fiber = yield* hook(read() as never).pipe(Effect.forkScoped)
-          yield* Effect.promise(() => entered.promise)
+
+          // 1. Pre-expiry renewal extends expiresAt without reloading/evicting BYOK providers.
+          const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsubRenew = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
+          setSystemTime(start + 270_000)
+          scheduled.shift()?.()
+          const next = yield* Effect.promise(() => renewed.promise)
+          unsubRenew()
+          expect(next).toMatchObject({ state: "active", organizationID: orgA })
+          if (initial.state !== "active" || next.state !== "active") throw new Error("expected active")
+          expect(next.expiresAt!).toBeGreaterThan(initial.expiresAt!)
           expect(reloads).toBe(baseline)
+          expect(scheduled.length).toBe(1)
+
+          // 2. Transient 500 before expiry preserves the still-valid snapshot without premature outage.
+          setSystemTime(start + 540_000)
+          const transientTimer = scheduled.shift()
+          transientTimer?.()
+          yield* Effect.promise(() => thirdDone.promise)
+          yield* refreshOrganizationPolicy(directory)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
-          gate.resolve()
-          yield* Fiber.await(fiber)
-          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+
+          // 3. Definitive 401 before expiry fails closed immediately and reloads providers.
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsubDenied = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
+          transientTimer?.()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsubDenied()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
           expect(reloads).toBeGreaterThan(baseline)
-          if (!transform) throw new Error("expected a provider transform")
-          const removed: string[] = []
-          transform({
-            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
-            remove: (id: string) => removed.push(id),
-          } as never)
-          expect(removed).toEqual(["openai"])
         } finally {
+          globalThis.setTimeout = realSetTimeout
+          globalThis.clearTimeout = realClearTimeout
           setSystemTime()
-          gate.resolve()
           server.stop(true)
         }
       }),

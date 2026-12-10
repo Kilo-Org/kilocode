@@ -1766,7 +1766,7 @@ test("organization serves the warm cached handle without the store lock and relo
   const next = randomUUID()
   store.seed({ phase: "active", grant, policy: { ...grantFor(), org: next } })
   expect(await account.organization()).toBe(next)
-  expect(runs).toBeGreaterThan(0)
+  expect(runs).toBe(1)
   runs = 0
   expect(await account.organization()).toBe(next)
   expect(runs).toBe(0)

@@ -693,8 +693,9 @@ export function createManagedAccount(
     }
     const warm = cachedFor(live)
     if (warm) return { done: true, org: warm.policy?.org ?? null }
+    const afterLookup = cached
     const { oauth, record, meta } = await snapshot(signal)
-    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
+    if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
     if (meta.revoking || record?.phase !== "active") return { done: true, org: null }
     if (meta.handle === live.handle && cached === undefined)
       cached = activeAccount(oauth, record.grant, meta.handle, record.policy)

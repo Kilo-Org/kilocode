@@ -310,6 +310,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     let generation = 0
     let closed = false
     let loading: string | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clearTimer = () => {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+    }
     // One load at a time. A later load used to bump `generation` and exit early, letting a consumer that awaited
     // it evaluate against the snapshot of the previous selection; the semaphore makes every load settle `current`
     // for the selection it read before it returns.
@@ -319,19 +325,36 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       for (const listener of listeners.get(directory) ?? []) listener(next)
     }
 
+    const scheduleRefresh = (next: OrganizationPolicySnapshot) => {
+      clearTimer()
+      if (closed || (next.state !== "active" && next.state !== "disabled") || next.expiresAt === undefined) return
+      const remaining = next.expiresAt - Date.now()
+      if (remaining < 4_000) return
+      const lead = Math.min(30_000, Math.max(1_000, Math.floor(remaining / 4)))
+      const delay = remaining - lead
+      if (delay < 1_000) return
+      timer = setTimeout(() => {
+        timer = undefined
+        if (!closed) run(refreshBeforeExpiry(next.organizationID, next.accountVersion))
+      }, delay)
+      timer.unref?.()
+    }
+
     const publish = (next: OrganizationPolicySnapshot) =>
       Effect.gen(function* () {
         const changed = JSON.stringify(current) !== JSON.stringify(next)
         // The first publication is a change even when it lands on the `personal` default: a consumer that read
         // the pre-plugin default before this plugin started must restart against the settled policy.
         const first = !snapshots.has(directory)
+        const prevBlocked = byokBlocked(current)
         current = next
         snapshots.set(directory, next)
+        scheduleRefresh(next)
         if (first || changed) notify(next)
-        // A newly applied (or lifted) BYOK restriction reshapes the provider inventory before work continues.
-        if (changed) yield* ctx.provider.reload()
+        // Only reshape the provider inventory when BYOK availability changes or a non-verified state settles;
+        // routine pre-expiry renewals of an unchanged policy must not drop providers mid-session.
+        if (changed && (prevBlocked !== byokBlocked(next) || next.state === "unavailable")) yield* ctx.provider.reload()
       })
-
     const failClosed = (organizationID: string | null, accountVersion: string | null) =>
       publish({ state: "unavailable", organizationID, accountVersion })
 
@@ -421,22 +444,24 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
 
     // One verified policy read for a fenced generation: the snapshot it settles on, `unavailable` on every
     // failure to prove the token and the policy still belong to the live selection.
+    type FetchOutcome = { readonly snapshot: OrganizationPolicySnapshot; readonly transient: boolean }
+
     const fetchSnapshot = (gen: number, key: string, organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
         const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
-        const fail = (reason: string) =>
+        const fail = (reason: string, transient = false) =>
           Effect.gen(function* () {
             yield* warn("fetch", reason)
-            return blocked
+            return { snapshot: blocked, transient } satisfies FetchOutcome
           })
         if (!account.policyToken) return yield* fail("mint_unavailable")
         const minted = yield* attempt((signal) => account.policyToken!(signal))
-        if (gen !== generation) return blocked
-        if (!minted.ok) return yield* fail("mint_failed")
+        if (gen !== generation) return { snapshot: blocked, transient: false } satisfies FetchOutcome
+        if (!minted.ok) return yield* fail("mint_failed", true)
         const token = minted.value
         if (token.organization !== organizationID || token.accountVersion !== accountVersion)
           return yield* fail("mint_failed")
-        if (Date.now() >= token.expiresAt) return yield* fail("expired_in_transit")
+        if (Date.now() >= token.expiresAt) return yield* fail("expired_in_transit", true)
         const result = yield* Effect.promise(() =>
           client.get(
             {
@@ -451,14 +476,14 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
             true,
           ),
         )
-        if (gen !== generation) return blocked
+        if (gen !== generation) return { snapshot: blocked, transient: false } satisfies FetchOutcome
         if (!(yield* stillLive(organizationID, accountVersion))) return yield* fail("still_live_failed")
         if (!result || result.status !== "ok")
-          return yield* fail(result ? `policy_${result.reason}` : "policy_failed")
+          return yield* fail(result ? `policy_${result.reason}` : "policy_failed", result?.reason === "transport")
         const policy = result.entry.policy
         const validatedAt = result.entry.validatedAt
         const expiresAt = Math.min(token.expiresAt, validatedAt + policy.max_age_seconds * 1000)
-        if (Date.now() >= expiresAt) return yield* fail("expired_in_transit")
+        if (Date.now() >= expiresAt) return yield* fail("expired_in_transit", true)
         const flags = flagsOf(policy)
         const settled: OrganizationPolicySnapshot = {
           state: policy.managed ? "active" : "disabled",
@@ -470,40 +495,56 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           validatedAt,
           expiresAt,
         }
-        return settled
+        return { snapshot: settled, transient: false } satisfies FetchOutcome
       })
 
-    const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
+    const refreshBeforeExpiry = (organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
+        if (closed) return
+        const gen = generation
         const same =
           (current.state === "active" || current.state === "disabled") &&
           current.organizationID === organizationID &&
           current.accountVersion === accountVersion
-        const lead =
-          same && current.state !== "personal" && current.state !== "unavailable"
-            ? Math.min(30_000, Math.floor(current.policy.max_age_seconds * 250))
-            : 0
+        if (!same) return
+        const key = `${organizationID}:${accountVersion}`
+        if (loading === key) return
+        loading = key
+        const outcome = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
+        if (gen !== generation || closed) return
+        loading = undefined
+        if (outcome.snapshot.state !== "unavailable") {
+          yield* publish(outcome.snapshot)
+          return
+        }
+        // Keep an unexpired verified snapshot across a transient pre-expiry transport error; definitive
+        // failures (authorization, invalid response, selection change) and expired snapshots fail closed.
+        if (!outcome.transient || current.expiresAt === undefined || Date.now() >= current.expiresAt) {
+          yield* publish(outcome.snapshot)
+        }
+      }).pipe(
+        Effect.catchCause(() => Effect.void),
+        semaphore.withPermits(1),
+      )
+
+    const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
+      Effect.gen(function* () {
         const fresh =
-          same &&
-          current.state !== "personal" &&
-          current.state !== "unavailable" &&
-          (current.expiresAt === undefined || Date.now() < current.expiresAt - lead)
-        // `unavailable` never short-circuits: every load may retry it. A verified snapshot refreshes
-        // proactively before expiry so active sessions stay valid without dropping BYOK providers.
+          (current.state === "active" || current.state === "disabled") &&
+          current.organizationID === organizationID &&
+          current.accountVersion === accountVersion &&
+          (current.expiresAt === undefined || Date.now() < current.expiresAt)
+        // `unavailable` never short-circuits: every load may retry it. A verified snapshot serves until expiry.
         if (fresh) return
         const key = `${organizationID}:${accountVersion}`
         if (loading === key) return
         loading = key
-        // Fail closed from the moment the organization is known until its policy verifies — except when this
-        // load only refreshes an expired snapshot of the same organization/version: that snapshot stays in
-        // place during the fetch (no provider reload/eviction mid-refresh), because every consumer serializes
-        // behind this load's semaphore and `byokBlocked`/`evaluate` already treat an expired snapshot as
-        // blocked. A failed refresh publishes `unavailable` below, which reloads (evicting BYOK) at once.
-        if (!same) yield* failClosed(organizationID, accountVersion)
-        const next = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
+        // Fail closed from the moment the organization is known until its policy verifies.
+        yield* failClosed(organizationID, accountVersion)
+        const outcome = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
         if (gen !== generation) return
         loading = undefined
-        yield* publish(next)
+        yield* publish(outcome.snapshot)
       })
 
     const load = Effect.gen(function* () {
@@ -544,6 +585,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         closed = true
         generation++
         loading = undefined
+        clearTimer()
         unsubscribe?.()
         if (refreshers.get(directory) === refresh) refreshers.delete(directory)
         if (snapshots.get(directory) === current) snapshots.delete(directory)
