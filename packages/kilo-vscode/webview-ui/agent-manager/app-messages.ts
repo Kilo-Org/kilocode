@@ -3,6 +3,7 @@
  * the JSX; these functions only apply a host message to the app state they were given.
  */
 import type { Accessor } from "solid-js"
+import { isPanelLaunch } from "./launch-focus"
 import type {
   AgentManagerImportResultMessage,
   AgentManagerKeybindingsMessage,
@@ -16,8 +17,7 @@ import type {
   ManagedSessionState,
   SessionInfo,
 } from "../src/types/messages/agent-manager"
-import type { SetupState } from "./project/progress"
-import { clearMultiVersionBusy, markMultiVersionBusy, updateSetup } from "./project/progress"
+import { clearMultiVersionBusy, markMultiVersionBusy, reservePending, updateSetup } from "./project/progress"
 import type { QuickCreate } from "./quick-create"
 import { LOCAL } from "./navigate"
 import { isCurrent } from "./project/message-ownership"
@@ -33,9 +33,12 @@ export function applyRepoInfo(
 export function applySetupMessage(
   msg: AgentManagerWorktreeSetupMessage,
   deps: {
-    setup: () => SetupState
-    setSetup: (state: SetupState | ((prev: SetupState) => SetupState)) => void
+    showError: (msg: AgentManagerWorktreeSetupMessage) => void
     creation: { setup: (msg: AgentManagerWorktreeSetupMessage) => void }
+    /** Focus guard: returns false when the user moved on or opened a dialog during checkout. */
+    shouldFocus?: (requestId: string | undefined) => boolean
+    /** Clear the armed launch matching `requestId` when its creation errors out. */
+    onError?: (requestId: string | undefined) => void
     /** A quick create in flight, which has no dialog to explain a setup blocker. */
     quick?: QuickCreate
     /** Open the dialog for a blocker reported by a quick create from another webview. */
@@ -55,46 +58,39 @@ export function applySetupMessage(
     openTerminalWorktree: (projectId: string, worktreeId: string) => void
   },
 ) {
-  if (quickCreateBlocked(msg, deps.quick, deps.openBlocked, deps.currentProjectId())) return
-  if (!msg.terminalId) deps.creation.setup(msg)
-  const store = msg.projectId ? deps.ensure(msg.projectId) : deps.active()
-  const previous = deps.setup()
-  const next = updateSetup(store, previous, msg, deps.currentProjectId(), deps.selection())
-  if (next !== previous) {
-    deps.setSetup(next)
-    if (next.active && next.error)
-      globalThis.setTimeout(
-        () => deps.setSetup((current) => (current === next ? { active: false, message: "" } : current)),
-        3000,
-      )
+  updateSetup(msg.projectId ? deps.ensure(msg.projectId) : deps.active(), msg)
+  if (msg.background) return
+  if (quickCreateBlocked(msg, deps.quick, deps.openBlocked, deps.currentProjectId())) {
+    deps.onError?.(msg.requestId)
+    return
   }
-  if (msg.status === "ready" && msg.terminalId && msg.projectId && msg.worktreeId) {
+  if (msg.status === "error") {
+    if (!msg.groupId) deps.onError?.(msg.requestId)
+    deps.creation.setup(msg)
+    if (!msg.silentError) deps.showError(msg)
+    return
+  }
+  if (msg.status !== "ready" || (!msg.sessionId && !msg.terminalId)) return
+  if (deps.shouldFocus && !deps.shouldFocus(msg.requestId)) {
+    deps.creation.setup({ ...msg, status: "error" })
+    return
+  }
+  if (msg.terminalId && msg.projectId && msg.worktreeId) {
     deps.openTerminalWorktree(msg.projectId, msg.worktreeId)
     return
   }
-  if (!deps.isActivePayload(msg.projectId)) return
-  // The new worktree takes the selection: the context it leaves remembers its tab before the new session replaces a
-  // main terminal tab (the main surface drops the terminal once a session becomes the current one).
-  const leave = (worktree: string | null | undefined) => {
-    if (worktree && deps.selection() !== worktree) deps.saveTabMemory()
-  }
-  if (msg.status === "ready" && msg.sessionId) {
-    const worktree = msg.worktreeId ?? deps.managedSessions().find((session) => session.id === msg.sessionId)?.worktreeId
-    leave(worktree)
-    deps.selectSession(msg.sessionId)
-    if (worktree) deps.setSelection(worktree)
-    deps.evictLocal(msg.sessionId)
-    deps.requestChatFocus(true)
-    return
-  }
-  if (msg.status !== "ready" && msg.status !== "error") {
-    leave(msg.worktreeId)
-    if (msg.worktreeId) deps.setSelection(msg.worktreeId)
-    deps.setReviewActive(false)
-  }
+  deps.creation.setup(msg)
+  if (!msg.sessionId || !deps.isActivePayload(msg.projectId)) return
+  const worktree = msg.worktreeId ?? deps.managedSessions().find((session) => session.id === msg.sessionId)?.worktreeId
+  if (worktree && deps.selection() !== worktree) deps.saveTabMemory()
+  deps.selectSession(msg.sessionId)
+  if (worktree) deps.setSelection(worktree)
+  deps.setReviewActive(false)
+  deps.evictLocal(msg.sessionId)
+  deps.requestChatFocus(true)
 }
 
-/** True when a quick create hit a setup blocker; the dialog then replaces the transient overlay. */
+/** True when a quick create hit a setup blocker explained by the dialog. */
 function quickCreateBlocked(
   msg: AgentManagerWorktreeSetupMessage,
   quick: QuickCreate | undefined,
@@ -109,7 +105,7 @@ function quickCreateBlocked(
     }
     // A quick create from another webview names a request but has no marker in this one.
     const project = msg.projectId ?? currentProjectId
-    if (msg.requestId && openBlocked && project) {
+    if (msg.requestId && !isPanelLaunch(msg.requestId) && openBlocked && project) {
       openBlocked(project)
       return true
     }
@@ -120,7 +116,7 @@ function quickCreateBlocked(
   // A terminal message for this request ends the marker. A ready message may come from the session
   // stage without the request ID, so its project is enough; an error never clears another request.
   if (mine && msg.status !== "creating") quick.done()
-  else if (msg.status === "ready" && (msg.projectId === quick.project || msg.projectId === undefined)) quick.done()
+  else if (!msg.requestId && msg.status === "ready" && (msg.projectId === quick.project || msg.projectId === undefined)) quick.done()
   return false
 }
 
@@ -210,12 +206,23 @@ export function applyKeybindings(msg: AgentManagerKeybindingsMessage, set: (valu
 
 export function applyMultiVersion(
   msg: AgentManagerMultiVersionProgressMessage,
-  deps: { creation: { abandon: (projectId?: string) => void }; ensure: (projectId: string) => ProjectStore; active: () => ProjectStore },
+  deps: {
+    creation: { abandon: (projectId?: string) => void }
+    onDone?: (requestId: string | undefined) => void
+    ensure: (projectId: string) => ProjectStore
+    active: () => ProjectStore
+  },
 ) {
-  if (msg.status === "done") deps.creation.abandon(msg.projectId)
-  if (msg.status === "done" && msg.groupId) {
-    clearMultiVersionBusy(msg.projectId ? deps.ensure(msg.projectId) : deps.active(), msg.groupId)
+  const store = msg.projectId ? deps.ensure(msg.projectId) : deps.active()
+  if (msg.status === "creating" && msg.pending?.length) {
+    reservePending(store, msg.pending, msg.groupId)
+    return
   }
+  if (msg.status === "done") {
+    deps.creation.abandon(msg.projectId)
+    if (msg.requestId) deps.onDone?.(msg.requestId)
+  }
+  if (msg.status === "done" && msg.groupId) clearMultiVersionBusy(store, msg.groupId)
 }
 
 export function applyMultiVersionReady(

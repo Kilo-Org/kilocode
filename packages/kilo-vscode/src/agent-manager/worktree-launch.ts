@@ -65,9 +65,13 @@ async function createTerminalWorktree(
   try {
     await host.runSetup(created.result.path, created.result.branch, created.worktree.id)
     const terminalId = await openTerminal(created.worktree.id)
-    // The checkout is usable even when the terminal router reports a launch error.
+    if (!terminalId) {
+      // The terminal router reports the failure; end setup without removing the usable checkout.
+      host.post({ ...message, status: "error", message: "", silentError: true })
+      return false
+    }
     host.post({ ...message, status: "ready", message: "Worktree ready", terminalId })
-    return terminalId !== undefined
+    return true
   } catch (error) {
     host.post({ ...message, status: "error", message: getErrorMessage(error) })
   }

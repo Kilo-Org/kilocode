@@ -21,7 +21,7 @@ function handlers(input: { project?: string; session?: string }) {
   return { value, revealed }
 }
 
-function state(input: { status: string; sessionId?: string; projectId?: string }): ExtensionMessage {
+function state(input: { status: string; sessionId?: string; projectId?: string; reveal?: boolean }): ExtensionMessage {
   return {
     type: "agentManager.browserState",
     browserId: "browser",
@@ -29,10 +29,22 @@ function state(input: { status: string; sessionId?: string; projectId?: string }
     projectId: input.projectId,
     status: input.status as "ready",
     errors: 0,
+    reveal: input.reveal ?? true,
   } as ExtensionMessage
 }
 
 describe("browser state reveal", () => {
+  test("does not switch back from the terminal on subsequent browser updates", () => {
+    const view = handlers({ project: "project", session: "session" })
+    view.value.browser(state({ status: "loading", projectId: "project" }))
+    expect(view.revealed.length).toBe(1)
+    // The user selects the terminal while the page is still loading.
+    for (const status of ["loading", "ready", "ready"]) {
+      view.value.browser(state({ status, projectId: "project", reveal: false }))
+    }
+    expect(view.revealed.length).toBe(1)
+  })
+
   test("reveals the panel for the shown session of the active project", () => {
     const test = handlers({ project: "project", session: "session" })
     test.value.browser(state({ status: "loading", projectId: "project" }))

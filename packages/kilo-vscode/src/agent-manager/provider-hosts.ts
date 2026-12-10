@@ -57,8 +57,16 @@ export interface ProviderHostsSource {
     model?: { providerID: string; modelID: string; variant?: string },
     agent?: string,
     boot?: CreationBoot,
+    requestId?: string,
+    groupId?: string,
   ): Promise<SessionInfo | null>
-  notifyWorktreeReady(sessionId: string, result: CreateWorktreeResult, worktreeId?: string): void
+  notifyWorktreeReady(
+    sessionId: string,
+    result: CreateWorktreeResult,
+    worktreeId?: string,
+    background?: boolean,
+    requestId?: string,
+  ): void
   interrupt(ids: readonly string[]): Promise<void>
   pushState(ctx?: ProjectContext): void
   registerWorktreeSession(sessionId: string, directory: string): void
@@ -166,8 +174,9 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     createOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     hasScript: () => p.getSetupScriptService()?.hasScript() ?? false,
     runSetup: (dir, branch, id, early) => p.runSetupScriptForWorktree(dir, branch, id, early),
-    createSession: (dir, branch, id, timing, model) => p.createSessionInWorktree(dir, branch, id, timing, model),
-    notifyReady: (sid, result, id) => p.notifyWorktreeReady(sid, result, id),
+    createSession: (dir, branch, id, timing, model, requestId, groupId) =>
+      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
+    notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),

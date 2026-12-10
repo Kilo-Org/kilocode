@@ -23,4 +23,4 @@ export type { TerminalTabState, TerminalStateControls, TerminalHandlerDeps } fro
 export { renderTerminalTab, renderTerminalLayer, renderSideTerminalLayer } from "./render"
 export { createSideTerminal } from "./side"
 export { SortableTerminalTab } from "./SortableTerminalTab"
-export { createAmbientSetup, hasSetupTerminal, keepTerminalStack, showTerminalStack } from "./ambient"
+export { createAmbientSetup, keepTerminalStack, showTerminalStack } from "./ambient"
