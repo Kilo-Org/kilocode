@@ -3,7 +3,7 @@
  * the delete confirmation on a selected worktree, focus recovery, and the new-task request of the chat.
  */
 import type { Setter } from "solid-js"
-import { blocksBrowserDefault } from "./chords"
+import { matchesHostChord, type HostChords } from "./chords"
 import { LOCAL } from "./navigate"
 
 export interface AppActionHandlers {
@@ -43,7 +43,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 export function bindAppKeys(opts: {
   handlers: AppActionHandlers
   openHistory: () => void
-  press: (event: KeyboardEvent) => void
+  chords: () => HostChords
   isDiffFocusTarget: (target: EventTarget | null) => boolean
   selection: () => string | null
   confirmWorktree: () => void
@@ -82,10 +82,13 @@ export function bindAppKeys(opts: {
   const preventDefaults = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null
     if (target?.closest("[data-agent-manager-native-text-shortcuts]")) return
-    if (blocksBrowserDefault(event, isMac)) event.preventDefault()
+    const chords = opts.chords()
+    const side = target?.closest(".am-side-terminal-layer .am-terminal-host")
+    if (matchesHostChord(event, side ? chords.side : chords.main, isMac)) event.preventDefault()
   }
 
   const deleteKeyHandler = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
     if (event.key !== "Delete" && event.key !== "Backspace") return
     if (opts.isDiffFocusTarget(event.target)) return
     const target = event.target as HTMLElement | null
@@ -116,11 +119,8 @@ export function bindAppKeys(opts: {
     opts.restoreFocus()
   }
 
-  const shortcut = (event: KeyboardEvent) => opts.press(event)
-
   window.addEventListener("message", messageHandler)
   window.addEventListener("keydown", preventDefaults, true)
-  window.addEventListener("keydown", shortcut, true)
   window.addEventListener("keydown", deleteKeyHandler)
   window.addEventListener("focus", onWindowFocus)
   window.addEventListener("newTaskRequest", newTaskHandler, true)
@@ -128,7 +128,6 @@ export function bindAppKeys(opts: {
   return () => {
     window.removeEventListener("message", messageHandler)
     window.removeEventListener("keydown", preventDefaults, true)
-    window.removeEventListener("keydown", shortcut, true)
     window.removeEventListener("keydown", deleteKeyHandler)
     window.removeEventListener("focus", onWindowFocus)
     window.removeEventListener("newTaskRequest", newTaskHandler, true)

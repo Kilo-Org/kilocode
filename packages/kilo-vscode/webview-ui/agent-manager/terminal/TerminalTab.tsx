@@ -44,7 +44,7 @@ import {
   resumeTerminalRender,
 } from "./ghostty"
 import type { Activity } from "../v2/activity"
-import { repaintMayFocus, terminalActivation } from "../focus"
+import { terminalActivation } from "../focus"
 import { hasPopup } from "../../src/utils/focus"
 import {
   APPEND_REVIEW_COMMENTS,
@@ -64,8 +64,7 @@ interface Props {
    *  loops are paused until activated, eliminating background rAF and
    *  Canvas overhead while WASM parsing keeps their screen state current. */
   active: boolean
-  /** Side terminals only repaint on activation; focus is restored explicitly
-   *  when that context's remembered focus owner is the terminal. */
+  /** Skip automatic focus when another surface owns focus in this worktree. */
   focusOnActivate?: boolean
   /** Serial of the latest explicit focus request for this terminal
    *  (`state.focusRequest()`), consumed so re-requesting focus on an
@@ -75,9 +74,6 @@ interface Props {
    *  layer tracks this as `focusedId` so `Cmd+W` can target the
    *  terminal that actually has the cursor. */
   onFocusChange?: (focused: boolean) => void
-  /** Handle the Agent Manager prompt shortcut locally because the terminal
-   *  textarea does not reliably forward custom commands to the workbench. */
-  onFocusPrompt?: () => void
   /** Reports OSC window-title escape codes (`ESC ] 0/2 ; title BEL/ST`)
    *  sent by the shell or running programs. The state layer mirrors it
    *  into the tab label. */
@@ -255,7 +251,6 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
         copyText(text)
       },
       onSelectAll: () => term.selectAll(),
-      onFocusPrompt: () => props.onFocusPrompt?.(),
       sendInput: (data) => {
         markUser()
         term.input(data, true)
@@ -457,7 +452,6 @@ function bindHostEvents(opts: {
     props.onFocusChange?.(focused)
     cursor.setFocused(document.hasFocus() && focused)
   }
-  const onFocusIn = () => queueMicrotask(reportFocus)
   const onFocusOut = (event: FocusEvent) => {
     if (event.relatedTarget instanceof Node && host.contains(event.relatedTarget)) return
     queueMicrotask(reportFocus)
@@ -511,7 +505,7 @@ function bindHostEvents(opts: {
   }
 
   const userEvents = ["input", "paste", "compositionend", "mousedown", "wheel"] as const
-  host.addEventListener("focusin", onFocusIn)
+  host.addEventListener("focusin", reportFocus)
   host.addEventListener("focusout", onFocusOut)
   host.addEventListener("mousedown", onHostMouseDown)
   host.addEventListener("copy", onCopy, true)
@@ -520,7 +514,7 @@ function bindHostEvents(opts: {
   for (const name of userEvents) host.addEventListener(name, markUser, true)
 
   return () => {
-    host.removeEventListener("focusin", onFocusIn)
+    host.removeEventListener("focusin", reportFocus)
     host.removeEventListener("focusout", onFocusOut)
     host.removeEventListener("mousedown", onHostMouseDown)
     host.removeEventListener("copy", onCopy, true)
@@ -770,8 +764,6 @@ function createRepaintController(opts: {
   let synced = false
   let pendingFrame: number | null = null
   let repaintTimer: ReturnType<typeof setTimeout> | undefined
-  let shouldFocus = false
-  let forceFocus = false
   let wasActive = false
   let focusSerial = -1
 
@@ -841,18 +833,10 @@ function createRepaintController(opts: {
       resumeTerminalRender(term, false)
       cursor.resume()
     }
-    if (shouldFocus && document.hasFocus()) {
-      const allowed = forceFocus ? !hasPopup() : repaintMayFocus(document.activeElement, host)
-      if (allowed) term.focus()
-    }
     cursor.setFocused(document.hasFocus() && ownsFocus())
-    shouldFocus = false
-    forceFocus = false
   }
 
-  const scheduleRepaint = (focus = false, explicit = false) => {
-    shouldFocus ||= focus
-    forceFocus ||= explicit
+  const scheduleRepaint = () => {
     if (pendingFrame !== null) return
     pendingFrame = requestAnimationFrame(runRepaint)
     repaintTimer = setTimeout(() => {
@@ -863,7 +847,6 @@ function createRepaintController(opts: {
   }
 
   const syncActivation = (now: boolean, serial: number) => {
-    const explicit = serial > 0 && serial !== focusSerial
     const step = terminalActivation({
       active: now,
       wasActive,
@@ -872,13 +855,14 @@ function createRepaintController(opts: {
       focusOnActivate: props.focusOnActivate !== false,
     })
     if (step) {
+      // Route the next key immediately. A later fit or repaint must not take focus back.
+      if (step.focus && document.hasFocus() && !ownsFocus() && !hasPopup()) term.focus()
       if (!document.hidden) {
         resumeTerminalRender(term, false)
         cursor.resume()
       }
-      if (step.focus && document.hasFocus()) term.focus()
       cursor.setFocused(document.hasFocus() && ownsFocus())
-      scheduleRepaint(step.focus, explicit)
+      scheduleRepaint()
     }
     if (!now && wasActive) {
       term.blur()
@@ -899,7 +883,7 @@ function createRepaintController(opts: {
     if (!props.active) return
     resumeTerminalRender(term, false)
     cursor.resume()
-    scheduleRepaint(ownsFocus())
+    scheduleRepaint()
   }
 
   const onWindowFocus = () => {
@@ -907,7 +891,7 @@ function createRepaintController(opts: {
     resumeTerminalRender(term, false)
     cursor.resume()
     cursor.setFocused(ownsFocus())
-    scheduleRepaint(ownsFocus())
+    scheduleRepaint()
   }
 
   const onWindowBlur = () => {

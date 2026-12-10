@@ -28,6 +28,8 @@ import type {
   PRReviewResult,
 } from "../../../../src/shared/pr-comment-actions"
 import type { PRReactionContent, PRStatus } from "../../../agent-manager/pr/pr-types"
+import type { AgentManagerKeybindingsMessage } from "../../../agent-manager/chords"
+export type { AgentManagerKeybindingsMessage }
 
 export type {
   PRState,
@@ -471,12 +473,6 @@ export interface AgentManagerTerminalSocketClosedMessage {
 
 export interface AgentManagerRunStatusMessage extends RunStatus {
   type: "agentManager.runStatus"
-}
-
-/** Resolved keybindings for agent manager actions. */
-export interface AgentManagerKeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
 }
 
 /** Multi-version creation progress. */

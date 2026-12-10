@@ -121,7 +121,6 @@ export function closeSessionTab(opts: {
   setActivePending: (id: string | undefined) => void
   clearSession: () => void
   selectSession: (id: string) => void
-  forgetFocus: (id: string) => void
   local: Set<string>
   dismiss: (id: string) => void
   removeLocal: (id: string) => void
@@ -147,7 +146,6 @@ export function closeSessionTab(opts: {
         opts.clearSession()
       }
     }
-    opts.forgetFocus(opts.sessionId)
     if (pending || opts.local.has(opts.sessionId)) opts.removeLocal(opts.sessionId)
   })
   if (opts.notify !== false) opts.postClose(opts.sessionId)
