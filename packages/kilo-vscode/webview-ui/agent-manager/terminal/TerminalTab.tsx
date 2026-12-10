@@ -16,6 +16,7 @@ import type { InMessage, VSCodeContext } from "../v2/bridge"
 import { useLanguage } from "../../src/context/language"
 import type { ScriptTerminalStatus, TerminalFont } from "./state"
 import { createInputBuffer, createReplayGate, createWriteBatcher } from "./replay"
+import { closeAction, recoversOnInput } from "../../../src/agent-manager/pty-close"
 import { TerminalSocket } from "./socket"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
 import { createActivityTracker } from "./activity"
@@ -541,6 +542,8 @@ function createSocketController(opts: {
   let ws: TerminalSocket | undefined
   const input = createInputBuffer()
   let restartRequested = false
+  // A shell that exits from its startup script must not spawn in a loop.
+  let autoRestart = true
   let disconnected = false
   let readyTimer: ReturnType<typeof setTimeout> | undefined
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined
@@ -610,10 +613,11 @@ function createSocketController(opts: {
 
   const send = (data: string) => {
     const wasUser = consumeUser()
+    if (wasUser && !isWriting()) autoRestart = true
     const reply = isWriting() || (replay.draining() && !wasUser)
     if (props.restartable && (replay.blocked() || disconnected || ws?.readyState !== TerminalSocket.OPEN)) {
       input.add(data, reply)
-      if (disconnected) requestRestart()
+      if (recoversOnInput({ disconnected, reply })) requestRestart()
       return
     }
     if (ws?.readyState === TerminalSocket.OPEN) ws.send(data)
@@ -678,14 +682,21 @@ function createSocketController(opts: {
       if (isClosed() || ws !== next) return
       writeLine(`\r\n\x1b[90m[${t("agentManager.terminal.connectionError")}]\x1b[0m`)
     }
-    next.onclose = () => {
+    next.onclose = (event) => {
       if (isClosed() || ws !== next) return
       ws = undefined
       clearTimers()
       socketEnded = true
       clearActivity()
       noteFailure()
-      if (!opened && !attached) {
+      const action = closeAction({
+        event,
+        opened,
+        attached,
+        restartable: props.restartable ?? false,
+        armed: autoRestart,
+      })
+      if (action === "retry") {
         attached = true
         open()
         return
@@ -694,7 +705,13 @@ function createSocketController(opts: {
         disconnected = true
         restartRequested = false
       }
-      const key = props.restartable ? "agentManager.terminal.endedRestartable" : "agentManager.terminal.ended"
+      if (action === "restart") {
+        autoRestart = false
+        writeLine("")
+        requestRestart()
+        return
+      }
+      const key = action === "endedRestartable" ? "agentManager.terminal.endedRestartable" : "agentManager.terminal.ended"
       writeLine(`\r\n\x1b[90m[${t(key)}]\x1b[0m`)
     }
   }
