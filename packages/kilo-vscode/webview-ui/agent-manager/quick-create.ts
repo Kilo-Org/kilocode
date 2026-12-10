@@ -34,6 +34,7 @@ export function createQuickCreate(deps: {
       requestId,
       ...(baseBranch ? { baseBranch } : {}),
     })
+    return requestId
   }
   return { quick, start }
 }

@@ -26,6 +26,7 @@ import {
   type CreateWorktreeOnDiskOptions,
   type CreateWorktreeOnDiskResult,
 } from "./worktree-create"
+import { worktreeReady } from "../shared/worktree-setup"
 import {
   addSessionToLifecycleWorktree,
   closeLifecycleSession,
@@ -718,6 +719,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     model?: { providerID: string; modelID: string; variant?: string },
     agent?: string,
     boot?: CreationBoot,
+    requestId?: string,
   ): Promise<SessionInfo | null> {
     return createSessionInWorktree(
       this as unknown as ProviderSessionHost,
@@ -728,28 +730,23 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       model,
       agent,
       boot,
+      requestId,
     )
   }
 
   public async acquirePtyCleanup(directory: string): Promise<() => void> {
-    return acquirePtyCleanup(directory, {
-      terminals: this.terminalRouter,
-      scripts: this.scripts.manager,
-      connection: this.connection,
-    })
+    return acquirePtyCleanup(directory, { terminals: this.terminalRouter, scripts: this.scripts.manager, connection: this.connection })
   }
 
-  public notifyWorktreeReady(sessionId: string, result: CreateWorktreeResult, worktreeId?: string): void {
+  public notifyWorktreeReady(
+    sessionId: string,
+    result: CreateWorktreeResult,
+    worktreeId?: string,
+    background?: boolean,
+    requestId?: string,
+  ): void {
     this.pushState()
-    this.postToWebview({
-      type: "agentManager.worktreeSetup",
-      projectId: this.context?.id,
-      status: "ready",
-      message: "Worktree ready",
-      sessionId,
-      branch: result.branch,
-      worktreeId,
-    })
+    this.postToWebview(worktreeReady(this.context?.id, sessionId, result.branch, worktreeId, background, requestId))
   }
 
   public async waitForStateReady(where: string): Promise<void> {
@@ -813,7 +810,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
           this.createSessionInWorktree(dir, branch, id, timing, model, agent, boot),
         sessionMetadata: async () => PLATFORM_METADATA,
         registerWorktreeSession: (sid, dir) => this.registerWorktreeSession(sid, dir),
-        notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid),
+        notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid, true),
         push: () => this.pushState(),
         post: (message) => this.postToWebview(message as AgentManagerOutMessage),
         log: (...args) => this.log(...args),

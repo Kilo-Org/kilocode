@@ -109,7 +109,6 @@ import {
   setReviewOpen,
 } from "./project/review-state"
 import { applyRunStatus } from "./project/run-status"
-import { setupVisible, type SetupState } from "./project/progress"
 import { defaultBase as projectDefaultBase } from "./project/default-base"
 import { createModeRouter } from "./mode-router"
 import * as modifier from "./modifier"
@@ -125,6 +124,7 @@ import { createWorktreeMentionReferences as createMentionRefs } from "./worktree
 import { createSidebarCollapse } from "./sidebar-collapse"
 import { createSidebarScrollPreserver } from "./sidebar-scroll"
 import { usePendingCreate } from "./pending-create"
+import { useLaunchGuard } from "./launch-focus"
 import { createNewTaskDrafts } from "./new-task-drafts"
 import { buildShortcutMap } from "./section-helpers"
 import { buildProjectNavEntries, createProjectNav } from "./project-nav"
@@ -139,7 +139,6 @@ import {
   createTerminalMessageHandler,
   createSideTerminal,
   createAmbientSetup,
-  hasSetupTerminal,
   keepTerminalStack,
 } from "./terminal"
 import { SideTerminalPanel } from "./terminal/SideTerminalPanel"
@@ -215,7 +214,6 @@ const AgentManagerContent: Component = () => {
   let sidebarSearchMenu: SidebarSearchMenuRef | undefined
   let worktreeDelete: WorktreeDelete | undefined
   const [kb, setKb] = createSignal<Record<string, string>>(defaultBindings)
-  const [setup, setSetup] = createSignal<SetupState>({ active: false, message: "" })
   const worktrees = () => registry.active().worktrees()
   const managedSessions = () => registry.active().managedSessions()
   const [selection, setSelection] = createSignal<SidebarSelection>(LOCAL)
@@ -339,6 +337,17 @@ const AgentManagerContent: Component = () => {
   const creation = usePendingCreate(activeProjectId, (projectId, worktreeId) =>
     activateSelection({ projectId, kind: "worktree", worktreeId }),
   )
+  const launchGuard = useLaunchGuard(
+    () => ({
+      project: activeProjectId(),
+      selection: selection(),
+      tab: visibleTabId(),
+      dialogOpen: !!dialog.active,
+      history: history(),
+      review: reviewActive(),
+    }),
+    () => !!dialog.active,
+  )
   const isActivePayload = (pid: string | undefined) =>
     projectList().length === 0 || pid === undefined || pid === activeProjectId()
 
@@ -349,10 +358,7 @@ const AgentManagerContent: Component = () => {
     visible: (value) => {
       if (history() || reviewActive()) return false
       if (value === SidePanel.Diff)
-        return (
-          !setupVisible(setup(), currentProjectId(), selection()) &&
-          busyWorktrees().get(selection() ?? "")?.reason !== "setting-up"
-        )
+        return busyWorktrees().get(selection() ?? "")?.reason !== "setting-up"
       if (value === SidePanel.PR) return !!activePR()
       if (value === SidePanel.Subagents) return subagents.tabs().length > 0
       if (value === SidePanel.EditPreview) return !!editPreview.preview()
@@ -928,18 +934,6 @@ const AgentManagerContent: Component = () => {
   )
   const sideHostVisible = () =>
     sideHostNeeded(sidePanel(), diffMounted(), terms.sides().length, subagents.tabs().length, browser.hasCache() ? 1 : 0)
-  const overlay = createMemo((): SetupState | null => {
-    if (restricted()) return null
-    const state = setup()
-    const sel = selection()
-    if (typeof sel === "string" && sel !== LOCAL && hasSetupTerminal(nsKey(sel), terms.sides())) return null
-    if (setupVisible(state, currentProjectId(), sel)) return state
-    if (typeof sel !== "string" || sel === LOCAL) return null
-    const busy = busyWorktrees().get(sel)
-    if (busy?.reason !== "setting-up") return null
-    const tree = worktrees().find((item) => item.id === sel)
-    return { active: true, message: busy.message ?? "", branch: busy.branch ?? tree?.branch }
-  })
   const settingUpSelection = createMemo(() => {
     const sel = selection()
     if (typeof sel !== "string" || sel === LOCAL) return undefined
@@ -977,7 +971,7 @@ const AgentManagerContent: Component = () => {
     if (sidePanel() === SidePanel.Subagents) return subagents.active() ?? null
     return visible(
       sessions.currentSessionID(),
-      !!terms.activeId() || reviewActive() || history() || !!overlay() || contextEmpty(),
+      !!terms.activeId() || reviewActive() || history() || contextEmpty(),
     )
   })
   reportVisibleSession(vscode, visibleSession)
@@ -1860,15 +1854,18 @@ const AgentManagerContent: Component = () => {
   }
   const loaded = () => worktreesLoaded() && sessionsLoaded()
   const openBlocked = (projectId: string) => {
-    setSetup({ active: false, message: "" })
     showNewWorktreeDialog(projectId)
   }
   // A quick create reports a blocker on the setup message; its request ID keeps that answer tied to this create.
   const quickCreate = createQuickCreate({ post: to, blocked: openBlocked })
+  const onCreate = (target: string, requestId?: string) => {
+    creation.schedule(target)
+    if (requestId) launchGuard.arm(requestId)
+  }
   const createWorktreeNow = (baseBranch?: string, projectId = activeProjectId()) => {
     if (!loaded() || !projectId) return
     expandSidebar()
-    quickCreate.start(projectId, baseBranch)
+    launchGuard.arm(quickCreate.start(projectId, baseBranch))
   }
   const handleCreateWorktree = () => createWorktreeNow()
   const showNewWorktreeDialog = (projectId = activeProjectId()) => {
@@ -1887,7 +1884,7 @@ const AgentManagerContent: Component = () => {
             projects={projectList}
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
-            onCreate={creation.schedule}
+            onCreate={onCreate}
             worktrees={dialogRefs}
             store={store}
             models={appSession.models()}
@@ -2067,28 +2064,36 @@ const AgentManagerContent: Component = () => {
         return
       }
       if (message.type === "agentManager.worktreeSetup") {
-        applySetupMessage(message, {
-          setup,
-          setSetup,
-          creation,
-          quick: quickCreate.quick(),
-          openBlocked,
-          ensure: (pid) => registry.ensure(pid),
-          active: () => registry.active(),
-          currentProjectId,
-          selection,
-          isActivePayload,
-          setSelection: (id) => setSelection(id),
-          setReviewActive,
-          selectSession: (id) => sessions.selectSession(id),
-          managedSessions,
-          evictLocal,
-          requestChatFocus,
-          saveTabMemory,
-        })
-        applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
-          ensure: (pid) => registry.ensure(pid),
-          active: () => registry.active(),
+        batch(() => {
+          applySetupMessage(message, {
+            showError: (msg) =>
+              showToast({
+                variant: "error",
+                title: t("agentManager.setup.failed"),
+                description: msg.errorCode ? t(`agentManager.setup.error.${msg.errorCode}`) : msg.message,
+              }),
+            creation,
+            shouldFocus: launchGuard.take,
+            onError: launchGuard.clear,
+            quick: quickCreate.quick(),
+            openBlocked,
+            ensure: (pid) => registry.ensure(pid),
+            active: () => registry.active(),
+            currentProjectId,
+            selection,
+            isActivePayload,
+            setSelection: (id) => setSelection(id),
+            setReviewActive,
+            selectSession: (id) => sessions.selectSession(id),
+            managedSessions,
+            evictLocal,
+            requestChatFocus,
+            saveTabMemory,
+          })
+          applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
+            ensure: (pid) => registry.ensure(pid),
+            active: () => registry.active(),
+          })
         })
         return
       }
@@ -2150,6 +2155,7 @@ const AgentManagerContent: Component = () => {
       if (message.type === "agentManager.multiVersionProgress") {
         applyMultiVersion(message, {
           creation,
+          onDone: launchGuard.clear,
           ensure: (pid) => registry.ensure(pid),
           active: () => registry.active(),
         })
@@ -2723,27 +2729,6 @@ const AgentManagerContent: Component = () => {
         <div class="am-empty-state am-restricted-state" role="status">
           <div class="am-empty-state-text">{t("agentManager.project.restricted")}</div>
         </div>
-      </Show>
-      <Show when={overlay()}>
-        {(state) => (
-          <div class="am-setup-overlay">
-            <div class="am-setup-card">
-              <Icon name="branch" size="large" />
-              <div class="am-setup-title">
-                {state().error ? t("agentManager.setup.failed") : t("agentManager.setup.settingUp")}
-              </div>
-              <Show when={state().branch}>
-                <div class="am-setup-branch">{state().branch}</div>
-              </Show>
-              <div class="am-setup-status">
-                <Show when={!state().error} fallback={<Icon name="circle-x" size="small" />}>
-                  <Spinner class="am-setup-spinner" />
-                </Show>
-                <span>{state().errorCode ? t(`agentManager.setup.error.${state().errorCode}`) : state().message}</span>
-              </div>
-            </div>
-          </div>
-        )}
       </Show>
       {renderHistory()}
       <Show when={!restricted() && showDetailStack()}>

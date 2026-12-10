@@ -8,6 +8,10 @@
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type {
+  AgentManagerMultiVersionProgressMessage,
+  AgentManagerWorktreeSetupMessage,
+} from "../shared/worktree-setup"
 import type { BrowserElement } from "../services/browser-automation"
 import type {
   BrowserCursor,
@@ -163,20 +167,6 @@ interface LocalStatsMessage {
   /** Owning project, when available. */
   projectId?: string
   stats: LocalStats
-}
-
-interface WorktreeSetupMessage {
-  type: "agentManager.worktreeSetup"
-  /** Owning project, when available. */
-  projectId?: string
-  /** Quick-create request this message belongs to, when it reports one. */
-  requestId?: string
-  status: "creating" | "starting" | "ready" | "error"
-  message: string
-  sessionId?: string
-  branch?: string
-  worktreeId?: string
-  errorCode?: WorktreeSetupErrorCode
 }
 
 interface StateMessage {
@@ -338,16 +328,6 @@ interface SessionClosedMessage {
   type: "agentManager.sessionClosed"
   projectId?: string
   sessionId: string
-}
-
-interface MultiVersionProgressMessage {
-  type: "agentManager.multiVersionProgress"
-  /** Owning project, when available. */
-  projectId?: string
-  status: "creating" | "done"
-  total: number
-  completed: number
-  groupId?: string
 }
 
 interface SetSessionModelMessage {
@@ -599,7 +579,7 @@ export type AgentManagerOutMessage =
   | WorktreeActivityMessage
   | WorktreeStatsMessage
   | LocalStatsMessage
-  | WorktreeSetupMessage
+  | AgentManagerWorktreeSetupMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -609,7 +589,7 @@ export type AgentManagerOutMessage =
   | SessionAddedMessage
   | SessionForkedMessage
   | SessionClosedMessage
-  | MultiVersionProgressMessage
+  | AgentManagerMultiVersionProgressMessage
   | SetSessionModelMessage
   | SendInitialMessage
   | BranchesMessage
@@ -864,6 +844,7 @@ interface CreateMultiVersionIn {
   baseBranch?: string
   branchName?: string
   modelAllocations?: Array<{ providerID: string; modelID: string; count: number; variant?: string }>
+  requestId?: string
 }
 
 interface RenameWorktreeIn {

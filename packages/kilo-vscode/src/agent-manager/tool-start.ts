@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { JsonValue, OpenCodeClient, SessionInfo } from "@opencode/client"
 import { sanitizeBranchName, versionedName } from "./branch-name"
 import { canonicalizePath, samePath } from "./project/paths"
@@ -52,6 +53,7 @@ export interface ToolDeps {
   openPanel: (preserveFocus?: boolean) => void
   waitReady: (context: string) => Promise<void>
   createWorktree: (opts: {
+    checkoutId?: string
     groupId?: string
     branchName?: string
     baseBranch?: string
@@ -192,32 +194,42 @@ async function local(
   return true
 }
 
+function planToolWorktree(task: ToolTask, index: number, total: number, versions?: boolean) {
+  const seed = task.branchName ?? branch(task.name)
+  const baseLabel = label(task.name) ?? label(task.branchName) ?? label(task.prompt)
+  const version = versionedName(seed, versions ? index : 0, versions ? total : 1)
+  return {
+    checkoutId: randomUUID(),
+    worktreeId: undefined as string | undefined,
+    branchName: version.branch,
+    name: version.branch,
+    label: versionedLabel(baseLabel, versions ? index : 0, versions ? total : 1),
+  }
+}
+
 async function worktree(
   deps: ToolDeps,
   client: OpenCodeClient,
   task: ToolTask,
-  index: number,
-  total: number,
+  planned: ReturnType<typeof planToolWorktree>,
   groupId?: string,
-  versions?: boolean,
   source?: ToolSource,
 ) {
-  const seed = task.branchName ?? branch(task.name)
-  const baseLabel = label(task.name) ?? label(task.branchName) ?? label(task.prompt)
-  const version = versionedName(seed, versions ? index : 0, versions ? total : 1)
-  const timing = Timing.start(`create ${version.branch ?? "worktree"}`, deps.log)
+  const timing = Timing.start(`create ${planned.branchName ?? "worktree"}`, deps.log)
   const created = await deps.createWorktree({
+    checkoutId: planned.checkoutId,
     groupId,
-    branchName: version.branch,
+    branchName: planned.branchName,
     baseBranch: clean(task.baseBranch),
-    name: version.branch,
-    label: versionedLabel(baseLabel, versions ? index : 0, versions ? total : 1),
+    name: planned.name,
+    label: planned.label,
   })
   timing.mark("create")
   if (!created) {
     timing.end()
     return false
   }
+  planned.worktreeId = created.worktree.id
 
   const prepared = await prepareSession(
     plan({ setupScript: deps.hasScript() }),
@@ -292,6 +304,8 @@ export async function startFromTool(deps: ToolDeps, req: ToolRequest): Promise<v
   const source = { sessionID: req.sessionID }
   const projectId = deps.getProjectId?.()
 
+  const planned =
+    req.mode === "worktree" ? req.tasks.map((task, i) => planToolWorktree(task, i, total, versions)) : undefined
   deps.post({
     type: "agentManager.multiVersionProgress",
     projectId,
@@ -299,18 +313,35 @@ export async function startFromTool(deps: ToolDeps, req: ToolRequest): Promise<v
     total,
     completed: 0,
     groupId,
+    pending: planned?.map((item) => ({
+      checkoutId: item.checkoutId,
+      branch: item.branchName,
+      label: item.label ?? item.name,
+    })),
   })
   for (let i = 0; i < req.tasks.length; i++) {
     const task = req.tasks[i]!
+    const planItem = planned?.[i]
     try {
       const done =
         req.mode === "local"
           ? await local(deps, client, task, req.directory, source, req.worktreeID)
-          : await worktree(deps, client, task, i, total, groupId, versions, source)
+          : await worktree(deps, client, task, planItem!, groupId, source)
       if (done) state.ok++
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       deps.log("Agent Manager tool task failed", msg)
+      if (planItem) {
+        deps.post({
+          type: "agentManager.worktreeSetup",
+          projectId,
+          status: "error",
+          checkoutId: planItem.checkoutId,
+          worktreeId: planItem.worktreeId,
+          silentError: true,
+          message: msg,
+        })
+      }
       deps.post({ type: "error", message: `Agent Manager tool task failed: ${msg}` })
     }
     deps.post({

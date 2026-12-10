@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, type Component } from "solid-js"
 import { Icon } from "@kilocode/kilo-ui/icon"
+import { Spinner } from "@kilocode/kilo-ui/spinner"
 import { CountUp, createCountStart } from "@kilocode/kilo-ui/count-up"
 import {
   DragDropProvider,
@@ -38,12 +39,14 @@ import {
   isGroupEnd,
   isGroupStart,
   isGrouped,
+  mergeUngroupedPending,
+  type DisplayTopLevelItem,
   type TopLevelItem,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
 import { outsideSidebar, sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
-import type { ProjectStore } from "./project/store"
+import type { PendingWorktree, ProjectStore } from "./project/store"
 import { projectSidebarOrder, projectWorktreeRow } from "./project-local-navigation"
 import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
@@ -80,6 +83,55 @@ interface Props {
   shortcutMap?: () => Map<string, number>
 }
 
+/** In-place sidebar row matching WorktreeItem geometry while git creates the worktree. */
+const PendingWorktreeRow: Component<{
+  item: PendingWorktree
+  grouped: boolean
+  groupStart: boolean
+  groupEnd: boolean
+  groupSize: number
+  t: LanguageContextValue["t"]
+}> = (props) => {
+  const creating = () => props.t("sidebar.session.progress.creating")
+  const named = () => props.item.label || props.item.branch
+  return (
+    <div class="am-worktree-exit am-wt-pending" data-pending-worktree={props.item.id}>
+      <div class="am-worktree-exit-content">
+        <Show when={props.groupStart}>
+          <div class="am-wt-group-header">
+            <Icon name="layers" size="small" />
+            <span class="am-wt-group-label">{props.t("agentManager.worktree.versions", { count: props.groupSize })}</span>
+          </div>
+        </Show>
+        <div
+          class="am-worktree-item am-worktree-pending"
+          classList={{
+            "am-wt-grouped": props.grouped,
+            "am-wt-group-end": props.groupEnd,
+          }}
+          role="status"
+        >
+          <div class="am-wt-icon" data-activity="busy" aria-label={creating()}>
+            <Spinner class="am-worktree-spinner" />
+          </div>
+          <div class="am-wt-content">
+            <div class="am-wt-row1">
+              <span class="am-worktree-branch">
+                <span class="am-wt-name">{named() || creating()}</span>
+              </span>
+            </div>
+            <div class="am-wt-row2">
+              <Show when={named()}>
+                <span class="am-worktree-subtitle">{creating()}</span>
+              </Show>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Permanent real sidebar body for one expanded project. */
 export const ProjectSidebarBody: Component<Props> = (props) => {
   const vscode = useVSCode()
@@ -96,6 +148,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const runs = () => store.runStatuses()
   const sections = () => store.sections()
   const worktrees = () => store.worktrees()
+  const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const order = () => store.worktreeOrder()
   const completion = createWorktreeCompletion(
     () => sortWorktrees(worktrees(), order()),
@@ -109,18 +162,41 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   // Membership keeps pinned members: pinning does not remove a worktree from its section.
   const memberCount = (sectionId: string) => sorted().filter((wt) => wt.sectionId === sectionId).length
   const ungrouped = createMemo(() => sorted().filter((wt) => !wt.sectionId && !wt.pinned))
+  const top = createMemo(() => buildTopLevelItems(sections(), ungrouped(), sorted(), order()))
+  const sidebarOrder = createMemo(() => projectSidebarOrder(top(), sorted(), sections(), members))
+  const ungroupedWithPending = createMemo(() => {
+    const trees = top()
+      .filter((item): item is Extract<TopLevelItem, { kind: "worktree" }> => item.kind === "worktree")
+      .map((item) => item.wt)
+    return mergeUngroupedPending(trees, store.pending(), worktreeIds())
+  })
+  const ungroupedGroups = createMemo(() =>
+    ungroupedWithPending().map((entry) => (entry.kind === "worktree" ? entry.wt : entry.item)),
+  )
   // <For> keys rows by reference: a fresh wrapper per recompute would remount every row, restarting its spinner.
-  const wrappers = new WeakMap<object, TopLevelItem>()
-  const top = createMemo(() =>
-    buildTopLevelItems(sections(), ungrouped(), sorted(), order()).map((item) => {
-      const owner = item.kind === "worktree" ? item.wt : item.section
+  const wrappers = new WeakMap<object, DisplayTopLevelItem<PendingWorktree>>()
+  const displayTop = createMemo(() => {
+    const items: DisplayTopLevelItem<PendingWorktree>[] = [
+      ...ungroupedWithPending(),
+      ...top().filter((item): item is Extract<TopLevelItem, { kind: "section" }> => item.kind === "section"),
+    ]
+    return items.map((item) => {
+      const owner = item.kind === "worktree" ? item.wt : item.kind === "pending" ? item.item : item.section
       const found = wrappers.get(owner)
       if (found) return found
       wrappers.set(owner, item)
       return item
-    }),
-  )
-  const sidebarOrder = createMemo(() => projectSidebarOrder(top(), sorted(), sections(), members))
+    })
+  })
+  const groupSize = (groupId?: string) => {
+    if (!groupId) return 0
+    const ids = worktreeIds()
+    return (
+      sorted().filter((item) => item.groupId === groupId).length +
+      store.pending().filter((item) => item.groupId === groupId && (!item.worktreeId || !ids.has(item.worktreeId)))
+        .length
+    )
+  }
   const post = (message: Record<string, unknown>) =>
     vscode.postMessage({ ...message, projectId: props.project.id } as never)
   const openOrphanDialog = () =>
@@ -156,7 +232,6 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     return value.startsWith(prefix) ? value.slice(prefix.length) : undefined
   }
 
-  const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const sectionIds = createMemo(() => new Set(sections().map((section) => scope("section", section.id))))
   const home = createMemo(
     () =>
@@ -272,7 +347,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     if (wt.pinned) post({ type: "agentManager.setWorktreePinned", worktreeId: wt.id, pinned: false })
   }
 
-  const renderWorktree = (worktree: WorktreeState, idx: () => number, list: () => WorktreeState[]) => {
+  const renderWorktree = (worktree: WorktreeState, idx: () => number, list: () => { groupId?: string }[]) => {
     const label = () => firstOrderedTitle(sessions(worktree.id), store.tabOrder()[worktree.id], worktree.branch)
     const subtitle = () => (label() !== worktree.branch ? worktree.branch : undefined)
     const values = () => row(worktree.id)
@@ -307,7 +382,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           grouped={isGrouped(worktree)}
           groupStart={isGroupStart(worktree, idx(), list())}
           groupEnd={isGroupEnd(worktree, idx(), list())}
-          groupSize={worktree.groupId ? sorted().filter((item) => item.groupId === worktree.groupId).length : 0}
+          groupSize={groupSize(worktree.groupId)}
           renaming={renaming() === worktree.id}
           renameValue={name()}
           closeKeybind={values().closeKeybind}
@@ -459,10 +534,23 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                     <For each={pinned()}>{(wt, idx) => renderWorktree(wt, idx, pinned)}</For>
                   </div>
                 </Show>
-                <For each={top()}>
+                <For each={displayTop()}>
                   {(item, index) => {
                     if (item.kind === "worktree") {
-                      return renderWorktree(item.wt, () => ungrouped().indexOf(item.wt), ungrouped)
+                      return renderWorktree(item.wt, () => ungroupedGroups().indexOf(item.wt), ungroupedGroups)
+                    }
+                    if (item.kind === "pending") {
+                      const idx = () => ungroupedGroups().indexOf(item.item)
+                      return (
+                        <PendingWorktreeRow
+                          item={item.item}
+                          grouped={isGrouped(item.item)}
+                          groupStart={isGroupStart(item.item, idx(), ungroupedGroups())}
+                          groupEnd={isGroupEnd(item.item, idx(), ungroupedGroups())}
+                          groupSize={groupSize(item.item.groupId)}
+                          t={props.t}
+                        />
+                      )
                     }
                     const section = item.section
                     const list = () => members(section.id)
@@ -484,7 +572,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                           post({ type: "agentManager.setSectionColor", sectionId: section.id, color })
                         }
                         isFirst={index() === 0}
-                        isLast={index() === top().length - 1}
+                        isLast={index() === displayTop().length - 1}
                         onMoveUp={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: -1 })}
                         onMoveDown={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: 1 })}
                       >
