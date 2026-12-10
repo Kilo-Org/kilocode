@@ -316,6 +316,35 @@ describe("browser inspection responses", () => {
     await lifecycle.dispose()
   })
 
+  test("reveals the panel for an explicit navigation but not for a stream update", async () => {
+    const view = await fixture()
+    const panels: number[] = []
+    const states: BrowserStateOut[] = []
+    const lifecycle = createBrowserLifecycle({
+      browser: view.broker,
+      host: view.host,
+      contexts: () => view.contexts,
+      post: (message) => {
+        if (message.type === "agentManager.browserState") states.push(message)
+      },
+      openPanel: () => panels.push(1),
+      editorTab: () => false,
+      log: () => {},
+    })
+    await view.broker.open(
+      { projectId: "project", sessionId: "session", directory: "/fixture" },
+      "http://localhost:3000/",
+    )
+    expect(panels).toHaveLength(1)
+    expect(states.some((message) => message.reveal)).toBe(true)
+    // The ready update that follows the navigation is a plain state update.
+    expect(states.at(-1)?.reveal).toBe(false)
+    view.page.emit("console", { type: () => "log", text: () => "tick" })
+    expect(panels).toHaveLength(1)
+    expect(states.at(-1)?.reveal).toBe(false)
+    await lifecycle.dispose()
+  })
+
   test("returns correlated failures and continues processing later hover requests", async () => {
     const test = await fixture()
     expect(await test.send(request("first"))).toEqual({
