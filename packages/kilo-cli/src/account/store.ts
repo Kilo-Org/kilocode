@@ -402,6 +402,15 @@ function credentialStore(
     return latest !== null && latest !== undefined && latest >= now ? latest + 1 : now
   }
 
+  function activeCachedSids(sub: string | null) {
+    if (sub === null) return undefined
+    return new Set(
+      metadata
+        .query<{ sid: string }, [string]>("SELECT sid FROM policy_cache WHERE sub = ?")
+        .all(sub)
+        .map((row) => row.sid),
+    )
+  }
   return {
     async metadata(): Promise<AccountMetadata> {
       return decodeMetadata(pointer.get())
@@ -444,11 +453,19 @@ function credentialStore(
     },
     async cachedPolicy(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined> {
       const row = CachedPolicyRow.safeParse(
-        metadata.query("SELECT org, sid, sub, backend FROM policy_cache WHERE org = ? AND sub = ?").get(org, grant.sub),
+        metadata
+          .query("SELECT org, sid, sub, backend FROM policy_cache WHERE org = ? AND sub = ?")
+          .get(org, grant.sub),
       ).data
       if (!row) return undefined
       const raw = await factory(row.backend)(env, row.sid).read(signal)
-      const parsed = PolicyGrant.safeParse({ org: row.org, sub: grant.sub, sid: row.sid, refresh: raw, key: grant.key })
+      const parsed = PolicyGrant.safeParse({
+        org: row.org,
+        sub: grant.sub,
+        sid: row.sid,
+        refresh: raw,
+        key: grant.key,
+      })
       if (!parsed.success) {
         metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [row.org, row.sid])
         return undefined
@@ -476,22 +493,13 @@ function credentialStore(
       let active = fallback
       const live = Metadata.parse(pointer.get())
       const version = retiring ? live.handle : null
-      const cachedSids =
-        retiring && live.verified_sub !== null
-          ? new Set(
-              metadata
-                .query<{ sid: string }, [string]>("SELECT sid FROM policy_cache WHERE sub = ?")
-                .all(live.verified_sub)
-                .map((row) => row.sid),
-            )
-          : undefined
+      const cachedSids = retiring ? activeCachedSids(live.verified_sub) : undefined
       for (const { handle, backend, stored, publication_version } of pending) {
         // Cached per-org grants survive retirement sweeps; sign-out (retiring falsy) revokes them all.
         if (cachedSids?.has(handle)) {
           if (handle === active?.sid) active = undefined
           continue
         }
-        // A grant can still be published only by the account generation that began its acquisition.
         if (handle === except || (version !== null && publication_version === version)) continue
         if (handle === active?.sid) {
           grants.push({ sid: active.sid, refresh: active.refresh })
