@@ -42,7 +42,7 @@ import {
 import { createOrganizationActions } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
-import { OAuthError, TransportError } from "./uts-transport"
+import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
 
 export { ManagedAccountError } from "./managed-shared"
 export type {
@@ -100,6 +100,8 @@ export function createManagedAccount(
     if (signal.aborted) return new ManagedAccountError("cancelled")
     if (error instanceof OrganizationAccessBlockedError)
       return organizationRefusal("denied", "organization_access_blocked")
+    if (error instanceof SignInRefusedError && error.detail)
+      return new ManagedAccountError("denied", undefined, undefined, error.detail)
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
       return new ManagedAccountError("reauthorize_required", undefined, error.message)

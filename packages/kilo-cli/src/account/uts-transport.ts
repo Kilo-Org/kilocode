@@ -1,12 +1,16 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign } from "node:crypto"
-import type { z } from "zod"
+import { z } from "zod"
 import { AccountError } from "./uts-endpoints"
+
+/** RFC 6749 §5.2 `error_description`: printable ASCII without `"` or `\`, capped so it stays a short line of copy. */
+export const OAuthDescription = z.string().regex(/^[\x20\x21\x23-\x5b\x5d-\x7e]{1,200}$/)
 
 export class OAuthError extends AccountError {
   constructor(
     readonly status: number,
     readonly code: string,
     readonly retryAfter: number,
+    readonly description?: string,
   ) {
     super(
       status === 503 && code === "temporarily_unavailable"
@@ -18,6 +22,29 @@ export class OAuthError extends AccountError {
 
 export class TransportError extends AccountError {}
 
+/** The UTS `/token` description for a refusal because the account already holds too many active grants. */
+const GRANT_LIMIT = "too many grants; disconnect an existing sign-in and retry"
+
+/** The issuer refused sign-in with an explanation other than the user declining. */
+export class SignInRefusedError extends AccountError {
+  constructor(
+    message: string,
+    /** Set only for a refusal the client has fixed, actionable copy for. */
+    readonly detail?: "grant_limit",
+  ) {
+    super(message)
+  }
+}
+
+export function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
+  if (!description || description === "the user denied the device" || description === "the user denied the request")
+    return new AccountError(`Kilo ${flow} sign-in was denied`)
+  return new SignInRefusedError(
+    `Kilo ${flow} sign-in was refused: ${description}`,
+    description === GRANT_LIMIT ? "grant_limit" : undefined,
+  )
+}
+
 export function boundedRetry(ms: number) {
   const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
   return Math.min(Math.max(seconds, 1), 600)
@@ -25,7 +52,7 @@ export function boundedRetry(ms: number) {
 
 export function devicePollInterval(error: OAuthError, interval: number) {
   const { status, code } = error
-  if (status === 400 && code === "access_denied") throw new AccountError("Kilo device sign-in was denied")
+  if (status === 400 && code === "access_denied") throw signInRefusal("device", error.description)
   if (status === 400 && code === "expired_token") throw new AccountError("Kilo device code expired")
   if ((status === 400 || status === 429) && code === "slow_down") return interval + 5000
   if ((status === 400 && code === "authorization_pending") || (status === 503 && code === "temporarily_unavailable")) {
