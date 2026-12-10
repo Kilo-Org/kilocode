@@ -101,7 +101,6 @@ function wrapBus(bus: Bus.Interface, store: SessionStore.Interface): Bus.Interfa
   }
 }
 
-// kilo_port(session-title:e36c9670caf8)
 const layer = Layer.effect(
   SessionTitle.Service,
   Effect.gen(function* () {

@@ -1,5 +1,7 @@
 # MCP and marketplace: closing #15307 on v2
 
+> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/Kilo-Org/v2-migration-map) and are no longer steps in this repository.
+
 Plan for [Kilo-Org/kilocode#15307](https://github.com/Kilo-Org/kilocode/issues/15307). The issue
 covers two units of the v1 migration plan:
 

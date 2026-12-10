@@ -1,6 +1,6 @@
 ---
 name: v2-migration
-description: Use for any work on the Kilo v2 migration (branches v2, v2-*). Covers the sources of truth, branches, PRs and upstream syncs, branding drift, the isolated test profile, how to self-test the v2 CLI yourself, the test policy, the progress map and PR evidence.
+description: Use for any work on the Kilo v2 migration (branches v2, v2-*). Covers the sources of truth, branches, PRs and upstream syncs, branding drift, the isolated test profile, how to self-test the v2 CLI yourself, the test policy and PR evidence.
 ---
 
 # Kilo v2 migration
@@ -18,7 +18,7 @@ Kilo moves onto upstream OpenCode v2 from a clean base, one feature at a time. V
 ## Working rules
 
 - The upstream base moves: every upstream release is merged into `v2` (see Branches and PRs), so the migration keeps up with upstream. Build and check against the current `v2`, not the initial base.
-- Before you place a change, load the skill `v2-feature-placement`. It applies the placement order of `principles.md` (section 2) to one change, with the commands to find the upstream extension point and the done-proof the progress map needs. Branding and product strings are rung 5 (see "Branding and upstream drift").
+- Before you place a change, load the skill `v2-feature-placement`. It applies the placement order of `principles.md` (section 2) to one change, with the commands to find the upstream extension point. Branding and product strings are rung 5 (see "Branding and upstream drift").
 - Kilo logic packages (for example `kilo-gateway-core`) import nothing from `@opencode/*`. Only thin adapters do.
 - The Kilo Gateway is the only source of Kilo models (`models.set`, no models.dev fallback). Requests identify as Kilo (token, team header, `X-KILOCODE-*`). See #14991.
 - Markdown tables in Kilo-owned files use the compact form: a `|---|---|` separator row and single-space-padded cells, so a one-cell edit does not rewrite every row. Do not run `prettier --write` over Kilo documents: this tree does not exclude markdown from prettier, and it re-pads every table. Leave upstream documents formatted the way upstream formats them.
@@ -197,31 +197,9 @@ Grow the test surface with each PR.
 - For a component, pass explicit dimensions to `testRender`, drive updates with `renderOnce()`, and inject `ManualClock` when time drives the behavior. For a flow that spans routes or data, use [`createAppFixture`](../../../packages/tui/test/fixture/app.ts) and await `setup.ready` before interacting.
 - Wait on frames only for frame-driven changes. Wait for focus before sending input, and use [`waitForHighlightedFrame`](../../../packages/tui/test/fixture/frame.ts) when asserting on text painted asynchronously by tree-sitter. Run focused tests from `packages/tui` with `bun test --timeout 30000 test/<file>`.
 
-## Progress map
+## Verify a port
 
-`migration-tracking/progress/README.md` is the generated map of Kilo's v1 feature delta: one cell per Kilo-owned file, `/kilocode/*` API operation and feature-attributed patch in a shared upstream file, grouped by feature. `bun script/upstream/progress.ts` regenerates it. On pushes to v2, CI regenerates the map and opens or updates a bot PR when the generated files (`progress.json`, `README.md`, `*.svg`) change; the map on v2 updates when that PR is reviewed and merged. Other PRs do not commit the generated files, because parallel PRs would conflict on them. Module and API cells turn done on their own only when the file name or path literal lands on v2. Renamed files, patch cells and decisions need a proof from you. Every port closes the cells it replaces in the same PR, so for every port:
-
-- Before you start, run `bun script/upstream/progress.ts --list <feature>`. The open cells are the inventory of the feature; each patch cell names its v1 source line. Read a v1 hunk with `git show <v1Target>:<path> | sed -n '<line-10>,<line+15>p'` (the pin is `pins.v1Target` in `features.json`).
-- Close each cell with the first proof that applies:
-  1. The v2 code is a marked line in a shared upstream file: `// kilocode_change(<feature>:<id>)` on it.
-  2. The v2 code is in a Kilo-owned file (rung 1 or 2): `// kilo_port(<feature>:<id>)` on it. This includes a Kilo adapter that only selects or configures upstream code, and a Kilo-owned v2 test that carries the assertions of a v1 test patch cell.
-  3. A module or test ported under another name: give the new file the v1 name when that name fits the package (the cell then closes by name). Otherwise add a `ported` disposition with the v2 path and symbol in `note`.
-  4. Upstream v2 has the behavior and no Kilo code is involved: a `native` disposition with the v2 pointer.
-  5. The behavior is not carried: a `dropped` disposition with the evidence (see below).
-
-  Dispositions go in `migration-tracking/progress/dispositions.json` with `state`, `note` and `by` (your branch name). Without a proof the cell stays open. An unknown ID, or a proof in the wrong kind of file, fails the run. The map records the rung where the cell landed.
-
-- Verify before you close a cell. A proof or a disposition says that v2 has the behavior, not that a file exists:
-  - Compare the v1 hunk or file with the v2 code you name, behavior by behavior: defaults, precedence, retries, error paths and tests.
-  - Find the v1 callers: `git grep -n <symbol> <v1Target> -- packages`. Code with no caller on v1 is `dropped` (write that in the note), not `ported`.
-  - `dropped` means the feature is not carried: a shim, dead v1 code, or a recorded decision (Out of scope in `plan.md`, or the epic or PR that made it). When an epic ports the behavior, the cell stays open and the PR names the epic. "Not ported yet" is never `dropped`.
-  - When part of the behavior is missing, port the gap if it is small and in scope. Otherwise leave the cell open and give the gap in the PR. Do not close a cell with a known gap.
-  - A hunk is attributed by its first Kilo import or identifier, so it can carry lines of other features (for example one plugin list with three plugins). Close it for your feature only when the other lines are tracked by their own cells, and say so in the PR.
-  - A v1 test cell closes only when the v2 tests carry its important assertions. Add the missing ones when they are cheap. When v2 does the opposite on purpose, use `dropped` with the reason.
-  - A classification in a task, a plan or a peer message is a claim. Verify it the same way, and report each one you found wrong.
-- Git must track a new file before the map sees it: `git add` new files before you regenerate.
-- Unattributed shared-file hunks (`unattributed:<area>`, with no `kilocode_change(<feature>)` tag, Kilo import or Kilo identifier) are not counted in the progress map, because v2 ports behavior through plugins, host composition and generic seams rather than re-applying v1 monolith patches. Existing `unattributed:` proofs and dispositions remain valid and `--list unattributed:<area>` still lists them for optional inspection; do not add new `unattributed:` proofs or open PRs on `main` just to tag old monolith hunks.
-- Check before you commit: run `bun script/upstream/progress.ts` (it fails on invalid inputs), then `--list <feature>` again, then restore the generated files with `git checkout HEAD -- $(bun script/upstream/progress.ts --outputs)`. Commit only the inputs: code, done-proofs, `features.json` and `dispositions.json`. Every cell that stays open needs a reason in the PR. CI posts one comment per PR with the delta (percent, changed features, closed and dropped cells), the placement line (new marked lines in shared files by rung, new `kilo_port` annotations, new core-internal imports) and the two ratchets, computed from maps it generates for the base and the PR. When the PR adds lines in Kilo-owned package files and closes no cell, the comment says so and asks for a done-proof or a disposition instead of "No change to the progress map."
+Compare the pinned v1 implementation and its callers with the v2 code: check defaults, precedence, retries, error paths and the assertions in its tests. Record missing behavior against the owning issue.
 
 ## Evidence
 
@@ -230,7 +208,6 @@ In the PR and the final response, list:
 - The commands you ran, and the self-test scenarios with pass, fail or blocked.
 - The proof that the change works as on v1, as the PR section `## Proof` below. This is mandatory for every PR that changes behavior.
 - Each shared upstream file you changed, with its rung (`principles.md` section 2, or 5 for branding) and the missing seam.
-- The progress map delta, as the PR section below.
 - The CI state. For each red check, the cause: your change (fix it), a flake (one rerun) or a known baseline failure.
 - The limits, for example a flow that needs credentials.
 
@@ -242,34 +219,3 @@ Every PR that changes behavior shows that the behavior works on v2 as on v1. A P
 - **No UI to show:** attach another proof from a real run (for example a transcript or captured requests, on v1 and v2 when possible). Test output alone is not enough.
 - **Isolation:** run v1 so that it never reads or writes the real v1 data (a temporary home, not the user's profile).
 - **Privacy:** show no real user data (emails, names, organizations, IDs, tokens, balances, session content). Use fixture accounts. Never commit screenshots to the repository.
-
-### PR section `## Progress map`
-
-Every PR that changes the map (a proof, a disposition, or a file that closes a cell by name) has this section. It tells the reviewer why each cell changed, so that the reviewer does not have to read `dispositions.json` or the CI comment. Keep it short: one line per cell or per group of cells with the same reason. The `note` in `dispositions.json` is the long form.
-
-```
-## Progress map
-
-`<feature>`: 12/87 to 59/75 (12 dropped). module 9/44 to 30/35, patch 0/20 to 12/18, test 3/23 to 17/22; landed 11 plugin.
-
-Done, and why:
-- kilo_port (11): v1 kilo.ts import, settings and SDK -> core/src/kilocode/gateway.ts provider transform and packageFor; ...
-- ported (30): renamed modules and tests, for example api/url.ts -> kilo-gateway-core/src/server.ts; ...
-- by file name (5): ported tests account, headers, models, ...
-- native (1): 00d34e8d5cd7, upstream Variant.resolve.
-
-Dropped, and why it is not needed:
-- server/routes.ts and its route modules: Hono routes with no caller on v1; the live routes are tracked in the server box.
-- types/jsx.d.ts, types/tui.d.ts: type shims for TUI code outside the TUI package.
-
-Still open:
-- cloud-sessions.ts and its test: cloud session import, #15306.
-- 5 transform.ts cells: default request settings for Gateway models, needs its own issue.
-
-Corrections: <classifications from the task, plan or a peer that you changed, with the evidence>.
-```
-
-- "Done" names the v2 code that has the behavior. Name the gap you ported in the same PR, if any.
-- "Dropped" says what the code did on v1 and why v2 does not need it, with the evidence (no caller, shim, recorded decision). Name a behavior change that a drop causes for users.
-- "Still open" names what is missing and the epic or feature that owns it.
-- Leave out a block that has no entries. Do not repeat the cell lists of the CI comment.

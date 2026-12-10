@@ -11,6 +11,6 @@ export const KiloApp = {
   name: process.env.OPENCODE_CLIENT ?? "kilo2",
   version: OPENCODE_VERSION,
   channel: OPENCODE_CHANNEL,
-  // kilo_port(oauth:62e32555f6d9) v1 imported the Kilo callback page into openai.ts; v2 brands the shared page.
+  // v1 imported the Kilo callback page into openai.ts; v2 brands the shared page.
   product: { id: "kilo", name: "Kilo", wordmark: KiloOauthCallbackPage.wordmark },
 }

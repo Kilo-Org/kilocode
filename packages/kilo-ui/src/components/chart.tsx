@@ -42,7 +42,7 @@ type ChartConfig = {
 }
 
 // The tool result is the chart config as JSON, so the card draws the chart instead of showing the raw config.
-// kilo_port(tool:chart) the v1 chart renderer, on the v2 tool card.
+// the v1 chart renderer, on the v2 tool card.
 export function ChartTool(props: ToolProps) {
   const i18n = useI18n()
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>()

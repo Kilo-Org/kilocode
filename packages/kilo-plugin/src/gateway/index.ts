@@ -1,4 +1,4 @@
-// kilo_port(gateway:e8673ed1650b) v1 kilo.ts imported the Gateway SDK and base URL; v2 imports the Gateway logic.
+// v1 kilo.ts imported the Gateway SDK and base URL; v2 imports the Gateway logic.
 import {
   KiloAccount,
   KiloDefaults,
@@ -588,7 +588,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       }
     })
 
-    // kilo_port(gateway:73ba28ce78a5) Gateway base URL, Kilo referer and title, team header, and the token or the
+    // Gateway base URL, Kilo referer and title, team header, and the token or the
     // anonymous key, which v1 kilo.ts set on the provider.
     yield* ctx.provider.transform((editor) => {
       if (!editor.get(id)) return
@@ -739,7 +739,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
 
     // Per-request attribution headers (`X-KILOCODE-TASKID`, `X-KILOCODE-PARENT-TASKID`, `X-KILOCODE-PROJECTID`,
     // `X-KILOCODE-MACHINEID`, `X-KILOCODE-FEATURE`, `x-kilocode-mode`, `User-Agent`, plus provider headers).
-    // kilo_port(gateway:50352226b43c) v1 resolved the project ID, machine ID, and parent session in request.ts.
+    // v1 resolved the project ID, machine ID, and parent session in request.ts.
     yield* ctx.session.hook(
       "model.request",
       (event) =>
@@ -753,7 +753,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
             { concurrency: 3 },
           )
           const parentSessionID = Option.isSome(session) ? session.value.parentID : undefined
-          // kilo_port(unattributed:session:13cc4c3e6a51) v1 attributed the feature to the root session's platform.
+          // v1 attributed the feature to the root session's platform.
           let root = session
           while (Option.isSome(root) && root.value.parentID)
             root = yield* ctx.session.get({ sessionID: root.value.parentID }).pipe(Effect.option)
@@ -1121,12 +1121,12 @@ function isLoopback(server: string): boolean {
   return LOOPBACK.has(new URL(server).hostname.toLowerCase())
 }
 
-// kilo_port(gateway:742c02b40457) v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
+// v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
 function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
   if (aiSDKProvider === "anthropic") return "@opencode/ai/providers/anthropic"
   if (aiSDKProvider === "openai") return "@opencode/ai/providers/openai"
   if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
-  // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
+  // v1 sent Gateway provider options under the `openrouter` key.
   return "@opencode/ai/providers/openrouter"
 }
 
@@ -1138,7 +1138,7 @@ export function toModelInfo(
   accountVersion?: string,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
-  // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
+  // v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
   const pkg = packageFor(source.aiSDKProvider)
   const settings = {
     baseURL,
@@ -1147,7 +1147,7 @@ export function toModelInfo(
     ...(accountVersion === undefined ? {} : { [ACCOUNT_VERSION_SETTING]: accountVersion }),
     ...(pkg === "@opencode/ai/providers/openai-compatible" ? { provider: id } : {}),
     ...(source.aiSDKProvider === "openai" ? { store: false } : {}),
-    // kilo_port(gateway:e19fc2acea57) Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.
+    // Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.
     ...GatewayOptions.lower(
       source.aiSDKProvider,
       source.id.includes("gemini-3") ? { reasoning: { effort: "high" } } : {},
@@ -1190,7 +1190,7 @@ export function toModelInfo(
   }
   return {
     ...base,
-    // kilo_port(gateway:59f57027c538) The Gateway's reasoning_options win; its `variants` are the legacy v1
+    // The Gateway's reasoning_options win; its `variants` are the legacy v1
     // shape, so they only apply when reasoning_options is absent (e.g. admin-authored custom LLM variants).
     variants: source.reasoningOptions
       ? source.reasoning

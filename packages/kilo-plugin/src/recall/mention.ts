@@ -24,7 +24,7 @@ type File = NonNullable<Prompt["prompt"]["files"]>[number]
  * prompt is admitted, so the transcript is current, and before the server reads the attachments, which accept no
  * `session:` URI. The original reference stays as the file's source, so the transcript view can open the session.
  */
-// kilo_port(unattributed:session:5d87062e3517) v1 resolved `session:` file parts into transcript context in the
+// v1 resolved `session:` file parts into transcript context in the
 // upstream prompt loop; v2 resolves them on the plugin prompt hook.
 export function resolveSessionMentions(runtime: MentionRuntime, event: Prompt) {
   return Effect.forEach(

@@ -175,7 +175,7 @@ export async function rewriteHttpResponse(response: Response): Promise<Response>
   headers.set("content-type", "application/json")
   headers.delete("content-length")
   headers.delete("content-encoding")
-  // kilo_port(gateway:1995b11b5cdd) Known Kilo action and quota errors remain terminal, including HTTP 429.
+  // Known Kilo action and quota errors remain terminal, including HTTP 429.
   // Other provider errors keep native retry decisions; prose must not promote deterministic failures.
   if (parsed.retryable === false) headers.set("x-should-retry", "false")
   const body = JSON.stringify({

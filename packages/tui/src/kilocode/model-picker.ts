@@ -40,8 +40,6 @@ export type ModelPickerOption = ReturnType<typeof buildModelPickerOptions>[numbe
 
 const SEARCH_KEYS = ["title", "category", "providerName", "providerID", "modelID"]
 
-// kilo_port(tui:c29e2d297ca2) kilo_port(unattributed:tui/component:3bd2c832bb54) kilo_port(unattributed:tui/component:8356b283bea4)
-// kilo_port(unattributed:tui/component:9a58930c75d8) kilo_port(unattributed:tui/component:013e56c6e70d)
 export function buildModelPickerOptions(input: ModelPickerInput) {
   const needle = input.query.trim()
   const gateway = (model: ModelInfo) => gatewayModel(model, input.gateway)

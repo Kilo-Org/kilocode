@@ -44,7 +44,7 @@ export const make = (input: { readonly sessions: Sessions; readonly jobs: Jobs }
       })
     const before = yield* input.sessions.active
     const listed = yield* input.jobs.backgroundJobs
-    // kilo_port(goals:76a03ae19282) v1 linked each subagent to its parent and held the parent while a background
+    // v1 linked each subagent to its parent and held the parent while a background
     // result was delivered; the job owner, or the child a subagent job runs, places the job in the tree.
     const related = yield* Effect.filter(listed, (item) =>
       Effect.map(
@@ -82,7 +82,7 @@ export const make = (input: { readonly sessions: Sessions; readonly jobs: Jobs }
       if ([...deliveries.values()].some((started) => now - started >= DELIVERY_TIMEOUT))
         return yield* Effect.fail(new DeliveryTimeoutError())
       const signals = [
-        // kilo_port(goals:eb79ff7a4e15) v1 held a reservation around each run; Session.wait awaits the execution,
+        // v1 held a reservation around each run; Session.wait awaits the execution,
         // including its follow-up runs.
         ...state.active.map((id) => input.sessions.wait(id).pipe(Effect.ignore)),
         ...state.jobs.filter((job) => job.running).map((job) => input.jobs.wait({ id: job.id }).pipe(Effect.asVoid)),

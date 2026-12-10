@@ -23,7 +23,7 @@ export const names = [
   "MODELS_URL",
   "SERVER_PASSWORD",
   "SHOW_TTFD",
-  "TEST_HOME", // kilo_port(global:b9f635c56864) - KILO_TEST_HOME overrides the home directory in tests
+  "TEST_HOME", // KILO_TEST_HOME overrides the home directory in tests
 ] as const
 
 /**
@@ -63,4 +63,4 @@ export function translate(env: Record<string, string | undefined>) {
 export const directory = "kilo2"
 
 translate(process.env)
-process.env.OPENCODE_APP_DIR_NAME = directory // kilo_port(global:0e189a57d108)
+process.env.OPENCODE_APP_DIR_NAME = directory

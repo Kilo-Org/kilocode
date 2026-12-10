@@ -108,7 +108,7 @@ const Handlers = Runtime.handlers(KiloCommands, {
   pair: () => import("@opencode/cli/commands/handlers/pair"),
   reload: () => import("@opencode/cli/commands/handlers/reload"),
   session: {
-    // Kilo: the mirror adds the scheduled-wakeup status field. kilo_port(wakeup:9d6803e786ab)
+    // Kilo: the mirror adds the scheduled-wakeup status field.
     list: () => import("./commands/session-list"),
     delete: () => import("@opencode/cli/commands/handlers/session/delete"),
     export: () => import("@opencode/cli/commands/handlers/session/export"),

@@ -40,4 +40,4 @@ Every client (VS Code, JetBrains, Kilo Desktop, other consumers) is a new packag
 
 ## 5. Behavioral reference
 
-v1 Kilo on `main` is the behavioral reference, pinned as `pins.v1Target` in [`progress/features.json`](progress/features.json). The archived port (tag `kilo-v2-checkpoints-2026-09`) is a mechanism reference only: how a feature can be expressed on v2. It is never merged or copied wholesale; behavior and policy come from v1.
+v1 Kilo on `main` is the behavioral reference: commit `fb7e96eda5409517a05948b9efaf01c53997bf6e`, based on upstream `8100c68b507b53aac6b891edbc3040a6011d8969`. The archived port (tag `kilo-v2-checkpoints-2026-09`) is a mechanism reference only: how a feature can be expressed on v2. It is never merged or copied wholesale; behavior and policy come from v1.

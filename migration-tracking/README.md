@@ -8,7 +8,7 @@ Kilo moves onto the upstream OpenCode v2 runtime on the integration branch `orig
 | Intent: objective, milestones, epics, scope | [`plan.md`](plan.md) |
 | Technical rules: direction, placement, clients, identity, behavioral reference | [`principles.md`](principles.md) (overrides any other doc) |
 | Procedure: branches and PRs, placement how-to, isolation, self-test, tests, evidence | `.kilo/skills/` (`v2-migration`, `v2-feature-placement`, `kilocode-merge-minimizer`) |
-| Generated v1 inventory per feature | [`progress/`](progress/) (`bun script/upstream/progress.ts`; CI checks it) |
+| Archived v1 feature inventory, generator and charts | [Kilo-Org/v2-migration-map](https://github.com/Kilo-Org/v2-migration-map) |
 | Known upstream failures at the current base | [`technical-notes/baseline/pinned-v2-baseline.md`](technical-notes/baseline/pinned-v2-baseline.md), reproduced by [`technical-notes/script/v2-baseline.ts`](technical-notes/script/v2-baseline.ts) |
 | What a v1 client changes to talk to v2 | [`technical-notes/v1-v2-client-breaking-changes.md`](technical-notes/v1-v2-client-breaking-changes.md) |
 

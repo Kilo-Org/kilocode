@@ -1,6 +1,6 @@
 // Details of the highlighted model next to the model picker, as in v1 `kilocode/components/model-info-panel.tsx`.
 // Kilo models add Gateway metadata: BYOK and training disclosures, description and Terminal Bench results.
-import type { ModelInfo } from "@opencode/client" // kilo_port(unattributed:tui/component:442c6f2a6ad9)
+import type { ModelInfo } from "@opencode/client"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { TextAttributes } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"

@@ -1,6 +1,6 @@
 import mammoth from "mammoth"
 import * as path from "path"
-import { Readable } from "stream" // kilo_port(unattributed:tool:9e6deaf29658)
+import { Readable } from "stream"
 
 export function accepts(filepath: string) {
   return path.extname(filepath).toLowerCase() === ".docx"

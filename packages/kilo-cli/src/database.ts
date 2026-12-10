@@ -40,7 +40,6 @@ export async function select(
     return env.OPENCODE_DB
   }
   const shared = env.KILO_DISABLE_CHANNEL_DB === "1" || env.KILO_DISABLE_CHANNEL_DB === "true"
-  // kilo_port(unattributed:core/database:a155cf41e765)
   const file =
     shared || release.includes(input.channel)
       ? path.join(input.data, "kilo2.db")

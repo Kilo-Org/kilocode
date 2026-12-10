@@ -11,7 +11,7 @@ export const Revert = Schema.Struct({
   partID: Schema.String.pipe(optional),
   snapshot: Snapshot.ID.pipe(optional),
   files: Schema.Array(FileDiff.Info).pipe(optional),
-  workspace: Schema.Literals(["restored", "snapshots-disabled", "unavailable", "not-a-git-repo"]).pipe(optional), // kilocode_change(unattributed:schema/revert:c364602c45ad)
+  workspace: Schema.Literals(["restored", "snapshots-disabled", "unavailable", "not-a-git-repo"]).pipe(optional), // kilocode_change(session-revert)
 }).annotate({ identifier: "Session.Revert" })
 
 const FileDiffV1 = Schema.Struct({

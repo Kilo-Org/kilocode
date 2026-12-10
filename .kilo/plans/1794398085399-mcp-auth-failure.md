@@ -1,5 +1,7 @@
 # PR 5: `mcp-auth-failure` (MCP authentication failure classification)
 
+> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/Kilo-Org/v2-migration-map) and are no longer steps in this repository.
+
 Plan for row 5 of the PR sequence in `migration-tracking/plans/mcp-marketplace.md`
 (`mcp-auth-failure`: predicate and status classification, tests). Depends on PR 1 (#15986), which is
 merged. Reference for the expected shape of a plan/PR from this project: #16029.

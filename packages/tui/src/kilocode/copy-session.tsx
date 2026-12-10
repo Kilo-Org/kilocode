@@ -18,7 +18,7 @@ export function copySession(context: Plugin.Context) {
             // `session.copy` exists only while a session route is mounted.
             enabled: () => context.ui.router.current().type === "session",
             slash: { name: "copy-session" },
-            run: () => context.keymap.dispatch("session.copy"), // kilo_port(unattributed:tui/routes:667ed16d042a)
+            run: () => context.keymap.dispatch("session.copy"),
           },
         ],
       }))

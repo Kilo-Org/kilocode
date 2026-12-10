@@ -60,12 +60,6 @@ The same cached-`os.homedir()` problem reaches `Global.Path.home`, which the XDG
 - `resolveHome`: strips a newline from the home env var; falls back to a stripped `os.homedir()` when unset/empty.
 - Boot wiring (`app-dirs.test.ts`, end to end through the real entry): a newline-only `XDG_STATE_HOME` falls back to the default state dir with no stray CWD `kilo2`; a trailing newline on `HOME` still resolves the directories under the clean home; `KILO_TEST_HOME` overrides the reported home.
 
-Close the `global.test.ts` cell with a `kilo_port(global:…)` on the ported test.
-
-## Progress-map proofs
-
-Each v1 cell gets a done-proof in the implementing PR: `kilo_port(global:<id>)` on the Kilo-owned module/test/wiring that now provides the behavior (Kilo-owned files use `kilo_port`, not `kilocode_change`). The three `global.ts` patch cells are proved by the host wiring that replaces them. Regenerate and verify with `bun script/upstream/progress.ts --list global` (expect 0 open), restoring the generated outputs (CI commits them).
-
 ## Scope decision (confirm)
 
 Recommendation: **port all five** behaviors. v1 history shows none are v1-specific throwaways — `ensureRealDir` is a general Windows junction defense and `markNoIndex` is general macOS Spotlight parity. The only argument for dropping is treating the macOS Spotlight marker as an out-of-scope nicety; if so, record `spotlight` as `dropped` instead of porting it.

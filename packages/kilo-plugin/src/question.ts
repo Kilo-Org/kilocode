@@ -39,7 +39,6 @@ export const Plugin = define({
           tool.execute = (input: Input, context) => {
             const options = hints(input.questions)
             if (options === undefined) return native(input, context)
-            // kilo_port(unattributed:schema/v1:04e56db46d79)
             return permission.value
               .assert({
                 action: "question",

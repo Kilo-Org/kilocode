@@ -72,8 +72,6 @@ const readable: Table = {
 
 // Default shell rules for agents that may change the workspace: ask before a command unless it
 // only reads or does simple file housekeeping. v1 merged them into the shared agent defaults.
-// kilo_port(unattributed:agent:655072363498)
-// kilo_port(unattributed:agent:161afe543464)
 const shell: Table = {
   "*": "ask",
   ...readable,
@@ -177,7 +175,6 @@ export const Plugin = define({
     const builtins = new Set<string>()
 
     // v1 patched the agent map in agent.ts: build renamed to code, debug, orchestrator and ask added, plan limited.
-    // kilo_port(unattributed:agent:b6727a425792)
     yield* ctx.agent.transform((editor) => {
       // v1 renamed the native build agent to code. The TUI shows the title-cased ID, so this shows "Code".
       const source = editor.get(build)
@@ -188,15 +185,11 @@ export const Plugin = define({
         // read-only document action and stays available to them, inside Code Mode where it can execute.
         item.permissions.push(...rules("shell", shell), ...planTools)
       })
-      // kilo_port(unattributed:agent:6f9571fe6129)
-      // kilo_port(unattributed:agent:a91ca8efa1b6)
       editor.default(code)
       const codeInfo = editor.get(code)
       // v1 resolved `build` to `code`. A hidden copy keeps sessions, commands and clients that still
       // name `build` working as Code without a second Code entry in the agent list. A hidden agent is
       // never the default, so `default_agent: "build"` falls back to Code, the first selectable agent.
-      // kilo_port(unattributed:agent:55cce67688d4)
-      // kilo_port(unattributed:agent:80e846e9fd1c)
       editor.update(build, (item) => {
         if (codeInfo) Object.assign(item, structuredClone(codeInfo))
         item.hidden = true

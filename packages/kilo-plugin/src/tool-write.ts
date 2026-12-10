@@ -38,7 +38,7 @@ export const KiloWriteToolPlugin = define<FSUtil.Service | Scope.Scope>({
             const after = yield* read(fs, target)
             if (after === undefined) return result
             const file = fileDiff(resource(ctx.location, target), before.text, after, before.existed ? "modified" : "added")
-            return { ...result, metadata: { ...result.metadata, files: [bounded(file)] } } // kilo_port(unattributed:tool:0bc16fea6c47)
+            return { ...result, metadata: { ...result.metadata, files: [bounded(file)] } }
           })
       }),
     )

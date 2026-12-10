@@ -335,12 +335,12 @@ describe("KiloGatewayPlugin", () => {
             const sonnet = available.find(
               (item) => item.providerID === kilo && item.id === Model.ID.make("anthropic/claude-sonnet-4.6"),
             )
-            // kilo_port(gateway:5187eb3f1516) Kilo models use the Gateway dialect of each model, as the v1 Kilo SDK did.
+            // Kilo models use the Gateway dialect of each model, as the v1 Kilo SDK did.
             expect(sonnet?.package).toBe("@opencode/ai/providers/anthropic")
             expect(
               available.find((item) => item.providerID === kilo && item.id === Model.ID.make("kilo-auto/small"))?.package,
             ).toBe("@opencode/ai/providers/openrouter")
-            // kilo_port(gateway:d29cb22ad5f6) Server-provided variants, now resolved from the Gateway reasoning_options.
+            // Server-provided variants, now resolved from the Gateway reasoning_options.
             expect(sonnet?.variants.map((variant) => variant.id)).toEqual([
               Model.VariantID.make("low"),
               Model.VariantID.make("medium"),
