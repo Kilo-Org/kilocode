@@ -15,6 +15,7 @@ import WebSocket from "ws"
 import type { RawData } from "ws"
 import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
+import { ptyMissing } from "./pty-cleanup"
 import { ptySocketUrl } from "./terminal-manager"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 
@@ -42,6 +43,8 @@ interface Entry {
 const CLOSED = 1000
 const NOT_FOUND = 4404
 const UNAVAILABLE = 4500
+/** The PTY behind the terminal is gone, which the webview recovers from by starting a new shell. */
+const EXPIRED = Symbol("expired")
 
 function reason(value: Buffer | undefined): string {
   return value ? value.toString("utf8") : ""
@@ -131,7 +134,7 @@ export class PtyRelay {
     const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited).catch(
       (error: unknown) => {
         this.deps.log(`PTY socket ${socketId} could not get a ticket: ${getErrorMessage(error)}`)
-        return undefined
+        return ptyMissing(error, target.ptyID) ? EXPIRED : undefined
       },
     )
     if (this.tokens.get(socketId)?.token !== token) {
@@ -140,7 +143,8 @@ export class PtyRelay {
       return
     }
     this.tokens.delete(socketId)
-    if (this.disposed || !url) return this.closed(socketId, UNAVAILABLE, "Terminal socket could not start")
+    if (url === EXPIRED) return this.closed(socketId, NOT_FOUND, "session not found")
+    if (typeof url !== "string") return this.closed(socketId, UNAVAILABLE, "Terminal socket could not start")
     this.connect(socketId, terminalId, url)
   }
 

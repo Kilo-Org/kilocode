@@ -6,6 +6,7 @@ import type {
 import type { InMessage, OutMessage } from "../webview-ui/agent-manager/v2/bridge"
 import {
   TerminalSocket,
+  shellEnded,
   type TerminalSocketChannel,
   type TerminalSocketCloseEvent,
 } from "../webview-ui/agent-manager/terminal/socket"
@@ -41,6 +42,15 @@ function scene(terminalId = "terminal-1") {
 }
 
 describe("TerminalSocket", () => {
+  it("only recognizes a completed shell stream or confirmed missing PTY as an exit", () => {
+    expect(shellEnded({ code: 1000, reason: "" }, true)).toBe(true)
+    expect(shellEnded({ code: 4404, reason: "session not found" }, false)).toBe(true)
+    expect(shellEnded({ code: 4404, reason: "session exited" }, true)).toBe(true)
+    expect(shellEnded({ code: 1000, reason: "closed" }, false)).toBe(false)
+    expect(shellEnded({ code: 4404, reason: "Terminal is not available" }, false)).toBe(false)
+    expect(shellEnded({ code: 1006, reason: "" }, true)).toBe(false)
+  })
+
   it("opens over the channel and reports the opened socket", () => {
     const test = scene()
     const events: string[] = []

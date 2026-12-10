@@ -91,6 +91,12 @@ export class TerminalSocket {
 /** Close codes that mean the stream ended on purpose rather than because the connection failed. */
 const PTY_GONE = 4404
 
+/** A missing relay target or a connection failure is not proof that the shell exited. */
+export function shellEnded(event: TerminalSocketCloseEvent, opened: boolean) {
+  if (event.code === 1000) return opened && !event.reason
+  return event.code === PTY_GONE && (event.reason === "session not found" || event.reason === "session exited")
+}
+
 function abnormal(code: number) {
   return code !== 1000 && code !== 1005 && code !== PTY_GONE
 }
