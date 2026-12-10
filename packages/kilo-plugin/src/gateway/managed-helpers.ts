@@ -13,12 +13,15 @@ export interface ManagedAuthorization {
   readonly url: string
   readonly instructions: string
   readonly expiresAt?: number
-  readonly complete: () => Promise<{
-    readonly displayName: string
-    readonly confirmationRequired?: true
-    readonly account?: { readonly email: string; readonly name: string | null }
-  }>
-  readonly confirm?: () => Promise<{ displayName: string }>
+  readonly complete: () => Promise<
+    | { readonly displayName: string; readonly accountVersion: string; readonly confirmationRequired?: false }
+    | {
+        readonly displayName: string
+        readonly confirmationRequired: true
+        readonly account: { readonly email: string; readonly name: string | null }
+      }
+  >
+  readonly confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   readonly cancel: () => void
 }
 
@@ -82,6 +85,10 @@ export interface ManagedOrganizations {
   readonly profile: ManagedProfile | undefined
   readonly organizations: readonly ManagedOrganization[]
   readonly selectedOrganizationId: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  readonly organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  readonly contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   readonly hasPersonalAccount: boolean
   readonly lockedOrganizationId: string | null
   readonly lockedOrganization?: { readonly name: string; readonly status: "available" | "access_blocked" }
@@ -148,7 +155,11 @@ export interface ManagedAccountController {
    * managed policy) for both, so this surface cannot bypass it. A committed selection whose previous grant
    * revocation is still pending reports `revocationPending` instead of throwing.
    */
-  readonly setOrganization?: (org: string | null, signal?: AbortSignal) => Promise<ManagedSetOrganizationResult>
+  readonly setOrganization?: (
+    org: string | null,
+    signal?: AbortSignal,
+    expectedVersion?: string,
+  ) => Promise<ManagedSetOrganizationResult>
   readonly policyToken?: (signal?: AbortSignal) => Promise<ManagedPolicyToken>
   readonly autoRoutingToken?: (
     accountVersion: string,
@@ -289,6 +300,29 @@ export function failureCode(error: unknown): FailureCode {
 }
 
 const MAX_RETRY_AFTER_SECONDS = 600
+
+// One allowlisted detail per organization refusal the user can act on. The wire never carries these codes from a
+// driver as copy: only a key listed here maps to a sentence, so a transport string can never reach the UI.
+const organizationDetails: Record<string, string> = {
+  locked_organization_access_blocked: "Access to the required Kilo organization is blocked.",
+  organization_locked: "This account is restricted to its required organization.",
+  personal_account_disabled: "Personal account access is disabled.",
+  organization_unknown: "The selected organization is no longer available.",
+  policy_unavailable: "Could not verify the selected organization's policy. Try again.",
+  organization_access_blocked:
+    "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+}
+
+/**
+ * The sentence for a managed failure: a refusal's allowlisted detail when it has one, else the closed reason's
+ * fixed message. An unknown detail is ignored rather than shown.
+ */
+export function failureMessage(error: unknown): string {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
+  const listed =
+    typeof detail === "string" && Object.hasOwn(organizationDetails, detail) ? organizationDetails[detail] : undefined
+  return listed ?? Integration.ManagedFailureMessage[failureCode(error)]
+}
 
 // The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
 // reports. Other failures never carry a retry hint.
@@ -443,7 +477,7 @@ export function beginManagedAuthorization(
   input: {
     readonly account: ManagedAccountController
     readonly legacyPresent: Effect.Effect<boolean>
-    readonly published: (legacy: boolean) => Effect.Effect<void>
+    readonly published: (legacy: boolean, version: string) => Effect.Effect<void>
   },
   flow: "device" | "loopback",
   reconnect: boolean,
@@ -458,7 +492,7 @@ export function beginManagedAuthorization(
         legacy ? input.account.reconnect({ flow }, abort.signal) : input.account.authorize(flow, abort.signal),
       catch: (error) => authorizationFailure(error),
     })
-    const published = input.published(legacy)
+    const published = (version: string) => input.published(legacy, version)
     let closed = false
     const close = () => {
       if (closed) return
@@ -478,7 +512,9 @@ export function beginManagedAuthorization(
       }).pipe(
         Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
           if (result.confirmationRequired !== true)
-            return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+            return published(result.accountVersion).pipe(
+              Effect.as({ type: "active" as const, displayName: result.displayName }),
+            )
           const { confirm } = attempt
           if (!legacy || !result.account || !confirm)
             return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -489,7 +525,7 @@ export function beginManagedAuthorization(
             ...(result.account.name === null ? {} : { name: result.account.name }),
             confirm: () =>
               Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                Effect.tap(() => published),
+                Effect.tap((result) => published(result.accountVersion)),
                 Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
               ),
           })

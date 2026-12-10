@@ -21,6 +21,7 @@ import {
   claimCatalogPublication,
   failedStatus,
   failureCode,
+  failureMessage,
   failureRetryAfter,
   loadManagedCatalog,
   managedRouterAccount,
@@ -562,8 +563,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     yield* Effect.forkScoped(healCleanup)
 
     // D312: only a verified active publish lets the exact persisted legacy row go; the cleanup itself is
-    // idempotent and its debt stays persisted until the removal succeeds.
-    const published = (legacy: boolean) =>
+    // idempotent and its debt stays persisted until the removal succeeds. A legacy publish also marks its new
+    // generation as a Reconnect, so clients keep the confirmed account instead of offering the picker again.
+    let reconnectedVersion: string | undefined
+    const published = (legacy: boolean, version: string) =>
       Effect.gen(function* () {
         if (legacy)
           yield* retryCleanup.pipe(
@@ -571,6 +574,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           )
         yield* refreshCatalog()
         yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
+        // The driver reports the exact generation its publish wrote; a later store read could belong to a switch.
+        reconnectedVersion = legacy ? version : undefined
       })
     const begin = (flow: "device" | "loopback", reconnect: boolean) =>
       beginManagedAuthorization({ account, legacyPresent, published }, flow, reconnect)
@@ -653,23 +658,41 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           Effect.gen(function* () {
             const legacyAccount = yield* legacyPresent
             const { status, organizationID } = yield* readStatusWithOrg
-            return authStatus(status, legacyAccount, organizationID)
+            const current = authStatus(status, legacyAccount, organizationID)
+            if (status.state !== "signed_in" || status.version === undefined || status.version !== reconnectedVersion)
+              return current
+            return { ...current, uts: { ...status, reconnected: true } }
           }),
         "auth.logout": (_input, context) =>
           Effect.tryPromise({
             try: (signal) => account.logout(signal),
-            catch: (error) => context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)]),
+            catch: (error) => {
+              const code = readFailure(error)
+              const message = Integration.ManagedFailureMessage[failureCode(error)]
+              if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+              if (code === "unauthorized") return context.error("unauthorized", message)
+              return context.error("failed", message)
+            },
           }).pipe(
             Effect.tap(() => refreshCatalog()),
             Effect.tap(() => Effect.sync(() => KiloGatewayAccounts.changed(directory))),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                reconnectedVersion = undefined
+              }),
+            ),
             Effect.as({}),
           ),
         "auth.retryLegacyCleanup": (_input, context) =>
           Effect.gen(function* () {
             yield* retryCleanup.pipe(
-              Effect.mapError((error) =>
-                context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)]),
-              ),
+              Effect.mapError((error) => {
+                const code = readFailure(error)
+                const message = Integration.ManagedFailureMessage[failureCode(error)]
+                if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+                if (code === "unauthorized") return context.error("unauthorized", message)
+                return context.error("failed", message)
+              }),
             )
             const legacyAccount = yield* legacyPresent
             const { status, organizationID } = yield* readStatusWithOrg
@@ -677,8 +700,13 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           }),
         profile: (_input, context) =>
           Effect.gen(function* () {
-            const fail = (error: unknown) =>
-              context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)])
+            const fail = (error: unknown) => {
+              const code = readFailure(error)
+              const message = Integration.ManagedFailureMessage[failureCode(error)]
+              if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+              if (code === "unauthorized") return context.error("unauthorized", message)
+              return context.error("failed", message)
+            }
             const list = account.organizations
             if (list) {
               const result = yield* Effect.tryPromise({
@@ -708,6 +736,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
                 })),
                 hasPersonalAccount: result.hasPersonalAccount,
                 organizationID: result.selectedOrganizationId,
+                ...(result.organizationName ? { organizationName: result.organizationName } : {}),
+                ...(result.contextStatus ? { contextStatus: result.contextStatus } : {}),
                 accountVersion: result.accountVersion,
               }
             }
@@ -730,9 +760,13 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               try: (signal) => account.balance(signal),
               catch: (error) => error,
             }).pipe(
-              Effect.mapError((error) =>
-                context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)]),
-              ),
+              Effect.mapError((error) => {
+                const code = readFailure(error)
+                const message = Integration.ManagedFailureMessage[failureCode(error)]
+                if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+                if (code === "unauthorized") return context.error("unauthorized", message)
+                return context.error("failed", message)
+              }),
             )
             return {
               balance: balance.balance,
@@ -757,14 +791,21 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               )
             // The driver verifies the selection against the issuer context (locked organization, disabled
             // personal account, membership, managed policy) before publishing, for an organization and for
-            // personal alike; a refusal leaves the current selection and its policy grant untouched.
+            // personal alike; a refusal leaves the current selection and its policy grant untouched. The account
+            // version travels with the mutation, so the check and the write share one store snapshot.
             const settled = yield* Effect.tryPromise({
-              try: (signal) => set(input.organizationID, signal),
+              try: (signal) => set(input.organizationID, signal, input.accountVersion),
               catch: (error) => error,
             }).pipe(
-              Effect.mapError((error) =>
-                context.error(readFailure(error), Integration.ManagedFailureMessage[failureCode(error)]),
-              ),
+              Effect.mapError((error) => {
+                const code = readFailure(error)
+                const message = failureMessage(error)
+                if (failureCode(error) === "account_mismatch")
+                  return context.error("failed", message, { reason: "account_mismatch" })
+                if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+                if (code === "unauthorized") return context.error("unauthorized", message)
+                return context.error("failed", message)
+              }),
             )
             // The selection committed durably even when retiring the previous policy grant is still pending:
             // consumers move to the new organization first, and only then is the pending revocation surfaced.
@@ -774,11 +815,17 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             const current = yield* refreshCatalog()
             if (settled.revocationPending === true)
               return yield* Effect.fail(
-                context.error("failed", Integration.ManagedFailureMessage.revocation_pending),
+                context.error("failed", Integration.ManagedFailureMessage.revocation_pending, {
+                  committed: true,
+                  accountVersion: settled.accountVersion,
+                }),
               )
             if (current && "failure" in current)
               return yield* Effect.fail(
-                context.error("failed", "Organization selected, but its model catalog is unavailable"),
+                context.error("failed", "Organization selected, but its model catalog is unavailable", {
+                  committed: true,
+                  accountVersion: settled.accountVersion,
+                }),
               )
             return {}
           }),

@@ -27,6 +27,12 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
+  organizationName: optional(Schema.String),
+  /** The issuer context the snapshot was read from; a rejected credential needs a new sign-in. */
+  contextStatus: optional(
+    Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere", "credential_rejected"]),
+  ),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -48,6 +54,8 @@ export const ManagedAuthStatus = Schema.Union([
     version: optional(Schema.String),
     /** A verified managed publish still owes the exact legacy Kilo row removal; retry without enrolling. */
     cleanupPending: optional(Schema.Boolean),
+    /** This generation was published by a legacy Reconnect, so the client keeps the signed-in account. */
+    reconnected: optional(Schema.Boolean),
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),
@@ -410,9 +418,20 @@ export const Definition = Rpc.define({
       errors: Failure,
     },
     "organization.set": {
-      input: portable(Schema.Struct({ organizationID: OrganizationID })),
+      // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
+      // `failed` carries `committed` when the selection was published but finishing the switch failed.
+      input: portable(Schema.Struct({ organizationID: OrganizationID, accountVersion: optional(Schema.String) })),
       output: portable(Schema.Struct({})),
-      errors: Failure,
+      errors: {
+        ...Failure,
+        failed: portable(
+          Schema.Union([
+            Schema.Undefined,
+            Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
+            Schema.Struct({ reason: Schema.Literal("account_mismatch") }),
+          ]),
+        ),
+      },
     },
     modes: {
       input: portable(Schema.Struct({})),

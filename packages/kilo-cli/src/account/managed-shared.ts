@@ -53,12 +53,9 @@ export type ManagedStatusSnapshot =
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
 
-export type ManagedCompletion = {
-  displayName: string
-  /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
-  account?: ManagedAccountIdentity
-  confirmationRequired?: true
-}
+export type ManagedCompletion =
+  | { displayName: string; accountVersion: string; confirmationRequired?: false }
+  | { displayName: string; confirmationRequired: true; account: ManagedAccountIdentity }
 
 export type ManagedAuthorization = {
   url: string
@@ -69,7 +66,7 @@ export type ManagedAuthorization = {
    * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
    * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
    */
-  confirm?: () => Promise<{ displayName: string }>
+  confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   cancel: () => void
 }
 
@@ -85,6 +82,10 @@ export type ManagedOrganizations = {
   selectedOrganizationId: string | null
   /** Alias of `selectedOrganizationId`, from the same snapshot as `accountVersion` and `profile`. */
   organizationID: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }
@@ -152,6 +153,7 @@ export type ManagedAccount = {
   setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
   policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>
@@ -175,10 +177,30 @@ export class ManagedAccountError extends Error {
     readonly reason: ManagedFailure,
     readonly retryAfterSeconds?: number,
     message?: string,
+    /** Why this refusal happened, for the client's fixed copy; never a provider's text. */
+    readonly detail?: ManagedDetail,
   ) {
     super(message ?? "Kilo managed account operation failed")
     this.name = "ManagedAccountError"
   }
+}
+
+/**
+ * The allowlisted details an organization selection can be refused for. Each maps to fixed user-facing copy in the
+ * plugin, so a driver or issuer string never reaches the UI; `reason` stays the closed failure code every caller
+ * already handles.
+ */
+export type ManagedDetail =
+  | "locked_organization_access_blocked"
+  | "organization_locked"
+  | "personal_account_disabled"
+  | "organization_unknown"
+  | "policy_unavailable"
+  | "organization_access_blocked"
+
+/** A refusal that also names its detail, for the user-facing copy of one organization selection. */
+export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetail) {
+  return new ManagedAccountError(reason, undefined, undefined, detail)
 }
 
 export type StoredAccountRecord =

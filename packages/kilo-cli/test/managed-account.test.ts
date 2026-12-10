@@ -419,7 +419,7 @@ test("device authorization persists the acquired grant before the profile wait, 
     fake.grants[0]!.refresh,
   )
   fake.releaseProfile()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
   expect(store.record?.phase).toBe("active")
   const status = await account.status(signal)
@@ -518,7 +518,7 @@ test("loopback authorization exposes only the public listener URL and publishes 
   expect(store.record?.phase).toBe("enrolling")
 
   fake.gates[0]!.resolve()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.record?.phase).toBe("active")
 })
 
@@ -618,7 +618,7 @@ test("refuses a second sign-in while the first attempt is still active", async (
   expect(await account.status(signal)).toEqual({ state: "pending" })
 
   fake.gates[0]!.resolve()
-  expect(await first.complete()).toEqual({ displayName: "Fixture" })
+  expect(await first.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
 })
 
 test("reports a bounded rate limit and refuses a new device enrollment before retry", async () => {
@@ -1451,7 +1451,7 @@ test("reconnect publishes only after the fresh profile matches the previously ve
   const authorization = await account.reconnect({ flow: "device" }, signal)
   expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
   fake.gates[0]!.resolve()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
   expect(store.record?.phase).toBe("active")
   expect(store.accountId).toBe("fixture-subject")
@@ -1486,7 +1486,7 @@ test("reconnect holds an unknown identity until confirmation and reuses its veri
   expect(await account.status(signal)).toEqual({ state: "pending" })
   await expect(account.profile(signal)).rejects.toMatchObject({ reason: "sign_in_in_progress" })
 
-  expect(await authorization.confirm!()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.confirm!()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.record?.phase).toBe("active")
   expect(store.accountId).toBe("fixture-subject")
   fake.client.receiverClosed = true
