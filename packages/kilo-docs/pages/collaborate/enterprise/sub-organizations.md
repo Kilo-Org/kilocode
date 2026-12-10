@@ -91,6 +91,14 @@ Use **Permissions** to identify sub-organizations without an independent Owner, 
 
 {% image src="/docs/img/enterprise/sub-organizations-models.webp" alt="Sub-organization Models section comparing configured model and provider policies" width="100%" caption="Review independent model policy for the parent and each sub-organization." /%}
 
+## Share a GitHub integration across sub-organizations
+
+The parent organization and its direct sub-organizations can share one GitHub App installation. The organization that first connected the GitHub organization keeps the installation, and you assign individual repositories to the organization that should review them. You do not need to remove the integration from a sub-organization and add it again at the parent.
+
+Each organization that receives repositories connects the same GitHub organization from its own **Integrations** page. Its Code Reviews then run with that organization's configuration and credits.
+
+See [Assign repositories across sub-organizations](/docs/automate/code-reviews/github#assign-repositories-across-sub-organizations) for setup steps.
+
 ## Recommended setup
 
 - Give every sub-organization at least one direct Owner. Inherited parent access does not replace independent ownership.
@@ -104,4 +112,5 @@ Use **Permissions** to identify sub-organizations without an independent Owner, 
 - [Model Access Controls](/docs/collaborate/enterprise/model-access-controls)
 - [SSO](/docs/collaborate/enterprise/sso)
 - [Audit Logs](/docs/collaborate/enterprise/audit-logs)
+- [GitHub Code Reviews](/docs/automate/code-reviews/github)
 - [Team Management](/docs/collaborate/teams/team-management)
