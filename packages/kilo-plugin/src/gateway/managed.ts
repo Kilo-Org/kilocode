@@ -793,26 +793,61 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             // personal account, membership, managed policy) before publishing, for an organization and for
             // personal alike; a refusal leaves the current selection and its policy grant untouched. The account
             // version travels with the mutation, so the check and the write share one store snapshot.
-            const settled = yield* Effect.tryPromise({
-              try: (signal) => set(input.organizationID, signal, input.accountVersion),
-              catch: (error) => error,
-            }).pipe(
-              Effect.mapError((error) => {
-                const code = readFailure(error)
-                const message = failureMessage(error)
-                if (failureCode(error) === "account_mismatch")
-                  return context.error("failed", message, { reason: "account_mismatch" })
-                if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
-                if (code === "unauthorized") return context.error("unauthorized", message)
-                return context.error("failed", message)
+            const baselineVersion =
+              input.accountVersion ??
+              (yield* readStatusWithOrg.pipe(
+                Effect.option,
+                Effect.map((before) =>
+                  Option.isSome(before) && before.value.status.state === "signed_in"
+                    ? before.value.status.version
+                    : undefined,
+                ),
+              ))
+            const notifyCommitted = Effect.gen(function* () {
+              eligibility = undefined
+              if (emitOrganization) yield* emitOrganization(input.organizationID).pipe(Effect.ignore)
+              yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
+            })
+            const { settled, current } = yield* Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const done = yield* restore(
+                  Effect.tryPromise({
+                    try: (signal) => set(input.organizationID, signal, input.accountVersion),
+                    catch: (error) => error,
+                  }),
+                ).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.gen(function* () {
+                      // If cancellation raced right after a durable commit, still publish the committed change.
+                      if (baselineVersion === undefined) return
+                      const live = yield* readStatusWithOrg.pipe(Effect.option)
+                      if (Option.isNone(live) || live.value.status.state !== "signed_in") return
+                      if (
+                        live.value.organizationID !== input.organizationID ||
+                        live.value.status.version === baselineVersion
+                      )
+                        return
+                      yield* notifyCommitted
+                      yield* refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.ignore)
+                    }),
+                  ),
+                  Effect.mapError((error) => {
+                    const code = readFailure(error)
+                    const message = failureMessage(error)
+                    if (failureCode(error) === "account_mismatch")
+                      return context.error("failed", message, { reason: "account_mismatch" })
+                    if (code === "not_available_in_this_mode") return context.error("not_available_in_this_mode", message)
+                    if (code === "unauthorized") return context.error("unauthorized", message)
+                    return context.error("failed", message)
+                  }),
+                )
+                // The selection committed durably even when retiring the previous policy grant is still pending:
+                // consumers move to the new organization first, and only then is the pending revocation surfaced.
+                yield* notifyCommitted
+                const refreshed = yield* restore(refreshCatalog())
+                return { settled: done, current: refreshed }
               }),
             )
-            // The selection committed durably even when retiring the previous policy grant is still pending:
-            // consumers move to the new organization first, and only then is the pending revocation surfaced.
-            eligibility = undefined
-            if (emitOrganization) yield* emitOrganization(input.organizationID).pipe(Effect.ignore)
-            yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
-            const current = yield* refreshCatalog()
             if (settled.revocationPending === true)
               return yield* Effect.fail(
                 context.error("failed", Integration.ManagedFailureMessage.revocation_pending, {

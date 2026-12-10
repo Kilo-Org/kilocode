@@ -1438,6 +1438,7 @@ export const dict = {
   "profile.switchingAccount": "Switching account…",
   "profile.account.unselected": "Select an account",
   "profile.organization.failed": "Couldn't switch your Kilo account.",
+  "profile.organization.waiting": "Waiting for browser approval…",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 

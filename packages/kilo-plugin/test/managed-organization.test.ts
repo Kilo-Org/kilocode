@@ -92,6 +92,12 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     policyOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
     detail: undefined as string | undefined,
+    holdBeforeCommit: undefined as
+      | { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
+      | undefined,
+    holdAfterCommit: undefined as
+      | { committed: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
+      | undefined,
     hits: [] as { path: string; authorization: string | null }[],
   }
   const server = Bun.serve({
@@ -159,15 +165,24 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
       lockedOrganizationId: state.locked ? orgA : null,
       ...(state.locked ? { lockedOrganization: { name: "Acme", status: "available" as const } } : {}),
     }),
-    setOrganization: async (org, _signal, expectedVersion) => {
+    setOrganization: async (org, signal, expectedVersion) => {
       state.expected = expectedVersion
       if (expectedVersion !== undefined && expectedVersion !== state.version)
         throw Object.assign(new Error("stale"), { reason: "account_mismatch" })
       if (state.detail) throw Object.assign(new Error("refused"), { reason: "denied", detail: state.detail })
       if (state.locked && org !== orgA)
         throw Object.assign(new Error("locked"), { reason: "denied", detail: "organization_locked" })
+      if (state.holdBeforeCommit) {
+        state.holdBeforeCommit.entered.resolve()
+        await state.holdBeforeCommit.release.promise
+        signal?.throwIfAborted()
+      }
       state.org = org
       state.version = `v-${org ?? "personal"}`
+      if (state.holdAfterCommit) {
+        state.holdAfterCommit.committed.resolve()
+        await state.holdAfterCommit.release.promise
+      }
       return {
         organization: org,
         accountVersion: state.version,
@@ -272,6 +287,47 @@ describe("managed organizations", () => {
     ),
   )
 
+  it.live("interrupting organization.set publishes only after a durable commit and never before commit", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc, directory } = yield* site.start
+        const catalogHits = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const beforePre = catalogHits()
+        let changes = 0
+        const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => changes++)
+        // 1. Interrupting BEFORE durable commit does not publish or reload the catalog.
+        const pre = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+        site.state.holdBeforeCommit = pre
+        const preFiber = yield* Effect.forkChild(
+          rpc["organization.set"]({ organizationID: orgB, accountVersion: site.state.version }),
+        )
+        yield* Effect.promise(() => pre.entered.promise)
+        yield* Fiber.interrupt(preFiber)
+        pre.release.resolve()
+        site.state.holdBeforeCommit = undefined
+        expect(site.state.org).toBeNull()
+        expect(changes).toBe(0)
+        expect(catalogHits() - beforePre).toBe(0)
+
+        // 2. Interrupting AFTER durable commit still publishes the account change and reloads the catalog once.
+        const beforePost = catalogHits()
+        const post = { committed: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+        site.state.holdAfterCommit = post
+        const postFiber = yield* Effect.forkChild(
+          rpc["organization.set"]({ organizationID: orgB, accountVersion: site.state.version }),
+        )
+        yield* Effect.promise(() => post.committed.promise)
+        yield* Fiber.interrupt(postFiber)
+        post.release.resolve()
+        unsubscribe()
+        expect(site.state.org).toBe(orgB)
+        expect(changes).toBe(1)
+        expect(catalogHits() - beforePost).toBe(1)
+        const found = yield* KiloGatewayAccounts.read(directory)
+        expect(found).toMatchObject({ state: "signed_in", account: { organizationID: orgB, key: `v-${orgB}` } })
+      }),
+    ),
+  )
   it.live("a locked organization refuses personal and another organization through the RPC", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {

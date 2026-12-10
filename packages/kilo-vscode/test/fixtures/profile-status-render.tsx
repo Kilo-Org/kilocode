@@ -68,10 +68,12 @@ let scenario: Scenario = {
 }
 
 let profileCalls = 0
+let usageRefreshCalls = 0
 const listeners = new Set<(event: { location?: { directory?: string } }) => void>()
 // The organization switch stub: every call is recorded, and a scenario decides how it settles.
 const orgCalls: OrgInput[] = []
-let orgSet: (input: OrgInput) => Promise<unknown> = async () => ({})
+const orgSignals: Array<AbortSignal | undefined> = []
+let orgSet: (input: OrgInput, options?: { signal?: AbortSignal }) => Promise<unknown> = async () => ({})
 const logoutCalls: number[] = []
 let logoutSet: () => Promise<unknown> = async () => ({})
 
@@ -83,9 +85,10 @@ const gatewayRpc = {
   },
   balance: () => scenario.balance?.() ?? Promise.resolve({ balance: 4.25 }),
   kiloPass: async () => null,
-  "organization.set": (input: OrgInput) => {
+  "organization.set": (input: OrgInput, options?: { location?: unknown; signal?: AbortSignal }) => {
     orgCalls.push(input)
-    return orgSet(input)
+    orgSignals.push(options?.signal)
+    return orgSet(input, { signal: options?.signal })
   },
   "auth.logout": () => {
     logoutCalls.push(1)
@@ -95,7 +98,10 @@ const gatewayRpc = {
 
 const usageRpc = {
   get: async () => ({ items: [], fetchedAt: 0 }),
-  refresh: async () => ({ items: [], fetchedAt: 0 }),
+  refresh: async () => {
+    usageRefreshCalls++
+    return { items: [], fetchedAt: 0 }
+  },
 }
 
 const scope = {
@@ -910,16 +916,19 @@ try {
   await startSwitch("Beta Team")
   commitGate.resolve({})
   await settle()
-  // The switch's refresh now awaits its first profile read; the provider event clears data and holds the second.
+  // The switch's refresh now awaits its first profile read; the provider event must NOT clear data (no flash)
+  // and must not kick off a duplicate refresh while the post-switch refresh is already in flight.
   for (const listener of listeners) listener({ location: { directory: "/repo" } })
   await settle()
-  assert.equal(text().includes("Not logged in"), true, "the provider clear left the account unshown")
+  assert.equal(text().includes("Not logged in"), false, "the provider event during a switch does not flash signed out")
+  assert.equal(triggerText(), "Locked Team", "the previous account stays visible while the new org loads")
   gates[0]!.resolve()
   await settle()
-  assert.equal(alertText(), committedMessage, "the warning is rendered while data is cleared")
+  assert.equal(triggerText(), "Beta Team", "the committed account swaps in atomically")
+  assert.equal(alertText(), committedMessage, "the warning renders on the committed account")
   gates[1]!.resolve()
   await settle()
-  assert.equal(alertText(), committedMessage, "the warning remains when the committed account returns")
+  assert.equal(alertText(), committedMessage, "the warning remains after any follow-up settles")
   scenario = {
     authStatus: otherStatus,
     profile: otherProfile,
@@ -1025,6 +1034,315 @@ try {
   control!.refresh()
   await settle()
   assert.equal(alertText(), undefined, "the replacing account retires the committed warning")
+
+  // 29. Non-blocking approval keeps the previous org active, shows Waiting + Cancel, and cancelling aborts
+  //     the in-flight organization.set and drops any late result without error.
+  const pendingBrowser = Promise.withResolvers<unknown>()
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-cancel-1"
+  orgCalls.length = 0
+  orgSignals.length = 0
+  orgSet = async (_input, options) => {
+    assert.ok(options?.signal, "organization.set receives an AbortSignal")
+    await pendingBrowser.promise
+    return {}
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  assert.equal(triggerText(), "Locked Team", "the previous org stays active while waiting for browser approval")
+  assert.equal(text().includes("Not logged in"), false, "pending approval does not flash signed out")
+  assert.equal(text().includes("Waiting for browser approval…"), true, "pending row names the browser wait")
+  const cancelOrg = button("Cancel")
+  assert.ok(cancelOrg, "pending row offers a Cancel action")
+  assert.equal(orgSignals.at(-1)?.aborted, false, "signal is active before cancel")
+  cancelOrg.click()
+  await settle()
+  assert.equal(orgSignals.at(-1)?.aborted, true, "Cancel aborts the in-flight organization.set signal")
+  assert.equal(text().includes("Waiting for browser approval…"), false, "Cancel clears the waiting row")
+  assert.equal(trigger()?.hasAttribute("disabled"), false, "Cancel unlocks the selector immediately")
+  assert.equal(triggerText(), "Locked Team", "Cancel keeps the previous org active")
+  assert.equal(alertText(), undefined, "Cancel shows no error")
+  // A late rejection or resolution after Cancel is dropped cleanly.
+  pendingBrowser.reject({ type: "failed", message: "late browser failure" })
+  await settle()
+  assert.equal(alertText(), undefined, "a late failure after Cancel is dropped")
+  assert.equal(triggerText(), "Locked Team", "the previous org stays active after a late callback")
+
+  // 30. Switching orgs does not publish null (no flash) and does not double-refresh, regardless of whether
+  //     provider.updated arrives during organization.set or right after it returns.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.organizationID = locked
+  account.version = "v-nodup-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  // (a) provider.updated arrives during organization.set (normal server ordering).
+  let sawNullDuringSwitch = false
+  const profileCallsBeforeA = profileCalls
+  const usageCallsBeforeA = usageRefreshCalls
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-nodup-2"
+    for (const listener of listeners) listener({ location: { directory: "/repo" } })
+    if (control!.data() === null) sawNullDuringSwitch = true
+    await settle()
+    if (control!.data() === null) sawNullDuringSwitch = true
+    return {}
+  }
+  await chooseAccount("Beta Team")
+  assert.equal(sawNullDuringSwitch, false, "switching orgs via provider.updated never publishes null")
+  assert.equal(triggerText(), "Beta Team", "the new org is displayed")
+  assert.equal(profileCalls - profileCallsBeforeA, 1, "switching orgs refreshes profile exactly once (not twice)")
+  assert.equal(usageRefreshCalls - usageCallsBeforeA, 1, "switching orgs refreshes usage exactly once (not twice)")
+
+  // (b) provider.updated arrives right after organization.set returns while the post-switch refresh runs:
+  //     Cancel disappears immediately on entering `reconciling`, no null flash occurs, and same-switch
+  //     provider.updated triggers no duplicate profile/usage refresh.
+  const holdRead = Promise.withResolvers<void>()
+  const profileCallsBeforeB = profileCalls
+  const usageCallsBeforeB = usageRefreshCalls
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-nodup-3"
+    return {}
+  }
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      await holdRead.promise
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  await startSwitch("Locked Team")
+  // organization.set already resolved; post-RPC reconciliation is running -> Cancel is hidden, selector stays disabled.
+  assert.equal(control!.orgSwitch().kind, "reconciling", "post-RPC sync enters non-cancellable reconciling phase")
+  assert.equal(button("Cancel"), undefined, "Cancel is hidden once organization.set returns")
+  assert.equal(trigger()?.hasAttribute("disabled"), true, "selector stays disabled during reconciliation")
+  control!.cancelOrganization()
+  assert.equal(control!.orgSwitch().kind, "reconciling", "cancelOrganization is a no-op during reconciling")
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  assert.equal(control!.data() === null, false, "late provider.updated never publishes null during switch")
+  assert.equal(triggerText(), "Beta Team", "previous org stays visible until new org data arrives")
+  holdRead.resolve()
+  await settle()
+  assert.equal(triggerText(), "Locked Team", "new org swaps in atomically")
+  assert.equal(profileCalls - profileCallsBeforeB, 1, "same-switch provider.updated does not trigger a second profile refresh")
+  assert.equal(usageRefreshCalls - usageCallsBeforeB, 1, "same-switch provider.updated does not trigger a second usage refresh")
+
+  // 31. A newer external account change arriving during a post-switch refresh is NOT swallowed:
+  //     the first read captures and publishes stale v-ext-1, and the retained AuthStatus triggers the follow-up to v-ext-2.
+  const holdFirst = Promise.withResolvers<void>()
+  let firstRead = true
+  let firstAuthCalls = 0
+  const callsBeforeExt = profileCalls
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-ext-1"
+    return {}
+  }
+  scenario = {
+    authStatus: async () => {
+      const call = ++firstAuthCalls
+      // Calls 1 & 3 belong to the first read (v-ext-1); call 2 is the external provider.updated probe (v-ext-2);
+      // calls 4+ belong to the follow-up refresh triggered solely by the retained pendingStatus.
+      const org = call === 1 || call === 3 ? beta : locked
+      const version = call === 1 || call === 3 ? "v-ext-1" : "v-ext-2"
+      return {
+        authenticated: true,
+        organizationID: org,
+        server: "uts",
+        uts: { state: "signed_in", displayName: "Test User", version },
+      }
+    },
+    profile: async () => {
+      if (firstRead) {
+        firstRead = false
+        const stale = await profileOf()
+        await holdFirst.promise
+        return stale
+      }
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: firstAuthCalls <= 3 ? "v-ext-1" : "v-ext-2" }),
+  }
+  await startSwitch("Beta Team")
+  // While the post-switch refresh for v-ext-1 is held, an external client switches to Locked Team (v-ext-2)
+  // and provider.updated observes v-ext-2.
+  account.organizationID = locked
+  account.version = "v-ext-2"
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  holdFirst.resolve()
+  await settle()
+  assert.equal(profileCalls - callsBeforeExt, 2, "first read published v-ext-1 and retained status triggered follow-up")
+  assert.equal(triggerText(), "Locked Team", "retained external AuthStatus observation updates to Locked Team")
+  // 32. Pending Waiting + Cancel card remains visible and usable even if showAccounts() becomes false mid-switch.
+  const pendingHidden = Promise.withResolvers<unknown>()
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.personal = true
+  account.organizationID = locked
+  account.version = "v-hide-1"
+  orgSignals.length = 0
+  orgSet = async () => {
+    await pendingHidden.promise
+    return {}
+  }
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  await startSwitch("Beta Team")
+  // Now a refresh returns an account with no selectable orgs and no personal account -> showAccounts() becomes false.
+  account.organizations = []
+  account.personal = false
+  account.organizationID = null
+  account.version = "v-hide-2"
+  control!.refresh()
+  await settle()
+  assert.equal(trigger(), null, "the account selector card is hidden when showAccounts() is false")
+  assert.equal(text().includes("Waiting for browser approval…"), true, "waiting card stays visible when showAccounts() is false")
+  // Even when a transient failure clears the snapshot into unavailable (`data() === null`), Cancel stays visible.
+  account.version = "v-hide-3"
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      throw { type: "failed", message: "Profile fetch failed" }
+    },
+    balance: async () => null,
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(control!.data(), null, "unavailable refresh cleared the snapshot")
+  assert.equal(
+    text().includes("Waiting for browser approval…"),
+    true,
+    "waiting card stays visible even when account snapshot is unavailable",
+  )
+  const hiddenCancel = button("Cancel")
+  assert.ok(hiddenCancel, "Cancel remains clickable even when snapshot is unavailable")
+  hiddenCancel.click()
+  await settle()
+  assert.equal(orgSignals.at(-1)?.aborted, true, "Cancel still aborts the in-flight organization.set")
+  assert.equal(text().includes("Waiting for browser approval…"), false, "Cancel dismisses the waiting card")
+  pendingHidden.reject({ type: "failed", message: "cancelled" })
+  await settle()
+
+  // 33. An empty snapshot (`data() === null`) after an unavailable provider refresh during organization.set is NOT
+  //     treated as a moved account version: post-switch sync still runs refresh() to recover the switched org.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.personal = true
+  account.organizationID = locked
+  account.version = "v-empty-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  let failOnce = true
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      if (failOnce) {
+        failOnce = false
+        throw { type: "failed", message: "transient profile failure" }
+      }
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  let clearedBeforeSetReturn = false
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-empty-2"
+    for (const listener of listeners) listener({ location: { directory: "/repo" } })
+    await settle()
+    // Record the observed null snapshot into a flag so the assertion runs in the test body (not inside switchTo catch).
+    clearedBeforeSetReturn = control!.data() === null
+    return {}
+  }
+  await chooseAccount("Beta Team")
+  await settle()
+  assert.equal(clearedBeforeSetReturn, true, "transient provider refresh cleared data() to null before set returned")
+  assert.equal(triggerText(), "Beta Team", "empty snapshot was not treated as moved; post-switch refresh recovered Beta Team")
+
+  // 34. A stale retained pendingStatus observation is fenced when a newer manual refresh supersedes it.
+  const holdSwitchRead = Promise.withResolvers<void>()
+  let blockNextProfile = true
+  account.organizationID = locked
+  account.version = "v-fence-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-fence-2"
+    return {}
+  }
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      if (blockNextProfile) {
+        blockNextProfile = false
+        await holdSwitchRead.promise
+      }
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  await startSwitch("Beta Team")
+  // An external provider.updated observes v-fence-stale while postSwitchRefresh is held.
+  account.organizationID = locked
+  account.version = "v-fence-stale"
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  // Before postSwitchRefresh resolves, a newer manual refresh publishes v-fence-3 (bumping applied/published).
+  account.organizationID = beta
+  account.version = "v-fence-3"
+  control!.refresh()
+  await settle()
+  const usageAfterManual = usageRefreshCalls
+  assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "manual refresh won")
+  // Now release the old postSwitchRefresh: its retained v-fence-stale observation is fenced and dropped
+  // (neither triggering loadUsage/applyAccountStatus nor switching to Locked Team).
+  holdSwitchRead.resolve()
+  await settle()
+  assert.equal(usageRefreshCalls, usageAfterManual, "stale retained observation was fenced and did not run applyAccountStatus")
+  assert.equal(triggerText(), "Beta Team", "stale retained observation did not switch back to Locked Team")
+  assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "newer manual publication stays intact")
 } finally {
   dispose()
   root.remove()

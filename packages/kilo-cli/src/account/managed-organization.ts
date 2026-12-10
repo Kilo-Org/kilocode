@@ -6,8 +6,10 @@ import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
   accountVersionFor,
+  classify,
   organizationRefusal,
   type AccountClient,
+  type AccountStore,
   type ActiveAccount,
   type Attempt,
   type CachedAccount,
@@ -101,10 +103,13 @@ export async function verifyPolicy(
   policy: PolicyGrant,
   enrollment: { readonly managed: boolean } | undefined,
   sig: AbortSignal,
+  fromCache = false,
 ) {
   const mint = oauth.policyToken ?? oauth.policy
   if (!mint) return
-  const token = await mint(policy, sig)
+  // Bypass any cached bearer without aborting concurrent mints so a cached switch validates the refresh
+  // grant live against UTS /token and cannot hit a near-expiry bearer false-positive 401.
+  const token = await mint(policy, sig, fromCache ? { fresh: true } : undefined)
   const result = await policyClient.get({
     origin: token.origin,
     token: token.access,
@@ -113,8 +118,20 @@ export async function verifyPolicy(
     os: policyOs,
   })
   sig.throwIfAborted()
-  if (Date.now() >= token.expiresAt || result.status !== "ok" || (enrollment?.managed && !result.entry.policy.managed))
+  // If the bearer expired in transit, never evict or revoke the cached refresh grant; surface transient unavailable.
+  if (Date.now() >= token.expiresAt) throw organizationRefusal("unavailable", "policy_unavailable")
+  if (result.status === "unavailable" && result.reason === "authorization") {
+    if (fromCache) {
+      oauth.forget(policy.refresh)
+      throw new ManagedAccountError("inactive")
+    }
     throw organizationRefusal("unavailable", "policy_unavailable")
+  }
+  if (result.status !== "ok") throw organizationRefusal("unavailable", "policy_unavailable")
+  if (enrollment?.managed && !result.entry.policy.managed) {
+    if (fromCache) throw new ManagedAccountError("inactive")
+    throw organizationRefusal("unavailable", "policy_unavailable")
+  }
 }
 
 function listedOrganizations(context: ClientContextResult): ManagedOrganization[] {
@@ -257,7 +274,37 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
   }
 
-  function publishSelection(grant: Grant, handleVersion: string, policy: PolicyGrant | undefined, sig: AbortSignal) {
+  async function assertCachedCurrent(
+    store: AccountStore,
+    grant: Grant,
+    live: PolicyGrant | undefined,
+    policy: PolicyGrant | undefined,
+    sig: AbortSignal,
+  ) {
+    if (!policy || live?.sid === policy.sid) return
+    // Refuse to re-insert or publish a cached grant that another process evicted while validation ran.
+    if ((await store.cachedPolicy?.(policy.org, grant, sig))?.sid !== policy.sid)
+      throw new ManagedAccountError("account_busy")
+  }
+
+  async function cachePublishedPolicies(
+    store: AccountStore,
+    previous: PolicyGrant | undefined,
+    selected: PolicyGrant | undefined,
+  ) {
+    // Expose grants in policy_cache only after store.write durably commits so a failed or cancelled
+    // publication stays only in policy_revocations and is never visible to a concurrent retry.
+    if (previous) await store.cachePolicy?.(previous).catch(() => undefined)
+    if (selected) await store.cachePolicy?.(selected).catch(() => undefined)
+  }
+
+  function publishSelection(
+    grant: Grant,
+    handleVersion: string,
+    policy: PolicyGrant | undefined,
+    sig: AbortSignal,
+    fromCache = false,
+  ) {
     return deps.queued(() =>
       deps.local.run(async (store, liveOauth) => {
         sig.throwIfAborted()
@@ -266,23 +313,24 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         const live = await store.read(sig)
         if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
           throw new ManagedAccountError("account_busy")
-        if (live.policy) {
-          if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
-          await store.rememberPolicy(live.policy)
-        }
+        if (fromCache) await assertCachedCurrent(store, grant, live.policy, policy, sig)
+        if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
+        if (live.policy) await store.rememberPolicy(live.policy)
+        if (policy && policy.sid !== live.policy?.sid) await store.rememberPolicy(policy)
         const handle = await store.write(
           { phase: "active", grant, ...(policy ? { policy } : {}) },
           sig,
           meta.legacyCleanup ?? undefined,
         )
+        await cachePublishedPolicies(store, live.policy, policy)
         const account = deps.activeAccount(liveOauth, grant, handle, policy)
         deps.setCached({ ...account, session: deps.getCached()?.session })
-        return account.accountVersion
+        return account
       }),
     )
   }
 
-  async function journalPolicy(policyGrant: PolicyGrant, handleVersion: string) {
+  async function journalPolicy(policyGrant: PolicyGrant, handleVersion: string | undefined) {
     await deps.queued(() =>
       deps.local.run(async (store) => {
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
@@ -293,6 +341,12 @@ export function createOrganizationActions(deps: OrganizationDeps) {
 
   async function revokeIssued(oauth: AccountClient, issued: PolicyGrant, journaled: boolean) {
     const { sid, refresh } = issued
+    // Unpin any publication_version on the journaled row before revoking so even if revocation fails
+    // (for example after a cancel that landed while journalPolicy was awaiting), retireOrphans retires it.
+    if (journaled)
+      await deps
+        .queued(() => deps.local.run(async (store) => store.evictPolicy?.(issued.org, sid)))
+        .catch(() => undefined)
     for (let remaining = journaled ? 0 : 2; ; remaining--) {
       try {
         await oauth.revoke(refresh, AbortSignal.timeout(10_000))
@@ -304,6 +358,68 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
     oauth.forget(refresh)
     await deps.queued(() => deps.local.run(async (store) => store.acknowledgePolicy?.(sid))).catch(() => undefined)
+  }
+
+  async function selectCached(input: {
+    org: string
+    cached: PolicyGrant
+    grant: Grant
+    oauth: AccountClient
+    handleVersion: string
+    enrollment: Enrollment | undefined
+    sig: AbortSignal
+  }): Promise<ManagedSetOrganizationResult | undefined> {
+    try {
+      await verifyPolicy(input.oauth, input.grant, input.cached, input.enrollment, input.sig, true)
+      input.sig.throwIfAborted()
+      const account = await publishSelection(input.grant, input.handleVersion, input.cached, input.sig, true)
+      const revocationPending = await retireOrphans(input.oauth)
+      return {
+        organization: input.org,
+        accountVersion: account.accountVersion,
+        ...(revocationPending ? { revocationPending: true as const } : {}),
+      }
+    } catch (error) {
+      // A cached grant the issuer definitively rejects is evicted; a transient failure keeps the cache and surfaces.
+      if (input.sig.aborted || classify(error) !== "inactive") throw error
+      await evictCached(input.cached, input.handleVersion, input.oauth, input.sig)
+      return undefined
+    }
+  }
+
+  /** Evicts a rejected cached grant from the separate cache without touching the live account selection or version. */
+  async function evictCached(stale: PolicyGrant, handleVersion: string, oauth: AccountClient, sig: AbortSignal) {
+    const shouldRevoke = await deps.queued(() =>
+      deps.local.run(async (store) => {
+        const meta = await store.metadata()
+        if (meta.revoking || meta.handle !== handleVersion) throw new ManagedAccountError("account_busy")
+        const live = await store.read(sig)
+        if (live?.phase !== "active") throw new ManagedAccountError("account_busy")
+        // Never evict or revoke the currently live policy grant before its replacement commits:
+        // when browser re-authorization publishes, publishSelection overwrites policy_cache and
+        // retireOrphans revokes the replaced grant.
+        if (live.policy?.sid === stale.sid) return false
+        await store.evictPolicy?.(stale.org, stale.sid)
+        return true
+      }),
+    )
+    if (!shouldRevoke) {
+      sig.throwIfAborted()
+      return
+    }
+    let revoked = false
+    try {
+      await oauth.revoke(stale.refresh, AbortSignal.timeout(10_000))
+      revoked = true
+    } catch {
+      // The journal entry survives for retireOrphans and sign-out; the cache no longer offers this grant.
+    }
+    oauth.forget(stale.refresh)
+    if (revoked)
+      await deps
+        .queued(() => deps.local.run(async (store) => store.acknowledgePolicy?.(stale.sid)))
+        .catch(() => undefined)
+    sig.throwIfAborted()
   }
 
   async function acquireSelection(input: {
@@ -325,45 +441,38 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       input.interaction?.open ?? openAccountBrowser,
       input.sig,
       async (policyGrant, authorized) => {
+        // Record and durably journal the issued grant BEFORE honoring cancellation: active acquisitions stay
+        // pinned to handleVersion against concurrent retireOrphans, and revokeIssued unpins on cancel/failure.
         input.issued.grant = policyGrant
-        await journalPolicy(policyGrant, input.handleVersion)
+        await journalPolicy(policyGrant, input.sig.aborted ? undefined : input.handleVersion)
         input.issued.journaled = true
+        input.sig.throwIfAborted()
         if (!authorized) return
         const fresh = await reverifySelection(input.oauth, input.grant, input.org, input.sig)
         await verifyPolicy(input.oauth, input.grant, policyGrant, fresh ?? input.enrollment, input.sig)
-        published = await publishSelection(input.grant, input.handleVersion, policyGrant, input.sig)
+        input.sig.throwIfAborted()
+        published = (await publishSelection(input.grant, input.handleVersion, policyGrant, input.sig)).accountVersion
       },
     )
     if (published === undefined) throw new ManagedAccountError("unavailable")
     return published
   }
 
-  async function retirePrevious(
-    previousPolicy: PolicyGrant | undefined,
-    oauth: AccountClient,
-    sig: AbortSignal,
-  ): Promise<boolean> {
+  /** Retires journaled grants that are neither selected nor cached; post-commit cleanup never aborts on caller cancel. */
+  async function retireOrphans(oauth: AccountClient): Promise<boolean> {
+    const cleanupSignal = AbortSignal.timeout(10_000)
     try {
       const pending = await deps.queued(() =>
         deps.local.run(async (store) => {
-          const live = await store.read(sig)
+          const live = await store.read(cleanupSignal)
           const except = live?.phase === "active" || live?.phase === "revoking" ? live.policy?.sid : undefined
-          if (!store.policyRevocations)
-            return {
-              grants:
-                previousPolicy && previousPolicy.sid !== except
-                  ? [{ sid: previousPolicy.sid, refresh: previousPolicy.refresh }]
-                  : [],
-              recovery: "complete" as const,
-              failed: false,
-            }
-          return store.policyRevocations(sig, { except, retiring: true })
+          if (!store.policyRevocations) return { grants: [], recovery: "complete" as const, failed: false }
+          return store.policyRevocations(cleanupSignal, { except, retiring: true })
         }),
       )
-      const recovery = await deps.revokePendingPolicies(pending, oauth, sig)
+      const recovery = await deps.revokePendingPolicies(pending, oauth, cleanupSignal)
       return recovery !== "complete"
-    } catch (error) {
-      if (sig.aborted) throw error
+    } catch {
       return true
     }
   }
@@ -394,18 +503,30 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       deps.assertOwner(owner, version)
       if (org === null && !previousPolicy)
         return { organization: null, accountVersion: deps.activeAccount(oauth, grant, handleVersion).accountVersion }
+      if (org === null) {
+        const account = await publishSelection(grant, handleVersion, undefined, sig)
+        const revocationPending = await retireOrphans(oauth)
+        return {
+          organization: null,
+          accountVersion: account.accountVersion,
+          ...(revocationPending ? { revocationPending: true as const } : {}),
+        }
+      }
+      const cached = await deps.queued(() => deps.local.run(async (store) => store.cachedPolicy?.(org, grant, sig)))
+      if (cached) {
+        const reused = await selectCached({ org, cached, grant, oauth, handleVersion, enrollment, sig })
+        if (reused) return reused
+        deps.assertOwner(owner, version)
+      }
       const issued: { grant?: PolicyGrant; journaled: boolean } = { journaled: false }
       let accountVersion: string
       try {
-        accountVersion =
-          org === null
-            ? await publishSelection(grant, handleVersion, undefined, sig)
-            : await acquireSelection({ org, grant, oauth, handleVersion, enrollment, interaction, sig, issued })
+        accountVersion = await acquireSelection({ org, grant, oauth, handleVersion, enrollment, interaction, sig, issued })
       } catch (error) {
         if (issued.grant) await revokeIssued(oauth, issued.grant, issued.journaled)
         throw error
       }
-      const revocationPending = await retirePrevious(previousPolicy, oauth, sig)
+      const revocationPending = await retireOrphans(oauth)
       return { organization: org, accountVersion, ...(revocationPending ? { revocationPending: true as const } : {}) }
     } catch (error) {
       throw deps.normalize(error, sig)

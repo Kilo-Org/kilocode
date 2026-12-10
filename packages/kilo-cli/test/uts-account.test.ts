@@ -1212,3 +1212,90 @@ test("a loopback refusal for an organization keeps its blocked reason", async ()
     /could not authorize this account for the selected organization/,
   )
 })
+
+test("acquirePolicy lets an already-dispatched /token exchange finish on cancel so receive can journal and revoke it", async () => {
+  const auth = Promise.withResolvers<URL>()
+  const tokenStarted = Promise.withResolvers<void>()
+  const finishToken = Promise.withResolvers<void>()
+  const cancel = new AbortController()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      tokenStarted.resolve()
+      await finishToken.promise
+      expect(request.signal.aborted).toBe(false)
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+        refresh: policyGrant.refresh,
+      })
+    }),
+  )
+  const received: PolicyGrant[] = []
+  const session = oauth.acquirePolicy(
+    orgId,
+    grant,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    cancel.signal,
+    async (policy) => {
+      received.push(policy)
+      cancel.signal.throwIfAborted()
+    },
+  )
+  void session.catch(() => {})
+  const authorize = await auth.promise
+  const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+  callback.searchParams.set("code", "policy_code")
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(200)
+  await tokenStarted.promise
+  // User cancels after /token has already been dispatched: the exchange completes and hands the grant to receive.
+  cancel.abort()
+  finishToken.resolve()
+  await expect(session).rejects.toThrow()
+  expect(received).toEqual([policyGrant])
+})
+
+test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-flight mint", async () => {
+  let calls = 0
+  const secondStarted = Promise.withResolvers<void>()
+  const finishSecond = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      const n = ++calls
+      if (n === 2) {
+        secondStarted.resolve()
+        await finishSecond.promise
+        expect(request.signal.aborted).toBe(false)
+      }
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+      })
+    }),
+  )
+  // Warm the in-memory bearer cache; ordinary policy() reuses it, while fresh: true hits /token live.
+  await oauth.policy(policyGrant, signal)
+  await oauth.policy(policyGrant, signal)
+  expect(calls).toBe(1)
+
+  const freshMint = oauth.policy(policyGrant, signal, { fresh: true })
+  await secondStarted.promise
+  // A concurrent caller shares the in-flight mint without either call aborting the other.
+  const joined = oauth.policy(policyGrant, signal, { fresh: true })
+  finishSecond.resolve()
+  const [first, second] = await Promise.all([freshMint, joined])
+  expect(calls).toBe(2)
+  expect(first.access).toBe(second.access)
+})
