@@ -306,7 +306,7 @@ describe("review command registration", () => {
           process.env.PATH = originalPath
           if (originalRepo === undefined) delete process.env.GH_REPO
           else process.env.GH_REPO = originalRepo
-          rmSync(dir, { recursive: true, force: true })
+          rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
         }),
       )
       const repo = path.join(root, "repo")
@@ -504,7 +504,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
     Effect.gen(function* () {
       const root = yield* Effect.acquireRelease(
         Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-command-"))),
-        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })),
       )
       // The session sits in a subdirectory: the policy still comes from the project root.
       mkdirSync(path.join(root, "packages"))
@@ -756,7 +756,7 @@ printf '%s\\n' '${JSON.stringify(response)}'
       const bus = yield* Bus.Service
       const root = yield* Effect.acquireRelease(
         Effect.sync(() => mkdtempSync(path.join(os.tmpdir(), "review-policy-graph-"))),
-        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })),
       )
       const git = (...args: string[]) =>
         execFileSync(

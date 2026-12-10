@@ -327,7 +327,7 @@ describe("PR #16829 review hardening", () => {
       expect(listCalls).toBe(0)
       expect(Object.values(g2.externalCallers)).toHaveLength(0)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -347,7 +347,7 @@ describe("PR #16829 review hardening", () => {
       expect(await readRepoFileText(repo, "escaped-dir/outside-secret.ts")).toBeUndefined()
       expect(await readRepoFileText(repo, "../outside-secret.ts")).toBeUndefined()
     } finally {
-      await rm(outer, { recursive: true, force: true })
+      await rm(outer, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -565,7 +565,7 @@ describe("PR #16829 review hardening", () => {
       expect(Object.values(graph.hunks).some((hunk) => hunk.file === "src/split.ts")).toBe(false)
       expect(graph.edges.some((edge) => edge.kind === "rename")).toBe(true)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 

@@ -28,7 +28,7 @@ printf '%s\\n' '{"hosts":{"github.com":[{"state":"error"}],"github.enterprise.te
     await writeFile(gh, "#!/bin/sh\nprintf secret >&2\nexit 1\n")
     expect(await Effect.runPromise(auth(dir, dir))).toBe("ok")
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
 })
 
@@ -107,7 +107,7 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     expect(failed.upstream).toBeUndefined()
     expect(generatePrompt(args, { target: "staged", context: failed })).toContain("Upstream: unknown")
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
 }, 20_000)
 
@@ -133,6 +133,6 @@ test("a staged edit undone in the working tree is split, before and after the fi
     expect(await Effect.runPromise(loadSplit(repo))).toEqual(["f.txt"])
     expect(await Effect.runPromise(loadSplit(path.join(repo, "missing")))).toBeUndefined()
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await rm(repo, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
 })

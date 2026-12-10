@@ -347,7 +347,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -459,7 +459,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -711,7 +711,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -1127,7 +1127,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -1246,7 +1246,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -1418,7 +1418,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -1562,7 +1562,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -1689,7 +1689,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 

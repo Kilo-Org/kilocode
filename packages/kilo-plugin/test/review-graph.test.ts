@@ -269,7 +269,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(legacyCallers.length).toBeGreaterThanOrEqual(1)
       expect(tokenComponent.externalCallerIds.length).toBeGreaterThanOrEqual(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -353,7 +353,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(externalSymbols).toContain("deprecatedVerify")
       expect(externalSymbols).toContain("formatLegacyHeader")
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -528,7 +528,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(graph.components).toHaveLength(2)
       expect(graph.components.map((c) => c.symbols).sort()).toEqual([["calculateTax"], ["formatReceipt"]])
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 
@@ -683,7 +683,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(checks).toHaveLength(2)
       expect(listCalls).toBe(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 

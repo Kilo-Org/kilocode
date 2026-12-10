@@ -328,7 +328,7 @@ describe("AutoReviewFixGuard runtime enforcement", () => {
       expect(Exit.isFailure(midTurnExit)).toBe(true)
       expect(freshDraft.messages).toHaveLength(1)
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
   })
 })
