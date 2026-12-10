@@ -214,7 +214,7 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
           {props.description}
         </span>
       </Show>
-      <Tooltip value={activeModel()?.id ?? ""} placement="top" openDelay={0} inactive={!activeModel()}>
+      <Tooltip value={activeModel()?.id ?? triggerLabel()} placement="top" openDelay={0} disabled={!activeModel()}>
         <PopupSelector
           expanded={expanded()}
           preferredWidth={350}
@@ -243,15 +243,9 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
           }}
           trigger={
             <>
-              {/* Keyed so the label remounts on change and the prompt pill can animate it. */}
-              <Show when={triggerLabel()} keyed>
-                {(label) => (
-                  // The trigger truncates a long reason; the native title shows all of it.
-                  <span class="model-selector-trigger-label" title={failure()}>
-                    {label}
-                  </span>
-                )}
-              </Show>
+              <span class="model-selector-trigger-label" title={failure()}>
+                {triggerLabel()}
+              </span>
               <Show when={activeCollectsData()}>
                 <Tooltip value={dataLabel()} placement="top" openDelay={0}>
                   <span class="model-selector-trigger-free-data" aria-label={dataLabel()}>
@@ -346,23 +340,27 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
                   <Show when={tree.nodes().length > 0}>
                     <Virtualizer
                       ref={tree.setVirtualizer}
-                      data={tree.nodes()}
+                      data={tree.keys()}
                       keepMounted={tree.mounted()}
                       bufferSize={120}
                       itemSize={30}
                     >
-                      {(node) => (
-                        <ModelSelectorNode
-                          node={node}
-                          tree={tree}
-                          optionID={optionID}
-                          expanded={expanded()}
-                          allowClear={props.allowClear ?? false}
-                          clearLabel={props.clearLabel}
-                          unset={!props.value?.providerID}
-                          stars={stars()}
-                          dataLabel={dataLabel()}
-                        />
+                      {(key) => (
+                        <Show when={tree.nodeMap().get(key)} keyed>
+                          {(node) => (
+                            <ModelSelectorNode
+                              node={node}
+                              tree={tree}
+                              optionID={optionID}
+                              expanded={expanded()}
+                              allowClear={props.allowClear ?? false}
+                              clearLabel={props.clearLabel}
+                              unset={!props.value?.providerID}
+                              stars={stars()}
+                              dataLabel={dataLabel()}
+                            />
+                          )}
+                        </Show>
                       )}
                     </Virtualizer>
                   </Show>
