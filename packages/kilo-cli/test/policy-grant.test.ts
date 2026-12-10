@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -240,6 +241,88 @@ test("rememberPolicy and cachePolicy reuse an existing policy_revocations backen
     )
     expect(fileItems.items.get("development:" + policy.sid)).toBe(policy.refresh)
     expect(keyringItems.items.has("development:" + policy.sid)).toBe(false)
+  } finally {
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("policy_cache handles clear(), missing keyring secret eviction, ON CONFLICT(org) upsert, and legacy NULL backend rows", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-policy-edges-"))
+  const dir = join(parent, "account")
+  const keyringItems = memoryKeyring()
+  const fileItems = memoryKeyring()
+  const fileStore = (_dir: string, env: Environment, handle: string) => fileItems.factory(env, handle)
+  const grant = grantFor("sub-a")
+  const org = randomUUID()
+  const first = { ...grantFor("sub-a"), org }
+  const replacement = { ...grantFor("sub-a"), org }
+  const legacy = { ...grantFor("sub-a"), org: randomUUID() }
+  try {
+    // 1. ON CONFLICT(org) DO UPDATE replaces the org's sid and leaves the old sid eligible for retirement.
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant, policy: first })
+        await store.cachePolicy(first)
+        expect(await store.cachedPolicy(org, grant, signal)).toEqual(first)
+
+        await store.cachePolicy(replacement)
+        expect(await store.cachedPolicy(org, grant, signal)).toEqual(replacement)
+        expect((await store.policyRevocations(signal, { except: replacement.sid, retiring: true })).grants).toEqual([
+          { sid: first.sid, refresh: first.refresh },
+        ])
+        await store.acknowledgePolicy(first.sid)
+
+        // 2. Missing keyring secret makes cachedPolicy return undefined and delete the stale cache row.
+        keyringItems.items.delete("development:" + replacement.sid)
+        expect(await store.cachedPolicy(org, grant, signal)).toBeUndefined()
+        // Re-inserting the secret without re-caching proves the policy_cache row itself was deleted.
+        keyringItems.items.set("development:" + replacement.sid, replacement.refresh)
+        expect(await store.cachedPolicy(org, grant, signal)).toBeUndefined()
+
+        // 3. clear() purges policy_cache so re-signing in as the same sub sees no stale cached entries.
+        await store.cachePolicy(replacement)
+        expect(await store.cachedPolicy(org, grant, signal)).toEqual(replacement)
+        await store.clear(signal, "issuer_revoked")
+        await store.write({ phase: "active", grant })
+        expect(await store.cachedPolicy(org, grant, signal)).toBeUndefined()
+        await store.acknowledgePolicy(replacement.sid)
+      },
+      keyringItems.factory,
+    )
+
+    // 4. Legacy policy_revocations row with backend IS NULL under file custody falls back to file (not keyring).
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant })
+      },
+      keyringItems.factory,
+      "file",
+      fileStore,
+    )
+    {
+      using db = new Database(join(dir, "development.keyring.sqlite"))
+      db.run("INSERT INTO policy_revocations (handle, backend, stored, publication_version) VALUES (?, NULL, 0, NULL)", [
+        legacy.sid,
+      ])
+    }
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.cachePolicy(legacy)
+        expect(await store.cachedPolicy(legacy.org, grant, signal)).toEqual(legacy)
+      },
+      keyringItems.factory,
+      "file",
+      fileStore,
+    )
+    expect(fileItems.items.get("development:" + legacy.sid)).toBe(legacy.refresh)
+    expect(keyringItems.items.has("development:" + legacy.sid)).toBe(false)
   } finally {
     await drainAccountMaintenance()
     await rm(parent, { recursive: true, force: true })

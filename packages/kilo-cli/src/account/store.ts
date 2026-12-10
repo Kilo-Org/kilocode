@@ -384,11 +384,12 @@ function credentialStore(
     // in-flight browser authorization can journal its grant before any publish attempts the store lock.
     using journal = openDatabase(metadataPath, { readwrite: true, create: false })
     journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
-    const existing = Revocations.parse(journal.query("SELECT * FROM policy_revocations WHERE handle = ?").all(sid)).at(
-      0,
-    )
+    const existing = journal
+      .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
+      .get(sid)
+    const existingBackend = existing?.backend ? Backend.parse(existing.backend) : undefined
     const backend =
-      existing?.backend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+      existingBackend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
     const inserted = existing
       ? 0
       : journal.run(
@@ -397,7 +398,10 @@ function credentialStore(
         ).changes
     const item = factoryFor(journal)(backend)(env, sid)
     if (inserted || (await item.read()) !== refresh) await item.write(refresh)
-    journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+    journal.run("UPDATE policy_revocations SET stored = 1, backend = COALESCE(backend, ?) WHERE handle = ?", [
+      backend,
+      sid,
+    ])
   }
 
   function nextCacheTimestamp() {
@@ -437,10 +441,10 @@ function credentialStore(
     },
     async cachePolicy(policy: PolicyGrant) {
       await rememberPolicy(policy)
-      const storedBackend = Revocations.parse(
-        metadata.query("SELECT * FROM policy_revocations WHERE handle = ?").all(policy.sid),
-      ).at(0)?.backend
-      const backend = storedBackend ?? Metadata.parse(pointer.get()).backend
+      const storedRow = metadata
+        .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
+        .get(policy.sid)
+      const backend = storedRow?.backend ? Backend.parse(storedRow.backend) : Metadata.parse(pointer.get()).backend
       const usedAt = nextCacheTimestamp()
       metadata.run(
         "INSERT INTO policy_cache (org, sid, sub, backend, used_at) VALUES (?, ?, ?, ?, ?) " +
