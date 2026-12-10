@@ -1852,11 +1852,20 @@ test("policyToken marks UTS 503 and transport failures transient while keeping 4
   const org = randomUUID()
   const grant: Grant = { ...grantFor(), key: deviceKey() }
   const policy: PolicyGrant = { ...grantFor(), key: deviceKey(), org }
-  let mode: "503" | "network" | "403" | "invalid_scope" | "malformed" = "503"
+  let mode: "503" | "network" | "body_reset" | "403" | "invalid_scope" | "malformed" = "503"
   const oauth = createUtsClient(
     "development",
     async () => {
       if (mode === "network") throw new TypeError("fetch failed")
+      if (mode === "body_reset")
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError("stream reset"))
+            },
+          }),
+          { status: 200 },
+        )
       if (mode === "503")
         return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "1" } })
       if (mode === "403") return new Response("forbidden", { status: 403 })
@@ -1881,6 +1890,11 @@ test("policyToken marks UTS 503 and transport failures transient while keeping 4
   const errNet = await account.policyToken(signal).catch((e) => e)
   expect(errNet).toBeInstanceOf(ManagedAccountError)
   expect(errNet).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "body_reset"
+  const errBody = await account.policyToken(signal).catch((e) => e)
+  expect(errBody).toBeInstanceOf(ManagedAccountError)
+  expect(errBody).toMatchObject({ reason: "unavailable", transient: true })
 
   mode = "403"
   const err403 = await account.policyToken(signal).catch((e) => e)

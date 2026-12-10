@@ -756,10 +756,11 @@ describe("member policy fetch and cache", () => {
       const client = createPolicyClient()
       const stale = client.get({ ...server.scope, token: "stale-token", grantVersion: "v1" }, undefined, true)
       await entered.promise
-      const fresh = client.get({ ...server.scope, token: "fresh-token", grantVersion: "v1" }, undefined, true)
+      // Fresh bearer proceeds immediately without waiting for the slow stale-bearer flight.
+      const fresh = await client.get({ ...server.scope, token: "fresh-token", grantVersion: "v1" }, undefined, true)
+      expect(fresh).toMatchObject({ status: "ok" })
       release.resolve()
       expect(await stale).toEqual({ status: "unavailable", reason: "authorization" })
-      expect(await fresh).toMatchObject({ status: "ok" })
       expect(seen).toEqual(["Bearer stale-token", "Bearer fresh-token"])
     } finally {
       release.resolve()

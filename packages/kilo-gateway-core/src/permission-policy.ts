@@ -237,9 +237,7 @@ export interface PolicyClient {
   get(scope: PolicyScope, current?: PolicyCurrent, refresh?: boolean): Promise<PolicyResult>
 }
 
-type Flight = { refresh: boolean; token: string; checks: Set<PolicyCurrent>; result: Promise<PolicyResult> }
-const canJoin = (pending: Flight, refresh: boolean, token: string) =>
-  (!refresh || pending.refresh) && pending.token === token
+type Flight = { refresh: boolean; checks: Set<PolicyCurrent>; result: Promise<PolicyResult> }
 const unchecked = () => Promise.resolve(true)
 
 const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["reason"]): PolicyResult => ({
@@ -354,8 +352,10 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
   async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean) {
     // A refresh must still have a caller in the scope that requested it.
     if (!(await checksPass(checks))) return unavailable("transport")
-    remember(key, fresh)
-    if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
+    if ((cells.get(key)?.validatedAt ?? 0) <= fresh.validatedAt) {
+      remember(key, fresh)
+      if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
+    }
     return { status: "ok", entry: fresh } satisfies PolicyResult
   }
 
@@ -428,18 +428,21 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
           ),
         )
         .digest("hex")
+      const flightKey = `${key}\0${scope.token}`
       while (true) {
-        const pending = flights.get(key)
+        const pending = flights.get(flightKey)
         if (!pending) break
-        if (canJoin(pending, refresh, scope.token)) {
+        if (!refresh || pending.refresh) {
           pending.checks.add(current)
           return pending.result
         }
         await pending.result
       }
       const checks = new Set([current])
-      const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() => flights.delete(key))
-      flights.set(key, { checks, result, refresh, token: scope.token })
+      const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() =>
+        flights.delete(flightKey),
+      )
+      flights.set(flightKey, { checks, result, refresh })
       return result
     },
   }

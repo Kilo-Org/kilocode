@@ -417,7 +417,11 @@ export function client(
           interval = devicePollInterval(error, interval)
           delay = Math.max(interval, error.retryAfter)
           if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+        } else if (
+          error instanceof TransportError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.name === "TimeoutError")
+        ) {
           delay *= 2
         } else throw error
       }
