@@ -1313,16 +1313,16 @@ try {
   // Before postSwitchRefresh resolves, a newer manual refresh publishes v-fence-3 (bumping applied/published).
   account.organizationID = beta
   account.version = "v-fence-3"
-  const callsBeforeManual = profileCalls
   control!.refresh()
   await settle()
-  const callsAfterManual = profileCalls
-  assert.equal(callsAfterManual, callsBeforeManual + 1, "manual refresh published v-fence-3")
+  const usageAfterManual = usageRefreshCalls
   assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "manual refresh won")
-  // Now release the old postSwitchRefresh: its retained v-fence-stale observation is fenced and dropped.
+  // Now release the old postSwitchRefresh: its retained v-fence-stale observation is fenced and dropped
+  // (neither triggering loadUsage/applyAccountStatus nor switching to Locked Team).
   holdSwitchRead.resolve()
   await settle()
-  assert.equal(profileCalls, callsAfterManual, "stale retained observation was fenced and triggered no extra refresh")
+  assert.equal(usageRefreshCalls, usageAfterManual, "stale retained observation was fenced and did not run applyAccountStatus")
+  assert.equal(triggerText(), "Beta Team", "stale retained observation did not switch back to Locked Team")
   assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "newer manual publication stays intact")
 } finally {
   dispose()
