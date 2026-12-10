@@ -30,7 +30,8 @@ export const loadCurrentTurnMessages = Effect.fn("KiloReview.loadCurrentTurnMess
   const store = yield* Effect.serviceOption(SessionStore.Service)
   if (Option.isSome(store)) {
     const collected: SessionMessage.MediaInfo[] = []
-    let cursor: { id: SessionMessage.ID; direction: "previous" | "next" } | undefined
+    let cursor: { id: SessionMessage.ID; direction: "next" } | undefined
+    let sawHuman = false
     for (let page = 0; page < MAX_CURRENT_TURN_PAGES; page++) {
       const batch = yield* store.value
         .messagesWithRefs({ sessionID, order: "desc", limit: CURRENT_TURN_PAGE_SIZE, cursor })
@@ -46,11 +47,14 @@ export const loadCurrentTurnMessages = Effect.fn("KiloReview.loadCurrentTurnMess
         )
       if (batch.length === 0) break
       collected.push(...batch)
-      const hitHumanBoundary = batch.some((msg) => msg.type === "user" && !isReviewPrompt(msg.text))
-      if (hitHumanBoundary || batch.length < CURRENT_TURN_PAGE_SIZE) break
+      // The most recent human prompt may be a steer. Its turn started after the idle marker before it.
+      const human: number = sawHuman ? -1 : batch.findIndex((msg) => msg.type === "user" && !isReviewPrompt(msg.text))
+      const hitIdle = (sawHuman || human !== -1) && batch.slice(human + 1).some((msg) => msg.type === "idle")
+      if (hitIdle || batch.length < CURRENT_TURN_PAGE_SIZE) break
+      sawHuman ||= human !== -1
       const oldest = batch[batch.length - 1]
       if (!oldest) break
-      cursor = { id: oldest.id, direction: "previous" }
+      cursor = { id: oldest.id, direction: "next" }
     }
     return collected.reverse()
   }
@@ -92,7 +96,7 @@ function narrowUncommittedScope(scope: Scope, patches: readonly FileDiff.Info[])
   return { ...scope, files, patches, size: size(files) }
 }
 
-function buildFallbackUncommittedScope(patches: readonly FileDiff.Info[]): Scope {
+function buildFallbackUncommittedScope(patches: readonly FileDiff.Info[], split: readonly string[]): Scope {
   const files = patches.map((patch) => ({
     file: patch.file,
     status: patch.status,
@@ -104,6 +108,7 @@ function buildFallbackUncommittedScope(patches: readonly FileDiff.Info[]): Scope
     files,
     patches,
     size: size(files),
+    ...(split.length ? { split } : {}),
   }
 }
 
@@ -136,21 +141,25 @@ export const resolveScopedAutoReview = Effect.fn("KiloReview.resolveScopedAutoRe
 
   if (scope && "patches" in scope && scope.patches && scope.patches.length > 0) {
     const scopedPatches = scope.patches.filter((patch) => touchedFiles.has(patch.file))
-    if (scopedPatches.length === 0) return { kind: "empty" }
-    return { kind: "ok", scope: narrowUncommittedScope(scope, scopedPatches), patches: scopedPatches }
+    if (scopedPatches.length > 0) return { kind: "ok", scope: narrowUncommittedScope(scope, scopedPatches), patches: scopedPatches }
   }
 
   // Subdirectory sessions and split-index files deliberately omit inline patches from `initScope`; query Git
   // directly for just the files edited in this turn instead of silently skipping review.
-  const direct = yield* loadScopedUncommittedPatches(env.directory, touchedFiles)
+  const direct = yield* loadScopedUncommittedPatches(env.directory, touchedFiles).pipe(
+    Effect.catch((error) => Effect.logWarning("Auto-review scoped Git capture failed", {
+      sessionID,
+      reason: error.message,
+    }).pipe(Effect.as(undefined))),
+  )
   if (direct === undefined) {
     return {
       kind: "error",
       reason: "Could not read Git diffs for the modified files in this turn.",
     }
   }
-  if (direct.length === 0) return { kind: "empty" }
-  return { kind: "ok", scope: buildFallbackUncommittedScope(direct), patches: direct }
+  if (direct.patches.length === 0) return { kind: "empty" }
+  return { kind: "ok", scope: buildFallbackUncommittedScope(direct.patches, direct.split), patches: direct.patches }
 })
 
 export type FixRevalidation = { readonly kind: "ok" } | { readonly kind: "abort" } | { readonly kind: "stale" }

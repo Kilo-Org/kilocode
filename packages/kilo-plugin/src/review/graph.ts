@@ -191,6 +191,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   readonly access?: CallerDiscoveryAccess
   readonly renames?: ReadonlyMap<string, string>
   readonly messages?: readonly ProvenanceMessage[]
+  readonly sessionDirectory?: string
 }) {
   const rawHunks = indexHunks(input.patches, input.renames)
   const { fileSymbols, parsers } = yield* Effect.promise((signal) =>
@@ -213,7 +214,7 @@ export const buildChangeGraph = Effect.fn("KiloReview.buildChangeGraph")(functio
   })
   const provenance =
     input.messages && input.messages.length > 0
-      ? deriveSessionProvenance({ messages: input.messages, hunks: enriched, directory: input.directory })
+      ? deriveSessionProvenance({ messages: input.messages, hunks: enriched, directory: input.directory, sessionDirectory: input.sessionDirectory })
       : {}
   return assembleGraph({
     patches: input.patches,

@@ -42,8 +42,9 @@ function spawnHost() {
   return {
     agent: {
       ...base.agent,
+      list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] } as never),
       get: (input: { agentID: string }) =>
-        Effect.succeed({ data: { id: input.agentID, mode: "subagent" } } as never),
+        Effect.succeed({ data: { id: input.agentID, mode: "subagent", permissions: [] } } as never),
     },
     permission: { ...base.permission, assert: () => Effect.void as never },
   }
@@ -777,6 +778,8 @@ printf '%s\\n' '${JSON.stringify(response)}'
       ]
 
       let childSeq = 0
+      const parentPrompts: string[] = []
+      const sessionID = Session.ID.make("ses_review_fanout")
       const context = host({
         ...spawnHost(),
         vcs: {
@@ -832,12 +835,14 @@ printf '%s\\n' '${JSON.stringify(response)}'
               id: Session.ID.make(`ses_child_${++childSeq}`),
             }))) as never,
           wait: (() => Effect.void) as never,
-          prompt: () => Effect.succeed({} as never),
+          prompt: (input) => Effect.sync(() => {
+            if (input.sessionID === sessionID) parentPrompts.push(input.text!)
+            return {} as never
+          }),
         },
       })
       yield* KiloReview.Plugin.effect(context)
 
-      const sessionID = Session.ID.make("ses_review_fanout")
       yield* command.execute({
         name: "review",
         invocation: { sessionID, prompt: { text: "--branch" }, delivery: "steer" },
@@ -851,6 +856,10 @@ printf '%s\\n' '${JSON.stringify(response)}'
       expect(stored!.mermaid).toContain("flowchart TD")
       expect(stored!.markdown).toContain("```mermaid")
       expect(stored!.stats.batches).toBeGreaterThanOrEqual(2)
+      expect(parentPrompts).toHaveLength(1)
+      expect(parentPrompts[0]).toContain("Do NOT call the `subagent` tool")
+      expect(parentPrompts[0]).not.toContain("review_submit_batch")
+      expect(parentPrompts[0]).not.toContain("reviewId=")
 
       // Start notice carries empty text + description + markdown metadata
       const startNotice = syntheticEvents.find((e) => e.description?.startsWith("Running /review:"))

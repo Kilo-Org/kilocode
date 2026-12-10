@@ -1,7 +1,7 @@
 import type { Environment } from "@opencode/core/environment/index"
 import type { Ripgrep } from "@opencode/core/ripgrep"
 import { isSupportedGrammarExtension, loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 import path from "node:path"
 import type { ExternalCaller, IndexedHunkDraft } from "./graph"
 import { lineInHunkEditSpans } from "./graph-hunks"
@@ -9,9 +9,9 @@ import type { CallerDiscoveryAccess } from "./permissions"
 import { readRepoFileText, resolveCanonicalRoot } from "./safe-read"
 
 const MAX_MATCHES_PER_CHUNK = 1_000
+const MAX_SCAN_FILES = 10_000
 const SYMBOLS_PER_SCAN = 20
-const SCAN_CONCURRENCY = 4
-const VERIFY_CONCURRENCY = 8
+const SCAN_CONCURRENCY = 8
 export const MAX_CANDIDATE_FILES = 200
 const EXTERNAL_CALLER_TIMEOUT = "5 seconds"
 
@@ -28,50 +28,8 @@ const isImportNodeType = Schema.is(
 
 const MAX_SNIPPET_CHARS = 2_000
 
-// rg reports non-UTF-8 lines as base64 `bytes` instead of `text`.
-const RgData = Schema.Union([Schema.Struct({ text: Schema.String }), Schema.Struct({ bytes: Schema.String })])
-
-const RgMatchEvent = Schema.fromJsonString(
-  Schema.Struct({
-    type: Schema.Literal("match"),
-    data: Schema.Struct({
-      path: RgData,
-      line_number: Schema.Int,
-      lines: RgData,
-    }),
-  }),
-)
-
-const decodeRgMatch = Schema.decodeUnknownOption(RgMatchEvent)
-
-const rgText = (data: typeof RgData.Type) =>
-  "text" in data ? data.text : Buffer.from(data.bytes, "base64").toString("utf8")
-
-type SymbolRegex = { readonly symbols: readonly string[]; readonly re: RegExp }
-
-/**
- * The one row-classification rule shared by the service and fallback rg scans. One alternation regex with a capture
- * group identifies every matched symbol in a single pass instead of compiling and running one regex per symbol.
- */
-function collectSymbolMatches(input: {
-  readonly file: string
-  readonly line: number
-  readonly text: string
-  readonly hunks: readonly IndexedHunkDraft[]
-  readonly symbolRegexes: readonly SymbolRegex[]
-}): Omit<ExternalCaller, "id">[] {
-  if (!isSupportedGrammarExtension(path.extname(input.file).toLowerCase().slice(1))) return []
-  if (isInsideChangedHunk(input.file, input.line, input.hunks)) return []
-  const snippet = input.text.trim().slice(0, MAX_SNIPPET_CHARS)
-  return input.symbolRegexes.flatMap(({ symbols, re }) => {
-    const names = [...input.text.matchAll(re)].map((match) => match[1]!).filter((name) => symbols.includes(name))
-    return [...new Set(names)].map((symbol) => ({ file: input.file, line: input.line, symbol, snippet }))
-  })
-}
-
-function symbolRegexes(symbols: readonly string[]): SymbolRegex[] {
-  const sorted = [...symbols].sort((a, b) => b.length - a.length || a.localeCompare(b))
-  return [{ symbols: sorted, re: new RegExp(`\\b(${sorted.map(escapeRegex).join("|")})\\b`, "g") }]
+function symbolPattern(symbols: readonly string[]) {
+  return `\\b(${symbols.map(escapeRegex).join("|")})\\b`
 }
 
 export type ParserMap = Awaited<ReturnType<typeof loadRequiredLanguageParsers>>
@@ -116,11 +74,8 @@ export async function loadCachedLanguageParsers(
 }
 
 /**
- * Finds unchanged external callers of modified/deleted exported symbols:
- * 1. Pre-filters via `@opencode/core`'s managed `Ripgrep.Service` (auto-provisions ripgrep if missing from PATH),
- *    falling back to `rg` on PATH only when invoked outside the plugin runtime.
- * 2. Tree-sitter AST verification: match line must be an actual identifier node (drops comments & strings)
- *    and cross-file matches must have an AST import node linking to the symbol or defining module stem.
+ * Ripgrep enumerates paths only. Reading and matching the contents of a file must follow its own permission check.
+ * Tree-sitter verifies that each match is an identifier and that cross-file matches import the definition.
  */
 export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(function* (input: {
   readonly symbols: ReadonlySet<string>
@@ -133,118 +88,123 @@ export const findExternalCallers = Effect.fn("KiloReview.findExternalCallers")(f
   readonly parsers?: ParserMap
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
 }) {
+  const access = input.access
+  if (!access || input.environment?.local === false) return [] as ExternalCaller[]
   const candidates = [...input.symbols].filter((sym) => sym.length >= 3)
   if (candidates.length === 0) return [] as ExternalCaller[]
 
-  const chunks = chunkArray(candidates, SYMBOLS_PER_SCAN)
   const scan = Effect.gen(function* () {
-    const perChunk = yield* Effect.forEach(
-      chunks,
-      (symbols) => {
-        const pattern = `\\b(${symbols.map(escapeRegex).join("|")})\\b`
-        if (input.access && !input.access.canSearch(pattern)) return Effect.succeed([] as Omit<ExternalCaller, "id">[])
-        return input.ripgrep && input.environment
-          ? searchChunkWithService({
-              ripgrep: input.ripgrep,
-              environment: input.environment,
-              symbols,
-              pattern,
-              directory: input.directory,
-              hunks: input.hunks,
-              access: input.access,
-            })
-          : Effect.promise((signal) =>
-              searchChunkWithRg({
-                symbols,
-                pattern,
-                directory: input.directory,
-                path: input.path,
-                hunks: input.hunks,
-                access: input.access,
-                signal,
-              }),
-            )
-      },
-      { concurrency: SCAN_CONCURRENCY },
+    const allowedChunks = yield* Effect.filter(chunkArray(candidates, SYMBOLS_PER_SCAN), (symbols) =>
+      access.canSearch(symbolPattern(symbols)),
     )
+    if (allowedChunks.length === 0) return []
+    const canonicalRoot = yield* Effect.promise(() => resolveCanonicalRoot(input.directory))
+    if (!canonicalRoot) return []
+    const listed = yield* listCandidatePaths(input)
+    const files = [
+      ...new Set(
+        listed.flatMap((file) => {
+          const relative = file.replace(/^\.\//, "")
+          return isCandidatePath(relative) ? [relative] : []
+        }),
+      ),
+    ].sort()
+    if (files.length === 0) return []
 
-    const rawMatches = perChunk.flat().filter((match) => !input.access || input.access.canRead(match.file))
-    if (rawMatches.length === 0) return [] as ExternalCaller[]
-
-    const verified = yield* verifyCallersWithTreeSitter({
-      matches: rawMatches,
-      hunks: input.hunks,
-      directory: input.directory,
-      existingParsers: input.parsers,
-      collectReferences: input.collectReferences,
-    })
-
-    const callers: ExternalCaller[] = []
-    const seen = new Set<string>()
-    let seq = 0
-    for (const match of verified) {
-      const key = `${match.file}:${match.line}:${match.symbol}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      seq += 1
-      callers.push({ id: `E${seq}`, ...match })
-    }
-    return callers
+    const extraParsers = yield* Effect.promise((signal) =>
+      loadCachedLanguageParsers(
+        files.filter((file) => !input.parsers?.[extension(file)]),
+        signal,
+      ),
+    )
+    const parsers = { ...input.parsers, ...extraParsers }
+    const symbols = allowedChunks.flat().sort((a, b) => b.length - a.length || a.localeCompare(b))
+    const pattern = new RegExp(symbolPattern(symbols), "g")
+    const defFilesBySymbol = definingFiles(input.hunks)
+    const verified = yield* Stream.fromIterable(files).pipe(
+      Stream.mapEffect(
+        (file) =>
+          Effect.gen(function* () {
+            const entry = parsers[extension(file)]
+            if (!entry || !(yield* access.canRead(file, canonicalRoot))) return undefined
+            const content = yield* Effect.promise((signal) =>
+              readRepoFileText(input.directory, file, { canonicalRoot, signal }),
+            )
+            if (!content || content.includes("\0")) return undefined
+            const matches = collectSymbolMatches(file, content, pattern, input.hunks)
+            if (matches.length === 0) return undefined
+            return { file, content, matches, entry }
+          }),
+        { concurrency: SCAN_CONCURRENCY },
+      ),
+      Stream.filter((candidate) => candidate !== undefined),
+      Stream.take(MAX_CANDIDATE_FILES),
+      Stream.flatMap((candidate) =>
+        Stream.fromIterable(
+          verifyCandidateFile({ ...candidate, defFilesBySymbol, collectReferences: input.collectReferences }),
+        ),
+      ),
+      Stream.take(MAX_MATCHES_PER_CHUNK * allowedChunks.length),
+      Stream.runCollect,
+    )
+    return verified.map((match, i) => ({ id: `E${i + 1}`, ...match }))
   })
 
   const bounded = yield* scan.pipe(Effect.timeoutOption(EXTERNAL_CALLER_TIMEOUT))
   return Option.getOrElse(bounded, () => [] as ExternalCaller[])
 })
 
-function searchChunkWithService(input: {
-  readonly ripgrep: Ripgrep.Interface
-  readonly environment: Environment.Interface
-  readonly symbols: readonly string[]
-  readonly pattern: string
+function listCandidatePaths(input: {
+  readonly ripgrep?: Ripgrep.Interface
+  readonly environment?: Environment.Interface
   readonly directory: string
-  readonly hunks: readonly IndexedHunkDraft[]
-  readonly access?: CallerDiscoveryAccess
+  readonly path: string | undefined
 }) {
-  const regexes = symbolRegexes(input.symbols)
+  if (!input.ripgrep || !input.environment) {
+    return Effect.promise((signal) => listPathsWithRg(input.directory, input.path, signal))
+  }
   return input.ripgrep
-    .grep({
+    .find({
       environment: input.environment,
       cwd: input.directory,
-      pattern: input.pattern,
-      caseSensitive: true,
-      limit: MAX_MATCHES_PER_CHUNK,
+      pattern: "*",
+      hidden: true,
+      limit: MAX_SCAN_FILES,
     })
     .pipe(
-      Effect.map((rows) => {
-        const matches: Omit<ExternalCaller, "id">[] = []
-        for (const row of rows) {
-          const file = row.entry.path.replace(/^\.\//, "")
-          if (input.access && !input.access.canRead(file)) continue
-          matches.push(
-            ...collectSymbolMatches({
-              file,
-              line: row.line,
-              text: row.text,
-              hunks: input.hunks,
-              symbolRegexes: regexes,
-            }),
-          )
-        }
-        return matches
-      }),
-      Effect.orElseSucceed(() => [] as Omit<ExternalCaller, "id">[]),
+      Effect.map((entries) => entries.map((entry) => entry.path)),
+      Effect.orElseSucceed(() => []),
     )
 }
 
-const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeSitter")(function* (input: {
-  readonly matches: readonly Omit<ExternalCaller, "id">[]
-  readonly hunks: readonly IndexedHunkDraft[]
-  readonly directory: string
-  readonly existingParsers?: ParserMap
-  readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
-}) {
+const extension = (file: string) => path.extname(file).toLowerCase().slice(1)
+
+function isCandidatePath(file: string) {
+  return (
+    !path.isAbsolute(file) &&
+    !path.win32.parse(file).root &&
+    !file.includes("\\") &&
+    file.split("/").every((part) => part !== "" && part !== "." && part !== "..") &&
+    isSupportedGrammarExtension(extension(file))
+  )
+}
+
+function collectSymbolMatches(file: string, content: string, pattern: RegExp, hunks: readonly IndexedHunkDraft[]) {
+  const matches: Omit<ExternalCaller, "id">[] = []
+  const lines = content.split("\n")
+  for (let i = 0; i < lines.length && matches.length < MAX_MATCHES_PER_CHUNK; i++) {
+    const text = lines[i]!
+    const symbols = new Set(Array.from(text.matchAll(pattern), (match) => match[1]!))
+    if (symbols.size === 0 || isInsideChangedHunk(file, i + 1, hunks)) continue
+    const snippet = text.trim().slice(0, MAX_SNIPPET_CHARS)
+    for (const symbol of symbols) matches.push({ file, line: i + 1, symbol, snippet })
+  }
+  return matches.slice(0, MAX_MATCHES_PER_CHUNK)
+}
+
+function definingFiles(hunks: readonly IndexedHunkDraft[]) {
   const defFilesBySymbol = new Map<string, Set<string>>()
-  for (const hunk of input.hunks) {
+  for (const hunk of hunks) {
     for (const sym of hunk.exportedSymbols) {
       const files = defFilesBySymbol.get(sym) ?? new Set<string>()
       files.add(hunk.file)
@@ -252,76 +212,26 @@ const verifyCallersWithTreeSitter = Effect.fn("KiloReview.verifyCallersWithTreeS
     }
   }
 
-  const byFile = new Map<string, Omit<ExternalCaller, "id">[]>()
-  for (const match of input.matches) {
-    const list = byFile.get(match.file) ?? []
-    list.push(match)
-    byFile.set(match.file, list)
-  }
+  return defFilesBySymbol
+}
 
-  const candidateFiles = [...byFile.keys()].sort().slice(0, MAX_CANDIDATE_FILES)
-  const missingExtFiles = candidateFiles.filter((file) => {
-    const ext = path.extname(file).toLowerCase().slice(1)
-    return isSupportedGrammarExtension(ext) && !input.existingParsers?.[ext]
-  })
-  const extraParsers =
-    missingExtFiles.length > 0
-      ? yield* Effect.promise((signal) => loadCachedLanguageParsers(missingExtFiles, signal))
-      : undefined
-  const parsers: ParserMap = { ...input.existingParsers, ...extraParsers }
-
-  const canonicalRoot = yield* Effect.promise(() => resolveCanonicalRoot(input.directory))
-  const verifiedGroups = yield* Effect.forEach(
-    candidateFiles,
-    (file) =>
-      Effect.promise((signal) =>
-        verifyCandidateFile({
-          file,
-          fileMatches: byFile.get(file)!,
-          defFilesBySymbol,
-          directory: input.directory,
-          canonicalRoot,
-          parsers,
-          collectReferences: input.collectReferences,
-          signal,
-        }),
-      ),
-    { concurrency: VERIFY_CONCURRENCY },
-  )
-
-  return verifiedGroups.flat()
-})
-
-async function verifyCandidateFile(input: {
+function verifyCandidateFile(input: {
   readonly file: string
-  readonly fileMatches: readonly Omit<ExternalCaller, "id">[]
+  readonly content: string
+  readonly matches: readonly Omit<ExternalCaller, "id">[]
   readonly defFilesBySymbol: ReadonlyMap<string, ReadonlySet<string>>
-  readonly directory: string
-  readonly canonicalRoot?: string
-  readonly parsers: ParserMap
+  readonly entry: ParserMap[string]
   readonly collectReferences: (root: SyntaxNode) => readonly { readonly name: string; readonly line: number }[]
-  readonly signal: AbortSignal
-}): Promise<Omit<ExternalCaller, "id">[]> {
-  if (input.signal.aborted) return []
-  const ext = path.extname(input.file).toLowerCase().slice(1)
-  const entry = input.parsers[ext]
-  if (!entry) return []
-  const content = await readRepoFileText(input.directory, input.file, {
-    canonicalRoot: input.canonicalRoot,
-    signal: input.signal,
-  })
-  if (!content || input.signal.aborted) return []
-
-  // Cheap pre-parse filter: skip Tree-sitter parsing entirely for unrelated files that don't even mention
-  // a defining module's stem (or symbol for `index.*` barrels). Cuts 1,500+ unnecessary WASM parses to ~15.
-  const plausible = input.fileMatches.filter((match) => {
+}): Omit<ExternalCaller, "id">[] {
+  // Skip parsing unrelated files that do not mention the defining module (or the symbol for index barrels).
+  const plausible = input.matches.filter((match) => {
     const defFiles = input.defFilesBySymbol.get(match.symbol)
     if (!defFiles || defFiles.has(input.file)) return true
-    return textCouldReferenceDefinition(content, match.symbol, defFiles)
+    return textCouldReferenceDefinition(input.content, match.symbol, defFiles)
   })
-  if (plausible.length === 0 || input.signal.aborted) return []
+  if (plausible.length === 0) return []
 
-  const tree = entry.parser.parse(content)
+  const tree = input.entry.parser.parse(input.content)
   if (!tree) return []
   const refs = new Set(input.collectReferences(tree.rootNode).map((ref) => `${ref.line}:${ref.name}`))
   const importTexts = collectImportTexts(tree.rootNode)
@@ -381,48 +291,16 @@ function importsLinkToDefinition(importTexts: readonly string[], symbol: string,
   return false
 }
 
-async function searchChunkWithRg(input: {
-  readonly symbols: readonly string[]
-  readonly pattern: string
-  readonly directory: string
-  readonly path: string | undefined
-  readonly hunks: readonly IndexedHunkDraft[]
-  readonly access?: CallerDiscoveryAccess
-  readonly signal?: AbortSignal
-}) {
-  if (input.signal?.aborted) return []
-  const pattern = input.pattern
-  const regexes = symbolRegexes(input.symbols)
-  let proc: ReturnType<typeof Bun.spawn>
+async function listPathsWithRg(directory: string, binPath: string | undefined, signal: AbortSignal) {
+  if (signal.aborted) return []
+  let proc
   try {
-    proc = Bun.spawn(
-      [
-        "rg",
-        "--json",
-        "--no-heading",
-        "--color=never",
-        "--glob",
-        "!*.md",
-        "--glob",
-        "!*.txt",
-        "--glob",
-        "!*.json",
-        "--glob",
-        "!*.yaml",
-        "--glob",
-        "!*.yml",
-        "--glob",
-        "!*.lock",
-        pattern,
-        ".",
-      ],
-      {
-        cwd: input.directory,
-        stdout: "pipe",
-        stderr: "ignore",
-        env: { ...process.env, PATH: input.path },
-      },
-    )
+    proc = Bun.spawn(["rg", "--no-config", "--files", "--null", "--path-separator=/", "--glob=!**/.git/**", "."], {
+      cwd: directory,
+      stdout: "pipe",
+      stderr: "ignore",
+      env: { ...process.env, PATH: binPath },
+    })
   } catch {
     return []
   }
@@ -433,58 +311,29 @@ async function searchChunkWithRg(input: {
       // Process may have already exited.
     }
   }
-  input.signal?.addEventListener("abort", onAbort, { once: true })
-  const matches: Omit<ExternalCaller, "id">[] = []
-  if (proc.stdout && typeof proc.stdout !== "number") {
-    const reader = proc.stdout.getReader()
-    const decoder = new TextDecoder()
-    let pending = ""
-    const collect = (rawLine: string) => {
-      if (!rawLine.trim()) return
-      const decoded = decodeRgMatch(rawLine)
-      if (Option.isNone(decoded)) return
-      const file = rgText(decoded.value.data.path).replace(/^\.\//, "")
-      if (input.access && !input.access.canRead(file)) return
-      matches.push(
-        ...collectSymbolMatches({
-          file,
-          line: decoded.value.data.line_number,
-          text: rgText(decoded.value.data.lines),
-          hunks: input.hunks,
-          symbolRegexes: regexes,
-        }),
-      )
-    }
-    try {
-      // Stream instead of buffering the whole rg output: a broad symbol over a large tree can exceed memory before
-      // the per-chunk cap is applied.
-      while (matches.length < MAX_MATCHES_PER_CHUNK) {
-        const { done, value } = await reader.read()
-        if (done) break
-        pending += decoder.decode(value, { stream: true })
-        let newline = pending.indexOf("\n")
-        while (newline !== -1 && matches.length < MAX_MATCHES_PER_CHUNK) {
-          collect(pending.slice(0, newline))
-          pending = pending.slice(newline + 1)
-          newline = pending.indexOf("\n")
-        }
-      }
-      pending += decoder.decode()
-      collect(pending)
-      if (matches.length >= MAX_MATCHES_PER_CHUNK) {
-        await reader.cancel().catch(() => undefined)
+  signal.addEventListener("abort", onAbort, { once: true })
+  const files: string[] = []
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  let pending = ""
+  try {
+    for await (const chunk of proc.stdout) {
+      const paths = (pending + decoder.decode(chunk, { stream: true })).split("\0")
+      pending = paths.pop()!
+      files.push(...paths.slice(0, MAX_SCAN_FILES - files.length))
+      if (files.length >= MAX_SCAN_FILES) {
         onAbort()
+        break
       }
-    } catch {
-      // The process was killed or the pipe closed mid-read (timeout/abort); keep the matches decoded so far.
-    } finally {
-      reader.releaseLock()
+      if (pending.length > 32_768) return []
     }
+    const code = await proc.exited
+    return !signal.aborted && (code === 0 || files.length === MAX_SCAN_FILES) ? files : []
+  } catch {
+    return []
+  } finally {
+    onAbort()
+    signal.removeEventListener("abort", onAbort)
   }
-  await proc.exited.catch(() => undefined)
-  input.signal?.removeEventListener("abort", onAbort)
-  if (input.signal?.aborted) return []
-  return matches
 }
 
 function chunkArray<T>(items: readonly T[], size: number): T[][] {

@@ -375,6 +375,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -469,12 +470,14 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const storage = memoryStorage()
       await Effect.runPromise(writeAutoReviewEnabled(storage, true))
       const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
-      const createdChildren: { id: SessionID; parentID?: SessionID; title?: string }[] = []
+      const createdChildren: { id: SessionID; parentID?: SessionID; title?: string; model?: Model.Ref }[] = []
       const childPrompts: { sessionID: SessionID; text: string }[] = []
       const syntheticCalls: { sessionID: string; text: string; description?: string }[] = []
       const notices: string[] = []
 
       const rootSessionID = SessionID.make("ses_root_harness")
+      const reviewModel = Model.Ref.make({ providerID: Provider.ID.make("openai"), id: Model.ID.make("gpt-5-mini") })
+      await Effect.runPromise(writeReviewSettings(storage, { autoReviewModel: reviewModel }))
       const reviewStore = createReviewStore()
       const [, , submitBatch] = makeReviewTools(reviewStore)
 
@@ -494,6 +497,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -506,10 +510,10 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         },
         session: {
           get: () => Effect.succeed({ id: rootSessionID, location: { directory: dir } }),
-          create: (input?: { parentID?: SessionID; title?: string }) =>
+          create: (input?: { parentID?: SessionID; title?: string; model?: Model.Ref }) =>
             Effect.sync(() => {
               const id = SessionID.make(`ses_child_${createdChildren.length + 1}`)
-              createdChildren.push({ id, parentID: input?.parentID, title: input?.title })
+              createdChildren.push({ id, parentID: input?.parentID, title: input?.title, model: input?.model })
               return { id }
             }),
           prompt: (input: { sessionID: SessionID; text: string }) =>
@@ -659,6 +663,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
             expect(createdChildren[0]!.parentID).toBe(rootSessionID)
             // Batch payload is inlined in the initial prompt: inspect diff -> submit, no `review_get_batch` round-trip.
             expect(childPrompts[0]!.text).toContain("- export const strict = false")
+            expect(createdChildren[0]?.model).toEqual(reviewModel)
             expect(childPrompts[0]!.text).toContain("+ export const strict = true")
             expect(childPrompts[0]!.text).not.toContain("1. Call `review_get_batch`")
             expect(syntheticCalls).toHaveLength(0)
@@ -1009,6 +1014,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -1153,6 +1159,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -1268,6 +1275,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -1439,6 +1447,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },
@@ -1576,6 +1585,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
       const ctx = {
         storage,
         agent: {
+          list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
           get: (input: { agentID: string }) =>
             Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
         },

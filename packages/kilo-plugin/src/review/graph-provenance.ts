@@ -56,12 +56,17 @@ export function deriveSessionProvenance(input: {
   readonly messages: readonly ProvenanceMessage[]
   readonly hunks: readonly { readonly id: string; readonly file: string; readonly added: readonly string[] }[]
   readonly directory: string
+  readonly sessionDirectory?: string
 }): Record<string, HunkProvenance> {
   const userPrompts = input.messages.filter((msg) => msg.type === "user" && !isReviewPrompt(msg.text))
   if (userPrompts.length === 0 || input.hunks.length === 0) return {}
 
   const lineIndex = new Map<string, Map<string, LineTouch>>()
   const fileFallback = new Map<string, LineTouch>()
+  const directories = {
+    root: input.directory,
+    session: input.sessionDirectory ?? input.directory,
+  }
   let currentPrompt: PromptRef | undefined
   let promptIndex = 0
 
@@ -77,7 +82,7 @@ export function deriveSessionProvenance(input: {
         }
         break
       case "assistant":
-        if (currentPrompt) indexAssistantMessage(msg, currentPrompt, input.directory, lineIndex, fileFallback)
+        if (currentPrompt) indexAssistantMessage(msg, currentPrompt, directories, lineIndex, fileFallback)
         break
       case "agent-switched":
       case "model-switched":
@@ -111,14 +116,19 @@ export function deriveSessionProvenance(input: {
 export function extractCurrentTurnTouchedFiles(input: {
   readonly messages: readonly ProvenanceMessage[]
   readonly directory: string
+  readonly sessionDirectory?: string
 }): Set<string> {
   const startIdx = findLatestTouchStartIndex(input.messages)
   if (startIdx === -1) return new Set()
 
   const touched = new Set<string>()
+  const directories = {
+    root: input.directory,
+    session: input.sessionDirectory ?? input.directory,
+  }
   for (let i = startIdx; i < input.messages.length; i++) {
     const msg = input.messages[i]!
-    if (msg.type === "assistant") collectAssistantTouchedFiles(msg, input.directory, touched)
+    if (msg.type === "assistant") collectAssistantTouchedFiles(msg, directories, touched)
   }
   return touched
 }
@@ -141,9 +151,11 @@ function findTurnStartIndex(messages: readonly ProvenanceMessage[], latestHumanI
   return latestHumanIdx + 1
 }
 
+type ReviewDirectories = { readonly root: string; readonly session: string }
+
 function collectAssistantTouchedFiles(
   msg: Extract<ProvenanceMessage, { readonly type: "assistant" }>,
-  directory: string,
+  directories: ReviewDirectories,
   touched: Set<string>,
 ) {
   for (const part of msg.content) {
@@ -151,7 +163,7 @@ function collectAssistantTouchedFiles(
       case "tool":
         switch (part.state.status) {
           case "completed":
-            for (const touch of extractToolLineTouches(part.name, part.state.input, directory)) {
+            for (const touch of extractToolLineTouches(part.name, part.state.input, directories)) {
               touched.add(touch.file)
             }
             break
@@ -175,21 +187,22 @@ function collectAssistantTouchedFiles(
     }
   }
   for (const rel of msg.snapshot?.files ?? []) {
-    touched.add(normalizeRelative(rel, directory))
+    const file = repoRelative(rel, directories.root, directories.root)
+    if (file) touched.add(file)
   }
 }
 
 function indexAssistantMessage(
   msg: Extract<ProvenanceMessage, { readonly type: "assistant" }>,
   prompt: PromptRef,
-  directory: string,
+  directories: ReviewDirectories,
   lineIndex: Map<string, Map<string, LineTouch>>,
   fileFallback: Map<string, LineTouch>,
 ) {
   for (const part of msg.content) {
     switch (part.type) {
       case "tool":
-        indexToolPart(part, prompt, directory, lineIndex, fileFallback)
+        indexToolPart(part, prompt, directories, lineIndex, fileFallback)
         break
       case "text":
       case "reasoning":
@@ -202,22 +215,22 @@ function indexAssistantMessage(
   }
 
   for (const rel of msg.snapshot?.files ?? []) {
-    const normalized = normalizeRelative(rel, directory)
+    const normalized = repoRelative(rel, directories.root, directories.root)
     // Snapshot files only act as a fallback when no explicit edit/write tool recorded the file.
-    if (!fileFallback.has(normalized)) fileFallback.set(normalized, { ...prompt, tool: "snapshot" })
+    if (normalized && !fileFallback.has(normalized)) fileFallback.set(normalized, { ...prompt, tool: "snapshot" })
   }
 }
 
 function indexToolPart(
   part: Extract<SessionMessage.AssistantContent, { readonly type: "tool" }>,
   prompt: PromptRef,
-  directory: string,
+  directories: ReviewDirectories,
   lineIndex: Map<string, Map<string, LineTouch>>,
   fileFallback: Map<string, LineTouch>,
 ) {
   switch (part.state.status) {
     case "completed": {
-      const touches = extractToolLineTouches(part.name, part.state.input, directory)
+      const touches = extractToolLineTouches(part.name, part.state.input, directories)
       for (const touch of touches) {
         const perFile = lineIndex.get(touch.file) ?? new Map<string, LineTouch>()
         for (const line of touch.lines) {
@@ -244,18 +257,22 @@ function indexToolPart(
 function extractToolLineTouches(
   toolName: string,
   input: Readonly<Record<string, unknown>>,
-  directory: string,
+  directories: ReviewDirectories,
 ): { readonly file: string; readonly lines: readonly string[] }[] {
   const decoded = decodeFileToolCall({ name: toolName.toLowerCase(), input })
   if (Option.isNone(decoded)) return []
   const call = decoded.value
+  const touch = (filePath: string, lines: readonly string[]) => {
+    const file = repoRelative(filePath, directories.root, directories.session)
+    return file ? [{ file, lines }] : []
+  }
   switch (call.name) {
     case "edit":
-      return [{ file: normalizeRelative(call.input.path, directory), lines: call.input.newString.split("\n") }]
+      return touch(call.input.path, call.input.newString.split("\n"))
     case "write":
-      return [{ file: normalizeRelative(call.input.path, directory), lines: call.input.content.split("\n") }]
+      return touch(call.input.path, call.input.content.split("\n"))
     case "patch":
-      return parsePatchTouches(call.input.patchText, directory)
+      return parsePatchTouches(call.input.patchText).flatMap(({ file, lines }) => touch(file, lines))
     default: {
       const _: never = call
       throw new Error(`Unhandled file tool call: ${JSON.stringify(_)}`)
@@ -263,26 +280,26 @@ function extractToolLineTouches(
   }
 }
 
-function parsePatchTouches(patchText: string, directory: string) {
+function parsePatchTouches(patchText: string) {
   const parsed = Patch.parse(patchText)
   if (Result.isFailure(parsed)) return []
   return parsed.success.flatMap((hunk) => {
     switch (hunk.type) {
       case "add":
-        return [{ file: normalizeRelative(hunk.path, directory), lines: hunk.contents.split("\n") }]
+        return [{ file: hunk.path, lines: hunk.contents.split("\n") }]
       case "delete":
-        return [{ file: normalizeRelative(hunk.path, directory), lines: [] }]
+        return [{ file: hunk.path, lines: [] }]
       case "update": {
         // `newLines` mixes context with additions; index only the lines this hunk actually added, or a later patch
         // that merely carries a line as context would take authorship of a line another prompt wrote.
         const lines = hunk.chunks.flatMap(addedLines)
         if (hunk.movePath) {
           return [
-            { file: normalizeRelative(hunk.path, directory), lines: [] },
-            { file: normalizeRelative(hunk.movePath, directory), lines },
+            { file: hunk.path, lines: [] },
+            { file: hunk.movePath, lines },
           ]
         }
-        return [{ file: normalizeRelative(hunk.path, directory), lines }]
+        return [{ file: hunk.path, lines }]
       }
       default: {
         const _: never = hunk
@@ -355,9 +372,10 @@ function matchHunkProvenance(
   return { kind: "manual" }
 }
 
-function normalizeRelative(filePath: string, directory: string) {
-  const rel = path.isAbsolute(filePath) ? path.relative(directory, filePath) : filePath
-  return rel.replaceAll("\\", "/").replace(/^\.\//, "")
+function repoRelative(filePath: string, root: string, base: string) {
+  const relative = path.relative(root, path.resolve(base, filePath))
+  if (!filePath || !relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return
+  return relative.split(path.sep).join("/")
 }
 
 function hashLine(line: string): string | undefined {

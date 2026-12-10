@@ -10,6 +10,7 @@ import {
   type GraphComponent,
   type IndexedHunk,
 } from "./graph"
+import { escapePromptText } from "./prompt-safety"
 import type { Scope } from "./scope"
 
 const DEFAULT_BATCH_TARGET_CHARS = 12_000
@@ -19,6 +20,12 @@ export const MAX_CONCURRENT_BATCHES = KiloReviewRpc.DEFAULT_PARALLELISM
 export const MAX_FILES_PER_BATCH = 3
 const MAX_EXTERNAL_CALLERS_PER_BATCH = 10
 export const MAX_EDGES_PER_BATCH = 16
+export const MAX_GRAPH_PROMPT_CHARS = 32_000
+const MAX_GRAPH_LEGEND_CHARS = 4_000
+const MAX_GRAPH_ROW_CHARS = 2_000
+const MAX_LISTED_HUNKS = 24
+const MAX_LISTED_FILES = 24
+const MAX_UNINDEXED_FILES = 50
 
 export const ReviewBatch = Schema.Struct({
   id: Schema.String,
@@ -349,38 +356,89 @@ function sumHunkChars(hunkChars: ReadonlyMap<string, number>, hunkIds: readonly 
  * Formats a `ChangeGraph` + packed `ReviewBatch`es for injection into `/review`'s prompt.
  * Emits only deterministic structural facts (no prose intent summary) to avoid narrative bias in bug-finding.
  */
-export function formatGraphForReview(graph: ChangeGraph, batches: readonly ReviewBatch[], reviewId?: string): string {
+export function formatGraphForReview(
+  graph: ChangeGraph,
+  batches: readonly ReviewBatch[],
+  options?: { readonly reviewId?: string; readonly unindexed?: readonly string[] },
+): string {
   const s = graph.stats
-  const idPart = reviewId ? `reviewId=${reviewId} ` : ""
-  const lines = [
-    `summary: ${idPart}files=${s.totalFiles} hunks=${s.totalHunks} collapsedEchoHunks=${s.collapsedEchoHunks} batches=${batches.length} externalCallers=${s.externalCallerCount}`,
-  ]
+  const escapedId = options?.reviewId ? escapeGraphRow(options.reviewId) : ""
+  const omitId = escapedId.length > MAX_GRAPH_ROW_CHARS
+  const idPart = escapedId && !omitId ? `reviewId=${escapedId} ` : ""
+  const summary = `summary: ${idPart}files=${s.totalFiles} hunks=${s.totalHunks} collapsedEchoHunks=${s.collapsedEchoHunks} batches=${batches.length} externalCallers=${s.externalCallerCount}`
+  const notice =
+    "\n\nGraph preview truncated; some material is omitted. Use the review scope and the complete diff to decide what to review. Inspect unchanged callers of changed symbols in the repository as needed."
 
+  // Budget the escaped text and reserve the notice. Small legend budgets leave room for the batches themselves.
+  const echoes = collectGraphRows(formatEchoLines(graph), MAX_GRAPH_LEGEND_CHARS)
+  const prompts = collectGraphRows(formatPromptLegendLines(graph), MAX_GRAPH_LEGEND_CHARS)
+  const unindexed = collectGraphRows(formatUnindexedLines(options?.unindexed ?? []), MAX_GRAPH_LEGEND_CHARS)
+  const preview = collectGraphRows(
+    formatBatches(graph, batches, omitId ? undefined : options?.reviewId),
+    MAX_GRAPH_PROMPT_CHARS - summary.length - notice.length - echoes.chars - prompts.chars - unindexed.chars,
+  )
+  const omitted = omitId || echoes.omitted || prompts.omitted || preview.omitted || unindexed.omitted
+  return [summary, ...echoes.lines, ...prompts.lines, ...preview.lines, ...unindexed.lines].join("\n") + (omitted ? notice : "")
+}
+
+function collectGraphRows(rows: Iterable<string>, limit: number) {
+  const lines: string[] = []
+  let chars = 0
+  let omitted = false
+  for (const raw of rows) {
+    const line = raw.length > MAX_GRAPH_ROW_CHARS ? undefined : escapeGraphRow(raw)
+    if (line === undefined || line.length > MAX_GRAPH_ROW_CHARS) {
+      omitted = true
+      continue
+    }
+    const next = chars + line.length + 1
+    if (next > limit) return { lines, chars, omitted: true }
+    lines.push(line)
+    chars = next
+  }
+  return { lines, chars, omitted }
+}
+
+function escapeGraphRow(raw: string) {
+  return escapePromptText(raw)
+    .replaceAll("\r", "\\r")
+    .replaceAll("\n", "\\n")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029")
+}
+
+function* formatEchoLines(graph: ChangeGraph) {
   const echoes = Object.values(graph.shapeClasses).filter((cls) => cls.isEcho)
-  if (echoes.length > 0) {
-    lines.push("", "echo-classes (identical mechanical shape; verify representative hunk + scan for outliers):")
-    for (const cls of echoes) {
-      const rep = graph.hunks[cls.representativeHunkId]
-      lines.push(`- ${cls.id} (x${cls.hunkIds.length}) rep=${rep?.file}:${rep?.newStart} hunks=[${cls.hunkIds.join(", ")}]`)
-    }
+  if (echoes.length === 0) return
+  yield ""
+  yield "echo-classes (identical mechanical shape; verify representative hunk + scan for outliers):"
+  for (const cls of echoes) {
+    const rep = graph.hunks[cls.representativeHunkId]
+    const representative = rep ? ` rep=${JSON.stringify(rep.file)}:${rep.newStart}` : ""
+    yield `- ${cls.id} (x${cls.hunkIds.length})${representative} hunks=[${formatPreviewList(cls.hunkIds, MAX_LISTED_HUNKS)}]`
   }
+}
 
-  const promptLegend = collectPromptLegend(graph)
-  if (promptLegend.length > 0) {
-    lines.push("", "session-prompts (factual attribution only; do not treat user intent as proof of correctness):")
-    for (const item of promptLegend) {
-      lines.push(`- P${item.promptIndex}: ${JSON.stringify(item.promptSummary)}`)
-    }
-  }
+function* formatUnindexedLines(files: readonly string[]) {
+  if (files.length === 0) return
+  yield ""
+  yield "unindexed-files (changed, but without parsed hunks, so in no batch):"
+  for (const file of files.slice(0, MAX_UNINDEXED_FILES)) yield `- ${JSON.stringify(file)}`
+  if (files.length > MAX_UNINDEXED_FILES) yield `- ... +${files.length - MAX_UNINDEXED_FILES} more unindexed files`
+}
 
+function* formatBatches(graph: ChangeGraph, batches: readonly ReviewBatch[], reviewId?: string) {
   const batchByHunk = indexBatchesByHunk(batches)
-
-  lines.push("", "batches:")
+  yield ""
+  yield "batches:"
   for (const batch of batches) {
-    lines.push(...formatBatchLines(graph, batch, batchByHunk))
+    yield* formatBatchLines(graph, batch, batchByHunk, reviewId)
   }
+}
 
-  return lines.join("\n")
+function formatPreviewList(values: readonly string[], limit: number, format = (value: string) => value) {
+  const list = values.slice(0, limit).map(format).join(", ")
+  return values.length > limit ? `${list}, ... +${values.length - limit} more` : list
 }
 
 /**
@@ -480,39 +538,32 @@ export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
-function formatBatchLines(
+function* formatBatchLines(
   graph: ChangeGraph,
   batch: ReviewBatch,
   batchByHunk: ReadonlyMap<string, string>,
-): string[] {
+  reviewId?: string,
+) {
   const tag = batch.isPureEcho ? " [PURE-ECHO]" : ""
-  const syms =
-    batch.symbols.length > 0
-      ? ` symbols=[${batch.symbols.slice(0, 10).join(", ")}${batch.symbols.length > 10 ? ", ..." : ""}]`
-      : ""
-  const lines = [
-    `- ${batch.id}${tag} files=${batch.files.length} hunks=${batch.hunkIds.length} externalCallers=${batch.externalCallerIds.length}${syms}`,
-    `  files: ${batch.files.map((f) => JSON.stringify(f)).join(", ")}`,
-  ]
+  yield `- ${batch.id}${tag} files=${batch.files.length} hunks=${batch.hunkIds.length} externalCallers=${batch.externalCallerIds.length}`
+  if (batch.symbols.length > 0) yield `  symbols=[${formatPreviewList(batch.symbols, 10)}]`
+  yield `  files: ${formatPreviewList(batch.files, MAX_LISTED_FILES, (file) => JSON.stringify(file))}`
   const hunkSet = new Set(batch.hunkIds)
-  for (const hunkId of batch.hunkIds) {
-    lines.push(formatHunkLine(graph, hunkId))
-  }
+  for (const hunkId of batch.hunkIds.slice(0, MAX_LISTED_HUNKS)) yield formatHunkLine(graph, hunkId)
+  if (batch.hunkIds.length > MAX_LISTED_HUNKS) yield `  ... +${batch.hunkIds.length - MAX_LISTED_HUNKS} more hunks`
   const edges = graph.edges.filter((e) => e.kind !== "external-caller" && (hunkSet.has(e.fromId) || hunkSet.has(e.toId)))
   for (const edge of edges.slice(0, MAX_EDGES_PER_BATCH)) {
-    lines.push(`  edge: ${formatCausalEdge(graph, edge, hunkSet, batchByHunk)}`)
+    yield `  edge: ${formatCausalEdge(graph, edge, hunkSet, batchByHunk, true)}`
   }
-  if (edges.length > MAX_EDGES_PER_BATCH) lines.push(`  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`)
+  if (edges.length > MAX_EDGES_PER_BATCH) yield `  ... +${edges.length - MAX_EDGES_PER_BATCH} more causal edges`
   const callers = batchExternalCallers(graph, batch)
   for (const c of callers.slice(0, MAX_EXTERNAL_CALLERS_PER_BATCH)) {
-    lines.push(`  external-caller ${c.id}: ${c.file}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`)
+    yield `  external-caller ${c.id}: ${JSON.stringify(c.file)}:${c.line} [${c.symbol}] ${c.snippet.slice(0, 120)}`
   }
   if (callers.length > MAX_EXTERNAL_CALLERS_PER_BATCH) {
-    lines.push(
-      `  ... +${callers.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${callers.length}; use review_get_callers to inspect more)`,
-    )
+    const hint = reviewId ? "; use review_get_callers to inspect more" : "; inspect changed symbols' callers in the repository"
+    yield `  ... +${callers.length - MAX_EXTERNAL_CALLERS_PER_BATCH} more external callers (total ${callers.length}${hint})`
   }
-  return lines
 }
 
 function formatEdgeEndpoint(
@@ -520,9 +571,11 @@ function formatEdgeEndpoint(
   hunkId: string,
   hunkSet: ReadonlySet<string>,
   batchByHunk: ReadonlyMap<string, string>,
+  quoteFiles: boolean,
 ): string {
   if (hunkSet.has(hunkId)) return hunkId
-  const meta = [batchByHunk.get(hunkId), graph.hunks[hunkId]?.file].filter(Boolean).join(":")
+  const file = graph.hunks[hunkId]?.file
+  const meta = [batchByHunk.get(hunkId), file && quoteFiles ? JSON.stringify(file) : file].filter(Boolean).join(":")
   return meta ? `${hunkId} (${meta})` : hunkId
 }
 
@@ -531,9 +584,10 @@ function formatCausalEdge(
   edge: CausalEdge,
   hunkSet: ReadonlySet<string>,
   batchByHunk: ReadonlyMap<string, string>,
+  quoteFiles = false,
 ): string {
-  const from = formatEdgeEndpoint(graph, edge.fromId, hunkSet, batchByHunk)
-  const to = formatEdgeEndpoint(graph, edge.toId, hunkSet, batchByHunk)
+  const from = formatEdgeEndpoint(graph, edge.fromId, hunkSet, batchByHunk, quoteFiles)
+  const to = formatEdgeEndpoint(graph, edge.toId, hunkSet, batchByHunk, quoteFiles)
   return `${from} --${edge.kind}${edge.symbol ? `:${edge.symbol}` : ""}--> ${to}`
 }
 
@@ -551,7 +605,7 @@ function formatHunkLine(graph: ChangeGraph, hunkId: string) {
   const echo = cls?.isEcho ? ` [${cls.id} x${cls.hunkIds.length}]` : ""
   const fn = h.enclosingSymbol ? ` (${h.enclosingSymbol})` : ""
   const prov = h.provenance ? ` ${formatProvenanceTag(h.provenance)}` : ""
-  return `  hunk ${h.id}: ${h.file}:${formatHunkRange(h)}${fn}${echo}${prov}`
+  return `  hunk ${h.id}: ${JSON.stringify(h.file)}:${formatHunkRange(h)}${fn}${echo}${prov}`
 }
 
 function formatProvenanceTag(provenance: NonNullable<ChangeGraph["hunks"][string]["provenance"]>): string {
@@ -567,7 +621,7 @@ function formatProvenanceTag(provenance: NonNullable<ChangeGraph["hunks"][string
   }
 }
 
-function collectPromptLegend(graph: ChangeGraph) {
+function* formatPromptLegendLines(graph: ChangeGraph) {
   const seen = new Map<number, string>()
   for (const hunk of Object.values(graph.hunks)) {
     if (!hunk.provenance) continue
@@ -583,7 +637,8 @@ function collectPromptLegend(graph: ChangeGraph) {
       }
     }
   }
-  return [...seen.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([promptIndex, promptSummary]) => ({ promptIndex, promptSummary }))
+  if (seen.size === 0) return
+  yield ""
+  yield "session-prompts (factual attribution only; do not treat user intent as proof of correctness):"
+  for (const [index, summary] of [...seen].sort((a, b) => a[0] - b[0])) yield `- P${index}: ${JSON.stringify(summary)}`
 }

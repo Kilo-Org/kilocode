@@ -115,7 +115,8 @@ export function intersectPermissions(
   const normalizedParent: Permission.Rule[] = parentRules.map((rule) =>
     rule.effect === "allow" ? rule : { ...rule, effect: "deny" as const },
   )
-  const result: Permission.Rule[] = [...allowlist]
+  // An unmatched parent action would ask, not allow. Review workers must never prompt for it.
+  const result: Permission.Rule[] = [{ action: "*", resource: "*", effect: "deny" }]
 
   for (let i = 0; i < normalizedParent.length; i++) {
     const rule = normalizedParent[i]!
@@ -172,23 +173,26 @@ export const prepare = Effect.fn("KiloSubagentSpawn.prepare")(function* (ctx: Co
         const reason = Cause.pretty(cause)
         return Effect.fail(new DelegationDeniedError({ agentID: agent.id, reason }))
       }),
-    )
+  )
 
-  const parentAgentRules = parent.agent
-    ? yield* ctx.agent.get({ agentID: parent.agent }).pipe(
-        Effect.map((result) => result.data.permissions ?? []),
-        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed([] as Permission.Ruleset))),
+  if (input.permissions === undefined) return { parentSessionID: input.parentSessionID, agent: agent.id }
+
+  const parentAgent = parent.agent
+    ? yield* ctx.agent.get({ agentID: parent.agent }).pipe(Effect.map((result) => result.data))
+    : yield* ctx.agent.list().pipe(
+        // The host lists the active default first when no agent has been selected on the session.
+        Effect.map((result) => result.data.find((candidate) => candidate.mode !== "subagent" && !candidate.hidden)),
       )
-    : ([] as Permission.Ruleset)
+  if (!parentAgent) return yield* Effect.fail(new Error("Could not resolve the initiating agent's permissions"))
 
-  const effectiveParentRules: Permission.Ruleset = [...parentAgentRules, ...(parent.permissions ?? [])]
   return {
     parentSessionID: input.parentSessionID,
     agent: agent.id,
-    permissions:
-      input.permissions === undefined
-        ? undefined
-        : intersectPermissions(input.permissions, effectiveParentRules, input.internalActions),
+    permissions: intersectPermissions(
+      input.permissions,
+      [...parentAgent.permissions, ...(parent.permissions ?? [])],
+      input.internalActions,
+    ),
   } satisfies Plan
 })
 

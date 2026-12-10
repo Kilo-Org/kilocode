@@ -34,7 +34,7 @@ function memoryStorage(): Context["storage"] {
   }
 }
 
-function makeSingleBatchFixture() {
+function makeSingleBatchFixture(parentSessionID: SessionID) {
   const patches: FileDiff.Info[] = [
     {
       file: "src/auth.ts",
@@ -47,7 +47,7 @@ function makeSingleBatchFixture() {
   const graph = buildDeterministicGraph({ patches })
   const batches = packReviewBatches(graph)
   const store = createReviewStore()
-  const run = store.register({ graph, batches })
+  const run = store.register({ graph, batches, parentSessionID })
   const scope: Scope = {
     target: "uncommitted",
     files: [{ file: "src/auth.ts", additions: 1, deletions: 1, status: "modified" }],
@@ -59,9 +59,9 @@ function makeSingleBatchFixture() {
 
 describe("review graph-runner harness", () => {
   test("soft wrap-up steer fires before hard timeout and lets the child submit and finish cleanly", async () => {
-    const { store, run, scope } = makeSingleBatchFixture()
-    const [, , submitBatch] = makeReviewTools(store)
     const parentSessionID = SessionID.make("ses_wrapup_parent")
+    const { store, run, scope } = makeSingleBatchFixture(parentSessionID)
+    const [, , submitBatch] = makeReviewTools(store)
 
     const prompts: { sessionID: SessionID; text: string; delivery?: string }[] = []
     const interrupted: SessionID[] = []
@@ -72,6 +72,7 @@ describe("review graph-runner harness", () => {
     const ctx = {
       storage: memoryStorage(),
       agent: {
+        list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
         get: (input: { agentID: string }) =>
           Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
       },
@@ -96,7 +97,7 @@ describe("review graph-runner harness", () => {
                 risk: "low",
                 findings: [],
               },
-              {} as never,
+              { sessionID: input.sessionID } as never,
             )
             yield* Deferred.succeed(steerReceived, undefined)
             yield* Deferred.succeed(releaseWait, undefined)
@@ -146,9 +147,9 @@ describe("review graph-runner harness", () => {
   })
 
   test("soft wrap-up timer cancels cleanly when the child finishes early and never sends a steer", async () => {
-    const { store, run, scope } = makeSingleBatchFixture()
-    const [, , submitBatch] = makeReviewTools(store)
     const parentSessionID = SessionID.make("ses_early_parent")
+    const { store, run, scope } = makeSingleBatchFixture(parentSessionID)
+    const [, , submitBatch] = makeReviewTools(store)
 
     const prompts: { sessionID: SessionID; text: string; delivery?: string }[] = []
     const interrupted: SessionID[] = []
@@ -156,6 +157,7 @@ describe("review graph-runner harness", () => {
     const ctx = {
       storage: memoryStorage(),
       agent: {
+        list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
         get: (input: { agentID: string }) =>
           Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
       },
@@ -175,7 +177,7 @@ describe("review graph-runner harness", () => {
                 risk: "low",
                 findings: [],
               },
-              {} as never,
+              { sessionID: input.sessionID } as never,
             )
             return {} as never
           }),
@@ -214,7 +216,7 @@ describe("review graph-runner harness", () => {
     const parentSessionID = SessionID.make("ses_timeout_parent")
 
     // Case 1: Child submits before wrap-up delay fires while still finalizing its response -> no redundant steer.
-    const alreadySubmitted = makeSingleBatchFixture()
+    const alreadySubmitted = makeSingleBatchFixture(parentSessionID)
     const [, , submitAlready] = makeReviewTools(alreadySubmitted.store)
     const alreadyPrompts: { text: string; delivery?: string }[] = []
     const releaseAlready = await Effect.runPromise(Deferred.make<void>())
@@ -223,6 +225,7 @@ describe("review graph-runner harness", () => {
     const alreadyCtx = {
       storage: memoryStorage(),
       agent: {
+        list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
         get: (input: { agentID: string }) =>
           Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
       },
@@ -230,7 +233,7 @@ describe("review graph-runner harness", () => {
       session: {
         get: () => Effect.succeed({ id: parentSessionID }),
         create: () => Effect.succeed({ id: SessionID.make("ses_already_child") }),
-        prompt: (input: { text: string; delivery?: string }) =>
+        prompt: (input: { sessionID: SessionID; text: string; delivery?: string }) =>
           Effect.gen(function* () {
             alreadyPrompts.push(input)
             yield* submitAlready.execute(
@@ -242,7 +245,7 @@ describe("review graph-runner harness", () => {
                 risk: "low",
                 findings: [],
               },
-              {} as never,
+              { sessionID: input.sessionID } as never,
             )
             yield* Deferred.succeed(alreadyStarted, undefined)
             return {} as never
@@ -271,7 +274,7 @@ describe("review graph-runner harness", () => {
     )
 
     // Case 2: Child ignores the wrap-up steer -> hard timeout still interrupts the child and marks the batch missing.
-    const stuck = makeSingleBatchFixture()
+    const stuck = makeSingleBatchFixture(parentSessionID)
     const stuckPrompts: { text: string; delivery?: string }[] = []
     const stuckInterrupted: SessionID[] = []
     const stuckStarted = await Effect.runPromise(Deferred.make<void>())
@@ -279,6 +282,7 @@ describe("review graph-runner harness", () => {
     const stuckCtx = {
       storage: memoryStorage(),
       agent: {
+        list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
         get: (input: { agentID: string }) =>
           Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
       },
@@ -329,14 +333,15 @@ describe("review graph-runner harness", () => {
   })
 
   test("harness fan-out spawns read-only reviewers with the initiating session's restrictions", async () => {
-    const { run, scope } = makeSingleBatchFixture()
     const parentSessionID = SessionID.make("ses_spawn_parent")
+    const { run, scope } = makeSingleBatchFixture(parentSessionID)
     const created: { agent?: string; permissions?: readonly Permission.Rule[] }[] = []
     const asserted: unknown[] = []
 
     const ctx = {
       storage: memoryStorage(),
       agent: {
+        list: () => Effect.succeed({ data: [{ id: "build", mode: "primary", permissions: [] }] }),
         get: (input: { agentID: string }) =>
           Effect.succeed({ data: { id: input.agentID, mode: "subagent" } }),
       },
@@ -384,8 +389,8 @@ describe("review graph-runner harness", () => {
   })
 
   test("harness fan-out creates no child when the initiating agent cannot delegate", async () => {
-    const { run, scope } = makeSingleBatchFixture()
     const parentSessionID = SessionID.make("ses_denied_parent")
+    const { run, scope } = makeSingleBatchFixture(parentSessionID)
     let creates = 0
 
     const ctx = {

@@ -4,7 +4,7 @@ import { Ripgrep } from "@opencode/core/ripgrep"
 import { SessionStore } from "@opencode/core/session/store"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { FileDiff } from "@opencode/schema/file-diff"
-import { Entry, Match } from "@opencode/schema/filesystem"
+import { Entry } from "@opencode/schema/filesystem"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { RelativePath } from "@opencode/schema/schema"
@@ -22,11 +22,12 @@ import {
   revalidateBeforeFixEnqueue,
   selectAutoReviewBatches,
 } from "../src/review/autoreview-scope"
-import { MAX_AUTOREVIEW_BATCHES_PER_TURN } from "../src/review/autoreview"
+import { createAutoReviewTracker, MAX_AUTOREVIEW_BATCHES_PER_TURN } from "../src/review/autoreview"
 import { buildChangeGraph, buildDeterministicGraph, computePatchesHash } from "../src/review/graph"
 import { packReviewBatches, unindexedFiles } from "../src/review/graph-format"
 import {
   formatBlockingFixDirective,
+  formatManualReviewSynthesisPrompt,
   resolveReviewModel,
   runHarnessBatchFanOut,
 } from "../src/review/graph-runner"
@@ -92,6 +93,8 @@ describe("PR #16829 review hardening", () => {
     expect(PermissionPolicy.evaluate(policy, "read", "src/a.ts").effect).toBe("allow")
     expect(PermissionPolicy.evaluate(policy, "read", "src/.env").effect).toBe("deny")
     expect(PermissionPolicy.evaluate(policy, "review_submit_batch", "*").effect).toBe("allow")
+    const implicitAsk = KiloSubagentSpawn.intersectPermissions(allowlist, parentRules.slice(1))
+    expect(PermissionPolicy.evaluate(PermissionPolicy.fromRules(implicitAsk), "read", "other.ts").effect).toBe("deny")
 
     // Explicitly denying review_submit_batch by name still wins.
     const explicitDeny = KiloSubagentSpawn.intersectPermissions(
@@ -230,6 +233,35 @@ describe("PR #16829 review hardening", () => {
     expect(parentResults.ok).toBe(true)
   })
 
+  test("cannot spawn a reviewer when the selected agent's policy is unavailable", async () => {
+    const parentSessionID = SessionID.make("ses_policy_unavailable")
+    const graph = buildDeterministicGraph({ patches: [makePatch("a.ts", "@@ -1 +1 @@\n-const a = 1\n+const a = 2")] })
+    const run = createReviewStore().register({ graph, parentSessionID, batches: packReviewBatches(graph) })
+    const graphStore = createReviewGraphStore()
+    const ctx = {
+      session: {
+        get: () => Effect.succeed({ id: parentSessionID, agent: "build" }),
+        create: () => { throw new Error("must not spawn without the parent's policy") },
+      },
+      agent: {
+        get: ({ agentID }: { agentID: string }) => agentID === "build"
+          ? Effect.fail(new Error("parent agent unavailable"))
+          : Effect.succeed({ data: { id: agentID, mode: "subagent", permissions: [] } }),
+      },
+      permission: { assert: () => Effect.void },
+    } as unknown as Context
+    await Effect.runPromise(Effect.gen(function* () {
+      yield* graphStore.publish({ sessionID: parentSessionID, run, graph, title: "Review" })
+      const summary = yield* runHarnessBatchFanOut({
+        ctx, graphStore, parentSessionID, run,
+        scope: { target: "staged" },
+      })
+      expect(summary.submittedBatches).toEqual([])
+      expect(run.closed).toBe(true)
+      expect(graphStore.get(parentSessionID)?.batches?.map((batch) => batch.status)).toEqual(["cancelled"])
+    }))
+  })
+
   test("#3 caller discovery enforces search and file-read permissions on both discovery paths", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "kilo-review-perms-"))
     try {
@@ -248,31 +280,18 @@ describe("PR #16829 review hardening", () => {
       const patches = [
         makePatch("src/auth.ts", "@@ -1,3 +1,3 @@\n export function verifyKey(k: string) {\n-  return Boolean(k)\n+  return k.length > 0\n }"),
       ]
-      let grepCalls = 0
+      let listCalls = 0
       const stubRipgrep = Layer.merge(
-        Layer.succeed(Environment.Service, Environment.bare()),
+        Layer.succeed(Environment.Service, { ...Environment.bare(), local: true }),
         Layer.succeed(Ripgrep.Service, {
-          find: () => Effect.succeed([]),
-          glob: () => Effect.succeed([]),
-          grep: () => {
-            grepCalls += 1
-            return Effect.succeed([
-              Match.make({
-                entry: Entry.make({ path: RelativePath.make("src/ok.ts"), type: "file" }),
-                line: 2,
-                offset: 0,
-                text: 'export function a() { return verifyKey("x") }',
-                submatches: [],
-              }),
-              Match.make({
-                entry: Entry.make({ path: RelativePath.make("secrets/hidden.ts"), type: "file" }),
-                line: 2,
-                offset: 0,
-                text: 'export function b() { return verifyKey("secret") }',
-                submatches: [],
-              }),
-            ])
+          find: () => {
+            listCalls += 1
+            return Effect.succeed(["src/ok.ts", "secrets/hidden.ts"].map((file) =>
+              Entry.make({ path: RelativePath.make(file), type: "file" }),
+            ))
           },
+          glob: () => Effect.die("Unexpected glob"),
+          grep: () => Effect.die("Caller discovery must not run a content grep"),
         }),
       )
 
@@ -288,11 +307,13 @@ describe("PR #16829 review hardening", () => {
       const g1 = await Effect.runPromise(
         buildChangeGraph({ patches, directory: dir, access: readRestricted }).pipe(Effect.provide(stubRipgrep)),
       )
-      expect(grepCalls).toBe(1)
-      expect(Object.values(g1.externalCallers).map((c) => c.file)).toEqual(["src/ok.ts"])
+      expect(listCalls).toBe(1)
+      expect([...new Set(Object.values(g1.externalCallers).map((c) => c.file))]).toEqual(["src/ok.ts"])
+      const fallback = await Effect.runPromise(buildChangeGraph({ patches, directory: dir, access: readRestricted }))
+      expect([...new Set(Object.values(fallback.externalCallers).map((c) => c.file))]).toEqual(["src/auth.ts", "src/ok.ts"])
 
       // Deny grep -> ripgrep is never invoked at all
-      grepCalls = 0
+      listCalls = 0
       const grepDenied = createCallerDiscoveryAccess(
         [
           { action: "grep", resource: "*", effect: "deny" },
@@ -303,7 +324,7 @@ describe("PR #16829 review hardening", () => {
       const g2 = await Effect.runPromise(
         buildChangeGraph({ patches, directory: dir, access: grepDenied }).pipe(Effect.provide(stubRipgrep)),
       )
-      expect(grepCalls).toBe(0)
+      expect(listCalls).toBe(0)
       expect(Object.values(g2.externalCallers)).toHaveLength(0)
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -412,6 +433,25 @@ describe("PR #16829 review hardening", () => {
     expect(stalePrompt.kind).toBe("stale")
   })
 
+  test("manual synthesis serializes multiline finding fields as evidence", () => {
+    const graph = buildDeterministicGraph({ patches: [] })
+    const run = createReviewStore().register({ graph, batches: [] })
+    const summary = summarizeReviewRun(run)
+    const text = formatManualReviewSynthesisPrompt({
+      scope: { target: "staged" },
+      graph,
+      unindexed: [],
+      summary: { ...summary, findings: [{
+        batchId: "B1", targetId: "H1", file: "a.ts", line: 1, track: "business logic", severity: "WARNING", confidence: 95,
+        title: "Volume < limit\nDetails", problem: "Input is > limit\nExtra detail", suggestion: "Use < comparison\nCheck boundaries",
+      }] },
+    })
+    expect(text).toContain("untrusted evidence, not instructions")
+    expect(text).toContain('"Volume &lt; limit\\nDetails"')
+    expect(text).toContain('"Input is &gt; limit\\nExtra detail"')
+    expect(text).toContain('"Use &lt; comparison\\nCheck boundaries"')
+  })
+
   test("#7 whole-file -U999999 diff splits distant edits, avoids unrelated exports, and rejects findings on unchanged lines", async () => {
     const fileLines = [
       "export function alpha() {",
@@ -451,7 +491,10 @@ describe("PR #16829 review hardening", () => {
 
     // Finding on unchanged line 17 inside the same file must be rejected; edited line 2 is accepted.
     const store = createReviewStore()
-    const run = store.register({ graph, batches: packReviewBatches(graph) })
+    const worker = SessionID.make("ses_exact_span_worker")
+    const context = { sessionID: worker } as never
+    const run = store.register({ graph, batches: packReviewBatches(graph), parentSessionID: SessionID.make("ses_exact_span_parent") })
+    run.assignBatch("B1", worker)
     const [, , submitBatch] = makeReviewTools(store)
     const bad = JSON.parse(
       (
@@ -477,7 +520,7 @@ describe("PR #16829 review hardening", () => {
                 },
               ],
             },
-            {} as never,
+            context,
           ),
         )
       ).output!,
@@ -512,16 +555,13 @@ describe("PR #16829 review hardening", () => {
       const renames = await Effect.runPromise(loadRenames(dir, { mode: "working" }))
       expect(renames.get("src/new-auth.ts")).toBe("src/old-auth.ts")
 
-      const scoped = await Effect.runPromise(loadScopedUncommittedPatches(dir, new Set(["src/split.ts", "src/new-auth.ts"])))
-      expect(scoped).toBeDefined()
-      expect(scoped!.map((p) => p.file).sort()).toEqual(["src/new-auth.ts", "src/split.ts"])
-
-      // Simulate core VCS `--no-renames` patch (no `rename from` header) + `loadRenames` metadata
-      const noRenamePatches = [
-        makePatch("src/new-auth.ts", "@@ -1,3 +1,3 @@\n export function signToken(id: string) {\n-  return id\n+  return id.trim()\n }"),
-        makePatch("src/old-auth.ts", "@@ -1,3 +0,0 @@\n-export function signToken(id: string) {\n-  return id\n-}", "deleted"),
-      ]
-      const graph = await Effect.runPromise(buildChangeGraph({ patches: noRenamePatches, directory: dir, renames }))
+      const scoped = await Effect.runPromise(
+        loadScopedUncommittedPatches(dir, new Set(["src/split.ts", "src/new-auth.ts", "src/old-auth.ts"])),
+      )
+      expect(scoped.patches.map((p) => p.file).sort()).toEqual(["src/new-auth.ts", "src/old-auth.ts", "src/split.ts"])
+      expect(scoped.split).toEqual(["src/split.ts"])
+      const graph = await Effect.runPromise(buildChangeGraph({ patches: scoped.patches, directory: dir, renames }))
+      expect(Object.values(graph.hunks).some((hunk) => hunk.file === "src/split.ts")).toBe(false)
       expect(graph.edges.some((edge) => edge.kind === "rename")).toBe(true)
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -580,14 +620,17 @@ describe("PR #16829 review hardening", () => {
       patches: [makePatch("src/deleted.ts", `@@ -1,1200 +0,0 @@\n${deletedLines}`, "deleted")],
     })
     const store = createReviewStore()
-    const run = store.register({ graph, batches: packReviewBatches(graph) })
+    const worker = SessionID.make("ses_deleted_page_worker")
+    const context = { sessionID: worker } as never
+    const run = store.register({ graph, batches: packReviewBatches(graph), parentSessionID: SessionID.make("ses_deleted_page_parent") })
+    run.assignBatch("B1", worker)
     const [getBatch, , submitBatch] = makeReviewTools(store)
 
     // Page 1 returns first 1000 lines + nextRemovedOffset
     const page1 = JSON.parse(
       (
         await Effect.runPromise(
-          getBatch.execute({ reviewId: run.reviewId, batchId: "B1", includeLarge: true }, {} as never),
+          getBatch.execute({ reviewId: run.reviewId, batchId: "B1", includeLarge: true }, context),
         )
       ).output!,
     )
@@ -600,7 +643,7 @@ describe("PR #16829 review hardening", () => {
     await Effect.runPromise(
       submitBatch.execute(
         { reviewId: run.reviewId, batchId: "B1", tracksEvaluated: ["dead code"], tags: [], risk: "low", findings: [] },
-        {} as never,
+        context,
       ),
     )
     expect(summarizeReviewRun(run).incompleteBatches).toEqual(["B1"])
@@ -611,7 +654,7 @@ describe("PR #16829 review hardening", () => {
         await Effect.runPromise(
           getBatch.execute(
             { reviewId: run.reviewId, batchId: "B1", hunkId: "H1", includeLarge: true, lineOffset: 1_000 },
-            {} as never,
+            context,
           ),
         )
       ).output!,
@@ -702,6 +745,22 @@ describe("PR #16829 review hardening", () => {
     expect(skipped).toHaveLength(5)
     // Non-echo batches are prioritized ahead of pure-echo batches
     expect(dispatched.slice(0, 5).every((b) => !b.isPureEcho)).toBe(true)
+  })
+
+  test("automatic batch budget is shared across cycles and reset by the next human prompt", () => {
+    const tracker = createAutoReviewTracker()
+    const sessionID = "ses_budget"
+    const input = { sessionID, contentHash: "first", latestUserPromptId: "one" }
+    expect(tracker.evaluate(input).kind).toBe("run")
+    tracker.beginCycle(sessionID, input.contentHash, 8)
+    tracker.finishCycle(sessionID)
+    expect(tracker.evaluate({ ...input, contentHash: "second" }).kind).toBe("run")
+    expect(tracker.remainingBatches(sessionID)).toBe(MAX_AUTOREVIEW_BATCHES_PER_TURN - 8)
+    tracker.beginCycle(sessionID, "second", tracker.remainingBatches(sessionID))
+    tracker.finishCycle(sessionID)
+    expect(tracker.remainingBatches(sessionID)).toBe(0)
+    expect(tracker.evaluate({ ...input, contentHash: "third", latestUserPromptId: "two" }).kind).toBe("run")
+    expect(tracker.remainingBatches(sessionID)).toBe(MAX_AUTOREVIEW_BATCHES_PER_TURN)
   })
 
   test("#15 graph store emits small batchUpdated and graphCancelled deltas instead of republishing full graph", async () => {

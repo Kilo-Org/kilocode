@@ -1,13 +1,7 @@
 import type { SessionID } from "@opencode/schema/session-id"
 import type { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
-import {
-  batchExternalCallers,
-  IndexedHunk,
-  type CausalEdge,
-  type ChangeGraph,
-  type ExternalCaller,
-} from "./graph"
+import { batchExternalCallers, IndexedHunk, type CausalEdge, type ChangeGraph, type ExternalCaller } from "./graph"
 import { hunkEditSpans, lineInHunkEditSpans } from "./graph-hunks"
 import type { ReviewBatch } from "./graph-format"
 
@@ -44,7 +38,9 @@ export const ReviewFinding = Schema.Struct({
   targetId: Schema.String.annotate({
     description: "Hunk ID (e.g. H3) or ExternalCaller ID (e.g. E1) from this batch in the Semantic Change Graph.",
   }),
-  file: Schema.String.annotate({ description: "Repository-relative file path matching the target hunk or external caller." }),
+  file: Schema.String.annotate({
+    description: "Repository-relative file path matching the target hunk or external caller.",
+  }),
   line: Schema.Int.annotate({ description: "1-based line number inside the target hunk or external caller." }),
   track: ReviewTrack,
   severity: ReviewSeverity,
@@ -65,7 +61,8 @@ export const BatchSubmission = Schema.Struct({
     description: "Set true if the batch review was cut short before inspecting all hunks/pages/callers.",
   }),
   findings: Schema.Array(ReviewFinding).annotate({
-    description: "High-confidence findings anchored to hunkIds or externalCallerIds in this batch (empty array if clean).",
+    description:
+      "High-confidence findings anchored to hunkIds or externalCallerIds in this batch (empty array if clean).",
   }),
 }).annotate({ identifier: "ChangeGraph.BatchSubmission" })
 export type BatchSubmission = typeof BatchSubmission.Type
@@ -98,6 +95,8 @@ export const BatchHunkPayload = Schema.Union([
     truncated: Schema.optionalKey(Schema.Boolean),
     omittedRemovedLines: Schema.optionalKey(Schema.Int),
     omittedAddedLines: Schema.optionalKey(Schema.Int),
+    oversizedRemovedOffset: Schema.optionalKey(Schema.Int),
+    oversizedAddedOffset: Schema.optionalKey(Schema.Int),
   }),
   Schema.Struct({
     ...BatchHunkHeader,
@@ -121,7 +120,7 @@ const GetBatchInput = Schema.Struct({
       "Include removed/added lines for hunks too large to inline by default (paginated per side). Needed for deleted hunks, whose removed lines no longer exist on disk.",
   }),
   hunkId: Schema.optional(Schema.String).annotate({
-    description: "Optional hunk ID inside this batch to paginate a single large hunk without resending the whole batch.",
+    description: "Hunk ID inside this batch. Required with includeLarge when the batch contains multiple hunks.",
   }),
   lineOffset: Schema.optional(Schema.Int).annotate({
     description: "0-based line offset for paginating large hunks when `includeLarge: true` (default 0).",
@@ -158,7 +157,7 @@ export type ReviewRun = {
   readonly assignedBatches: Map<string, SessionID>
   readonly wrapUpTriggered: Set<string>
   readonly incompleteBatches: Set<string>
-  readonly fetchedHunkOffsets: Map<string, number>
+  readonly fetchedRemovedRanges: Map<string, [start: number, end: number][]>
   closed: boolean
   lastAccessed: number
   readonly assignBatch: (batchId: string, workerSessionID: SessionID) => void
@@ -175,11 +174,6 @@ export type ReviewStore = {
   readonly get: (reviewId: string) => ReviewRun | undefined
   readonly hasRuns: () => boolean
 }
-
-export type ChildOwnershipCheck = (
-  sessionID: SessionID,
-  parentSessionID: SessionID,
-) => Effect.Effect<boolean>
 
 let reviewRunSequence = 0
 
@@ -201,7 +195,6 @@ export function createReviewStore(): ReviewStore {
       const assignedBatches = new Map<string, SessionID>()
       const wrapUpTriggered = new Set<string>()
       const incompleteBatches = new Set<string>()
-      const fetchedHunkOffsets = new Map<string, number>()
       const run: ReviewRun = {
         reviewId,
         ...(parentSessionID ? { parentSessionID } : {}),
@@ -211,7 +204,7 @@ export function createReviewStore(): ReviewStore {
         assignedBatches,
         wrapUpTriggered,
         incompleteBatches,
-        fetchedHunkOffsets,
+        fetchedRemovedRanges: new Map(),
         closed: false,
         lastAccessed: Date.now(),
         assignBatch: (batchId, workerSessionID) => {
@@ -247,11 +240,11 @@ export function createReviewStore(): ReviewStore {
   }
 }
 
-export function makeReviewTools(store: ReviewStore, isChildOf?: ChildOwnershipCheck) {
+export function makeReviewTools(store: ReviewStore) {
   return [
-    makeGetBatchTool(store, isChildOf),
-    makeGetCallersTool(store, isChildOf),
-    makeSubmitBatchTool(store, isChildOf),
+    makeGetBatchTool(store),
+    makeGetCallersTool(store),
+    makeSubmitBatchTool(store),
     makeGetResultsTool(store),
   ] as const
 }
@@ -265,58 +258,25 @@ function findAssignedBatchForWorker(run: ReviewRun, sessionID: SessionID): strin
 
 function authorizeRead(
   run: ReviewRun,
-  context: Tool.Context | undefined,
-  batchId: string | undefined,
-  isChildOf?: ChildOwnershipCheck,
-): Effect.Effect<string | undefined> {
-  if (!run.parentSessionID) return Effect.succeed(undefined)
-  const caller = context?.sessionID
-  if (!caller) return Effect.succeed("Session identity is required to access review runs.")
-  if (caller === run.parentSessionID) return Effect.succeed(undefined)
-  if (run.assignedBatches.size > 0) {
-    const assigned = findAssignedBatchForWorker(run, caller)
-    if (!assigned) return Effect.succeed("Session is not authorized to access this review run.")
-    if (batchId && assigned !== batchId) {
-      return Effect.succeed(`Worker session is only authorized to access its assigned batch ${assigned}.`)
-    }
-    return Effect.succeed(undefined)
+  caller: SessionID | undefined,
+  batchId?: string,
+): { ok: true; batchId: string | undefined } | { ok: false; error: string } {
+  if (!caller) return { ok: false, error: "Session identity is required to access review runs." }
+  if (caller === run.parentSessionID) return { ok: true, batchId }
+  const assigned = run.parentSessionID && findAssignedBatchForWorker(run, caller)
+  if (!assigned) return { ok: false, error: "Session is not authorized to access this review run." }
+  if (batchId !== undefined && assigned !== batchId) {
+    return { ok: false, error: `Worker session is only authorized to access its assigned batch ${assigned}.` }
   }
-  if (!isChildOf) return Effect.succeed("Session is not authorized to access this review run.")
-  return isChildOf(caller, run.parentSessionID).pipe(
-    Effect.map((allowed) => (allowed ? undefined : "Session is not authorized to access this review run.")),
-  )
+  return { ok: true, batchId: assigned }
 }
 
-function authorizeSubmit(
-  run: ReviewRun,
-  context: Tool.Context | undefined,
-  batchId: string,
-  isChildOf?: ChildOwnershipCheck,
-): Effect.Effect<string | undefined> {
-  if (run.closed) return Effect.succeed("Review run is closed; submissions are no longer accepted.")
-  if (!run.parentSessionID) return Effect.succeed(undefined)
-  const caller = context?.sessionID
-  if (!caller) return Effect.succeed("Session identity is required to submit batch results.")
-  if (run.assignedBatches.size > 0) {
-    const assignedWorker = run.assignedBatches.get(batchId)
-    if (assignedWorker !== caller) {
-      return Effect.succeed(`Session is not authorized to submit results for batch ${batchId}.`)
-    }
-    return Effect.succeed(undefined)
+function authorizeSubmit(run: ReviewRun, caller: SessionID | undefined, batchId: string): string | undefined {
+  if (!caller) return "Session identity is required to submit batch results."
+  if (!run.parentSessionID || caller === run.parentSessionID || run.assignedBatches.get(batchId) !== caller) {
+    return `Session is not authorized to submit results for batch ${batchId}.`
   }
-  if (caller === run.parentSessionID) return Effect.succeed(undefined)
-  if (!isChildOf) return Effect.succeed(`Session is not authorized to submit results for batch ${batchId}.`)
-  return isChildOf(caller, run.parentSessionID).pipe(
-    Effect.map((allowed) => (allowed ? undefined : `Session is not authorized to submit results for batch ${batchId}.`)),
-  )
-}
-
-function authorizeResults(run: ReviewRun, context: Tool.Context | undefined): string | undefined {
-  if (!run.parentSessionID) return undefined
-  if (context?.sessionID !== run.parentSessionID) {
-    return "Only the initiating review session may read aggregated review results."
-  }
-  return undefined
+  if (run.closed) return "Review run is closed; submissions are no longer accepted."
 }
 
 export type BatchPayload =
@@ -355,21 +315,27 @@ export function buildBatchPayload(
   if (!batch) {
     return { ok: false, error: `Unknown batchId: ${batchId}`, validBatchIds: run.batches.map((b) => b.id) }
   }
-  if (options?.hunkId && !batch.hunkIds.includes(options.hunkId)) {
+  if (options?.hunkId !== undefined && !batch.hunkIds.includes(options.hunkId)) {
     return { ok: false, error: `Unknown hunkId ${options.hunkId} in batch ${batchId}` }
+  }
+  const includeLarge = options?.includeLarge === true
+  if (includeLarge && options?.hunkId === undefined && batch.hunkIds.length > 1) {
+    return { ok: false, error: "Specify a hunkId to page through one hunk at a time." }
   }
 
   const targetHunkIds = options?.hunkId ? [options.hunkId] : batch.hunkIds
   const hunkSet = new Set(batch.hunkIds)
   const batchEchoReps = new Map<string, string>()
-  const lineOffset = Math.max(0, options?.lineOffset ?? 0)
-  const lineLimit = Math.min(MAX_FULL_HUNK_SIDE_LINES, Math.max(1, options?.lineLimit ?? MAX_FULL_HUNK_SIDE_LINES))
+  const lineOffset = includeLarge ? Math.max(0, options?.lineOffset ?? 0) : 0
+  const lineLimit = includeLarge
+    ? Math.min(MAX_FULL_HUNK_SIDE_LINES, Math.max(1, options?.lineLimit ?? MAX_FULL_HUNK_SIDE_LINES))
+    : MAX_FULL_HUNK_SIDE_LINES
   const hunks = targetHunkIds.map((hunkId) =>
     formatHunkPayload({
       run,
       hunkId,
       batchEchoReps,
-      includeLarge: options?.includeLarge === true,
+      includeLarge,
       lineOffset,
       lineLimit,
       recordFetch: options?.recordFetch === true,
@@ -394,23 +360,20 @@ export function buildBatchPayload(
   }
 }
 
-function makeGetBatchTool(
-  store: ReviewStore,
-  isChildOf?: ChildOwnershipCheck,
-): Tool.Info<typeof GetBatchInput, typeof Schema.String> {
+function makeGetBatchTool(store: ReviewStore): Tool.Info<typeof GetBatchInput, typeof Schema.String> {
   return {
     name: "review_get_batch",
     description:
-      "Retrieve the parsed diff hunks (removed/added lines, line ranges, symbols, provenance), causal edges, and external callers for a Semantic Change Graph batch directly from memory. For mechanical echo classes, returns full lines only for the representative hunk and compact pointers for identical echo hunks. Pass `includeLarge: true` (and `hunkId`/`lineOffset` to paginate past the first page) to read large or deleted hunks completely.",
+      "Retrieve the parsed diff hunks, causal edges, and external callers for a Semantic Change Graph batch. Pass `includeLarge: true` and `hunkId` to read exact captured lines for one hunk, including large deletions and echo members. Follow `nextRemovedOffset` / `nextAddedOffset` separately to page each side. An `oversizedRemovedOffset` or `oversizedAddedOffset` identifies a line skipped because it cannot fit a page.",
     input: GetBatchInput,
     output: Schema.String,
     options: { codemode: false },
     execute: (params, context) =>
-      Effect.gen(function* () {
+      Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
-        const denied = yield* authorizeRead(run, context, params.batchId, isChildOf)
-        if (denied) return { output: JSON.stringify({ ok: false, error: denied }) }
+        const access = authorizeRead(run, context?.sessionID, params.batchId)
+        if (!access.ok) return { output: JSON.stringify(access) }
         return {
           output: JSON.stringify(
             buildBatchPayload(run, params.batchId, {
@@ -418,7 +381,7 @@ function makeGetBatchTool(
               hunkId: params.hunkId,
               lineOffset: params.lineOffset,
               lineLimit: params.lineLimit,
-              recordFetch: true,
+              recordFetch: !run.closed && context.sessionID !== run.parentSessionID,
             }),
           ),
         }
@@ -427,15 +390,26 @@ function makeGetBatchTool(
 }
 
 function isLargeHunk(hunk: { readonly removed: readonly string[]; readonly added: readonly string[] }): boolean {
-  const lineCount = hunk.removed.length + hunk.added.length
+  if (hunk.removed.length + hunk.added.length > MAX_INLINE_HUNK_LINES) return true
   const charCount =
     hunk.removed.reduce((sum, l) => sum + l.length + 1, 0) + hunk.added.reduce((sum, l) => sum + l.length + 1, 0)
-  return lineCount > MAX_INLINE_HUNK_LINES || charCount > MAX_INLINE_HUNK_CHARS
+  return charCount > MAX_INLINE_HUNK_CHARS
 }
 
-function recordFetchedEnd(run: ReviewRun, key: string, end: number) {
-  const prev = run.fetchedHunkOffsets.get(key) ?? 0
-  if (end > prev) run.fetchedHunkOffsets.set(key, end)
+/** Merge overlapping or adjacent pages without crediting gaps or storing the removed text again. */
+function recordFetchedRemovedRange(run: ReviewRun, hunkId: string, start: number, end: number) {
+  if (start >= end) return
+  const ranges = run.fetchedRemovedRanges.get(hunkId) ?? []
+  let index = 0
+  while (index < ranges.length && ranges[index]![1] < start) index++
+  let after = index
+  while (after < ranges.length && ranges[after]![0] <= end) {
+    const range = ranges[after++]!
+    start = Math.min(start, range[0])
+    end = Math.max(end, range[1])
+  }
+  ranges.splice(index, after - index, [start, end])
+  run.fetchedRemovedRanges.set(hunkId, ranges)
 }
 
 function buildInlineHunkPayload(input: {
@@ -461,9 +435,8 @@ function buildInlineHunkPayload(input: {
   const { run, header, hunk, lineOffset, lineLimit, recordFetch } = input
   const removed = clampHunkSide(hunk.removed, lineOffset, lineLimit)
   const added = clampHunkSide(hunk.added, lineOffset, lineLimit)
-  if (recordFetch) {
-    recordFetchedEnd(run, `${hunk.id}:removed`, removed.endOffset)
-    recordFetchedEnd(run, `${hunk.id}:added`, added.endOffset)
+  if (recordFetch && hunk.status !== "added" && isLargeHunk(hunk)) {
+    recordFetchedRemovedRange(run, hunk.id, lineOffset, lineOffset + removed.lines.length)
   }
   const truncated = removed.omitted > 0 || added.omitted > 0
   return {
@@ -477,6 +450,8 @@ function buildInlineHunkPayload(input: {
       : {}),
     ...(removed.nextOffset !== undefined ? { nextRemovedOffset: removed.nextOffset } : {}),
     ...(added.nextOffset !== undefined ? { nextAddedOffset: added.nextOffset } : {}),
+    ...(removed.oversizedOffset !== undefined ? { oversizedRemovedOffset: removed.oversizedOffset } : {}),
+    ...(added.oversizedOffset !== undefined ? { oversizedAddedOffset: added.oversizedOffset } : {}),
     ...(truncated
       ? {
           truncated: true,
@@ -513,11 +488,13 @@ function formatHunkPayload(input: {
     ...(hunk.provenance ? { provenance: hunk.provenance } : {}),
   }
 
-  const shapeClass = graph.shapeClasses[hunk.shapeClassId]
-  if (shapeClass?.isEcho) {
-    // Only collapse when raw lines are byte-for-byte identical to an earlier hunk in this same batch,
-    // so cross-batch splits never lose their representative and identifier/literal outliers stay visible.
-    const exactKey = `${hunk.shapeClassId}\0${hunk.removed.join("\n")}\0${hunk.added.join("\n")}`
+  if (includeLarge) return buildInlineHunkPayload({ run, header, hunk, lineOffset, lineLimit, recordFetch })
+  if (hunk.status === "added") return { ...header, kind: "read-from-disk", reason: "added-file" }
+  if (isLargeHunk(hunk)) return { ...header, kind: "read-from-disk", reason: "large-hunk" }
+
+  if (graph.shapeClasses[hunk.shapeClassId]?.isEcho) {
+    // Collapse only small in-batch hunks with identical captured text, not just a normalized shape.
+    const exactKey = JSON.stringify([hunk.shapeClassId, hunk.removed, hunk.added])
     const repId = batchEchoReps.get(exactKey)
     if (repId) {
       return {
@@ -530,43 +507,35 @@ function formatHunkPayload(input: {
     batchEchoReps.set(exactKey, hunk.id)
   }
 
-  if (hunk.status === "added" && !includeLarge) {
-    return { ...header, kind: "read-from-disk", reason: "added-file" }
-  }
-
-  if (!includeLarge && isLargeHunk(hunk)) {
-    return { ...header, kind: "read-from-disk", reason: "large-hunk" }
-  }
-
-  return buildInlineHunkPayload({ run, header, hunk, lineOffset, lineLimit, recordFetch })
+  return { ...header, kind: "inline", removed: hunk.removed, added: hunk.added }
 }
 
 /** Bounds one page of a hunk side starting at `offset`, reporting remaining lines and `nextOffset`. */
-function clampHunkSide(lines: readonly string[], offset = 0, limit = MAX_FULL_HUNK_SIDE_LINES) {
-  const start = Math.min(Math.max(0, offset), lines.length)
+function clampHunkSide(lines: readonly string[], offset: number, limit: number) {
+  const start = Math.min(offset, lines.length)
   let chars = 0
   let count = 0
   for (let i = start; i < lines.length; i++) {
     const line = lines[i]!
     const next = chars + line.length + 1
-    if (count >= limit || (count > 0 && next > MAX_FULL_HUNK_SIDE_CHARS)) break
+    if (count >= limit || next > MAX_FULL_HUNK_SIDE_CHARS) break
     chars = next
     count += 1
   }
   const endOffset = start + count
   const omitted = lines.length - endOffset
+  // If the first line cannot fit, skip it explicitly while leaving it outside the recorded read range.
+  const oversized = count === 0 && omitted > 0
+  const nextOffset = endOffset + (oversized ? 1 : 0)
   return {
     lines: lines.slice(start, endOffset),
-    endOffset,
     omitted,
-    ...(omitted > 0 ? { nextOffset: endOffset } : {}),
+    ...(nextOffset < lines.length ? { nextOffset } : {}),
+    ...(oversized ? { oversizedOffset: start } : {}),
   }
 }
 
-function makeGetCallersTool(
-  store: ReviewStore,
-  isChildOf?: ChildOwnershipCheck,
-): Tool.Info<typeof GetCallersInput, typeof Schema.String> {
+function makeGetCallersTool(store: ReviewStore): Tool.Info<typeof GetCallersInput, typeof Schema.String> {
   return {
     name: "review_get_callers",
     description:
@@ -575,20 +544,15 @@ function makeGetCallersTool(
     output: Schema.String,
     options: { codemode: false },
     execute: (params, context) =>
-      Effect.gen(function* () {
+      Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
-        const denied = yield* authorizeRead(run, context, params.batchId, isChildOf)
-        if (denied) return { output: JSON.stringify({ ok: false, error: denied }) }
+        const access = authorizeRead(run, context?.sessionID, params.batchId)
+        if (!access.ok) return { output: JSON.stringify(access) }
 
-        const assigned =
-          run.parentSessionID && context?.sessionID && context.sessionID !== run.parentSessionID && run.assignedBatches.size > 0
-            ? findAssignedBatchForWorker(run, context.sessionID)
-            : undefined
-        const effectiveBatchId = params.batchId ?? assigned
-        const batch = effectiveBatchId ? run.batches.find((b) => b.id === effectiveBatchId) : undefined
-        if (effectiveBatchId && !batch) {
-          return { output: JSON.stringify({ ok: false, error: `Unknown batchId: ${effectiveBatchId}` }) }
+        const batch = run.batches.find((b) => b.id === access.batchId)
+        if (access.batchId !== undefined && !batch) {
+          return { output: JSON.stringify({ ok: false, error: `Unknown batchId: ${access.batchId}` }) }
         }
 
         const pool = batch ? batchExternalCallers(run.graph, batch) : Object.values(run.graph.externalCallers)
@@ -611,10 +575,7 @@ function makeGetCallersTool(
   }
 }
 
-function makeSubmitBatchTool(
-  store: ReviewStore,
-  isChildOf?: ChildOwnershipCheck,
-): Tool.Info<typeof BatchSubmission, typeof Schema.String> {
+function makeSubmitBatchTool(store: ReviewStore): Tool.Info<typeof BatchSubmission, typeof Schema.String> {
   return {
     name: "review_submit_batch",
     description:
@@ -623,23 +584,16 @@ function makeSubmitBatchTool(
     output: Schema.String,
     options: { codemode: false },
     execute: (params, context) =>
-      Effect.gen(function* () {
+      Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
+        const denied = authorizeSubmit(run, context?.sessionID, params.batchId)
+        if (denied) return { output: JSON.stringify({ ok: false, error: denied }) }
 
         const batch = run.batches.find((b) => b.id === params.batchId)
         if (!batch) {
-          return {
-            output: JSON.stringify({
-              ok: false,
-              error: `Unknown batchId: ${params.batchId}`,
-              validBatchIds: run.batches.map((b) => b.id),
-            }),
-          }
+          return { output: JSON.stringify({ ok: false, error: `Unknown batchId: ${params.batchId}` }) }
         }
-
-        const denied = yield* authorizeSubmit(run, context, batch.id, isChildOf)
-        if (denied) return { output: JSON.stringify({ ok: false, error: denied }) }
 
         const errors = validateSubmission(run.graph, batch, params.findings)
         if (errors.length > 0) {
@@ -665,7 +619,7 @@ function makeSubmitBatchTool(
             acceptedFindings: params.findings.length,
             tags: params.tags,
             risk: params.risk,
-            incomplete: run.incompleteBatches.has(batch.id),
+            incomplete: isBatchIncomplete(run, batch, params),
           }),
         }
       }),
@@ -684,8 +638,14 @@ function makeGetResultsTool(store: ReviewStore): Tool.Info<typeof GetResultsInpu
       Effect.sync(() => {
         const run = store.get(params.reviewId)
         if (!run) return { output: JSON.stringify({ ok: false, error: `Unknown reviewId: ${params.reviewId}` }) }
-        const denied = authorizeResults(run, context)
-        if (denied) return { output: JSON.stringify({ ok: false, error: denied }) }
+        if (context?.sessionID !== run.parentSessionID || !run.parentSessionID) {
+          return {
+            output: JSON.stringify({
+              ok: false,
+              error: "Only the initiating review session may read aggregated review results.",
+            }),
+          }
+        }
         return { output: JSON.stringify({ ok: true, ...summarizeReviewRun(run) }) }
       }),
   }
@@ -731,19 +691,22 @@ function validateSubmission(graph: ChangeGraph, batch: ReviewBatch, findings: re
       }
       continue
     }
-    errors.push(`findings[${idx}]: targetId "${finding.targetId}" is not a hunkId or externalCallerId in batch ${batch.id}`)
+    errors.push(
+      `findings[${idx}]: targetId "${finding.targetId}" is not a hunkId or externalCallerId in batch ${batch.id}`,
+    )
   }
 
   return errors
 }
 
-function hasUnreadLargeDeletion(run: ReviewRun, batch: ReviewBatch): boolean {
+function isBatchIncomplete(run: ReviewRun, batch: ReviewBatch, sub: BatchSubmission): boolean {
+  if (sub.incomplete || run.wrapUpTriggered.has(batch.id) || run.incompleteBatches.has(batch.id)) return true
   for (const hunkId of batch.hunkIds) {
     const hunk = run.graph.hunks[hunkId]
     if (!hunk || hunk.status === "added" || hunk.removed.length === 0) continue
     if (!isLargeHunk(hunk)) continue
-    const fetchedRemoved = run.fetchedHunkOffsets.get(`${hunk.id}:removed`) ?? 0
-    if (fetchedRemoved < hunk.removed.length) return true
+    const firstRange = run.fetchedRemovedRanges.get(hunkId)?.[0]
+    if (firstRange?.[0] !== 0 || firstRange[1] !== hunk.removed.length) return true
   }
   return false
 }
@@ -754,16 +717,8 @@ export function summarizeReviewRun(run: ReviewRun) {
   const missingBatches = run.batches.map((b) => b.id).filter((id) => !run.submissions.has(id))
   const incompleteSet = new Set<string>()
   for (const batch of run.batches) {
-    if (!run.submissions.has(batch.id)) continue
-    const sub = run.submissions.get(batch.id)!
-    if (
-      sub.incomplete === true ||
-      run.wrapUpTriggered.has(batch.id) ||
-      run.incompleteBatches.has(batch.id) ||
-      hasUnreadLargeDeletion(run, batch)
-    ) {
-      incompleteSet.add(batch.id)
-    }
+    const sub = run.submissions.get(batch.id)
+    if (sub && isBatchIncomplete(run, batch, sub)) incompleteSet.add(batch.id)
   }
   const incompleteBatches = run.batches.map((b) => b.id).filter((id) => incompleteSet.has(id))
   const batchSummaries = run.batches

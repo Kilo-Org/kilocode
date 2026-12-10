@@ -1,7 +1,8 @@
 import type { SessionMessage } from "@opencode/schema/session-message"
+import { SessionID } from "@opencode/schema/session-id"
 import { Environment } from "@opencode/core/environment/index"
 import { Ripgrep } from "@opencode/core/ripgrep"
-import { Entry, Match } from "@opencode/schema/filesystem"
+import { Entry } from "@opencode/schema/filesystem"
 import { RelativePath } from "@opencode/schema/schema"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
@@ -36,8 +37,14 @@ import {
   MIN_SYNTHESIS_SUGGESTION_CONFIDENCE,
 } from "../src/review/graph-runner"
 import { buildBatchSummaries } from "../src/review/graph-summary"
+import { createCallerDiscoveryAccess } from "../src/review/permissions"
 import { generatePrompt } from "../src/review/prompt"
 import type { Scope } from "../src/review/scope"
+
+const callerAccess = (directory: string) => createCallerDiscoveryAccess([
+  { action: "grep", resource: "*", effect: "allow" },
+  { action: "read", resource: "*", effect: "allow" },
+], directory)
 
 const makePatch = (file: string, body: string, opts?: { oldFile?: string; status?: FileDiff.Info["status"] }): FileDiff.Info => {
   const header = opts?.oldFile
@@ -242,7 +249,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
         makePatch("NOTES.txt", "@@ -1,1 +1,1 @@\n-old notes\n+updated notes"),
       ]
 
-      const graph = await Effect.runPromise(buildChangeGraph({ patches, directory: dir }))
+      const graph = await Effect.runPromise(buildChangeGraph({ patches, directory: dir, access: callerAccess(dir) }))
 
       expect(graph.stats.totalFiles).toBe(3)
       expect(graph.stats.totalHunks).toBe(3)
@@ -326,7 +333,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
         ),
       ]
 
-      const graph = await Effect.runPromise(buildChangeGraph({ patches, directory: dir }))
+      const graph = await Effect.runPromise(buildChangeGraph({ patches, directory: dir, access: callerAccess(dir) }))
 
       const authHunk = Object.values(graph.hunks).find((h) => h.file === "src/auth.ts")!
       const cleanupHunk = Object.values(graph.hunks).find((h) => h.file === "src/cleanup.ts")!
@@ -555,7 +562,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const batches = packReviewBatches(graph)
     expect(batches.length).toBeGreaterThanOrEqual(1)
     const rendered = formatGraphForReview(graph, batches)
-    expect(rendered).toContain("external-caller E1: src/legacy.ts:12 [checkAuth]")
+    expect(rendered).toContain('external-caller E1: "src/legacy.ts":12 [checkAuth]')
 
     const scope: Scope = {
       target: "uncommitted",
@@ -565,7 +572,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     }
     const args = { target: { kind: "uncommitted" as const }, guidance: "" }
 
-    const withGraph = generatePrompt(args, scope, graph)
+    const withGraph = generatePrompt(args, scope, graph, "rev_fixture")
     expect(withGraph).toContain("## Semantic Change Graph")
     expect(withGraph).toContain("<change-graph>")
     expect(withGraph).toContain("unchanged external callers listed in the Semantic Change Graph")
@@ -598,7 +605,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(bigBatches.filter((batch) => batch.isPureEcho)).toHaveLength(1)
     expect(bigBatches.at(-1)!.isPureEcho).toBe(true)
     expect(bigBatches.flatMap((batch) => batch.hunkIds).sort()).toEqual(Object.keys(bigGraph.hunks).sort())
-    expect(formatGraphForReview(bigGraph, bigBatches)).toContain("src/gone.ts:1 (deletes old lines 1-3)")
+    expect(formatGraphForReview(bigGraph, bigBatches)).toContain('"src/gone.ts":1 (deletes old lines 1-3)')
 
     const scope: Scope = {
       target: "uncommitted",
@@ -606,7 +613,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       size: { lines: 300, files: bigPatches.length, tier: "large" },
       patches: bigPatches,
     }
-    const prompt = generatePrompt({ target: { kind: "uncommitted" }, guidance: "" }, scope, bigGraph)
+    const prompt = generatePrompt({ target: { kind: "uncommitted" }, guidance: "" }, scope, bigGraph, "rev_fixture")
     expect(prompt).toContain(`in parallel waves of at most ${MAX_CONCURRENT_BATCHES} at a time`)
   })
 
@@ -634,48 +641,47 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
         ),
       ]
 
-      let grepCalls = 0
+      let listCalls = 0
       const stubRipgrep = Layer.merge(
-        Layer.succeed(Environment.Service, Environment.bare()),
+        Layer.succeed(Environment.Service, { ...Environment.bare(), local: true }),
         Layer.succeed(Ripgrep.Service, {
-          find: () => Effect.succeed([]),
-          glob: () => Effect.succeed([]),
-          grep: (input) => {
-            grepCalls += 1
-            if (!input.pattern.includes("checkSession")) return Effect.succeed([])
-            const entry = Entry.make({ path: RelativePath.make("src/consumer.ts"), type: "file" })
+          find: () => {
+            listCalls += 1
             return Effect.succeed([
-              // Line 2 is a comment -> Tree-sitter must filter it out
-              Match.make({ entry, line: 2, offset: 0, text: "// comment mentioning checkSession should be rejected", submatches: [] }),
-              // Line 4 is a real AST call -> Tree-sitter must keep it
-              Match.make({ entry, line: 4, offset: 0, text: "  return checkSession(id)", submatches: [] }),
+              Entry.make({ path: RelativePath.make("src/consumer.ts"), type: "file" }),
             ])
           },
+          glob: () => Effect.die("Unexpected glob"),
+          grep: () => Effect.die("Caller discovery must not run a content grep"),
         }),
       )
 
       // Pass path: "" to prove PATH rg is never needed when Ripgrep.Service is in context.
       const graph = await Effect.runPromise(
-        buildChangeGraph({ patches, directory: dir, path: "" }).pipe(Effect.provide(stubRipgrep)),
+        buildChangeGraph({ patches, directory: dir, path: "", access: callerAccess(dir) }).pipe(Effect.provide(stubRipgrep)),
       )
 
-      expect(grepCalls).toBe(1)
+      expect(listCalls).toBe(1)
       const callers = Object.values(graph.externalCallers)
-      expect(callers).toHaveLength(1)
-      expect(callers[0]!.file).toBe("src/consumer.ts")
-      expect(callers[0]!.line).toBe(4)
+      expect(callers.map((caller) => caller.file)).toEqual(["src/consumer.ts", "src/consumer.ts"])
+      expect(callers.map((caller) => caller.line)).toEqual([1, 4])
 
-      // 25 exported symbols should chunk into 2 multi-symbol scans (20 + 5), not 25 separate scans.
+      // 25 exported symbols should authorize 2 groups (20 + 5), then enumerate the candidate files only once.
       const manyLines = Array.from({ length: 25 }, (_, i) => `export function fnExport_${i}() { return ${i} }`)
       await writeFile(path.join(dir, "src", "many.ts"), `${manyLines.join("\n")}\n`)
       const manyPatch = makePatch("src/many.ts", [`@@ -0,0 +1,${manyLines.length} @@`, ...manyLines.map((l) => `+${l}`)].join("\n"), {
         status: "added",
       })
-      grepCalls = 0
+      listCalls = 0
+      const checks: string[] = []
       await Effect.runPromise(
-        buildChangeGraph({ patches: [manyPatch], directory: dir, path: "" }).pipe(Effect.provide(stubRipgrep)),
+        buildChangeGraph({
+          patches: [manyPatch], directory: dir, path: "",
+          access: { ...callerAccess(dir), canSearch: (pattern) => Effect.sync(() => { checks.push(pattern); return true }) },
+        }).pipe(Effect.provide(stubRipgrep)),
       )
-      expect(grepCalls).toBe(2)
+      expect(checks).toHaveLength(2)
+      expect(listCalls).toBe(1)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -751,8 +757,8 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(rendered).toContain("session-prompts (factual attribution only")
     expect(rendered).toContain('P1: "Tighten token length check in verify"')
     expect(rendered).toContain('P2: "Add backoffMs config constant"')
-    expect(rendered).toContain("src/auth.ts:40-41 [P1]")
-    expect(rendered).toContain("src/manual.ts:1-1 [manual]")
+    expect(rendered).toContain('"src/auth.ts":40-41 [P1]')
+    expect(rendered).toContain('"src/manual.ts":1-1 [manual]')
 
     // Without messages (CI/PR), provenance is cleanly omitted (progressive enhancement)
     const noSession = buildDeterministicGraph({ patches })
@@ -782,10 +788,14 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     const batches = packReviewBatches(graph)
     const store = createReviewStore()
     expect(store.hasRuns()).toBe(false)
-    const run = store.register({ graph, batches })
+    const parentSessionID = SessionID.make("ses_review_tools_parent")
+    const workerSessionID = SessionID.make("ses_review_tools_worker")
+    const run = store.register({ graph, batches, parentSessionID })
+    run.assignBatch("B1", workerSessionID)
     expect(store.hasRuns()).toBe(true)
     const [getBatch, getCallers, submitBatch, getResults] = makeReviewTools(store)
-    const toolCtx = {} as never
+    const toolCtx = { sessionID: parentSessionID } as never
+    const workerCtx = { sessionID: workerSessionID } as never
 
     // 0. review_get_batch returns BatchHunkPayload discriminated union (inline for surgical hunks)
     const batchRes = JSON.parse(
@@ -806,7 +816,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       ],
     })
     const addedBatches = packReviewBatches(addedGraph)
-    const addedRun = store.register({ graph: addedGraph, batches: addedBatches })
+    const addedRun = store.register({ graph: addedGraph, batches: addedBatches, parentSessionID })
     const addedRes = JSON.parse(
       (await Effect.runPromise(getBatch.execute({ reviewId: addedRun.reviewId, batchId: addedBatches[0]!.id }, toolCtx)))
         .output!,
@@ -826,7 +836,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       ],
     })
     const deletedBatches = packReviewBatches(deletedGraph)
-    const deletedRun = store.register({ graph: deletedGraph, batches: deletedBatches })
+    const deletedRun = store.register({ graph: deletedGraph, batches: deletedBatches, parentSessionID })
     const deletedBatchId = deletedBatches[0]!.id
     const deletedRes = JSON.parse(
       (await Effect.runPromise(getBatch.execute({ reviewId: deletedRun.reviewId, batchId: deletedBatchId }, toolCtx)))
@@ -906,7 +916,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
                 },
               ],
             },
-            toolCtx,
+            workerCtx,
           ),
         )
       ).output!,
@@ -952,7 +962,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
                 },
               ],
             },
-            toolCtx,
+            workerCtx,
           ),
         )
       ).output!,
@@ -961,7 +971,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(goodRes.acceptedFindings).toBe(2)
 
     // 3b. Re-registering the same patches must not reuse the earlier run's ID or its submissions.
-    const rerun = store.register({ graph, batches })
+    const rerun = store.register({ graph, batches, parentSessionID })
     expect(rerun.reviewId).not.toBe(run.reviewId)
     expect(store.get(run.reviewId)).toBe(run)
     expect(rerun.submissions.size).toBe(0)
@@ -1024,7 +1034,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     ]
     const identicalGraph = buildDeterministicGraph({ patches: identicalEchoPatches })
     const identicalBatches = packReviewBatches(identicalGraph)
-    const identicalRun = store.register({ graph: identicalGraph, batches: identicalBatches })
+    const identicalRun = store.register({ graph: identicalGraph, batches: identicalBatches, parentSessionID })
     const identicalRes = JSON.parse(
       (
         await Effect.runPromise(
@@ -1043,7 +1053,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     // Cross-batch split: every split batch must retain full lines for its own first identical hunk
     const splitBatches = packReviewBatches(identicalGraph, { targetChars: 120 })
     expect(splitBatches.length).toBeGreaterThan(1)
-    const splitRun = store.register({ graph: identicalGraph, batches: splitBatches })
+    const splitRun = store.register({ graph: identicalGraph, batches: splitBatches, parentSessionID })
     for (const batch of splitBatches) {
       const splitRes = JSON.parse(
         (await Effect.runPromise(getBatch.execute({ reviewId: splitRun.reviewId, batchId: batch.id }, toolCtx)))
@@ -1061,7 +1071,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     ]
     const variantGraph = buildDeterministicGraph({ patches: variantEchoPatches })
     const variantBatches = packReviewBatches(variantGraph)
-    const variantRun = store.register({ graph: variantGraph, batches: variantBatches })
+    const variantRun = store.register({ graph: variantGraph, batches: variantBatches, parentSessionID })
     const variantRes = JSON.parse(
       (
         await Effect.runPromise(
@@ -1114,7 +1124,9 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     })
     const batches = packReviewBatches(graph)
     const store = createReviewStore()
-    const run = store.register({ graph, batches })
+    const run = store.register({ graph, batches, parentSessionID: SessionID.make("ses_review_synthesis_parent") })
+    const workerSessionID = SessionID.make("ses_review_synthesis_worker")
+    run.assignBatch(batches[0]!.id, workerSessionID)
     const scope: Scope = {
       target: "uncommitted",
       files: patches.map((p) => ({ file: p.file, additions: p.additions, deletions: p.deletions, status: p.status })),
@@ -1178,7 +1190,8 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       scope,
     })
     expect(deletedPrompt).toContain("includeLarge: true")
-    expect(deletedPrompt).toContain("Deleted hunk too large to inline")
+    expect(deletedPrompt).toContain('hunkId: "H1", includeLarge: true')
+    expect(deletedPrompt).toContain("nextRemovedOffset")
     expect(deletedPrompt).not.toContain("Large hunk: read it from disk")
 
     // 2. Synthesis inlines a bounded snippet per candidate and drops SUGGESTION findings below the floor.
@@ -1193,7 +1206,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
           risk: "low",
           findings,
         } as never,
-        {} as never,
+        { sessionID: workerSessionID } as never,
       )
     await Effect.runPromise(
       submit([
@@ -1272,7 +1285,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
     expect(batchSummary!.edges).toHaveLength(MAX_EDGES_PER_BATCH)
   })
 
-  test("generatePrompt always delegates the graph by batch and lists unindexed files", () => {
+  test("generatePrompt lists unindexed files and delegates by batch only with a bound review ID", () => {
     const patches: FileDiff.Info[] = [
       makePatch("src/one.ts", "@@ -1,1 +1,1 @@\n-const limit = 10\n+const limit = 20"),
     ]
@@ -1288,11 +1301,16 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
 
     // Review depth follows the input: even a single-batch change is delegated, because the batch is already sized to
     // the reviewing model's context and reviewing it in a sub-agent uses the available parallelism.
-    const single = generatePrompt(args, scope, graph)
+    const single = generatePrompt(args, scope, graph, "rev_fixture")
     expect(single).toContain("2. Spawn one sub-agent per review batch in the Semantic Change Graph")
     expect(single).not.toContain("sub-agent per track")
-    expect(single).toContain('unindexed-files (changed, but without parsed hunks, so in no batch): "src/huge.ts"')
+    expect(single).toContain('unindexed-files (changed, but without parsed hunks, so in no batch):\n- "src/huge.ts"')
     expect(single).toContain("The files under `unindexed-files` in the Semantic Change Graph belong to no batch")
+
+    const fallback = generatePrompt(args, scope, graph)
+    expect(fallback).toContain("Spawn one sub-agent per track")
+    expect(fallback).toContain('unindexed-files (changed, but without parsed hunks, so in no batch):\n- "src/huge.ts"')
+    expect(fallback).not.toMatch(/\breview_(get|submit)_/)
   })
 
   test("packReviewBatches splits an oversized connected component via topological foundation/sink/echo peeling under targetChars with 100% hunk coverage", () => {
@@ -1417,8 +1435,8 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
 
     // Cross-batch causal edges remain visible in formatted output with peer batch/file annotation
     const formatted = formatGraphForReview(graph, batches)
-    expect(formatted).toContain("(B1:src/auth.ts) --def-use:verifyToken-->")
-    expect(formatted).toContain("--def-use:verifyToken--> H3 (B2:src/session.ts)")
+    expect(formatted).toContain('(B1:"src/auth.ts") --def-use:verifyToken--&gt;')
+    expect(formatted).toContain('--def-use:verifyToken--&gt; H3 (B2:"src/session.ts")')
   })
 
   test("packReviewBatches places renamed module hunks in foundation ahead of sink import updates", () => {

@@ -1,5 +1,7 @@
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Effect } from "effect"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { run } from "./exec"
 import type { Github, PullRequest as RawPullRequest } from "./github"
 import { readRepoFileText, resolveCanonicalRoot } from "./safe-read"
@@ -107,9 +109,12 @@ export function loadRenames(
       case "staged":
         args = ["diff", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "-z", "--cached"]
         break
-      case "branch":
-        args = ["diff", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "-z", query.base]
+      case "branch": {
+        const base = await command(["merge-base", "--", query.base, "HEAD"])
+        if (!base) return new Map<string, string>()
+        args = ["diff", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "-z", base]
         break
+      }
       case "commit":
         args = ["diff-tree", "--no-commit-id", "-r", "--no-ext-diff", "-M", "--diff-filter=R", "--name-status", "-z", query.ref]
         break
@@ -130,89 +135,118 @@ export function loadRenames(
   })
 }
 
-function parseGitDiffSections(raw: string): FileDiff.Info[] {
-  if (!raw.trim()) return []
-  const sections = raw.split(/(?=^diff --git )/m).filter((section) => section.startsWith("diff --git "))
-  const diffs: FileDiff.Info[] = []
-  for (const section of sections) {
-    const header = section.match(/^diff --git a\/(.+?) b\/(.+)$/m)
-    if (!header) continue
-    const file = header[2]!
-    const isAdded = /^new file mode /m.test(section)
-    const isDeleted = /^deleted file mode /m.test(section)
-    const isMoved = /^rename from /m.test(section)
-    const isBinary = /^Binary files |^GIT binary patch/m.test(section)
-    const status: FileDiff.Info["status"] = isAdded ? "added" : isDeleted ? "deleted" : "modified"
-    let additions = 0
-    let deletions = 0
-    const lines = section.split("\n")
-    for (const line of lines) {
-      if (line.startsWith("+") && !line.startsWith("+++ ")) additions += 1
-      else if (line.startsWith("-") && !line.startsWith("--- ")) deletions += 1
+const exec = promisify(execFile)
+const SCOPED_GIT_TIMEOUT_MS = 30_000
+const SCOPED_GIT_MAX_BYTES = 10_000_000
+
+// `core.quotePath=false` leaves UTF-8 as-is but Git still C-quotes control characters, quotes, and backslashes.
+function quoteGitPath(path: string) {
+  const escaped = Array.from(path, (char) => {
+    if (char === "\x07") return "\\a"
+    if (char === "\x0b") return "\\v"
+    const code = char.charCodeAt(0)
+    if (code < 32 || code === 127) {
+      const json = JSON.stringify(char).slice(1, -1)
+      return json.length === 2 ? json : `\\${code.toString(8).padStart(3, "0")}`
     }
-    const hasHunk = /^@@ /m.test(section)
-    diffs.push({
+    return char === '"' || char === "\\" ? `\\${char}` : char
+  }).join("")
+  return escaped === path ? path : `"${escaped}"`
+}
+
+function gitHeader(file: string) {
+  return `diff --git ${quoteGitPath(`a/${file}`)} ${quoteGitPath(`b/${file}`)}`
+}
+
+function parseScopedDiff(raw: string, files: ReadonlySet<string>): FileDiff.Info[] {
+  if (raw === "") return []
+  const separator = raw.indexOf("\0\0")
+  if (separator === -1) throw new Error("Git did not return scoped patch metadata")
+  const sections = new Map<string, string>()
+  for (const section of raw.slice(separator + 2).split(/(?=^diff --git )/m)) {
+    if (!section.startsWith("diff --git ")) continue
+    const header = section.slice(0, section.indexOf("\n"))
+    // A file type change can emit both an addition and a deletion for the same path. Neither alone is the file diff.
+    sections.set(header, sections.has(header) ? "" : section)
+  }
+  // Match complete headers to paths from NUL-delimited numstat, never by splitting on a space or decoding Git escapes.
+  return raw.slice(0, separator).split("\0").flatMap((record) => {
+    const stat = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(record)
+    if (!stat) throw new Error("Git returned malformed scoped diff statistics")
+    const file = stat[3]!
+    if (!files.has(file)) return []
+    const section = sections.get(gitHeader(file)) ?? ""
+    const status = /^new file mode /m.test(section) ? "added" : /^deleted file mode /m.test(section) ? "deleted" : "modified"
+    return [{
       file,
       status,
-      ...(isMoved ? { moved: true } : {}),
-      additions,
-      deletions,
-      patch: isBinary || !hasHunk ? "" : section,
-    })
-  }
-  return diffs
+      additions: Number(stat[1]) || 0,
+      deletions: Number(stat[2]) || 0,
+      patch: /^@@ /m.test(section) ? section : "",
+    }]
+  })
 }
 
 /**
- * Loads working-tree diffs scoped strictly to `files` (handling subdirectory sessions and split-index files that
- * manual `initScope` leaves uninlined). Also synthesizes patches for untracked newly created files using symlink-safe
- * reads. Returns `undefined` when Git itself cannot be read.
+ * Loads only the requested repo-relative paths. A split file has no single source with stable review positions,
+ * so it stays visible in the scope but is deliberately not indexed. This also works in an unborn repository.
  */
 export function loadScopedUncommittedPatches(
   directory: string,
   files: ReadonlySet<string>,
   path = process.env.PATH,
-): Effect.Effect<FileDiff.Info[] | undefined> {
-  return Effect.promise(async () => {
-    const list = [...files].filter(Boolean)
-    if (list.length === 0) return []
-    const command = (args: string[]) => run({ directory, path, command: "git", args })
-    const head = await command(["rev-parse", "--verify", "HEAD^{commit}"])
-    const diffArgs = [
-      "diff",
-      "--no-ext-diff",
-      "-M",
-      "--unified=3",
-      ...(head ? ["HEAD"] : ["--cached"]),
-      "--",
-      ...list,
+) {
+  const read = async (signal: AbortSignal) => {
+    const selected = [...files].filter(Boolean)
+    if (selected.length === 0) return { patches: [], split: [] }
+    const args = [
+      "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--no-color", "--submodule=short",
+      "--src-prefix=a/", "--dst-prefix=b/", "--numstat", "-z", "--patch", "--unified=3",
+      "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
     ]
-    const [trackedRaw, untrackedRaw] = await Promise.all([
-      command(diffArgs),
-      command(["ls-files", "--others", "--exclude-standard", "-z", "--", ...list]),
+    const command = (args: string[]) =>
+      exec("git", ["--literal-pathspecs", "-c", "core.quotePath=false", ...args, "--", ...selected], {
+        cwd: directory,
+        timeout: SCOPED_GIT_TIMEOUT_MS,
+        maxBuffer: SCOPED_GIT_MAX_BYTES,
+        signal,
+        env: { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0" },
+      }).then(
+        (value) => value.stdout,
+        (error: NodeJS.ErrnoException & { killed?: boolean }) => {
+          const reason = error.killed ? "timed out" : `exit ${error.code ?? "unknown"}`
+          const operation = args.includes("--cached") ? "diff --cached" : args[0]
+          throw new Error(`Scoped Git ${operation} failed (${reason})`)
+        },
+      )
+    const [indexRaw, workingRaw, untrackedRaw] = await Promise.all([
+      command([...args, "--cached"]),
+      command(args),
+      command(["ls-files", "--others", "--exclude-standard", "-z"]),
     ])
-    if (trackedRaw === undefined && untrackedRaw === undefined) return undefined
-    const patches = parseGitDiffSections(trackedRaw ?? "")
-    const seen = new Set(patches.map((p) => p.file))
-    const untracked = (untrackedRaw ?? "").split("\0").filter((file) => file && !seen.has(file))
-    if (untracked.length > 0) {
-      const canonicalRoot = await resolveCanonicalRoot(directory)
-      for (const file of untracked) {
-        const content = await readRepoFileText(directory, file, { canonicalRoot })
-        if (content === undefined || content.includes("\0")) {
-          patches.push({ file, status: "added", additions: 0, deletions: 0, patch: "" })
-          continue
-        }
-        const lines = content.split("\n")
-        if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop()
-        const body = lines.map((line) => `+${line}`).join("\n")
-        const patch =
-          lines.length > 0
-            ? `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`
-            : ""
-        patches.push({ file, status: "added", additions: lines.length, deletions: 0, patch })
-      }
-    }
-    return patches
-  })
+    const index = parseScopedDiff(indexRaw, files)
+    const working = parseScopedDiff(workingRaw, files)
+    const untracked = untrackedRaw.split("\0").filter((file) => file && files.has(file))
+    const changedInWorktree = new Set([...working.map((diff) => diff.file), ...untracked])
+    const split = new Set(index.filter((diff) => changedInWorktree.has(diff.file)).map((diff) => diff.file))
+    const canonicalRoot = untracked.length > 0 ? await resolveCanonicalRoot(directory) : undefined
+    const untrackedPatches = await Promise.all(untracked.map((file) => untrackedPatch(directory, file, canonicalRoot, signal)))
+    const patches = new Map([...index, ...working, ...untrackedPatches].map((patch) => [patch.file, patch]))
+    for (const file of split) patches.set(file, { file, status: "modified", additions: 0, deletions: 0, patch: "" })
+    return { patches: [...patches.values()], split: [...split] }
+  }
+  return Effect.tryPromise({ try: read, catch: (error) => error instanceof Error ? error : new Error(String(error)) })
+}
+
+async function untrackedPatch(directory: string, file: string, canonicalRoot: string | undefined, signal: AbortSignal): Promise<FileDiff.Info> {
+  // The safe reader treats backslashes as separators, so don't risk reading a different file on POSIX.
+  const content = file.includes("\\") ? undefined : await readRepoFileText(directory, file, { canonicalRoot, signal })
+  const info = { file, status: "added" as const, deletions: 0 }
+  if (!content || content.includes("\0")) return { ...info, additions: 0, patch: "" }
+  const lines = content.split("\n")
+  if (content.endsWith("\n")) lines.pop()
+  const body = lines.map((line) => `+${line}`).join("\n")
+  const noFinalNewline = content.endsWith("\n") ? "" : "\\ No newline at end of file\n"
+  const patch = `${gitHeader(file)}\nnew file mode 100644\n--- /dev/null\n+++ ${quoteGitPath(`b/${file}`)}\n@@ -0,0 +1,${lines.length} @@\n${body}\n${noFinalNewline}`
+  return { ...info, additions: lines.length, patch }
 }

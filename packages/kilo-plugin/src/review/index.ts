@@ -112,19 +112,11 @@ export const Plugin = define({
         )
     }
 
-    const isChildOf = (sessionID: SessionID, parentSessionID: SessionID) =>
-      typeof ctx.session.get === "function"
-        ? ctx.session.get({ sessionID }).pipe(
-            Effect.map((session) => session.parentID === parentSessionID),
-            Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false))),
-          )
-        : Effect.succeed(false)
-
     if (ctx.tool) {
       yield* ctx.tool
         .transform((editor) => {
           if (!reviewStore.hasRuns()) return
-          for (const tool of makeReviewTools(reviewStore, isChildOf)) editor.add(tool)
+          for (const tool of makeReviewTools(reviewStore)) editor.add(tool)
         })
         .pipe(
           Effect.catchCause((cause) =>
@@ -202,6 +194,7 @@ export const Plugin = define({
                     ? yield* buildChangeGraph({
                         patches: patches!,
                         directory: resolvedEnv.directory,
+                        sessionDirectory: resolvedEnv.location.directory,
                         access,
                         renames,
                         messages,
@@ -218,58 +211,29 @@ export const Plugin = define({
                       : undefined
                   const subagentModel = yield* resolvePromptSubagentModel(ctx, input.sessionID, args)
                   const contextTokens = yield* resolveReviewContextTokens(ctx, input.sessionID, subagentModel)
-                  const run =
-                    graph && graph.stats.totalHunks > 0
-                      ? reviewStore.register({
-                          graph,
-                          batches: packReviewBatches(graph, { contextTokens }),
-                          parentSessionID: input.sessionID,
-                        })
-                      : undefined
-
-                  const harnessResult =
-                    policy.kind === "none"
-                      ? yield* tryManualHarnessFanOut({
-                          ctx,
-                          bus,
-                          scope,
-                          args,
-                          graph,
-                          run,
-                          graphStore,
-                          handle,
-                          input,
-                        })
-                      : { handled: false, delegationDenied: false }
-                  if (harnessResult.handled) return
-
-                  if (run && graph) {
-                    const bound = yield* handle.bindReview(run.reviewId)
-                    if (!bound) return
-                    const title = `Review graph: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)`
-                    yield* graphStore.publish({ sessionID: input.sessionID, run, graph, title })
-                  }
-
-                  if (run && ctx.tool) {
-                    yield* ctx.tool.reload().pipe(
-                      Effect.catchCause((cause) =>
-                        Cause.hasInterruptsOnly(cause)
-                          ? Effect.interrupt
-                          : Effect.logWarning("Could not reload /review structured graph tools", { cause: Cause.pretty(cause) }),
-                      ),
+                  const useHarness = policy.kind === "none" && graph !== undefined && graph.stats.totalHunks > 0
+                  if (useHarness && typeof ctx.session.create === "function" && typeof ctx.session.wait === "function") {
+                    const run = reviewStore.register({
+                      graph,
+                      batches: packReviewBatches(graph, { contextTokens }),
+                      parentSessionID: input.sessionID,
+                    })
+                    const handled = yield* tryManualHarnessFanOut({ ctx, bus, scope, args, graph, run, graphStore, handle, input }).pipe(
+                      Effect.ensuring(Effect.sync(() => run.close())),
                     )
+                    if (handled) return
                   }
                   const resolvedParallelism = yield* resolveReviewParallelism(ctx, args.parallelism)
                   const promptParallelism =
                     args.parallelism !== undefined || resolvedParallelism !== MAX_CONCURRENT_BATCHES
                       ? resolvedParallelism
                       : undefined
-                  const text = generatePrompt(args, scope, graph, run?.reviewId, {
+                  const text = generatePrompt(args, scope, graph, undefined, {
                     parallelism: promptParallelism,
                     subagentModel,
                     inheritModel: args.inheritModel,
                     contextTokens,
-                    disableDelegation: harnessResult.delegationDenied,
+                    disableDelegation: useHarness,
                     policy,
                   })
 
@@ -313,32 +277,25 @@ export const Plugin = define({
 })
 
 /**
- * Runs harness-driven batch fan-out for manual `/review` when the change warrants sub-agents (`> 1` batch or
- * non-`small` tier) and child session creation/waiting is available. Summons the top-level agent ONLY after all
- * sub-agents return (or publishes a zero-token APPROVE report when clean). Falls back to the standard prompt
- * when the harness cannot run, and also when it returns no submissions, after reporting that failure.
+ * Summons the top-level agent after the harness returns usable results (or publishes a zero-token clean report).
+ * A failed attempt falls back to inline review without reusing the run or delegating to unrestricted workers.
  */
 const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(function* (params: {
   readonly ctx: Context
   readonly bus: Bus.Interface
   readonly scope: Scope
   readonly args: Args
-  readonly graph: ChangeGraph | undefined
-  readonly run: ReviewRun | undefined
+  readonly graph: ChangeGraph
+  readonly run: ReviewRun
   readonly graphStore: ReviewGraphStore
   readonly handle: ActiveReviewHandle
   readonly input: CommandInvocation
 }) {
   const { ctx, bus, scope, args, graph, run, graphStore, handle, input } = params
-  if (!run || !graph) return { handled: false, delegationDenied: false }
-  if (typeof ctx.session.create !== "function" || typeof ctx.session.wait !== "function") {
-    return { handled: false, delegationDenied: false }
-  }
-
   const statusText = `Running /review: ${graph.stats.totalFiles} file(s), ${graph.stats.totalHunks} hunk(s) across ${run.batches.length} batch(es)...`
   // Register reviewId on the controller before publishing to graphStore so cancellation can never leave a pending graph orphaned.
   const started = yield* handle.setRunning({ reviewId: run.reviewId, totalBatches: run.batches.length })
-  if (!started) return { handled: true, delegationDenied: false }
+  if (!started) return true
   yield* publishReviewGraphNotice({
     bus,
     graphStore,
@@ -369,19 +326,17 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
       `${description}. Continuing with an inline review without spawning sub-agents.`,
       description,
     )
-    return { handled: false, delegationDenied: true }
+    return false
   }
-  // The unique reviewId means late children from this attempt cannot land in a different run, so the standard
-  // prompt below can still review the same diff. Report the harness failure instead of continuing silently.
   if (summary.submittedBatches.length === 0) {
     const description = `Review: no results (0/${run.batches.length} batch(es))`
     yield* publishNotice(
       bus,
       input.sessionID,
-      `${description}. Every harness review sub-agent failed or timed out; continuing with the standard review workflow.`,
+      `${description}. The harness produced no usable submissions; continuing with an inline review.`,
       description,
     )
-    return { handled: false, delegationDenied: false }
+    return false
   }
 
   const unindexed = unindexedFiles(scope, graph)
@@ -397,7 +352,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
       text: report,
       description: "Review: APPROVE (0 issues)",
     })
-    return { handled: true, delegationDenied: false }
+    return true
   }
 
   const synthesis = formatManualReviewSynthesisPrompt({
@@ -416,7 +371,7 @@ const tryManualHarnessFanOut = Effect.fn("KiloReview.tryManualHarnessFanOut")(fu
       delivery: input.delivery,
     })
     .pipe(Effect.asVoid)
-  return { handled: true, delegationDenied: false }
+  return true
 })
 
 const resolvePromptSubagentModel = Effect.fn("KiloReview.resolvePromptSubagentModel")(function* (

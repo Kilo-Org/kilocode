@@ -100,6 +100,7 @@ type SessionCycleState = {
   inFlight: boolean
   aborted: boolean
   cycles: number
+  dispatchedBatches: number
   lastReviewedHash?: string
   lastUserPromptId?: string
   previousHash?: string
@@ -125,7 +126,7 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
   const getOrCreate = (sessionID: string): SessionCycleState => {
     const existing = sessions.get(sessionID)
     if (existing) return existing
-    const fresh: SessionCycleState = { inFlight: false, aborted: false, cycles: 0 }
+    const fresh: SessionCycleState = { inFlight: false, aborted: false, cycles: 0, dispatchedBatches: 0 }
     sessions.set(sessionID, fresh)
     return fresh
   }
@@ -146,6 +147,7 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       }
       if (input.latestUserPromptId && input.latestUserPromptId !== state.lastUserPromptId) {
         state.cycles = 0
+        state.dispatchedBatches = 0
         state.aborted = false
         state.lastUserPromptId = input.latestUserPromptId
       }
@@ -154,11 +156,13 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       if (state.cycles >= maxCycles) return { kind: "limit-reached", cycles: state.cycles }
       return { kind: "run", cycle: state.cycles + 1 }
     },
-    beginCycle: (sessionID: string, contentHash: string) => {
+    remainingBatches: (sessionID: string) => MAX_AUTOREVIEW_BATCHES_PER_TURN - getOrCreate(sessionID).dispatchedBatches,
+    beginCycle: (sessionID: string, contentHash: string, dispatchedBatches = 0) => {
       const state = getOrCreate(sessionID)
       state.inFlight = true
       state.pendingRerun = false
       state.cycles += 1
+      state.dispatchedBatches += dispatchedBatches
       state.previousHash = state.lastReviewedHash
       state.hasPendingCycle = true
       state.lastReviewedHash = contentHash
@@ -478,7 +482,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
   // Manual `/review` turns (including fixes applied via the post-review question tool) must not spawn `/autoreview`.
   if (isLatestUserMessageManualReview(messages)) return false
 
-  const touchedFiles = extractCurrentTurnTouchedFiles({ messages, directory: env.directory })
+  const touchedFiles = extractCurrentTurnTouchedFiles({ messages, directory: env.directory, sessionDirectory: session.location.directory })
   if (touchedFiles.size === 0) return false
 
   const resolvedScope = yield* resolveScopedAutoReview(env, sessionID, touchedFiles)
@@ -521,6 +525,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
               const graph = yield* buildChangeGraph({
                 patches: scopedPatches,
                 directory: env.directory,
+                sessionDirectory: session.location.directory,
                 access,
                 renames,
                 messages,
@@ -558,8 +563,14 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                 const allBatches = packReviewBatches(graph, { contextTokens })
                 const { dispatched, skipped: budgetSkipped } = selectAutoReviewBatches(
                   allBatches,
-                  MAX_AUTOREVIEW_BATCHES_PER_TURN,
-                )
+                   tracker.remainingBatches(sessionID),
+                 )
+                 if (dispatched.length === 0) {
+                   tracker.completeTurn(sessionID)
+                   const notice = `${description}: INCOMPLETE (per-turn batch budget exhausted). Run \`/review\` to inspect the remaining changes.`
+                   yield* publishNotice(bus, sessionID, notice, description)
+                   return { enqueued: false, stale: false }
+                 }
                 const run = reviewStore.register({ graph, batches: dispatched, parentSessionID: sessionID })
                 const budgetNote =
                   budgetSkipped.length > 0
@@ -571,7 +582,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                 // Bind the cycle only once this run owns the session: recording the hash before that would leave the
                 // content marked reviewed when another review won the handle, so the next trigger skips it as unchanged.
                 if (!started) return { enqueued: false, stale: false }
-                tracker.beginCycle(sessionID, contentHash)
+                 tracker.beginCycle(sessionID, contentHash, dispatched.length)
                 yield* publishReviewGraphNotice({
                   bus,
                   graphStore,
@@ -589,8 +600,9 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                     graphStore,
                     parentSessionID: sessionID,
                     run,
-                    scope: scopedScope,
-                    preferSmallModel: true,
+                     scope: scopedScope,
+                     model: reviewModel,
+                     preferSmallModel: true,
                     onBatchDone: handle.markBatchCompleted,
                   })
                   if (summary.delegationDenied) {
@@ -614,17 +626,14 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                       contentHash,
                     })
                     if (valid.kind === "abort") return { enqueued: false, stale: false }
-                    if (valid.kind === "stale") {
-                      tracker.abortTurn(sessionID)
-                      return { enqueued: false, stale: true }
-                    }
+                     if (valid.kind === "stale") return { enqueued: false, stale: true }
                     const directive = formatBlockingFixDirective({
                       cycle: decision.cycle,
                       maxCycles: MAX_AUTOREVIEW_CYCLES,
                       findings: blocking,
                       missingBatches: summary.missingBatches,
                       incompleteBatches: summary.incompleteBatches,
-                      reviewedFiles: scopedPatches.map((p) => p.file),
+                       reviewedFiles: [...new Set(dispatched.flatMap((batch) => batch.files))],
                     })
                     yield* ctx.session.synthetic({ sessionID, text: directive, description, delivery: "queue" })
                     return { enqueued: true, stale: false }
@@ -665,10 +674,7 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                   contentHash,
                 })
                 if (valid.kind === "abort") return { enqueued: false, stale: false }
-                if (valid.kind === "stale") {
-                  tracker.abortTurn(sessionID)
-                  return { enqueued: false, stale: true }
-                }
+                 if (valid.kind === "stale") return { enqueued: false, stale: true }
                 if (ctx.tool) {
                   yield* ctx.tool.reload().pipe(
                     Effect.catchCause((cause) =>
