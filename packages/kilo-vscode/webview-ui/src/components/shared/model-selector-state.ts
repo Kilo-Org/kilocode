@@ -225,7 +225,8 @@ export function createModelTree(env: {
     const query = searched()
     const available = catalog()
     const searchChanged = query !== timers.previous
-    if (!searchChanged && available === timers.catalog) return
+    const catalogChanged = available !== timers.catalog
+    if (!searchChanged && !catalogChanged) return
     timers.catalog = available
     timers.previous = query
     untrack(() => {
@@ -249,7 +250,7 @@ export function createModelTree(env: {
       setNavigating(false)
       setPreActiveKey(next)
       setPreviewKey(next)
-      if (!env.open() || !searchChanged) return
+      if (!env.open()) return
       if (timers.scroll !== undefined) cancelAnimationFrame(timers.scroll)
       timers.scroll = requestAnimationFrame(() => {
         timers.scroll = undefined

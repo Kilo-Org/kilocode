@@ -226,6 +226,7 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   assert.equal(tree.previewModel()?.name, "Beta updated")
   setModels(models().slice(0, 1))
   assert.ok(!tree.keys().includes("model:test/Beta"), "removed models leave the live picker")
+  assert.equal(tree.selectedKey(), "model:test/Alpha", "virtual focus falls back to the active model")
   dispose()
 }
 
