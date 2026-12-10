@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, setSystemTime } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
@@ -36,9 +36,11 @@ import {
   flagsOf,
   organizationPolicySnapshot,
   organizationPolicyState,
+  refreshOrganizationPolicy,
   shellKind,
   subscribeOrganizationPolicy,
   statements,
+  type OrganizationPolicySnapshot,
 } from "../src/gateway/organization-policy"
 import { KiloPermissionPolicy } from "@kilocode/gateway-core"
 
@@ -1030,6 +1032,475 @@ describe("organization permission policy", () => {
           // The managed Kilo transport stays exempt from its own BYOK restriction.
           yield* hook(request("kilo") as never)
         } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+  it.live("reads status and organization from the atomic snapshot when the driver provides one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-snapshot-${crypto.randomUUID()}`
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-snap"' } }),
+        })
+        try {
+          let snaps = 0
+          let statuses = 0
+          let orgs = 0
+          const account = controller({
+            statusSnapshot: async () => {
+              snaps++
+              return { state: "signed_in", displayName: "Fixture", version: "v-org", organizationID: orgA }
+            },
+            status: async () => {
+              statuses++
+              return { state: "signed_out", version: null }
+            },
+            organization: async () => {
+              orgs++
+              return null
+            },
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 60_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory).ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(statuses).toBe(0)
+          expect(orgs).toBe(0)
+          expect(snaps).toBeGreaterThanOrEqual(2)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  function captureRenewalTimers() {
+    const start = Date.now()
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    const pending: { fn: () => void; ms: number }[] = []
+    const fakeTimers = new Set<object>()
+    setSystemTime(start)
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      if (typeof ms === "number" && ms >= 1_000 && new Error().stack?.includes("organization-policy")) {
+        pending.push({ fn, ms })
+        const handle = { unref() {} }
+        fakeTimers.add(handle)
+        return handle as unknown as ReturnType<typeof setTimeout>
+      }
+      return realSetTimeout(fn, ms)
+    }) as typeof setTimeout
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+      realClearTimeout(id)
+    }) as typeof clearTimeout
+    return {
+      start,
+      pending,
+      fireNext() {
+        const next = pending.shift()
+        expect(next).toBeDefined()
+        setSystemTime(Date.now() + next!.ms)
+        next!.fn()
+        return next!.ms
+      },
+      [Symbol.dispose]() {
+        globalThis.setTimeout = realSetTimeout
+        globalThis.clearTimeout = realClearTimeout
+        setSystemTime()
+      },
+    }
+  }
+
+  it.live("refreshes a verified policy before expiry without dropping BYOK, keeps valid policy on transient error, and fails closed on 401", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-refresh-${crypto.randomUUID()}`
+        let hits = 0
+        let statusAfterThird = 0
+        const thirdSettled = Promise.withResolvers<void>()
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            if (hits === 2) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            if (hits === 3) return new Response("transient", { status: 500 })
+            return new Response("denied", { status: 401 })
+          },
+        })
+        try {
+          let reloads = 0
+          const ctx = {
+            location: { directory },
+            provider: {
+              transform: () => Effect.void,
+              reload: () => Effect.sync(() => reloads++),
+            },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => {
+              if (hits === 3 && ++statusAfterThird >= 2) thirdSettled.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const initial = organizationPolicySnapshot(directory)
+          expect(initial).toMatchObject({ state: "active", organizationID: orgA })
+          expect(timers.pending.length).toBe(1)
+          const baseline = reloads
+
+          // 1. Pre-expiry renewal advances expiresAt without dropping BYOK or reloading providers.
+          const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsubRenew = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
+          timers.fireNext()
+          const next = yield* Effect.promise(() => renewed.promise)
+          unsubRenew()
+          expect(next).toMatchObject({ state: "active", organizationID: orgA })
+          if (initial.state !== "active" || next.state !== "active") throw new Error("expected active")
+          expect(next.expiresAt!).toBeGreaterThan(initial.expiresAt!)
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+
+          // 2. Transient 500 before expiry preserves the still-valid snapshot and rearms a bounded retry timer.
+          timers.fireNext()
+          yield* Effect.promise(() => thirdSettled.promise)
+          yield* refreshOrganizationPolicy(directory)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+
+          // 3. Rearmed retry hitting definitive 401 before expiry fails closed immediately and reloads providers.
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsubDenied = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
+          timers.fireNext()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsubDenied()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("keeps a valid policy and rearms retry when pre-expiry renewal mint hits transient account_busy, then fails closed on inactive", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-revoked-${crypto.randomUUID()}`
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } }),
+        })
+        try {
+          let mints = 0
+          let reloads = 0
+          const busyChecked = Promise.withResolvers<void>()
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => {
+              if (mints === 2) busyChecked.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
+            organization: async () => orgA,
+            policyToken: async () => {
+              mints++
+              if (mints === 2) throw Object.assign(new Error("busy"), { reason: "account_busy" })
+              if (mints > 2) throw Object.assign(new Error("revoked"), { reason: "inactive" })
+              return {
+                access: "policy-read-token",
+                expiresAt: Date.now() + 600_000,
+                origin: server.url.origin,
+                organization: orgA,
+                accountVersion: "v-org",
+              }
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          const baseline = reloads
+          // Transient account_busy mint preserves the unexpired snapshot and rearms retry.
+          timers.fireNext()
+          yield* Effect.promise(() => busyChecked.promise)
+          yield* refreshOrganizationPolicy(directory)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+          // Definitive inactive mint on the rearmed retry fails closed immediately.
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
+          timers.fireNext()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsub()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("reloads providers when an out-of-band transform ran during expiry before a successful renewal settles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-oob-${crypto.randomUUID()}`
+        let hits = 0
+        const entered = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<void>()
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            entered.resolve()
+            await gate.promise
+            return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+          },
+        })
+        try {
+          let reloads = 0
+          let transform: ((editor: never) => void) | undefined
+          const ctx = {
+            location: { directory },
+            provider: {
+              transform: (fn: (editor: never) => void) => {
+                transform = fn
+                return Effect.void
+              },
+              reload: () => Effect.sync(() => reloads++),
+            },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
+          timers.fireNext()
+          yield* Effect.promise(() => entered.promise)
+          // Cross expiry and run an out-of-band provider transform (e.g. catalog refresh) removing BYOK.
+          const snap = organizationPolicySnapshot(directory)
+          if (snap.state !== "active" || !snap.expiresAt) throw new Error("expected active snapshot")
+          setSystemTime(snap.expiresAt + 1_000)
+          const removed: string[] = []
+          transform?.({
+            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
+            remove: (id: string) => removed.push(id),
+          } as never)
+          expect(removed).toEqual(["openai"])
+          const baseline = reloads
+          gate.resolve()
+          const settled = yield* Effect.promise(() => renewed.promise)
+          unsub()
+          expect(settled).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("retries once with a fresh mint when a demand load joins an older stale-bearer 401 flight", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-retry-${crypto.randomUUID()}`
+        const entered = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<void>()
+        const seen: string[] = []
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            const auth = request.headers.get("authorization") ?? ""
+            seen.push(auth)
+            if (auth === "Bearer stale-token") {
+              entered.resolve()
+              await gate.promise
+              return new Response("expired", { status: 401 })
+            }
+            return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+          },
+        })
+        try {
+          let mints = 0
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.void },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const demandMinted = Promise.withResolvers<void>()
+          const freshFlags: (boolean | undefined)[] = []
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async (_signal, options) => {
+              mints++
+              freshFlags.push(options?.fresh)
+              if (mints === 3) demandMinted.resolve()
+              return {
+                access: mints === 2 ? "stale-token" : "fresh-token",
+                expiresAt: Date.now() + 600_000,
+                origin: server.url.origin,
+                organization: orgA,
+                accountVersion: "v-org",
+              }
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          // Fire background renewal with stale-token, then expire snapshot and run foreground demand load.
+          timers.fireNext()
+          yield* Effect.promise(() => entered.promise)
+          const snap = organizationPolicySnapshot(directory)
+          if (snap.state !== "active" || !snap.expiresAt) throw new Error("expected active snapshot")
+          setSystemTime(snap.expiresAt + 1_000)
+          const demand = Effect.runPromise(refreshOrganizationPolicy(directory))
+          yield* Effect.promise(() => demandMinted.promise)
+          gate.resolve()
+          yield* Effect.promise(() => demand)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(seen).toContain("Bearer stale-token")
+          expect(seen.at(-1)).toBe("Bearer fresh-token")
+          expect(freshFlags).toContain(true)
+        } finally {
+          gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("fails closed when a background 403 policy refusal is followed by a 503 retry failure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        using timers = captureRenewalTimers()
+        const directory = `/tmp/kilo-org-policy-403-503-${crypto.randomUUID()}`
+        let hits = 0
+        const retryEntered = Promise.withResolvers<void>()
+        const retryGate = Promise.withResolvers<void>()
+        const retrySettled = Promise.withResolvers<void>()
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            if (hits === 2) return new Response("forbidden", { status: 403 })
+            retryEntered.resolve()
+            await retryGate.promise
+            return new Response("overloaded", { status: 503 })
+          },
+        })
+        try {
+          let reloads = 0
+          let transform: ((editor: never) => void) | undefined
+          const ctx = {
+            location: { directory },
+            provider: {
+              transform: (fn: (editor: never) => void) => {
+                transform = fn
+                return Effect.void
+              },
+              reload: () => Effect.sync(() => reloads++),
+            },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => {
+              if (hits >= 3) retrySettled.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
+            organization: async () => orgA,
+            policyToken: async (_signal, options) => ({
+              access: options?.fresh ? "fresh-retry-token" : "initial-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const baseline = reloads
+          timers.fireNext()
+          // While the fresh-bearer retry is still pending, guards must already fail closed and remove BYOK.
+          yield* Effect.promise(() => retryEntered.promise)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
+          const removedDuringRetry: string[] = []
+          transform?.({
+            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
+            remove: (id: string) => removedDuringRetry.push(id),
+          } as never)
+          expect(removedDuringRetry).toEqual(["openai"])
+          expect(reloads).toBeGreaterThan(baseline)
+          // Completing the retry with 503 keeps the policy unavailable.
+          retryGate.resolve()
+          yield* Effect.promise(() => retrySettled.promise)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
+        } finally {
+          retryGate.resolve()
           server.stop(true)
         }
       }),

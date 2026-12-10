@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
@@ -1012,6 +1012,60 @@ test("policy token mints the permission-policy scope and requires the matching o
   await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
 })
 
+test("a 600s policy mint re-mints when under 30s remain instead of at the 1s cliff", async () => {
+  const start = Date.now()
+  setSystemTime(start)
+  try {
+    let mints = 0
+    const oauth = client(
+      "development",
+      transport(async () => {
+        mints++
+        return scopedTokens({
+          scope: "kilo-api:permission-policy.read",
+          audience: "kilo-api",
+          sid: policySid,
+          org: orgId,
+        })
+      }),
+    )
+    await oauth.policyToken(policyGrant, signal)
+    await oauth.policyToken(policyGrant, signal)
+    expect(mints).toBe(1)
+    setSystemTime(start + 571_000)
+    await oauth.policyToken(policyGrant, signal)
+    expect(mints).toBe(2)
+  } finally {
+    setSystemTime()
+  }
+})
+
+test("a 600s gateway mint keeps its 1s reuse cutoff instead of forcing an early refresh at 20s remaining", async () => {
+  const start = Date.now()
+  setSystemTime(start)
+  try {
+    let mints = 0
+    const oauth = client(
+      "development",
+      transport(async (request) => {
+        if (request.url === issuer + "/token") {
+          mints++
+          if (mints > 1) return Response.json({ error: "temporarily_unavailable" }, { status: 503 })
+          return scopedTokens({ scope: "kilo-gateway:inference", audience: "kilo-gateway" })
+        }
+        return Response.json({ data: [{ id: "model-a" }] })
+      }),
+    )
+    expect(await oauth.models(grant, signal)).toEqual(["model-a"])
+    expect(mints).toBe(1)
+    setSystemTime(start + 580_000)
+    expect(await oauth.models(grant, signal)).toEqual(["model-a"])
+    expect(mints).toBe(1)
+  } finally {
+    setSystemTime()
+  }
+})
+
 test("a personal mint rejects an org-scoped token", async () => {
   const oauth = client(
     "development",
@@ -1298,4 +1352,64 @@ test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-
   const [first, second] = await Promise.all([freshMint, joined])
   expect(calls).toBe(2)
   expect(first.access).toBe(second.access)
+})
+
+test("policy mint maps 401/invalid_scope to denied while still evicting 401 invalid_grant", async () => {
+  let mode: "401" | "invalid_scope" | "401_invalid_grant" | "ok" = "ok"
+  let hits = 0
+  const oauth = client(
+    "development",
+    transport(async () => {
+      hits++
+      if (mode === "401") return new Response("unauthorized", { status: 401 })
+      if (mode === "invalid_scope") return failure("invalid_scope", 400)
+      if (mode === "401_invalid_grant") return failure("invalid_grant", 401)
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+      })
+    }),
+  )
+  // Warm cache first so we can verify 401 + invalid_grant evicts it.
+  await oauth.policy(policyGrant, signal)
+  mode = "401"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /denied organization policy access/)
+  mode = "invalid_scope"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /denied organization policy access/)
+  mode = "401_invalid_grant"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /sign-in is inactive/)
+  // Cache was evicted by 401 + invalid_grant, so a non-fresh policy() call hits /token again instead of serving the evicted bearer.
+  const before = hits
+  mode = "401"
+  await rejects(oauth.policy(policyGrant, signal), /denied organization policy access/)
+  expect(hits).toBe(before + 1)
+})
+
+test("device polling retries after a TransportError network failure and succeeds", async () => {
+  let polls = 0
+  const waits: number[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      if (++polls === 1) throw new TypeError("connection reset")
+      return tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  expect(
+    await oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+  ).toEqual(grant)
+  expect(polls).toBe(2)
+  expect(waits).toEqual([1000, 2000])
 })

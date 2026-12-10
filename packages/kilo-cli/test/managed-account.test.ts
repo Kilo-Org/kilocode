@@ -12,7 +12,15 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, RateLimitError, type Environment, type Grant, type PolicyGrant } from "../src/account/uts"
+import {
+  AccountError,
+  RateLimitError,
+  client as createUtsClient,
+  type Environment,
+  type Grant,
+  type PolicyGrant,
+} from "../src/account/uts"
+import { deviceKey } from "../src/account/managed-shared"
 import { ensurePrivateDirectory } from "../src/account/file-store"
 import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
 import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
@@ -1729,8 +1737,17 @@ test("organizations merges the client context with the local selection", async (
   expect(await account.organization()).toBeNull()
 })
 
-test("policyToken mints for the selected organization and refuses the personal account", async () => {
-  const { store, account } = setup()
+test("policyToken mints for the selected organization, reuses the warm cache without store reads, and refuses the personal account", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const account = createManagedAccount({
+    run: (work) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  })
   const grant = grantFor()
   store.seed({ phase: "active", grant })
   await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
@@ -1740,7 +1757,72 @@ test("policyToken mints for the selected organization and refuses the personal a
   expect(token.access).toBe("fixture-policy-access:" + org)
   expect(token.organization).toBe(org)
   expect(token.origin).toBe("https://profile.test")
+  const warmRuns = runs
+  const warmReads = store.reads
+  const second = await account.policyToken(signal)
+  expect(second.access).toBe(token.access)
+  expect(runs).toBe(warmRuns)
+  expect(store.reads).toBe(warmReads)
   expect(await account.organization()).toBe(org)
+})
+test("organization serves the warm cached handle without the store lock and reloads on a handle change", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const local: LocalAccount = {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  await account.profile(signal)
+  runs = 0
+  store.reads = 0
+  expect(await account.organization()).toBe(org)
+  expect(runs).toBe(0)
+  expect(store.reads).toBe(0)
+  const next = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: next } })
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBe(1)
+  runs = 0
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBe(0)
+})
+
+test("a superseded organization metadata read does not evict a newer warmed session", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  const firstHandle = Promise.withResolvers<Awaited<ReturnType<MemoryStore["metadata"]>>>()
+  let handles = 0
+  const local: LocalAccount = {
+    run: (work) => work(store, fake.oauth),
+    handle: () => {
+      handles++
+      if (handles === 1) return firstHandle.promise
+      return store.metadata()
+    },
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgA } })
+  const staleMeta = await store.metadata()
+  handles = 0
+  const pending = account.organization()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgB } })
+  await account.profile(signal)
+  const sessions = fake.counts.profileSession
+  firstHandle.resolve(staleMeta)
+  expect(await pending).toBe(orgB)
+  await account.profile(signal)
+  expect(fake.counts.profileSession).toBe(sessions)
 })
 
 test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
@@ -1779,4 +1861,91 @@ test("logout revokes the policy grant beside the personal grant", async () => {
   expect(fake.revoked).toContain(policy.refresh)
   expect(store.record).toBeUndefined()
   expect(await account.organization()).toBeNull()
+})
+
+test("policyToken marks UTS 503 and transport failures transient while keeping 403, invalid_scope, and malformed responses non-transient", async () => {
+  const org = randomUUID()
+  const grant: Grant = { ...grantFor(), key: deviceKey() }
+  const policy: PolicyGrant = { ...grantFor(), key: deviceKey(), org }
+  let mode: "503" | "network" | "body_reset" | "403" | "invalid_scope" | "malformed" = "503"
+  const oauth = createUtsClient(
+    "development",
+    async () => {
+      if (mode === "network") throw new TypeError("fetch failed")
+      if (mode === "body_reset")
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError("stream reset"))
+            },
+          }),
+          { status: 200 },
+        )
+      if (mode === "503")
+        return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "1" } })
+      if (mode === "403") return new Response("forbidden", { status: 403 })
+      if (mode === "invalid_scope") return Response.json({ error: "invalid_scope" }, { status: 400 })
+      return Response.json({ unexpected: true }, { status: 200 })
+    },
+    async () => {},
+  )
+  const store = new MemoryStore()
+  store.seed({ phase: "active", grant, policy })
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+
+  mode = "503"
+  const err503 = await account.policyToken(signal).catch((e) => e)
+  expect(err503).toBeInstanceOf(ManagedAccountError)
+  expect(err503).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "network"
+  const errNet = await account.policyToken(signal).catch((e) => e)
+  expect(errNet).toBeInstanceOf(ManagedAccountError)
+  expect(errNet).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "body_reset"
+  const errBody = await account.policyToken(signal).catch((e) => e)
+  expect(errBody).toBeInstanceOf(ManagedAccountError)
+  expect(errBody).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "403"
+  const err403 = await account.policyToken(signal).catch((e) => e)
+  expect(err403).toBeInstanceOf(ManagedAccountError)
+  expect(err403.reason).toBe("denied")
+  expect(err403.transient).toBeUndefined()
+
+  mode = "invalid_scope"
+  const errScope = await account.policyToken(signal).catch((e) => e)
+  expect(errScope).toBeInstanceOf(ManagedAccountError)
+  expect(errScope.reason).toBe("denied")
+  expect(errScope.transient).toBeUndefined()
+
+  mode = "malformed"
+  const errBad = await account.policyToken(signal).catch((e) => e)
+  expect(errBad).toBeInstanceOf(ManagedAccountError)
+  expect(errBad.reason).toBe("unavailable")
+  expect(errBad.transient).toBeUndefined()
+})
+
+test("policyToken forwards { fresh: true } to bypass the cached bearer", async () => {
+  const store = new MemoryStore()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant: grantFor(), policy: { ...grantFor(), org } })
+  const seen: (boolean | undefined)[] = []
+  const oauth = {
+    policyToken: async (_policy: PolicyGrant, _sig: AbortSignal, opts?: { fresh?: boolean }) => {
+      seen.push(opts?.fresh)
+      return { access: opts?.fresh ? "fresh-token" : "cached-token", expiresAt: Date.now() + 60_000, origin: "https://api.test" }
+    },
+  } as unknown as AccountClient
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+  expect((await account.policyToken(signal)).access).toBe("cached-token")
+  expect((await account.policyToken(signal, { fresh: true })).access).toBe("fresh-token")
+  expect(seen).toEqual([undefined, true])
 })

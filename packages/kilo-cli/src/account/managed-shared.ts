@@ -156,7 +156,7 @@ export type ManagedAccount = {
     expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
-  policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>
+  policyToken(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<ManagedPolicyToken>
   autoRoutingToken(
     accountVersion: string,
     purpose: AutoRoutingPurpose,
@@ -179,6 +179,8 @@ export class ManagedAccountError extends Error {
     message?: string,
     /** Why this refusal happened, for the client's fixed copy; never a provider's text. */
     readonly detail?: ManagedDetail,
+    /** Positively identified transient issuer/transport failure (never set on auth refusals or unknown errors). */
+    readonly transient?: boolean,
   ) {
     super(message ?? "Kilo managed account operation failed")
     this.name = "ManagedAccountError"

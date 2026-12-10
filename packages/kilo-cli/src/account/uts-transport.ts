@@ -16,6 +16,8 @@ export class OAuthError extends AccountError {
   }
 }
 
+export class TransportError extends AccountError {}
+
 export function boundedRetry(ms: number) {
   const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
   return Math.min(Math.max(seconds, 1), 600)
@@ -39,9 +41,15 @@ export function checked<S extends z.ZodType>(schema: S, data: unknown): z.output
 }
 
 export async function json(response: Response): Promise<unknown> {
-  return response.json().catch(() => {
-    throw new AccountError("Invalid response from Kilo")
+  const text = await response.text().catch((error: unknown) => {
+    if (error instanceof Error && error.name === "AbortError") throw error
+    throw new TransportError(error instanceof Error ? error.message : "Kilo sign-in transport failed")
   })
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new AccountError("Invalid response from Kilo")
+  }
 }
 
 export function digest(value: string) {
