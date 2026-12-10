@@ -17,7 +17,7 @@ Existing supported v1 keys in `kilo.json(c)` continue to load automatically with
 
 ## File locations and precedence
 
-Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). In a directory root, `kilo.jsonc` wins over `kilo.json`. Inside a project's `.kilo/` directory, `kilo.json` wins over `kilo.jsonc`, and `.kilo/` overrides root files in the same directory.
+Kilo reads JSON or JSONC (JSONC supports comments and trailing commas). In global and project directory roots, `kilo.jsonc` wins over `kilo.json`. Inside a project's `.kilo/` directory and in the managed system directory, `kilo.json` wins over `kilo.jsonc`.
 
 Configuration loads in order from lowest to highest precedence:
 
@@ -25,7 +25,7 @@ Configuration loads in order from lowest to highest precedence:
 |---|---|---|
 | 1 (lowest) | Global directory | `~/.config/kilo/kilo.json(c)` (or `$XDG_CONFIG_HOME/kilo/`, or `KILO_CONFIG_DIR`) |
 | 2 | Explicit config file | Path set in `KILO_CONFIG` |
-| 3 | Project directories | Current directory and each ancestor up to the git worktree root (or filesystem root outside git): `kilo.json(c)` then `.kilo/kilo.json(c)`. Nearer directories win. |
+| 3 | Project directories | Current directory and each ancestor up to the git worktree root (or filesystem root outside git). All direct `kilo.json(c)` files load farthest-to-nearest first, then all `.kilo/kilo.json(c)` files farthest-to-nearest (so `.kilo/` overrides direct files, and nearer files win within each pass). |
 | 4 | Inline JSON | `KILO_CONFIG_CONTENT` |
 | 5 | Managed system policy | `/etc/kilo/kilo.json(c)` (Linux), `/Library/Application Support/kilo/kilo.json(c)` (macOS), `%ProgramData%\kilo\kilo.json(c)` (Windows) |
 | 6 (highest) | macOS MDM preferences | `/Library/Managed Preferences/[<user>/]ai.opencode.managed.plist` |
@@ -145,7 +145,7 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 | Key | Effect |
 |---|---|
 | `indexing` | Configures codebase indexing and `semantic_search` (`enabled`, `provider`, `model`, `vectorStore`: `lancedb` or `qdrant`, search tuning). See [Codebase Indexing](/docs/customize/context/codebase-indexing). |
-| `sandbox` | `{ enabled, network: "allow"\|"deny", writable_paths, allowed_hosts }`. Project config can only enable or tighten restrictions, never weaken global sandbox settings. See [Sandboxing](/docs/getting-started/settings/sandboxing). |
+| `sandbox` | `{ enabled, network: "allow"\|"deny", writable_paths, allowed_hosts }`. Only global config (or `KILO_CONFIG_CONTENT`) can set `writable_paths` and `allowed_hosts`; project configs can only enable the sandbox or tighten `network` to `"deny"`. See [Sandboxing](/docs/getting-started/settings/sandboxing). |
 | `session_sync` | Default on (global config only). Syncs signed-in sessions; manage with `kilo sync status\|enable\|disable\|flush`. |
 | `remote_control` | Allows Kilo Cloud to drive local sessions (also `/remote` or `kilo remote`). |
 | `privacy_mode` | Blurs account email, balance, and team in the TUI. Any `true` in any config enables it. |
@@ -160,7 +160,7 @@ Kilo adds these top-level keys to `kilo.json(c)`:
 
 CLI and TUI preferences live exclusively in `~/.config/kilo/cli.json` (moved with `KILO_CONFIG_DIR`). There is no project-level CLI config.
 
-Common keys include `theme` (`name`, `mode`), `keybinds`, `leader` (default `ctrl+x`), `attention` (notifications and sounds, off by default), `diffs`, `session` (`thinking`, `sidebar`, `scrollbar`), `tabs`, `prompt`, `terminal`, `mini`, `animations`, `mouse`, `cursor`, and terminal `plugins`.
+Common keys include `theme` (`name`, `mode`), `keybinds` (`keybinds.leader` defaults to `ctrl+x`), `leader` (`timeout`, default `2000` ms), `attention` (notifications and sounds, off by default), `diffs`, `session` (`thinking`, `sidebar`, `scrollbar`), `tabs`, `prompt`, `terminal`, `mini`, `animations`, `mouse`, `cursor`, and terminal `plugins`.
 
 Most settings can be toggled interactively via `Ctrl+P` -> **Open settings**; edit `cli.json` directly for custom `keybinds`.
 

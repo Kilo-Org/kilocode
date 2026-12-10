@@ -64,7 +64,8 @@ Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (
   - Model `release_date`, `attachment`, `reasoning`, `temperature`, `experimental`, non-`deprecated` `status`, and boolean `interleaved`
   - Agent `temperature`, `top_p`, and `options` in `request.body` (set sampling options on a model variant under `providers.<id>.models.<model>.variants`)
   - Experimental keys `batch_tool`, `openTelemetry`, `primary_tools`, `continue_loop_on_deny`, and `disable_paste_summary`
-  - `experimental.background_compaction` (background compaction is on by default; set `compaction.background: false` to disable)
+  - Retired Kilo v1 keys `console`, `experimental.semantic_indexing` (use `indexing.enabled`), `experimental.codebase_search`, and `experimental.shared_agent_board` (use top-level `shared_agent_board`)
+- **Removed without warning:** `experimental.background_compaction` (background compaction is on by default in v2; set `compaction.background: false` to disable).
 
 ## Next steps
 

@@ -50,9 +50,11 @@ Within one file, the **last matching statement wins** (put broad `deny` rules fi
 
 1. macOS MDM managed preferences (highest)
 2. System `kilo.json(c)` (`/Library/Application Support/kilo`, `/etc/kilo`, `%ProgramData%\kilo`)
-3. Connected Kilo organization policy
+3. Connected integration or well-known remote policies
 4. Global `~/.config/kilo/kilo.json(c)`
 5. Project `kilo.json(c)` and `.kilo/kilo.json(c)` (lowest)
+
+Separately, signed-in Kilo Cloud organization policies are enforced directly at the permission and provider boundary (failing closed when unverifiable) and cannot be relaxed by user or project configuration.
 
 ### Policy actions
 
@@ -109,7 +111,7 @@ Deny all providers, then allow only your approved provider:
 
 Combine `policies` with Kilo's built-in workstation and cloud guardrails:
 
-- **OS Sandboxing (`sandbox`):** Confines filesystem writes to the workspace and blocks outbound network traffic by default on macOS and Linux. Enable globally in managed config; project configs can only tighten sandbox rules, never disable them or add `allowed_hosts`/`writable_paths`. See [Sandboxing](/docs/getting-started/settings/sandboxing).
+- **OS Sandboxing (`sandbox`):** Confines filesystem writes to the workspace and blocks outbound network traffic by default on macOS and Linux. Managed config can enforce `sandbox: { enabled: true, network: "deny" }` so users and project configs cannot disable it or open network access; `allowed_hosts` and `writable_paths` are only accepted from global config (or `KILO_CONFIG_CONTENT`), never from project config. See [Sandboxing](/docs/getting-started/settings/sandboxing).
 - **Zero-training model filter (`hide_prompt_training_models: true`):** Hides Kilo Gateway models that may train on prompts and denies provider data collection.
 - **Auto-approve guardrail (`auto_approve: false`):** Project configs can turn auto-approve off, never on. Explicit policy denies always take precedence.
 - **Privacy mode (`privacy_mode: true`):** Blurs account email, balance, and team name in the TUI.
