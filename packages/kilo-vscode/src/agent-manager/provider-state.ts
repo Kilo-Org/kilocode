@@ -29,7 +29,7 @@ import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
 
 export interface ProviderStateHost {
-  readonly host: Pick<Host, "getWorktreeLaunch">
+  readonly host?: Pick<Host, "getWorktreeLaunch">
   readonly contexts: ProjectContexts
   readonly panel: PanelContext | undefined
   readonly connection: AgentManagerConnection
@@ -226,7 +226,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     sidebarCollapsed: state.getSidebarCollapsed(),
     reviewDiffStyle: state.getReviewDiffStyle(),
     reviewMarkdownRender: getReviewMarkdownRender(),
-    worktreeLaunch: p.host.getWorktreeLaunch?.(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
     terminals: p.terminalRouter.snapshot(target.id),
     isGitRepo: true,
@@ -269,7 +269,7 @@ export function pushEmptyState(p: ProviderStateHost): void {
     staleWorktreeIds: [],
     reviewDiffStyle: "unified",
     reviewMarkdownRender: getReviewMarkdownRender(),
-    worktreeLaunch: p.host.getWorktreeLaunch?.(),
+    worktreeLaunch: p.host?.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
     terminals: p.terminalRouter.snapshot(projectId),
     isGitRepo: false,

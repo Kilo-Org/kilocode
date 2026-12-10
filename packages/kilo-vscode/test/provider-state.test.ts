@@ -30,4 +30,11 @@ describe("Agent Manager requestState", () => {
     expect(calls).toEqual(["relay", "retryDismissed", "snapshot", "activity", "activity"])
     expect(posted.find((message) => message.type === "agentManager.state")).toMatchObject({ worktreeLaunch: "terminal" })
   })
+
+  it("handles a provider state host without a host reference", async () => {
+    const calls: string[] = []
+    const posted: Parameters<ProviderStateHost["postToWebview"]>[0][] = []
+    await requestState({ ...host(calls, posted), host: undefined })
+    expect(posted.find((message) => message.type === "agentManager.state")).toMatchObject({ worktreeLaunch: undefined })
+  })
 })
