@@ -19,6 +19,8 @@ import {
 } from "../src/agent-manager/provider-lifecycle"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 import { WorktreeManager } from "../src/agent-manager/WorktreeManager"
+import { createMultiVersion } from "../src/agent-manager/provider-multi-version"
+import type { AgentManagerOutMessage } from "../src/agent-manager/types"
 import { fileSessionLocally } from "../src/agent-manager/route-session"
 import { restoreWorktrees } from "../src/agent-manager/state-recovery"
 import { command, start, stop } from "../src/server"
@@ -122,6 +124,55 @@ describe("Agent Manager worktree lifecycle", () => {
   })
 
   const deleteWorktree = async () => deleteLifecycleWorktree(ctx, host, state.getWorktrees()[0]!.id)
+
+  it("reserves all checkouts before touching Git and completes only after surviving versions settle", async () => {
+    const requestId = "am:wave"
+    const messages: AgentManagerOutMessage[] = []
+    const checkouts: string[] = []
+    const sessions: Array<[string, string | undefined, string | undefined]> = []
+    const ready: Array<[string, boolean | undefined, string | undefined]> = []
+    const firstReady = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    host.post = (message) => messages.push(message)
+    host.createOnDisk = async (opts) => {
+      expect(messages[0]).toMatchObject({ status: "creating", total: 4, completed: 0, requestId })
+      expect(opts?.requestId).toBe(requestId)
+      checkouts.push(opts!.checkoutId!)
+      const branch = opts!.branchName!
+      if (branch === "run") throw new Error("checkout failed")
+      const result = { branch, path: path.join(root, branch), parentBranch: "main", startPointSource: "local-branch" as const }
+      return { result, worktree: state.addWorktree({ ...result, groupId: opts!.groupId }) }
+    }
+    host.createSession = async (_dir, branch, _id, _timing, _model, request, group) => {
+      sessions.push([branch, request, group])
+      if (branch === "run_v2") throw new Error("session failed")
+      if (branch === "run_v3") await release.promise
+      return { id: branch } as never
+    }
+    host.notifyReady = (id, _result, _wt, background, request) => {
+      ready.push([id, background, request])
+      firstReady.resolve()
+    }
+    const run = createMultiVersion(ctx, { ...host, promptName: () => {}, error: () => {} },
+      { type: "agentManager.createMultiVersion", branchName: "run", requestId, versions: 4 })
+    try {
+      await firstReady.promise
+      expect(messages.some((msg) => msg.type === "agentManager.multiVersionProgress" && msg.status === "done")).toBe(false)
+    } finally {
+      release.resolve()
+      await run
+    }
+    const start = messages[0]!
+    if (start.type !== "agentManager.multiVersionProgress") throw new Error("missing reservations")
+    expect(new Set(checkouts).size).toBe(4)
+    expect(start.pending?.map((row) => row.checkoutId)).toEqual(checkouts)
+    expect(start.groupId).toBeDefined()
+    expect(sessions).toEqual(["run_v2", "run_v3", "run_v4"].map((branch) => [branch, requestId, start.groupId]))
+    expect(ready).toEqual([["run_v4", false, requestId], ["run_v3", true, requestId]])
+    const errors = messages.filter((msg) => msg.type === "agentManager.worktreeSetup" && msg.status === "error")
+    expect(errors).toMatchObject(checkouts.slice(0, 2).map((checkoutId) => ({ checkoutId, requestId, groupId: start.groupId })))
+    expect(messages.at(-1)).toMatchObject({ status: "done", completed: 2, total: 4, requestId, groupId: start.groupId })
+  })
 
   it("does not create the session until the setup script finishes", async () => {
     await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))

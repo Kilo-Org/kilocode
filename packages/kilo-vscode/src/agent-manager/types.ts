@@ -8,12 +8,16 @@
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type {
+  AgentManagerMultiVersionProgressMessage,
+  AgentManagerWorktreeSetupMessage,
+} from "../shared/worktree-setup"
 import type { BrowserElement } from "../services/browser-automation"
 import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../shared/browser-stream"
@@ -29,6 +33,7 @@ import type { TerminalFont } from "./terminal-font"
 import type { TerminalLayoutRequest, TerminalPlacement, TerminalSnapshot, TerminalSocketRequest } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
+import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
 import type {
   ActivateSelectionIn,
   SelectionActivatedMessage,
@@ -164,20 +169,6 @@ interface LocalStatsMessage {
   /** Owning project, when available. */
   projectId?: string
   stats: LocalStats
-}
-
-interface WorktreeSetupMessage {
-  type: "agentManager.worktreeSetup"
-  /** Owning project, when available. */
-  projectId?: string
-  /** Quick-create request this message belongs to, when it reports one. */
-  requestId?: string
-  status: "creating" | "starting" | "ready" | "error"
-  message: string
-  sessionId?: string
-  branch?: string
-  worktreeId?: string
-  errorCode?: WorktreeSetupErrorCode
 }
 
 interface StateMessage {
@@ -342,16 +333,6 @@ interface SessionClosedMessage {
   sessionId: string
 }
 
-interface MultiVersionProgressMessage {
-  type: "agentManager.multiVersionProgress"
-  /** Owning project, when available. */
-  projectId?: string
-  status: "creating" | "done"
-  total: number
-  completed: number
-  groupId?: string
-}
-
 interface SetSessionModelMessage {
   type: "agentManager.setSessionModel"
   /** Owning project, when available. */
@@ -393,11 +374,6 @@ interface ImportResultMessage {
   success: boolean
   message: string
   errorCode?: WorktreeSetupErrorCode
-}
-
-interface KeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
 }
 
 interface CaffeinationMessage {
@@ -533,10 +509,6 @@ interface CommentReactionResultMessage {
   error?: string
 }
 
-interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
-}
-
 interface BrowserInspectionMessage {
   type: "agentManager.browserInspection"
   error?: string
@@ -601,7 +573,7 @@ export type AgentManagerOutMessage =
   | WorktreeActivityMessage
   | WorktreeStatsMessage
   | LocalStatsMessage
-  | WorktreeSetupMessage
+  | AgentManagerWorktreeSetupMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -611,12 +583,12 @@ export type AgentManagerOutMessage =
   | SessionAddedMessage
   | SessionForkedMessage
   | SessionClosedMessage
-  | MultiVersionProgressMessage
+  | AgentManagerMultiVersionProgressMessage
   | SetSessionModelMessage
   | SendInitialMessage
   | BranchesMessage
   | ImportResultMessage
-  | KeybindingsMessage
+  | AgentManagerKeybindingsMessage
   | CaffeinationMessage
   | RepoInfoMessage
   | ApplyWorktreeDiffResultMessage
@@ -866,6 +838,7 @@ interface CreateMultiVersionIn {
   baseBranch?: string
   branchName?: string
   modelAllocations?: Array<{ providerID: string; modelID: string; count: number; variant?: string }>
+  requestId?: string
 }
 
 interface RenameWorktreeIn {

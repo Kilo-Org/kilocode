@@ -242,6 +242,47 @@ describe("PtyRelay", () => {
     expect(test.tickets).toEqual([])
   })
 
+  it("distinguishes an expired PTY from a ticket-service outage", async () => {
+    const test = harness({
+      hold: async (ptyID) => {
+        if (ptyID === "pty-1") throw { _tag: "PtyNotFoundError", ptyID }
+        throw new Error("offline")
+      },
+    })
+    for (const id of ["1", "2"]) {
+      post(test.relay, { type: "agentManager.terminal.socket.open", socketId: id, terminalId: `terminal-${id}` })
+    }
+    await until(() => test.messages.length === 2)
+    expect(test.messages).toContainEqual({
+      type: "agentManager.terminal.socket.closed",
+      socketId: "1",
+      code: 4404,
+      reason: "session exited",
+    })
+    expect(test.messages).toContainEqual({
+      type: "agentManager.terminal.socket.closed",
+      socketId: "2",
+      code: 4500,
+      reason: "Terminal socket could not start",
+    })
+  })
+
+  it("normalizes the server's gone-PTY wording into the tab's reason", async () => {
+    const test = harness()
+    post(test.relay, { type: "agentManager.terminal.socket.open", socketId: "s1", terminalId: "terminal-1" })
+    await until(() => clients.length === 1)
+
+    clients[0]!.close(4404, "session not found")
+    await until(() => test.messages.some((message) => message.type === "agentManager.terminal.socket.closed"))
+    expect(test.messages.at(-1)).toEqual({
+      type: "agentManager.terminal.socket.closed",
+      socketId: "s1",
+      code: 4404,
+      reason: "session exited",
+    })
+    test.relay.dispose()
+  })
+
   it("ignores send and close for unknown sockets and does not handle other messages", () => {
     const test = harness()
     post(test.relay, { type: "agentManager.terminal.socket.send", socketId: "missing", data: "x" })

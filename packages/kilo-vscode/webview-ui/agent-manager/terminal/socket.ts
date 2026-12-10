@@ -7,6 +7,7 @@
  * `readyState`, `send`, `close` and the `on*` handlers. Binary frames are always delivered as array buffers.
  */
 
+import { PTY_GONE } from "../../../src/agent-manager/pty-close"
 import type { InMessage, VSCodeContext } from "../v2/bridge"
 
 /** The Agent Manager channel of `useBridge`, narrowed to what the socket needs. */
@@ -95,9 +96,6 @@ export class TerminalSocket {
     this.onclose?.({ code, reason })
   }
 }
-
-/** Close codes that mean the stream ended on purpose rather than because the connection failed. */
-export const PTY_GONE = 4404
 
 function abnormal(code: number) {
   return code !== 1000 && code !== 1005 && code !== PTY_GONE

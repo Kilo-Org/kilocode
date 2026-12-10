@@ -106,7 +106,7 @@ export function renderTerminalTab(deps: TerminalTabRenderDeps): JSX.Element {
  */
 export function renderTerminalLayer(props: {
   state: TerminalStateControls
-  onFocusPrompt: () => void
+  focusOnActivate: () => boolean
   onFocusChange?: (focused: boolean) => void
 }): JSX.Element {
   const layerActive = () => props.state.activeId() !== undefined
@@ -126,10 +126,10 @@ export function renderTerminalLayer(props: {
                     restartable={term.kind === undefined}
                     restored={term.restored}
                     active={visible()}
+                    focusOnActivate={props.focusOnActivate()}
                     focusSerial={focusSerial(props.state, term.id)}
                     font={term.font}
                     onFocusChange={focus(props.state, term.id, props.onFocusChange)}
-                    onFocusPrompt={props.onFocusPrompt}
                     onTitleChange={(title) => props.state.setTitle(term.id, title)}
                     onActivityChange={(state) => props.state.setActivity(term.id, state)}
                   />
@@ -158,7 +158,6 @@ export function renderSideTerminalLayer(props: {
   state: TerminalStateControls
   contextKey: Accessor<string>
   visible: Accessor<boolean>
-  onFocusPrompt: () => void
   onFocusChange?: (focused: boolean) => void
 }): JSX.Element {
   return (
@@ -183,7 +182,6 @@ export function renderSideTerminalLayer(props: {
                   restored={term.restored}
                   pending={term.pending === true}
                   onFocusChange={focus(props.state, term.id, props.onFocusChange)}
-                  onFocusPrompt={props.onFocusPrompt}
                   onTitleChange={(title) => props.state.setTitle(term.id, title)}
                   onActivityChange={(state) => props.state.setActivity(term.id, state)}
                 />

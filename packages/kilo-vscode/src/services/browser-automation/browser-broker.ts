@@ -163,7 +163,7 @@ export class BrowserBroker {
   private readonly entries = new Map<string, Entry>()
   private readonly pending = new Map<string, Promise<unknown>>()
   private readonly claims = new Map<string, BrowserOwner>()
-  private readonly listeners = new Set<(state: BrowserState) => void>()
+  private readonly listeners = new Set<(state: BrowserState, reveal: boolean) => void>()
   private readonly viewers = new Set<(frame: BrowserFrame & Pick<BrowserRoute, "sessionId" | "projectId">) => void>()
   private readonly pointers = new Set<(cursor: BrowserCursor & Pick<BrowserRoute, "sessionId" | "projectId">) => void>()
   private readonly token = randomBytes(32).toString("hex")
@@ -309,7 +309,7 @@ export class BrowserBroker {
     return owner.approve(route, url)
   }
 
-  subscribe(listener: (state: BrowserState) => void): () => void {
+  subscribe(listener: (state: BrowserState, reveal: boolean) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
@@ -975,7 +975,7 @@ export class BrowserBroker {
     entry.state.frameError = undefined
     entry.state.errors = 0
     entry.state.logs = []
-    this.emit(entry.state)
+    this.emit(entry.state, true)
     try {
       const response = reload
         ? await entry.page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 })
@@ -1134,14 +1134,14 @@ export class BrowserBroker {
     return { ...state, logs: state.logs ? [...state.logs] : undefined }
   }
 
-  private emit(state: BrowserState): void {
+  private emit(state: BrowserState, reveal = false): void {
     if (state.status !== "closed") {
       if (this.closed) return
       const entry = this.entries.get(this.key(state.sessionId, state.projectId))
       if (!entry || entry.browserId !== state.browserId) return
     }
     const next = this.copy(state)
-    for (const listener of this.listeners) listener(next)
+    for (const listener of this.listeners) listener(next, reveal)
   }
 
   private authorized(req: IncomingMessage): boolean {

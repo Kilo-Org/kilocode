@@ -1,7 +1,8 @@
 import type { Terminal } from "ghostty-web"
+import { PTY_GONE, shellEnded, type CloseEvent } from "../../../src/agent-manager/pty-close"
 import type { VSCodeContext } from "../v2/bridge"
 import { createInputBuffer, createReplayGate, type createWriteBatcher } from "./replay"
-import { PTY_GONE, TerminalSocket } from "./socket"
+import { TerminalSocket } from "./socket"
 import type { ScriptTerminalStatus } from "./state"
 
 export type Recovery = "ended" | "retry"
@@ -91,7 +92,8 @@ export function createTerminalConnection(opts: {
     if (props.restartable) input.add(data, reply)
   }
 
-  const disconnected = (code: number) => {
+  const disconnected = (event: CloseEvent) => {
+    const { code } = event
     ws = undefined
     clearTimeout(deadline)
     // Parse any live output whose cursor was counted before reconnecting.
@@ -100,12 +102,11 @@ export function createTerminalConnection(opts: {
     batcher.flush()
     socketEnded = true
     opts.clearActivity()
-    if (props.restartable && code === PTY_GONE) {
+    if (code === PTY_GONE) {
       input.clear()
-      update("ended")
-      return
+      if (props.restartable && shellEnded(event)) return update("ended")
     }
-    if (props.restartable || (attempt === 0 && cursor === 0 && code !== PTY_GONE && code !== 1000)) {
+    if (code !== PTY_GONE && (props.restartable || (attempt === 0 && cursor === 0 && code !== 1000))) {
       const delay = retries[attempt++]
       if (delay === undefined) return update("retry")
       retry = setTimeout(open, delay)
@@ -125,7 +126,7 @@ export function createTerminalConnection(opts: {
     ws = next
     const abandon = () => {
       next.detach(4009, "terminal replay unavailable")
-      disconnected(4009)
+      disconnected({ code: 4009, reason: "terminal replay unavailable" })
     }
     deadline = setTimeout(abandon, 10_000)
     next.onmessage = ({ data }) => {
@@ -144,8 +145,8 @@ export function createTerminalConnection(opts: {
       cursor += typeof chunk === "string" ? chunk.length : text.decode(chunk).length
       if (opts.shouldFlushEcho(chunk.length)) batcher.flush()
     }
-    next.onclose = ({ code }) => {
-      if (ws === next && !opts.isClosed()) disconnected(code)
+    next.onclose = (event) => {
+      if (ws === next && !opts.isClosed()) disconnected(event)
     }
   }
 

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { PTY_EXITED, PTY_GONE, TERMINAL_UNAVAILABLE } from "../src/agent-manager/pty-close"
 import { createTerminalConnection } from "../webview-ui/agent-manager/terminal/connection"
 import { createWriteBatcher } from "../webview-ui/agent-manager/terminal/replay"
 import type { InMessage, OutMessage } from "../webview-ui/agent-manager/v2/bridge"
@@ -6,7 +7,7 @@ import type { InMessage, OutMessage } from "../webview-ui/agent-manager/v2/bridg
 const openType = "agentManager.terminal.socket.open"
 const sendType = "agentManager.terminal.socket.send"
 
-function fixture() {
+function fixture(restartable = true) {
   const messages: OutMessage[] = []
   const output: (string | Uint8Array)[] = []
   const listeners = new Set<(message: InMessage) => void>()
@@ -23,7 +24,7 @@ function fixture() {
   }, () => 1, () => {})
   const controller = createTerminalConnection({
     term,
-    props: { terminalId: "terminal:stable", restartable: true },
+    props: { terminalId: "terminal:stable", restartable },
     vscode: {
       postMessage: (message) => {
         messages.push(message)
@@ -53,7 +54,8 @@ function fixture() {
       emit({ type: "agentManager.terminal.socket.message", socketId, data }),
     boundary: (socketId: string, cursor: number) =>
       emit({ type: "agentManager.terminal.socket.message", socketId, data: new TextEncoder().encode(`\0{"cursor":${cursor}}`) }),
-    closed: (socketId: string, code: number) => emit({ type: "agentManager.terminal.socket.closed", socketId, code, reason: "" }),
+    closed: (socketId: string, code: number, reason = "") =>
+      emit({ type: "agentManager.terminal.socket.closed", socketId, code, reason }),
     sent: () => messages.filter((msg) => msg.type === sendType).map((msg) => msg.data),
   }
 }
@@ -96,7 +98,7 @@ test("confirmed missing PTY drops queued input; only an explicit action starts f
     f.controller.open()
     const { socketId } = await first
     f.controller.send("old input")
-    f.closed(socketId, 4404)
+    f.closed(socketId, PTY_GONE, PTY_EXITED)
     f.controller.send("input while ended")
     expect(f.messages.map((m) => m.type)).toEqual([openType])
     f.controller.recover()
@@ -110,6 +112,42 @@ test("confirmed missing PTY drops queued input; only an explicit action starts f
     f.boundary(again.socketId, 0)
     f.controller.send("new input")
     expect(f.sent()).toEqual(["new input"])
+  } finally {
+    f.controller.dispose()
+  }
+})
+
+test("clean socket close retries the PTY and asks before replacing a shell that has exited", async () => {
+  const f = fixture()
+  try {
+    const first = f.next()
+    f.controller.open()
+    const { socketId } = await first
+    f.opened(socketId)
+    f.boundary(socketId, 3)
+    const retry = f.next()
+    f.closed(socketId, 1000)
+    f.controller.send("not for the replacement")
+    const again = await retry
+    expect(again).toMatchObject({ terminalId: "terminal:stable", cursor: 3 })
+    f.closed(again.socketId, PTY_GONE, PTY_EXITED)
+    expect(f.messages.map((msg) => msg.type)).toEqual([openType, openType])
+    f.controller.recover()
+    expect(f.messages.at(-1)?.type).toBe("agentManager.terminal.restart")
+  } finally {
+    f.controller.dispose()
+  }
+})
+
+test.each([TERMINAL_UNAVAILABLE, PTY_EXITED])("does not offer a replacement for %s without an owned shell tab", async (reason) => {
+  const f = fixture(reason === TERMINAL_UNAVAILABLE)
+  try {
+    const first = f.next()
+    f.controller.open()
+    f.closed((await first).socketId, PTY_GONE, reason)
+    f.controller.send("type")
+    f.controller.recover()
+    expect(f.messages.map((msg) => msg.type)).toEqual([openType])
   } finally {
     f.controller.dispose()
   }
