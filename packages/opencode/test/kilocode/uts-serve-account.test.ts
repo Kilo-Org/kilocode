@@ -15,6 +15,7 @@ import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { Effect, Fiber, Layer } from "effect"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
+import { managedAccountOperation } from "../../src/kilocode/account/http"
 import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
 import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
 import { Session } from "../../src/session/session"
@@ -562,6 +563,38 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   await account.logout()
   expect(events).toEqual(["enrolling", "device", "verifying", "active", "revoking", "revoke"])
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
+})
+
+const grantLimitRefusal = "Kilo device sign-in was refused: too many grants; disconnect an existing sign-in and retry"
+
+test("a denied enrollment reports the issuer's refusal text to every callback for that attempt", async () => {
+  const { account, issued } = fixture()
+  const challenge = await account.start("device")
+  const completed = account.complete(challenge.attemptID)
+  issued.reject(new AccountError(grantLimitRefusal, "denied"))
+  await rejects(completed, { reason: "denied", message: grantLimitRefusal })
+  await rejects(account.complete(challenge.attemptID), { reason: "denied", message: grantLimitRefusal })
+  expect(await account.read()).toEqual({ state: { state: "failed", reason: "denied" } })
+})
+
+test("the managed account wire carries refusal text only for a denial", async () => {
+  const denied = await Effect.runPromise(
+    Effect.flip(
+      managedAccountOperation(async () => {
+        throw new AccountError(grantLimitRefusal, "denied")
+      }),
+    ),
+  )
+  expect(denied).toMatchObject({ error: "denied", message: grantLimitRefusal })
+  const unavailable = await Effect.runPromise(
+    Effect.flip(
+      managedAccountOperation(async () => {
+        throw new AccountError("private issuer diagnostic", "unavailable")
+      }),
+    ),
+  )
+  expect(unavailable.error).toBe("unavailable")
+  expect(Object.hasOwn(unavailable, "message")).toBe(false)
 })
 
 test.each(["logout", "replace"] as const)("retires a held hosted response and open stream on %s", async (action) => {
