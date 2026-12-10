@@ -1272,6 +1272,103 @@ describe("organization permission policy", () => {
     ),
   )
 
+  it.live("reloads providers when an out-of-band transform ran during expiry before a successful renewal settles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const start = Date.now()
+        setSystemTime(start)
+        const directory = `/tmp/kilo-org-policy-oob-${crypto.randomUUID()}`
+        const scheduled: (() => void)[] = []
+        const realSetTimeout = globalThis.setTimeout
+        const realClearTimeout = globalThis.clearTimeout
+        const fakeTimers = new Set<object>()
+        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
+            scheduled.push(fn)
+            const handle = { unref() {} }
+            fakeTimers.add(handle)
+            return handle as unknown as ReturnType<typeof setTimeout>
+          }
+          return realSetTimeout(fn, ms)
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+          realClearTimeout(id)
+        }) as typeof clearTimeout
+        let hits = 0
+        const entered = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<void>()
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            entered.resolve()
+            await gate.promise
+            return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+          },
+        })
+        try {
+          let reloads = 0
+          let transform: ((editor: never) => void) | undefined
+          const ctx = {
+            location: { directory },
+            provider: {
+              transform: (fn: (editor: never) => void) => {
+                transform = fn
+                return Effect.void
+              },
+              reload: () => Effect.sync(() => reloads++),
+            },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 600_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
+          setSystemTime(start + 270_000)
+          scheduled.shift()?.()
+          yield* Effect.promise(() => entered.promise)
+          // Cross expiry and run an out-of-band provider transform (e.g. catalog refresh) removing BYOK.
+          setSystemTime(start + 301_000)
+          const removed: string[] = []
+          transform?.({
+            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
+            remove: (id: string) => removed.push(id),
+          } as never)
+          expect(removed).toEqual(["openai"])
+          const baseline = reloads
+          gate.resolve()
+          const settled = yield* Effect.promise(() => renewed.promise)
+          unsub()
+          expect(settled).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          globalThis.setTimeout = realSetTimeout
+          globalThis.clearTimeout = realClearTimeout
+          setSystemTime()
+          gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
   it.live("publishes to subscribers and reports an unsettled policy as undefined", () =>
     Effect.scoped(
       Effect.gen(function* () {

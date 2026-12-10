@@ -499,6 +499,13 @@ export function client(
         if (error.status === 403 || error.code === "invalid_target")
           throw new AccountError("Kilo refused auto-routing access for this account")
       }
+      if (
+        path === "policy" &&
+        error instanceof OAuthError &&
+        (error.status === 401 || error.status === 403 || error.code === "invalid_scope" || error.code === "invalid_target")
+      ) {
+        throw new AccountError("Kilo denied organization policy access for this account")
+      }
       if (error instanceof OAuthError && error.code === "invalid_grant") {
         evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")

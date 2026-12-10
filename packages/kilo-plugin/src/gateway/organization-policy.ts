@@ -261,7 +261,6 @@ function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
 }
 
 const TRANSIENT_MINT: Readonly<Record<string, true>> = {
-  unavailable: true,
   rate_limited: true,
   account_busy: true,
 }
@@ -530,7 +529,15 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       Effect.gen(function* () {
         if (closed || gen !== generation || current !== scheduled) return
         if (outcome.snapshot.state !== "unavailable") {
-          yield* publish(outcome.snapshot)
+          const still = yield* stillLive(scheduled.organizationID, scheduled.accountVersion)
+          if (closed || gen !== generation || current !== scheduled) return
+          const valid =
+            still &&
+            (outcome.snapshot.state === "personal" ||
+              outcome.snapshot.expiresAt === undefined ||
+              Date.now() < outcome.snapshot.expiresAt)
+          if (valid) yield* publish(outcome.snapshot)
+          else yield* publish({ state: "unavailable", organizationID: scheduled.organizationID, accountVersion: scheduled.accountVersion })
           return
         }
         const expired = scheduled.expiresAt === undefined || Date.now() >= scheduled.expiresAt
@@ -622,7 +629,9 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // Gateway may serve inference (v1 `managed-inference.ts`): every non-Kilo provider leaves the inventory,
     // and `publish` reloads providers synchronously on every state change so none can serve in between.
     yield* ctx.provider.transform((editor) => {
-      if (!byokBlocked(current)) return
+      const blocked = byokBlocked(current)
+      appliedByokBlocked = blocked
+      if (!blocked) return
       for (const record of editor.list()) {
         if (record.provider.id !== "kilo") editor.remove(record.provider.id)
       }
