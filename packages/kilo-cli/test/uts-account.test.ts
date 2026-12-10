@@ -1353,3 +1353,63 @@ test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-
   expect(calls).toBe(2)
   expect(first.access).toBe(second.access)
 })
+
+test("policy mint maps 401/invalid_scope to denied while still evicting 401 invalid_grant", async () => {
+  let mode: "401" | "invalid_scope" | "401_invalid_grant" | "ok" = "ok"
+  let hits = 0
+  const oauth = client(
+    "development",
+    transport(async () => {
+      hits++
+      if (mode === "401") return new Response("unauthorized", { status: 401 })
+      if (mode === "invalid_scope") return failure("invalid_scope", 400)
+      if (mode === "401_invalid_grant") return failure("invalid_grant", 401)
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+      })
+    }),
+  )
+  // Warm cache first so we can verify 401 + invalid_grant evicts it.
+  await oauth.policy(policyGrant, signal)
+  mode = "401"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /denied organization policy access/)
+  mode = "invalid_scope"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /denied organization policy access/)
+  mode = "401_invalid_grant"
+  await rejects(oauth.policy(policyGrant, signal, { fresh: true }), /sign-in is inactive/)
+  // Cache was evicted by 401 + invalid_grant, so a non-fresh policy() call hits /token again instead of serving the evicted bearer.
+  const before = hits
+  mode = "401"
+  await rejects(oauth.policy(policyGrant, signal), /denied organization policy access/)
+  expect(hits).toBe(before + 1)
+})
+
+test("device polling retries after a TransportError network failure and succeeds", async () => {
+  let polls = 0
+  const waits: number[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      if (++polls === 1) throw new TypeError("connection reset")
+      return tokens(grant.refresh)
+    }),
+    async (ms) => {
+      waits.push(ms)
+    },
+  )
+  expect(
+    await oauth.acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    ),
+  ).toEqual(grant)
+  expect(polls).toBe(2)
+  expect(waits).toEqual([1000, 2000])
+})

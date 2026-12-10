@@ -1737,8 +1737,17 @@ test("organizations merges the client context with the local selection", async (
   expect(await account.organization()).toBeNull()
 })
 
-test("policyToken mints for the selected organization and refuses the personal account", async () => {
-  const { store, account } = setup()
+test("policyToken mints for the selected organization, reuses the warm cache without store reads, and refuses the personal account", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const account = createManagedAccount({
+    run: (work) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  })
   const grant = grantFor()
   store.seed({ phase: "active", grant })
   await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
@@ -1748,6 +1757,12 @@ test("policyToken mints for the selected organization and refuses the personal a
   expect(token.access).toBe("fixture-policy-access:" + org)
   expect(token.organization).toBe(org)
   expect(token.origin).toBe("https://profile.test")
+  const warmRuns = runs
+  const warmReads = store.reads
+  const second = await account.policyToken(signal)
+  expect(second.access).toBe(token.access)
+  expect(runs).toBe(warmRuns)
+  expect(store.reads).toBe(warmReads)
   expect(await account.organization()).toBe(org)
 })
 test("organization serves the warm cached handle without the store lock and reloads on a handle change", async () => {

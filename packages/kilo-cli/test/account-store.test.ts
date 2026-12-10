@@ -533,3 +533,33 @@ test("does not leave an unpublished file when the credential write fails after o
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention and succeeds once released", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-account-lock-retry-"))
+  const keys = memoryKeyring()
+  try {
+    const grant = grantFor()
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
+    const blocker = new Database(join(dir, "account.db"))
+    try {
+      blocker.run("BEGIN IMMEDIATE")
+      // Real SQLite BEGIN IMMEDIATE contention across two connections requires real elapsed time for the async retry loop.
+      const timer = setTimeout(() => blocker.run("COMMIT"), 120)
+      try {
+        const read = await withAccountStore(dir, "development", (store) => store.read(), keys.factory)
+        expect(read).toEqual({ phase: "active", grant })
+      } finally {
+        clearTimeout(timer)
+      }
+    } finally {
+      try {
+        blocker.run("ROLLBACK")
+      } catch {
+        // Already committed above.
+      }
+      blocker.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

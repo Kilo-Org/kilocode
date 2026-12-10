@@ -1085,29 +1085,49 @@ describe("organization permission policy", () => {
     ),
   )
 
+  function captureRenewalTimers() {
+    const start = Date.now()
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    const pending: { fn: () => void; ms: number }[] = []
+    const fakeTimers = new Set<object>()
+    setSystemTime(start)
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      if (typeof ms === "number" && ms >= 1_000 && new Error().stack?.includes("organization-policy")) {
+        pending.push({ fn, ms })
+        const handle = { unref() {} }
+        fakeTimers.add(handle)
+        return handle as unknown as ReturnType<typeof setTimeout>
+      }
+      return realSetTimeout(fn, ms)
+    }) as typeof setTimeout
+    globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+      if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+      realClearTimeout(id)
+    }) as typeof clearTimeout
+    return {
+      start,
+      pending,
+      fireNext() {
+        const next = pending.shift()
+        expect(next).toBeDefined()
+        setSystemTime(Date.now() + next!.ms)
+        next!.fn()
+        return next!.ms
+      },
+      [Symbol.dispose]() {
+        globalThis.setTimeout = realSetTimeout
+        globalThis.clearTimeout = realClearTimeout
+        setSystemTime()
+      },
+    }
+  }
+
   it.live("refreshes a verified policy before expiry without dropping BYOK, keeps valid policy on transient error, and fails closed on 401", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const start = Date.now()
-        setSystemTime(start)
+        using timers = captureRenewalTimers()
         const directory = `/tmp/kilo-org-policy-refresh-${crypto.randomUUID()}`
-        const scheduled: (() => void)[] = []
-        const realSetTimeout = globalThis.setTimeout
-        const realClearTimeout = globalThis.clearTimeout
-        const fakeTimers = new Set<object>()
-        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 10_000 && ms <= 280_000) {
-            scheduled.push(fn)
-            const handle = { unref() {} }
-            fakeTimers.add(handle)
-            return handle as unknown as ReturnType<typeof setTimeout>
-          }
-          return realSetTimeout(fn, ms)
-        }) as typeof setTimeout
-        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
-          realClearTimeout(id)
-        }) as typeof clearTimeout
         let hits = 0
         let statusAfterThird = 0
         const thirdSettled = Promise.withResolvers<void>()
@@ -1153,72 +1173,49 @@ describe("organization permission policy", () => {
           )
           const initial = organizationPolicySnapshot(directory)
           expect(initial).toMatchObject({ state: "active", organizationID: orgA })
-          expect(scheduled.length).toBe(1)
+          expect(timers.pending.length).toBe(1)
           const baseline = reloads
 
-          // 1. Pre-expiry renewal extends expiresAt without reloading/evicting BYOK providers.
+          // 1. Pre-expiry renewal advances expiresAt without dropping BYOK or reloading providers.
           const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
           const unsubRenew = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
-          setSystemTime(start + 270_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           const next = yield* Effect.promise(() => renewed.promise)
           unsubRenew()
           expect(next).toMatchObject({ state: "active", organizationID: orgA })
           if (initial.state !== "active" || next.state !== "active") throw new Error("expected active")
           expect(next.expiresAt!).toBeGreaterThan(initial.expiresAt!)
           expect(reloads).toBe(baseline)
-          expect(scheduled.length).toBe(1)
+          expect(timers.pending.length).toBe(1)
 
           // 2. Transient 500 before expiry preserves the still-valid snapshot and rearms a bounded retry timer.
-          setSystemTime(start + 540_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           yield* Effect.promise(() => thirdSettled.promise)
           yield* refreshOrganizationPolicy(directory)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           expect(reloads).toBe(baseline)
-          expect(scheduled.length).toBe(1)
+          expect(timers.pending.length).toBe(1)
 
           // 3. Rearmed retry hitting definitive 401 before expiry fails closed immediately and reloads providers.
           const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
           const unsubDenied = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
-          scheduled.shift()?.()
+          timers.fireNext()
           const blocked = yield* Effect.promise(() => denied.promise)
           unsubDenied()
           expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
           expect(reloads).toBeGreaterThan(baseline)
         } finally {
-          globalThis.setTimeout = realSetTimeout
-          globalThis.clearTimeout = realClearTimeout
-          setSystemTime()
           server.stop(true)
         }
       }),
     ),
   )
 
-  it.live("fails closed immediately when pre-expiry renewal hits an inactive policy grant", () =>
+  it.live("keeps a valid policy and rearms retry when pre-expiry renewal mint hits transient account_busy, then fails closed on inactive", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const start = Date.now()
-        setSystemTime(start)
+        using timers = captureRenewalTimers()
         const directory = `/tmp/kilo-org-policy-revoked-${crypto.randomUUID()}`
-        const scheduled: (() => void)[] = []
-        const realSetTimeout = globalThis.setTimeout
-        const realClearTimeout = globalThis.clearTimeout
-        const fakeTimers = new Set<object>()
-        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
-            scheduled.push(fn)
-            const handle = { unref() {} }
-            fakeTimers.add(handle)
-            return handle as unknown as ReturnType<typeof setTimeout>
-          }
-          return realSetTimeout(fn, ms)
-        }) as typeof setTimeout
-        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
-          realClearTimeout(id)
-        }) as typeof clearTimeout
         const server = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
@@ -1227,6 +1224,7 @@ describe("organization permission policy", () => {
         try {
           let mints = 0
           let reloads = 0
+          const busyChecked = Promise.withResolvers<void>()
           const ctx = {
             location: { directory },
             provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
@@ -1235,11 +1233,15 @@ describe("organization permission policy", () => {
             event: { subscribe: () => Stream.never },
           }
           const account = controller({
-            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            status: async () => {
+              if (mints === 2) busyChecked.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
             organization: async () => orgA,
             policyToken: async () => {
               mints++
-              if (mints > 1) throw Object.assign(new Error("revoked"), { reason: "inactive" })
+              if (mints === 2) throw Object.assign(new Error("busy"), { reason: "account_busy" })
+              if (mints > 2) throw Object.assign(new Error("revoked"), { reason: "inactive" })
               return {
                 access: "policy-read-token",
                 expiresAt: Date.now() + 600_000,
@@ -1254,18 +1256,22 @@ describe("organization permission policy", () => {
           )
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           const baseline = reloads
+          // Transient account_busy mint preserves the unexpired snapshot and rearms retry.
+          timers.fireNext()
+          yield* Effect.promise(() => busyChecked.promise)
+          yield* refreshOrganizationPolicy(directory)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(reloads).toBe(baseline)
+          expect(timers.pending.length).toBe(1)
+          // Definitive inactive mint on the rearmed retry fails closed immediately.
           const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
           const unsub = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
-          setSystemTime(start + 270_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           const blocked = yield* Effect.promise(() => denied.promise)
           unsub()
           expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
           expect(reloads).toBeGreaterThan(baseline)
         } finally {
-          globalThis.setTimeout = realSetTimeout
-          globalThis.clearTimeout = realClearTimeout
-          setSystemTime()
           server.stop(true)
         }
       }),
@@ -1275,26 +1281,8 @@ describe("organization permission policy", () => {
   it.live("reloads providers when an out-of-band transform ran during expiry before a successful renewal settles", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const start = Date.now()
-        setSystemTime(start)
+        using timers = captureRenewalTimers()
         const directory = `/tmp/kilo-org-policy-oob-${crypto.randomUUID()}`
-        const scheduled: (() => void)[] = []
-        const realSetTimeout = globalThis.setTimeout
-        const realClearTimeout = globalThis.clearTimeout
-        const fakeTimers = new Set<object>()
-        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
-            scheduled.push(fn)
-            const handle = { unref() {} }
-            fakeTimers.add(handle)
-            return handle as unknown as ReturnType<typeof setTimeout>
-          }
-          return realSetTimeout(fn, ms)
-        }) as typeof setTimeout
-        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
-          realClearTimeout(id)
-        }) as typeof clearTimeout
         let hits = 0
         const entered = Promise.withResolvers<void>()
         const gate = Promise.withResolvers<void>()
@@ -1341,11 +1329,12 @@ describe("organization permission policy", () => {
           )
           const renewed = Promise.withResolvers<OrganizationPolicySnapshot>()
           const unsub = subscribeOrganizationPolicy(directory, (snap) => renewed.resolve(snap))
-          setSystemTime(start + 270_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           yield* Effect.promise(() => entered.promise)
           // Cross expiry and run an out-of-band provider transform (e.g. catalog refresh) removing BYOK.
-          setSystemTime(start + 301_000)
+          const snap = organizationPolicySnapshot(directory)
+          if (snap.state !== "active" || !snap.expiresAt) throw new Error("expected active snapshot")
+          setSystemTime(snap.expiresAt + 1_000)
           const removed: string[] = []
           transform?.({
             list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
@@ -1359,9 +1348,6 @@ describe("organization permission policy", () => {
           expect(settled).toMatchObject({ state: "active", organizationID: orgA })
           expect(reloads).toBeGreaterThan(baseline)
         } finally {
-          globalThis.setTimeout = realSetTimeout
-          globalThis.clearTimeout = realClearTimeout
-          setSystemTime()
           gate.resolve()
           server.stop(true)
         }
@@ -1372,26 +1358,8 @@ describe("organization permission policy", () => {
   it.live("retries once with a fresh mint when a demand load joins an older stale-bearer 401 flight", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const start = Date.now()
-        setSystemTime(start)
+        using timers = captureRenewalTimers()
         const directory = `/tmp/kilo-org-policy-retry-${crypto.randomUUID()}`
-        const scheduled: (() => void)[] = []
-        const realSetTimeout = globalThis.setTimeout
-        const realClearTimeout = globalThis.clearTimeout
-        const fakeTimers = new Set<object>()
-        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
-            scheduled.push(fn)
-            const handle = { unref() {} }
-            fakeTimers.add(handle)
-            return handle as unknown as ReturnType<typeof setTimeout>
-          }
-          return realSetTimeout(fn, ms)
-        }) as typeof setTimeout
-        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
-          realClearTimeout(id)
-        }) as typeof clearTimeout
         const entered = Promise.withResolvers<void>()
         const gate = Promise.withResolvers<void>()
         const seen: string[] = []
@@ -1440,10 +1408,11 @@ describe("organization permission policy", () => {
             Effect.provideService(ManagedAccount, account),
           )
           // Fire background renewal with stale-token, then expire snapshot and run foreground demand load.
-          setSystemTime(start + 270_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           yield* Effect.promise(() => entered.promise)
-          setSystemTime(start + 301_000)
+          const snap = organizationPolicySnapshot(directory)
+          if (snap.state !== "active" || !snap.expiresAt) throw new Error("expected active snapshot")
+          setSystemTime(snap.expiresAt + 1_000)
           const demand = Effect.runPromise(refreshOrganizationPolicy(directory))
           yield* Effect.promise(() => demandMinted.promise)
           gate.resolve()
@@ -1453,9 +1422,6 @@ describe("organization permission policy", () => {
           expect(seen.at(-1)).toBe("Bearer fresh-token")
           expect(freshFlags).toContain(true)
         } finally {
-          globalThis.setTimeout = realSetTimeout
-          globalThis.clearTimeout = realClearTimeout
-          setSystemTime()
           gate.resolve()
           server.stop(true)
         }
@@ -1466,26 +1432,8 @@ describe("organization permission policy", () => {
   it.live("fails closed when a background 403 policy refusal is followed by a 503 retry failure", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const start = Date.now()
-        setSystemTime(start)
+        using timers = captureRenewalTimers()
         const directory = `/tmp/kilo-org-policy-403-503-${crypto.randomUUID()}`
-        const scheduled: (() => void)[] = []
-        const realSetTimeout = globalThis.setTimeout
-        const realClearTimeout = globalThis.clearTimeout
-        const fakeTimers = new Set<object>()
-        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-          if (typeof ms === "number" && ms >= 10_000 && ms <= 280_000) {
-            scheduled.push(fn)
-            const handle = { unref() {} }
-            fakeTimers.add(handle)
-            return handle as unknown as ReturnType<typeof setTimeout>
-          }
-          return realSetTimeout(fn, ms)
-        }) as typeof setTimeout
-        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
-          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
-          realClearTimeout(id)
-        }) as typeof clearTimeout
         let hits = 0
         const retryEntered = Promise.withResolvers<void>()
         const retryGate = Promise.withResolvers<void>()
@@ -1536,8 +1484,7 @@ describe("organization permission policy", () => {
             Effect.provideService(ManagedAccount, account),
           )
           const baseline = reloads
-          setSystemTime(start + 270_000)
-          scheduled.shift()?.()
+          timers.fireNext()
           // While the fresh-bearer retry is still pending, guards must already fail closed and remove BYOK.
           yield* Effect.promise(() => retryEntered.promise)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
@@ -1553,9 +1500,6 @@ describe("organization permission policy", () => {
           yield* Effect.promise(() => retrySettled.promise)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
         } finally {
-          globalThis.setTimeout = realSetTimeout
-          globalThis.clearTimeout = realClearTimeout
-          setSystemTime()
           retryGate.resolve()
           server.stop(true)
         }
