@@ -1,4 +1,4 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, setSystemTime } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
@@ -1086,18 +1086,19 @@ describe("organization permission policy", () => {
   it.live("keeps BYOK providers during an in-flight refresh of the same organization, then evicts on failure", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const start = Date.now()
+        setSystemTime(start)
         const directory = `/tmp/kilo-org-policy-refresh-${crypto.randomUUID()}`
+        const entered = Promise.withResolvers<void>()
         const gate = Promise.withResolvers<void>()
-        let entered = false
         let hits = 0
-        let tokenTTL = 1_500
         const server = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
           async fetch() {
             hits++
             if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
-            entered = true
+            entered.resolve()
             await gate.promise
             return new Response("failed", { status: 500 })
           },
@@ -1129,7 +1130,7 @@ describe("organization permission policy", () => {
             organization: async () => orgA,
             policyToken: async () => ({
               access: "policy-read-token",
-              expiresAt: Date.now() + tokenTTL,
+              expiresAt: Date.now() + 600_000,
               origin: server.url.origin,
               organization: orgA,
               accountVersion: "v-org",
@@ -1141,12 +1142,10 @@ describe("organization permission policy", () => {
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           const hook = hooks.at(0)
           if (!hook) throw new Error("expected a permission hook")
-          tokenTTL = 60_000
-          yield* Effect.sleep(1600)
+          setSystemTime(start + 301_000)
           const baseline = reloads
           const fiber = yield* hook(read() as never).pipe(Effect.forkScoped)
-          for (let attempt = 0; attempt < 200 && !entered; attempt++) yield* Effect.sleep(10)
-          expect(entered).toBe(true)
+          yield* Effect.promise(() => entered.promise)
           expect(reloads).toBe(baseline)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           gate.resolve()
@@ -1161,6 +1160,7 @@ describe("organization permission policy", () => {
           } as never)
           expect(removed).toEqual(["openai"])
         } finally {
+          setSystemTime()
           gate.resolve()
           server.stop(true)
         }

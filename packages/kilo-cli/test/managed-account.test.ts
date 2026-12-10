@@ -1772,6 +1772,36 @@ test("organization serves the warm cached handle without the store lock and relo
   expect(runs).toBe(0)
 })
 
+test("a superseded organization metadata read does not evict a newer warmed session", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  const firstHandle = Promise.withResolvers<Awaited<ReturnType<MemoryStore["metadata"]>>>()
+  let handles = 0
+  const local: LocalAccount = {
+    run: (work) => work(store, fake.oauth),
+    handle: () => {
+      handles++
+      if (handles === 1) return firstHandle.promise
+      return store.metadata()
+    },
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgA } })
+  const staleMeta = await store.metadata()
+  handles = 0
+  const pending = account.organization()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgB } })
+  await account.profile(signal)
+  const sessions = fake.counts.profileSession
+  firstHandle.resolve(staleMeta)
+  expect(await pending).toBe(orgB)
+  await account.profile(signal)
+  expect(fake.counts.profileSession).toBe(sessions)
+})
+
 test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
   const { store, fake, account } = setup()
   const grant = grantFor()

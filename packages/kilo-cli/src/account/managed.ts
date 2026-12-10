@@ -681,23 +681,35 @@ export function createManagedAccount(
     })
   }
 
+  async function readOrganization(signal: AbortSignal): Promise<{ done: true; org: string | null } | { done: false }> {
+    const owner = current()
+    const version = generation
+    const observed = cached
+    const live = await local.handle()
+    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
+    if (live.revoking || live.handle === null) {
+      cachedFor(live)
+      return { done: true, org: null }
+    }
+    const warm = cachedFor(live)
+    if (warm) return { done: true, org: warm.policy?.org ?? null }
+    const { oauth, record, meta } = await snapshot(signal)
+    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
+    if (meta.revoking || record?.phase !== "active") return { done: true, org: null }
+    if (meta.handle === live.handle && cached === undefined)
+      cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
+    return { done: true, org: record.policy?.org ?? null }
+  }
+
   async function organization(): Promise<string | null> {
     const signal = AbortSignal.timeout(10_000)
     try {
-      const owner = current()
-      const version = generation
-      const live = await local.handle()
-      if (live.revoking || live.handle === null) {
-        cachedFor(live)
-        return null
+      for (let tries = 0; tries < 3; tries++) {
+        const found = await readOrganization(signal)
+        if (found.done) return found.org
       }
-      const warm = cachedFor(live)
-      if (warm) return warm.policy?.org ?? null
-      const { oauth, record, meta } = await snapshot(signal)
-      if (meta.revoking || record?.phase !== "active") return null
-      if (ownsRead(owner, version) && meta.handle === live.handle && cached === undefined)
-        cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
-      return record.policy?.org ?? null
+      const { record, meta } = await snapshot(signal)
+      return meta.revoking || record?.phase !== "active" ? null : (record.policy?.org ?? null)
     } catch (error) {
       throw normalize(error, signal)
     }

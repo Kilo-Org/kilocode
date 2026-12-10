@@ -514,7 +514,10 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
     }
-    const margin = Math.min(30_000, Math.max(1_000, Math.floor((token.expiresAt - token.requestedAt) / 4)))
+    const margin =
+      path === "policy"
+        ? Math.min(30_000, Math.max(1_000, Math.floor((token.expiresAt - token.requestedAt) / 4)))
+        : 1_000
     return {
       refresh: grant.refresh,
       sub: token.sub,

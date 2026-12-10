@@ -1040,6 +1040,32 @@ test("a 600s policy mint re-mints when under 30s remain instead of at the 1s cli
   }
 })
 
+test("a 600s gateway mint keeps its 1s reuse cutoff instead of forcing an early refresh at 20s remaining", async () => {
+  const start = Date.now()
+  setSystemTime(start)
+  try {
+    let mints = 0
+    const oauth = client(
+      "development",
+      transport(async (request) => {
+        if (request.url === issuer + "/token") {
+          mints++
+          if (mints > 1) return Response.json({ error: "temporarily_unavailable" }, { status: 503 })
+          return scopedTokens({ scope: "kilo-gateway:inference", audience: "kilo-gateway" })
+        }
+        return Response.json({ data: [{ id: "model-a" }] })
+      }),
+    )
+    expect(await oauth.models(grant, signal)).toEqual(["model-a"])
+    expect(mints).toBe(1)
+    setSystemTime(start + 580_000)
+    expect(await oauth.models(grant, signal)).toEqual(["model-a"])
+    expect(mints).toBe(1)
+  } finally {
+    setSystemTime()
+  }
+})
+
 test("a personal mint rejects an org-scoped token", async () => {
   const oauth = client(
     "development",

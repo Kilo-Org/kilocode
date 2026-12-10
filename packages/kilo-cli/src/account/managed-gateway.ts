@@ -50,7 +50,10 @@ export function createGatewayActions(deps: GatewayDeps) {
     try {
       const owner = deps.activeOwner(sig)
       const version = deps.generation()
-      const account = await deps.active(sig, owner, version)
+      const live = await deps.handle()
+      deps.assertOwner(owner, version)
+      if (live.revoking || live.handle === null) throw new ManagedAccountError("inactive")
+      const account = deps.cachedFor(live) ?? (await deps.active(sig, owner, version))
       const policy = account.policy
       if (!policy) throw new ManagedAccountError("not_available_in_this_mode")
       const mint = account.oauth.policyToken ?? account.oauth.policy

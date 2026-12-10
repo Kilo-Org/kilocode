@@ -479,12 +479,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           (current.state === "active" || current.state === "disabled") &&
           current.organizationID === organizationID &&
           current.accountVersion === accountVersion
+        const lead =
+          same && current.state !== "personal" && current.state !== "unavailable"
+            ? Math.min(30_000, Math.floor(current.policy.max_age_seconds * 250))
+            : 0
         const fresh =
           same &&
           current.state !== "personal" &&
           current.state !== "unavailable" &&
-          (current.expiresAt === undefined || Date.now() < current.expiresAt)
-        // `unavailable` never short-circuits: every load may retry it. A verified snapshot serves until expiry.
+          (current.expiresAt === undefined || Date.now() < current.expiresAt - lead)
+        // `unavailable` never short-circuits: every load may retry it. A verified snapshot refreshes
+        // proactively before expiry so active sessions stay valid without dropping BYOK providers.
         if (fresh) return
         const key = `${organizationID}:${accountVersion}`
         if (loading === key) return
@@ -544,14 +549,6 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         if (snapshots.get(directory) === current) snapshots.delete(directory)
       }),
     )
-    yield* load
-    unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
-    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
-      Stream.runForEach(() => load),
-      Effect.ignore,
-      Effect.forkScoped,
-    )
-
     // While policy is unverified (`unavailable` or expired) or `disable_client_byok` applies, only the Kilo
     // Gateway may serve inference (v1 `managed-inference.ts`): every non-Kilo provider leaves the inventory,
     // and `publish` reloads providers synchronously on every state change so none can serve in between.
@@ -587,9 +584,8 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       }),
     )
 
-    // The stateless generation paths (`Generate.text`, image, decision and video) never pass the session hook, so the
-    // same live check guards their HTTP dispatch: a non-Kilo request reloads the account and policy first and fails
-    // closed while BYOK is forbidden or the policy is unavailable or expired.
+    // Register the stateless send guard before the initial policy load so no non-Kilo Generate.* request
+    // dispatches unguarded while startup I/O is still in flight.
     const unregister = ManagedGatewaySend.registerGuard(
       { directory, workspaceID: ctx.location.workspaceID },
       () =>
@@ -599,5 +595,13 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         }),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
+
+    yield* load
+    unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
+    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
+      Stream.runForEach(() => load),
+      Effect.ignore,
+      Effect.forkScoped,
+    )
   }),
 })
