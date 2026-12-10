@@ -1,4 +1,10 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "مزامنة الجلسات مع Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "احتفظ بنسخة احتياطية من محادثاتك واعرضها على هاتفك أو تابع العمل مع Cloud Agent. عند تفعيل التحكم عن بُعد، يمكنك أيضًا التفاعل مع جلسة جارية على حاسوبك من الهاتف أو المتصفح.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "لن تتم مزامنة الجلسات الجديدة والتحديثات من هذا الجهاز مع Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "للحصول على المزيد من إحصائيات الاستخدام، استخدم ",
   "provider.connect.kiloGateway.byok.link": "BYOK عبر Kilo's Gateway",

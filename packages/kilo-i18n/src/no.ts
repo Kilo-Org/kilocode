@@ -1,4 +1,10 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "Synkroniser økter med Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sikkerhetskopier samtalene dine, se dem på telefonen eller fortsett med Cloud Agent. Med fjernstyring aktivert kan du også bruke telefonen eller nettleseren til å jobbe i en pågående økt på datamaskinen.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nye økter og endringer på denne enheten blir ikke synkronisert med Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "For mer bruksstatistikk, bruk ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",

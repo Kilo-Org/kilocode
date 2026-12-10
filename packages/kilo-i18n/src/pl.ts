@@ -1,4 +1,10 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "Synchronizuj sesje z Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Twórz kopie zapasowe rozmów, przeglądaj je na telefonie lub kontynuuj pracę z Cloud Agent. Po włączeniu zdalnego sterowania możesz też pracować w aktywnej sesji na komputerze za pomocą telefonu lub przeglądarki.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nowe sesje i zmiany na tym urządzeniu nie będą synchronizowane z Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Aby uzyskać więcej statystyk użycia, użyj ",
   "provider.connect.kiloGateway.byok.link": "BYOK przez Kilo's Gateway",

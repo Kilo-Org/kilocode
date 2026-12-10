@@ -1,4 +1,10 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "与 Kilo Cloud 同步会话",
+  "settings.aboutKiloCode.sessionSync.description":
+    "备份对话，在手机上查看，或使用 Cloud Agent 继续工作。启用远程控制后，还可以通过手机或浏览器操作正在运行的桌面会话。",
+  "settings.aboutKiloCode.sessionSync.off":
+    "此设备上的新会话和更新不会同步到 Kilo Cloud。",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "如需更多使用统计信息，请",
   "provider.connect.kiloGateway.byok.link": "通过 Kilo's Gateway 进行 BYOK",

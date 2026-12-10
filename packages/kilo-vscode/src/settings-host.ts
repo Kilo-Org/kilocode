@@ -4,6 +4,7 @@
 // entries, then reads and writes them with `jsonc-parser` so comments survive.
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { parse } from "jsonc-parser/lib/esm/main.js"
 import { commands, workspace, Uri, window, type ExtensionContext } from "vscode"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import type { SettingsHandler } from "./agent-manager/project/settings"
@@ -203,6 +204,9 @@ export function settingsHost(input: {
       const list = await entries()
       const files = await targets(list)
       const [global, project] = await Promise.all([read(files.global), read(files.project)])
+      // When both global files exist, a JSONC file without session_sync inherits it from JSON.
+      const lower = path.join(path.dirname(files.global), KiloConfigFiles.names[0]!)
+      const inheritedSessionSync = lower === files.global || parse(await read(lower), [], { allowTrailingComma: true })?.session_sync !== false
       const texts = new Map([
         [files.global, global],
         [files.project, project],
@@ -210,6 +214,7 @@ export function settingsHost(input: {
       input.post({
         type: "configLoaded",
         global: { path: files.global, text: global },
+        inheritedSessionSync,
         project: { path: files.project, text: project },
         policy: configPolicy(await policyDocuments(list, texts), files),
       })

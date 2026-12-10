@@ -1,4 +1,10 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "Sinhroniziraj sesije s uslugom Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Sačuvajte sigurnosnu kopiju razgovora, pregledajte ih na telefonu ili nastavite uz Cloud Agent. Ako uključite daljinsko upravljanje, možete koristiti telefon ili preglednik i za rad u aktivnoj sesiji na računaru.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "Nove sesije i izmjene na ovom uređaju neće se sinhronizirati s uslugom Kilo Cloud.",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Za više statistika korištenja, koristite ",
   "provider.connect.kiloGateway.byok.link": "BYOK putem Kilo's Gateway",

@@ -164,6 +164,11 @@ const EXTRA_ENTRIES: SettingsEntry[] = [
   { tab: "agentBehaviour", subtab: "skills", titleKey: "settings.agentBehaviour.skillUrls" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.versionInfo" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.community" },
+  {
+    tab: "aboutKiloCode",
+    titleKey: "settings.aboutKiloCode.sessionSync.title",
+    keywords: ["privacy", "sync", "ingest", "session_sync", "upload"],
+  },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.cliServer", keywords: ["status", "connection"] },
   {
     tab: "autoApprove",

@@ -584,6 +584,7 @@ export type ToWebview =
   | {
       type: "configLoaded"
       global: ConfigFileContent
+      inheritedSessionSync?: boolean
       project: ConfigFileContent
       policy?: ConfigPolicy
       error?: string

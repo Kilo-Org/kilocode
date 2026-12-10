@@ -103,6 +103,7 @@ export function createSettingsConfig() {
 
   const [files, setFiles] = createSignal<{ global?: ConfigFileContent; project?: ConfigFileContent }>({})
   const [policy, setPolicy] = createSignal<ConfigPolicy>()
+  const [inheritedSessionSync, setInheritedSessionSync] = createSignal<boolean>()
   const [settingsValues, setSettingsValues] = createSignal<Record<string, unknown>>(initialSettings())
   const [optimistic, setOptimistic] = createSignal<Optimistic[]>([])
   const [inflight, setInflight] = createSignal<{ path: string; token: number }[]>([])
@@ -127,6 +128,7 @@ export function createSettingsConfig() {
       applyFile("global", message.global)
       applyFile("project", message.project)
       setPolicy(message.policy)
+      setInheritedSessionSync(message.inheritedSessionSync)
       filesReady.open()
       return
     }
@@ -245,6 +247,7 @@ export function createSettingsConfig() {
     entries,
     merged,
     raw,
+    sessionSync: () => (raw("global").session_sync ?? inheritedSessionSync() ?? true) === true,
     policy,
     path,
     source,

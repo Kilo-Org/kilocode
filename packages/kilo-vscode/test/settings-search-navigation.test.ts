@@ -32,6 +32,7 @@ describe("settings search targets", () => {
     ["version information", "settings.aboutKiloCode.versionInfo"],
     ["support", "settings.aboutKiloCode.community"],
     ["telemetry", "settings.aboutKiloCode.telemetry.title"],
+    ["ingest", "settings.aboutKiloCode.sessionSync.title"],
     ["cli server", "settings.aboutKiloCode.cliServer"],
     ["import", "settings.aboutKiloCode.settingsTransfer.title"],
     ["reset settings", "settings.aboutKiloCode.resetSettings.title"],

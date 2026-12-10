@@ -7,6 +7,8 @@ import { useVSCode } from "../../context/vscode"
 import type { SettingsData } from "../../v2/settings"
 import { useSettingsConfig } from "../../v2/settings-config"
 import { buildExport, MAX_IMPORT_SIZE, parseImport } from "./settings-io"
+import SettingsRow from "./SettingsRow"
+import { Switch } from "./Switch"
 
 type ConnectionState = "connected" | "connecting" | "disconnected" | "error"
 
@@ -221,6 +223,25 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
           </span>
           .
         </p>
+      </div>
+
+      <div style={sectionStyle}>
+        <SettingsRow
+          title={language.t("settings.aboutKiloCode.sessionSync.title")}
+          description={language.t(config.sessionSync() ? "settings.aboutKiloCode.sessionSync.description" : "settings.aboutKiloCode.sessionSync.off")}
+          descriptionId="session-sync-description"
+          last
+        >
+          <Switch
+            checked={config.sessionSync()}
+            disabled={!config.path("global") || config.pending(["session_sync"])}
+            onChange={(enabled) => void config.set(["session_sync"], enabled, "global")}
+            aria-describedby="session-sync-description"
+            hideLabel
+          >
+            {language.t("settings.aboutKiloCode.sessionSync.title")}
+          </Switch>
+        </SettingsRow>
       </div>
 
       {/* Telemetry */}
