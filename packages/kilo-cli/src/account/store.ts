@@ -443,9 +443,10 @@ function credentialStore(
       )
       // Evict least-recently-used entries past the cap; their sids remain in policy_revocations for retirement.
       const extra = metadata
-        .query<{ sid: string }, [string, number]>(
-          "SELECT sid FROM policy_cache WHERE sid <> ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?",
-        )
+        .query<
+          { sid: string },
+          [string, number]
+        >("SELECT sid FROM policy_cache WHERE sid <> ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?")
         .all(policy.sid, MAX_CACHED_POLICIES - 1)
       for (const { sid } of extra) {
         metadata.run("DELETE FROM policy_cache WHERE sid = ?", [sid])
@@ -453,9 +454,7 @@ function credentialStore(
     },
     async cachedPolicy(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined> {
       const row = CachedPolicyRow.safeParse(
-        metadata
-          .query("SELECT org, sid, sub, backend FROM policy_cache WHERE org = ? AND sub = ?")
-          .get(org, grant.sub),
+        metadata.query("SELECT org, sid, sub, backend FROM policy_cache WHERE org = ? AND sub = ?").get(org, grant.sub),
       ).data
       if (!row) return undefined
       const raw = await factory(row.backend)(env, row.sid).read(signal)
