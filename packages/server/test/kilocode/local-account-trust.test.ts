@@ -90,6 +90,8 @@ it.live("socketless account requests are trusted only under embedded composition
     const refusedRpc = yield* request(network.handler, "/api/rpc/kilocode.gateway/profile", { input: {} })
     expect(refusedRpc.status).toBe(403)
     expect(JSON.parse(refusedRpc.text)).toMatchObject({ _tag: "ForbiddenError" })
+    const history = yield* request(network.handler, "/api/rpc/kilocode.session-history/list", { input: { directory: tmp.path } })
+    expect(history.status).toBe(403)
     expect(calls).toEqual([])
 
     const embeddedContext = yield* Layer.build(

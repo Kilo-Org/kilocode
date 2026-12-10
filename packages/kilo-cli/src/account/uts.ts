@@ -57,6 +57,13 @@ export const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
+const SESSION_SYNC_SCOPE = "session-sync:grants.exchange"
+const SESSION_SYNC_AUDIENCE = "session-sync"
+const SESSION_SYNC_ORIGINS = {
+  production: "https://session-sync.kiloapps.io",
+  development: "http://localhost:8817",
+  staging: undefined,
+} as const
 const AUTO_ROUTING_AUDIENCE = "kilo-api"
 const AUTO_ROUTING_WORKER_AUDIENCE = "auto-routing"
 const AUTO_ROUTING_GRANT_SCOPE = [
@@ -105,6 +112,13 @@ export class AutoRoutingReauthorizationRequired extends AccountError {
   }
 }
 
+export class SessionSyncReauthorizationRequired extends AccountError {
+  readonly reason = "reauthorize_required"
+  constructor() {
+    super("Sign out of Kilo and sign in again to authorize Session Sync, then select your organization if needed.")
+  }
+}
+
 export class RateLimitError extends AccountError {
   constructor(readonly retryAfterSeconds: number) {
     super("Kilo sign-in is rate limited; retry later")
@@ -142,6 +156,7 @@ const Access = z.object({
     PROFILE_SCOPE,
     GATEWAY_SCOPE,
     POLICY_SCOPE,
+    SESSION_SYNC_SCOPE,
     AUTO_ROUTING_READ_SCOPE,
     AUTO_ROUTING_WRITE_SCOPE,
     AUTO_ROUTING_WORKER_SCOPES.decide,
@@ -150,9 +165,10 @@ const Access = z.object({
     AUTO_ROUTING_WORKER_SCOPES.evalResult,
   ]),
 })
+const Audience = z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, AUTO_ROUTING_WORKER_AUDIENCE, SESSION_SYNC_AUDIENCE])
 const TokenResponse = Access.extend({
   issued_tokens: z.tuple([
-    Access.extend({ audience: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, AUTO_ROUTING_WORKER_AUDIENCE]) }),
+    Access.extend({ audience: Audience }),
   ]),
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
@@ -161,7 +177,7 @@ type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string;
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
-  aud: z.enum([PROFILE_AUDIENCE, GATEWAY_AUDIENCE, AUTO_ROUTING_WORKER_AUDIENCE]),
+  aud: Audience,
   client_id: z.literal(CLIENT),
   scope: Access.shape.scope,
   exp: z.number().int().positive(),
@@ -218,6 +234,9 @@ export function client(
   source?: Readonly<Record<string, string | undefined>>,
 ) {
   const where = location(env, source)
+  // These are the Session Sync resource origins registered with UTS. Staging has no receiver.
+  const syncOrigin = SESSION_SYNC_ORIGINS[env]
+  const enrollmentScopes = (scopes: string) => syncOrigin ? `${scopes} ${SESSION_SYNC_SCOPE}` : scopes
   const secureFetch = { verbose: false, tls: { rejectUnauthorized: true } } as const
   async function post(path: string, body: URLSearchParams, signal: AbortSignal, device?: ReturnType<typeof signer>) {
     const url = where.issuer + path
@@ -315,7 +334,7 @@ export function client(
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ) {
     const device = signer(grant.key)
-    const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
+    const code = await loopback(where.issuer, enrollmentScopes(POLICY_SCOPE), device.jkt, display, open, signal, org)
     if (!code) throw new AccountError("Kilo callback listener unavailable")
     signal.throwIfAborted()
     // Once /token is dispatched, let the exchange complete on its own deadline even if the caller cancels,
@@ -347,7 +366,7 @@ export function client(
       return grant.data
     }
     const code =
-      kind === "browser" ? await loopback(where.issuer, GRANT_SCOPE, device.jkt, display, open, signal) : undefined
+      kind === "browser" ? await loopback(where.issuer, enrollmentScopes(GRANT_SCOPE), device.jkt, display, open, signal) : undefined
     if (code) {
       const issued = await redeem(code, device, signal)
       if (issued.org !== undefined) throw new AccountError("Unexpected Kilo token binding")
@@ -369,7 +388,7 @@ export function client(
     try {
       challenge = checked(
         Device,
-        await json(await post("/device_authorization", new URLSearchParams({ scope: GRANT_SCOPE }), signal)),
+        await json(await post("/device_authorization", new URLSearchParams({ scope: enrollmentScopes(GRANT_SCOPE) }), signal)),
       )
     } catch (error) {
       if (error instanceof OAuthError && error.status === 429 && error.code === "slow_down")
@@ -431,12 +450,13 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  type Destination = "" | "/balance" | "gateway" | "policy" | AutoRoutingPurpose
+  type Destination = "" | "/balance" | "gateway" | "policy" | "session-sync" | AutoRoutingPurpose
   const destinationTargets: Record<Destination, { scope: string; audience: string }> = {
     "": profileTarget,
     "/balance": profileTarget,
     gateway: gatewayTarget,
     policy: policyTarget,
+    "session-sync": { scope: SESSION_SYNC_SCOPE, audience: SESSION_SYNC_AUDIENCE },
     ...autoRoutingTargets,
   }
   const autoRoutingDestinations: Record<AutoRoutingPurpose, true> = {
@@ -477,10 +497,12 @@ export function client(
 
   async function mint(grant: Grant, path: Destination, signal: AbortSignal): Promise<Mint> {
     const target = destinationTargets[path]
-    const org = path === "policy" ? PolicyGrant.safeParse(grant).data?.org : undefined
+    const org = path === "policy" || path === "session-sync" ? PolicyGrant.safeParse(grant).data?.org : undefined
     if (path === "policy" && org === undefined) throw new AccountError("Unexpected Kilo organization grant")
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
     const token = await tokens(params, signer(grant.key), signal, target).catch((error: unknown) => {
+      if (path === "session-sync" && error instanceof OAuthError && error.code === "invalid_scope")
+        throw new SessionSyncReauthorizationRequired()
       if (path === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
         throw new GatewayReauthorizationRequired()
       }
@@ -792,6 +814,11 @@ export function client(
 
   return {
     acquire,
+    async sessionSyncAccess(grant: Grant, signal: AbortSignal) {
+      if (!syncOrigin) throw new AccountError("Session Sync is unavailable in staging")
+      const mint = await accessToken(grant, "session-sync", signal)
+      return { token: mint.access, destination: syncOrigin }
+    },
     acquirePolicy,
     status,
     revoke,

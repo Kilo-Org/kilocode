@@ -430,6 +430,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
           "auto-routing:custom-router.eval-plan",
           "auto-routing:custom-router.eval-case",
           "auto-routing:custom-router.eval-result",
+          "session-sync:grants.exchange",
         ])
         return device()
       }
@@ -910,6 +911,33 @@ const orgId = randomUUID()
 const policySid = randomUUID()
 const policyGrant: PolicyGrant = { sub, sid: policySid, key, refresh: refreshOf(policySid), org: orgId }
 
+test("Session Sync mints for the pinned receiver and verifies the grant's organization", async () => {
+  let bound = false
+  const oauth = client("development", transport(async (request) => {
+    const body = new URLSearchParams(await request.text())
+    expect(request.url).toBe(issuer + "/token")
+    expect(body.get("resource")).toBe("urn:kilo:service:session-sync")
+    expect(body.get("scope")).toBe("session-sync:grants.exchange")
+    const personal = body.get("refresh_token") === grant.refresh
+    return scopedTokens({
+      audience: "session-sync",
+      scope: "session-sync:grants.exchange",
+      sid: personal ? sid : policySid,
+      org: !personal && bound ? orgId : undefined,
+    })
+  }))
+  const personal = await oauth.sessionSyncAccess(grant, signal)
+  expect(personal.destination).toBe("http://localhost:8817")
+  await expect(oauth.sessionSyncAccess(policyGrant, signal)).rejects.toThrow("Unexpected Kilo grant binding")
+  bound = true
+  const selected = await oauth.sessionSyncAccess(policyGrant, signal)
+  expect(selected.token).not.toBe(personal.token)
+  const old = client("development", transport(() => failure("invalid_scope")))
+  await expect(old.sessionSyncAccess(grant, signal)).rejects.toMatchObject({ reason: "reauthorize_required" })
+  const staging = client("staging", transport(() => { throw new Error("unexpected mint") }))
+  await expect(staging.sessionSyncAccess(grant, signal)).rejects.toThrow("unavailable in staging")
+})
+
 test("managed bases stay pinned outside loopback development overrides", () => {
   expect(managedApiBase("production")).toBe("https://api.kilo.ai")
   expect(managedApiBase("development", { KILO_API_URL: "http://localhost:4321" })).toBe("http://localhost:4321")
@@ -1150,7 +1178,7 @@ test("acquirePolicy authorizes the org over loopback PKCE and journals through r
   )
   const authorize = await auth.promise
   expect(authorize.searchParams.get("org")).toBe(orgId)
-  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read")
+  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read session-sync:grants.exchange")
   const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
   callback.searchParams.set("code", "policy_code")
   callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")

@@ -240,4 +240,16 @@ export const dict = {
   "session.btw.empty": "Er is geen antwoord teruggegeven.",
   "session.btw.copy": "Antwoord kopiëren",
   "session.btw.dismiss": "Negeren",
+
+  // Cloud session picker
+  "session.history.cloud": "Cloud",
+  "session.history.loading": "Laden",
+  "session.history.more": "Meer laden",
+  "session.history.back": "Terug",
+  "session.history.retry": "Opnieuw proberen",
+  "session.history.preview": "Voorbeeld",
+  "session.history.emptyPreview": "Niets om als voorbeeld weer te geven",
+  "session.history.user": "Gebruiker",
+  "session.history.assistant": "Assistent",
+  "session.history.continueLocal": "Lokaal doorgaan",
 }

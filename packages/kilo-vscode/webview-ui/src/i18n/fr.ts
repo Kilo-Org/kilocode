@@ -653,6 +653,9 @@ export const dict = {
   "session.tab.cloud": "Cloud",
   "session.tab.worktree": "Arbre de travail",
   "session.cloud.repoOnly": "Uniquement ce dépôt",
+  "session.cloud.continueLocal": "Continuer en local",
+  "session.cloud.user": "Utilisateur",
+  "session.cloud.assistant": "Assistant",
   "session.cloud.import": "Importer depuis le cloud",
   "feedback.button": "Commentaires & support",
   "feedback.dialog.message":

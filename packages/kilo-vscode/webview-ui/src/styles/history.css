@@ -185,7 +185,16 @@ body.vscode-light
   min-height: 0;
 }
 
-/* Make the list search wrapper wrap so the repo filter appears below search */
+.cloud-session-preview {
+  overflow: auto;
+  padding: 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.cloud-session-preview p {
+  white-space: pre-wrap;
+}
+
 .cloud-session-list [data-slot="list-search-wrapper"] {
   flex-wrap: wrap;
 }

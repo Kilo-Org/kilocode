@@ -14,7 +14,7 @@ import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_HIGHLIGHTS, OPENCODE_VERS
 import { Env } from "../../env"
 import { Service } from "@opencode/client/effect/service"
 import { OpenCode } from "@opencode/client/promise"
-import { findSession } from "../../session-target"
+import { findSession, pullSyncedSession, syncedDeletedMessage } from "../../session-target" // kilocode_change(session-sync)
 import { errorMessage } from "../../util/error"
 
 export default Runtime.handler(Commands, (input) =>
@@ -66,7 +66,35 @@ export default Runtime.handler(Commands, (input) =>
         Effect.promise(() => preflight.fail("OpenCode update could not start the new background service")),
       ),
     )
-    const session = Option.getOrUndefined(input.session)
+    // kilocode_change(session-sync) start
+    let session = Option.getOrUndefined(input.session)
+    if (session !== undefined) {
+      const client = OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) })
+      const pulled = yield* Effect.tryPromise({
+        try: () => pullSyncedSession({ client, sessionID: session!, directory: process.cwd(), asNew: input.asNew }),
+        catch: (cause) => new Error(errorMessage(cause)),
+      }).pipe(Effect.result)
+      if (pulled._tag === "Failure") {
+        yield* Effect.sync(() => {
+          process.stderr.write(pulled.failure.message + "\n")
+          process.exitCode = 1
+        })
+        return
+      }
+      if (pulled.success.type === "deleted" || pulled.success.type === "failed") {
+        const message =
+          pulled.success.type === "deleted"
+            ? `${syncedDeletedMessage} Continue as a new session with --as-new.`
+            : pulled.success.message
+        yield* Effect.sync(() => {
+          process.stderr.write(message + "\n")
+          process.exitCode = 1
+        })
+        return
+      }
+      if (pulled.success.type === "pulled") session = pulled.success.sessionID
+    }
+    // kilocode_change(session-sync) end
     // A missing --session ID becomes the ID of the session the first prompt creates.
     const sessionExists =
       session !== undefined &&

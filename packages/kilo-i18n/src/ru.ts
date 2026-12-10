@@ -239,4 +239,16 @@ export const dict = {
   "session.btw.empty": "Ответ не получен.",
   "session.btw.copy": "Копировать ответ",
   "session.btw.dismiss": "Закрыть",
+
+  // Cloud session picker
+  "session.history.cloud": "Облако",
+  "session.history.loading": "Загрузка",
+  "session.history.more": "Загрузить ещё",
+  "session.history.back": "Назад",
+  "session.history.retry": "Повторить",
+  "session.history.preview": "Предпросмотр",
+  "session.history.emptyPreview": "Нечего показывать",
+  "session.history.user": "Пользователь",
+  "session.history.assistant": "Ассистент",
+  "session.history.continueLocal": "Продолжить локально",
 }

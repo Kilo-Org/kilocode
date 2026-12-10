@@ -260,4 +260,16 @@ export const dict = {
   "session.btw.empty": "No answer was returned.",
   "session.btw.copy": "Copy answer",
   "session.btw.dismiss": "Dismiss",
+
+  // Cloud session picker
+  "session.history.cloud": "Cloud",
+  "session.history.loading": "Loading",
+  "session.history.more": "Load more",
+  "session.history.back": "Back",
+  "session.history.retry": "Retry",
+  "session.history.preview": "Preview",
+  "session.history.emptyPreview": "Nothing to preview",
+  "session.history.user": "User",
+  "session.history.assistant": "Assistant",
+  "session.history.continueLocal": "Continue locally",
 }

@@ -233,4 +233,16 @@ export const dict = {
   "session.btw.empty": "回答が返されませんでした。",
   "session.btw.copy": "回答をコピー",
   "session.btw.dismiss": "閉じる",
+
+  // Cloud session picker
+  "session.history.cloud": "クラウド",
+  "session.history.loading": "読み込み中",
+  "session.history.more": "さらに読み込む",
+  "session.history.back": "戻る",
+  "session.history.retry": "再試行",
+  "session.history.preview": "プレビュー",
+  "session.history.emptyPreview": "プレビューする内容がありません",
+  "session.history.user": "ユーザー",
+  "session.history.assistant": "アシスタント",
+  "session.history.continueLocal": "ローカルで続行",
 }

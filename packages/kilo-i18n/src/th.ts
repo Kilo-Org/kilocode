@@ -231,4 +231,16 @@ export const dict = {
   "session.btw.empty": "ไม่มีคำตอบที่ส่งกลับมา",
   "session.btw.copy": "คัดลอกคำตอบ",
   "session.btw.dismiss": "ปิด",
+
+  // Cloud session picker
+  "session.history.cloud": "คลาวด์",
+  "session.history.loading": "กำลังโหลด",
+  "session.history.more": "โหลดเพิ่มเติม",
+  "session.history.back": "ย้อนกลับ",
+  "session.history.retry": "ลองอีกครั้ง",
+  "session.history.preview": "ตัวอย่าง",
+  "session.history.emptyPreview": "ไม่มีเนื้อหาให้ดูตัวอย่าง",
+  "session.history.user": "ผู้ใช้",
+  "session.history.assistant": "ผู้ช่วย",
+  "session.history.continueLocal": "ดำเนินการต่อในเครื่อง",
 }

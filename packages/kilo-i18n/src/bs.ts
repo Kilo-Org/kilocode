@@ -240,4 +240,16 @@ export const dict = {
   "session.btw.empty": "Nije vraćen nijedan odgovor.",
   "session.btw.copy": "Kopiraj odgovor",
   "session.btw.dismiss": "Odbaci",
+
+  // Cloud session picker
+  "session.history.cloud": "Oblak",
+  "session.history.loading": "Učitavanje",
+  "session.history.more": "Učitaj još",
+  "session.history.back": "Nazad",
+  "session.history.retry": "Pokušaj ponovo",
+  "session.history.preview": "Pregled",
+  "session.history.emptyPreview": "Nema sadržaja za pregled",
+  "session.history.user": "Korisnik",
+  "session.history.assistant": "Asistent",
+  "session.history.continueLocal": "Nastavi lokalno",
 }

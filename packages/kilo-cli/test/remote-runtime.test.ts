@@ -21,6 +21,9 @@ import os from "node:os"
 import { Remote } from "../src/remote"
 import { SessionSync } from "../src/session-sync"
 
+const unexpectedHistory = () => Effect.die("unexpected history request")
+const noHistory = { list: unexpectedHistory, preview: unexpectedHistory, continueLocal: unexpectedHistory }
+
 // Real WebSockets and the production heartbeat use the platform clock; wait on observed
 // socket/event conditions rather than guessing a delay or advancing only one side's clock.
 const until = async (predicate: () => boolean) => {
@@ -154,6 +157,7 @@ test("remote hosts use the explicit workspace and restore ownership before any n
   let synced: KiloSessionSync.LiveContext["sessions"][number][] = []
   const status = KiloSessionSyncRpc.Status.make({ directory: root, enabled: true, pending: 0, sessions: 1 })
   const sync = KiloSessionSync.Service.of({
+    history: noHistory,
     live: (launchDirectory, sessionIDs) =>
       Effect.suspend(() => {
         liveReads++
@@ -178,6 +182,22 @@ test("remote hosts use the explicit workspace and restore ownership before any n
     enable: () => Effect.succeed(status),
     disable: () => Effect.succeed(status),
     flush: () => Effect.succeed(status),
+    pull: (input) =>
+      Effect.succeed(
+        KiloSessionSyncRpc.PullResult.make({
+          sessionID: input.sessionID,
+          directory: input.directory,
+          outcome: "unchanged",
+          message: "fixture pull",
+          position: 0,
+          messages: 0,
+        }),
+      ),
+    deleteSession: (input) =>
+      Effect.succeed(
+        KiloSessionSyncRpc.DeleteResult.make({ sessionID: input.sessionID, deleted: true, message: "fixture delete" }),
+      ),
+    synced: (input) => Effect.succeed({ sessionID: input.sessionID, synced: false }),
   })
   // Exercise transport/state orchestration without booting unrelated model catalogs,
   // filesystem watchers and workspace tools. The real-host E2E covers those services.
@@ -562,6 +582,7 @@ test("idle workspace eviction closes host scopes without evicting owned or in-fl
   let registrations = 0
   const status = KiloSessionSyncRpc.Status.make({ directory: root, enabled: true, pending: 0, sessions: 1 })
   const sync = KiloSessionSync.Service.of({
+    history: noHistory,
     live: () =>
       Effect.promise<KiloSessionSync.LiveContext>(async () => {
         if (hold) {
@@ -584,6 +605,22 @@ test("idle workspace eviction closes host scopes without evicting owned or in-fl
     enable: () => Effect.succeed(status),
     disable: () => Effect.succeed(status),
     flush: () => Effect.succeed(status),
+    pull: (input) =>
+      Effect.succeed(
+        KiloSessionSyncRpc.PullResult.make({
+          sessionID: input.sessionID,
+          directory: input.directory,
+          outcome: "unchanged",
+          message: "fixture pull",
+          position: 0,
+          messages: 0,
+        }),
+      ),
+    deleteSession: (input) =>
+      Effect.succeed(
+        KiloSessionSyncRpc.DeleteResult.make({ sessionID: input.sessionID, deleted: true, message: "fixture delete" }),
+      ),
+    synced: (input) => Effect.succeed({ sessionID: input.sessionID, synced: false }),
   })
   const replacements: LayerNode.Replacements = [
     Global.node.replace(

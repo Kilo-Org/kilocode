@@ -88,7 +88,7 @@ import {
 } from "./selection-actions"
 import { createProjectRegistry, type PersistedProjectTabs } from "./project/registry"
 import { createProjectLive } from "./project/live"
-import { createProjectSessionsLive } from "./project/sessions-live"
+import { createProjectSessionsLive, projectHistory } from "./project/sessions-live"
 import { worktreeSessionTabs } from "./project/session-filter"
 import { canOptimisticTarget, createSelectionController, createTargetRememberer } from "./project/selection"
 import { createLocalSessions } from "./project/local-tabs"
@@ -156,7 +156,7 @@ import { comparisonBase } from "../../src/agent-manager/worktree-base"
 import { createTabFocus } from "../src/utils/tab-navigation"
 import { createDiffReviewScope } from "./diff-review-scope"
 import { scopeCapabilities } from "./diff-scope-state"
-import HistoryView from "./HistoryView"
+import HistoryView from "../src/v2/history-view"
 import { createApplyToLocal } from "./apply-to-local"
 import { applyTabOrder } from "./tab-order"
 import { createWorktreeDiffs, diffDataKey, wireDiffId } from "./worktree-diffs"
@@ -823,22 +823,9 @@ const AgentManagerContent: Component = () => {
     if (!list) return new Set<string>()
     return new Set(list.filter(isKnownRootSession).map((item) => item.id))
   })
-  // Every root session the panel knows; the history tabs narrow it to the project or its worktrees. The host catalog
-  // keeps the sessions of worktrees whose store has not loaded a session list yet.
-  const historyList = createMemo(() => {
-    const known = new Map<string, SessionInfo>()
-    for (const session of sessions.sessions()) known.set(session.id, session)
-    const projects = new Set([currentProjectId(), historyProject()].filter((id): id is string => !!id))
-    for (const project of projects)
-      for (const session of projectSessionsLive()[project] ?? [])
-        if (!known.has(session.id)) known.set(session.id, session)
-    return [...known.values()]
-      .filter(
-        (session) =>
-          isKnownRootSession(session) || managedSessions().some((item) => item.id === session.id && item.worktreeId),
-      )
-      .toSorted((a, b) => b.time.updated - a.time.updated)
-  })
+  const historyList = createMemo(() =>
+    projectHistory(sessions.sessions(), [currentProjectId(), historyProject()], projectSessionsLive(), worktreeSessionIds()),
+  )
   const localSessions = createLocalSessions({
     ids: localSessionIDs,
     sessions: () => {
@@ -2336,8 +2323,18 @@ const AgentManagerContent: Component = () => {
     </div>
   )
 
+  const historyScope = () => {
+    const root = directories.root(historyProject() ?? currentProjectId())
+    return root ? panel.store(root) : undefined
+  }
   const historyView = () => (
     <HistoryView
+      scope={historyScope()}
+      onContinue={(sessionId) => {
+        const projectId = historyProject() ?? currentProjectId()
+        if (projectId) to({ type: "agentManager.openSession", projectId, sessionId })
+        closeHistory()
+      }}
       sessions={historyList}
       store={sessions.scope}
       sessionIds={historySessionIds}

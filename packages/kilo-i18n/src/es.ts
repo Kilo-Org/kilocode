@@ -237,4 +237,16 @@ export const dict = {
   "session.btw.empty": "No se devolvió ninguna respuesta.",
   "session.btw.copy": "Copiar respuesta",
   "session.btw.dismiss": "Descartar",
+
+  // Cloud session picker
+  "session.history.cloud": "Nube",
+  "session.history.loading": "Cargando",
+  "session.history.more": "Cargar más",
+  "session.history.back": "Volver",
+  "session.history.retry": "Reintentar",
+  "session.history.preview": "Vista previa",
+  "session.history.emptyPreview": "No hay nada que previsualizar",
+  "session.history.user": "Usuario",
+  "session.history.assistant": "Asistente",
+  "session.history.continueLocal": "Continuar localmente",
 }
