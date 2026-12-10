@@ -105,9 +105,12 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     if (Option.isNone(configService)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
     const config = configService.value
     let policy = yield* KiloConfigPolicy.get(config)
+    const initialEntries = yield* config.entries()
     // Kilo image models are opt-in: an unset setting must not turn the upstream image tool on (and its tool
     // definition into every request) for users who never asked for image generation.
-    let imageGeneration = imageGenerationEnabled(yield* config.entries())
+    let imageGeneration = imageGenerationEnabled(initialEntries)
+    // A configured `instant` variant overlays the derived list later, so the legacy alias must stay out of its way.
+    let configuredInstant = GatewayVariants.configuredInstant(initialEntries, id)
     const scope = yield* Scope.Scope
     const instanceID = randomUUID()
     const lock = Semaphore.makeUnsafe(1)
@@ -467,6 +470,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
 
     const reload = Effect.gen(function* () {
       const targetEpoch = ++epoch
+      const entries = yield* config.entries()
+      configuredInstant = GatewayVariants.configuredInstant(entries, id)
       const previous = catalog
       const previousServer = previous.account?.server ?? server
       const previousGateway = previous.account?.baseURL ?? gateway
@@ -492,7 +497,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       const nextPolicy = yield* KiloConfigPolicy.get(config)
       if (targetEpoch !== epoch) return
       policy = nextPolicy
-      imageGeneration = imageGenerationEnabled(yield* config.entries())
+      imageGeneration = imageGenerationEnabled(entries)
       yield* cancelRetry
       yield* lock.withPermit(
         loadCatalog(targetEpoch, 0).pipe(
@@ -662,7 +667,16 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         models: [
           ...catalog.models
             .filter((item) => GatewayPrivacy.visible(item, policy.hide_prompt_training_models))
-            .map((item) => toModelInfo(item, baseURL, mergedHeaders, Boolean(catalog.account))),
+            .map((item) =>
+              toModelInfo(
+                item,
+                baseURL,
+                mergedHeaders,
+                Boolean(catalog.account),
+                undefined,
+                configuredInstant.includes(item.id),
+              ),
+            ),
           // Kilo image models are registered only when image generation is enabled: the upstream image tool turns
           // itself on whenever an image model exists, so registering them by default would add the tool definition to
           // every request for users who never opted in. A model that is also a chat model stays a chat model: the
@@ -1136,6 +1150,7 @@ export function toModelInfo(
   headers: Record<string, string>,
   credentials: boolean,
   accountVersion?: string,
+  hasConfiguredInstant = false,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
@@ -1190,7 +1205,7 @@ export function toModelInfo(
   }
   return {
     ...base,
-    variants: GatewayVariants.fromModel(source, base),
+    variants: GatewayVariants.fromModel(source, base, hasConfiguredInstant),
   }
 }
 

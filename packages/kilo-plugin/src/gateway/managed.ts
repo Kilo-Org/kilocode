@@ -15,6 +15,7 @@ import { Provider } from "@opencode/schema/provider"
 import { KiloGatewayAccounts } from "./accounts"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
+import { GatewayVariants } from "./variants"
 import {
   authStatus,
   beginManagedAuthorization,
@@ -166,7 +167,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     if (Option.isNone(config)) return yield* Effect.die(new Error("Kilo Gateway requires location config"))
     const privacy = KiloConfigPolicy.get(config.value)
     let hideTraining = (yield* privacy).hide_prompt_training_models
-    let imageGeneration = imageGenerationEnabled(yield* config.value.entries())
+    const initialEntries = yield* config.value.entries()
+    let imageGeneration = imageGenerationEnabled(initialEntries)
+    // A configured `instant` variant overlays the derived list later, so the legacy alias must stay out of its way.
+    let configuredInstant = GatewayVariants.configuredInstant(initialEntries, providerID)
     type Catalog =
       | {
           version: string
@@ -233,17 +237,24 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       return blocked
     })
     const readFlags = Effect.gen(function* () {
+      const entries = yield* config.value.entries()
       return {
         hide: (yield* privacy).hide_prompt_training_models,
-        images: imageGenerationEnabled(yield* config.value.entries()),
+        images: imageGenerationEnabled(entries),
+        configuredInstant: GatewayVariants.configuredInstant(entries, providerID),
       }
     })
     const reuseFresh = (found: Extract<Catalog, { version: string }>) =>
       Effect.gen(function* () {
         const flags = yield* readFlags
-        if (hideTraining !== flags.hide || imageGeneration !== flags.images) {
+        if (
+          hideTraining !== flags.hide ||
+          imageGeneration !== flags.images ||
+          configuredInstant.join("\n") !== flags.configuredInstant.join("\n")
+        ) {
           hideTraining = flags.hide
           imageGeneration = flags.images
+          configuredInstant = flags.configuredInstant
           publish(found)
           yield* ctx.provider.reload()
         }
@@ -291,6 +302,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       }
       hideTraining = flags.hide
       imageGeneration = flags.images
+      configuredInstant = flags.configuredInstant
       catalog = result
       publish(result)
       yield* ctx.provider.reload()
@@ -302,15 +314,24 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
       "1 second",
     )
 
-    // A config change can flip the privacy decision or image generation without changing the account. Reapply those
-    // flags to the catalog this owner already has; never fetch here, so the policy path stays free of catalog reads.
+    // A config change can flip the privacy decision, image generation or the configured `instant` variant without
+    // changing the account. Reapply those to the catalog this owner already has; never fetch here, so the policy path
+    // stays free of catalog reads.
     const revalidate = Effect.gen(function* () {
       if (!catalog || "failure" in catalog) return
       const next = (yield* privacy).hide_prompt_training_models
-      const images = imageGenerationEnabled(yield* config.value.entries())
-      if (hideTraining === next && imageGeneration === images) return
+      const entries = yield* config.value.entries()
+      const images = imageGenerationEnabled(entries)
+      const configured = GatewayVariants.configuredInstant(entries, providerID)
+      if (
+        hideTraining === next &&
+        imageGeneration === images &&
+        configuredInstant.join("\n") === configured.join("\n")
+      )
+        return
       hideTraining = next
       imageGeneration = images
+      configuredInstant = configured
       publish(catalog)
       yield* ctx.provider.reload()
     }).pipe(Effect.catchCause(() => Effect.void))
@@ -348,7 +369,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           headers,
         },
         models: [
-          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.version)),
+          ...models.map((model) =>
+            toModelInfo(model, baseURL, headers, true, current.version, configuredInstant.includes(model.id)),
+          ),
           ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.version)),
         ],
       })

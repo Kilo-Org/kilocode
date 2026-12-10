@@ -1535,6 +1535,87 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  // Config variants overlay the derived list after the Gateway builds it. An explicitly configured `instant` must
+  // stay authoritative instead of inheriting the synthetic toggle off settings.
+  it.live("keeps an explicitly configured instant variant separate from the toggle off alias", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => fixture()),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url, KILO_API_KEY: "token" }, () =>
+          Effect.gen(function* () {
+            const modelID = Model.ID.make("test/toggle-configured-instant")
+            backend.state.models = {
+              data: [
+                {
+                  id: modelID,
+                  name: "Toggle with a configured instant",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { reasoning_options: [{ type: "toggle" }] },
+                },
+              ],
+            }
+            const config = yield* Config.Test
+            yield* config.setEntries([
+              new Document({
+                type: "document",
+                info: Schema.decodeUnknownSync(Info)({
+                  providers: {
+                    kilo: {
+                      models: {
+                        [modelID]: { variants: [{ id: "instant", settings: { reasoning: { effort: "high" } } }] },
+                      },
+                    },
+                  },
+                }),
+              }),
+            ])
+            const host = yield* addPlugin()
+            yield* ConfigProviderPlugin.Plugin.effect(host)
+            const models = yield* Model.Service
+            const model = yield* models.get(kilo, modelID)
+            const off = { reasoning: { enabled: false } }
+            const instants = (model?.variants ?? []).filter((variant) => variant.id === Model.VariantID.make("instant"))
+            expect(instants.map((variant) => variant.settings)).toEqual([{ reasoning: { effort: "high" } }])
+            const hooks = yield* PluginHooks.Service
+            const session = yield* host.session.create({ title: "configured instant" })
+            yield* Effect.gen(function* () {
+              const resolver = yield* ModelResolver.Service
+              const resolved = yield* resolver.resolve({
+                providerID: kilo,
+                id: modelID,
+                variant: Model.VariantID.make("instant"),
+              })
+              const context = yield* hooks.trigger("session", "context", {
+                sessionID: session.id,
+                agent: Agent.ID.make("code"),
+                model: resolved!.ref,
+                system: [],
+                messages: [],
+                tools: {},
+                options: {},
+              })
+              const request = yield* compileRequest(
+                ai.request({ model: resolved!.model, prompt: "Hello", providerOptions: context.options }),
+              )
+              expect(request.body.reasoning).toEqual({ effort: "high" })
+            }).pipe(Effect.provide(ModelResolver.layer))
+            // Removing the configured variant restores the legacy fallback on the next config reload.
+            yield* config.setEntries([])
+            yield* (yield* Bus.Service).publish(Event.Updated, {})
+            const restored = yield* eventually(
+              Effect.map(models.get(kilo, modelID), (current) =>
+                current?.variants.filter((variant) => variant.id === Model.VariantID.make("instant")),
+              ),
+              (variants) => JSON.stringify(variants?.map((variant) => variant.settings)) === JSON.stringify([off]),
+            )
+            expect(restored?.map((variant) => variant.settings)).toEqual([off])
+          }),
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    ),
+  )
+
   it.live("uses high reasoning for Gemini 3 by default but lets the selected explicit variant override it", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),
