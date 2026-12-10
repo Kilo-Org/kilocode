@@ -9,6 +9,7 @@ import {
   type GatewayMint,
   type Grant,
   type PolicyGrant,
+  SignInRefusedError,
 } from "./uts"
 import { accountLocation } from "./location"
 import {
@@ -317,6 +318,7 @@ export function createLocalAccount(): LocalAccount {
 
 export function classify(error: unknown): ManagedFailure {
   if (error instanceof ManagedAccountError) return error.reason
+  if (error instanceof SignInRefusedError) return "denied"
   if (typeof error === "object" && error !== null && "reason" in error && error.reason === "reauthorize_required")
     return "reauthorize_required"
   if (error instanceof Error && error.name === "AbortError") return "cancelled"

@@ -15,12 +15,13 @@ import {
 import {
   AccountError,
   RateLimitError,
+  SignInRefusedError,
   client as createUtsClient,
   type Environment,
   type Grant,
   type PolicyGrant,
 } from "../src/account/uts"
-import { deviceKey } from "../src/account/managed-shared"
+import { classify, deviceKey } from "../src/account/managed-shared"
 import { ensurePrivateDirectory } from "../src/account/file-store"
 import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
 import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
@@ -212,6 +213,7 @@ function fakeClient(log: string[] = []) {
     balanceError: undefined as Error | undefined,
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
+    acquireError: undefined as Error | undefined,
     subject: "fixture-subject",
     policyDenied: false,
     contextOrg: randomUUID(),
@@ -261,6 +263,7 @@ function fakeClient(log: string[] = []) {
       )
       await abortable(gate.promise, acquireSignal)
       acquireSignal.throwIfAborted()
+      if (client.acquireError) throw client.acquireError
       return grant
     },
     async status() {
@@ -647,6 +650,21 @@ test("reports a bounded rate limit and refuses a new device enrollment before re
   expect((second as ManagedAccountError).reason).toBe("rate_limited")
   expect((second as ManagedAccountError).retryAfterSeconds).toBeGreaterThan(0)
   expect(fake.counts.acquire).toBe(1)
+})
+
+test("classifies an issuer sign-in refusal as denied regardless of its description", () => {
+  expect(classify(new SignInRefusedError("Kilo device sign-in was refused: not available"))).toBe("denied")
+  expect(classify(new SignInRefusedError("Kilo browser sign-in was refused: grant expired"))).toBe("denied")
+})
+
+test("a refused device sign-in completes with the denied reason", async () => {
+  const { fake, account } = setup()
+  fake.client.acquireError = new SignInRefusedError(
+    "Kilo device sign-in was refused: too many grants; disconnect an existing sign-in and retry",
+  )
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "denied" })
 })
 
 test("refuses replacement while an active grant exists", async () => {

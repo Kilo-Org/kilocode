@@ -22,7 +22,9 @@ import {
 } from "./uts-auto-routing"
 import { loopback, type AuthorizationCode, type Display } from "./uts-loopback"
 import {
+  OAuthDescription,
   OAuthError,
+  SignInRefusedError,
   TransportError,
   boundedRetry,
   checked,
@@ -31,11 +33,13 @@ import {
   retryAfter,
   retryUnavailable,
   signer,
+  signInRefusal,
   type Wait,
 } from "./uts-transport"
 
 export {
   AccountError,
+  SignInRefusedError,
   environment,
   gatewayBaseURL,
   managedApiBase,
@@ -214,6 +218,7 @@ const ErrorResponse = z.object({
     "invalid_dpop_proof",
     "temporarily_unavailable",
   ]),
+  error_description: OAuthDescription.optional().catch(undefined),
 })
 
 function tokenParams(fields: Record<string, string>, target = profileTarget) {
@@ -247,6 +252,7 @@ export function client(
         response.status,
         parsed.success ? parsed.data.error : "request_failed",
         retryAfter(response.headers.get("Retry-After")),
+        parsed.success ? parsed.data.error_description : undefined,
       )
     }
     return response
@@ -315,7 +321,13 @@ export function client(
     const retrySignal = AbortSignal.any([signal, timeout])
     const requestSignal = finishDispatched ? timeout : retrySignal
     // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-    return retryUnavailable(() => tokens(params, device, requestSignal, target), deadline, retrySignal, wait)
+    return retryUnavailable(() => tokens(params, device, requestSignal, target), deadline, retrySignal, wait).catch(
+      (error: unknown) => {
+        if (error instanceof OAuthError && error.status === 400 && error.code === "access_denied")
+          throw signInRefusal("browser", error.description)
+        throw error
+      },
+    )
   }
 
   async function acquirePolicy(

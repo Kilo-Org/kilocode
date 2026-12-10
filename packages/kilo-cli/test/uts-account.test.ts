@@ -13,6 +13,7 @@ import {
   managedApiBase,
   managedAutoRoutingBase,
   RateLimitError,
+  SignInRefusedError,
   type PolicyGrant,
 } from "../src/account/uts"
 
@@ -299,6 +300,48 @@ function failure(error: string, status = 400, retry = "0") {
   return Response.json({ error }, { status, headers: { "Retry-After": retry } })
 }
 
+const grantLimit = "too many grants; disconnect an existing sign-in and retry"
+
+function refusal(description: string) {
+  return Response.json({ error: "access_denied", error_description: description }, { status: 400 })
+}
+
+function deviceRefusal(description: string) {
+  let polls = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      polls++
+      return refusal(description)
+    }),
+    async () => {},
+  )
+  const error = oauth
+    .acquire(
+      "device",
+      key,
+      () => {},
+      async () => {},
+      signal,
+    )
+    .catch((value: unknown) => value)
+  return { error, polls: () => polls }
+}
+
+function approveCallback(params: Record<string, string>) {
+  return async (url: string) => {
+    const authorize = new URL(url)
+    const redirect = authorize.searchParams.get("redirect_uri")
+    if (!redirect) throw new Error("Missing redirect")
+    const callback = new URL(redirect)
+    for (const [name, value] of Object.entries(params)) callback.searchParams.set(name, value)
+    callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+    callback.searchParams.set("iss", issuer)
+    expect((await fetch(callback)).status).toBe(200)
+  }
+}
+
 test("a stored profile-only grant asks to reauthorize and attaches no bearer", async () => {
   const oauth = client(
     "development",
@@ -487,6 +530,25 @@ test.each([
   )
   expect(polls).toBe(1)
 })
+
+test("device flow surfaces an issuer refusal description verbatim", async () => {
+  const { error, polls } = deviceRefusal(grantLimit)
+  const value = await error
+  expect(value).toBeInstanceOf(SignInRefusedError)
+  expect(value).toMatchObject({ message: "Kilo device sign-in was refused: " + grantLimit })
+  expect(polls()).toBe(1)
+})
+
+test.each(["the user denied the device", "a\nb", "x".repeat(201), 'say "hi"'])(
+  "device flow reports a user denial or an unsafe description %j as a plain denial",
+  async (description) => {
+    const { error, polls } = deviceRefusal(description)
+    const value = await error
+    expect(value).not.toBeInstanceOf(SignInRefusedError)
+    expect(value).toMatchObject({ message: "Kilo device sign-in was denied" })
+    expect(polls()).toBe(1)
+  },
+)
 
 test.each(["kilo_rt_short", refreshOf(randomUUID()), grant.refresh.slice(0, -1) + "B"])(
   "does not return a persistable grant with an invalid refresh token",
@@ -773,6 +835,49 @@ test("does not replay an ambiguous browser exchange failure", async () => {
     /connection reset/,
   )
   expect(exchanges).toBe(1)
+})
+
+test("browser code exchange surfaces an issuer refusal description", async () => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport(() => {
+      exchanges++
+      return refusal(grantLimit)
+    }),
+  )
+  const error = await oauth
+    .acquire("browser", key, () => {}, approveCallback({ code: "approved_code" }), signal)
+    .catch((value: unknown) => value)
+  expect(error).toBeInstanceOf(SignInRefusedError)
+  expect(error).toMatchObject({ message: "Kilo browser sign-in was refused: " + grantLimit })
+  expect(exchanges).toBe(1)
+})
+
+test.each([
+  { description: grantLimit, refused: true, message: "Kilo browser sign-in was refused: " + grantLimit },
+  { description: "a\nb", refused: false, message: "Kilo browser sign-in was denied" },
+])("browser callback access_denied with $description", async ({ description, refused, message }) => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport(() => {
+      exchanges++
+      return tokens(grant.refresh)
+    }),
+  )
+  const error = await oauth
+    .acquire(
+      "browser",
+      key,
+      () => {},
+      approveCallback({ error: "access_denied", error_description: description }),
+      signal,
+    )
+    .catch((value: unknown) => value)
+  expect(error instanceof SignInRefusedError).toBe(refused)
+  expect(error).toMatchObject({ message })
+  expect(exchanges).toBe(0)
 })
 
 test("retries revoke only on explicit unavailability and does not refresh an inactive grant", async () => {
