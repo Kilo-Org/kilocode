@@ -316,6 +316,22 @@ Use **Download diagnostics** to save the same data as JSON, or **Download CSV** 
 
 Use the feedback dialog to report a problem or share an idea from a Cloud Agent session. Under the form, **Your recent feedback** lists the feedback your account has already sent, newest first, so you can tell whether you already reported something and what you said. It shows up to five entries with relative timestamps, and the list refreshes as soon as you send new feedback.
 
+## Continuing a read-only session
+
+Some sessions open read-only: you can read the transcript but cannot send new turns, for example a session Kilo created for an automated review. A read-only session shows a **Continue in Cloud Agent** action. It copies the transcript into a new workspace on the repository's default branch and opens the chat ready for your next message, without starting a turn on its own. The original session is left unchanged, and only a signed-in user creates the new workspace. If a reload interrupts the request, retrying reopens the same workspace instead of creating another.
+
+The action is disabled for a session with no repository, with an explanation.
+
+## Signed commits
+
+When you add a personal SSH signing key to your personal GitHub identity in Kilo, Cloud Agent signs the commits it makes with that key, so GitHub shows them as verified and repositories that require signed commits accept the agent's push. The private key stays in Kilo's signing service and never enters the sandbox; Git in the workspace asks that service for each signature.
+
+Signing is intentionally narrow:
+
+- It applies only to a personal GitHub authorization. Commits made with a bot or installation token, or a task-scoped credential, are not signed.
+- Every chat and managed repository in the workspace must use the same personal GitHub identity. A workspace that mixes identities, includes a repository without that identity, or whose sandbox provider cannot prove the request came from the sandbox signs nothing.
+- A signed workspace is shared, so any process inside it can request a signature as that identity while it is live. Use a dedicated signing key for Cloud Agent.
+
 ## Pull request status
 
 When a session is linked to a GitHub pull request, a PR badge appears on its row in the sidebar. Hover the badge to see the linked pull request's cached status without leaving the session:
