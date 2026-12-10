@@ -13,7 +13,7 @@ import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
 import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
-import { createKiloModelPicker } from "../kilocode/dialog-model" // kilocode_change(components:06ac8868d98e)
+import { createKiloModelPicker } from "../kilocode/dialog-model" // kilocode_change(components)
 
 export function DialogModel(props: { integrationID?: string }) {
   const local = useLocal()

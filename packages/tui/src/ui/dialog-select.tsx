@@ -469,7 +469,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       }
       if (y < 0) {
         scroll.scrollBy(y)
-        if (flat()[0] === selected()) { // kilocode_change(unattributed:tui/ui:acda41f897d2) - reference identity, duplicate values are legal
+        if (flat()[0] === selected()) { // kilocode_change(dialog-select) - reference identity, duplicate values are legal
           scroll.scrollTo(0)
         }
       }
@@ -795,7 +795,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 if ("header" in entry)
                   return <DialogSelectCategory title={entry.header} first={listed()[0] === entry} />
                 const option = entry
-                const active = createMemo(() => !props.locked && option === selected()) // kilocode_change(unattributed:tui/ui:858635f51958) - by reference: a list can show one value twice
+                const active = createMemo(() => !props.locked && option === selected()) // kilocode_change(dialog-select) - by reference: a list can show one value twice
                 const current = createMemo(() => isDeepEqual(option.value, props.current))
                 return (
                   <box
@@ -803,7 +803,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                     position="relative"
                     onMouseMove={() => {
                       if (props.locked) return
-                      const index = flat().indexOf(option) // kilocode_change(unattributed:tui/ui:aac5db9863ac) - see `active`
+                      const index = flat().indexOf(option) // kilocode_change(dialog-select) - see `active`
                       if (index === -1 || index === store.selected) return
                       moveTo(index)
                     }}
@@ -814,7 +814,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                     }}
                     onMouseDown={() => {
                       if (props.locked) return
-                      const index = flat().indexOf(option) // kilocode_change(unattributed:tui/ui:aac5db9863ac) - see `active`
+                      const index = flat().indexOf(option) // kilocode_change(dialog-select) - see `active`
                       if (index === -1) return
                       moveTo(index)
                     }}

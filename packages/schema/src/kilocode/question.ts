@@ -9,7 +9,6 @@ import { optional } from "../schema.js"
 // `@opencode/schema/kilocode/question`. The hints never change the answer the model receives, which stays labels only.
 // The descriptions annotate the inner string: an annotation on the `optional` wrapper does not reach the JSON Schema
 // that the model receives.
-// kilo_port(unattributed:schema/v1:04e56db46d79)
 const hints = {
   labelKey: optional(
     Schema.String.annotate({

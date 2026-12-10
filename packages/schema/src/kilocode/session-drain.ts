@@ -37,7 +37,7 @@ export const Definition = Rpc.define({
     },
   },
   events: {
-    // kilo_port(goals:32d5a987d3b1) v1 listed the drain events in the event manifest; an RPC event registers with its contract.
+    // v1 listed the drain events in the event manifest; an RPC event registers with its contract.
     drained: { schema: portable(Drained) },
   },
 })

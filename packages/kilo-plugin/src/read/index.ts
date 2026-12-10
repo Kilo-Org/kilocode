@@ -122,7 +122,6 @@ const follow = (files: Files, path: AbsolutePath) =>
     }),
   )
 
-// kilo_port(unattributed:tool:d6a5d2974993)
 export const read = (files: Files, input: AbsolutePath, resource: string, value: ReadToolFileSystem.PageInput = {}) => {
   const native = ReadToolFileSystem.read(files, input, resource, value)
   if (!accepts(input)) return native

@@ -1,6 +1,6 @@
 ---
 name: v2-feature-placement
-description: Use before adding, porting or changing any Kilo behavior on the v2 line (branches v2, v2-*), including Gateway, tools, session, TUI and CLI work. Decides where one change goes (plugin hook, host composition, seam or patch), finds the upstream extension point, applies the shape and import rules, writes the done-proof for the progress map, and produces the PR placement statement.
+description: Use before adding, porting or changing any Kilo behavior on the v2 line (branches v2, v2-*), including Gateway, tools, session, TUI and CLI work. Decides where one change goes (plugin hook, host composition, seam or patch), finds the upstream extension point, applies the shape and import rules, and produces the PR placement statement.
 ---
 
 # v2 feature placement
@@ -11,7 +11,7 @@ One change, one rung. Use the first rung that works, prove it with the checks be
 
 Kilo is the host, OpenCode is a library. Code moves one way: from upstream files into Kilo-owned files (`packages/kilo-*`, `src/kilocode/`, `test/kilocode/`), never back. Do not propose adding or widening a `kilocode_change` line in an upstream file to remove or shrink a Kilo-owned file; a Kilo-owned mirror of an upstream file (the host entry, a replaced tool) is rung 2 and beats a seam. A patch adds to upstream, it never changes an upstream default: upstream's own test files must pass unchanged against the code without the host. If they do not, the Kilo value belongs in the host, behind a generic knob with upstream's default.
 
-- Do not write comments that describe v1 code or v1 behavior (for example "as in v1", "same as main", "v1 did X"). This keeps the general comment rule: a comment explains a non-obvious constraint or surprising behavior of the v2 code. Use v1 only as a reference while porting, and put v1 evidence in the PR description; `kilo_port` and `kilocode_change` markers are the only v1 references in code.
+- Do not write comments that describe v1 code or v1 behavior (for example "as in v1", "same as main", "v1 did X"). This keeps the general comment rule: a comment explains a non-obvious constraint or surprising behavior of the v2 code. Use v1 only as a reference while porting, and put v1 evidence in the PR description.
 
 ## Vocabulary
 
@@ -27,15 +27,9 @@ Kilo is the host, OpenCode is a library. Code moves one way: from upstream files
 
 ## Procedure
 
-### 1. Name the feature and its v1 inventory
+### 1. Identify the v1 behavior and find its placement
 
-```sh
-bun script/upstream/progress.ts --list <feature>
-```
-
-The open cells are what v1 had: modules, API operations, patch cells with their v1 source line (listed as `hook:<feature>:<id>`), tests. Each patch cell has an ID you will carry into the v2 code. If the feature has no box, add it to `migration-tracking/progress/features.json` first.
-
-Then run the placement finder on the upstream module you would change. It prints, with no model and no network, the plugin domains and hooks that match the module, the upstream plugins that are or extend it, its service nodes, the environment it reads, existing seams in `shared-patches.json`, its `kilocode_change` markers, whether the path is Kilo-owned, and a suggested first rung. Steps 2 to 4 explain its sections and the manual commands behind them.
+Read the feature and its callers at the v1 reference in `migration-tracking/principles.md`. Run the placement finder on the upstream module you would change. It prints, with no model and no network, the plugin domains and hooks that match the module, the upstream plugins that are or extend it, its service nodes, the environment it reads, existing seams in `shared-patches.json`, its `kilocode_change` markers, whether the path is Kilo-owned, and a suggested first rung. Steps 2 to 4 explain its sections and the manual commands behind them.
 
 ```sh
 bun script/upstream/placement.ts packages/core/src/session/compaction.ts   # or a module: @opencode/core/session/compaction; --json for scripts
@@ -105,7 +99,7 @@ Only when steps 2 and 3 found nothing. A seam is the knob or dispatch point upst
 Only when a seam makes no sense (a defect fix, or a Kilo-specific decision no knob can express).
 
 - One line thick. If the behavior is more than a fix, the line calls into a Kilo-owned module (`if (yield* KiloPolicy.x(...)) ...`) and the policy lives there. Never write policy inline in an upstream file.
-- `// kilocode_change(<feature>) - <reason>`, or `kilocode_change(<feature>:<id>)` when it replaces a v1 patch cell. If a fix truly needs more than one line, use the block form from step 4 (`kilocode_change start - <feature>: <reason>` ... `kilocode_change end`) and put any `<feature>:<id>` proof on one of its lines.
+- `// kilocode_change(<feature>) - <reason>`. If a fix truly needs more than one line, use the block form from step 4 (`kilocode_change start - <feature>: <reason>` ... `kilocode_change end`).
 - `shared-patches.json` entry with `rung: 4` and the reason rungs 1 to 3 do not work. The PR repeats the reason.
 - A patch adds, it never changes an upstream default. Run the upstream test files of the module you touched, byte-identical from the pin, against the code without the host: they must pass. Never edit an upstream test file to make a Kilo change pass; put the Kilo behavior test under `test/kilocode/` and compose the host's values there.
 
@@ -136,26 +130,11 @@ These come up again and again and are refused on sight:
 
 - A logic package (`packages/kilo-*-core`) imports nothing from `@opencode/*` (static, export-from or dynamic import).
 - An adapter or plugin imports `@opencode/plugin`, `@opencode/schema`, `@opencode/client` and `@opencode/util` freely. It imports core internals (`@opencode/core/*`, relative `../` into `packages/core/src`) only when no public surface has it; name each one in the PR. The number must not grow without a reason.
-- Check both: `bun script/upstream/placement.ts --imports`. It fails on a logic package import (CI runs it) and prints the distinct core-internal modules per adapter (Kilo-owned modules, such as `core/src/kilocode/config/*` or the RPC contracts in `schema/src/kilocode/`, do not count). The progress map carries the same count as a ratchet (`coreImports` in `migration-tracking/progress/progress.json`), also fails on a logic package import, and the PR comment names new core-internal imports.
+- Check both: `bun script/upstream/placement.ts --imports`. It fails on a logic package import (CI runs it) and prints the distinct core-internal modules per adapter (Kilo-owned modules, such as `core/src/kilocode/config/*` or the RPC contracts in `schema/src/kilocode/`, do not count).
 
-### 7. Done-proof for the progress map
-
-Every v1 cell you replace gets a proof in the same PR:
-
-- In a shared upstream file (rung 3 or 4): `// kilocode_change(<feature>:<id>)`.
-- In a Kilo-owned file (rung 1 or 2): `// kilo_port(<feature>:<id>)` on the code that now provides the behavior, also when that code only selects or configures upstream behavior, and on the Kilo-owned v2 test that replaces a v1 test patch cell.
-- A Kilo-owned module or test ported under another name: the v1 file name when it fits, else `state: "ported"` in `dispositions.json` with the v2 path.
-- Behavior upstream v2 provides with no Kilo code: `state: "native"`, with the v2 pointer. Behavior not carried (a shim, dead v1 code, or a recorded decision such as Out of scope in `migration-tracking/plan.md`): `state: "dropped"`, with the evidence. Behavior that an epic still ports stays open.
-
-Close a cell only after you compared the v1 hunk with the v2 code behavior by behavior; a cell with a known gap stays open, with the gap in the PR. The full rules are in the `v2-migration` skill, section "Progress map".
-
-Then regenerate and verify:
+### 7. Verify placement
 
 ```sh
-git add <new files>   # the map counts only tracked files
-bun script/upstream/progress.ts                    # validates the inputs
-bun script/upstream/progress.ts --list <feature>   # each open cell needs a reason in the PR
-git checkout HEAD -- $(bun script/upstream/progress.ts --outputs)   # CI updates the map in a bot PR; do not commit it
 bun script/check-shared-patches.ts --worktree && bun script/check-opencode-annotations.ts --worktree   # before the commit; CI runs both without --worktree on the commit
 bun typecheck      # from the affected package directory, never tsc
 ```
@@ -167,11 +146,11 @@ Add a section `## Placement` to the PR body:
 ```
 | Change | Rung | Why not lower | Proof |
 |---|---|---|---|
-| sandbox guard on bash | 1 | n/a | kilo-plugin/src/sandbox-guard.ts, kilo_port(sandbox:1a2b3c4d5e6f) |
+| sandbox guard on bash | 1 | n/a | kilo-plugin/src/sandbox-guard.ts |
 | compaction toolOutput setting | 3 | no editor field, no hook reaches the transcript | core/src/session/compaction.ts, 3 lines, shared-patches.json |
 ```
 
-Plus: shared files touched with rung, core-internal imports added and mirrored files. When the PR changes the map, add the section `## Progress map` from the `v2-migration` skill (section "Evidence"): the box before and after, and one short line per cell or group on why it is done, why it is dropped, or why it stays open. Self-test per `v2-migration` skill; the user should not need to test for you.
+Plus: shared files touched with rung, core-internal imports added and mirrored files. Self-test per `v2-migration` skill; the user should not need to test for you.
 
 ## Decision in one table
 

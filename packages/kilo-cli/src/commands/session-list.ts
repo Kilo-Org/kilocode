@@ -35,7 +35,7 @@ const handler = Effect.fn("cli.session.list")(function* (
   // Kilo: a session asleep on a future wakeup is not idle, so read the directory's pending state for the status field.
   const scheduled = new Map<string, number>()
   for (const directory of new Set(page.data.map((session) => session.location.directory))) {
-    const wakeups = client.rpc(KiloWakeupRpc.Definition) // kilo_port(wakeup:9d6803e786ab)
+    const wakeups = client.rpc(KiloWakeupRpc.Definition)
     const pending = yield* Effect.tryPromise({
       try: (signal) => wakeups.pending({ directory }, { signal, location: { directory } }),
       catch: (cause) => cause,

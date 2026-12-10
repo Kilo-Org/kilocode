@@ -27,7 +27,7 @@ export const layout: ConfigDiscovery.Layout = {
   names: KiloConfigFiles.names,
   directories: KiloConfigFiles.directories,
   directoryFiles: KiloConfigFiles.directoryFiles,
-  systemFiles: KiloConfigFiles.managedFiles, // kilo_port(unattributed:config:73db79553730) managed .jsonc before .json
+  systemFiles: KiloConfigFiles.managedFiles, // managed .jsonc before .json
   systemDirectory,
   normalize: KiloConfigPolicy.normalize,
   commandDocuments: KiloConfigPolicy.commandDocuments,

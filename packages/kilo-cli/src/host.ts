@@ -218,7 +218,7 @@ export const overrides: LayerNode.Replacements = [
   FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
-  // upstream loader. kilo_port(plugin:25cfde80052f)
+  // upstream loader.
   Plugin.node.replace(Plugin.configured({ pluginSource: PluginGitSource.pluginSource })),
   // The plugin update check and `plugin.update` see the same cache instead of asking npm about a `git:` spec.
   Npm.node.replace(KiloPluginNpm.node),
@@ -271,7 +271,6 @@ export const overrides: LayerNode.Replacements = [
   // adds the Kilo bearer to the `pages` entry that the Pages plugin registers and to nothing else. A server that fails,
   // such as on a DNS outage at startup or after sleep, is retried in the background instead of staying failed, and a
   // token refresh that cannot reach its server keeps the credential and fails so that retry can recover it.
-  // kilo_port(mcp:18028d867142)
   Mcp.node.replace(
     KiloMcpRecovery.configured({
       clientInfo: { name: "kilo", version: KiloApp.version },
@@ -296,10 +295,8 @@ export const overrides: LayerNode.Replacements = [
   ),
   Session.node.replace(KiloSessionRevert.node),
   SessionTitle.node.replace(KiloSessionTitle.node),
-  // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
-  // kilo_port(sandbox:b09868b61af4)
   Environment.node.replace(Environment.node.mapLayer(KiloSandbox.environment)),
   Shell.daemonNode.replace(Shell.daemonNode.mapLayer(KiloSandbox.shellDaemon)),
   UtilPlatform.httpClient.replace(

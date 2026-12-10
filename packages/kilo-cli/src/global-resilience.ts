@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 
 const XDG = ["XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] as const
 
-// kilo_port(global:b9f635c56864) - defensively strip newlines from HOME and the XDG bases, and trim
+// defensively strip newlines from HOME and the XDG bases, and trim
 // OPENCODE_TEST_HOME. A trailing newline from `export HOME=$(cmd)` otherwise makes mkdir target
 // "<home>\n" and fail EACCES at startup. os.homedir() reads $HOME on POSIX, so cleaning HOME also
 // cleans the XDG defaults derived from it.
@@ -20,7 +20,7 @@ export function cleanEnv(env: Record<string, string | undefined>) {
   if (env.OPENCODE_TEST_HOME !== undefined) env.OPENCODE_TEST_HOME = env.OPENCODE_TEST_HOME.trim()
 }
 
-// kilo_port(global:b9f635c56864) - the home directory the XDG bases root under, with any shell newline
+// the home directory the XDG bases root under, with any shell newline
 // stripped. os.homedir() caches $HOME as read at process start, so a trailing newline on HOME survives in
 // os.homedir() even after cleanEnv strips process.env.HOME; util/global's roots() then reads that dirty value.
 // Prefer the cleaned process.env.HOME (Windows: USERPROFILE), falling back to a stripped os.homedir().
@@ -30,7 +30,7 @@ export function resolveHome(env: Record<string, string | undefined>, homedir: st
   return fromEnv !== undefined && fromEnv !== "" ? strip(fromEnv) : strip(homedir)
 }
 
-// kilo_port(global:2886e1a24503) - like fs.mkdir({ recursive: true }) but also repairs a broken
+// like fs.mkdir({ recursive: true }) but also repairs a broken
 // symlink/junction whose target no longer exists (a Windows edge where a junction points at a deleted
 // directory), which otherwise leaves later writes failing ENOENT. A dangling link is an lstat that is a
 // symlink whose stat (which follows it) fails. Only a dangling link is repaired: a plain file keeps the
@@ -69,7 +69,7 @@ async function ready(p: string) {
   await writable(p)
 }
 
-// kilo_port(global:b9f635c56864) - choose a writable state directory: reuse an existing writable
+// choose a writable state directory: reuse an existing writable
 // fallback (sticky), else the preferred directory, else the fallback with a warning. Throw when the
 // preferred fails and there is no fallback, or an AggregateError naming both when both fail.
 export async function resolveState(preferred: string, fallback?: string) {
@@ -109,7 +109,7 @@ export async function resolveState(preferred: string, fallback?: string) {
 
 const MARKER = ".metadata_never_index"
 
-// kilo_port(global:9f5a3867e9ba) - exclude a Kilo directory from macOS Spotlight indexing by writing an
+// exclude a Kilo directory from macOS Spotlight indexing by writing an
 // empty .metadata_never_index marker (darwin only; ignore an existing marker, warn on other errors).
 export async function markNoIndex(dir: string) {
   if (process.platform !== "darwin") return

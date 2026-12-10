@@ -39,7 +39,7 @@ import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
 import { chooseKiloAccount, DialogKiloLegacyCleanup, KILO_INTEGRATION_PRIORITY } from "../kilocode/gateway" // kilocode_change
-import { apiKey, apiKeyPlaceholder, KeyDescription, kiloRow, useKiloFailure } from "../kilocode/dialog-provider" // kilocode_change(cli:66a6b3781917)
+import { apiKey, apiKeyPlaceholder, KeyDescription, kiloRow, useKiloFailure } from "../kilocode/dialog-provider" // kilocode_change(cli)
 import {
   formInitialValues,
   formLabel,

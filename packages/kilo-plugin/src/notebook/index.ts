@@ -10,7 +10,7 @@ type Host = Pick<Context, "location" | "permission" | "tool">
  * Register the three notebook tools for one Location. The tools exist only while the extension passes its broker
  * endpoint, so a plain CLI session never sees them.
  */
-// kilo_port(notebook:91a426486dc8) v1 registered the notebook service and its routes in the shared server; the
+// v1 registered the notebook service and its routes in the shared server; the
 // tools now come from the plugin, and the editor work is served by the extension broker.
 export function register(ctx: Host, endpoint: Endpoint | undefined) {
   return Effect.gen(function* () {

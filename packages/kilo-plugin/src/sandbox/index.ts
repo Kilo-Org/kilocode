@@ -145,7 +145,7 @@ export const Plugin = define({
       .pipe(Effect.orDie)
     yield* Ref.set(emit, (event) => registration.events.emit("changed", event).pipe(Effect.ignore))
 
-    // kilo_port(sandbox:41a5c4f8070a) Every tool call runs under its session's sandbox state.
+    // Every tool call runs under its session's sandbox state.
     yield* ctx.tool
       .transform((editor) => {
         delegated.clear()
@@ -156,7 +156,7 @@ export const Plugin = define({
             const execute = tool.execute
             const id = item.id
             const name = item.name
-            const mcp = isMcp(item) // kilo_port(sandbox:b534aff3ebec)
+            const mcp = isMcp(item)
             if (mcp) delegated.add(id)
             tool.execute = (input, context) => {
               const launches = new Set<string>()
@@ -191,7 +191,7 @@ export const Plugin = define({
       }),
     )
 
-    // kilo_port(sandbox:37cf5fea540a) Shell commands of a sandboxed tool call spawn inside the sandbox. A command
+    // Shell commands of a sandboxed tool call spawn inside the sandbox. A command
     // that mutates Git needs host access (the sandbox denies writes to `.git`): the user can approve it once to run
     // outside the sandbox.
     yield* ctx.shell.hook("create.before", (invocation) =>
@@ -235,7 +235,7 @@ export const Plugin = define({
       }),
     )
 
-    // kilo_port(sandbox:4918d15ae745) Also filter MCP tools, MCP resources and Code Mode at the model request boundary
+    // Also filter MCP tools, MCP resources and Code Mode at the model request boundary
     // if the snapshot was assembled before this plugin loaded.
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {

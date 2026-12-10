@@ -70,7 +70,6 @@ const plan = Effect.fn("KiloSessionRevert.plan")(function* (
   return files
 })
 
-// kilo_port(session-revert:d9192fbbb4a5)
 export const layer = Layer.effect(
   Session.Service,
   Effect.gen(function* () {

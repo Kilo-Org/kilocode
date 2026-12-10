@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 
-// kilo_port(cli:fd8272d869ad) activity packets for terminals that ask for them
+// activity packets for terminals that ask for them
 
 /**
  * Publishes the activity of the session the TUI shows as OSC 777 packets on the terminal, so an embedding terminal

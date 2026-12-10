@@ -278,9 +278,7 @@ engine`. A byte-for-byte parity test proved the new pipeline reproduces the
    complete. This also closes phase-2 review findings 1 and 2 (unverified branding
    on non-compile-tested files is now a checked failure). The audit reads the
    working tree, not the pin (see §5).
-4. **Delete dead data.** Update `migration-tracking/progress/dispositions.json`
-   (the `oauth/page.ts` note and any branding cell notes) to describe the engine;
-   update the branding description in the `v2-migration` / `v2-feature-placement`
+4. Update the branding description in the `v2-migration` and `v2-feature-placement`
    skills from "exact-list interim adapter" to "rule engine + audit".
 
 ## 8. Risks and mitigations

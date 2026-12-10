@@ -13,7 +13,7 @@ import { GatewayOptions } from "./gateway/options"
 import { KiloGatewayPolicyPlugin } from "./gateway/policy"
 import { KiloOrganizationPolicyPlugin } from "./gateway/organization-policy"
 import { KiloHandshakePlugin } from "./handshake"
-// kilo_port(provider-usage:ce8e021f1ef6) v1 imported the ProviderUsage Location service into location-services.ts.
+// v1 imported the ProviderUsage Location service into location-services.ts.
 import { KiloProviderUsagePlugin } from "./provider-usage"
 import { KiloReadPlugin } from "./read"
 import { KiloRequestIdentity } from "./request-identity"
@@ -39,12 +39,12 @@ import { KiloBrowserToolPlugin } from "./browser"
 import { KiloBrowserToolsPlugin } from "./browser/tools"
 import { KiloChartPlugin } from "./chart"
 import { KiloWriteToolPlugin } from "./tool-write"
-// kilo_port(notebook:91a426486dc8) v1 registered the notebook tools and service from the shared server.
+// v1 registered the notebook tools and service from the shared server.
 import { KiloNotebookPlugin } from "./notebook"
 import { KiloReview } from "./review"
 import { KiloQuestionPlugin } from "./question"
 import { KiloWakeupPlugin } from "./wakeup"
-// kilo_port(agent-manager:648a508ad347) the protection guard now lives in the Agent Manager plugin.
+// the protection guard now lives in the Agent Manager plugin.
 import { KiloAgentManagerPlugin } from "./agent-manager"
 import { KiloTerminalActivityPlugin } from "./terminal-activity"
 import { KiloBackgroundJobs } from "./background-jobs"
@@ -69,13 +69,13 @@ export { KiloSandbox }
  * `packages/schema/src/kilocode/<feature>.ts`, its plugin registers the handlers with `ctx.rpc.register`, and the
  * server serves it at `POST /api/rpc/<rpc id>/<method>`, as for the Gateway and the handshake.
  */
-// kilo_port(server:5e0f8563b425) v1 added the Kilo HttpApi groups to the upstream Api; v2 serves each Kilo group as
+// v1 added the Kilo HttpApi groups to the upstream Api; v2 serves each Kilo group as
 // the RPC of a plugin in this list.
 export const KiloPlugins = [
   KiloHandshakePlugin,
   // Global saved auto-approve: runs before Flow, Browser, Agent Manager, managed Policy and Sandbox hardening hooks.
   KiloAutoApprovePlugin,
-  // v1 imported the Kilo agent module into agent.ts. kilo_port(agent:2e5632e7bfc6)
+  // v1 imported the Kilo agent module into agent.ts.
   KiloAgentPlugin.Plugin,
   // The plan_exit tool and the post-plan handoff question.
   KiloPlanPlugin,
@@ -86,7 +86,7 @@ export const KiloPlugins = [
   // The managed account Gateway: the only Kilo account surface on this client. It reads the live grant only through
   // the host-injected `ManagedAccount`, never a stored legacy credential or the environment.
   KiloManagedGatewayPlugin,
-  // v1 listed the ProviderUsage node in the Location services. kilo_port(provider-usage:b0945f511fb3)
+  // v1 listed the ProviderUsage node in the Location services.
   KiloProviderUsagePlugin,
   KiloOpenAIPlugin,
   KiloMarketplacePlugin,
@@ -115,14 +115,14 @@ export const KiloPlugins = [
   KiloTerminalActivityPlugin,
   // Per-job list and stop for the background subagents of one session.
   KiloBackgroundJobs.Plugin,
-  // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
+  // Waits until a session and the work it started have gone quiet.
   KiloSessionDrain.Plugin,
   KiloSessionSync.plugin,
   KiloRecallPlugin,
   // Codebase indexing: its engine and `semantic_search`; the `kilo` embedder demand-mints through the Gateway
   // account registry, every other embedder keeps its own credentials.
   KiloIndexingPlugin,
-  // The Kilo review command replaces the built-in `review`. kilo_port(review:efc710228c1f)
+  // The Kilo review command replaces the built-in `review`.
   KiloReview.Plugin,
   KiloQuestionPlugin.Plugin,
   // Wakeups and cron tasks, and the pending state clients show as scheduled.

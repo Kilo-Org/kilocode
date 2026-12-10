@@ -584,7 +584,7 @@ describe("kilocode.session-drain", () => {
     }),
   )
 
-  // kilo_port(goals:ce1b66acd237) v1 checked the drain events in the event manifest; the RPC event carries the token.
+  // v1 checked the drain events in the event manifest; the RPC event carries the token.
   it.live("publishes the drained event with the caller's token before returning", () =>
     Effect.gen(function* () {
       const env = yield* setup

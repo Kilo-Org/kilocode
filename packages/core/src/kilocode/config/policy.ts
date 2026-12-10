@@ -91,7 +91,6 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
     description:
       "Controls whether Code Mode blocks list their tool calls (expanded) or show one line (collapsed) by default in the VS Code chat UI. The script stays hidden until opened",
   }),
-  // kilo_port(unattributed:core/v1:159079a2d8a3)
   remote_control: Schema.Boolean.pipe(optional).annotate({
     description: "Enable remote control of sessions via Kilo Cloud",
   }),
@@ -111,7 +110,6 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   browser: Browser.pipe(optional).annotate({
     description: "Browser tools: where the browser runs, how much page state a call reports, and the headless choice",
   }),
-  // kilo_port(unattributed:core/v1:a4a32558d64b)
   subagent_model: Schema.NullOr(Schema.String).pipe(optional).annotate({
     description: "Default model for task-tool subagents",
   }),
@@ -124,15 +122,12 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   memory_model: Schema.NullOr(Schema.String).pipe(optional).annotate({
     description: "Model for automatic project memory saves",
   }),
-  // kilo_port(unattributed:core/v1:a177a3c0a84c)
   web_search: Schema.Boolean.pipe(optional).annotate({
     description: "Make web search available to models from all providers",
   }),
-  // kilo_port(unattributed:core/v1:2e351a955982)
   retention: Retention.pipe(optional).annotate({
     description: "Machine-wide session retention across every Kilo client on this machine",
   }),
-  // kilo_port(unattributed:core/v1:fb80dc4c3dd4)
   commit_message: Schema.Struct({
     prompt: Schema.String.pipe(optional).annotate({
       description:
@@ -141,7 +136,6 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   })
     .pipe(optional)
     .annotate({ description: "Configuration for AI-generated commit messages" }),
-  // kilo_port(indexing:fe813c19ebaf) kilo_port(indexing:987c9e6c9e85) kilo_port(indexing:854fbb30ce6c)
   indexing: KiloIndexingRpc.Config.pipe(optional),
   pages: KiloPagesRpc.Config.pipe(optional),
   session_recap: KiloRecapRpc.Config.pipe(optional),

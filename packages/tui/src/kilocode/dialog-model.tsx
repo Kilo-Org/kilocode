@@ -2,10 +2,10 @@
 // labels, and the model info panel in a wide terminal. The upstream file keeps its actions, selection and variant
 // flow; it shows `options`, calls `move` when the highlight moves, and wraps its list with `frame`.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { useTerminalDimensions } from "@opentui/solid" // kilo_port(unattributed:tui/component:9e2836eb85dc)
+import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createResource, createSignal, Show, type Accessor, type JSX } from "solid-js"
 import { useClient } from "../context/client"
-import { useData } from "../context/data" // kilo_port(unattributed:tui/component:5c55d556d8ae)
+import { useData } from "../context/data"
 import { useLocal } from "../context/local"
 import { useLocation } from "../context/location"
 import { useDialog } from "../ui/dialog"
@@ -27,7 +27,7 @@ export function createKiloModelPicker(input: {
   const local = useLocal()
   const location = useLocation()
   const dialog = useDialog()
-  const dimensions = useTerminalDimensions() // kilo_port(unattributed:tui/component:a277acf3a84b)
+  const dimensions = useTerminalDimensions()
   const ref = () => location.ref ?? data.location.default()
   const models = createMemo(() => data.location.model.list(location.ref) ?? [])
   const providers = createMemo(
@@ -38,7 +38,6 @@ export function createKiloModelPicker(input: {
   // so a model that the training policy hides gets no row and no label. Fetched again when the model list changes,
   // for example after a team switch. Without it (cold or failed catalog) the picker lists the models without
   // Gateway order and labels.
-  // kilo_port(unattributed:tui/component:c8cf17d43819)
   const [gateway] = createResource(
     () =>
       models().some((model) => model.providerID === KILO_PROVIDER_ID)
@@ -68,7 +67,6 @@ export function createKiloModelPicker(input: {
     }),
   )
 
-  // kilo_port(unattributed:tui/component:85b11084275d) kilo_port(unattributed:tui/component:d10b36aa74a5) kilo_port(unattributed:tui/component:7fb2970f1e39)
   const wide = createMemo(() => dimensions().width >= 108)
   const [moved, setMoved] = createSignal<Ref>()
   const preview = createMemo(() => {
@@ -87,7 +85,6 @@ export function createKiloModelPicker(input: {
   return {
     options,
     move: (option: DialogSelectOption<Ref>) => setMoved(option.value),
-    // kilo_port(unattributed:tui/component:361708efa0db)
     frame: (list: JSX.Element) => (
       <box flexDirection="row">
         <box flexGrow={1} flexShrink={1}>

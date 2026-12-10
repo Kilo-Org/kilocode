@@ -315,7 +315,7 @@ export function make(input: Input): Connection {
         const error = Cause.squash(result.cause)
         // kilocode_change start - the host may also recognize an authentication refusal from its remote transport
         const message = error instanceof Error ? error.message : String(error)
-        const authFailure = target.type === "remote" && target.config.oauth !== false && input.spec.host?.authFailure?.(message) === true // kilocode_change(mcp:8821b728d322)
+        const authFailure = target.type === "remote" && target.config.oauth !== false && input.spec.host?.authFailure?.(message) === true // kilocode_change(mcp)
         return yield* input.events.failed(
           error instanceof McpError.NeedsAuthError || authFailure
             ? { status: "needs_auth", error: message }

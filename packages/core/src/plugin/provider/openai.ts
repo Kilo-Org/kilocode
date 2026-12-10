@@ -82,7 +82,7 @@ const browser = (app: App.Info) =>
             Deferred.doneUnsafe(code, Exit.fail(new Error(error)))
             response
               .writeHead(400, { "Content-Type": "text/html" })
-              .end(OauthCallbackPage.brand(OauthCallbackPage.error(error, { provider: "ChatGPT" }), app.product)) // kilocode_change(oauth:513c5db12e0f) seam - product brand
+              .end(OauthCallbackPage.brand(OauthCallbackPage.error(error, { provider: "ChatGPT" }), app.product)) // kilocode_change(oauth) seam - product brand
             return
           }
           if (!value || url.searchParams.get("state") !== state) {
@@ -90,13 +90,13 @@ const browser = (app: App.Info) =>
             Deferred.doneUnsafe(code, Exit.fail(new Error(message)))
             response
               .writeHead(400, { "Content-Type": "text/html" })
-              .end(OauthCallbackPage.brand(OauthCallbackPage.error(message, { provider: "ChatGPT" }), app.product)) // kilocode_change(oauth:3ad23f430831) seam - product brand
+              .end(OauthCallbackPage.brand(OauthCallbackPage.error(message, { provider: "ChatGPT" }), app.product)) // kilocode_change(oauth) seam - product brand
             return
           }
           Deferred.doneUnsafe(code, Exit.succeed(value))
           response
             .writeHead(200, { "Content-Type": "text/html" })
-            .end(OauthCallbackPage.brand(OauthCallbackPage.success({ provider: "ChatGPT" }), app.product)) // kilocode_change(oauth:ee5e067b8d7b) seam - product brand
+            .end(OauthCallbackPage.brand(OauthCallbackPage.success({ provider: "ChatGPT" }), app.product)) // kilocode_change(oauth) seam - product brand
         })
         const port = yield* listen(server)
         yield* Effect.addFinalizer(() => Effect.sync(() => server.close()))

@@ -156,7 +156,7 @@ const load = Effect.fn("PluginModule.load")(function* (
 ) {
   // kilocode_change start - a host resolves its own plugin source syntax to a local directory before the
   // local/npm split; every other target keeps the upstream behavior.
-  // kilocode_change(plugin:25cfde80052f)
+  // kilocode_change(plugin)
   const target = resolved ?? operation.target
   const local = path.isAbsolute(target)
   const npm = yield* Npm.Service

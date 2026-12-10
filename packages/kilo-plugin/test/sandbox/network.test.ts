@@ -21,7 +21,6 @@ function denied(exit: Exit.Exit<unknown, unknown>) {
 }
 
 describe("sandbox tool network classification", () => {
-  // kilo_port(sandbox:fd6329a01ac1)
   test("treats a namespaced tool as MCP unless it is a built-in in a built-in namespace", () => {
     const tool = (name: string, namespace?: string) => ({ name, options: namespace ? { namespace } : undefined })
     expect(Network.isMcp(tool("session_move", "session"))).toBe(true)
@@ -107,7 +106,6 @@ describe("sandbox tool network classification", () => {
     }
   })
 
-  // kilo_port(sandbox:d1999e0669a5) kilo_port(sandbox:859933ff55db)
   test("rejects MCP delegated authority without invoking it in deny mode", async () => {
     let called = false
     const exit = await Effect.runPromise(

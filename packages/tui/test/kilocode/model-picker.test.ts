@@ -3,7 +3,7 @@ import type { ModelInfo } from "@opencode/client"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { buildModelPickerOptions, modelFooter, RECOMMENDED_CATEGORY } from "../../src/kilocode/model-picker"
 
-// kilo_port(tui:c29e2d297ca2) the v1 picker order, labels and search rules, on v2 model info and Gateway metadata.
+// the v1 picker order, labels and search rules, on v2 model info and Gateway metadata.
 
 function model(providerID: string, id: string, input = 1, name = id): ModelInfo {
   return {
