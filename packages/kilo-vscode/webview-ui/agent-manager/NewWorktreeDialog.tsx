@@ -32,21 +32,18 @@ import { isEnterKeyCommitNotIme } from "../src/utils/ime-enter"
 import { BranchSelect, BranchSelectPopover } from "../src/components/shared/BranchSelect"
 import { shiftTabCyclesVariant } from "../src/v2/kilo-settings"
 import type { V2 } from "../src/v2/scope"
-import {
-  createDialogPreferences,
-  DEFAULT_VARIANT,
-  readDialogSelections,
-  restoreAgent,
-} from "./new-worktree-models"
+import { createDialogPreferences, DEFAULT_VARIANT, readDialogSelections, restoreAgent } from "./new-worktree-models"
 import { createDialogCommandMenu } from "./dialog-commands"
 import { useImageAttachments, type ImageAttachment } from "../src/hooks/useImageAttachments"
-import { useWorktreeMention, segmentMentionText, type MentionResult } from "./worktree-mention"
+import { useWorktreeMention, segmentMentionText } from "./worktree-mention"
+import { WorktreeMentionRow } from "./WorktreeMentionRow"
 import { SessionMentionPicker } from "../src/components/chat/SessionMentionPicker"
 import { WorktreeMentionPicker } from "../src/components/chat/WorktreeMentionPicker"
 import type { ModeRouter } from "./mode-router"
 import { WorktreeOrigin } from "./WorktreeOrigin"
 import { validBranch } from "./new-worktree-branch"
 import { sanitizeBranchName } from "../../src/shared/branch-slug"
+import type { WorktreeLaunch } from "../../src/shared/worktree-launch"
 import { submitPayload, shouldComposeGoal } from "./new-worktree-command"
 import { MultiModelSelector } from "./MultiModelSelector"
 import { type ModelAllocations, MAX_MULTI_VERSIONS, allocationsToArray, totalAllocations } from "./multi-model-utils"
@@ -59,7 +56,6 @@ import { createSpeechShortcut } from "../src/components/speech-to-text/shortcut"
 import { useSpeechStatus } from "../src/components/speech-to-text/status"
 import { useSpeechToText } from "../src/components/speech-to-text/useSpeechToText"
 import { insertSpacedText } from "../src/v2/prompt-speech"
-import { formatRelativeDate } from "../src/utils/date"
 
 type VersionCount = 1 | 2 | 3 | 4
 const VERSION_OPTIONS: VersionCount[] = [1, 2, 3, 4]
@@ -70,50 +66,6 @@ const WORKTREE_MENTION_MODEL_TRIGGER = "agent-manager-worktree-mention-model"
 type DialogTab = "new" | "import"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
-
-/**
- * One row of the dialog's `@` menu. Only the three worktree-independent
- * references plus past-chat matches can appear here.
- */
-function MentionRow(props: { item: MentionResult }) {
-  const { t } = useLanguage()
-  const item = props.item
-  if (item.type === "model")
-    return (
-      <>
-        <Icon name="models" class="file-mention-icon" />
-        <span class="file-mention-name">{item.label}</span>
-        <span class="file-mention-dir">{item.description}</span>
-      </>
-    )
-  if (item.type === "past-chats")
-    return (
-      <>
-        <Icon name="history" class="file-mention-icon" />
-        <span class="file-mention-name">{item.label}</span>
-        <span class="file-mention-dir">{item.description}</span>
-      </>
-    )
-  if (item.type === "worktrees")
-    return (
-      <>
-        <Icon name="branch" class="file-mention-icon" />
-        <span class="file-mention-name">{t("prompt.worktrees.title")}</span>
-        <span class="file-mention-dir">{t("prompt.worktrees.search")}</span>
-      </>
-    )
-  if (item.type === "session")
-    return (
-      <>
-        <Icon name="history" class="file-mention-icon" />
-        <span class="file-mention-name">{item.session.title}</span>
-        <span class="file-mention-dir">
-          {item.session.worktreeName ?? formatRelativeDate(new Date(item.session.updated).toISOString())}
-        </span>
-      </>
-    )
-  return null
-}
 
 const branchCache = new Map<string, { branches: BranchInfo[]; detected: string }>()
 const BRANCH_CACHE_LIMIT = 4
@@ -130,6 +82,8 @@ function cacheBranches(id: string, branches: BranchInfo[], detected: string) {
 export const NewWorktreeDialog: Component<{
   onClose: () => void
   defaultBase?: (projectId: string) => string | undefined
+  launch?: WorktreeLaunch
+  onLaunchChange?: (launch: WorktreeLaunch) => void
   projectId?: string
   projects?: () => AgentProjectSnapshot[]
   activeProjectId?: string
@@ -246,6 +200,8 @@ export const NewWorktreeDialog: Component<{
   const { selection, model, agent, variants, effectiveVariant, selectAgent, selectModel, selectVariant } = preferences
   const [modelAllocations, setModelAllocations] = createSignal<ModelAllocations>(new Map())
   const [starting, setStarting] = createSignal(false)
+  const launch = () => props.launch ?? "agent"
+  const terminal = () => launch() === "terminal"
   const [enhancing, setEnhancing] = createSignal(false)
   const [branchName, setBranchName] = createSignal("")
   const [baseBranch, setBaseBranch] = createSignal<string | null>(null)
@@ -453,8 +409,7 @@ export const NewWorktreeDialog: Component<{
   const canSubmit = () => {
     if (starting()) return false
     if (branchError()) return false
-    if (speech.active()) return false
-    return selection.canSubmit(compareMode() ? modelAllocations() : undefined)
+    return terminal() || (!speech.active() && selection.canSubmit(compareMode() ? modelAllocations() : undefined))
   }
   const total = () => (compareMode() ? totalAllocations(modelAllocations()) : versions())
 
@@ -484,14 +439,29 @@ export const NewWorktreeDialog: Component<{
     }
     setStarting(true)
 
+    const target = project()
+    const requestId = panelLaunchId()
+    if (target) props.onCreate?.(target, requestId)
+    if (terminal()) {
+      vscode.postMessage({
+        type: "agentManager.createWorktree",
+        projectId: target,
+        requestId,
+        launch: "terminal",
+        name: name().trim() || undefined,
+        baseBranch: effectiveBaseBranch(),
+        branchName: customBranch,
+      })
+      persistBase(target, null)
+      props.onClose()
+      return
+    }
+
     const payload = submitPayload(false, prompt().trim(), slash.commands())
     const selectedAgent = agent() !== props.agents[0]?.id ? agent() : undefined
     const isCompare = compareMode()
     const allocations = isCompare ? allocationsToArray(modelAllocations()) : undefined
     const sel = isCompare ? null : model()
-    const target = project()
-    const requestId = panelLaunchId()
-    if (target) props.onCreate?.(target, requestId)
     vscode.postMessage({
       type: "agentManager.createMultiVersion",
       projectId: target,
@@ -811,7 +781,7 @@ export const NewWorktreeDialog: Component<{
                       }}
                       onMouseEnter={() => mention.setMentionIndex(index())}
                     >
-                      <MentionRow item={item} />
+                      <WorktreeMentionRow item={item} />
                     </div>
                   )}
                 </For>
@@ -888,175 +858,199 @@ export const NewWorktreeDialog: Component<{
                 </label>
               </div>
             </div>
-            <div
-              ref={containerRef}
-              class="prompt-input-container am-prompt-input-container"
-              classList={{ "prompt-input-container--dragging": imageAttach.dragging() }}
-              onDragOver={imageAttach.handleDragOver}
-              onDragLeave={imageAttach.handleDragLeave}
-              onDrop={imageAttach.handleDrop}
-            >
-              {renderMention()}
-              <Show when={slash.show()}>
-                <div class="slash-command-dropdown am-slash-command-dropdown" data-component="popover-content">
-                  <Show
-                    when={slash.results().length > 0}
-                    fallback={<div class="slash-command-empty">No commands found</div>}
-                  >
-                    <For each={slash.results()}>
-                      {(cmd, index) => (
-                        <div
-                          class="slash-command-item"
-                          classList={{ "slash-command-item--active": index() === slash.index() }}
-                          onMouseDown={(e) => {
-                            e.preventDefault()
-                            if (textareaRef) slash.select(cmd, textareaRef, setPromptValue, restorePrompt)
-                          }}
-                          onMouseEnter={() => slash.setIndex(index())}
-                        >
-                          <span class="slash-command-name">/{cmd.name}</span>
-                          <Show when={cmd.description}>
-                            <span class="slash-command-desc">{cmd.description}</span>
-                          </Show>
+            <div class="am-nv-launch" role="group" aria-label={t("agentManager.dialog.startIn")}>
+              <span class="am-nv-config-label">{t("agentManager.dialog.startIn")}</span>
+              <div class="am-nv-pills">
+                <For each={["agent", "terminal"] as const}>
+                  {(value) => (
+                    <button
+                      type="button"
+                      class="am-nv-pill"
+                      classList={{ "am-nv-pill-active": launch() === value }}
+                      aria-pressed={launch() === value}
+                      disabled={starting() || speech.active()}
+                      onClick={() => {
+                        finishEnhance()
+                        props.onLaunchChange?.(value)
+                      }}
+                    >
+                      {t(value === "agent" ? "agentManager.dialog.agentSession" : "agentManager.tab.terminal")}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+            <Show when={!terminal()}>
+              <div
+                ref={containerRef}
+                class="prompt-input-container am-prompt-input-container"
+                classList={{ "prompt-input-container--dragging": imageAttach.dragging() }}
+                onDragOver={imageAttach.handleDragOver}
+                onDragLeave={imageAttach.handleDragLeave}
+                onDrop={imageAttach.handleDrop}
+              >
+                {renderMention()}
+                <Show when={slash.show()}>
+                  <div class="slash-command-dropdown am-slash-command-dropdown" data-component="popover-content">
+                    <Show
+                      when={slash.results().length > 0}
+                      fallback={<div class="slash-command-empty">No commands found</div>}
+                    >
+                      <For each={slash.results()}>
+                        {(cmd, index) => (
+                          <div
+                            class="slash-command-item"
+                            classList={{ "slash-command-item--active": index() === slash.index() }}
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              if (textareaRef) slash.select(cmd, textareaRef, setPromptValue, restorePrompt)
+                            }}
+                            onMouseEnter={() => slash.setIndex(index())}
+                          >
+                            <span class="slash-command-name">/{cmd.name}</span>
+                            <Show when={cmd.description}>
+                              <span class="slash-command-desc">{cmd.description}</span>
+                            </Show>
+                          </div>
+                        )}
+                      </For>
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={imageAttach.images().length > 0}>
+                  <div class="image-attachments">
+                    <For each={imageAttach.images()}>
+                      {(img) => (
+                        <div class="image-attachment">
+                          <img src={img.dataUrl} alt={img.filename} title={img.filename} />
+                          <button
+                            type="button"
+                            class="image-attachment-remove"
+                            onClick={() => imageAttach.remove(img.id)}
+                            aria-label={t("agentManager.dialog.removeImage")}
+                          >
+                            x
+                          </button>
                         </div>
                       )}
                     </For>
-                  </Show>
-                </div>
-              </Show>
-              <Show when={imageAttach.images().length > 0}>
-                <div class="image-attachments">
-                  <For each={imageAttach.images()}>
-                    {(img) => (
-                      <div class="image-attachment">
-                        <img src={img.dataUrl} alt={img.filename} title={img.filename} />
-                        <button
-                          type="button"
-                          class="image-attachment-remove"
-                          onClick={() => imageAttach.remove(img.id)}
-                          aria-label={t("agentManager.dialog.removeImage")}
-                        >
-                          x
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-              <div class="prompt-input-wrapper am-prompt-input-wrapper">
-                <div class="prompt-input-ghost-wrapper am-prompt-input-ghost-wrapper">
-                  <div class="prompt-input-highlight-overlay" ref={highlightRef} aria-hidden="true" dir="auto">
-                    <For each={mentionSegments()}>
-                      {(seg) => (
-                        <Show when={seg.mention} fallback={<span>{seg.text}</span>}>
-                          <span class="prompt-input-file-mention">{seg.text}</span>
-                        </Show>
+                  </div>
+                </Show>
+                <div class="prompt-input-wrapper am-prompt-input-wrapper">
+                  <div class="prompt-input-ghost-wrapper am-prompt-input-ghost-wrapper">
+                    <div class="prompt-input-highlight-overlay" ref={highlightRef} aria-hidden="true" dir="auto">
+                      <For each={mentionSegments()}>
+                        {(seg) => (
+                          <Show when={seg.mention} fallback={<span>{seg.text}</span>}>
+                            <span class="prompt-input-file-mention">{seg.text}</span>
+                          </Show>
+                        )}
+                      </For>
+                      <Show when={prompt().endsWith("\n")}>
+                        <br />
+                      </Show>
+                    </div>
+                    <textarea
+                      ref={textareaRef}
+                      class="prompt-input am-prompt-input"
+                      placeholder={t(
+                        isMac
+                          ? "agentManager.dialog.promptPlaceholder.mac"
+                          : "agentManager.dialog.promptPlaceholder.other",
                       )}
-                    </For>
-                    <Show when={prompt().endsWith("\n")}>
-                      <br />
+                      value={prompt()}
+                      onInput={(e) => {
+                        const val = e.currentTarget.value
+                        finishEnhance()
+                        setPrompt(val)
+                        persistPrompt(val)
+                        adjustHeight()
+                        slash.onInput(val, e.currentTarget.selectionStart ?? val.length)
+                        mention.onInput(val, e.currentTarget.selectionStart ?? val.length)
+                      }}
+                      onKeyDown={onKey}
+                      onKeyUp={speechUp}
+                      onPaste={(e) => imageAttach.handlePaste(e)}
+                      onScroll={syncHighlight}
+                      rows={3}
+                      dir="auto"
+                    />
+                  </div>
+                </div>
+                <div class="prompt-input-hint">
+                  <PromptSelectors
+                    agent={
+                      <Show when={props.agents.length > 1}>
+                        <ModeSwitcherBase
+                          agents={props.agents}
+                          value={agent()}
+                          onSelect={selectAgent}
+                          trigger={WORKTREE_PROMPT_SCOPE}
+                          portal={false}
+                          deferDismiss
+                        />
+                      </Show>
+                    }
+                    model={
+                      <Show when={!compareMode()}>
+                        <ModelSelectorBase
+                          models={props.models}
+                          providers={props.providers}
+                          gateway={props.store.kiloModels().entries}
+                          value={model()}
+                          descriptionRenderer={ModelDescription}
+                          // The same reason the sidebar composer shows when the Kilo catalog leaves no usable model.
+                          failure={failureMessage(t, props.store.kiloFailure())}
+                          onFailureAction={signInAction(props.store.kiloFailure(), () =>
+                            vscode.postMessage({ type: "openProfile", login: true }),
+                          )}
+                          onSelect={selectModel}
+                          onPick={restorePrompt}
+                          onCancel={restorePrompt}
+                          trigger={WORKTREE_PROMPT_SCOPE}
+                          placement="top-start"
+                          portal={false}
+                          deferDismiss
+                        />
+                      </Show>
+                    }
+                    variant={
+                      <Show when={!compareMode()}>
+                        <ThinkingSelectorBase
+                          variants={variants()}
+                          value={effectiveVariant()}
+                          onSelect={selectVariant}
+                          onClear={() => selectVariant(DEFAULT_VARIANT)}
+                          allowClear
+                          clearLabel={t("common.default")}
+                          heading={t("prompt.thinking.tooltip")}
+                          trigger={WORKTREE_PROMPT_SCOPE}
+                          portal={false}
+                          deferDismiss
+                          cycleHint={shiftTabCyclesVariant()}
+                        />
+                      </Show>
+                    }
+                  />
+                  <div class="prompt-input-hint-actions">
+                    <Tooltip value={t("prompt.action.enhance")} placement="top">
+                      <IconButton
+                        icon="wand-sparkles"
+                        variant="ghost"
+                        size="small"
+                        onClick={handleEnhance}
+                        disabled={!canEnhance()}
+                        loading={enhancing()}
+                        aria-label={t("prompt.action.enhance")}
+                      />
+                    </Tooltip>
+                    <Show when={canUseSpeech()}>
+                      <SpeechToTextButton speech={speech} disabled={starting()} start={startSpeech} label={t} />
                     </Show>
                   </div>
-                  <textarea
-                    ref={textareaRef}
-                    class="prompt-input am-prompt-input"
-                    placeholder={t(
-                      isMac
-                        ? "agentManager.dialog.promptPlaceholder.mac"
-                        : "agentManager.dialog.promptPlaceholder.other",
-                    )}
-                    value={prompt()}
-                    onInput={(e) => {
-                      const val = e.currentTarget.value
-                      finishEnhance()
-                      setPrompt(val)
-                      persistPrompt(val)
-                      adjustHeight()
-                      slash.onInput(val, e.currentTarget.selectionStart ?? val.length)
-                      mention.onInput(val, e.currentTarget.selectionStart ?? val.length)
-                    }}
-                    onKeyDown={onKey}
-                    onKeyUp={speechUp}
-                    onPaste={(e) => imageAttach.handlePaste(e)}
-                    onScroll={syncHighlight}
-                    rows={3}
-                    dir="auto"
-                  />
                 </div>
               </div>
-              <div class="prompt-input-hint">
-                <PromptSelectors
-                  agent={
-                    <Show when={props.agents.length > 1}>
-                      <ModeSwitcherBase
-                        agents={props.agents}
-                        value={agent()}
-                        onSelect={selectAgent}
-                        trigger={WORKTREE_PROMPT_SCOPE}
-                        portal={false}
-                        deferDismiss
-                      />
-                    </Show>
-                  }
-                  model={
-                    <Show when={!compareMode()}>
-                      <ModelSelectorBase
-                        models={props.models}
-                        providers={props.providers}
-                        gateway={props.store.kiloModels().entries}
-                        value={model()}
-                        descriptionRenderer={ModelDescription}
-                        // The same reason the sidebar composer shows when the Kilo catalog leaves no usable model.
-                        failure={failureMessage(t, props.store.kiloFailure())}
-                        onFailureAction={signInAction(props.store.kiloFailure(), () =>
-                          vscode.postMessage({ type: "openProfile", login: true }),
-                        )}
-                        onSelect={selectModel}
-                        onPick={restorePrompt}
-                        onCancel={restorePrompt}
-                        trigger={WORKTREE_PROMPT_SCOPE}
-                        placement="top-start"
-                        portal={false}
-                        deferDismiss
-                      />
-                    </Show>
-                  }
-                  variant={
-                    <Show when={!compareMode()}>
-                      <ThinkingSelectorBase
-                        variants={variants()}
-                        value={effectiveVariant()}
-                        onSelect={selectVariant}
-                        onClear={() => selectVariant(DEFAULT_VARIANT)}
-                        allowClear
-                        clearLabel={t("common.default")}
-                        heading={t("prompt.thinking.tooltip")}
-                        trigger={WORKTREE_PROMPT_SCOPE}
-                        portal={false}
-                        deferDismiss
-                        cycleHint={shiftTabCyclesVariant()}
-                      />
-                    </Show>
-                  }
-                />
-                <div class="prompt-input-hint-actions">
-                  <Tooltip value={t("prompt.action.enhance")} placement="top">
-                    <IconButton
-                      icon="wand-sparkles"
-                      variant="ghost"
-                      size="small"
-                      onClick={handleEnhance}
-                      disabled={!canEnhance()}
-                      loading={enhancing()}
-                      aria-label={t("prompt.action.enhance")}
-                    />
-                  </Tooltip>
-                  <Show when={canUseSpeech()}>
-                    <SpeechToTextButton speech={speech} disabled={starting()} start={startSpeech} label={t} />
-                  </Show>
-                </div>
-              </div>
-            </div>
+            </Show>
           </div>
           <Show when={branchError()}>
             {(code) => (
@@ -1067,104 +1061,110 @@ export const NewWorktreeDialog: Component<{
             )}
           </Show>
           <div class="am-nv-dialog-footer">
-            <Show
-              when={compareMode()}
-              fallback={
-                <div class="am-nv-version-bar">
-                  <span class="am-nv-config-label">{t("agentManager.dialog.versions")}</span>
-                  <div
-                    class="am-nv-pills"
-                    title={versions() > 1 ? t("agentManager.dialog.versionHint", { count: versions() }) : undefined}
-                  >
-                    {VERSION_OPTIONS.map((count) => (
-                      <button
-                        class="am-nv-pill"
-                        classList={{ "am-nv-pill-active": versions() === count }}
-                        onClick={() => setVersions(count)}
-                        type="button"
-                      >
-                        {count}
-                      </button>
-                    ))}
-                    <Tooltip
-                      value={t("agentManager.dialog.compareModels.tooltip")}
-                      placement="top"
-                      contentClass="am-tooltip-wrap"
+            <Show when={!terminal()}>
+              <Show
+                when={compareMode()}
+                fallback={
+                  <div class="am-nv-version-bar">
+                    <span class="am-nv-config-label">{t("agentManager.dialog.versions")}</span>
+                    <div
+                      class="am-nv-pills"
+                      title={versions() > 1 ? t("agentManager.dialog.versionHint", { count: versions() }) : undefined}
                     >
-                      <button class="am-nv-pill am-nv-pill-compare" onClick={() => setCompareMode(true)} type="button">
-                        <Icon name="layers" size="small" />
-                        <span class="am-nv-pill-compare-label">{t("agentManager.dialog.compareModels")}</span>
-                      </button>
-                    </Tooltip>
-                  </div>
-                </div>
-              }
-            >
-              <div class="am-nv-compare-section">
-                <div class="am-nv-version-bar">
-                  <span class="am-nv-config-label">
-                    {t("agentManager.dialog.compareModels")}
-                    <Show when={totalAllocations(modelAllocations()) > 0}>
-                      <span class="am-nv-compare-count">
-                        {totalAllocations(modelAllocations())}/{MAX_MULTI_VERSIONS}
-                      </span>
-                    </Show>
-                  </span>
-                  <button
-                    class="am-nv-pill-back"
-                    onClick={() => {
-                      setCompareMode(false)
-                      setModelAllocations(new Map())
-                    }}
-                    type="button"
-                    title={t("agentManager.dialog.versions")}
-                  >
-                    <Icon name="close-small" size="small" />
-                  </button>
-                </div>
-                <DeferredPopover
-                  open={compareOpen()}
-                  onOpenChange={setCompareOpen}
-                  placement="top-start"
-                  flip={false}
-                  sameWidth
-                  portal={false}
-                  deferDismiss
-                  class="am-compare-popover"
-                  trigger={
-                    <button class="am-selector-trigger" type="button">
-                      <span class="am-selector-left">
-                        <Icon name="layers" size="small" />
-                        <Show
-                          when={modelAllocations().size > 0}
-                          fallback={
-                            <span class="am-selector-value am-selector-placeholder">
-                              {t("agentManager.dialog.compareModels.selectModels")}
-                            </span>
-                          }
+                      {VERSION_OPTIONS.map((count) => (
+                        <button
+                          class="am-nv-pill"
+                          classList={{ "am-nv-pill-active": versions() === count }}
+                          onClick={() => setVersions(count)}
+                          type="button"
                         >
-                          <span class="am-selector-value">
-                            {[...modelAllocations().values()]
-                              .map((entry) => (entry.variant ? `${entry.name} (${entry.variant})` : entry.name))
-                              .join(", ")}
-                          </span>
-                        </Show>
-                      </span>
-                      <span class="am-selector-right">
-                        <Icon name="selector" size="small" />
-                      </span>
+                          {count}
+                        </button>
+                      ))}
+                      <Tooltip
+                        value={t("agentManager.dialog.compareModels.tooltip")}
+                        placement="top"
+                        contentClass="am-tooltip-wrap"
+                      >
+                        <button
+                          class="am-nv-pill am-nv-pill-compare"
+                          onClick={() => setCompareMode(true)}
+                          type="button"
+                        >
+                          <Icon name="layers" size="small" />
+                          <span class="am-nv-pill-compare-label">{t("agentManager.dialog.compareModels")}</span>
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
+                }
+              >
+                <div class="am-nv-compare-section">
+                  <div class="am-nv-version-bar">
+                    <span class="am-nv-config-label">
+                      {t("agentManager.dialog.compareModels")}
+                      <Show when={totalAllocations(modelAllocations()) > 0}>
+                        <span class="am-nv-compare-count">
+                          {totalAllocations(modelAllocations())}/{MAX_MULTI_VERSIONS}
+                        </span>
+                      </Show>
+                    </span>
+                    <button
+                      class="am-nv-pill-back"
+                      onClick={() => {
+                        setCompareMode(false)
+                        setModelAllocations(new Map())
+                      }}
+                      type="button"
+                      title={t("agentManager.dialog.versions")}
+                    >
+                      <Icon name="close-small" size="small" />
                     </button>
-                  }
-                >
-                  <MultiModelSelector
-                    allocations={modelAllocations()}
-                    onChange={setModelAllocations}
-                    models={props.models}
-                    providers={props.providers}
-                    gateway={props.store.kiloModels().entries}
-                  />
-                </DeferredPopover>
-              </div>
+                  </div>
+                  <DeferredPopover
+                    open={compareOpen()}
+                    onOpenChange={setCompareOpen}
+                    placement="top-start"
+                    flip={false}
+                    sameWidth
+                    portal={false}
+                    deferDismiss
+                    class="am-compare-popover"
+                    trigger={
+                      <button class="am-selector-trigger" type="button">
+                        <span class="am-selector-left">
+                          <Icon name="layers" size="small" />
+                          <Show
+                            when={modelAllocations().size > 0}
+                            fallback={
+                              <span class="am-selector-value am-selector-placeholder">
+                                {t("agentManager.dialog.compareModels.selectModels")}
+                              </span>
+                            }
+                          >
+                            <span class="am-selector-value">
+                              {[...modelAllocations().values()]
+                                .map((entry) => (entry.variant ? `${entry.name} (${entry.variant})` : entry.name))
+                                .join(", ")}
+                            </span>
+                          </Show>
+                        </span>
+                        <span class="am-selector-right">
+                          <Icon name="selector" size="small" />
+                        </span>
+                      </button>
+                    }
+                  >
+                    <MultiModelSelector
+                      allocations={modelAllocations()}
+                      onChange={setModelAllocations}
+                      models={props.models}
+                      providers={props.providers}
+                      gateway={props.store.kiloModels().entries}
+                    />
+                  </DeferredPopover>
+                </div>
+              </Show>
             </Show>
             <Button variant="primary" size="large" class="am-nv-submit" onClick={handleSubmit} disabled={!canSubmit()}>
               <Show

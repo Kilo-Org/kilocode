@@ -9,6 +9,7 @@
  */
 
 import type { PRMergeMethod } from "./types"
+import type { WorktreeLaunch } from "../shared/worktree-launch"
 import type { SavedTerminals } from "./terminal-layout"
 
 // ---------------------------------------------------------------------------
@@ -112,6 +113,8 @@ export interface Host {
 
   /** Read and persist the user's last PR merge method per repository. */
   getPRMergeMethod?(repo: string): PRMergeMethod | undefined
+  getWorktreeLaunch?(): WorktreeLaunch
+  saveWorktreeLaunch?(launch: WorktreeLaunch): Promise<void>
   savePRMergeMethod?(repo: string, method: PRMergeMethod): Promise<void>
 
   unregisterProjectRoutes(projectId: string): void

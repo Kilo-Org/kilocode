@@ -216,6 +216,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "Standard",
   "agentManager.dialog.creating": "Oppretter...",
   "agentManager.dialog.createWorktree": "Opprett worktree",
+  "agentManager.dialog.startIn": "Start i:",
+  "agentManager.dialog.agentSession": "Agentøkt",
   "agentManager.dialog.removeImage": "Fjern bilde",
 
   "agentManager.diff.toggle": "Veksle diff",

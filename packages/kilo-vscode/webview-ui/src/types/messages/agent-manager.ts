@@ -12,6 +12,7 @@ import type {
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
 import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
   BrowserFrame,
@@ -330,6 +331,7 @@ export interface AgentManagerStateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -748,6 +750,7 @@ export type AgentManagerExtensionMessage =
   | BrowserDevtoolsMessage
   | AgentManagerRepoInfoMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | AgentManagerSessionAddedMessage
   | AgentManagerSessionForkedMessage
   | AgentManagerWorktreeActivityMessage
@@ -813,15 +816,10 @@ export interface ContinueInWorktreeRequest {
   sessionId: string
 }
 
-/** Create a new worktree with an auto-created first session. */
-export interface CreateWorktreeRequest {
+/** Create a worktree, using the last successful launch choice if not specified. */
+export interface CreateWorktreeRequest extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
   projectId?: string
-  baseBranch?: string
-  branchName?: string
-  variant?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Delete a worktree and dissociate its sessions. */
@@ -1476,6 +1474,7 @@ export type AgentManagerWebviewMessage =
   | ToggleCaffeinationRequest
   | SetReviewDiffStyleRequest
   | SetReviewMarkdownRenderRequest
+  | SetWorktreeLaunchMessage
   | RequestBranchesMessage
   | ImportFromBranchRequest
   | ImportFromPRRequest

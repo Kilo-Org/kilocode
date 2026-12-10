@@ -3862,6 +3862,17 @@ body.am-wt-dragging-active * {
   height: 100%;
 }
 
+.am-nv-launch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.am-nv-launch .am-nv-pill {
+  width: auto;
+  padding-inline: 8px;
+}
+
 .am-nv-config-label {
   font-size: var(--kilo-font-size-11);
   font-weight: 600;
