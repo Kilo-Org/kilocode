@@ -85,3 +85,17 @@ test("a failed directory clears its activity without clearing healthy worktrees"
   expect(activity.states.at(-1)).toEqual({})
   expect(activity.logs).toEqual(["Terminal activity snapshot unavailable: Transport: Snapshot failed"])
 })
+
+test("requests every attached PTY in bounded batches after skipping pending tabs", async () => {
+  const sizes: number[] = []
+  const activity = fixture(async (_, input) => {
+    const { ids } = (input as { input: { ids: string[] } }).input
+    sizes.push(ids.length)
+    return Object.fromEntries(ids.map((id) => [id, "busy"]))
+  })
+  const ids = Array.from({ length: 205 }, (_, i) => `tab-${i}`)
+  for (const id of ids) activity.targets.set(id, { ptyID: `pty-${id}`, directory: "/many" })
+  await activity.read([...Array<string>(120).fill("pending"), ...ids])
+  expect(sizes.toSorted((a, b) => a - b)).toEqual([5, 100, 100])
+  expect(activity.states).toEqual([Object.fromEntries(ids.map((id) => [id, "busy"]))])
+})

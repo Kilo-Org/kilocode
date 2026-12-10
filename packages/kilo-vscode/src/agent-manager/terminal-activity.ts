@@ -35,8 +35,14 @@ export function terminalActivity(input: {
       const client = await input.connection.client()
       const rpc = client.rpc(KiloTerminalActivityRpc.Definition)
       const signal = AbortSignal.timeout(3_000)
+      const batches = Array.from(groups).flatMap(([directory, targets]) =>
+        Array.from({ length: Math.ceil(targets.length / 100) }, (_, i) => ({
+          directory,
+          group: targets.slice(i * 100, i * 100 + 100),
+        })),
+      )
       const snapshots = await Promise.all(
-        Array.from(groups, async ([directory, group]) => {
+        batches.map(async ({ directory, group }) => {
           const result = await rpc
             .snapshot({ ids: group.map(({ ptyID }) => ptyID) }, { location: { directory }, signal })
             .catch(failed)

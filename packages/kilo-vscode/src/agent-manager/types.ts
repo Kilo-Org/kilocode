@@ -29,7 +29,7 @@ import type { OrphanDirectory, WorktreeHealth } from "./worktree-reconcile"
 import type { RunStatus } from "./run/manager"
 import type { InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
-import type { TerminalLayoutRequest, TerminalPlacement, TerminalSnapshot, TerminalSocketRequest } from "./terminal-layout"
+import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
 import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
@@ -1420,5 +1420,4 @@ export type AgentManagerInMessage =
   | TerminalStopIn
   | TerminalResizeIn
   | TerminalRestartIn
-  | TerminalSocketRequest
-  | TerminalLayoutRequest
+  | TerminalRequest

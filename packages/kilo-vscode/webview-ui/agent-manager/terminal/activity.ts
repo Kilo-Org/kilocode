@@ -2,10 +2,11 @@ import { batch, createSignal, onCleanup, onMount } from "solid-js"
 import type { ExtensionMessage } from "../../src/types/messages/agent-manager"
 import type { Activity } from "../v2/activity"
 import type { TerminalStateControls } from "./state"
+import type { TerminalActivityRequest } from "../../../src/agent-manager/terminal-layout"
 
 export type ActivityFeed = {
   subscribe: (callback: (message: ExtensionMessage) => void) => () => void
-  send: (msg: unknown) => void
+  send: (msg: TerminalActivityRequest) => void
 }
 
 export function connectTerminalActivity(terms: TerminalStateControls, feed: ActivityFeed) {

@@ -87,9 +87,9 @@ export class PtyRelay {
   }
 
   /** True for the PTY messages this relay owns. */
-  handle(m: AgentManagerInMessage | { type: "agentManager.terminal.activity.request"; ids: unknown }): boolean {
+  handle(m: AgentManagerInMessage): boolean {
     if (m.type === "agentManager.terminal.activity.request") {
-      if (Array.isArray(m.ids)) void this.activity(m.ids.slice(0, 100).filter((id): id is string => typeof id === "string"))
+      if (Array.isArray(m.ids)) void this.activity(m.ids.filter((id) => typeof id === "string"))
       return true
     }
     if (m.type === "agentManager.terminal.socket.open") {

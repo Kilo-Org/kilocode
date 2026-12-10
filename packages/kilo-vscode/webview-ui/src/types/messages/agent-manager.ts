@@ -302,7 +302,7 @@ export interface AgentManagerWorktreeDeletedMessage {
 }
 
 /** Full state push from the host. */
-import type { TerminalLayoutRequest, TerminalPlacement, TerminalSnapshot, TerminalSocketRequest } from "../../../../src/agent-manager/terminal-layout"
+import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "../../../../src/agent-manager/terminal-layout"
 
 export interface AgentManagerStateMessage {
   type: "agentManager.state"
@@ -1457,8 +1457,7 @@ export type AgentManagerWebviewMessage =
   | AgentManagerTerminalStopRequest
   | AgentManagerTerminalResizeRequest
   | AgentManagerTerminalRestartRequest
-  | TerminalSocketRequest
-  | TerminalLayoutRequest
+  | TerminalRequest
   | AgentManagerOpenFileRequest
   | AgentManagerRequestDocumentRequest
   | AgentManagerValidateFilesRequest

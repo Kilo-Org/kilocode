@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { manifestAgent, type ManifestAgent } from "./herdr"
 
 const agents = {
   kilo: "kilo",
@@ -11,13 +12,13 @@ const agents = {
   codex: "codex",
   opencode: "opencode",
 } as const
-export type Agent = (typeof agents)[keyof typeof agents]
+export type Agent = (typeof agents)[keyof typeof agents] | ManifestAgent
 
 function identity(command: string) {
   const [exe = "", entry = ""] = command.split(/\s+/, 2)
   const name = exe.split("/").at(-1)?.toLowerCase() ?? ""
   if (Object.hasOwn(agents, name)) return agents[name as keyof typeof agents]
-  if (name !== "node" && name !== "bun") return
+  if (name !== "node" && name !== "bun" && !name.startsWith("python")) return manifestAgent(name)
   const script =
     entry
       .split("/")
@@ -26,6 +27,7 @@ function identity(command: string) {
   if (Object.hasOwn(agents, script)) return agents[script as keyof typeof agents]
   if (/\/@(?:earendil-works|mariozechner)\/pi-coding-agent\/dist\/(?:bundle\/)?cli\.[cm]?js$/.test(entry)) return "pi"
   if (entry.endsWith("/packages/kilo-cli/src/index.ts")) return "kilo"
+  return manifestAgent(script)
 }
 
 export function foreground(output: string, pids: number[]) {

@@ -158,5 +158,7 @@ test("known agents default to idle, and specific visible permission controls bea
   expect(screenActivity("claude", ["Would you like to proceed?", "❯ 1. Yes", "2. No"])).toBe("waiting")
   expect(screenActivity("claude", ["Do you want to proceed?", "❯ 1. Yes", "2. No"])).toBe("waiting")
   expect(screenActivity("opencode", ["Permission required", "Allow once", "Reject"])).toBe("waiting")
-  expect(screenActivity("kilo", ["┃ esc interrupt"])).toBe("busy")
+  expect(screenActivity("opencode", ["⠙ esc interrupt · 1 subagent · Build · gpt-5 · ctrl+y menu"])).toBe("busy")
+  expect(screenActivity("kilo", ["* ctrl+c stop"])).toBe("busy")
+  expect(screenActivity("kilo", ["explain how to stop · Build"])).toBe("idle")
 })

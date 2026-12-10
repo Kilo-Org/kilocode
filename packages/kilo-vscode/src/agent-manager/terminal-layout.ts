@@ -1,5 +1,8 @@
 export type TerminalPlacement = "tab" | "side"
 
+export type TerminalActivityRequest = { type: "agentManager.terminal.activity.request"; ids: string[] }
+export type TerminalRequest = TerminalActivityRequest | TerminalSocketRequest | TerminalLayoutRequest
+
 /** Durable tab identity, not a socket, ticket, or copy of terminal input/output. */
 export interface SavedTerminal {
   terminalId: string
