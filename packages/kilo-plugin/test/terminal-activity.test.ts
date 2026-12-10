@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
 import { Terminal } from "@xterm/headless"
-import { foreground } from "../src/terminal-activity/foreground"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { foreground, sampleForeground } from "../src/terminal-activity/foreground"
 import { observe, report, screenActivity } from "../src/terminal-activity/observer"
 
 const packet = (state: string, time: number, agent = "kilo") => `\x1b]777;${agent};activity;1;${state};${time}\x07`
@@ -75,6 +78,26 @@ test("the rollout flag leaves Kilo reports and their existing expiry intact", as
   expect(observer.state()).toBe("retry")
   now += 15_000
   expect(observer.state()).toBe("idle")
+})
+
+test("an unavailable process probe falls back to fresh reports but does not use screen evidence", async () => {
+  using fixture = screen()
+  const dir = await mkdtemp(path.join(os.tmpdir(), "terminal-probe-"))
+  let now = 100_000
+  const observer = observe(fixture.term, "foreground", () => now)
+  try {
+    expect(await sampleForeground([1], path.join(dir, "missing-ps"))).toEqual({ kind: "unavailable" })
+    await write(fixture.term, `Working...\r\n${packet("waiting", now, "pi")}`)
+    expect(observer.state()).toBe("idle")
+    observer.foreground(undefined)
+    expect(observer.state()).toBe("waiting")
+    await write(fixture.term, packet("busy", now, "kilo"))
+    expect(observer.state()).toBe("busy")
+    now += 15_000
+    expect(observer.state()).toBe("idle")
+  } finally {
+    await rm(dir, { recursive: true })
+  }
 })
 
 test("matches only known foreground executions, including a runtime shim, not arbitrary arguments", () => {

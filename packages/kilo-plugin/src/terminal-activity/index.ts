@@ -11,16 +11,26 @@ import { nativeForeground, sampleForeground } from "./foreground"
 import { observe } from "./observer"
 
 // Entries are owned by PTY subscriptions, including when there are no display sockets. The RPC only reads them.
-const entries = new Map<string, { pid: number; detect: boolean; observer: ReturnType<typeof observe> }>()
+const entries = new Map<
+  string,
+  { pid: number; detect: boolean; location: Location.Ref; observer: ReturnType<typeof observe> }
+>()
 let timer: ReturnType<typeof setTimeout> | undefined
+let foregroundAvailable = nativeForeground
 
 function schedule() {
-  if (!nativeForeground || timer || ![...entries.values()].some((entry) => entry.detect)) return
+  if (!foregroundAvailable || timer || ![...entries.values()].some((entry) => entry.detect)) return
   timer = setTimeout(async () => {
     const snapshot = [...entries.values()].filter((entry) => entry.detect)
     if (snapshot.length > 0) {
-      const jobs = await sampleForeground(snapshot.map((entry) => entry.pid))
-      for (const entry of snapshot) entry.observer.foreground(jobs.get(entry.pid) ?? null)
+      const probe = await sampleForeground(snapshot.map((entry) => entry.pid))
+      if (probe.kind === "ready") {
+        for (const entry of snapshot) entry.observer.foreground(probe.jobs.get(entry.pid) ?? null)
+      } else {
+        if (probe.kind === "unavailable") foregroundAvailable = false
+        // Include terminals created while the probe was in flight.
+        for (const entry of entries.values()) if (entry.detect) entry.observer.foreground(undefined)
+      }
     }
     timer = undefined
     schedule()
@@ -40,6 +50,7 @@ export const terminalActivityPty = Pty.node.replace(
       Effect.gen(function* () {
         const pty = yield* Pty.Service
         const flags = yield* Flag.Service
+        const location = yield* Location.Service
         const screens = new Map<string, (size: { cols: number; rows: number }) => void>()
         return {
           ...pty,
@@ -52,7 +63,7 @@ export const terminalActivityPty = Pty.node.replace(
                 const { Terminal } = yield* Effect.promise(() => import("@xterm/headless"))
                 const size = dimensions(input.size)
                 const terminal = new Terminal({ ...size, scrollback: 0, allowProposedApi: true })
-                const observer = observe(terminal, detect ? (nativeForeground ? "foreground" : "reports") : "kilo")
+                const observer = observe(terminal, detect ? (foregroundAvailable ? "foreground" : "reports") : "kilo")
                 const attached = yield* pty
                   .attach(info.id, {
                     onData: (chunk) => terminal.write(chunk),
@@ -63,7 +74,7 @@ export const terminalActivityPty = Pty.node.replace(
                     },
                   })
                   .pipe(Effect.onError(() => Effect.sync(() => terminal.dispose())))
-                entries.set(info.id, { pid: info.pid, detect, observer })
+                entries.set(info.id, { pid: info.pid, detect, location, observer })
                 screens.set(info.id, (next) => {
                   const size = dimensions(next)
                   terminal.resize(size.cols, size.rows)
@@ -98,8 +109,14 @@ export const KiloTerminalActivityPlugin = define({
           Effect.sync(() =>
             Object.fromEntries(
               ids.flatMap((id) => {
-                const state = entries.get(id)?.observer.state()
-                return state && state !== "idle" ? [[id, state]] : []
+                const entry = entries.get(id)
+                if (
+                  entry?.location.directory !== ctx.location.directory ||
+                  entry.location.workspaceID !== ctx.location.workspaceID
+                )
+                  return []
+                const state = entry.observer.state()
+                return state !== "idle" ? [[id, state]] : []
               }),
             ),
           ),

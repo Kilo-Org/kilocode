@@ -49,7 +49,8 @@ export function screenActivity(agent: Agent, lines: string[]): State {
 
 export function observe(terminal: Terminal, mode: "kilo" | "reports" | "foreground", now = Date.now) {
   let latest: ReturnType<typeof report>
-  let job: Job | null = null
+  // Null means the probe found no supported foreground agent; undefined means no probe is available.
+  let job: Job | null | undefined = mode === "foreground" ? null : undefined
   terminal.parser.registerOscHandler(777, (data) => {
     const next = report(data, now())
     if (mode === "kilo" && next?.agent !== "kilo") return true
@@ -57,14 +58,13 @@ export function observe(terminal: Terminal, mode: "kilo" | "reports" | "foregrou
     return true
   })
   return {
-    foreground(next: Job | null) {
-      if (latest && job?.agent === latest.agent && job.pid !== next?.pid) latest = undefined
+    foreground(next: Job | null | undefined) {
+      if (next !== undefined && latest && job?.agent === latest.agent && job.pid !== next?.pid) latest = undefined
       job = next
     },
     state(): State {
       // Unsupported/unavailable foreground APIs cannot provide fallback. Explicit heartbeats still expire normally.
-      if (latest && latest.expires > now() && (mode !== "foreground" || job?.agent === latest.agent))
-        return latest.state
+      if (latest && latest.expires > now() && (job === undefined || job?.agent === latest.agent)) return latest.state
       if (!job) return "idle"
       const buffer = terminal.buffer.active
       const lines = Array.from(

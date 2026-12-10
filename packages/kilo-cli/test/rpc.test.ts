@@ -8,7 +8,7 @@ import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
@@ -17,7 +17,14 @@ import { loadPlugins } from "./lib/plugins"
 // Exercise the shipped handlers through the generated client without contacting a remote account. Embedded routes
 // opt this in-process harness into local account trust; the network fence is proven in the server package.
 const boot =
-  (body: (rpc: ReturnType<typeof gateway>, backend: ReturnType<typeof fixture>) => Promise<void>) => async () => {
+  (
+    body: (
+      rpc: ReturnType<typeof gateway>,
+      backend: ReturnType<typeof fixture>,
+      activate: (directory: string) => Promise<void>,
+    ) => Promise<void>,
+  ) =>
+  async () => {
     using backend = fixture()
     const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-rpc-"))
     const variables = {
@@ -62,7 +69,9 @@ const boot =
               ),
             })
             yield* loadPlugins(context, directory)
-            yield* Effect.promise(() => body(gateway(client, directory), backend))
+            yield* Effect.promise(() =>
+              body(gateway(client, directory), backend, (dir) => Effect.runPromise(loadPlugins(context, dir))),
+            )
           }),
         ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
       )
@@ -90,20 +99,27 @@ function gateway(client: ReturnType<typeof OpenCode.make>, directory: string) {
 }
 
 test(
-  "terminal agent activity changes on a real PTY with no display socket",
-  boot(async ({ client, options }) => {
+  "terminal agent activity uses the PTY's owning location and does not need a display socket",
+  boot(async ({ client, options }, _backend, activate) => {
     const directory = options.location.directory
+    const other = path.join(directory, "other")
+    await mkdir(other)
+    await activate(other)
     const script = path.join(directory, "pi.js")
     const signal = path.join(directory, "activity")
     await Bun.write(signal, "busy")
-    await Bun.write(script, `
+    await Bun.write(
+      script,
+      `
       const file = Bun.file(process.argv[2]);
       setInterval(async () => process.stdout.write(
         "\\x1b]777;pi;activity;1;" + (await file.text()) + ";" + Date.now() + "\\x07"
       ), 50);
-    `)
+    `,
+    )
     const { data: pty } = await client.pty.create({
       ...options,
+      cwd: other,
       command: process.execPath,
       args: [script, signal],
       env: { KILO_TERMINAL_ACTIVITY: "1" },
@@ -119,6 +135,11 @@ test(
     }
     try {
       await wait("busy")
+      expect(
+        await client
+          .rpc(KiloTerminalActivityRpc.Definition)
+          .snapshot({ ids: [pty.id] }, { location: { directory: other } }),
+      ).toEqual({})
       await Bun.write(signal, "waiting")
       await wait("waiting")
       await Bun.write(signal, "idle")

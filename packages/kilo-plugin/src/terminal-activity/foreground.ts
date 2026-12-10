@@ -53,17 +53,23 @@ export function foreground(output: string, pids: number[]) {
 
 export const nativeForeground = process.platform === "darwin" || process.platform === "linux"
 
-export function sampleForeground(pids: number[]) {
+type Probe = { kind: "ready"; jobs: ReturnType<typeof foreground> } | { kind: "unavailable" | "retry" }
+
+export function sampleForeground(pids: number[], executable = "/bin/ps") {
   // One bounded process snapshot for all observed PTYs. Never infer foreground from a recent child or from output alone.
-  return new Promise<ReturnType<typeof foreground>>((resolve) => {
+  return new Promise<Probe>((resolve) => {
     execFile(
-      "/bin/ps",
+      executable,
       ["-axww", "-o", "pid=,pgid=,tpgid=,stat=,command="],
       {
         timeout: 1_000,
         maxBuffer: 8 * 1024 * 1024,
       },
-      (error, output) => resolve(error ? new Map() : foreground(output, pids)),
+      (error, output) => {
+        if (!error) return resolve({ kind: "ready", jobs: foreground(output, pids) })
+        const retry = error.killed || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        resolve({ kind: retry ? "retry" : "unavailable" })
+      },
     )
   })
 }
