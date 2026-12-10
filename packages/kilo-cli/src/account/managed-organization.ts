@@ -347,14 +347,31 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     } catch (error) {
       // A cached grant the issuer definitively rejects is evicted; a transient failure keeps the cache and surfaces.
       if (input.sig.aborted || classify(error) !== "inactive") throw error
-      await evictCached(input.cached, input.oauth, input.sig)
+      await evictCached(input.cached, input.handleVersion, input.oauth, input.sig)
       return undefined
     }
   }
 
   /** Evicts a rejected cached grant from the separate cache without touching the live account selection or version. */
-  async function evictCached(stale: PolicyGrant, oauth: AccountClient, sig: AbortSignal) {
-    await deps.queued(() => deps.local.run(async (store) => store.evictPolicy?.(stale.org, stale.sid)))
+  async function evictCached(stale: PolicyGrant, handleVersion: string, oauth: AccountClient, sig: AbortSignal) {
+    const shouldRevoke = await deps.queued(() =>
+      deps.local.run(async (store) => {
+        const meta = await store.metadata()
+        if (meta.revoking || meta.handle !== handleVersion) throw new ManagedAccountError("account_busy")
+        const live = await store.read(sig)
+        if (live?.phase !== "active") throw new ManagedAccountError("account_busy")
+        // Never evict or revoke the currently live policy grant before its replacement commits:
+        // when browser re-authorization publishes, publishSelection overwrites policy_cache and
+        // retireOrphans revokes the replaced grant.
+        if (live.policy?.sid === stale.sid) return false
+        await store.evictPolicy?.(stale.org, stale.sid)
+        return true
+      }),
+    )
+    if (!shouldRevoke) {
+      sig.throwIfAborted()
+      return
+    }
     let revoked = false
     try {
       await oauth.revoke(stale.refresh, AbortSignal.timeout(10_000))

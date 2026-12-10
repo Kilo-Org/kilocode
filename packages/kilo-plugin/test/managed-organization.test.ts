@@ -296,8 +296,8 @@ describe("managed organizations", () => {
         hold.release.resolve()
         unsubscribe()
         expect(site.state.org).toBe(orgB)
-        expect(changes).toBeGreaterThan(0)
-        expect(catalogHits()).toBeGreaterThan(before)
+        expect(changes).toBe(1)
+        expect(catalogHits() - before).toBe(1)
         const found = yield* KiloGatewayAccounts.read(directory)
         expect(found).toMatchObject({ state: "signed_in", account: { organizationID: orgB, key: `v-${orgB}` } })
       }),

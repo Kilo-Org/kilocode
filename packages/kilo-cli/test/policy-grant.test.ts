@@ -127,6 +127,8 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
       async (store) => {
         const handle = await store.write({ phase: "active", grant, policy: policyA })
         await store.cachePolicy(policyA)
+        // Journal policyB pinned to the live handle before caching so evictPolicy must clear publication_version.
+        await store.rememberPolicy(policyB, handle)
         await store.cachePolicy(policyB)
         await store.rememberPolicy(orphan)
 
@@ -141,7 +143,7 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
         const retiring = await store.policyRevocations(signal, { except: policyA.sid, retiring: true })
         expect(retiring.grants).toEqual([{ sid: orphan.sid, refresh: orphan.refresh }])
 
-        // evictPolicy removes only the evicted entry without rotating the live handle or downgrading the live record.
+        // evictPolicy removes the cache entry and un-fences publication_version without rotating the live handle.
         const beforeEvict = (await store.metadata()).handle
         await store.evictPolicy(policyB.org, policyB.sid)
         expect((await store.metadata()).handle).toBe(beforeEvict)
@@ -154,7 +156,6 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
         ).toEqual([orphan.sid, policyB.sid].sort())
         await store.acknowledgePolicy(orphan.sid)
         await store.acknowledgePolicy(policyB.sid)
-
         // Bounded LRU cap: inserting MAX_CACHED_POLICIES + 1 evicts the least-recently-used entry for retirement.
         const batch: PolicyGrant[] = [policyA]
         for (let i = 1; i < MAX_CACHED_POLICIES; i++) {
@@ -178,11 +179,17 @@ test("policy cache stores grants outside the live record, enforces LRU cap, clea
         expect(signOut.grants.map((g) => g.sid)).toContain(policyA.sid)
         expect(signOut.grants.map((g) => g.sid)).toContain(overflow.sid)
 
-        // Account replacement clears the prior subject's policy_cache so another account cannot reuse its grants.
+        // Account replacement purges the prior subject's policy_cache rows (proving DELETE ran, not just sub filter).
         const other = grantFor("sub-b")
+        const otherPolicy = { ...grantFor("sub-b"), org: randomUUID() }
         await store.write({ phase: "active", grant: other })
+        await store.cachePolicy(otherPolicy)
         expect(await store.cachedPolicy(policyA.org, other, signal)).toBeUndefined()
         expect((await store.policyRevocations(signal, { retiring: true })).grants.length).toBe(MAX_CACHED_POLICIES + 1)
+        // Switching back to sub-a confirms sub-a's cached rows were actually deleted from policy_cache.
+        await store.write({ phase: "active", grant })
+        expect(await store.cachedPolicy(policyA.org, grant, signal)).toBeUndefined()
+        expect(await store.cachedPolicy(overflow.org, grant, signal)).toBeUndefined()
       },
       keys.factory,
     )

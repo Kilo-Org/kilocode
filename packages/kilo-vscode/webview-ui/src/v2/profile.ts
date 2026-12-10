@@ -235,13 +235,15 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const epoch = invalidated
     // An explicit refresh owns publication over every probe dispatched before it.
     if (manual) applied = ++observation
+    const priorPublished = published
     const run = (async () => {
       let deferred: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
       try {
         const { next, current } = await readSnapshot()
-        if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
-        published = read
-        showSnapshot(next, current, phase)
+        if (!disposed && read === readGeneration && epoch === invalidated && auth() === phase && !signingOut) {
+          published = read
+          showSnapshot(next, current, phase)
+        }
       } finally {
         if (refreshing === read) {
           refreshing = undefined
@@ -258,7 +260,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
         !disposed &&
         !signingOut &&
         auth() === phase &&
-        deferred.read >= published &&
+        published <= read &&
+        deferred.read >= priorPublished &&
         deferred.token === applied
       ) {
         // Apply the retained fenced observation directly with no redundant authStatus RPC: same-switch

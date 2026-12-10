@@ -158,6 +158,7 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   }
 
   // One organization switch: the picker's generation travels with the choice, so a concurrent switch rejects this
+  // stale one, and only the outcome of the account that made the request lands.
   const switchTo = async (organizationID: string | null) => {
     const phase = state().kind
     if (host.disposed() || host.signingOut() || phase === "switching" || phase === "reconciling") return
@@ -196,6 +197,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     settle({ id, ...correlation, refusal })
   }
+
+  // Cancels the in-flight switch: aborting the signal stops the pending loopback on the host, and bumping
   // the attempt drops any late result so the current account stays active and usable.
   const cancel = () => {
     if (state().kind !== "switching") return

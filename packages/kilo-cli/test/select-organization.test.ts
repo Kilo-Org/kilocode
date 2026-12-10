@@ -597,6 +597,118 @@ test("an in-transit expired bearer returning 401 does not evict or revoke the ca
   }
 })
 
+test("cached policy 401 and managed downgrade evict and re-acquire, without revoking a live grant before replacement", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+
+  let mode: "ok" | "unauthorized" | "unmanaged" = "ok"
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      const org = new URL(request.url).pathname.split("/")[3] ?? orgA
+      if (mode === "unauthorized" && org === orgA) return new Response(null, { status: 401 })
+      return Response.json(
+        {
+          schema_version: 1,
+          organization_id: org,
+          revision: 1,
+          max_age_seconds: 300,
+          managed: mode === "unmanaged" && org === orgA ? false : true,
+          policy: {},
+        },
+        { headers: { etag: '"fixture"' } },
+      )
+    },
+  })
+  state.policyMint = async () => ({
+    access: "fixture-policy-token",
+    expiresAt: Date.now() + 60_000,
+    origin: server.url.origin,
+  })
+  state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: true },
+      { id: orgB, managed: true },
+    ],
+  })
+  try {
+    await account.setOrganization(orgA, signal)
+    await account.setOrganization(orgB, signal)
+    expect(issued).toHaveLength(2)
+    const firstA = issued[0]!
+
+    // 1. Non-expired bearer receiving 401 (reason: "authorization") on cached Org A evicts, revokes, and re-acquires.
+    mode = "unauthorized"
+    state.acquireHook = async (org, g, _sig, receive) => {
+      mode = "ok"
+      const next: PolicyGrant = { ...grantFor(g.sub), key: g.key, org }
+      issued.push(next)
+      await receive(next, true)
+      return next
+    }
+    await account.setOrganization(orgA, signal)
+    expect(issued).toHaveLength(3)
+    expect(revoked).toEqual([firstA.refresh])
+    const secondA = issued[2]!
+    expect(await account.organization()).toBe(orgA)
+
+    // 2. Re-selecting the ALREADY-LIVE org when policy returns managed: false evicts policy_cache ONLY and does
+    //    NOT revoke the live grant if fallback browser approval is cancelled.
+    mode = "unmanaged"
+    const cancelLive = new AbortController()
+    state.acquireHook = async (_org, _grant, sig) => {
+      cancelLive.abort()
+      sig.throwIfAborted()
+      throw new Error("unreachable")
+    }
+    await expect(account.setOrganization(orgA, cancelLive.signal)).rejects.toMatchObject({ reason: "cancelled" })
+    expect(store.cache.get(orgA)).toEqual(secondA)
+    expect(revoked).toEqual([firstA.refresh])
+    expect(store.policies.has(secondA.sid)).toBe(true)
+    expect(await account.organization()).toBe(orgA)
+
+    // 3. Completing fallback re-authorization commits the replacement and retires the prior live grant.
+    state.acquireHook = async (org, g, _sig, receive) => {
+      mode = "ok"
+      const next: PolicyGrant = { ...grantFor(g.sub), key: g.key, org }
+      issued.push(next)
+      await receive(next, true)
+      return next
+    }
+    await account.setOrganization(orgA, signal)
+    expect(issued).toHaveLength(4)
+    expect(revoked).toEqual([firstA.refresh, secondA.refresh])
+    expect(store.policies.has(secondA.sid)).toBe(false)
+  } finally {
+    void server.stop(true)
+  }
+})
+
+test("evictCached does not evict or revoke a cached grant if a concurrent change rotated the live handle", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+  await account.setOrganization(orgA, signal)
+  await account.setOrganization(orgB, signal)
+  const cachedA = issued[0]!
+
+  // Simulate another process rotating the store handle while cached Org A verification fails with invalid_grant.
+  state.policyMint = async () => {
+    store.seed({ phase: "active", grant, policy: issued[1] })
+    throw new OAuthError(400, "invalid_grant", 0)
+  }
+  await expect(account.setOrganization(orgA, signal)).rejects.toMatchObject({ reason: "account_busy" })
+  expect(store.cache.get(orgA)).toEqual(cachedA)
+  expect(revoked).toEqual([])
+  expect(store.policies.has(cachedA.sid)).toBe(true)
+})
+
 test("an unauthorized policy grant is revoked and never published", async () => {
   const { store, revoked, issued, state, account } = setup()
   const grant = grantFor()
