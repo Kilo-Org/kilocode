@@ -239,7 +239,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
                 name: "ProviderAuthOauthCallbackFailed",
                 data: {
                   reason: error.error === "pending" ? "unavailable" : error.error,
-                  ...(error.message ? { message: error.message } : {}),
+                  ...(error.error === "denied" && error.message ? { message: error.message } : {}),
                 },
               }),
           ),

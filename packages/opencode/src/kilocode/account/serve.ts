@@ -76,6 +76,7 @@ type FlowState =
       cancel: AbortController
       arm: () => void
       completion: Promise<Completion>
+      refusalMessage: () => string | undefined
       reconnect?: Waiting
     }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
@@ -357,6 +358,7 @@ export function managedAccount(
       cancel,
       arm: armed.resolve,
       completion,
+      refusalMessage: () => message,
       ...(reconnect ? { reconnect } : {}),
     } satisfies FlowState
     cached = undefined
@@ -610,15 +612,16 @@ export function managedAccount(
     if (current.phase !== "enrolling" || current.attemptID !== attemptID) throw fail("invalid_request")
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
+      const message = cancelled.reason === "denied" ? current.refusalMessage() : undefined
       if (state === owner) {
         const stamp = cancelled.reason === "cancelled" ? undefined : availableVersion(version)
         state = {
           phase: "idle",
-          settled: { attemptID, result: cancelled },
+          settled: { attemptID, result: cancelled, ...(message ? { message } : {}) },
           ...(stamp === undefined ? {} : { failure: { stamp, result: cancelled } }),
         }
       }
-      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
+      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds, message)
     })
     const owner = { phase: "cancelling", attemptID, finished } satisfies FlowState
     state = owner

@@ -12,11 +12,12 @@ import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Schema } from "effect"
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { managedAccountOperation } from "../../src/kilocode/account/http"
 import { managedAccount, serveAccount } from "../../src/kilocode/account/serve"
+import { ManagedAccountApiError } from "../../src/kilocode/account/wire"
 import { readIngestOwner } from "../../src/kilocode/session/ingest-owner"
 import { Session } from "../../src/session/session"
 import { Storage } from "../../src/storage/storage"
@@ -586,6 +587,8 @@ test("the managed account wire carries refusal text only for a denial", async ()
     ),
   )
   expect(denied).toMatchObject({ error: "denied", message: grantLimitRefusal })
+  const encodedDenied = Schema.encodeSync(ManagedAccountApiError)(denied)
+  expect(encodedDenied).toEqual({ error: "denied", message: grantLimitRefusal })
   const unavailable = await Effect.runPromise(
     Effect.flip(
       managedAccountOperation(async () => {
@@ -595,6 +598,9 @@ test("the managed account wire carries refusal text only for a denial", async ()
   )
   expect(unavailable.error).toBe("unavailable")
   expect(Object.hasOwn(unavailable, "message")).toBe(false)
+  const encodedUnavailable = Schema.encodeSync(ManagedAccountApiError)(unavailable)
+  expect(encodedUnavailable).toEqual({ error: "unavailable" })
+  expect("message" in encodedUnavailable).toBe(false)
 })
 
 test.each(["logout", "replace"] as const)("retires a held hosted response and open stream on %s", async (action) => {

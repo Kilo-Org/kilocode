@@ -714,7 +714,16 @@ export function client(
         signal.throwIfAborted()
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
         if (error instanceof OAuthError) {
-          if (error.status === 400 && error.code === "access_denied") throw signInRefusal("device", error.description)
+          if (error.status === 400 && error.code === "access_denied") {
+            if (org !== undefined && error.description === "the account cannot authorize") {
+              throw new AccountContextError({
+                reason: "organization_access_blocked",
+                message:
+                  "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+              })
+            }
+            throw signInRefusal("device", error.description)
+          }
           if (error.status === 400 && error.code === "expired_token")
             throw new AccountError("Kilo device code expired", "expired")
           if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
