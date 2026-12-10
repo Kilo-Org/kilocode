@@ -249,4 +249,34 @@ describe("KiloSessionPrompt.injectEditorContext", () => {
     expect(env.text.startsWith("\n\n<environment_details>")).toBe(true)
     expect(env.text).toContain("Active file: src/app.ts")
   })
-})
+
+  test("skips environment details injection on subagent sessions (parentID set)", () => {
+    const messageID = "m-subagent"
+    const msgs: MessageV2.WithParts[] = [
+      {
+        info: {
+          ...userInfo(messageID),
+          editorContext: { activeFile: "src/app.ts" },
+        },
+        parts: [
+          {
+            id: PartID.make("prt_sub1"),
+            sessionID,
+            messageID: MessageID.make("msg_m-subagent"),
+            type: "text",
+            text: "Read src/app.ts and report errors.",
+          },
+        ] as MessageV2.Part[],
+      },
+    ]
+    const cache: KiloSessionPrompt.EnvCache = {}
+
+    KiloSessionPrompt.injectEditorContext({
+      msgs,
+      session: { directory: "/repo/session", path: "session", parentID: SessionID.make("ses_parent") },
+      sessionID,
+      cache,
+    })
+
+    expect(msgs[0].parts).toHaveLength(1)
+  })})
