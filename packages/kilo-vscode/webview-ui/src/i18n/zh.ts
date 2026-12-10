@@ -931,6 +931,11 @@ export const dict = {
   "settings.experimental.batch.description": "启用多个工具调用的批处理",
   "settings.experimental.imageGeneration.title": "图像生成",
   "settings.experimental.imageGeneration.description": "启用 AI 图像生成",
+  "settings.agentBehaviour.delegation.title": "委派给子智能体",
+  "settings.agentBehaviour.delegation.description": "Kilo 何时使用后台子智能体。自动为默认值，不会授予权限或限制智能体数量。",
+  "settings.agentBehaviour.delegation.only_when_asked": "仅在明确要求时",
+  "settings.agentBehaviour.delegation.auto": "自动",
+  "settings.agentBehaviour.delegation.prefer_parallel": "优先并行处理",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "让主会话与负责其任务的子智能体共享看板，包括嵌套的子智能体。用于并行尝试解决方案或开展相互补充的工作，而不是用于每一项任务。",

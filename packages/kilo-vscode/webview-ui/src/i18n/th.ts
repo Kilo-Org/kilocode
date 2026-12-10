@@ -958,6 +958,11 @@ export const dict = {
   "settings.experimental.batch.description": "เปิดใช้งานการประมวลผลแบทช์ของการเรียกเครื่องมือ",
   "settings.experimental.imageGeneration.title": "การสร้างภาพ",
   "settings.experimental.imageGeneration.description": "เปิดใช้งานการสร้างภาพด้วย AI",
+  "settings.agentBehaviour.delegation.title": "การมอบหมายงานให้เอเจนต์ย่อย",
+  "settings.agentBehaviour.delegation.description": "เวลาที่ Kilo ใช้เอเจนต์ย่อยเบื้องหลัง อัตโนมัติเป็นค่าเริ่มต้น และไม่ให้สิทธิ์หรือกำหนดจำนวนเอเจนต์",
+  "settings.agentBehaviour.delegation.only_when_asked": "เมื่อร้องขอเท่านั้น",
+  "settings.agentBehaviour.delegation.auto": "อัตโนมัติ",
+  "settings.agentBehaviour.delegation.prefer_parallel": "เน้นการทำงานแบบขนาน",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "แชร์กระดานระหว่างเซสชันหลักกับเอเจนต์ย่อยที่รับมอบหมายงานจากเซสชันนั้น รวมถึงเอเจนต์ย่อยที่ซ้อนกัน ใช้สำหรับการลองแก้ปัญหาแบบขนานหรืองานที่เสริมกัน ไม่ใช่สำหรับทุกงาน",

@@ -1,4 +1,6 @@
 import { SystemPart } from "@opencode/ai/effect"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/language-model/system-prompt"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
@@ -26,14 +28,23 @@ function compactCodeModeGuide(event: SessionHooks["context"]) {
   }
 }
 
-const guidance = `# Kilo delegation
-- Use subagents without waiting for an explicit request when a focused subtask would benefit from parallel work, specialist research, or independent verification. This is Kilo's default even if the built-in model template requires an explicit request. Respect the user's, project's, and agent's specific instructions.
-- Every subagent runs in the background and reports each time it goes idle. Give each a clear scope, the context it needs, and an expected result. Start independent work early and continue with non-overlapping work while it runs.
+const policy = {
+  only_when_asked: "Work solo unless the user explicitly requests agents for this task.",
+  auto: "Handle routine work yourself. Delegate without waiting for an explicit request only when substantial independent work would materially save time or independent verification would materially improve the answer.",
+  prefer_parallel: "Prefer background agents for independent investigations, changes, or verification. Start useful independent work early without waiting for an explicit request.",
+}
+
+function guidanceFor(mode: keyof typeof policy) {
+  return `# Kilo delegation
+- ${policy[mode]} Respect the user's, project's, and agent's specific instructions. If the user asks to work solo, do not delegate.
+- Every subagent runs in the background and reports each time it goes idle. When delegating, give each a clear scope, the context it needs, and an expected result. Continue with non-overlapping work while it runs.
 - Handle quick lookups and tightly coupled work directly. Do not duplicate work, assign overlapping edits, or expand the user's scope. Integrate needed results before reporting the task complete.`
+}
 
 export const KiloSubagentDelegationPlugin = define({
   id: "kilocode.subagent-delegation",
   effect: Effect.fn("KiloSubagentDelegationPlugin")(function* (ctx) {
+    const config = yield* Effect.serviceOption(Config.Service)
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
         compactCodeModeGuide(event)
@@ -47,6 +58,9 @@ export const KiloSubagentDelegationPlugin = define({
         }
         // Only offer the policy when this request offers the tool.
         if (!("subagent" in event.tools)) return
+        const guidance = guidanceFor(
+          Option.isSome(config) ? KiloConfigPolicy.subagentDelegation(yield* config.value.entries()) : "auto",
+        )
         // The Claude Agent driver reads the instructions its provider hook already collected, not the final system parts.
         const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
         if (typeof instructions === "string") {
