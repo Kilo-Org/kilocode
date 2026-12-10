@@ -26,7 +26,6 @@ export function createTerminalConnection(opts: {
   vscode: Pick<VSCodeContext, "onMessage" | "postMessage">
   t: (key: string) => string
   batcher: ReturnType<typeof createWriteBatcher>
-  clearActivity: () => void
   setRecovery: (state: Recovery | undefined) => void
   isClosed: () => boolean
   isWriting: () => boolean
@@ -101,7 +100,6 @@ export function createTerminalConnection(opts: {
     ready = false
     batcher.flush()
     socketEnded = true
-    opts.clearActivity()
     if (code === PTY_GONE) {
       input.clear()
       if (props.restartable && shellEnded(event)) return update("ended")

@@ -19,7 +19,7 @@ import type { SavedTerminal } from "./terminal-layout"
 import path from "node:path"
 
 // A Kilo TUI running in one of these terminals reports its session activity as
-// OSC 777 packets, which the terminal tab reads for its activity indicator.
+// OSC 777 packets, which the server-side PTY observer reads for activity indicators.
 // libghostty natively rasterizes Unicode sextant glyphs via its sprite engine.
 const env = { KILO_UNICODE_LOGO: "1", KILO_TERMINAL_ACTIVITY: "1" }
 
