@@ -1616,6 +1616,91 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  // A configured model can rename a Gateway entry and inherit its base variants. The fallback must stay on the
+  // catalog entry only, so the configured model keeps its own settings.
+  it.live("does not copy the toggle off alias into a renamed configured model", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => fixture()),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url, KILO_API_KEY: "token" }, () =>
+          Effect.gen(function* () {
+            const catalogID = Model.ID.make("test/toggle-renamed")
+            const renamedID = Model.ID.make("test/renamed-instant")
+            backend.state.models = {
+              data: [
+                {
+                  id: catalogID,
+                  name: "Toggle renamed by config",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { reasoning_options: [{ type: "toggle" }] },
+                },
+              ],
+            }
+            const config = yield* Config.Test
+            yield* config.setEntries([
+              new Document({
+                type: "document",
+                info: Schema.decodeUnknownSync(Info)({
+                  providers: {
+                    kilo: {
+                      models: {
+                        [renamedID]: {
+                          modelID: catalogID,
+                          variants: [{ id: "instant", settings: { reasoning: { effort: "high" } } }],
+                        },
+                      },
+                    },
+                  },
+                }),
+              }),
+            ])
+            const host = yield* addPlugin()
+            yield* ConfigProviderPlugin.Plugin.effect(host)
+            const models = yield* Model.Service
+            const instantOf = (id: Model.ID) =>
+              Effect.map(models.get(kilo, id), (model) =>
+                (model?.variants ?? []).filter((variant) => variant.id === Model.VariantID.make("instant")),
+              )
+            expect((yield* instantOf(renamedID)).map((variant) => variant.settings)).toEqual([
+              { reasoning: { effort: "high" } },
+            ])
+            expect((yield* instantOf(catalogID)).map((variant) => variant.settings)).toEqual([
+              { reasoning: { enabled: false } },
+            ])
+            const hooks = yield* PluginHooks.Service
+            const session = yield* host.session.create({ title: "renamed instant" })
+            yield* Effect.gen(function* () {
+              const resolver = yield* ModelResolver.Service
+              const request = (id: Model.ID) =>
+                Effect.gen(function* () {
+                  const resolved = yield* resolver.resolve({
+                    providerID: kilo,
+                    id,
+                    variant: Model.VariantID.make("instant"),
+                  })
+                  const context = yield* hooks.trigger("session", "context", {
+                    sessionID: session.id,
+                    agent: Agent.ID.make("code"),
+                    model: resolved!.ref,
+                    system: [],
+                    messages: [],
+                    tools: {},
+                    options: {},
+                  })
+                  return yield* compileRequest(
+                    ai.request({ model: resolved!.model, prompt: "Hello", providerOptions: context.options }),
+                  )
+                })
+              expect((yield* request(renamedID)).body.reasoning).toEqual({ effort: "high" })
+              expect((yield* request(catalogID)).body.reasoning).toEqual({ enabled: false })
+            }).pipe(Effect.provide(ModelResolver.layer))
+          }),
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    ),
+  )
+
   it.live("uses high reasoning for Gemini 3 by default but lets the selected explicit variant override it", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),

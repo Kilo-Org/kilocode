@@ -667,16 +667,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         models: [
           ...catalog.models
             .filter((item) => GatewayPrivacy.visible(item, policy.hide_prompt_training_models))
-            .map((item) =>
-              toModelInfo(
-                item,
-                baseURL,
-                mergedHeaders,
-                Boolean(catalog.account),
-                undefined,
-                configuredInstant.includes(item.id),
-              ),
-            ),
+            .map((item) => toModelInfo(item, baseURL, mergedHeaders, Boolean(catalog.account))),
           // Kilo image models are registered only when image generation is enabled: the upstream image tool turns
           // itself on whenever an image model exists, so registering them by default would add the tool definition to
           // every request for users who never opted in. A model that is also a chat model stays a chat model: the
@@ -692,6 +683,17 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         ],
         ...(sourceConnection ? { sourceConnection } : {}),
       })
+    })
+
+    // Add the legacy `instant` fallback after the provider fold: only catalog ids get it, configured renames do not.
+    yield* ctx.model.transform((models) => {
+      for (const item of catalog.models) {
+        if (!item.reasoning || configuredInstant.includes(item.id)) continue
+        const model = models.get(id, item.id)
+        if (!model || model.variants.some((variant) => variant.id === Model.VariantID.make("instant"))) continue
+        const alias = GatewayVariants.instantAlias(model, item.reasoningOptions ?? [])
+        if (alias) models.update(id, model.id, (target) => target.variants.push(alias))
+      }
     })
 
     yield* ctx.model.transform((models) => {
@@ -1150,7 +1152,6 @@ export function toModelInfo(
   headers: Record<string, string>,
   credentials: boolean,
   accountVersion?: string,
-  hasConfiguredInstant = false,
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
@@ -1205,7 +1206,7 @@ export function toModelInfo(
   }
   return {
     ...base,
-    variants: GatewayVariants.fromModel(source, base, hasConfiguredInstant),
+    variants: GatewayVariants.fromModel(source, base),
   }
 }
 

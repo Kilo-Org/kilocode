@@ -12,6 +12,7 @@ import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
 import * as GatewayPrivacy from "./privacy"
 import { KiloCustomRouter, KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
+import { Model } from "@opencode/schema/model"
 import { KiloGatewayAccounts } from "./accounts"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
@@ -369,13 +370,27 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           headers,
         },
         models: [
-          ...models.map((model) =>
-            toModelInfo(model, baseURL, headers, true, current.version, configuredInstant.includes(model.id)),
-          ),
+          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.version)),
           ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.version)),
         ],
       })
     })
+
+    // The legacy `instant` fallback is added after the provider fold, so a configured model that renames a catalog
+    // entry inherits no synthetic variant. Only catalog ids, which stored selections refer to, get the fallback.
+    yield* ctx.model.transform((models) => {
+      const current = catalog
+      if (!current || "failure" in current) return
+      for (const item of current.models) {
+        if (!item.reasoning || configuredInstant.includes(item.id)) continue
+        const model = models.get(providerID, item.id)
+        if (!model) continue
+        if (model.variants.some((variant) => variant.id === Model.VariantID.make("instant"))) continue
+        const alias = GatewayVariants.instantAlias(model, item.reasoningOptions ?? [])
+        if (alias) models.update(providerID, model.id, (target) => target.variants.push(alias))
+      }
+    })
+
     // v1 attributed the client feature to the root session's platform, not to the direct session.
     const rootPlatform = (sessionID: string) =>
       Effect.gen(function* () {

@@ -9,14 +9,10 @@ import { GatewayOptions } from "./options.js"
 
 // kilo_port(gateway:59f57027c538) The Gateway's reasoning_options win; its `variants` are the legacy v1 shape, so they
 // only apply when reasoning_options is absent (e.g. admin-authored custom LLM variants).
-export function fromModel(
-  source: KiloModels.Model,
-  base: Model.Info,
-  hasConfiguredInstant = false,
-): Model.Info["variants"] {
+export function fromModel(source: KiloModels.Model, base: Model.Info): Model.Info["variants"] {
   if (source.reasoningOptions) {
     if (!source.reasoning) return []
-    return withInstantAlias(base, source.reasoningOptions, hasConfiguredInstant)
+    return Variant.resolve(base, source.reasoningOptions)
   }
   if (source.variants && Object.keys(source.variants).length > 0)
     return Object.entries(source.variants)
@@ -42,20 +38,16 @@ export function configuredInstant(entries: readonly Entry[], providerID: string)
 }
 
 // A stored selection may carry `instant`, the legacy off control the picker read from `opencode.variants`. v2 derives
-// the toggle pair from `reasoning_options` as `none` / `thinking`, so accept `instant` only as an alias of a toggle
-// that resolves its own `none`. An effort, custom or configured `instant` is never remapped, and an existing `instant`
-// id suppresses the alias so the picker never lists the same id twice.
-function withInstantAlias(
+// the toggle pair from `reasoning_options` as `none` / `thinking`. The fallback is added after the provider fold, and
+// only to the catalog entry: a configured model that renames the entry, or defines its own `instant`, keeps its own
+// variants instead of inheriting the toggle off settings.
+export function instantAlias(
   base: Model.Info,
   options: readonly KiloModels.ReasoningOption[],
-  hasConfiguredInstant: boolean,
-): Model.Info["variants"] {
-  const variants = Variant.resolve(base, options)
-  if (hasConfiguredInstant) return variants
-  if (variants.some((variant) => variant.id === Model.VariantID.make("instant"))) return variants
+): Model.Info["variants"][number] | undefined {
   const toggle = options.filter((option) => option.type === "toggle")
-  if (toggle.length === 0) return variants
+  if (toggle.length === 0) return
   const off = Variant.resolve(base, toggle).find((variant) => variant.id === Model.VariantID.make("none"))
-  if (!off) return variants
-  return [...variants, { ...off, id: Model.VariantID.make("instant") }]
+  if (!off) return
+  return { ...off, id: Model.VariantID.make("instant") }
 }
