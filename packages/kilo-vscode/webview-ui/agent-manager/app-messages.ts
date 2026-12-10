@@ -204,8 +204,13 @@ export function applyRevealSession(msg: AgentManagerRevealSessionMessage, deps: 
   else deps.focusLocal(msg.sessionId, true)
 }
 
-export function applyKeybindings(msg: AgentManagerKeybindingsMessage, set: (value: Record<string, string>) => void) {
+export function applyKeybindings(
+  msg: AgentManagerKeybindingsMessage,
+  set: (value: Record<string, string>) => void,
+  chords?: (value: NonNullable<AgentManagerKeybindingsMessage["chords"]>) => void,
+) {
   set(msg.bindings)
+  chords?.(msg.chords ?? { main: [], side: [] })
 }
 
 export function applyMultiVersion(

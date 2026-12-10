@@ -1,37 +1,31 @@
-/**
- * Which modifier chords belong to the Agent Manager. Its shortcuts use Cmd on macOS and Ctrl elsewhere, like the
- * workbench keybindings in package.json. On macOS a Ctrl chord stays with the focused control: the terminal receives
- * Ctrl+E, Ctrl+W or Ctrl+D, and the composer keeps the native Ctrl+E or Ctrl+D caret keys.
- */
-type Chord = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
-
-const ARROWS = new Set(["arrowup", "arrowdown", "arrowleft", "arrowright"])
-const COMMAND = new Set(["t", "w", "n", "d", "e", "f"])
-const COMMAND_SHIFT = new Set(["t", "m", "w", "n", "o", "r", "f", "[", "]", "/", "?"])
-
-const primary = (event: Chord, mac: boolean) => (mac ? event.metaKey : event.ctrlKey || event.metaKey)
-
-/** An Agent Manager shortcut whose browser default (new window, find, close) must not run. */
-export function blocksBrowserDefault(event: Chord, mac: boolean): boolean {
-  if (!primary(event, mac)) return false
-  const key = event.key.toLowerCase()
-  if (event.altKey && ARROWS.has(key)) return true
-  if (!event.shiftKey && COMMAND.has(key)) return true
-  if (event.shiftKey && COMMAND_SHIFT.has(key)) return true
-  return /^[1-9]$/.test(key)
+export interface HostChords {
+  main: string[]
+  side: string[]
 }
 
-/** A chord the focused terminal hands to the Agent Manager instead of sending it to the shell. */
-export function leavesTerminal(event: Chord, mac: boolean): boolean {
-  if (!primary(event, mac)) return false
-  const key = event.key.toLowerCase()
-  if (event.altKey && ARROWS.has(key)) return true
-  if (COMMAND.has(key)) return true
-  if (event.shiftKey && COMMAND_SHIFT.has(key)) return true
-  return /^[1-9]$/.test(key) || key === "/"
+export interface AgentManagerKeybindingsMessage {
+  type: "agentManager.keybindings"
+  bindings: Record<string, string>
+  chords?: HostChords
 }
 
-/** The Agent Manager focus shortcut (Cmd+Shift+M on macOS, Ctrl+Shift+M elsewhere). */
-export function isFocusChord(event: Chord, mac: boolean): boolean {
-  return primary(event, mac) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "m"
+type Chord = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
+
+const punctuation: Record<string, string> = {
+  BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'",
+  Backquote: "`", Comma: ",", Period: ".", Slash: "/", Minus: "-", Equal: "=",
+}
+
+/** Match a single VS Code keybinding, without treating extra modifiers as a match. */
+export function matchesHostChord(event: Chord, bindings: readonly string[], mac: boolean): boolean {
+  if (!bindings.length) return false
+  const key = event.key.toLowerCase().replace(/^arrow/, "").replace(/^ $/, "space")
+  const physical = punctuation[event.code] ?? /^(?:Key|Digit)([A-Z0-9])$/.exec(event.code)?.[1]?.toLowerCase()
+  const modifiers = [event.ctrlKey && "ctrl", event.metaKey && (mac ? "cmd" : "win"), event.shiftKey && "shift", event.altKey && "alt"].filter(Boolean)
+  return bindings.some((raw) => {
+    const parts = raw.split("+")
+    const boundKey = parts.pop()
+    return parts.length === modifiers.length && modifiers.every((mod) => parts.includes(String(mod))) &&
+      (boundKey === key || boundKey === physical || boundKey === `[${event.code.toLowerCase()}]`)
+  })
 }

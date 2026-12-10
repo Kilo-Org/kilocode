@@ -77,7 +77,7 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     })
     const local = await Effect.runPromise(loadLocal(repo, env))
     expect(local).toEqual({ upstream: "fork/feature", ahead: 1, behind: 0 })
-    const prompt = generatePrompt(args, { target: "staged", context: { ...local, pullRequest } })
+    const prompt = generatePrompt({ args, scope: { target: "staged", context: { ...local, pullRequest } } })
     expect(prompt).toContain("target: staged")
     expect(prompt).toContain("ahead 1, behind 0")
     expect(prompt).toContain("base release/2")
@@ -105,7 +105,7 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     await chmod(path.join(bin, "git"), 0o755)
     const failed = await Effect.runPromise(loadLocal(repo, env))
     expect(failed.upstream).toBeUndefined()
-    expect(generatePrompt(args, { target: "staged", context: failed })).toContain("Upstream: unknown")
+    expect(generatePrompt({ args, scope: { target: "staged", context: failed } })).toContain("Upstream: unknown")
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

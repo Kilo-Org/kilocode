@@ -31,8 +31,10 @@ import type { OrphanDirectory, WorktreeHealth } from "./worktree-reconcile"
 import type { RunStatus } from "./run/manager"
 import type { InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
+import type { TerminalLayoutRequest, TerminalPlacement, TerminalSnapshot, TerminalSocketRequest } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
 import type { ProjectSessionView } from "./project/session-view"
+import type { AgentManagerKeybindingsMessage } from "../../webview-ui/agent-manager/chords"
 import type {
   ActivateSelectionIn,
   SelectionActivatedMessage,
@@ -69,7 +71,7 @@ export type { TerminalFont }
 export type { ProjectSnapshot }
 
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
-export type TerminalPlacement = "tab" | "side"
+export type { TerminalPlacement }
 
 // ---------------------------------------------------------------------------
 // Shared payload types
@@ -172,6 +174,7 @@ interface LocalStatsMessage {
 
 interface StateMessage {
   type: "agentManager.state"
+  terminals?: TerminalSnapshot
   worktrees: Worktree[]
   sessions: ManagedSession[]
   sections?: Section[]
@@ -258,7 +261,7 @@ interface TerminalErrorMessage {
   terminalId?: string
   /** Set when the error answers a specific create request. */
   createId?: string
-  message: string
+  message?: string
 }
 
 /** A create request whose PTY was closed before it could become a tab, for example because its project was removed. */
@@ -373,11 +376,6 @@ interface ImportResultMessage {
   success: boolean
   message: string
   errorCode?: WorktreeSetupErrorCode
-}
-
-interface KeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
 }
 
 interface CaffeinationMessage {
@@ -592,7 +590,7 @@ export type AgentManagerOutMessage =
   | SendInitialMessage
   | BranchesMessage
   | ImportResultMessage
-  | KeybindingsMessage
+  | AgentManagerKeybindingsMessage
   | CaffeinationMessage
   | RepoInfoMessage
   | ApplyWorktreeDiffResultMessage
@@ -1286,25 +1284,6 @@ interface TerminalRestartIn {
   rows?: number
 }
 
-interface TerminalSocketOpenIn {
-  type: "agentManager.terminal.socket.open"
-  socketId: string
-  terminalId: string
-}
-
-interface TerminalSocketSendIn {
-  type: "agentManager.terminal.socket.send"
-  socketId: string
-  data: string | Uint8Array
-}
-
-interface TerminalSocketCloseIn {
-  type: "agentManager.terminal.socket.close"
-  socketId: string
-  code?: number
-  reason?: string
-}
-
 /** All messages the Agent Manager expects from the webview (onMessage input). */
 interface BrowserRequestIn {
   type:
@@ -1440,6 +1419,5 @@ export type AgentManagerInMessage =
   | TerminalStopIn
   | TerminalResizeIn
   | TerminalRestartIn
-  | TerminalSocketOpenIn
-  | TerminalSocketSendIn
-  | TerminalSocketCloseIn
+  | TerminalSocketRequest
+  | TerminalLayoutRequest

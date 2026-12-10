@@ -67,7 +67,7 @@ import { sendDiffBranches as postDiffBranches } from "./project/diff-branches"
 import { pruneSubagents, sessionMissing } from "./prune-subagents"
 import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
-import { buildKeybindingMap } from "./format-keybinding"
+import { keybindingsMessage } from "./format-keybinding"
 import { documentExists, readDocument } from "../documents/document-reader"
 import { resolveImageDirectory } from "./save-image-directory"
 import {
@@ -185,6 +185,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       post: (message) => this.postToWebview(message),
       closed: (terminalId) => this.relay.closeTerminal(terminalId),
       getTerminalFont: () => readTerminalFont(),
+      storage: host.terminals,
     })
     this.relay = new PtyRelay({
       connection: this.connection,
@@ -529,7 +530,6 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       this.visibleSession = null
       this.connection.view([])
       this.panel = undefined
-      void this.terminalRouter.dispose()
       this.relay.reset()
     })
     this.postCaffeination()
@@ -939,8 +939,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   }
 
   public sendKeybindings(): void {
-    const bindings = buildKeybindingMap(this.host.extensionKeybindings(), process.platform === "darwin")
-    this.postToWebview({ type: "agentManager.keybindings", bindings })
+    this.postToWebview(keybindingsMessage(this.host.extensionKeybindings(), process.platform === "darwin"))
   }
 
   public async configureSetupScript(): Promise<void> {
