@@ -652,19 +652,32 @@ test("reports a bounded rate limit and refuses a new device enrollment before re
   expect(fake.counts.acquire).toBe(1)
 })
 
-test("classifies an issuer sign-in refusal as denied regardless of its description", () => {
+test("classifies an issuer sign-in refusal as denied regardless of its description or detail", () => {
   expect(classify(new SignInRefusedError("Kilo device sign-in was refused: not available"))).toBe("denied")
   expect(classify(new SignInRefusedError("Kilo browser sign-in was refused: grant expired"))).toBe("denied")
+  expect(classify(new SignInRefusedError("Kilo device sign-in was refused: limit", "grant_limit"))).toBe("denied")
 })
 
-test("a refused device sign-in completes with the denied reason", async () => {
+test("a grant-limit refusal completes as denied with the grant_limit detail", async () => {
   const { fake, account } = setup()
   fake.client.acquireError = new SignInRefusedError(
     "Kilo device sign-in was refused: too many grants; disconnect an existing sign-in and retry",
+    "grant_limit",
   )
   const authorization = await account.authorize("device", signal)
   fake.gates[0]!.resolve()
-  await expect(authorization.complete()).rejects.toMatchObject({ reason: "denied" })
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "denied", detail: "grant_limit" })
+})
+
+test("another refused sign-in completes as denied without a detail", async () => {
+  const { fake, account } = setup()
+  fake.client.acquireError = new SignInRefusedError("Kilo device sign-in was refused: account suspended")
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  const error = await authorization.complete().catch((value: unknown) => value)
+  expect(error).toBeInstanceOf(ManagedAccountError)
+  expect(error).toMatchObject({ reason: "denied" })
+  expect(error).toHaveProperty("detail", undefined)
 })
 
 test("refuses replacement while an active grant exists", async () => {

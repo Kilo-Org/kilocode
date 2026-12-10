@@ -535,7 +535,16 @@ test("device flow surfaces an issuer refusal description verbatim", async () => 
   const { error, polls } = deviceRefusal(grantLimit)
   const value = await error
   expect(value).toBeInstanceOf(SignInRefusedError)
-  expect(value).toMatchObject({ message: "Kilo device sign-in was refused: " + grantLimit })
+  expect(value).toMatchObject({ message: "Kilo device sign-in was refused: " + grantLimit, detail: "grant_limit" })
+  expect(polls()).toBe(1)
+})
+
+test("device flow surfaces another issuer refusal without the grant_limit detail", async () => {
+  const { error, polls } = deviceRefusal("account suspended")
+  const value = await error
+  expect(value).toBeInstanceOf(SignInRefusedError)
+  expect(value).toMatchObject({ message: "Kilo device sign-in was refused: account suspended" })
+  expect(value).toHaveProperty("detail", undefined)
   expect(polls()).toBe(1)
 })
 
@@ -850,7 +859,7 @@ test("browser code exchange surfaces an issuer refusal description", async () =>
     .acquire("browser", key, () => {}, approveCallback({ code: "approved_code" }), signal)
     .catch((value: unknown) => value)
   expect(error).toBeInstanceOf(SignInRefusedError)
-  expect(error).toMatchObject({ message: "Kilo browser sign-in was refused: " + grantLimit })
+  expect(error).toMatchObject({ message: "Kilo browser sign-in was refused: " + grantLimit, detail: "grant_limit" })
   expect(exchanges).toBe(1)
 })
 

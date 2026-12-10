@@ -189,9 +189,9 @@ export class ManagedAccountError extends Error {
 }
 
 /**
- * The allowlisted details an organization selection can be refused for. Each maps to fixed user-facing copy in the
- * plugin, so a driver or issuer string never reaches the UI; `reason` stays the closed failure code every caller
- * already handles.
+ * The allowlisted details a refusal can carry: an organization selection's, or `grant_limit` when the issuer refused
+ * sign-in because the account holds too many active grants. Each maps to fixed user-facing copy in the plugin, so a
+ * driver or issuer string never reaches the UI; `reason` stays the closed failure code every caller already handles.
  */
 export type ManagedDetail =
   | "locked_organization_access_blocked"
@@ -200,6 +200,7 @@ export type ManagedDetail =
   | "organization_unknown"
   | "policy_unavailable"
   | "organization_access_blocked"
+  | "grant_limit"
 
 /** A refusal that also names its detail, for the user-facing copy of one organization selection. */
 export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetail) {

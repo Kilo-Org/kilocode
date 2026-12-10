@@ -22,13 +22,27 @@ export class OAuthError extends AccountError {
 
 export class TransportError extends AccountError {}
 
+/** The UTS `/token` description for a refusal because the account already holds too many active grants. */
+const GRANT_LIMIT = "too many grants; disconnect an existing sign-in and retry"
+
 /** The issuer refused sign-in with an explanation other than the user declining. */
-export class SignInRefusedError extends AccountError {}
+export class SignInRefusedError extends AccountError {
+  constructor(
+    message: string,
+    /** Set only for a refusal the client has fixed, actionable copy for. */
+    readonly detail?: "grant_limit",
+  ) {
+    super(message)
+  }
+}
 
 export function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
   if (!description || description === "the user denied the device" || description === "the user denied the request")
     return new AccountError(`Kilo ${flow} sign-in was denied`)
-  return new SignInRefusedError(`Kilo ${flow} sign-in was refused: ${description}`)
+  return new SignInRefusedError(
+    `Kilo ${flow} sign-in was refused: ${description}`,
+    description === GRANT_LIMIT ? "grant_limit" : undefined,
+  )
 }
 
 export function boundedRetry(ms: number) {

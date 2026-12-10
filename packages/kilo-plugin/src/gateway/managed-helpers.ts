@@ -313,6 +313,12 @@ const organizationDetails: Record<string, string> = {
     "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
 }
 
+/** The typed detail a failure carries, only when the schema allowlists it; anything else is ignored. */
+function failureDetail(error: unknown): Integration.ManagedFailureDetail | undefined {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
+  return Schema.is(Integration.ManagedFailureDetail)(detail) ? detail : undefined
+}
+
 /**
  * The sentence for a managed failure: a refusal's allowlisted detail when it has one, else the closed reason's
  * fixed message. An unknown detail is ignored rather than shown.
@@ -321,7 +327,9 @@ export function failureMessage(error: unknown): string {
   const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
   const listed =
     typeof detail === "string" && Object.hasOwn(organizationDetails, detail) ? organizationDetails[detail] : undefined
-  return listed ?? Integration.ManagedFailureMessage[failureCode(error)]
+  if (listed) return listed
+  const typed = failureDetail(error)
+  return typed ? Integration.ManagedFailureDetailMessage[typed] : Integration.ManagedFailureMessage[failureCode(error)]
 }
 
 // The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
@@ -343,9 +351,11 @@ export function failureRetryAfter(error: unknown): number | undefined {
 export function authorizationFailure(error: unknown) {
   const code = failureCode(error)
   const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
+  const detail = code === "denied" ? failureDetail(error) : undefined
   return new Integration.ManagedFailure({
     cause: error,
     reason: code,
+    ...(detail === undefined ? {} : { detail }),
     ...(retry === undefined ? {} : { retryAfterSeconds: retry }),
   })
 }
