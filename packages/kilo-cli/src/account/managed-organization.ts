@@ -9,6 +9,7 @@ import {
   classify,
   organizationRefusal,
   type AccountClient,
+  type AccountStore,
   type ActiveAccount,
   type Attempt,
   type CachedAccount,
@@ -273,6 +274,30 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
   }
 
+  async function assertCachedCurrent(
+    store: AccountStore,
+    grant: Grant,
+    live: PolicyGrant | undefined,
+    policy: PolicyGrant | undefined,
+    sig: AbortSignal,
+  ) {
+    if (!policy || live?.sid === policy.sid) return
+    // Refuse to re-insert or publish a cached grant that another process evicted while validation ran.
+    if ((await store.cachedPolicy?.(policy.org, grant, sig))?.sid !== policy.sid)
+      throw new ManagedAccountError("account_busy")
+  }
+
+  async function cachePublishedPolicies(
+    store: AccountStore,
+    previous: PolicyGrant | undefined,
+    selected: PolicyGrant | undefined,
+  ) {
+    // Expose grants in policy_cache only after store.write durably commits so a failed or cancelled
+    // publication stays only in policy_revocations and is never visible to a concurrent retry.
+    if (previous) await store.cachePolicy?.(previous).catch(() => undefined)
+    if (selected) await store.cachePolicy?.(selected).catch(() => undefined)
+  }
+
   function publishSelection(
     grant: Grant,
     handleVersion: string,
@@ -288,11 +313,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         const live = await store.read(sig)
         if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
           throw new ManagedAccountError("account_busy")
-        if (fromCache && policy && live.policy?.sid !== policy.sid) {
-          // Refuse to re-insert or publish a cached grant that another process evicted while validation ran.
-          if ((await store.cachedPolicy?.(policy.org, grant, sig))?.sid !== policy.sid)
-            throw new ManagedAccountError("account_busy")
-        }
+        if (fromCache) await assertCachedCurrent(store, grant, live.policy, policy, sig)
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
         if (live.policy) await store.rememberPolicy(live.policy)
         if (policy && policy.sid !== live.policy?.sid) await store.rememberPolicy(policy)
@@ -301,10 +322,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           sig,
           meta.legacyCleanup ?? undefined,
         )
-        // Expose grants in policy_cache only after store.write durably commits so a failed or cancelled
-        // publication stays only in policy_revocations and is never visible to a concurrent retry.
-        if (live.policy) await store.cachePolicy?.(live.policy).catch(() => undefined)
-        if (policy) await store.cachePolicy?.(policy).catch(() => undefined)
+        await cachePublishedPolicies(store, live.policy, policy)
         const account = deps.activeAccount(liveOauth, grant, handle, policy)
         deps.setCached({ ...account, session: deps.getCached()?.session })
         return account
