@@ -66,7 +66,6 @@ Within one file, the **last matching statement wins** (put broad `deny` rules fi
 | `integration.connect` | Integration ID | Which integrations `/connect` lists and allows connecting. |
 | `integration.use` | `<integration>` or `<integration>#<account>` | What a connected integration can supply (providers, models, web search, MCP servers). |
 | `websearch.use` | Web search provider ID | Which web search backends the `websearch` tool can use. |
-| `experimental.server.pair` | `*` | Blocks remote pairing links, paired devices, and remote tunnels. |
 
 ## Ready-to-deploy policy templates
 
@@ -105,22 +104,6 @@ Deny all providers, then allow only your approved provider:
   ]
 }
 ```
-
-### 3. Disable remote access and require approval for shell commands
-
-```jsonc
-{
-  "policies": [
-    { "action": "experimental.server.pair", "resource": "*", "effect": "deny" },
-    { "action": "experimental.permission.save", "resource": "*", "effect": "deny" },
-    { "action": "experimental.tool.auto", "resource": "shell:*", "effect": "deny" }
-  ]
-}
-```
-
-- `experimental.server.pair` blocks remote pairing and non-loopback connections from startup. Run `kilo service restart` after deploying to close any active tunnel.
-- `experimental.permission.save` disables "Allow always" and ignores previously saved approvals.
-- `experimental.tool.auto` forces a human prompt for every shell command, even when an agent rule allows it.
 
 ## Additional Kilo security and privacy controls
 
