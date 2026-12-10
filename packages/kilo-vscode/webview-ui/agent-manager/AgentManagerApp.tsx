@@ -142,7 +142,7 @@ import {
   keepTerminalStack,
 } from "./terminal"
 import { SideTerminalPanel } from "./terminal/SideTerminalPanel"
-import { createEmbeddedTerminalReader } from "./terminal/output"
+import { createTerminalLayout } from "./terminal/layout"
 import { focusCurrentTab, renderTab, renderTerminalLayer, renderNewTabButton } from "./tab-rendering"
 import { useTabScroll } from "./tab-scroll"
 import { setTabWidths } from "./tab-widths"
@@ -509,14 +509,9 @@ const AgentManagerContent: Component = () => {
     const sel = selection()
     return sel === null ? null : nsKey(sel)
   }, { subscribe: onHostMessage, send: to })
-  const resolveTerminal = createEmbeddedTerminalReader({
-    key: (context) => nsKey(context ?? LOCAL),
-    local: LOCAL,
-    side: (key) => terms.sidesForContext(key),
-    tabs: (key) => terms.forSelection(key),
-    focused: terms.focusedId,
-    sideActive: terms.sideActiveFor,
-    active: terms.activeId,
+  const { restore, restoreActive, resolveTerminal } = createTerminalLayout({
+    terms, project: currentProjectId, activeProject: activeProjectId, selection, font: terminalFont,
+    store: registry.ensure, panels, activate: (id) => termHandlers.activate(id), post: to,
   })
   const requestChatFocus = createChatFocus({
     term: () => terms.activeId(),
@@ -678,7 +673,7 @@ const AgentManagerContent: Component = () => {
       order: () => store().tabOrder(),
       setOrder: (value) => store().setTabOrder(value),
       persist: (key, order) => {
-        if (store() === registry.active()) tabState.persistOrder(key, order)
+        tabState.persistOrder(key, order, store().id === "single" ? undefined : store().id)
       },
       localSessionIDs: () => store().tabs.ids(),
       sessions: () =>
@@ -1162,6 +1157,8 @@ const AgentManagerContent: Component = () => {
     pending: isPending,
     setTabs: setLocalSessionIDs,
     terminals: () => terms.forSelection(nsKey(LOCAL)),
+    restoreTerminals: restore,
+    restoreActiveTerminal: restoreActive,
     draft: addPendingTab,
     restore: {
       selectLocal,
@@ -2250,7 +2247,6 @@ const AgentManagerContent: Component = () => {
     selectLocal()
     to({ type: "agentManager.requestState" })
     to({ type: "agentManager.requestProjects" })
-    if (localSessionIDs().length === 0) addPendingTab()
   })
   let markedWorktrees = false
   createEffect(() => {

@@ -103,7 +103,7 @@ export interface TerminalFont {
 }
 
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
-export type TerminalPlacement = "tab" | "side"
+export type { TerminalPlacement }
 
 /** Worktree state as the host persists it. */
 export interface WorktreeState extends WorktreeBase {
@@ -301,8 +301,11 @@ export interface AgentManagerWorktreeDeletedMessage {
 }
 
 /** Full state push from the host. */
+import type { TerminalLayoutRequest, TerminalPlacement, TerminalSnapshot, TerminalSocketRequest } from "../../../../src/agent-manager/terminal-layout"
+
 export interface AgentManagerStateMessage {
   type: "agentManager.state"
+  terminals?: TerminalSnapshot
   worktrees: WorktreeState[]
   sessions: ManagedSessionState[]
   sections?: SectionState[]
@@ -421,7 +424,7 @@ export interface AgentManagerTerminalErrorMessage {
   terminalId?: string
   /** Set when the error answers a specific create request. */
   createId?: string
-  message: string
+  message?: string
 }
 
 /** A create request whose PTY was closed before it could become a tab, for example because its project was removed. */
@@ -1079,25 +1082,6 @@ export interface AgentManagerTerminalRestartRequest {
   rows?: number
 }
 
-export interface AgentManagerTerminalSocketOpenRequest {
-  type: "agentManager.terminal.socket.open"
-  socketId: string
-  terminalId: string
-}
-
-export interface AgentManagerTerminalSocketSendRequest {
-  type: "agentManager.terminal.socket.send"
-  socketId: string
-  data: string | Uint8Array
-}
-
-export interface AgentManagerTerminalSocketCloseRequest {
-  type: "agentManager.terminal.socket.close"
-  socketId: string
-  code?: number
-  reason?: string
-}
-
 /** Open a file in the selected worktree for a specific session. */
 export interface AgentManagerOpenFileRequest {
   type: "agentManager.openFile"
@@ -1475,9 +1459,8 @@ export type AgentManagerWebviewMessage =
   | AgentManagerTerminalStopRequest
   | AgentManagerTerminalResizeRequest
   | AgentManagerTerminalRestartRequest
-  | AgentManagerTerminalSocketOpenRequest
-  | AgentManagerTerminalSocketSendRequest
-  | AgentManagerTerminalSocketCloseRequest
+  | TerminalSocketRequest
+  | TerminalLayoutRequest
   | AgentManagerOpenFileRequest
   | AgentManagerRequestDocumentRequest
   | AgentManagerValidateFilesRequest

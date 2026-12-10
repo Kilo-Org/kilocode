@@ -69,6 +69,10 @@ export function createSidePanel(opts: {
     setWorktrees((prev) => ({ ...prev, [worktree()]: null }))
   }
   const toggle = (value: SidePanel) => (panel() === value ? close(value) : open(value))
+  const restoreTerminal = (project: string | undefined, target: string) => {
+    const key = JSON.stringify([project ?? "single", target])
+    setWorktrees((prev) => ({ ...prev, [key]: SidePanel.Terminal }))
+  }
 
-  return { panel, selected, session, open, close, toggle }
+  return { panel, selected, session, open, close, toggle, restoreTerminal }
 }

@@ -1,10 +1,10 @@
 import type { Accessor, Setter } from "solid-js"
 import { togglePinnedTab } from "./tab-order"
-import { isTerminalTabId } from "./terminal/state"
+import { PENDING_PREFIX } from "./tab-ids"
 import type { ProjectStore } from "./project/store"
 
 type TabPersistenceMessage =
-  | { type: "agentManager.setTabOrder"; key: string; order: string[] }
+  | { type: "agentManager.setTabOrder"; key: string; order: string[]; projectId?: string }
   | { type: "agentManager.setPinnedTabs"; key: string; ids: string[] }
 
 /**
@@ -20,9 +20,9 @@ export function createTabPersistence(
   reviewId: string,
   post: (message: TabPersistenceMessage) => void,
 ) {
-  const persistOrder = (target: string, order: string[]) => {
-    const durable = order.filter((id) => id !== reviewId && !isTerminalTabId(id))
-    post({ type: "agentManager.setTabOrder", key: target, order: durable })
+  const persistOrder = (target: string, order: string[], projectId?: string) => {
+    const durable = order.filter((id) => id !== reviewId && !id.startsWith(PENDING_PREFIX))
+    post({ type: "agentManager.setTabOrder", key: target, order: durable, ...(projectId ? { projectId } : {}) })
   }
   const pinned = () => store().pinnedTabs()
   const setPinned: Setter<Record<string, string[]>> = (value) => store().setPinnedTabs(value)

@@ -4,7 +4,11 @@ import { requestState, type ProviderStateHost } from "../src/agent-manager/provi
 function host(calls: string[]) {
   return {
     relay: { reset: () => calls.push("relay") },
-    terminalRouter: { dispose: async () => void calls.push("router") },
+    terminalRouter: {
+      dispose: async () => void calls.push("dispose"),
+      retryDismissed: () => void calls.push("retryDismissed"),
+      snapshot: () => ({ tabs: [], layouts: {} }),
+    },
     scripts: { manager: { snapshot: () => void calls.push("snapshot") } },
     activity: { sync: () => void calls.push("activity") },
     stateReady: undefined,
@@ -18,9 +22,9 @@ function host(calls: string[]) {
 }
 
 describe("Agent Manager requestState", () => {
-  it("drops the terminal sockets of the previous webview before it pushes state", async () => {
+  it("detaches the previous webview without disposing its live PTYs", async () => {
     const calls: string[] = []
     await requestState(host(calls))
-    expect(calls.slice(0, 2)).toEqual(["relay", "router"])
+    expect(calls).toEqual(["relay", "retryDismissed", "snapshot", "activity", "activity"])
   })
 })

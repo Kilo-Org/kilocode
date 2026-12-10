@@ -9,6 +9,7 @@
  */
 
 import type { PRMergeMethod } from "./types"
+import type { SavedTerminals } from "./terminal-layout"
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -64,6 +65,7 @@ export interface PanelContext {
 }
 
 export interface Host {
+  terminals?: { read(): SavedTerminals | undefined; write(value: SavedTerminals): Promise<void> }
   /**
    * Create (or restore) a webview panel wired with a session provider.
    * The host handles HTML generation, icon paths, CSP, and KiloProvider setup.

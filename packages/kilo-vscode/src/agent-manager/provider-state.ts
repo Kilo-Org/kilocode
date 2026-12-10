@@ -65,7 +65,7 @@ export async function requestState(p: ProviderStateHost): Promise<void> {
   // A freshly mounted webview owns no terminal sockets, so sockets left by a previous instance are unreachable and
   // must not keep forwarding frames.
   p.relay.reset()
-  await p.terminalRouter.dispose()
+  p.terminalRouter.retryDismissed()
   await p.scripts.manager.snapshot()
   void p.activity.sync(true)
   // If persisted state is already in memory while git discovery/reconciliation is still running, push it at once
@@ -226,6 +226,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     reviewDiffStyle: state.getReviewDiffStyle(),
     reviewMarkdownRender: getReviewMarkdownRender(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(target.id),
     isGitRepo: true,
     restricted: isRestrictedRoot(target.root),
     browserAutomation: p.browserAutomation(),
@@ -257,14 +258,17 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
 export function pushEmptyState(p: ProviderStateHost): void {
   void p.activity.sync()
   p.staleIds.clear()
+  const projectId = p.contexts.active()?.id
   p.postToWebview({
     type: "agentManager.state",
+    projectId,
     worktrees: [],
     sessions: [],
     staleWorktreeIds: [],
     reviewDiffStyle: "unified",
     reviewMarkdownRender: getReviewMarkdownRender(),
     terminalFont: readTerminalFont(),
+    terminals: p.terminalRouter.snapshot(projectId),
     isGitRepo: false,
     restricted: isRestrictedRoot(p.contexts.active()?.root),
     browserAutomation: p.browserAutomation(),
