@@ -12,9 +12,7 @@ Kilo v2 splits configuration into two surfaces:
 - **`~/.config/kilo/cli.json`** (terminal client config): themes, keybindings, leader key, sidebar, diffs, notifications, and terminal UI settings. Global only.
 
 {% callout type="info" title="Coming from Kilo v1?" %}
-Existing supported v1 keys in `kilo.json(c)` continue to load automatically without modifying your files. You can convert to native v2 syntax gradually, or ask Kilo directly:
-
-`Migrate my Kilo configuration, including file-based definitions, from the v1 format to the native v2 format. Preserve its behavior and all unrelated settings.`
+Existing supported v1 keys in `kilo.json(c)` continue to load automatically without modifying your files. You can update to native v2 syntax gradually.
 {% /callout %}
 
 ## File locations and precedence

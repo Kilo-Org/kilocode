@@ -27,7 +27,7 @@ These changes affect existing v1 setups immediately on first run:
 |---|---|---|---|
 | External directory access | Prompted before accessing paths outside the project | `external_directory` is `allow` by default on `code` | Add `{ "action": "external_directory", "resource": "*", "effect": "ask" }` to `permissions` if you want v1's prompt back. |
 | Workflows folder | `.kilo/workflows/*.md` | Removed and unified into Commands | Move workflow files to `.kilo/commands/`. Note that `@file` references in command templates are no longer auto-expanded. |
-| Built-in agents | `code`, `architect`, `ask`, `debug`, `orchestrator` | Primary picker shows `code`, `ask`, `debug`, `plan` (`build` aliases `code`; `orchestrator` is hidden from the picker and kept read-only for imported sessions) | Use `plan` instead of `architect`. Delegate parallel work with `subagent` directly from `code`. |
+| Built-in agents | `code`, `architect`, `ask`, `debug`, `orchestrator` | Primary picker shows `code`, `ask`, `debug`, `plan` (`build` aliases `code`; `orchestrator` is hidden from the picker and kept read-only for existing sessions) | Use `plan` instead of `architect`. Delegate parallel work with `subagent` directly from `code`. |
 | Permissions and tool names | `permission` object (`bash`, `task`, `write`, `patch`) | Ordered `permissions` array where the last match wins; `bash` is `shell`, `task` is `subagent`, `write` and `patch` are `edit` | Old `permission` still loads. When writing new rules, put broad `"*"` rules first and use `shell`, `subagent`, and `edit`. |
 | Disabling an inherited MCP server | `{ "enabled": false }` without a `type` field | Ignored with a warning | Re-declare the server under `mcp.servers.<name>` with `"disabled": true` and its `type`. Remote OAuth fields now use `snake_case` (`client_id`, `client_secret`, `callback_port`, `redirect_uri`). |
 | Terminal settings (`tui.json`) | Layered global and project `tui.json(c)` files | Single global `~/.config/kilo/cli.json` file | Global `tui.json` auto-migrates once on first launch. Project-local `tui.json` is not migrated, and edits to `tui.json` are ignored after `cli.json` exists. |
@@ -41,18 +41,6 @@ These changes affect existing v1 setups immediately on first run:
 {% callout type="warning" title="Do not mix v1 and v2 keys inside the same nested entry" %}
 Supported v1 and native v2 keys can coexist at the top level of `kilo.json(c)` (native v2 wins on conflict). Inside an individual agent, provider, command, or model entry, keep the entry in one format. The same applies to agent Markdown frontmatter: a file containing any of `permissions`, `request`, `system`, or `disabled` is parsed strictly as v2, and v1 fields in that file are ignored with a warning.
 {% /callout %}
-
-## What `kilo import v1` does not migrate
-
-Running `kilo import v1 --config` (or **Import Sessions and Config from Kilo v1** in VS Code) imports v1 sessions and global config (`kilo.json(c)`, global skills, agents, commands, modes, rules, and `AGENTS.md`) without overwriting existing v2 files.
-
-It intentionally skips:
-
-- Project-level `.kilo/` configuration
-- v1 plugins
-- Saved provider credentials (sign in again via `/connect` or `kilo account login`)
-- Terminal preferences (`tui.json`)
-- `.kilo/workflows/` files (move them to `.kilo/commands/`)
 
 ## Postponed, unsupported, or removed features
 

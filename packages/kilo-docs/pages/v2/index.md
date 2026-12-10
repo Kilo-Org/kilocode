@@ -1,6 +1,6 @@
 ---
 title: "Kilo v2 Overview"
-description: "Get started with Kilo v2, onboard from Kilo v1, and find what changed in configuration, CLI, and enterprise controls."
+description: "Get started with Kilo v2 and see what changed in configuration, CLI, and enterprise controls."
 noindex: true
 ---
 
@@ -52,8 +52,6 @@ Kilo v2 uses a shared background service (`kilo service`) that starts automatica
 2. Search for **Kilo Code** and install or update the extension.
 3. Open the Kilo sidebar and sign in with Kilo Gateway or connect another model provider.
 
-If you already have a Kilo v1 store on the same machine, VS Code offers to import your recent v1 sessions, Agent Manager sessions, and global config on first startup. You can also run **Import Sessions and Config from Kilo v1** anytime from the sidebar `...` menu.
-
 {% /tab %}
 {% /tabs %}
 
@@ -68,19 +66,6 @@ Kilo Gateway is the built-in `kilo` provider.
 Kilo Gateway models appear once you are signed in. Use `kilo account status`, `kilo account profile`, `kilo account balance`, or `kilo account logout` to manage your account, and `kilo models` to list available models.
 
 To connect Anthropic, OpenAI, Bedrock, Vertex, or custom OpenAI-compatible gateways directly, run `/connect` in the TUI or configure them under `providers` in [Configuration](/docs/v2/config).
-
-## Import from Kilo v1
-
-If you are upgrading from Kilo v1, import your existing sessions and global configuration without modifying your v1 files:
-
-```bash
-kilo import v1 --since 14d --config
-```
-
-- **What gets copied:** v1 sessions (incremental and safe to re-run), global `kilo.json(c)`, global skills, agents, commands, modes, rules, and `AGENTS.md`. Existing v2 files are not overwritten.
-- **What is not copied:** project-level `.kilo/` overrides, v1 plugins (new plugin API in v2), saved provider credentials, `tui.json` preferences, and `.kilo/workflows/` files (move these to `.kilo/commands/`).
-
-Keep a backup copy of your v1 config if you still switch back to v1 tools (such as the [JetBrains plugin](/docs/code-with-ai/platforms/jetbrains), which remains on v1 for now). Do not point v1 at config files after converting them to native v2-only keys.
 
 ## Kilo features built on top of OpenCode v2
 
