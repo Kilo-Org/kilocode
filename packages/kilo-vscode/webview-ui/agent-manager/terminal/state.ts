@@ -16,6 +16,7 @@ import { createSignal } from "solid-js"
 import type { Accessor } from "solid-js"
 import { LOCAL } from "../navigate"
 import { strongest, type Activity } from "../v2/activity"
+import { connectTerminalActivity, createTerminalActivity, type ActivityFeed } from "./activity"
 import { measureInitialDimensions } from "./measure"
 import type {
   ExtensionMessage,
@@ -71,6 +72,7 @@ interface SideRequest {
 export interface TerminalStateControls {
   activity(terminalId: string): Activity
   setActivity(terminalId: string, state: Activity): void
+  syncActivity(states: Record<string, Activity>): void
   activityFor(context: string): Activity
   /** Add a terminal record to one context. */
   add(worktreeId: string | null, term: TerminalTabState): void
@@ -182,7 +184,7 @@ export interface TerminalStateControls {
  *  where a memo never recomputes after a signal write. Re-filtering a
  *  handful of terminals per read is far cheaper than a terminal frame.
  */
-export function createTerminalState(selection: Accessor<string | null>): TerminalStateControls {
+export function createTerminalState(selection: Accessor<string | null>, feed?: ActivityFeed): TerminalStateControls {
   const [terminalsByContext, setTerminalsByContext] = createSignal<Record<string, TerminalTabStateWithContext[]>>({})
   const [activeId, setActiveId] = createSignal<string | undefined>()
   const [focusedId, setFocusedId] = createSignal<string | undefined>()
@@ -192,18 +194,7 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
   // <For> reference inequality (see the module comment above).
   const [titles, setTitles] = createSignal<Record<string, string>>({})
   const [scripts, setScripts] = createSignal<Record<string, ScriptTerminalStatus>>({})
-  const [activities, setActivities] = createSignal<Record<string, Activity>>({})
-  const activity = (id: string): Activity => activities()[id] ?? "idle"
-  const setActivity = (id: string, state: Activity) => {
-    if (!contextFor(id) || isScript(id)) return
-    setActivities((prev) => {
-      if ((prev[id] ?? "idle") === state) return prev
-      const next = { ...prev }
-      if (state === "idle") delete next[id]
-      else next[id] = state
-      return next
-    })
-  }
+  const { activity, setActivity, syncActivity } = createTerminalActivity((id) => !!contextFor(id) && !isScript(id))
   const activityFor = (context: string) =>
     strongest((terminalsByContext()[context] ?? []).map((term) => activity(term.id)))
   // Active side terminal per context.
@@ -585,9 +576,10 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
     return request
   }
 
-  return {
+  const controls: TerminalStateControls = {
     activity,
     setActivity,
+    syncActivity,
     activityFor,
     add,
     attach,
@@ -624,6 +616,8 @@ export function createTerminalState(selection: Accessor<string | null>): Termina
     beginSide,
     completeSide,
   }
+  if (feed) connectTerminalActivity(controls, feed)
+  return controls
 }
 
 export interface TerminalHandlerDeps {

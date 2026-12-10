@@ -74,10 +74,9 @@ export class PtyRelay {
   /** Open requests awaiting a ticket; a close, terminal close, reset or dispose removes the token. */
   private readonly tokens = new Map<string, Pending>()
   private disposed = false
-
   constructor(private readonly deps: PtyRelayDeps) {}
 
-  /** True for the socket messages this relay owns. */
+  /** True for the PTY messages this relay owns. */
   handle(m: AgentManagerInMessage): boolean {
     if (m.type === "agentManager.terminal.socket.open") {
       void this.open(m.socketId, m.terminalId, m.cursor)

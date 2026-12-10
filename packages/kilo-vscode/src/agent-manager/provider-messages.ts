@@ -95,6 +95,11 @@ export interface MessageHost {
 }
 
 export async function handleMessage(m: AgentManagerInMessage, host: MessageHost): Promise<void> {
+  // One panel snapshot spans projects. The terminal owner supplies each PTY's directory.
+  if (m.type === "agentManager.terminal.activity.request") {
+    if (Array.isArray(m.ids)) await host.terminals.activity(m.ids.filter((id) => typeof id === "string"))
+    return
+  }
   if (m.type === "agentManager.setWorktreeLaunch") {
     await setWorktreeLaunch(host, m.launch, m.seq)
     return

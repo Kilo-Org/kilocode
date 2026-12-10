@@ -18,7 +18,6 @@ import type { ScriptTerminalStatus, TerminalFont } from "./state"
 import { createWriteBatcher } from "./replay"
 import { createTerminalConnection, type Recovery } from "./connection"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
-import { createActivityTracker } from "./activity"
 import { createOscScanner } from "./osc"
 import { createTerminalKeyHandler } from "./keys"
 import { readColorScheme, readTerminalTheme } from "./theme"
@@ -42,7 +41,6 @@ import {
   resolveLinkAtClick,
   resumeTerminalRender,
 } from "./ghostty"
-import type { Activity } from "../v2/activity"
 import { terminalActivation } from "../focus"
 import { hasPopup } from "../../src/utils/focus"
 import {
@@ -77,7 +75,6 @@ interface Props {
    *  sent by the shell or running programs. The state layer mirrors it
    *  into the tab label. */
   onTitleChange?: (title: string) => void
-  onActivityChange?: (state: Activity) => void
   /** Provider-owned script status (Run/Setup), used to annotate the
    *  output when a script ends in failure. */
   status?: () => ScriptTerminalStatus | undefined
@@ -277,12 +274,8 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     }),
   )
 
-  const activity = createActivityTracker((state) => {
-    props.onActivityChange?.(closed || socket.ended() ? "idle" : state)
-  })
   const osc = createOscScanner({
     onTitle: (title) => props.onTitleChange?.(title),
-    onOsc777: (data) => activity.handle(data),
     onClipboard: (text) => {
       if (!socket.isHistoricalReplay()) copyText(text)
     },
@@ -328,7 +321,6 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     vscode,
     t,
     batcher,
-    clearActivity: activity.clear,
     setRecovery: ctx.setRecovery,
     isClosed: () => closed,
     isWriting: () => writing,
@@ -438,7 +430,6 @@ function mountTerminal(ctx: MountContext): MountedTerminal {
     handleMessage,
     dispose: () => {
       closed = true
-      activity.dispose()
       osc.clear()
       decscusr.clear()
       batcher.cancel()

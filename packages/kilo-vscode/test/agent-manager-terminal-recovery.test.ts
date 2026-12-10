@@ -37,7 +37,6 @@ function fixture(restartable = true) {
     },
     t: (key) => key,
     batcher,
-    clearActivity: () => {},
     setRecovery: () => {},
     isClosed: () => false,
     isWriting: () => writing,

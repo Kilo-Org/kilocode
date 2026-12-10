@@ -511,7 +511,7 @@ const AgentManagerContent: Component = () => {
   const terms = createTerminalState(() => {
     const sel = selection()
     return sel === null ? null : nsKey(sel)
-  })
+  }, { subscribe: onHostMessage, send: (msg) => vscode.postMessage(msg) })
   const { restore, restoreActive, resolveTerminal } = createTerminalLayout({
     terms, project: currentProjectId, activeProject: activeProjectId, selection, font: terminalFont,
     store: registry.ensure, panels, activate: (id) => termHandlers.activate(id), post: to,
