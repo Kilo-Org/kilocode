@@ -15,6 +15,7 @@ import WebSocket from "ws"
 import type { RawData } from "ws"
 import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
+import { PTY_EXITED, PTY_GONE, TERMINAL_UNAVAILABLE } from "./pty-close"
 import { ptyMissing } from "./pty-cleanup"
 import { ptySocketUrl } from "./terminal-manager"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
@@ -41,7 +42,6 @@ interface Entry {
 }
 
 const CLOSED = 1000
-const NOT_FOUND = 4404
 const UNAVAILABLE = 4500
 /** The PTY behind the terminal is gone, which the webview recovers from by starting a new shell. */
 const EXPIRED = Symbol("expired")
@@ -128,7 +128,7 @@ export class PtyRelay {
     // A duplicate id replaces the previous socket instead of leaking it.
     this.close(socketId)
     const target = this.deps.terminal(terminalId)
-    if (!target) return this.closed(socketId, NOT_FOUND, "Terminal is not available")
+    if (!target) return this.closed(socketId, PTY_GONE, TERMINAL_UNAVAILABLE)
     const token = Symbol(socketId)
     this.tokens.set(socketId, { terminalId, token })
     const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited).catch(
@@ -143,7 +143,7 @@ export class PtyRelay {
       return
     }
     this.tokens.delete(socketId)
-    if (url === EXPIRED) return this.closed(socketId, NOT_FOUND, "session not found")
+    if (url === EXPIRED) return this.closed(socketId, PTY_GONE, PTY_EXITED)
     if (typeof url !== "string") return this.closed(socketId, UNAVAILABLE, "Terminal socket could not start")
     this.connect(socketId, terminalId, url)
   }
@@ -172,7 +172,8 @@ export class PtyRelay {
         type: "agentManager.terminal.socket.closed",
         socketId,
         code,
-        reason: reason(value),
+        // The tab recovers from a gone PTY by its reason, so the server's wording must not leak through.
+        reason: code === PTY_GONE ? PTY_EXITED : reason(value),
       })
     })
   }

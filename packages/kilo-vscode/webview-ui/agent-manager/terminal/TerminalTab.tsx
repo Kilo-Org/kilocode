@@ -16,7 +16,8 @@ import type { InMessage, VSCodeContext } from "../v2/bridge"
 import { useLanguage } from "../../src/context/language"
 import type { ScriptTerminalStatus, TerminalFont } from "./state"
 import { createInputBuffer, createReplayGate, createWriteBatcher } from "./replay"
-import { shellEnded, TerminalSocket } from "./socket"
+import { closeAction, recoversOnInput } from "../../../src/agent-manager/pty-close"
+import { TerminalSocket } from "./socket"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
 import { createActivityTracker } from "./activity"
 import { createOscScanner } from "./osc"
@@ -622,7 +623,7 @@ function createSocketController(opts: {
     const reply = isWriting() || (replay.draining() && !wasUser)
     if (props.restartable && (replay.blocked() || disconnected || ws?.readyState !== TerminalSocket.OPEN)) {
       input.add(data, reply)
-      if (disconnected && !reply) requestRestart()
+      if (recoversOnInput({ disconnected, reply })) requestRestart()
       return
     }
     if (ws?.readyState === TerminalSocket.OPEN) ws.send(data)
@@ -694,8 +695,14 @@ function createSocketController(opts: {
       socketEnded = true
       clearActivity()
       noteFailure()
-      const ended = shellEnded(event, opened)
-      if (!ended && !opened && !attached) {
+      const action = closeAction({
+        event,
+        opened,
+        attached,
+        restartable: props.restartable ?? false,
+        armed: autoRestart,
+      })
+      if (action === "retry") {
         attached = true
         open()
         return
@@ -703,14 +710,14 @@ function createSocketController(opts: {
       if (props.restartable) {
         disconnected = true
         restartRequested = false
-        if (ended && autoRestart) {
-          autoRestart = false
-          writeLine("")
-          requestRestart()
-          return
-        }
       }
-      const key = props.restartable ? "agentManager.terminal.endedRestartable" : "agentManager.terminal.ended"
+      if (action === "restart") {
+        autoRestart = false
+        writeLine("")
+        requestRestart()
+        return
+      }
+      const key = action === "endedRestartable" ? "agentManager.terminal.endedRestartable" : "agentManager.terminal.ended"
       writeLine(`\r\n\x1b[90m[${t(key)}]\x1b[0m`)
     }
   }
