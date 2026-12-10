@@ -162,6 +162,28 @@ describe("Kilo persona", () => {
 describe("Kilo delegation", () => {
   const tool = { description: "Tool", input: { type: "object" } } as const
 
+  it.live("keeps project guidance and points Code Mode callers to the workflow skill", () =>
+    gateway(Effect.gen(function* () {
+      const host = yield* start()
+      const session = yield* host.session.create({ title: "Discovery" })
+      const hooks = yield* PluginHooks.Service
+      const instructions = [
+        { key: "core/codemode-agents", text: "Detailed workflow examples" },
+        { key: "project", text: "Ask before parallel work" },
+      ]
+      const request = yield* hooks.trigger("session", "context", {
+        sessionID: session.id, agent: code, model, tools: { execute: tool }, messages: [], options: {},
+        system: [SystemPart.make("BASE"), {
+          ...SystemPart.make(instructions.map((item) => item.text).join("\n\n")), metadata: { experimental: { instructions } },
+        }],
+      })
+      const text = request.system.map((part) => part.text).join("\n")
+      expect(text).toContain("codemode-agents skill")
+      expect(text).toContain("Ask before parallel work")
+      expect(text).not.toContain("Detailed workflow examples")
+    })),
+  )
+
   it.live("prefers background delegation across model templates without carrying the upstream opt-in rule", () =>
     gateway(
       Effect.gen(function* () {

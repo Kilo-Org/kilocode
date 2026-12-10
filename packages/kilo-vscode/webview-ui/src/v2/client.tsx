@@ -7,6 +7,7 @@ import { getVSCodeAPI } from "../context/vscode"
 import { events } from "./events"
 import { createHostConnection } from "./host-connection"
 import { syncManagedSessions } from "./managed-sessions"
+import { oauthFetch } from "./oauth"
 import { createV2Scope, type V2 } from "./scope"
 import { transport } from "./transport"
 
@@ -17,7 +18,7 @@ function create(directory: string, chat: boolean) {
   const post = (message: Parameters<typeof transport>[0] extends (m: infer M) => void ? M : never) =>
     vscode.postMessage(message as never)
   const bridge = transport(post)
-  const api: OpenCodeClient = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: bridge.fetch })
+  const api: OpenCodeClient = OpenCode.make({ baseUrl: "http://kilo.invalid", fetch: oauthFetch(bridge.fetch) })
   const event = events()
   const [bindings, setBindings] = createSignal<Record<string, string>>({})
   const [selection, setSelection] = createSignal(false)

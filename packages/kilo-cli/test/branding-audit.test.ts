@@ -42,14 +42,14 @@ test("does not flag an intercepted file whose OpenCode text the rules fully bran
 })
 
 test("flags a new tools.opencode reference in an intercepted tool module", async () => {
-  // The structural count for `tools.opencode.session_move` stays 1, so only the
+  // The structural count for `tools.opencode.session.move` stays 1, so only the
   // audit notices a newly added model-facing reference.
   const key = "core/src/tool/plugin/opencode.ts"
   const source = await Bun.file(new URL(`../../${key}`, import.meta.url)).text()
   expect(KiloBrandingAudit.auditNamespace(key, source)).toEqual([])
   const drifted = source.replace(
-    "`tools.opencode.session_move`",
-    "`tools.opencode.session_move`, then `tools.opencode.session_rename`",
+    "`tools.opencode.session.move`",
+    "`tools.opencode.session.move`, then `tools.opencode.session_rename`",
   )
   const findings = KiloBrandingAudit.auditNamespace(key, drifted)
   expect(findings.map((f) => f.kind)).toEqual(["namespace-leak"])
@@ -108,9 +108,9 @@ test("audits the server, core and plugin packages, and Kilo's own plugins", asyn
     expect(surface).toContain(`packages/${file}`)
   // Kilo-owned core modules are written as Kilo text, and tests are not shipped.
   expect(surface.filter((file) => file.includes("/kilocode/") || file.endsWith(".test.ts"))).toEqual([])
-  // Every allowlist entry names a file the audit reads, except the bundled skill the tool-namespace scope covers.
-  for (const file of allow.keys())
-    if (file !== "core/src/plugin/skill/opencode.md") expect(surface).toContain(`packages/${file}`)
+  // Bundled Markdown skills are checked on the tool-namespace surface.
+  const audited = new Set([...surface, ...(await KiloBrandingAudit.namespaceSurface())])
+  for (const file of allow.keys()) expect(audited.has(`packages/${file}`), file).toBe(true)
 })
 
 test("flags each branded server, core and plugin module when it is not intercepted", async () => {

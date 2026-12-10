@@ -233,4 +233,11 @@ export const dict = {
   "session.recap.label": "Samenvatting",
   "session.recap.generating": "Samenvatten waar je gebleven was…",
   "session.recap.dismiss": "Negeren",
+
+  // Side question (/btw)
+  "session.btw.description": "Stel een zijvraag zonder deze aan het gesprek toe te voegen",
+  "session.btw.generating": "Aan het nadenken…",
+  "session.btw.empty": "Er is geen antwoord teruggegeven.",
+  "session.btw.copy": "Antwoord kopiëren",
+  "session.btw.dismiss": "Negeren",
 }

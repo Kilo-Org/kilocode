@@ -12,6 +12,7 @@ import type {
   FormValue,
   LocationRef,
 } from "@opencode/client"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway" // kilocode_change
 import { openUrl } from "@opencode/util/open"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -32,11 +33,12 @@ import {
   useDialog,
 } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
+import { DialogConfirm } from "../ui/dialog-confirm" // kilocode_change
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
-import { chooseKiloAccount, KILO_INTEGRATION_PRIORITY } from "../kilocode/gateway" // kilocode_change - Kilo account choice, Kilo first
+import { chooseKiloAccount, DialogKiloLegacyCleanup, KILO_INTEGRATION_PRIORITY } from "../kilocode/gateway" // kilocode_change
 import { apiKey, apiKeyPlaceholder, KeyDescription, kiloRow, useKiloFailure } from "../kilocode/dialog-provider" // kilocode_change(cli:66a6b3781917)
 import {
   formInitialValues,
@@ -52,15 +54,16 @@ const INTEGRATION_PRIORITY: Record<string, number> = {
   opencode: 0,
   "opencode-go": 1,
   openai: 2,
-  "github-copilot": 3,
-  anthropic: 4,
-  google: 5,
+  anthropic: 3,
+  "claude-agent": 4,
+  "github-copilot": 5,
+  google: 6,
 }
 
 type ConnectMethod = Exclude<IntegrationInfo["methods"][number], { type: "env" }>
 type IntegrationAttempt = IntegrationOauthConnectOutput["data"]
 type CommandAttempt = IntegrationCommandConnectOutput["data"]
-type OnIntegrationConnected = (providerID?: string) => void
+type OnIntegrationConnected = (integrationID?: string) => void
 const CANCELLED = Symbol("cancelled")
 const CUSTOM = Symbol("custom")
 const OPEN = Symbol("open")
@@ -68,14 +71,17 @@ const SUBMIT = Symbol("submit")
 // Device-flow codes such as "R283-GOUEO"; when present they are copied instead of the URL.
 const OAUTH_CODE = /[A-Z0-9]{4}-[A-Z0-9]{4,5}/
 
+// OpenCode Go connects through OpenCode, so it's only listed for people who already saved a Go key.
 // kilocode_change start - gateway seam: the priority map is a parameter, upstream's map is the default
 export function integrationOptions(list: IntegrationInfo[], priority = INTEGRATION_PRIORITY) {
-  return list.toSorted(
-    (a, b) =>
-      (priority[a.id] ?? 99) - (priority[b.id] ?? 99) || // kilocode_change end
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  )
+  return list
+    .filter((integration) => integration.id !== "opencode-go" || credentialConnections(integration).length > 0)
+    .toSorted(
+      (a, b) =>
+        (priority[a.id] ?? 99) - (priority[b.id] ?? 99) || // kilocode_change end
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    )
 }
 
 export function connectMethods(integration: IntegrationInfo): ConnectMethod[] {
@@ -100,7 +106,15 @@ export function connectionSummary(integration: IntegrationInfo) {
 }
 
 export function DialogIntegration(
-  props: { onConnected?: OnIntegrationConnected; integrationID?: string; autoConnect?: boolean } = {},
+  // kilocode_change start
+  props: {
+    onConnected?: OnIntegrationConnected
+    integrationID?: string
+    autoConnect?: boolean
+    /** D312: the guided Reconnect of a legacy-only Kilo home; autoConnect starts its OAuth method directly. */
+    reconnect?: boolean
+  } = {},
+  // kilocode_change end
 ) {
   const data = useData()
   const currentLocation = useLocation()
@@ -122,6 +136,13 @@ export function DialogIntegration(
     const integration = integrations()[0]
     if (!integration) return
     const methods = connectMethods(integration)
+    // kilocode_change start
+    if (props.reconnect) {
+      const oauth = methods.find((method) => method.type === "oauth")
+      if (oauth) beginOAuth(integration, oauth, location, dialog, props.onConnected, true)
+      return
+    }
+    // kilocode_change end
     if (credentialConnections(integration).length) {
       manageConnections(integration, methods, location, dialog, props.onConnected)
       return
@@ -601,6 +622,7 @@ async function beginOAuth(
   location: LocationRef,
   dialog: ReturnType<typeof useDialog>,
   onConnected?: OnIntegrationConnected,
+  reconnect = false, // kilocode_change
 ) {
   const answer = method.form ? await formAnswer(dialog, method.label, method.form) : undefined
   if (answer === null) return
@@ -611,6 +633,7 @@ async function beginOAuth(
       location={location}
       answer={answer}
       onConnected={onConnected}
+      reconnect={reconnect /* kilocode_change */}
     />
   ))
 }
@@ -620,11 +643,18 @@ function OAuthStarting(props: {
   method: IntegrationOAuthMethod
   location: LocationRef
   answer?: FormAnswer
+  reconnect?: boolean // kilocode_change
   onConnected?: OnIntegrationConnected
 }) {
   const dialog = useDialog()
   const client = useClient()
   const toast = useToast()
+  // kilocode_change start
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  // kilocode_change end
 
   onMount(() => {
     void client.api.integration.oauth
@@ -633,8 +663,21 @@ function OAuthStarting(props: {
         location: locationQuery(props.location),
         methodID: props.method.id,
         ...(props.answer ? { answer: props.answer } : {}),
+        ...(props.reconnect ? { reconnect: true as const } : {}), // kilocode_change
       })
       .then((result) => {
+        // kilocode_change start
+        if (disposed) {
+          void client.api.integration.oauth
+            .cancel({
+              integrationID: props.integration.id,
+              attemptID: result.data.attemptID,
+              location: locationQuery(props.location),
+            })
+            .catch(() => undefined)
+          return
+        }
+        // kilocode_change end
         if (result.data.mode === "code") {
           dialog.replace(() => (
             <OAuthCode
@@ -654,10 +697,12 @@ function OAuthStarting(props: {
             attempt={result.data}
             location={props.location}
             onConnected={props.onConnected}
+            reconnect={props.reconnect /* kilocode_change */}
           />
         ))
       })
       .catch((cause) => {
+        if (disposed) return // kilocode_change
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })
@@ -672,6 +717,7 @@ function OAuthAuto(props: {
   attempt: IntegrationAttempt
   location: LocationRef
   onConnected?: OnIntegrationConnected
+  reconnect?: boolean // kilocode_change
 }) {
   const data = useData()
   const dialog = useDialog()
@@ -682,6 +728,7 @@ function OAuthAuto(props: {
   const theme = useTheme().surface("dialog")
   let timer: ReturnType<typeof setTimeout> | undefined
   let settled = false
+  let disposed = false // kilocode_change
 
   const open = () => {
     openUrl(props.attempt.url).catch(() =>
@@ -724,7 +771,40 @@ function OAuthAuto(props: {
     ],
   }))
 
+  // kilocode_change start
+  const finish = async (owns: () => boolean, reconnect: boolean) => {
+    if (!owns()) return
+    const status =
+      props.integration.id === "kilo"
+        ? await client.api.rpc(KiloGatewayRpc.Definition).authStatus({}, { location: locationQuery(props.location) })
+        : undefined
+    if (!owns()) return
+    if (status?.uts?.state === "signed_in" && status.uts.cleanupPending) {
+      dialog.replace(() => (
+        <DialogKiloLegacyCleanup
+          location={props.location}
+          onFinished={(active) =>
+            connected(props.integration, props.location, data, dialog, toast, props.onConnected, active, true)
+          }
+        />
+      ))
+      return
+    }
+    return connected(
+      props.integration,
+      props.location,
+      data,
+      dialog,
+      toast,
+      props.onConnected,
+      owns,
+      reconnect || (status?.uts?.state === "signed_in" && status.uts.reconnected === true),
+    )
+  }
+  // kilocode_change end
+
   const poll = () => {
+    if (disposed) return // kilocode_change
     void client.api.integration.oauth
       .status({
         integrationID: props.integration.id,
@@ -732,20 +812,69 @@ function OAuthAuto(props: {
         location: locationQuery(props.location),
       })
       .then((result) => {
+        if (disposed) return // kilocode_change
         const status = result.data
         if (status.status === "pending") {
           timer = setTimeout(poll, 500)
           return
         }
+        // kilocode_change start
+        // D312: a managed reconnect with no locally verified subject holds the issuer-verified account until the
+        // person recognizes and confirms it. Nothing is published before that confirmation.
+        if (status.status === "confirm") {
+          settled = true
+          const confirmation = status.confirmation
+          const attempt = {
+            integrationID: props.integration.id,
+            attemptID: props.attempt.attemptID,
+            location: locationQuery(props.location),
+          }
+          const account = confirmation.name ? confirmation.name + " (" + confirmation.email + ")" : confirmation.email
+          const key = Symbol("Reconnect confirmation")
+          const owns = () => dialog.key === key
+          let confirming = false
+          let committed = false
+          dialog.replace(
+            () => (
+              <DialogConfirm
+                title="Reconnect to Kilo"
+                message={"Confirm " + account + " to reconnect this account."}
+                label={{ confirm: "Reconnect", cancel: "Cancel" }}
+                closeOnConfirm={false}
+                onConfirm={() => {
+                  if (confirming || !owns()) return
+                  confirming = true
+                  void client.api.integration.oauth
+                    .confirm({ ...attempt, accept: true })
+                    .then(() => {
+                      committed = true
+                      return finish(owns, true)
+                    })
+                    .catch((cause) => {
+                      if (!owns()) return
+                      confirming = false
+                      toast.show({ variant: "error", message: errorMessage(cause) })
+                    })
+                }}
+              />
+            ),
+            () => {
+              if (!committed) void client.api.integration.oauth.cancel(attempt).catch(() => undefined)
+            },
+            { key },
+          )
+          return
+        }
+        // kilocode_change end
         settled = true
         if (status.status === "complete") {
-          void connected(props.integration, props.location, data, dialog, toast, props.onConnected)
-          return
+          return finish(() => !disposed, props.reconnect === true) // kilocode_change
         }
         toast.show({ variant: "error", message: status.status === "failed" ? status.message : "Authorization expired" })
         dialog.clear()
       })
       .catch((cause) => {
+        if (disposed) return // kilocode_change
         settled = true
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
@@ -754,13 +883,18 @@ function OAuthAuto(props: {
 
   onMount(poll)
   onCleanup(() => {
+    disposed = true // kilocode_change
     if (timer) clearTimeout(timer)
     if (settled) return
-    void client.api.integration.oauth.cancel({
-      integrationID: props.integration.id,
-      attemptID: props.attempt.attemptID,
-      location: locationQuery(props.location),
-    })
+    // kilocode_change start
+    void client.api.integration.oauth
+      .cancel({
+        integrationID: props.integration.id,
+        attemptID: props.attempt.attemptID,
+        location: locationQuery(props.location),
+      })
+      .catch(() => undefined)
+    // kilocode_change end
   })
 
   return (
@@ -1180,12 +1314,15 @@ function textAnswer(
               resolve(value)
             }}
             description={() => (
-              <box gap={1}>
-                <Show when={field.description}>
-                  {(description) => <text fg={theme.text.muted}>{description()}</text>}
-                </Show>
-                <Show when={error()}>{(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}</Show>
-              </box>
+              // An empty box would still take a row in the prompt's gap, so render nothing without content.
+              <Show when={field.description || error()}>
+                <box gap={1}>
+                  <Show when={field.description}>
+                    {(description) => <text fg={theme.text.muted}>{description()}</text>}
+                  </Show>
+                  <Show when={error()}>{(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}</Show>
+                </box>
+              </Show>
             )}
           />
         )
@@ -1309,6 +1446,8 @@ async function connected(
   dialog: ReturnType<typeof useDialog>,
   toast: ReturnType<typeof useToast>,
   onConnected?: OnIntegrationConnected,
+  active?: () => boolean, // kilocode_change
+  managedReconnect = false, // kilocode_change
 ) {
   data.location.integration.invalidate(location)
   data.location.model.invalidate(location)
@@ -1318,27 +1457,24 @@ async function connected(
     data.location.model.sync(location),
     data.location.provider.sync(location),
   ])
+  if (active && !active()) return // kilocode_change
   toast.show({ variant: "success", message: `Connected ${integration.name}` })
   // kilocode_change start - after a Kilo login, choose the personal account or a team, as in v1
-  if (integration.id === "kilo" && !(await chooseKiloAccount(dialog, location))) return
+  if (!managedReconnect && integration.id === "kilo" && !(await chooseKiloAccount(dialog, location))) return
   // kilocode_change end
   if (onConnected) {
-    onConnected(providerID(data, location, integration.id))
+    // One integration can serve several providers, such as OpenCode's workspace models and OpenCode Go, so the
+    // model picker that follows lists all of them rather than the first.
+    onConnected(
+      (data.location.provider.list(location) ?? []).some(
+        (provider) => provider.integrationID === integration.id || provider.id === integration.id,
+      )
+        ? integration.id
+        : undefined,
+    )
     return
   }
   dialog.clear()
-}
-
-function providerID(data: ReturnType<typeof useData>, location: LocationRef, integrationID: string) {
-  const models = data.location.model.list(location) ?? []
-  const matches = (data.location.provider.list(location) ?? []).filter(
-    (provider) => provider.integrationID === integrationID || provider.id === integrationID,
-  )
-  return (
-    matches.find((provider) =>
-      models.some((model) => model.providerID === provider.id && model.status !== "deprecated"),
-    )?.id ?? matches[0]?.id
-  )
 }
 
 function locationQuery(location: LocationRef) {

@@ -660,7 +660,13 @@ export const dict = {
   "profile.expired": "Термін дії входу в Kilo минув або вхід було відкликано. Увійдіть знову, щоб продовжити.",
   "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
   "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
+  "profile.rateLimited": "Забагато спроб входу. Час до наступної спроби: {{seconds}} секунд.",
   "profile.action.login": "Увійти через Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Оновити баланс",
   "profile.usage.title": "Плани та використання",
@@ -719,9 +725,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Зробіть вебпошук доступним для моделей усіх постачальників.",
   "settings.checkpoints.title": "Контрольні точки",
   "settings.display.title": "Відображення",
-  "settings.autocomplete.title": "Автодоповнення",
-  "settings.autocomplete.model.title": "Модель автодоповнення",
-  "settings.autocomplete.model.description": "Виберіть модель для вбудованого (inline) автодоповнення коду",
   "settings.notifications.title": "Сповіщення",
   "settings.context.title": "Контекст",
   "settings.indexing.title": "Індексування",
@@ -925,15 +928,6 @@ export const dict = {
   "settings.language.current": "Поточна:",
 
   "common.add": "Додати",
-
-  "settings.autocomplete.autoTrigger.title": "Увімкнути автоматичні підказки",
-  "settings.autocomplete.autoTrigger.description": "Автоматично показувати підказки під час введення",
-  "settings.autocomplete.smartKeybinding.title": "Увімкнути розумне прив'язування клавіш",
-  "settings.autocomplete.smartKeybinding.description":
-    "Використовувати розумне прив'язування клавіш для активації підказок",
-  "settings.autocomplete.chatAutocomplete.title": "Увімкнути автодоповнення в полі чату",
-  "settings.autocomplete.chatAutocomplete.description": "Показувати підказки автодоповнення в полі введення чату",
-  "settings.autocomplete.modelsHint": "Щоб вибрати модель для автодоповнення, див. Налаштування моделей.",
 
   "settings.notifications.sounds": "Звуки",
   "settings.notifications.enable.title": "Увімкнути звукові сповіщення",
@@ -1279,8 +1273,7 @@ export const dict = {
 
   "settings.display.preview.title": "Попередній перегляд",
   "settings.display.presets.title": "Пресети відображення",
-  "settings.display.presets.description":
-    "Змінює параметри відображення нижче, а не дозволи. Збережіть, щоб застосувати.",
+  "settings.display.presets.description": "Змінює параметри відображення нижче, а не дозволи.",
   "settings.display.preview.model": "Приклад моделі",
   "settings.display.preview.prompt": "Приберіть зайві пробіли з привітання та перевірте тести.",
   "settings.display.preview.reasoning":

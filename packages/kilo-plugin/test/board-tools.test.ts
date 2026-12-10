@@ -127,6 +127,7 @@ async function boot(options: { enabled?: boolean } = {}) {
         agent: (options.agent ?? "code") as never,
         messageID: (options.messageID ?? `msg_${Math.random()}`) as never,
         id: (options.id ?? `call_${Math.random()}`) as never,
+        tool: { call: () => Effect.die("Unexpected nested tool call") },
         progress: () => Effect.void,
       }),
     )

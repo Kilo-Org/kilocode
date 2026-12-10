@@ -16,6 +16,7 @@ import { Money } from "@opencode/schema/money"
 import { contentFilterError } from "../to-session-error.js"
 import type { Tool } from "../../tool.js"
 import { KiloSessionUsage } from "../../kilocode/session/usage.js" // kilocode_change(gateway)
+import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { stringify } from "../../tool/runtime.js"
 
 type Input = {
@@ -27,6 +28,7 @@ type Input = {
   readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
   readonly started: number
   readonly assistantMessageID: SessionMessage.ID
+  readonly streamToolInput?: boolean // kilocode_change(tool-stream) seam - opt-in live tool-input delta publishing
 }
 
 const asRecord = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : { value })
@@ -286,6 +288,17 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
         text: value,
       })
     }),
+    // kilocode_change start - tool-stream seam: opt-in live tool-input deltas for streaming UIs
+    input.streamToolInput
+      ? (id, value) =>
+          bus.publish(SessionEvent.Tool.Input.Delta, {
+            sessionID: input.sessionID,
+            assistantMessageID,
+            id,
+            delta: value,
+          })
+      : undefined,
+    // kilocode_change end
   )
 
   // Deltas are batched, but block starts are not. Publishing held deltas first keeps each
@@ -370,6 +383,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     const tool = tools.get(id)
     if (!tool || tool.settled) return false
     tool.settled = true
+    LiveToolMetadata.clear(assistantMessageID, id)
     yield* bus.publish(SessionEvent.Tool.Failed, {
       sessionID: input.sessionID,
       assistantMessageID,
@@ -522,6 +536,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
           return yield* Effect.die(new Error(`Duplicate tool result: ${event.id}`))
         }
         tool.settled = true
+        LiveToolMetadata.clear(assistantMessageID, event.id)
         const executed = event.providerExecuted === true || tool.providerExecuted
         if (event.result.type === "error") {
           yield* bus.publish(SessionEvent.Tool.Failed, {
@@ -570,6 +585,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     const tool = tools.get(id)
     if (!tool?.called || tool.settled) return yield* Effect.die(new Error(`Tool progress outside running call: ${id}`))
     tool.progress = update
+    LiveToolMetadata.set(assistantMessageID, id, update)
     yield* bus.publish(SessionEvent.Tool.Progress, {
       sessionID: input.sessionID,
       assistantMessageID,
@@ -586,6 +602,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       return yield* Effect.die(new Error(`Tool execution name changed for ${id}: ${tool.name} -> ${name}`))
     if (tool.settled) return yield* Effect.die(new Error(`Duplicate tool execution: ${id}`))
     tool.settled = true
+    LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))
     yield* bus.publish(SessionEvent.Tool.Success, {

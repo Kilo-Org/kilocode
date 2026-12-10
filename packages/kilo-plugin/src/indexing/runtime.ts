@@ -26,6 +26,12 @@ export interface Host {
   readonly config: () => Promise<IndexingConfig | undefined>
   /** The Kilo credentials for the `kilo` embedder. Read only when indexing is on, so a disabled Location waits for nothing. */
   readonly auth: () => Promise<KiloIndexingAuth>
+  /** Whether the organization policy forbids the configured embedder now; checked after the VS Code consent override. */
+  readonly blocked?: () => Promise<boolean>
+  /** A bearer for one embedding request, bound to the managed identity the engine started under. */
+  readonly remint?: (expected: ManagedIdentity) => Promise<string | undefined>
+  /** Whether the live organization policy still allows a third-party embedding dispatch. */
+  readonly verify?: () => Promise<boolean>
   readonly catalog: (auth: KiloIndexingAuth) => Promise<KiloEmbeddingModelCatalog>
   readonly lancedb: (store: string | undefined) => Promise<void>
   /** The primary checkout of the directory's repository, or undefined outside Git. */
@@ -47,10 +53,10 @@ const noWorkspace = () =>
 const unsafeRoot = () => disabledIndexingStatus(message)
 const noConsent = () =>
   disabledIndexingStatus("Codebase indexing is disabled until you enable it for this project in Kilo Settings.")
+const policyBlocked = () => disabledIndexingStatus("Codebase indexing is disabled by your organization's policy.")
 
 function failed(err: unknown): Status {
-  const base =
-    err instanceof IndexingModelError ? err.message : err instanceof Error ? err.message : String(err)
+  const base = err instanceof IndexingModelError ? err.message : err instanceof Error ? err.message : String(err)
   const text = base.startsWith("Failed to initialize:") ? base : `Failed to initialize: ${base}`
 
   return {
@@ -72,12 +78,39 @@ function pending(): Status {
   }
 }
 
+/** The managed account one engine started under; its bearer remints per request against that same identity. */
+export interface ManagedIdentity {
+  readonly key: string
+  readonly organizationID: string | null
+  readonly baseURL: string
+}
+
 function enrichKilo(input: Input, auth: KiloIndexingAuth) {
   if (input.embedderProvider !== "kilo") return input
+  // A user's own Kilo key is a static credential: it keeps its configured URL and never remints.
+  if (input.kiloApiKey !== undefined) return input
+
+  // The managed account pins the transport after the effective embedder resolved: its Gateway base replaces a
+  // configured `kilo.baseUrl`, and a personal account drops a configured `kilo.organizationId` outright.
+  if (auth.managed === true && auth.apiKey !== undefined) {
+    const rest = { ...input }
+    delete rest.kiloOrganizationId
+    return {
+      ...rest,
+      kiloApiKey: auth.apiKey,
+      kiloRemint: true,
+      kiloPinned: true,
+      kiloBaseUrl: auth.baseUrl,
+      ...(auth.organizationId === undefined ? {} : { kiloOrganizationId: auth.organizationId }),
+    }
+  }
 
   return {
     ...input,
-    kiloApiKey: input.kiloApiKey ?? auth.apiKey,
+    kiloApiKey: auth.apiKey,
+    // A legacy static credential does not expire minutes after the engine starts: it stays the static bearer
+    // and keeps the legacy gateway URL rewriting.
+    kiloRemint: false,
     kiloBaseUrl: input.kiloBaseUrl ?? auth.baseUrl,
     kiloOrganizationId: input.kiloOrganizationId ?? auth.organizationId,
   }
@@ -153,6 +186,7 @@ async function servableModel(input: Input, model: KiloEmbeddingModel, catalog: K
       apiKey,
       baseUrl: input.kiloBaseUrl,
       organizationId: input.kiloOrganizationId,
+      pinned: input.kiloPinned === true,
       modelId: candidate.id,
       dimensions: candidate.dimension,
     })
@@ -205,6 +239,8 @@ type Boot = {
 export class Runtime {
   private boot: Boot | undefined
   private project: string | undefined
+  private closed = false
+  private haltedBoot: Boot | undefined
 
   constructor(private readonly host: Host) {
     live.add(this)
@@ -214,7 +250,14 @@ export class Runtime {
     return this.host.env ?? process.env
   }
 
+  // An accessor, so control-flow narrowing of the `boot` field before an await cannot hide the boot init() made.
+  private get replacement() {
+    return this.boot
+  }
+
   private hit() {
+    // A closed runtime never starts another worker: reads answer from an inert entry instead of a new boot.
+    if (this.closed) return this.halted()
     if (this.boot) return this.boot
     const gate = Promise.withResolvers<Entry>()
     const next = { ready: gate.promise, resolve: gate.resolve } as Boot
@@ -236,7 +279,21 @@ export class Runtime {
     return next
   }
 
-  private async inert(current: () => Status): Promise<Entry> {
+  /** The boot a closed runtime answers from: one inert entry, never a start. */
+  private halted(): Boot {
+    if (this.haltedBoot) return this.haltedBoot
+    const entry = this.inert(() => disabledIndexingStatus("Codebase indexing is stopped."))
+    this.haltedBoot = {
+      promise: Promise.resolve(entry),
+      ready: Promise.resolve(entry),
+      resolve: () => {},
+      entry,
+      disposed: true,
+    }
+    return this.haltedBoot
+  }
+
+  private inert(current: () => Status): Entry {
     return {
       current,
       warnings: () => [],
@@ -282,23 +339,26 @@ export class Runtime {
     const host = this.host
     const dir = host.directory
     if (this.env["KILO_DISABLE_CODEBASE_INDEXING"] === "vscode-no-workspace") {
-      return this.track(hit, await this.inert(() => noWorkspace()))
+      return this.track(hit, this.inert(() => noWorkspace()))
     }
     try {
-      if (!allowed(realpathSync.native(dir), host.home)) return this.track(hit, await this.inert(() => unsafeRoot()))
+      if (!allowed(realpathSync.native(dir), host.home)) return this.track(hit, this.inert(() => unsafeRoot()))
     } catch (err) {
       host.log("warn", "indexing directory resolution failed", { err, workspacePath: dir })
-      return this.track(hit, await this.inert(() => failed(err)))
+      return this.track(hit, this.inert(() => failed(err)))
     }
     // A disabled Location answers from the config alone: no Git query, no account wait, no worker.
     const config = await host.config()
+    // A policy denial is not the user's `enabled` choice: VS Code consent forces `enabled` in `input`, so the
+    // policy is checked separately here, after consent and before any worker or embedder starts.
+    if (await host.blocked?.()) return this.track(hit, this.inert(() => policyBlocked()))
     if (!input(config, this.env["KILO_PLATFORM"]).enabled) {
-      return this.track(hit, await this.inert(() => disabledIndexingStatus()))
+      return this.track(hit, this.inert(() => disabledIndexingStatus()))
     }
 
     const project = await this.resolveProject()
     if (this.env["KILO_PLATFORM"] === "vscode" && !consent.get(project)) {
-      return this.track(hit, await this.inert(() => noConsent()))
+      return this.track(hit, this.inert(() => noConsent()))
     }
     const baseline = await this.baselineDirectory(dir).catch(() => undefined)
 
@@ -310,8 +370,17 @@ export class Runtime {
       cfgInput = await model(host, enrichKilo(input(merged, this.env["KILO_PLATFORM"]), auth), auth)
     } catch (err) {
       host.log("warn", "indexing model resolution failed", { err })
-      return this.track(hit, await this.inert(() => failed(err)))
+      return this.track(hit, this.inert(() => failed(err)))
     }
+    // The managed identity this engine starts under. Every later bearer is minted against exactly it, so an
+    // account or organization switch mid-scan answers no bearer instead of pairing one with the old scan.
+    const bound: ManagedIdentity | undefined =
+      cfgInput.kiloRemint === true &&
+      auth.key !== undefined &&
+      auth.baseUrl !== undefined &&
+      cfgInput.kiloBaseUrl === auth.baseUrl
+        ? { key: auth.key, organizationID: auth.organizationId ?? null, baseURL: auth.baseUrl }
+        : undefined
     const box = { status: pending() }
     const warnings = new Map<string, IndexingWarning>()
     const delivery = {
@@ -414,9 +483,39 @@ export class Runtime {
       .lancedb(cfgInput.vectorStoreProvider)
       .then(async () => {
         if (hit.disposed) return
-        const engine = IndexingWorker.create(dir, host.root, { status, telemetry, warning, log: output, failure })
+        const remint = host.remint
+        // The managed Gateway embedder is the policy's own transport and stays exempt. Every third-party embedder
+        // rechecks the live policy through the host before each dispatch. The check is bound to this engine
+        // instance: a superseded worker that still holds a pending policy request answers false at once.
+        const verify = cfgInput.kiloRemint === true ? undefined : host.verify
+        // The check is bound to this engine instance and rechecked after it settles: a worker disposed or a
+        // runtime closed while the policy read was in flight is answered false, never an authorization.
+        const live =
+          verify &&
+          (async () => {
+            const allowed = await verify()
+            return !disposed && !this.closed && allowed
+          })
+        const engine = IndexingWorker.create(dir, host.root, {
+          status,
+          telemetry,
+          warning,
+          log: output,
+          failure,
+          // The worker remints its managed Gateway bearer at every embedding request through the identity the
+          // engine started under, so a long scan never rides an expired mint or another account's bearer.
+          ...(bound && remint ? { mint: () => remint(bound) } : {}),
+          ...(live ? { verify: live } : {}),
+        })
         base.engine = engine
-        box.status = await engine.init(cfgInput, baseline)
+        // A reminting worker starts on a placeholder, never on the live bearer: no captured token can leak out
+        // of the worker, and a failed mint fails the embedding request instead of using that placeholder.
+        box.status = await engine.init(
+          cfgInput.kiloRemint === true
+            ? { ...cfgInput, kiloApiKey: "managed-account" }
+            : { ...cfgInput, ...(live ? { policyCheck: true } : {}) },
+          baseline,
+        )
         base.initialized = true
       })
       .then(
@@ -445,6 +544,8 @@ export class Runtime {
 
   /** Start indexing in the background; `current` and the status events report progress. */
   async init() {
+    // A closed runtime never starts another worker, even from a caller that raced the close.
+    if (this.closed) return
     const current = this.hit()
     void current.promise.catch((err) => {
       this.host.log("error", "failed to initialize indexing", { err })
@@ -454,14 +555,22 @@ export class Runtime {
 
   /** Stop the engine and start again from the current settings and consent. */
   async restart() {
+    // A queued policy restart can outlive the Location; a disposed runtime never starts another worker.
+    if (this.closed) return
     const previous = this.boot
     this.boot = undefined
     if (previous) {
       previous.disposed = true
       await previous.entry?.dispose()
     }
+    // Disposal can land while the previous engine is being awaited above.
+    if (this.closed) return
     await this.init()
-    await (await this.hit().ready).publish()
+    // ...or while the replacement boot initializes. Its reads then answer from the halted entry, and no
+    // publish runs against a boot that dispose() already emptied.
+    const next = this.replacement
+    if (this.closed || !next) return
+    await (await next.ready).publish()
   }
 
   async current(): Promise<Status> {
@@ -515,6 +624,7 @@ export class Runtime {
   }
 
   async dispose() {
+    this.closed = true
     live.delete(this)
     const previous = this.boot
     this.boot = undefined

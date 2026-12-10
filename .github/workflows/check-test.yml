@@ -2,7 +2,8 @@ name: check-test
 
 # Pull requests run the fast tier: the affected unit tests on Linux. The full tier — unit tests on Windows, the
 # compiled builds, and the Playwright suites on both OSes — runs on pushes to dev and beta and on nightly and manual
-# runs. A stable release also runs it through release.yml's gate, with the browser suites on Linux only.
+# runs. A stable release also runs it through release.yml's gate, with the unit tests and browser suites on Linux
+# only.
 on:
   push:
     branches:
@@ -24,7 +25,7 @@ on:
         type: boolean
         default: false
       release_gate:
-        description: Run the browser suites on Linux only
+        description: Run the unit tests and browser suites on Linux only
         type: boolean
         default: false
 
@@ -221,7 +222,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.shard == 'packages' # kilocode_change
         working-directory: packages/codemode
         run: bun run pack
-    
+
       - name: Verify packed workerd SDK
         if: runner.os == 'Linux'
         timeout-minutes: 15

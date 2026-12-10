@@ -1137,7 +1137,7 @@ export function list(
         ? [
             {
               source: "native-schedule",
-              message: `Couldn't list native schedules: ${Cause.pretty(nativeResult.failure)}`,
+              message: `Couldn't list native schedules: ${nativeResult.failure.message}`,
             },
           ]
         : []
@@ -1313,7 +1313,7 @@ function unmanaged(schedule: Automation.Info, session: Session.Info | undefined)
       model: session?.model,
       agent: session?.agent,
     },
-    prompt: schedule.action.type === "code" ? schedule.action.code : schedule.action.prompt,
+    prompt: schedule.action.type === "code" ? schedule.action.code : schedule.action.type === "shell" ? schedule.action.command : schedule.action.prompt,
     status: session ? status(schedule.status) : "error",
     nextRunAt: instant(schedule.nextDueAt),
     lastRunAt: instant(schedule.lastRunAt),

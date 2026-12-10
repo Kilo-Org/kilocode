@@ -82,6 +82,8 @@ describe("KiloRequests", () => {
         organizationID: "org-1",
         email: "user@example.test",
         kiloCredentials: true,
+        kilocodeToken: "fixture-legacy",
+        kilocodeOrganizationId: "fixture-legacy-org",
         kiloEmptyToken: true,
         input: [
           { type: "item_reference", id: "ref_1" },
@@ -98,6 +100,44 @@ describe("KiloRequests", () => {
       input: [{ type: "message", role: "user", content: "hi" }],
       provider: { data_collection: "deny" },
     })
+  })
+
+  test("refuses a body the deny rewrite cannot verify", async () => {
+    const request = (body: BodyInit, headers: Record<string, string>) =>
+      new Request("https://ai-gateway.kilo.ai/api/v1/chat/completions", { method: "POST", body, headers })
+    await expect(
+      KiloRequests.rewriteRequest(request("not json", { "content-type": "application/json" }), {
+        dataCollection: "deny",
+        strict: true,
+      }),
+    ).rejects.toThrow(/cannot be verified/)
+    const compressed = Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ messages: [] })))
+    await expect(
+      KiloRequests.rewriteRequest(
+        request(compressed, { "content-type": "application/json", "content-encoding": "gzip" }),
+        { dataCollection: "deny", strict: true },
+      ),
+    ).rejects.toThrow(/cannot be verified/)
+  })
+
+  test("strict deny rejects empty inference and writes an own provider instruction", async () => {
+    const post = (body?: string) => new Request("https://gateway.example.test/api/v1/chat/completions", { method: "POST", body })
+    const options = { dataCollection: "deny", strict: true } as const
+    for (const body of [undefined, ""]) {
+      await expect(KiloRequests.rewriteRequest(post(body), options)).rejects.toThrow(/cannot be verified/)
+    }
+    const rewritten = await KiloRequests.rewriteRequest(post('{"__proto__":{"provider":{"data_collection":"deny"}},"messages":[]}'), options)
+    expect(await rewritten.json()).toEqual({ messages: [], provider: { data_collection: "deny" } })
+  })
+
+  test("the sender gets exact materialized bytes even when no privacy rewrite is needed", async () => {
+    const bytes = Uint8Array.of(255, 128, 0, 23)
+    const request = new Request("https://gateway.example.test/api/v1/video", {
+      method: "POST", headers: { "x-api-key": "fixture", "content-type": "application/octet-stream" }, body: bytes,
+    })
+    const outbound = await KiloRequests.rewriteRequestBytes(request)
+    expect(outbound.headers.get("x-api-key")).toBeNull()
+    expect(outbound.body).toEqual(bytes)
   })
 
   test("keeps stored and non-JSON bodies and merges data_collection into existing provider options", () => {
@@ -255,7 +295,7 @@ describe("KiloErrors", () => {
     expect(KiloErrors.actionTitle("INVALID_TOKEN")).toBe("You've been signed out of Kilo")
     expect(KiloErrors.actionDescription("INVALID_TOKEN")).toContain("Sign in again")
     expect(KiloErrors.actionLine(body, 401)).toBe(
-      "You've been signed out of Kilo. Run `kilo auth login` to connect to Kilo Gateway.",
+      "You've been signed out of Kilo. Run `kilo account login` to connect to Kilo Gateway.",
     )
 
     const parsed401 = KiloErrors.parse(body, 401)

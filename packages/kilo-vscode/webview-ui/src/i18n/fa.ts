@@ -623,7 +623,13 @@ export const dict = {
   "profile.expired": "ورود شما به Kilo منقضی یا لغو شده است. برای ادامه دوباره وارد شوید.",
   "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
   "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
+  "profile.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{seconds}} ثانیه دیگر دوباره تلاش کنید.",
   "profile.action.login": "ورود با Kilo Code",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",
@@ -682,7 +688,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "جستجوی وب را برای مدل‌های همه ارائه‌دهندگان در دسترس قرار دهید.",
   "settings.checkpoints.title": "نقاط بازیابی",
   "settings.display.title": "نمایش",
-  "settings.autocomplete.title": "تکمیل خودکار",
   "settings.notifications.title": "اعلان‌ها",
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
@@ -917,16 +922,6 @@ export const dict = {
   "settings.language.current": "فعلی:",
 
   "common.add": "افزودن",
-
-  "settings.autocomplete.model.title": "مدل تکمیل خودکار",
-  "settings.autocomplete.model.description": "مدل مورد استفاده برای تکمیل‌های درون‌خطی کد را انتخاب کنید",
-  "settings.autocomplete.autoTrigger.title": "فعال‌سازی تکمیل‌های خودکار درون‌خطی",
-  "settings.autocomplete.autoTrigger.description": "پیشنهادهای تکمیل درون‌خطی را هنگام تایپ به‌صورت خودکار نمایش بده",
-  "settings.autocomplete.smartKeybinding.title": "فعال‌سازی میانبر هوشمند وظایف درون‌خطی",
-  "settings.autocomplete.smartKeybinding.description": "از یک میانبر هوشمند برای فعال‌سازی وظایف درون‌خطی استفاده کن",
-  "settings.autocomplete.chatAutocomplete.title": "فعال‌سازی تکمیل خودکار متن چت",
-  "settings.autocomplete.chatAutocomplete.description": "نمایش پیشنهادات تکمیل خودکار در کادر متنی چت",
-  "settings.autocomplete.modelsHint": "برای انتخاب مدل مورد استفاده در تکمیل خودکار، به تنظیمات مدل‌ها مراجعه کنید.",
 
   "settings.notifications.sounds": "صداها",
   "settings.notifications.enable.title": "فعال‌سازی اعلان‌های صوتی",
@@ -1306,7 +1301,7 @@ export const dict = {
 
   "settings.display.preview.title": "پیش‌نمایش",
   "settings.display.presets.title": "از پیش تعیین‌های نمایش",
-  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها. برای اعمال ذخیره کنید.",
+  "settings.display.presets.description": "گزینه‌های نمایش زیر را تغییر می‌دهد، نه مجوزها.",
   "settings.display.preview.model": "مدل نمونه",
   "settings.display.preview.prompt": "فاصله‌های اضافی را از درود حذف کنید و تست‌ها را بررسی کنید.",
   "settings.display.preview.reasoning":

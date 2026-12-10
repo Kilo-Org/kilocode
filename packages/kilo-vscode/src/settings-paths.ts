@@ -4,8 +4,8 @@
 // `<profile>/config`; otherwise `<XDG_CONFIG_HOME or ~/.config>/<app>`.
 import { existsSync } from "node:fs"
 import { realpath } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { cleanEnvPath, cleanHome } from "./util/env-paths"
 
 /**
  * The profile that holds the server config. A bundled server inherits the host environment and uses XDG paths; the
@@ -24,9 +24,11 @@ export function resolveKiloProfile(
 export function resolveGlobalConfigDir(env: NodeJS.ProcessEnv, profile: string): string {
   // The server runs `packages/kilo-cli/src/env.ts` first: `KILO2_CONFIG_DIR` wins over `OPENCODE_CONFIG_DIR`, and the
   // app directory is fixed to `kilo2` regardless of the environment, so the host must match both.
-  const configured = env.KILO2_CONFIG_DIR ?? env.OPENCODE_CONFIG_DIR
+  const configured = cleanEnvPath(env.KILO2_CONFIG_DIR) ?? cleanEnvPath(env.OPENCODE_CONFIG_DIR)
   if (configured) return configured
-  const base = profile ? path.join(profile, "config") : (env.XDG_CONFIG_HOME ?? path.join(os.homedir(), ".config"))
+  const base = profile
+    ? path.join(profile, "config")
+    : (cleanEnvPath(env.XDG_CONFIG_HOME) ?? path.join(cleanHome(env), ".config"))
   return path.join(base, "kilo2")
 }
 
@@ -35,7 +37,9 @@ export function resolveGlobalConfigDir(env: NodeJS.ProcessEnv, profile: string):
  * it is `<profile>/data/kilo2`, and a bundled server uses `<XDG_DATA_HOME or ~/.local/share>/kilo2`.
  */
 export function resolveDataDir(env: NodeJS.ProcessEnv, profile: string): string {
-  const base = profile ? path.join(profile, "data") : (env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share"))
+  const base = profile
+    ? path.join(profile, "data")
+    : (cleanEnvPath(env.XDG_DATA_HOME) ?? path.join(cleanHome(env), ".local", "share"))
   return path.join(base, "kilo2")
 }
 
@@ -48,7 +52,7 @@ export function resolveDataDir(env: NodeJS.ProcessEnv, profile: string): string 
 export function resolveStateDir(env: NodeJS.ProcessEnv, profile: string): string {
   const base = profile
     ? path.join(profile, "state")
-    : (env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state"))
+    : (cleanEnvPath(env.XDG_STATE_HOME) ?? path.join(cleanHome(env), ".local", "state"))
   return path.join(base, "kilo2")
 }
 

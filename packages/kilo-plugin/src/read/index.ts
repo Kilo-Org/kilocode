@@ -1,12 +1,10 @@
 export * as KiloRead from "./index.js"
 
 import type { Files } from "@opencode/core/environment/index"
-import { Environment } from "@opencode/core/environment/index"
 import type { AbsolutePath } from "@opencode/core/schema"
 import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
 import { define } from "@opencode/plugin/effect/plugin"
-import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Effect, Layer } from "effect"
+import { Effect } from "effect"
 import { extname } from "path"
 import { createInterface } from "readline"
 import type { Readable } from "stream"
@@ -36,6 +34,8 @@ export const KiloReadPlugin = define({
     yield* ctx.tool.transform((editor) =>
       editor.update("read", (tool) => {
         tool.description += DESCRIPTION_SUFFIX
+        const execute = tool.execute
+        tool.execute = (input, context) => execute(input, context).pipe(Effect.provideService(ReadToolFileSystem.Reader, read))
       }),
     )
   }),
@@ -83,7 +83,7 @@ async function page(stream: Readable, value: ReadToolFileSystem.PageInput, signa
     stream.destroy()
   }
   const kept = recent.slice(-keep)
-  const result = (start: number): ReadToolFileSystem.TextContent => ({
+  const result = (start: number): ReadToolFileSystem.TextPage => ({
     type: "text",
     content: lines.join("\n"),
     offset: Math.max(1, start),
@@ -151,20 +151,3 @@ export const read = (files: Files, input: AbsolutePath, resource: string, value:
     })
   })
 }
-
-const layer = Layer.effect(
-  ReadToolFileSystem.Service,
-  Effect.gen(function* () {
-    const environment = yield* Environment.Service
-    return ReadToolFileSystem.Service.of({
-      list: environment.files.list,
-      read: (path, resource, value) => read(environment.files, path, resource, value),
-    })
-  }),
-)
-
-export const node = makeLocationNode({
-  service: ReadToolFileSystem.Service,
-  layer,
-  deps: [Environment.node],
-})

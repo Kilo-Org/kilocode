@@ -170,7 +170,6 @@ test(
         "packages/kilo-example/src/copy.d.ts": source,
         "packages/kilo-example/src/examples/copy.ts": source,
         "packages/kilo-i18n/src/en.ts": source,
-        "packages/kilo-vscode/src/services/autocomplete/continuedev/copy.ts": source,
       },
       async (root) => {
         const result = await scan(root)

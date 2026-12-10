@@ -2,37 +2,34 @@ import { describe, expect, test } from "bun:test"
 import { createMarkdownStream, renderBlocksToHtml } from "../src/index"
 
 // kilocode_change start
-// These bounds compare one shape at two sizes instead of timing a fixed input: quadratic parsing needs about 16x the
-// work for a 4x input, linear parsing about 4x, and how loaded the host is does not change how much CPU the parser
-// burns. Each side is the fastest of several samples taken from a fresh heap: a busy host inflates the middle of the
-// distribution, so the minimum is the sample that still reflects the work, and a quadratic pass cannot hide behind it.
+// For 4x the rows, linear parsing costs about 4x the work and quadratic parsing about 16x.
 const ratioLimit = 8
 
-/**
- * Fastest CPU time at the `to` size divided by the fastest CPU time at the `from` size.
- *
- * CPU time, not wall time: a loaded runner has this process off the CPU for most of a sample, which would make a
- * longer sample look worse than it is.
- *
- * Compare tables of the same shape so the input size grows without changing the nesting depth.
- */
-function growth(work: (scale: number) => void, from = 1, to = 4, samples = 5) {
+function growth(work: (scale: number) => void, from: number, to: number) {
   const clock = () => {
     const usage = process.cpuUsage()
     return (usage.user + usage.system) / 1_000 // microseconds to milliseconds
   }
   const fastest = (scale: number) =>
     Math.min(
-      ...Array.from({ length: samples }, () => {
-        Bun.gc(true) // without it a collection from the previous sample lands inside this one
+      ...Array.from({ length: 3 }, () => {
+        Bun.gc(true)
         const started = clock()
-        work(scale)
-        return clock() - started
+        // A single small parse can register 0 CPU ticks on Windows. Average over at least
+        // 125 ms of process CPU (about eight 15.6 ms ticks), excluding time spent descheduled.
+        let runs = 0
+        let elapsed = 0
+        do {
+          work(scale)
+          runs++
+          elapsed = clock() - started
+        } while (elapsed < 125)
+        return elapsed / runs
       }),
     )
   work(from) // warm the JIT and the module caches for both sizes before measuring
   work(to)
-  return fastest(to) / Math.max(fastest(from), 1)
+  return fastest(to) / fastest(from)
 }
 
 /**
@@ -121,7 +118,7 @@ describe("slow-input linear-time bounds", () => {
     60_000,
   )
 
-  test("deeply nested blockquotes and lists stay linear", () => {
+  test("renders deeply nested blockquotes and scans only the active line as a list grows", () => {
     // Every block keeps the 200-deep nesting of the original case and the size grows by how many of them arrive, so
     // the bound measures the document size. Nesting 4x deeper is superlinear by nature: each nested container walks
     // the markers that remain, which measured 12x to 14x for a 4x depth.
@@ -148,15 +145,17 @@ describe("slow-input linear-time bounds", () => {
     // for 1,000 items and 5.2 s for 16,000, which no load-independent bound would separate from a scheduler stall.)
     const listStream = createMarkdownStream({ renderHtml: false })
     let scanned = 0
+    let length = 0
     for (let i = 0; i < 1_000; i++) {
-      scanned += listStream.append(`- item ${i} with **bold** and \`code\`\n`).charsScanned
+      const line = `- item ${i} with **bold** and \`code\`\n`
+      length += line.length
+      scanned += listStream.append(line).charsScanned
     }
     const done = listStream.finalize()
     scanned += done.charsScanned
     expect(done.blocks).toHaveLength(1)
-    // Measured 36.9 characters per 36-character item; the ceiling leaves room for the block marker and the scans a
-    // settled line re-reads, and still fails by orders of magnitude if appending rescans the whole list.
-    expect(scanned / 1_000).toBeLessThan(36 * 6)
+  
+    expect(scanned).toBeLessThanOrEqual(length * 2)
   })
 
   test("huge GFM table stays linear", () => {
@@ -176,7 +175,7 @@ describe("slow-input linear-time bounds", () => {
       if (done.blocks[0]!.kind.type === "table") expect(done.blocks[0]!.kind.rows).toHaveLength(rows)
     }
     expect(growth(tableParse, 250, 1_000)).toBeLessThan(ratioLimit)
-  })
+  }, 60_000)
 
   test("a streamed table row scans only the active row", () => {
     // Work, not time. What must not grow is the text each append re-reads, so this bounds characters scanned per row;

@@ -1,5 +1,5 @@
 import * as fs from "node:fs"
-import * as os from "node:os"
+import { cleanEnvPath, cleanHome } from "../util/env-paths"
 import * as path from "node:path"
 
 const MAX_TEXT_BYTES = 2_000_000
@@ -45,8 +45,8 @@ export function plansDir(): string {
 }
 
 /** The plan directory in the Kilo data directory, derived as the server does: `<XDG data>/kilo2/plans`. */
-export function dataPlans(env: NodeJS.ProcessEnv, home = os.homedir()): string {
-  return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "kilo2", "plans")
+export function dataPlans(env: NodeJS.ProcessEnv, home = cleanHome(env)): string {
+  return path.join(cleanEnvPath(env.XDG_DATA_HOME) ?? path.join(home, ".local", "share"), "kilo2", "plans")
 }
 
 /** Whether `resolved` lives in the plan directory (realpath-folded for tmpfs/symlink cases). */

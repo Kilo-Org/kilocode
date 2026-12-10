@@ -63,23 +63,31 @@ export const layer = <E, R>(base: Layer.Layer<LLMClientService, E, R>) =>
     }),
   ).pipe(Layer.provide(base))
 
+// A Gateway error frame arrives after the HTTP 200 headers. Its classified cause, unlike a
+// successful response's retry header, describes the failure that actually ended the request.
+class GatewayFrameError extends AIError {
+  override get retryHint() {
+    return this.reason.http?.headers["x-should-retry"] === "true"
+  }
+}
+
 function normalize(error: AIError): AIError {
   const http = error.reason.http
   if (!http || !error.reason.body) return error
   const parsed = KiloErrors.parse(error.reason.body, http.status >= 400 ? http.status : undefined)
-  if (
-    !parsed ||
-    (parsed.retryable !== false && parsed.code !== KiloErrors.CODES.TOP_UP_IN_PROGRESS) ||
-    (http.headers["x-should-retry"] !== undefined && parsed.retryable !== false)
-  )
-    return error
+  if (!parsed || (parsed.retryable !== false && parsed.code !== KiloErrors.CODES.TOP_UP_IN_PROGRESS)) return error
+  const header = http.headers["x-should-retry"]
+  if (http.status >= 400 && header !== undefined && parsed.retryable !== false) return error
   // Known terminal Kilo errors win over a positive hint, as they do in the HTTP normalizer.
-  return new AIError({
+  const retry = parsed.retryable === true && header !== "false"
+  const Failure = http.status < 400 ? GatewayFrameError : AIError
+  return new Failure({
+    partial: error.partial,
     reason: AIErrorReason.make({
       ...error.reason,
       message: error.reason.message,
       cause: error.reason.cause,
-      http: new HttpContext({ ...http, headers: { ...http.headers, "x-should-retry": String(parsed.retryable) } }),
+      http: new HttpContext({ ...http, headers: { ...http.headers, "x-should-retry": String(retry) } }),
     }),
   })
 }

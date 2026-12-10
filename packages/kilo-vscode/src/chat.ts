@@ -279,6 +279,7 @@ export function wire(input: {
     post,
     route: managed?.target,
     response: managed?.response,
+    releaseProfileReconnect: input.view === "profile",
     open: (url, external) => {
       const session = sidebarSession()
       // Without an in-app opener the link goes to the system browser, which is what shift-click asks for.

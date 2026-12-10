@@ -30,6 +30,7 @@ export const STATE_GATED = new Set<string>([
   "agentManager.setSidebarCollapsed",
   "agentManager.setReviewDiffStyle",
   "agentManager.setDefaultBaseBranch",
+  "agentManager.setDiffBaseBranch",
   "agentManager.createSection",
   "agentManager.renameSection",
   "agentManager.deleteSection",

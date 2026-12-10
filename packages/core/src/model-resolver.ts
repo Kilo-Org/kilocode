@@ -137,6 +137,10 @@ export interface Resolved {
   readonly transport?: Provider.Transport
   /** Milliseconds without streamed data before a WebSocket exchange fails; `false` disables the limit. */
   readonly chunkTimeout?: number | false
+  // kilocode_change start
+  /** Merged provider and model settings; managed-account metadata travels here to the send boundary. */
+  readonly settings?: Readonly<Record<string, unknown>>
+  // kilocode_change end
 }
 
 export type MediaError =
@@ -147,17 +151,25 @@ export type MediaError =
   | UnresolvedProviderVariablesError
   | Integration.AuthorizationError
 
+// kilocode_change start - keep the native model interface alongside the settings used at the managed send boundary
+export type ResolvedMedia<M> = M & { readonly model: M; readonly settings?: Readonly<Record<string, unknown>> }
+
+export function resolvedMedia<M extends object>(model: M, settings?: Readonly<Record<string, unknown>>): ResolvedMedia<M> {
+  return Object.assign(Object.create(Object.getPrototypeOf(model)) as M, model, { model, settings })
+}
+// kilocode_change end
+
 export interface Interface {
   readonly resolve: (requested?: Ref) => Effect.Effect<Resolved | undefined, Error>
   /** The model used when nothing is selected: the configured default, or the first available text model. */
   readonly fallback: () => Effect.Effect<Info | undefined>
   readonly resolveModel: (model: Info, variant?: VariantID) => Effect.Effect<Resolved, Error>
   /** An enabled image model by ref, or undefined when no image model has that ref. */
-  readonly resolveImage: (ref: Ref) => Effect.Effect<ImageModel | undefined, MediaError>
+  readonly resolveImage: (ref: Ref) => Effect.Effect<ResolvedMedia<ImageModel> | undefined, MediaError> // kilocode_change
   /** An enabled video model by ref, or undefined when no video model has that ref. */
-  readonly resolveVideo: (ref: Ref) => Effect.Effect<VideoModel | undefined, MediaError>
+  readonly resolveVideo: (ref: Ref) => Effect.Effect<ResolvedMedia<VideoModel> | undefined, MediaError> // kilocode_change
   /** An enabled decision model by ref, or undefined when no decision model has that ref. */
-  readonly resolveDecision: (ref: Ref) => Effect.Effect<DecisionModel | undefined, MediaError>
+  readonly resolveDecision: (ref: Ref) => Effect.Effect<ResolvedMedia<DecisionModel> | undefined, MediaError> // kilocode_change
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ModelResolver") {}
@@ -251,11 +263,13 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
     try: () => {
       const runtime = module.model(resolved.modelID ?? resolved.id, settings)
       const timeouts = Provider.timeouts(configured)
+      const base = resolved.compatibility
+        ? capabilities(runtime.capabilities, resolved.compatibility)
+        : runtime.capabilities
       return LanguageModel.update(runtime, {
         provider: resolved.canonical ?? resolved.providerID,
-        capabilities: resolved.compatibility
-          ? capabilities(runtime.capabilities, resolved.compatibility)
-          : runtime.capabilities,
+        // The catalog's freeform formats decide whether the AI package sends a tool as raw text, and with which grammar.
+        capabilities: { ...base, tools: { ...base?.tools, freeform: model.capabilities.freeform ?? [] } },
         compatibility: resolved.compatibility
           ? Object.assign({}, runtime.compatibility, Struct.omit(resolved.compatibility, CAPABILITY_KEYS))
           : runtime.compatibility,
@@ -264,7 +278,10 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
           ...runtime.options,
           ...mergeTransport(runtime.options, {
             timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
-            http: { encoding: Provider.encoding(configured), tls: Provider.tls(configured) },
+            http: {
+              encoding: defaultEncoding(resolved, configured, runtime.route.endpoint.baseURL),
+              tls: Provider.tls(configured),
+            },
           }),
         },
       })
@@ -274,7 +291,12 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
 })
 
 // Config `compatibility` keys the AI package reads as model capabilities.
-const CAPABILITY_KEYS = ["supportsPromptCacheKey", "streamUsage", "supportsEffortUpdates"] as const
+const CAPABILITY_KEYS = [
+  "supportsPromptCacheKey",
+  "streamUsage",
+  "supportsEffortUpdates",
+  "supportsSystemUpdates",
+] as const
 
 const capabilities = (base: LanguageModel["capabilities"], compatibility: Compatibility) => ({
   ...base,
@@ -283,7 +305,31 @@ const capabilities = (base: LanguageModel["capabilities"], compatibility: Compat
   ...("supportsEffortUpdates" in compatibility
     ? { reasoning: { ...base?.reasoning, updates: compatibility.supportsEffortUpdates } }
     : {}),
+  ...("supportsSystemUpdates" in compatibility ? { systemUpdates: compatibility.supportsSystemUpdates } : {}),
 })
+
+const gzipProviders = new Set<string>([Provider.ID.opencode, "opencode-go"])
+
+const isOpencodeHost = (value: string | undefined) => {
+  if (!value || !URL.canParse(value)) return false
+  const url = new URL(value)
+  if (url.protocol !== "https:") return false
+  const host = url.hostname.toLowerCase()
+  return host === "opencode.ai" || host.endsWith(".opencode.ai")
+}
+
+const defaultEncoding = (
+  resolved: RuntimeInfo,
+  configured: Readonly<Record<string, unknown>>,
+  baseURL: string | undefined,
+) => {
+  const explicit = Provider.encoding(configured)
+  if (explicit !== undefined) return explicit
+  if (["1", "true"].includes(globalThis.process?.env?.OPENCODE_DISABLE_GZIP?.toLowerCase() ?? "")) return undefined
+  return gzipProviders.has(resolved.canonical ?? resolved.providerID) && isOpencodeHost(baseURL)
+    ? ("gzip" as const)
+    : undefined
+}
 
 /** Settings and package loading shared by every model type: credentials, variables, canonical provider, overlays. */
 const loadCatalogPackage = Effect.fn("ModelResolver.loadCatalogPackage")(function* (
@@ -320,6 +366,7 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
   dependencies?: Dependencies,
 ) {
   const { resolved, configured, module, settings } = yield* loadCatalogPackage(model, credential, dependencies)
+  const timeouts = Provider.timeouts(configured)
   const tls = Provider.tls(configured)
   const runtime: unknown = yield* Effect.try({
     try: () => module.model(resolved.modelID ?? resolved.id, settings),
@@ -335,10 +382,14 @@ const fromCatalogMedia = Effect.fn("ModelResolver.fromCatalogMedia")(function* <
         })
       : runtime
   if (!is(adapted)) return yield* unsupported(resolved)
-  if (!tls || !(adapted instanceof DecisionModel || adapted instanceof ImageModel)) return adapted
+  if (!(adapted instanceof DecisionModel || adapted instanceof ImageModel || adapted instanceof VideoModel))
+    return adapted
   // Media and decision models are plain classes with readonly fields, so copy onto the same prototype.
   const copy: Runtime = Object.assign(Object.create(Object.getPrototypeOf(adapted)), adapted, {
-    http: { ...adapted.http, tls },
+    transport: mergeTransport(adapted.transport, {
+      timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
+      http: { tls },
+    }),
   })
   return copy
 })
@@ -518,14 +569,15 @@ export const layer = Layer.effect(
         // The WebSocket transport can't present a client certificate, so `tls` keeps the model on HTTP.
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
+        settings: runtimeInfo.settings, // kilocode_change
       }
     })
-    const loadMedia = Effect.fnUntraced(function* <Runtime>(
+    const loadMedia = Effect.fnUntraced(function* <Runtime extends object>( // kilocode_change
       ref: Ref,
       type: Model.Type,
       is: (value: unknown) => value is Runtime,
     ) {
-      const info = (yield* models.available([type])).find(
+      const info = (yield* models.available([type], ref.providerID)).find( // kilocode_change
         (model) => model.providerID === ref.providerID && model.id === ref.id,
       )
       if (!info) return undefined
@@ -537,17 +589,22 @@ export const layer = Layer.effect(
         credential === undefined &&
         !hasConfiguredAuth(runtimeInfo) &&
         usesAPIKeyAuth(runtimeInfo.package)
-      return yield* fromCatalogMedia(
+      const model = yield* fromCatalogMedia( // kilocode_change
         keyless ? { ...runtimeInfo, settings: { ...runtimeInfo.settings, apiKey: false } } : runtimeInfo,
         is,
         credential,
         dependencies,
       )
+      return resolvedMedia(model, runtimeInfo.settings) // kilocode_change
     })
     const fallback = Effect.fn("ModelResolver.fallback")(function* () {
       const model = yield* models.default()
       if (model && hasPackage(model)) return model
-      return (yield* models.available()).find((model) => hasPackage(model) && Model.supportsText(model))
+      // kilocode_change start
+      const usable = (model: Info) => hasPackage(model) && Model.supportsText(model)
+      const ready = (yield* models.available()).find(usable)
+      return ready ?? (yield* models.available(["chat"], Provider.ID.make("kilo"))).find(usable)
+      // kilocode_change end
     })
     return Service.of({
       resolve: Effect.fn("ModelResolver.resolve")(function* (requested) {

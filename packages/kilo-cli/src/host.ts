@@ -1,8 +1,6 @@
 export * as KiloHost from "./host"
 
 import {
-  KiloManagedPlugins,
-  KiloManagedPostPlugins,
   KiloPlugins,
   KiloPostPlugins,
   KiloRemote,
@@ -17,15 +15,17 @@ import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
 import { networkHttpLayer } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
-import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
+import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
+import { Database } from "@opencode/core/database/database"
+import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Flag } from "@opencode/core/flag"
-import { ModelResolver } from "@opencode/core/model-resolver"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
+import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
@@ -33,33 +33,39 @@ import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
 import { KiloMcpRecovery } from "@opencode/core/kilocode/mcp/recovery"
 import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
 import { Model } from "@opencode/core/model"
+import { SessionRunnerLLM } from "@opencode/core/session/runner/llm"
+import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStep } from "@opencode/core/session/runner/step"
+import { ModelResolver } from "@opencode/core/model-resolver"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Automation } from "@opencode/core/automation"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
-import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
-import { ToolOutput } from "@opencode/core/tool-output"
-import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
+import { SessionTitle } from "@opencode/core/session/title"
+import { Shell } from "@opencode/core/shell"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
+import { IntegrationID } from "@opencode/schema/integration-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Npm } from "@opencode/util/npm"
 import type { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { sql } from "drizzle-orm"
 import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
-import { managedAccount } from "./managed-mode"
+import { canonicalLegacyDatabase, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
+import { KiloFileSystemSearch } from "./filesystem-search"
 import { KiloGatewayErrors } from "./gateway-errors"
-import { KiloPluginNpm } from "./plugin-npm"
 import { KiloGatewayModel } from "./gateway-model"
+import { KiloPluginNpm } from "./plugin-npm"
 import { KiloSessionRevert } from "./session-revert"
+import { KiloSessionTitle } from "./session-title"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
-import { SessionSyncOutput } from "./session-sync/tool-output"
 import { Remote } from "./remote"
 
 /**
@@ -69,11 +75,10 @@ import { Remote } from "./remote"
 export const activations = new Map<string, number>()
 
 /**
- * The managed account mode. `serve` registers the managed Gateway instead of the legacy one only when the selector and
- * the host wire capability match, and the Gateway model resolver overrides stay out so no activation reads a legacy
- * Kilo credential. An old host that sets only the selector stays legacy.
+ * The CLI's Kilo account is always the managed UTS account: there is no legacy Gateway, stored legacy credential or
+ * issuer selector in any entry. `serve` advertises the managed runtime docs contract.
  */
-export const managed = managedAccount(process.env)
+export const managed = true
 
 // The server's SdkPlugins store with the Kilo plugins registered, the seam upstream offers to embedders. The
 // plugin loader gives a registered plugin only its Scope, so the host provides the global services that a Kilo
@@ -93,10 +98,7 @@ type HostServices =
 
 const pluginLayer = Layer.unwrap(
   Effect.gen(function* () {
-    // The account module (keyring, crypto, store) loads only in the opt-in mode; the legacy server never imports it.
-    const controller = managed
-      ? (yield* Effect.promise(() => import("./account/managed"))).createManagedAccount()
-      : undefined
+    const { createManagedAccount } = yield* Effect.promise(() => import("./account/managed"))
     return Layer.effectDiscard(
       Effect.gen(function* () {
         const sdk = yield* SdkPlugins.Service
@@ -118,14 +120,6 @@ const pluginLayer = Layer.unwrap(
               activations.set(id, Duration.toMillis(duration))
             }),
           )
-        const register = (plugin: PluginDefinition<HostServices>, phase?: "post") =>
-          sdk.register(
-            {
-              id: plugin.id,
-              effect: (context) => timed(plugin.id, plugin.effect(context).pipe(Effect.provide(services))),
-            },
-            { phase },
-          )
         const registerManaged = (
           plugin: PluginDefinition<HostServices | ManagedAccount>,
           account: ManagedAccountController,
@@ -142,13 +136,29 @@ const pluginLayer = Layer.unwrap(
             },
             { phase },
           )
-        if (controller) {
-          yield* Effect.forEach(KiloManagedPlugins, (plugin) => registerManaged(plugin, controller))
-          yield* Effect.forEach(KiloManagedPostPlugins, (plugin) => registerManaged(plugin, controller, "post"))
-        } else {
-          yield* Effect.forEach(KiloPlugins, (plugin) => register(plugin))
-          yield* Effect.forEach(KiloPostPlugins, (plugin) => register(plugin, "post"))
+        const credentials = yield* Credential.Service
+        const integration = IntegrationID.make(LEGACY_INTEGRATION_ID)
+        const legacyAccountPresent = credentials.present?.(integration) ?? Effect.succeed(false)
+        const db = (yield* Database.Service).db
+        const main = (yield* db.all<{ name: string; file: string }>("PRAGMA database_list").pipe(Effect.orDie))
+          .find((entry) => entry.name === "main")
+        const database = main?.file ? yield* Effect.promise(() => canonicalLegacyDatabase(main.file)) : undefined
+        const legacy = database ? {
+          database,
+          ids: () => Effect.runPromise(db.all<{ id: string }>(sql`SELECT id FROM credential WHERE integration_id = ${integration}`)
+            .pipe(Effect.map((rows) => rows.map((row) => row.id)))),
+          remove: (ids: readonly string[]) => Effect.runPromise(credentials.removeIntegration(integration, ids)),
+        } : undefined
+        const account = {
+          ...createManagedAccount(
+            undefined,
+            () => Effect.runPromise(legacyAccountPresent),
+            legacy,
+          ),
+          legacyAccountPresent,
         }
+        yield* Effect.forEach(KiloPlugins, (plugin) => registerManaged(plugin, account))
+        yield* Effect.forEach(KiloPostPlugins, (plugin) => registerManaged(plugin, account, "post"))
       }),
     )
   }),
@@ -162,6 +172,8 @@ const plugins = makeGlobalNode({
     FSUtil.node,
     Global.node,
     Npm.node,
+    Credential.node,
+    Database.node,
     Automation.node,
     SessionSync.node,
     Remote.node,
@@ -175,10 +187,9 @@ const plugins = makeGlobalNode({
  * `-automations` (or legacy `-schedules`) entry stays an escape hatch so a release can stop unattended automations
  * without a new build.
  */
-export function schedulingOverrides(overrides: string | undefined) {
+export function schedulingEnabled(overrides: string | undefined) {
   const entries = overrides?.split(",").map((flag) => flag.trim()) ?? []
-  if (entries.some((flag) => flag === "-automations" || flag === "-schedules")) return overrides
-  return [overrides, "automations"].filter(Boolean).join(",")
+  return !entries.some((flag) => flag === "-automations" || flag === "-schedules")
 }
 
 /**
@@ -189,11 +200,20 @@ export function schedulingOverrides(overrides: string | undefined) {
 export const overrides: LayerNode.Replacements = [
   KiloWorkflowDelivery.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
-  SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
-  ToolOutput.node.replace(SessionSyncOutput.node),
-  // Read Office documents and notebooks as text through the native read tool (rung 2, service
-  // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
-  ReadToolFileSystem.node.replace(KiloRead.node),
+  ModelResolver.node.replace(KiloGatewayModel.resolverNode),
+  SessionRunnerModel.node.replace(KiloGatewayModel.node),
+  // Publish batched tool-input deltas so clients can show live file paths and diff counts while a write, edit, or patch streams.
+  SessionRunnerLLM.node.replace(
+    SessionRunnerLLM.node.mapLayer((layer) =>
+      layer.pipe(Layer.provide(Layer.succeed(SessionStep.StreamToolInput, true))),
+    ),
+  ),
+  SessionProjector.node.replace(
+    KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
+  ),
+  // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
+  // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.
+  FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
   // upstream loader. kilo_port(plugin:25cfde80052f)
@@ -230,24 +250,19 @@ export const overrides: LayerNode.Replacements = [
       ).pipe(Layer.provide(layer)),
     ),
   ),
-  App.node.replace(App.configured(KiloApp)),
-  // Automations are always on: the wakeup and Flow plugins own Kilo's timed work, so the scheduler reads
-  // `experimental.automations` as on whatever a config says. Only an explicit `-automations` (or legacy `-schedules`)
-  // in OPENCODE_FLAGS turns it off (see schedulingOverrides).
-  // The scheduler resolves flags through each Location's Flag service, which reads the overrides when it is built.
-  Flag.node.replace(
-    Flag.node.mapLayer((layer) =>
-      layer.pipe(
-        Layer.provide(
-          Layer.effect(
-            Flag.Overrides,
-            Effect.gen(function* () {
-              return schedulingOverrides(yield* Flag.Overrides)
-            }),
-          ),
-        ),
-      ),
+  // This host routes every `kilo` model through the managed Gateway: its App layer carries the routing capability
+  // that `SessionModelRequest` and `Generate` read at construction, so an embedder that never sets it keeps its own
+  // configured `kilo` transport instead of failing on a missing managed sender.
+  App.node.replace(
+    App.configured(KiloApp).mapLayer((layer) =>
+      layer.pipe(Layer.provideMerge(Layer.succeed(ManagedGatewayTransport.Routing, true))),
     ),
+  ),
+  // The host keeps timed Flows and wakeups enabled unless the operator set the kill switch.
+  Automation.node.replace(
+    Automation.node.mapLayer((layer) => layer.pipe(Layer.provide(
+      Layer.effect(Automation.EnabledOverride, Effect.map(Flag.Overrides, schedulingEnabled)),
+    ))),
   ),
   // MCP servers see the Kilo client identity, the hosted Kilo client document and its issuer binding, and a
   // non-SSE body on the optional GET stream probe is normalized so it cannot start a reconnect loop. The Pages wrapper
@@ -277,19 +292,14 @@ export const overrides: LayerNode.Replacements = [
       ).pipe(Layer.provide(layer)),
     ),
   ),
-  // The managed account mode has no Gateway models or stored Kilo credential, so its resolver stays upstream's.
-  ...(managed
-    ? []
-    : [
-        ModelResolver.node.replace(KiloGatewayModel.resolverNode),
-        SessionRunnerModel.node.replace(KiloGatewayModel.node),
-      ]),
   Session.node.replace(KiloSessionRevert.node),
+  SessionTitle.node.replace(KiloSessionTitle.node),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
   // kilo_port(sandbox:b09868b61af4)
   Environment.node.replace(Environment.node.mapLayer(KiloSandbox.environment)),
+  Shell.daemonNode.replace(Shell.daemonNode.mapLayer(KiloSandbox.shellDaemon)),
   UtilPlatform.httpClient.replace(
     UtilPlatform.httpClient.mapLayer((layer) => networkHttpLayer.pipe(Layer.provide(layer))),
   ),

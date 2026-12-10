@@ -16,8 +16,10 @@ import { Effect, Schema, Stream } from "effect"
 import { Agent } from "../agent.js"
 import { Artifact } from "../artifact.js"
 import { AISDK } from "../aisdk.js"
+import { Automation } from "../automation.js"
 import { Command } from "../command.js"
 import { Credential } from "../credential.js"
+import { Environment } from "../environment/index.js"
 import { Bus } from "../bus.js"
 import { Integration } from "../integration.js"
 import { IntegrationConnection } from "../integration/connection.js"
@@ -60,6 +62,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
   const app = yield* App.Service
   const agents = yield* Agent.Service
   const artifacts = yield* Artifact.Service
+  const automations = yield* Automation.Service
   const aisdk = yield* AISDK.Service
   const providers = yield* Provider.Service
   const models = yield* Model.Service
@@ -68,6 +71,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
   const integration = yield* Integration.Service
   const kv = yield* KV.Service
   const mcp = yield* Mcp.Service
+  const environment = yield* Environment.Service
   const location = yield* Location.Service
   const reference = yield* Reference.Service
   const rpc = yield* Rpc.Service
@@ -85,7 +89,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
   const locations = yield* LocationServiceMap.Service
   const worktrees = yield* Worktree.Service
   const worktreeStrategies = yield* WorktreeStrategies.Service
-  const currentWorktreeStrategies = location.workspaceID ? undefined : worktreeStrategies
+  const currentWorktreeStrategies = environment.local ? worktreeStrategies : undefined
   const locationInfo = (current: Location.Interface = location) =>
     new Location.Info({
       directory: current.directory,
@@ -323,6 +327,18 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             })
           }),
       },
+      automation: {
+        // A plugin has no UI listener to answer an interactive ask, so asks settle unattended, as they do over HTTP.
+        // A JavaScript plugin can pass any shape, so validate it against the type-side schema before storing it.
+        create: (input) =>
+          Schema.decodeUnknownEffect(Schema.toType(Automation.CreateInput))(input).pipe(
+            Effect.mapError((error) => new Automation.InvalidError({ reason: error.message })),
+            Effect.flatMap((decoded) => automations.create(decoded)),
+            Effect.provideService(Permission.Unattended, []),
+          ),
+        list: (input) => automations.list(input),
+        delete: (input) => automations.remove(input.automationID),
+      },
     },
     generate: {
       text: generateText,
@@ -358,6 +374,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
               methodID: Integration.MethodID.make(input.methodID),
               answer: input.answer,
               label: input.label,
+              reconnect: input.reconnect, // kilocode_change(managed-account) - preserve the explicit selector
             }),
           ),
         status: (input) =>
@@ -373,6 +390,15 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             attemptID: Integration.AttemptID.make(input.attemptID),
             code: input.code,
           }),
+        // kilocode_change start - managed-account: forward the confirm call to core
+        confirm: (input) => {
+          const attempt = {
+            integrationID: Integration.ID.make(input.integrationID),
+            attemptID: Integration.AttemptID.make(input.attemptID),
+          }
+          return integration.oauth.confirm?.(attempt) ?? Effect.fail(new Integration.AttemptNotFoundError(attempt))
+        },
+        // kilocode_change end
         cancel: (input) =>
           integration.oauth.cancel({
             integrationID: Integration.ID.make(input.integrationID),
@@ -604,6 +630,8 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
           yield* sessions.setMetadata({ sessionID: input.sessionID, metadata: input.metadata })
         if (input.permissions !== undefined)
           yield* sessions.setPermissions({ sessionID: input.sessionID, permissions: input.permissions })
+        if (input.archived !== undefined)
+          yield* (input.archived ? sessions.archive : sessions.unarchive)(input.sessionID)
       }),
       move: sessions.move,
       synthetic: sessions.synthetic,
@@ -641,6 +669,7 @@ export const requirements = LayerNode.group([
   Agent.node,
   Artifact.node,
   AISDK.node,
+  Automation.node,
   Provider.node,
   Model.node,
   Command.node,
@@ -648,6 +677,7 @@ export const requirements = LayerNode.group([
   Integration.node,
   KV.node,
   Mcp.node,
+  Environment.node,
   Location.node,
   Reference.node,
   Rpc.node,
@@ -706,8 +736,8 @@ function methodImplementation(input: IntegrationMethodRegistration): Integration
     return {
       integrationID: Integration.ID.make(input.integrationID),
       method: { ...input.method, id: Integration.MethodID.make(input.method.id) },
-      authorize: (answer) =>
-        input.authorize(answer).pipe(
+      authorize: (answer, selection) => // kilocode_change(managed-account) - preserve the explicit selector
+        input.authorize(answer, selection).pipe( // kilocode_change(managed-account)
           Effect.map((authorization) => {
             if (authorization.mode === "auto") {
               return {
@@ -722,6 +752,7 @@ function methodImplementation(input: IntegrationMethodRegistration): Integration
           }),
         ),
       ...(refresh ? { refresh: (value: Credential.OAuth) => refresh(value).pipe(Effect.map(credential)) } : {}),
+      ...(input.revoke ? { revoke: input.revoke } : {}),
       ...(input.label ? { label: input.label } : {}),
       ...(managed ? { managed } : {}), // kilocode_change(managed-account) - the plugin owns the connection
     }
@@ -764,6 +795,14 @@ function credential(value: Credential.OAuth) {
 
 // kilocode_change start - managed-account: map a plugin completion to the core type
 function managedCompletion(value: IntegrationManagedCompletion): Integration.ManagedCompletion {
+  if (value.type === "confirm")
+    return {
+      type: "confirm",
+      displayName: value.displayName,
+      email: value.email,
+      ...(value.name === undefined ? {} : { name: value.name }),
+      confirm: () => value.confirm().pipe(Effect.map(managedCompletion)),
+    }
   return value.type === "active"
     ? value
     : { type: "failed", failure: new Integration.ManagedFailure({ cause: new Error(value.failure.message) }) }

@@ -1,0 +1,194 @@
+// The organization switch of the profile panel: the picker's value namespace, one correlated attempt, and its
+// outcome. A switch belongs to the account that made it (version when the issuer provides one, else its display
+// email), so another account never inherits its refusal, and a committed selection is a warning, never a Retry.
+import { createSignal } from "solid-js"
+import type { ProfileData } from "./profile-account"
+
+/** The picker's value namespace: no organization ID can collide with Personal or the unselected placeholder. */
+export const PERSONAL_SELECTION = "personal"
+export const ORG_SELECTION = "org:"
+export const UNSELECTED_SELECTION = "unselected"
+export const organizationSelection = (id: string) => ORG_SELECTION + id
+
+/** What the account currently shows: `null` is Personal only when the account still has one. */
+export const selectionOf = (profile: ProfileData["profile"] | undefined) => {
+  if (profile === undefined) return undefined
+  if (profile.organizationID !== null) return organizationSelection(profile.organizationID)
+  return profile.hasPersonalAccount === false ? UNSELECTED_SELECTION : PERSONAL_SELECTION
+}
+
+/** The account a request belongs to: its version when the issuer provides one, else its display email. */
+export type Owner = { email: string | undefined; version: string | undefined }
+
+const sameOwner = (shown: ProfileData | undefined, owner: Owner) =>
+  shown !== undefined &&
+  (owner.version !== undefined ? shown.profile.accountVersion === owner.version : shown.profile.email === owner.email)
+
+/** One correlated switch attempt and its outcome. */
+export type OrgSwitchState =
+  | { kind: "idle" }
+  | { kind: "switching"; id: number; target: string; email: string | undefined; version: string | undefined }
+  /** A refusal the user can retry: `origin` is the selection the account still shows. */
+  | {
+      kind: "failed"
+      target: string
+      origin: string | null
+      email: string | undefined
+      version: string | undefined
+      message: string
+    }
+  /** The selection committed; this is what still needs attention. It never offers a mutation Retry. */
+  | { kind: "warning"; email: string | undefined; accountVersion: string | undefined; message: string }
+
+// A real Gateway refusal is a `{ type, message }` object with a declared error name. A transport, decoding or
+// unknown error is not a user-facing sentence: its message may carry raw HTTP or content-type text, so it yields an
+// empty string and the view renders its translated fallback.
+const ORG_REFUSALS: Record<string, true> = {
+  failed: true,
+  unauthorized: true,
+  not_available_in_this_mode: true,
+}
+
+function rpcMessage(error: unknown) {
+  if (typeof error !== "object" || error === null || !("type" in error)) return ""
+  if (typeof error.type !== "string" || !Object.hasOwn(ORG_REFUSALS, error.type)) return ""
+  return "message" in error && typeof error.message === "string" ? error.message.trim() : ""
+}
+
+// The version the server published for a committed switch, when it could report one.
+function committedVersion(error: unknown) {
+  if (typeof error !== "object" || error === null || !("data" in error)) return undefined
+  const data = error.data
+  return typeof data === "object" && data !== null && "accountVersion" in data && typeof data.accountVersion === "string"
+    ? data.accountVersion
+    : undefined
+}
+
+// `organization.set` publishes the selection even when finishing the switch failed (`catalog`, `revocation`).
+function committed(error: unknown) {
+  if (typeof error !== "object" || error === null || !("data" in error)) return false
+  const data = error.data
+  return typeof data === "object" && data !== null && "committed" in data && data.committed === true
+}
+
+export type OrganizationSwitchHost = {
+  data: () => ProfileData | null | undefined
+  refresh: () => Promise<void>
+  loadUsage: () => void
+  report: (error: unknown) => void
+  signingOut: () => boolean
+  disposed: () => boolean
+  set: (input: { organizationID: string | null; accountVersion?: string }) => Promise<unknown>
+}
+
+export type OrganizationSwitch = {
+  state: () => OrgSwitchState
+  reconcile: (next: ProfileData | null) => void
+  reset: () => void
+  switchTo: (organizationID: string | null) => Promise<void>
+  retry: () => Promise<void> | undefined
+}
+
+export function createOrganizationSwitch(host: OrganizationSwitchHost): OrganizationSwitch {
+  const [state, setState] = createSignal<OrgSwitchState>({ kind: "idle" })
+  let attempt = 0
+
+  // A failure belongs to the account it was read from, so a replaced account or a moved selection retires it. A
+  // switch in flight is owned by its own attempt: a publication (a server event, a refresh, a transient clear) never
+  // retires it, and a confirmed sign-out retires it next to the reset of its attempt. A committed switch's warning
+  // survives a moved selection: the selection is exactly what committed; only another account retires it.
+  const reconcile = (next: ProfileData | null) => {
+    if (next === null) return
+    const phase = state()
+    if (phase.kind === "failed") {
+      if (!sameOwner(next, phase) || selectionOf(next.profile) !== phase.origin) setState({ kind: "idle" })
+      return
+    }
+    if (
+      phase.kind === "warning" &&
+      (phase.accountVersion === undefined
+        ? phase.email !== next.profile.email
+        : phase.accountVersion !== next.profile.accountVersion)
+    )
+      setState({ kind: "idle" })
+  }
+
+  // A sign-in, sign-out or confirmed account change cancels the switch state; its late result is dropped by the id.
+  const reset = () => {
+    ++attempt
+    if (state().kind !== "idle") setState({ kind: "idle" })
+  }
+
+  // The outcome of one settled attempt, applied only for the account that made it. A committed switch is a warning
+  // even when its first follow-up read fails: only a confirmed sign-out (not an outage) retires it.
+  const settle = (input: Owner & { id: number; target: string; before: string | undefined; refusal: unknown }) => {
+    if (host.disposed() || input.id !== attempt) return
+    const shown = host.data()
+    const message = rpcMessage(input.refusal)
+    if (committed(input.refusal)) {
+      // The warning belongs to the account that switched: another account replacing it drops the warning, and a
+      // transient clear keeps it under the requester's owner so a later publication can retire it.
+      const version = committedVersion(input.refusal)
+      // A failed follow-up read keeps the pre-switch snapshot visible; that snapshot still belongs to this switch.
+      if (
+        shown !== null &&
+        shown !== undefined &&
+        !sameOwner(shown, { email: input.email, version }) &&
+        !sameOwner(shown, input)
+      )
+        return setState({ kind: "idle" })
+      return setState({ kind: "warning", email: input.email, accountVersion: version, message })
+    }
+    if (input.refusal === undefined) return setState({ kind: "idle" })
+    if (shown === null || shown === undefined || !sameOwner(shown, input)) return setState({ kind: "idle" })
+    const moved = selectionOf(shown.profile)
+    // A refusal whose request did settle the choice needs no failure notice.
+    if (moved === input.target && input.before !== input.target) return setState({ kind: "idle" })
+    setState({
+      kind: "failed",
+      target: input.target,
+      origin: moved ?? null,
+      email: shown?.profile.email ?? input.email,
+      version: input.version,
+      message,
+    })
+  }
+
+  // One organization switch: the picker's generation travels with the choice, so a concurrent switch rejects this
+  // stale one, and only the outcome of the account that made the request lands.
+  const switchTo = async (organizationID: string | null) => {
+    if (host.disposed() || host.signingOut() || state().kind === "switching") return
+    const id = ++attempt
+    const owner = host.data() ?? null
+    const target = organizationID === null ? PERSONAL_SELECTION : organizationSelection(organizationID)
+    const correlation = {
+      target,
+      email: owner?.profile.email,
+      version: owner?.profile.accountVersion,
+      before: selectionOf(owner?.profile),
+    }
+    setState({ kind: "switching", id, ...correlation })
+    let refusal: unknown
+    try {
+      await host.set({ organizationID, accountVersion: correlation.version })
+    } catch (error) {
+      refusal = error
+    }
+    if (host.disposed() || id !== attempt) return
+    host.loadUsage()
+    try {
+      await host.refresh()
+    } catch (error) {
+      host.report(error)
+    }
+    settle({ id, ...correlation, refusal })
+  }
+
+  const retry = () => {
+    const phase = state()
+    if (phase.kind !== "failed") return
+    return switchTo(phase.target === PERSONAL_SELECTION ? null : phase.target.slice(ORG_SELECTION.length))
+  }
+
+  return { state, reconcile, reset, switchTo, retry }
+}

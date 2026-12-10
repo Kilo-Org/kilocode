@@ -4,7 +4,7 @@
 export * as KiloGatewayImage from "./gateway-image"
 
 import { ImageModel, ImageResponse, Media, type ImageRequest } from "@opencode/ai"
-import { AuthOptions, MediaProtocol, ProviderShared } from "@opencode/ai/route"
+import { Auth, MediaProtocol, ProviderShared } from "@opencode/ai/route"
 import { Effect, Schema } from "effect"
 import type { HttpClientResponse } from "effect/http"
 
@@ -67,7 +67,6 @@ export const protocol = MediaProtocol.inline<ImageRequest, ImageResponse>(route,
 export interface ModelOptions {
   readonly id: string
   readonly baseURL: string
-  readonly apiKey?: string
   readonly headers?: Record<string, string>
 }
 
@@ -76,8 +75,8 @@ export function model(input: ModelOptions) {
     { protocol, baseURL: input.baseURL, path },
     {
       id: input.id,
-      auth: AuthOptions.bearer({ apiKey: input.apiKey }, "KILO_API_KEY"),
-      headers: input.headers,
+      auth: Auth.none,
+      transport: { headers: input.headers },
     },
   )
 }

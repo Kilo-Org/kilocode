@@ -8,6 +8,7 @@ import { State } from "./state.js"
 import { Location } from "./location.js"
 import { freeze } from "immer"
 import { AISDKNative } from "./aisdk-native.js"
+import * as ManagedGatewayTransport from "./kilocode/managed-gateway-transport.js" // kilocode_change
 
 export const ID = Model.ID
 export type ID = typeof ID.Type
@@ -79,7 +80,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly get: (providerID: Provider.ID, modelID: ID) => Effect.Effect<Info | undefined>
   readonly all: () => Effect.Effect<readonly Info[]>
   /** Enabled models of the given types, chat when none are given. Only chat models are offered for sessions. */
-  readonly available: (types?: readonly Model.Type[]) => Effect.Effect<readonly Info[]>
+  readonly available: (types?: readonly Model.Type[], providerID?: Provider.ID) => Effect.Effect<readonly Info[]> // kilocode_change
   readonly default: () => Effect.Effect<Info | undefined>
   readonly small: (providerID: Provider.ID) => Effect.Effect<Info | undefined>
 }
@@ -97,6 +98,7 @@ const layer = Layer.effect(
     const providers = yield* Provider.Service
     const bus = yield* Bus.Service
     const location = yield* Location.Service
+    const scope = yield* Effect.scope // kilocode_change
     const disableFree = ["1", "true"].includes(process.env.OPENCODE_DISABLE_FREE_MODELS?.toLowerCase() ?? "")
     let input: Provider.Snapshot | undefined
     const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
@@ -233,6 +235,14 @@ const layer = Layer.effect(
             byProvider.get(providerID)?.forEach((model, id, models) => {
               if (!model.cost.some((cost) => cost.input > 0)) models.delete(id)
             })
+        // A model's speeds ("gpt-5.5-fast") are offered only while the model is: whatever disabled or removed the
+        // model, such as a workspace's settings, did not name its speeds.
+        byProvider.forEach((models) =>
+          models.forEach((model, id) => {
+            const base = model.experimental?.speed?.base
+            if (base && model.enabled && !models.get(base)?.enabled) models.set(id, { ...model, enabled: false })
+          }),
+        )
         // Non-chat models (image, decision…) only show up when listed by type, so nothing that
         // picks or resolves a session model can reach them.
         const other = new Map<Model.Type, Info[]>()
@@ -254,6 +264,20 @@ const layer = Layer.effect(
         return cached
       }
     })
+    // kilocode_change start
+    const discover = (providerID: Provider.ID | undefined) => Effect.suspend(() =>
+      providerID === "kilo" ? ManagedGatewayTransport.discover(location) ?? Effect.void : Effect.void,
+    )
+    let nextDiscovery = 0
+    const refreshPicker = Effect.suspend(() => {
+      const now = Date.now()
+      if (now < nextDiscovery) return Effect.void
+      const discovery = ManagedGatewayTransport.discover(location)
+      if (!discovery) return Effect.void
+      nextDiscovery = now + 15_000
+      return discovery.pipe(Effect.forkIn(scope), Effect.asVoid)
+    })
+    // kilocode_change end
     const prepare = providers.snapshot().pipe(
       Effect.tap((current) =>
         Effect.sync(() => {
@@ -285,11 +309,14 @@ const layer = Layer.effect(
       transform: (update) => prepare.pipe(Effect.andThen(state.transform(update))),
       reload,
       get: Effect.fn("Model.get")((providerID, modelID) =>
-        read().pipe(Effect.map((value) => value.byProvider.get(providerID)?.get(modelID))),
+        discover(providerID).pipe(Effect.andThen(read()), Effect.map((value) => value.byProvider.get(providerID)?.get(modelID))), // kilocode_change
       ),
       all: Effect.fn("Model.all")(() => read().pipe(Effect.map((value) => value.all))),
-      available: Effect.fn("Model.available")((types?: readonly Model.Type[]) =>
-        read().pipe(
+      // kilocode_change start
+      available: Effect.fn("Model.available")((types?: readonly Model.Type[], providerID?: Provider.ID) =>
+        (providerID === undefined ? refreshPicker : discover(providerID)).pipe(
+          Effect.andThen(read()),
+      // kilocode_change end
           Effect.map((value) =>
             types === undefined || types.length === 0
               ? value.available
@@ -297,13 +324,26 @@ const layer = Layer.effect(
                   type === "chat" ? value.available : (value.other.get(type) ?? []),
                 ),
           ),
+          Effect.map((models) => providerID === undefined ? models : models.filter((model) => model.providerID === providerID)), // kilocode_change
         ),
       ),
       default: Effect.fn("Model.default")(function* () {
-        const value = yield* read()
-        const requested = value.data.defaultModel
-        const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
-        return model?.enabled ? model : value.available.find(supportsText)
+        // kilocode_change start
+        const initial = yield* read()
+        const choose = (value: typeof initial) => {
+          const requested = value.data.defaultModel
+          const model = requested && value.byProvider.get(requested.providerID)?.get(requested.modelID)
+          return model?.enabled ? model : value.available.find(supportsText)
+        }
+        if (initial.data.defaultModel?.providerID !== "kilo") {
+          const ready = choose(initial)
+          if (ready) return ready
+        }
+        const discovery = ManagedGatewayTransport.discover(location)
+        if (!discovery) return choose(initial)
+        yield* discovery
+        return choose(yield* read())
+        // kilocode_change end
       }),
       small: Effect.fn("Model.small")(function* (providerID) {
         const value = yield* read()
@@ -329,7 +369,6 @@ export const node = makeLocationNode({ service: Service, layer, deps: [Provider.
 const PREFERRED_FREE = [
   "big-pickle",
   "deepseek-v4.1-flash-free",
-  "glm-5.3-flash-free",
   "muse-spark-1.3-contributor-free",
 ]
 

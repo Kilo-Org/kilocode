@@ -78,7 +78,7 @@ const withTool = <A, E, R>(
         Config.node.replace(Config.testLayer()),
         Environment.node.replace(transformEnvironmentFiles()),
         Location.node.replace(activeLocation),
-        Formatter.node.replace(Layer.mock(Formatter.Service, { file: (target) => formatFile(target) })),
+        Formatter.node.replace(Layer.mock(Formatter.Service, { file: (target) => formatFile(target.absolute) })),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
       ]),
     ),

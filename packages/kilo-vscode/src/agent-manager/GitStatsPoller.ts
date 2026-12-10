@@ -1,6 +1,7 @@
 import * as fs from "fs"
 import * as path from "path"
-import { remoteRef, type Worktree } from "./WorktreeStateManager"
+import type { Worktree } from "./WorktreeStateManager"
+import { comparisonBase } from "./worktree-base"
 import type { GitOps } from "./GitOps"
 import type { Semaphore } from "./semaphore"
 import { Quarantine } from "./quarantine"
@@ -290,7 +291,7 @@ export class GitStatsPoller {
   private async fetchOptimized(worktrees: Worktree[], refs: RefSnapshot | undefined, refresh: boolean) {
     const rows = await Promise.all(
       worktrees.map(async (wt) => {
-        const base = remoteRef(wt)
+        const base = comparisonBase(wt)
         const baseOID = refOID(refs, base)
         try {
           const status = await this.snapshots.status(wt.path)

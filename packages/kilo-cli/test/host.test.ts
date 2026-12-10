@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test"
-import { fixture } from "@kilocode/gateway-core/testing"
-import { Flag } from "@opencode/core/flag"
 import { Permission } from "@opencode/core/permission"
-import { Document, Info } from "@opencode/schema/config"
-import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -12,12 +8,18 @@ import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
 
-// The server the host starts: the upstream routes with the host overrides, as `serve` builds them. The Gateway
-// reads its catalog from a local stand-in for the Kilo API.
-test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Gateway provider", async () => {
-  using backend = fixture()
+// The signed-out host starts the real managed plugin but does not publish an anonymous Gateway provider.
+test("the server activates the managed Gateway without exposing an anonymous provider", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "kilo-host-"))
-  process.env.KILO_API_URL = backend.url
+  const env = {
+    HOME: directory,
+    LOCALAPPDATA: directory,
+    USERPROFILE: directory,
+    XDG_DATA_HOME: directory,
+    KILO_CLI_UTS_ENVIRONMENT: "development",
+  }
+  const previous = Object.entries(env).map(([name]) => [name, process.env[name]] as const)
+  Object.assign(process.env, env)
   try {
     await Effect.runPromise(
       Effect.scoped(
@@ -48,11 +50,14 @@ test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Ga
               return { status: response.status, body: await response.json() }
             })
 
+          const activeGateway = { id: "kilocode.gateway.managed", source: { type: "sdk" }, state: { status: "active" } }
           const plugins = yield* eventually(get("/api/plugin"), (result) =>
-            JSON.stringify(result.body).includes("kilocode.gateway"),
+            result.body.data?.some((plugin: { id: string; state: { status: string } }) =>
+              plugin.id === activeGateway.id && plugin.state.status === "active",
+            ),
           )
           expect(plugins.body.data).toContainEqual(
-            expect.objectContaining({ id: "kilocode.gateway", source: { type: "sdk" }, state: { status: "active" } }),
+            expect.objectContaining(activeGateway),
           )
           // Kilo Plan mode replaces the native one.
           expect(plugins.body.data).toContainEqual(
@@ -69,23 +74,16 @@ test("the server gets the Kilo plugins through SdkPlugins and serves the Kilo Ga
             expect.objectContaining({ id: "opencode.goal", state: { status: "active" } }),
           )
           // The host times each Kilo plugin activation for the startup ratchet.
-          expect(KiloHost.activations.get("kilocode.gateway")).toBeNumber()
-
-          const provider = yield* eventually(
-            get("/api/provider/kilo"),
-            (result) => result.body.data?.settings?.baseURL === `${backend.url}/api/gateway/v1`,
-          )
-          expect(provider.status).toBe(200)
-          expect(provider.body.data.headers).toMatchObject({
-            "HTTP-Referer": "https://kilocode.ai",
-            "X-Title": "Kilo Code",
-          })
-          expect(backend.requests.some((request) => request.path.includes("models"))).toBe(true)
+          expect(KiloHost.activations.get(activeGateway.id)).toBeNumber()
+          expect((yield* get("/api/provider/kilo")).status).toBe(404)
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
     )
   } finally {
-    delete process.env.KILO_API_URL
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
     await rm(directory, { recursive: true, force: true })
   }
 }, 30_000)
@@ -195,6 +193,8 @@ test("the server gives MCP servers the Kilo client identity", async () => {
       }
       // Every initialize is recorded, including the OAuth challenge that asks the server for its metadata.
       const message = JSON.parse(text)
+      if (message.method === "server/discover")
+        return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
       if (message.method === "initialize") initializes.push(message.params?.clientInfo ?? {})
       // A 401 sends the connect attempt to OAuth.
       return new Response("Unauthorized", { status: 401 })
@@ -237,9 +237,10 @@ test("the server gives MCP servers the Kilo client identity", async () => {
               return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
             })
 
-          yield* call("PUT", "/api/experimental/mcp/hosted", {
+          const added = yield* call("PUT", "/api/experimental/mcp/hosted", {
             config: { type: "remote", url: remote.url.href },
           })
+          expect(added.status).toBe(204)
           yield* eventually(
             Effect.sync(() => initializes.length),
             (count) => count > 0,
@@ -439,31 +440,14 @@ function eventually<A>(effect: Effect.Effect<A>, predicate: (value: A) => boolea
 }
 
 test("keeps scheduling on unless OPENCODE_FLAGS opts out explicitly", () => {
-  expect(KiloHost.schedulingOverrides(undefined)).toBe("automations")
-  expect(KiloHost.schedulingOverrides("")).toBe("automations")
-  expect(KiloHost.schedulingOverrides("media_blob")).toBe("media_blob,automations")
-  expect(KiloHost.schedulingOverrides("-media_blob")).toBe("-media_blob,automations")
-  expect(KiloHost.schedulingOverrides("all")).toBe("all,automations")
+  expect(KiloHost.schedulingEnabled(undefined)).toBeTrue()
+  expect(KiloHost.schedulingEnabled("")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("media_blob")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("-media_blob")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("all")).toBeTrue()
   // An explicit opt-out stays an escape hatch: it wins over the always-on default.
-  expect(KiloHost.schedulingOverrides("-automations")).toBe("-automations")
-  expect(KiloHost.schedulingOverrides("-schedules")).toBe("-schedules")
-  expect(KiloHost.schedulingOverrides("all,-schedules")).toBe("all,-schedules")
-  expect(KiloHost.schedulingOverrides("-media_blob, -schedules")).toBe("-media_blob, -schedules")
-})
-
-test("turns scheduling on in release channels, even against a config that turns it off", () => {
-  const off = new Document({
-    type: "document",
-    info: new Info({ experimental: new ConfigExperimental.Info({ automations: false }) }),
-  })
-  for (const channel of ["latest", "beta"]) {
-    expect(Flag.resolve({ entries: [], channel }).automations.enabled).toBeFalse()
-    expect(Flag.resolve({ entries: [off], channel, overrides: KiloHost.schedulingOverrides(undefined) }).automations).toEqual({
-      enabled: true,
-      source: "env",
-    })
-    expect(
-      Flag.resolve({ entries: [off], channel, overrides: KiloHost.schedulingOverrides("-automations") }).automations.enabled,
-    ).toBeFalse()
-  }
+  expect(KiloHost.schedulingEnabled("-automations")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("-schedules")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("all,-schedules")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("-media_blob, -schedules")).toBeFalse()
 })

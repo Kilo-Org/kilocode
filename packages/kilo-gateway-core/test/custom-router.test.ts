@@ -343,6 +343,211 @@ describe("web routes", () => {
   })
 })
 
+describe("per-purpose access", () => {
+  const ask: KiloCustomRouter.DecideRequest = {
+    model: "kilo-auto/custom/myrouter",
+    messages: [],
+    sessionId: "ses_1",
+    clientEntries: [],
+  }
+
+  // A managed (UTS) account: no static bearer, one scoped mint per purpose, both bases pinned. The static
+  // fields point at the wrong hosts on purpose (`server` at the worker, the env worker at the API), so a
+  // request that ignores `api`/`worker`/`access` lands on the wrong fixture with the wrong token.
+  function managed() {
+    const api = fixture()
+    const worker = fixture()
+    process.env.KILO_AUTO_ROUTING_URL = api.url
+    const purposes: KiloCustomRouter.Purpose[] = []
+    const account: KiloCustomRouter.Account = {
+      server: worker.url,
+      token: "static",
+      organizationID: null,
+      version: "1.0.0",
+      api: api.url,
+      worker: worker.url,
+      access: (purpose) =>
+        Effect.sync(() => {
+          purposes.push(purpose)
+          return `token-${purpose}`
+        }),
+    }
+    return { api, worker, purposes, account }
+  }
+
+  test("mints API-scoped tokens for the REST routes on the account API base", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    await Effect.runPromise(KiloCustomRouter.list(account))
+    const entry = KiloCustomRouter.clientEntry({
+      provider: "ollama",
+      model: "qwen3",
+      variants: [],
+      context: 0,
+      input: ["text"],
+      toolCall: true,
+      reasoning: false,
+    })
+    await Effect.runPromise(KiloCustomRouter.register(account, { scope: "user", slug: "myrouter" }, entry))
+    await Effect.runPromise(
+      KiloCustomRouter.remove(account, { scope: "user", slug: "myrouter" }, { provider: "ollama", model: "qwen3" }),
+    )
+    expect(purposes).toEqual(["read", "write", "write"])
+    expect(api.requests.map((item) => `${item.method} ${item.path} ${item.authorization}`)).toEqual([
+      "GET /api/auto-routing/custom-routers Bearer token-read",
+      "POST /api/auto-routing/custom-routers/user/myrouter/client-entries Bearer token-write",
+      "DELETE /api/auto-routing/custom-routers/user/myrouter/client-entries Bearer token-write",
+    ])
+    expect(worker.requests).toEqual([])
+    expect(KiloCustomRouter.SCOPES).toEqual({
+      read: "kilo-api:auto-routing.read",
+      write: "kilo-api:auto-routing.write",
+      decide: "auto-routing:custom-router.decide",
+      evalPlan: "auto-routing:custom-router.eval-plan",
+      evalCase: "auto-routing:custom-router.eval-case",
+      evalResult: "auto-routing:custom-router.eval-result",
+    })
+  })
+
+  test("mints worker-scoped tokens for decide and the evals on the account worker base", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    await Effect.runPromise(KiloCustomRouter.decide(account, ask))
+    await Effect.runPromise(KiloCustomRouter.evalPlan(account, "router-1"))
+    await Effect.runPromise(KiloCustomRouter.evalCase(account, "router-1", "case-1"))
+    await Effect.runPromise(KiloCustomRouter.evalResult(account, { routerId: "router-1" }))
+    expect(purposes).toEqual(["decide", "evalPlan", "evalCase", "evalResult"])
+    expect(worker.requests.map((item) => `${item.method} ${item.path} ${item.authorization}`)).toEqual([
+      "POST /v1/decide Bearer token-decide",
+      "POST /v1/eval/plan Bearer token-evalPlan",
+      "POST /v1/eval/case Bearer token-evalCase",
+      "POST /v1/eval/result Bearer token-evalResult",
+    ])
+    expect(api.requests).toEqual([])
+  })
+
+  test("resolves a routing decision with only the access mint and an empty static token", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    api.state.customRouters.routers[0]!.entries.push(clientListing())
+    worker.state.decide = decision({ kind: "client", provider: "ollama", model: "qwen3" }, { variant: "high" })
+    const pick = await Effect.runPromise(
+      KiloCustomRouter.resolve({
+        account: { ...account, token: "" },
+        modelID: "kilo-auto/custom/myrouter",
+        messages: [{ role: "user", content: "hi" }],
+        sessionID: "ses_1",
+        servable,
+      }),
+    )
+    expect(pick).toEqual({ kind: "client", provider: "ollama", model: "qwen3", variant: "high" })
+    expect(purposes).toEqual(["read", "decide"])
+    expect(api.requests.map((item) => item.authorization)).toEqual(["Bearer token-read"])
+    expect(worker.requests.map((item) => item.authorization)).toEqual(["Bearer token-decide"])
+  })
+
+  test("keeps the single static token and the env worker base without access", async () => {
+    const api = fixture()
+    const worker = fixture()
+    using _a = api
+    using _w = worker
+    process.env.KILO_AUTO_ROUTING_URL = worker.url
+    const account = { server: api.url, token: "static", version: "1.0.0" }
+    await Effect.runPromise(KiloCustomRouter.list(account))
+    await Effect.runPromise(KiloCustomRouter.decide(account, ask))
+    expect(api.requests.map((item) => `${item.path} ${item.authorization}`)).toEqual([
+      "/api/auto-routing/custom-routers Bearer static",
+    ])
+    expect(worker.requests.map((item) => `${item.path} ${item.authorization}`)).toEqual(["/v1/decide Bearer static"])
+  })
+
+  test("fails cleanly on 401 and 403 after spending the minted purpose", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    api.state.customRoutersStatus = 401
+    const denied = await Effect.runPromise(Effect.flip(KiloCustomRouter.list(account)))
+    expect(denied).toMatchObject({ code: "unauthorized", status: 401 })
+    expect(KiloCustomRouter.describe(denied)).toBe(
+      "Sign in to Kilo to use a custom auto router. Run `kilo account login`.",
+    )
+    worker.state.decideStatus = 403
+    const forbidden = await Effect.runPromise(Effect.flip(KiloCustomRouter.decide(account, ask)))
+    expect(forbidden).toMatchObject({ code: "forbidden", status: 403 })
+    expect(purposes).toEqual(["read", "decide"])
+  })
+
+  test("sends nothing when the mint fails", async () => {
+    const { api, worker, account } = managed()
+    using _a = api
+    using _w = worker
+    const broken: KiloCustomRouter.Account = { ...account, access: () => Effect.fail(new Error("sign in again")) }
+    await expect(Effect.runPromise(KiloCustomRouter.list(broken))).rejects.toThrow("sign in again")
+    expect(api.requests).toEqual([])
+    expect(worker.requests).toEqual([])
+  })
+  test("refuses worker routes for a managed account without a pinned worker base", async () => {
+    const { api, worker, purposes, account } = managed()
+    using _a = api
+    using _w = worker
+    process.env.KILO_AUTO_ROUTING_URL = worker.url
+    const unpinned: KiloCustomRouter.Account = { ...account, worker: undefined }
+    const blank: KiloCustomRouter.Account = { ...account, worker: "  " }
+    await expect(Effect.runPromise(KiloCustomRouter.decide(unpinned, ask))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalPlan(blank, "router-1"))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalCase(unpinned, "router-1", "case-1"))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    await expect(Effect.runPromise(KiloCustomRouter.evalResult(blank, { routerId: "router-1" }))).rejects.toThrow(
+      "Auto-routing is not available in this environment",
+    )
+    expect(purposes).toEqual([])
+    expect(worker.requests).toEqual([])
+    expect(api.requests).toEqual([])
+  })
+
+  test("never follows a redirect with a minted bearer", async () => {
+    let leaked = 0
+    const target = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => {
+        leaked++
+        return Response.json(decision({ kind: "client", provider: "ollama", model: "qwen3" }))
+      },
+    })
+    const redirector = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null, { status: 302, headers: { location: target.url.origin + "/v1/decide" } }),
+    })
+    try {
+      const account: KiloCustomRouter.Account = {
+        server: redirector.url.origin,
+        token: "",
+        organizationID: null,
+        version: "1.0.0",
+        api: redirector.url.origin,
+        worker: redirector.url.origin,
+        access: () => Effect.succeed("token-decide"),
+      }
+      await expect(Effect.runPromise(KiloCustomRouter.decide(account, ask))).rejects.toThrow()
+      expect(leaked).toBe(0)
+    } finally {
+      redirector.stop(true)
+      target.stop(true)
+    }
+  })
+})
+
+
 describe("client entry construction", () => {
   test("describes capabilities, pricing, and variants from the resolved model", () => {
     const model = {
