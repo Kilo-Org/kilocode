@@ -218,6 +218,10 @@ describe("Ask agent bash permissions", () => {
       "git tag -l -lm=release v1.0.0",
       "git branch -a -aaad feature",
       "git tag -l -llld v1.0.0",
+      "git tag -l -lllld v1.0.0",
+      "git tag -l -lllm=release v1.0.0",
+      "git branch -r -rrrrD origin/main",
+      "git branch -a -aaaaD feature",
       "git tag -l --cl strip v1.0.0",
     ]
 
