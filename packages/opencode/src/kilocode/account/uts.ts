@@ -322,6 +322,9 @@ const Status = z.discriminatedUnion("active", [
     exp: z.number().int().positive(),
   }),
 ])
+// RFC 6749 §5.2 error_description charset, capped so issuer text stays a short sentence.
+const OAuthDescription = z.string().regex(/^[\x20\x21\x23-\x5b\x5d-\x7e]{1,200}$/)
+
 const ErrorResponse = z.object({
   error: z.enum([
     "authorization_pending",
@@ -335,6 +338,7 @@ const ErrorResponse = z.object({
     "temporarily_unavailable",
     "rate_limited",
   ]),
+  error_description: OAuthDescription.optional().catch(undefined),
 })
 
 class OAuthError extends AccountError {
@@ -342,6 +346,7 @@ class OAuthError extends AccountError {
     readonly status: number,
     readonly code: string,
     readonly retryAfter: number,
+    readonly description?: string,
   ) {
     super(
       status === 503 && code === "temporarily_unavailable"
@@ -351,6 +356,12 @@ class OAuthError extends AccountError {
       status === 503 && retryAfter > 0 ? Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(retryAfter / 1000)) : undefined,
     )
   }
+}
+
+function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
+  if (!description || description === "the user denied the device" || description === "the user denied the request")
+    return new AccountError(`Kilo ${flow} sign-in was denied`, "denied")
+  return new AccountError(`Kilo ${flow} sign-in was refused: ${description}`, "denied")
 }
 
 function checked<S extends z.ZodType>(schema: S, data: unknown): z.output<S> {
@@ -589,7 +600,7 @@ export function client(
           seconds,
         )
       }
-      throw new OAuthError(response.status, code, retry)
+      throw new OAuthError(response.status, code, retry, parsed.success ? parsed.data.error_description : undefined)
     }
     return response
   }
@@ -653,7 +664,16 @@ export function client(
     const deadline = code.receivedAt + 45_000
     const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-    return retryUnavailable(() => tokens(params, device, exchangeSignal, target), deadline, exchangeSignal, wait)
+    return retryUnavailable(
+      () => tokens(params, device, exchangeSignal, target),
+      deadline,
+      exchangeSignal,
+      wait,
+    ).catch((error: unknown) => {
+      throw error instanceof OAuthError && error.status === 400 && error.code === "access_denied"
+        ? signInRefusal("browser", error.description)
+        : error
+    })
   }
 
   async function deviceLogin(
@@ -694,8 +714,16 @@ export function client(
         signal.throwIfAborted()
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired", "expired")
         if (error instanceof OAuthError) {
-          if (error.status === 400 && error.code === "access_denied")
-            throw new AccountError("Kilo device sign-in was denied", "denied")
+          if (error.status === 400 && error.code === "access_denied") {
+            if (org !== undefined && error.description === "the account cannot authorize") {
+              throw new AccountContextError({
+                reason: "organization_access_blocked",
+                message:
+                  "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+              })
+            }
+            throw signInRefusal("device", error.description)
+          }
           if (error.status === 400 && error.code === "expired_token")
             throw new AccountError("Kilo device code expired", "expired")
           if ((error.status === 400 || error.status === 429) && error.code === "slow_down") interval += 5000
@@ -1222,7 +1250,9 @@ export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string; expiresAt: number },
 ) => void
 
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
+type Callback =
+  | { kind: "code"; code: string; receivedAt: number }
+  | { kind: "error"; error: string; blocked: boolean; description?: string }
 type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 type BrowserAuthorization = (
   issuer: string,
@@ -1276,14 +1306,14 @@ async function loopback(
     }
     consumed = true
     if (error) {
-      const blocked =
-        org !== undefined && error === "access_denied" && one("error_description") === "the account cannot authorize"
+      const description = one("error_description")
+      const blocked = org !== undefined && error === "access_denied" && description === "the account cannot authorize"
       response.end(
         blocked
           ? "This account could not authorize the organization change. Return to Kilo for details."
           : "Kilo authorization did not complete. Return to Kilo for details.",
       )
-      callback.resolve({ kind: "error", error, blocked })
+      callback.resolve({ kind: "error", error, blocked, description: OAuthDescription.safeParse(description).data })
       return
     }
     response.end(
@@ -1342,7 +1372,7 @@ async function loopback(
       }
       if (result.error === "temporarily_unavailable")
         throw new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
-      if (result.error === "access_denied") throw new AccountError("Kilo browser sign-in was denied", "denied")
+      if (result.error === "access_denied") throw signInRefusal("browser", result.description)
       throw new AccountError("Kilo browser sign-in was refused")
     }
     return { code: result.code, receivedAt: result.receivedAt, redirect, verifier }
