@@ -14,7 +14,7 @@ import { Effect } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
-import { KiloPlugins, KiloPostPlugins } from "../src"
+import { KiloPlugins, KiloPostPlugins, KiloManagedGatewayPlugin } from "../src"
 import { KiloGatewayPlugin } from "../src/gateway"
 import { KiloRequestIdentity } from "../src/request-identity"
 
@@ -204,7 +204,7 @@ describe("KiloRequestIdentity.Plugin", () => {
   test("registers before the Gateway and the config plugins, and the referer default after the config plugins", () => {
     const ids = KiloPlugins.map((plugin) => plugin.id)
     expect(ids).toContain(KiloRequestIdentity.Plugin.id)
-    expect(ids.indexOf(KiloRequestIdentity.Plugin.id)).toBeLessThan(ids.indexOf(KiloGatewayPlugin.id))
+    expect(ids.indexOf(KiloRequestIdentity.Plugin.id)).toBeLessThan(ids.indexOf(KiloManagedGatewayPlugin.id))
     expect(KiloPostPlugins.map((plugin) => plugin.id)).toContain(KiloRequestIdentity.Referer.id)
   })
 

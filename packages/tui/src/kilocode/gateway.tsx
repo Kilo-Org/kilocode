@@ -3,14 +3,19 @@
 import type { LocationRef } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { DialogIntegration } from "../component/dialog-integration"
 import { useClient } from "../context/client"
+import { useData } from "../context/data"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { DialogHeader, DialogLayout, useDialog } from "../ui/dialog"
+import { DialogConfirm } from "../ui/dialog-confirm"
 import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
+import { errorMessage } from "../util/error"
+import { isRecord } from "../util/record"
 import { browserLayer } from "./browser"
 import { caffeinateLayer } from "./caffeinate"
 import { aboutCommand } from "./dialog-about"
@@ -59,20 +64,161 @@ export function chooseKiloAccount(dialog: ReturnType<typeof useDialog>, location
 
 function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boolean) => void }) {
   const client = useClient()
+  const data = useData()
+  const dialog = useDialog()
   const toast = useToast()
   const theme = useTheme().surface("dialog")
   const rpc = client.api.rpc(KiloGatewayRpc.Definition)
-  const options = { location: { directory: props.location.directory } }
+  const controller = new AbortController()
+  const options = { location: { directory: props.location.directory }, signal: controller.signal }
   const [profile, setProfile] = createSignal<Profile>()
+  const [loadError, setLoadError] = createSignal(false)
+  // Fail closed: mask until privacyMode() resolves, matching pii.ts where a failed read counts as on.
+  const [privacy, setPrivacy] = createSignal(true)
+  let disposed = false
+  let selecting = false
 
-  onMount(() => {
+  onCleanup(() => {
+    disposed = true
+    controller.abort()
+  })
+
+  // The connection stops without a usable choice, so the picker must not stay in front of the user.
+  const stop = () => {
+    props.onDone(false)
+    dialog.clear()
+  }
+
+  // An organization-only managed account has no Kilo provider or catalog before the selection, so the picker
+  // refreshes both before the connection continues.
+  const refresh = async () => {
+    data.location.model.invalidate(props.location)
+    data.location.provider.invalidate(props.location)
+    const results = await Promise.allSettled([
+      data.location.model.sync(props.location),
+      data.location.provider.sync(props.location),
+    ])
+    if (!results.every((item) => item.status === "fulfilled")) return "sync"
+    const providers = data.location.provider.list(props.location) ?? []
+    if (!providers.some((provider) => provider.integrationID === "kilo" || provider.id === "kilo")) return "catalog"
+    return "ok"
+  }
+
+  const select = async (organizationID: string | null) => {
+    const shown = profile()
+    if (!shown || selecting || disposed) return
+    selecting = true
+    const outcome = await rpc["organization.set"](
+      { organizationID, ...(shown.accountVersion ? { accountVersion: shown.accountVersion } : {}) },
+      options,
+    ).then(
+      () => ({ ok: true as const }),
+      (cause: unknown) => ({ ok: false as const, cause }),
+    )
+    if (disposed) return
+    if (!outcome.ok) {
+      // The managed mode publishes the selection before retiring the previous grant or reloading its catalog,
+      // so a post-commit refusal is a warning. Only that explicit payload proves the commit.
+      const committed =
+        isRecord(outcome.cause) &&
+        outcome.cause.type === "failed" &&
+        isRecord(outcome.cause.data) &&
+        outcome.cause.data.committed === true
+      if (!committed) {
+        selecting = false
+        if (isRecord(outcome.cause) && isRecord(outcome.cause.data) && outcome.cause.data.reason === "account_mismatch") {
+          // The account changed while the picker was open: load the fresh profile and version instead of
+          // retrying the same stale choice.
+          load()
+          return
+        }
+        toast.show({ variant: "error", message: errorMessage(outcome.cause) })
+        return
+      }
+      toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
+    }
+    const state = await refresh()
+    if (disposed) return
+    if (state === "sync") {
+      toast.show({ variant: "warning", message: "Organization selected, but failed to refresh models" })
+      stop()
+      return
+    }
+    if (state === "catalog") {
+      toast.show({ variant: "warning", message: "Organization selected, but its Kilo model catalog is unavailable" })
+      stop()
+      return
+    }
+    props.onDone(true)
+  }
+
+  let loadGeneration = 0
+  const load = () => {
+    if (disposed) return
+    const generation = ++loadGeneration
+    // Clear the old choices while reloading, so Enter cannot submit a stale target and a late reply cannot
+    // restore an older account list.
+    setProfile(undefined)
+    setLoadError(false)
     rpc.profile({}, options).then(
-      (result) => (result.organizations.length > 0 ? setProfile(result) : props.onDone(true)),
-      () => {
-        toast.show({ variant: "warning", message: "Couldn't fetch organizations, using personal account" })
-        props.onDone(true)
+      (result) => {
+        if (disposed || generation !== loadGeneration) return
+        if (result.organizations.length > 0) return setProfile(result)
+        if (result.hasPersonalAccount) {
+          props.onDone(true)
+          return
+        }
+        if (result.contextStatus === "credential_rejected") {
+          toast.show({
+            variant: "error",
+            message: "Kilo rejected your sign-in. Log out and sign in again.",
+          })
+          stop()
+          return
+        }
+        // A transient issuer outage is retryable; a policy conflict needs the user to resolve it elsewhere.
+        if (result.contextStatus === "unavailable") {
+          setLoadError(true)
+          return
+        }
+        if (result.contextStatus === "conflict" || result.contextStatus === "locked_elsewhere") {
+          toast.show({
+            variant: "error",
+            message:
+              result.contextStatus === "conflict"
+                ? "Your Kilo account is restricted by more than one organization; ask an administrator to resolve it."
+                : "Your Kilo account is restricted to another organization's sign-in.",
+          })
+          stop()
+          return
+        }
+        toast.show({
+          variant: "error",
+          message: "This Kilo sign-in has no selectable organization or personal account",
+        })
+        stop()
+      },
+      (cause: unknown) => {
+        if (disposed || generation !== loadGeneration) return
+        // A rejected credential needs a new sign-in, not a retry.
+        if (isRecord(cause) && cause.type === "unauthorized") {
+          toast.show({
+            variant: "error",
+            message: "Kilo rejected your sign-in. Log out and sign in again.",
+          })
+          stop()
+          return
+        }
+        setLoadError(true)
       },
     )
+  }
+
+  onMount(() => {
+    void privacyMode(client.api, props.location, controller.signal).then((on) => {
+      if (!disposed) setPrivacy(on)
+    })
+    load()
   })
 
   // The root must be an element, not <Show>. A function root makes the dialog run this component again
@@ -80,32 +226,35 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
   return (
     <box>
       <Show
-        when={profile()}
+        when={!loadError()}
         fallback={
-          <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
-            <text fg={theme.text.muted}>Fetching organizations...</text>
-          </box>
+          <DialogConfirm
+            title="Couldn't load Kilo accounts"
+            message="Could not load your Kilo organizations. Retry to select an account or close and run /teams later."
+            label={{ confirm: "Retry", cancel: "Close" }}
+            closeOnConfirm={false}
+            onConfirm={load}
+            onCancel={() => props.onDone(false)}
+          />
         }
       >
-        {(profile) => (
-          <DialogSelect
-            title={`Select Account (${profile().email})`}
-            options={accountOptions(profile(), profile().organizationID)}
-            current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
-            onSelect={(option) =>
-              void rpc["organization.set"]({ organizationID: option.value }, options).then(
-                () => props.onDone(true),
-                () => {
-                  toast.show({
-                    variant: "warning",
-                    message: "Failed to set organization; continuing with current account",
-                  })
-                  props.onDone(true)
-                },
-              )
-            }
-          />
-        )}
+        <Show
+          when={profile()}
+          fallback={
+            <box paddingLeft={2} paddingRight={2} paddingBottom={1}>
+              <text fg={theme.text.muted}>Fetching organizations...</text>
+            </box>
+          }
+        >
+          {(profile) => (
+            <DialogSelect
+              title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
+              options={accountOptions(profile(), profile().organizationID)}
+              current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
+              onSelect={(option) => void select(option.value)}
+            />
+          )}
+        </Show>
       </Show>
     </box>
   )
@@ -114,7 +263,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
 // Same options as v1 `getOrganizationOptions`. `current` marks the account that requests use now.
 export function accountOptions(profile: Profile, current: string | null) {
   return [
-    ...(profile.hasPersonalAccount || profile.organizations.length === 0
+    ...(profile.hasPersonalAccount
       ? [
           {
             title: "Personal Account",
@@ -186,12 +335,59 @@ export default Plugin.define({
 })
 
 function profileErrorMessage(error: unknown, surface: "profile" | "teams") {
+  if (typeof error === "object" && error !== null && "_tag" in error && error._tag === "ForbiddenError") {
+    return "This Kilo server only allows account management from its own host. Sign in on that host with /connect or `kilo account login`."
+  }
   if (typeof error === "object" && error !== null && "type" in error && error.type === "unauthorized") {
-    return "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
+    return "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo account login` to sign in again."
   }
   return surface === "profile"
     ? "Could not load your Kilo profile. Kilo may be unreachable, try again later."
     : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
+}
+
+export function DialogKiloLegacyCleanup(props: {
+  location: LocationRef
+  onFinished?: (active: () => boolean) => Promise<void>
+}) {
+  const client = useClient()
+  const dialog = useDialog()
+  const toast = useToast()
+  const rpc = client.api.rpc(KiloGatewayRpc.Definition)
+  let busy = false
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
+  return (
+    <DialogConfirm
+      title="Finish reconnecting to Kilo"
+      message="You are signed in, but the old Kilo token could not be removed. Retry to finish reconnecting."
+      label={{ confirm: "Retry", cancel: "Not now" }}
+      closeOnConfirm={false}
+      onConfirm={() => {
+        if (busy || disposed) return
+        busy = true
+        void rpc["auth.retryLegacyCleanup"]({}, { location: { directory: props.location.directory } })
+          .then(async (status) => {
+            if (disposed) return
+            if (status.uts?.state !== "signed_in" || status.uts.cleanupPending)
+              throw new Error("Could not finish reconnecting to Kilo")
+            if (props.onFinished) return props.onFinished(() => !disposed)
+            toast.show({ variant: "success", message: "Reconnected to Kilo" })
+            dialog.clear()
+          })
+          .catch(() => {
+            if (!disposed)
+              toast.show({ variant: "error", message: "Could not finish reconnecting to Kilo. Try again." })
+          })
+          .finally(() => {
+            busy = false
+          })
+      }}
+    />
+  )
 }
 
 async function accountStatus(context: Plugin.Context) {
@@ -211,7 +407,21 @@ async function accountStatus(context: Plugin.Context) {
       message: profileErrorMessage(status.error, "profile"),
     })
   }
+  if (status.value.uts?.state === "signed_in" && status.value.uts.cleanupPending) {
+    return context.ui.dialog.show(() => <DialogKiloLegacyCleanup location={location} />)
+  }
   if (!status.value.authenticated) {
+    // D312: a stored legacy row is an existing account. Offer the guided Reconnect, which signs in to UTS and
+    // removes the legacy row only after a verified publish.
+    if (status.value.legacyAccount) {
+      const reconnect = await context.ui.dialog.confirm({
+        title: "Reconnect to Kilo",
+        message: "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+        label: { confirm: "Reconnect", cancel: "Not now" },
+      })
+      if (reconnect !== true) return
+      return context.ui.dialog.show(() => <DialogIntegration integrationID="kilo" autoConnect reconnect />)
+    }
     return context.ui.dialog.alert({
       title: "Kilo Gateway (Signed Out)",
       message: `Server: ${status.value.server}\nUse /connect to sign in to Kilo Gateway.`,
@@ -261,7 +471,7 @@ function DialogKiloProfile(props: {
     ? organization.role
       ? `${organization.name} (${organization.role})`
       : organization.name
-    : "Personal"
+    : (props.profile.organizationName ?? props.profile.organizationID ?? "Personal")
   const balance = () => {
     const value = props.balance?.balance
     return value == null ? undefined : `Balance: $${value.toFixed(2)}`
@@ -317,7 +527,7 @@ async function teams(context: Plugin.Context) {
       message: profileErrorMessage(result.error, "teams"),
     })
   const profile = result.value
-  if (profile.organizations.length === 0)
+  if (profile.organizations.length === 0 && !(profile.hasPersonalAccount && profile.organizationID !== null))
     return context.ui.dialog.alert({
       title: "No Teams Available",
       message: "You're not a member of any teams.\nVisit https://app.kilo.ai to create or join a team.",

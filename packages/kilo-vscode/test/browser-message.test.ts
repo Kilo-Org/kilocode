@@ -70,16 +70,15 @@ async function fixture() {
     }),
   })
   brokers.push(broker)
+  const directory = canonicalizePath("/fixture")
   const current = await broker.open(
-    { projectId: "project", sessionId: "session", directory: "/fixture" },
+    { projectId: "project", sessionId: "session", directory },
     "http://localhost:3000/",
   )
-  const context = { id: "project", root: "/fixture", peekState: () => undefined, sessions: () => [{ id: "session" }] }
+  const context = { id: "project", root: directory, peekState: () => undefined, sessions: () => [{ id: "session" }] }
   const contexts = {
     resolve: (id: string) => (id === "project" ? context : undefined),
-    // The lifecycle canonicalizes route directories, which changes "/fixture" on Windows.
-    byDirectory: (directory: string) =>
-      samePath(canonicalizePath(directory), canonicalizePath("/fixture")) ? context : undefined,
+    byDirectory: (path: string) => samePath(canonicalizePath(path), directory) ? context : undefined,
     active: () => context,
   } as unknown as ProjectContexts
   const host = { isTrusted: () => state.trusted, browserAutomation: () => state.enabled } as unknown as Host
@@ -313,6 +312,35 @@ describe("browser inspection responses", () => {
     })
     const route = { projectId: "project", sessionId: "shown", directory: "/fixture" }
     expect((await view.broker.open(route, "http://localhost:3000/")).projectId).toBe("project")
+    await lifecycle.dispose()
+  })
+
+  test("reveals the panel for an explicit navigation but not for a stream update", async () => {
+    const view = await fixture()
+    const panels: number[] = []
+    const states: BrowserStateOut[] = []
+    const lifecycle = createBrowserLifecycle({
+      browser: view.broker,
+      host: view.host,
+      contexts: () => view.contexts,
+      post: (message) => {
+        if (message.type === "agentManager.browserState") states.push(message)
+      },
+      openPanel: () => panels.push(1),
+      editorTab: () => false,
+      log: () => {},
+    })
+    await view.broker.open(
+      { projectId: "project", sessionId: "session", directory: "/fixture" },
+      "http://localhost:3000/",
+    )
+    expect(panels).toHaveLength(1)
+    expect(states.some((message) => message.reveal)).toBe(true)
+    // The ready update that follows the navigation is a plain state update.
+    expect(states.at(-1)?.reveal).toBe(false)
+    view.page.emit("console", { type: () => "log", text: () => "tick" })
+    expect(panels).toHaveLength(1)
+    expect(states.at(-1)?.reveal).toBe(false)
     await lifecycle.dispose()
   })
 

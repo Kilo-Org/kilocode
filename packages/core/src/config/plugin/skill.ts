@@ -5,6 +5,7 @@ import type { Entry } from "@opencode/schema/config"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import path from "path"
+import { isDeepStrictEqual } from "node:util"
 import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { Config } from "../../config.js"
 import { Watcher } from "../../filesystem/watcher.js"
@@ -17,6 +18,11 @@ import { SkillScan } from "./skill-scan.js"
 
 type Source = Skill.DirectorySource | Skill.UrlSource
 
+// kilocode_change start - skills seam: a caller that edits a manifest can invalidate the location's scan without a watcher
+const invalidated = new WeakSet<Config.Interface>()
+export const invalidate = (config: Config.Interface) => void invalidated.add(config)
+// kilocode_change end
+
 export const Plugin = define({
   id: "opencode.config.skill",
   effect: Effect.fn(function* (ctx) {
@@ -26,9 +32,10 @@ export const Plugin = define({
     const global = yield* Global.Service
     const location = yield* Location.Service
     const watcher = yield* Watcher.Service
-    const loaded: { entries: Entry[]; skills: Skill.Info[] } = {
-      entries: yield* config.entries(),
+    const loaded: { sources: Source[]; skills: Skill.Info[]; complete: boolean } = {
+      sources: [],
       skills: [],
+      complete: false,
     }
     const watches = yield* FiberMap.make<string>()
     const changes = yield* PubSub.sliding<string>(1)
@@ -77,14 +84,14 @@ export const Plugin = define({
       return [target]
     })
 
-    const sources = () => {
+    function resolve(entries: Entry[]) {
       const result: Source[] = []
       const add = (source: Source) => {
         if (result.some((item) => Skill.Source.equals(item, source))) return
         result.push(source)
       }
-      const directories = loaded.entries.flatMap((entry) => (entry.type === "directory" ? [entry.path] : []))
-      const items = loaded.entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))
+      const directories = entries.flatMap((entry) => (entry.type === "directory" ? [entry.path] : []))
+      const items = entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))
       for (const directory of directories) {
         add(Skill.DirectorySource.make({ type: "directory", path: AbsolutePath.make(path.join(directory, "skill")) }))
         add(Skill.DirectorySource.make({ type: "directory", path: AbsolutePath.make(path.join(directory, "skills")) }))
@@ -117,6 +124,8 @@ export const Plugin = define({
                 }).pipe(Effect.as([] as AbsolutePath[])),
               ),
             )
+      // A failed pull yields no directories, the same as an empty index.
+      if (source.type === "url" && directories.length === 0) loaded.complete = false
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const skills: Skill.Info[] = []
       for (const directory of directories) {
@@ -148,9 +157,17 @@ export const Plugin = define({
 
     const refresh = Effect.fn("ConfigSkillPlugin.refresh")(
       function* (file?: string) {
+        // Without a changed file the rescan comes from config. The same sources are already loaded and
+        // watched, so skip it unless the last rescan left a remote source unloaded.
+        if (!file) {
+          const sources = resolve(yield* config.entries())
+          if (!invalidated.delete(config) && loaded.complete && isDeepStrictEqual(loaded.sources, sources)) return false // kilocode_change(skills) seam
+          loaded.sources = sources
+        }
         yield* FiberMap.clear(watches)
+        loaded.complete = true
         const skills = new Map<Skill.ID, Skill.Info>()
-        const current = sources()
+        const current = loaded.sources
         for (const source of current) {
           for (const skill of yield* load(source)) skills.set(skill.id, skill)
         }
@@ -162,6 +179,7 @@ export const Plugin = define({
             skills: loaded.skills.map((skill) => skill.id),
           })
         }
+        return true
       },
       (effect, ..._args: [file?: string]) => lock.withPermit(effect),
     )
@@ -174,19 +192,16 @@ export const Plugin = define({
       Stream.runForEach((file) => refresh(file).pipe(Effect.andThen(ctx.skill.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // Subscribe before the first config read so an update in between still triggers a rescan.
+    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
+      Stream.runForEach(() =>
+        refresh().pipe(Effect.flatMap((rescanned) => (rescanned ? ctx.skill.reload() : Effect.void))),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
     yield* refresh()
     yield* ctx.skill.transform((editor) => {
       for (const skill of loaded.skills) editor.add(skill)
     })
-    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
-      Stream.runForEach(() =>
-        config.entries().pipe(
-          Effect.tap((entries) => Effect.sync(() => (loaded.entries = entries))),
-          Effect.andThen(refresh()),
-          Effect.andThen(ctx.skill.reload()),
-        ),
-      ),
-      Effect.forkScoped({ startImmediately: true }),
-    )
   }),
 })

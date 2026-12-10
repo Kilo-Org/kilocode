@@ -662,7 +662,13 @@ export const dict = {
   "profile.expired": "Kilo 로그인이 만료되었거나 취소되었습니다. 계속하려면 다시 로그인하세요.",
   "profile.unavailable": "Kilo 프로필을 불러올 수 없습니다. 지금은 Kilo에 연결할 수 없을 수 있습니다.",
   "profile.stale": "프로필을 새로 고칠 수 없습니다. 마지막으로 불러온 정보를 표시합니다.",
+  "profile.rateLimited": "로그인 시도가 너무 많습니다. {{seconds}}초 후에 다시 시도해 주세요.",
   "profile.action.login": "Kilo Code로 로그인",
+  "profile.reconnect": "Your Kilo sign-in uses an older token. Reconnect to Kilo to move it to your account.",
+  "profile.cleanupPending": "You're signed in, but the old Kilo token is still stored. Retry to finish reconnecting.",
+  "profile.action.reconnect": "Reconnect to Kilo",
+  "profile.reconnect.confirm": "Confirm the Kilo account to reconnect",
+  "profile.action.confirm": "Confirm",
   "profile.balance.title": "잔액",
   "profile.balance.refresh": "잔액 새로고침",
   "profile.usage.title": "요금제 및 사용량",
@@ -721,9 +727,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "모든 제공업체의 모델에서 웹 검색을 사용할 수 있도록 합니다.",
   "settings.checkpoints.title": "체크포인트",
   "settings.display.title": "디스플레이",
-  "settings.autocomplete.title": "자동 완성",
-  "settings.autocomplete.model.title": "자동 완성 모델",
-  "settings.autocomplete.model.description": "인라인 코드 완성에 사용되는 모델 선택",
   "settings.notifications.title": "알림",
   "settings.context.title": "컨텍스트",
 
@@ -927,13 +930,6 @@ export const dict = {
 
   "common.add": "추가",
 
-  "settings.autocomplete.autoTrigger.title": "자동 인라인 완성 활성화",
-  "settings.autocomplete.autoTrigger.description": "입력 시 인라인 완성 제안을 자동으로 표시",
-  "settings.autocomplete.smartKeybinding.title": "스마트 인라인 작업 키바인딩 활성화",
-  "settings.autocomplete.smartKeybinding.description": "인라인 작업을 트리거하는 스마트 키바인딩 사용",
-  "settings.autocomplete.chatAutocomplete.title": "채팅 텍스트 영역 자동완성 활성화",
-  "settings.autocomplete.chatAutocomplete.description": "채팅 텍스트 영역에서 자동완성 제안 표시",
-  "settings.autocomplete.modelsHint": "자동 완성에 사용되는 모델을 선택하려면 모델 설정을 참조하세요.",
   "settings.notifications.sounds": "소리",
   "settings.notifications.enable.title": "소리 알림 활성화",
   "settings.notifications.enable.description":
@@ -1301,7 +1297,7 @@ export const dict = {
 
   "settings.display.preview.title": "미리보기",
   "settings.display.presets.title": "표시 프리셋",
-  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다. 적용하려면 저장하세요.",
+  "settings.display.presets.description": "아래 표시 옵션을 변경하며 권한은 변경하지 않습니다.",
   "settings.display.preview.model": "샘플 모델",
   "settings.display.preview.prompt": "인사말에서 여분의 공백을 제거하고 테스트를 확인하세요.",
   "settings.display.preview.reasoning":

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { SessionInfo } from "@opencode/client"
 import { formatList } from "../src/commands/session-list"
+import { repo, run, temporary } from "./fixtures/branding-run"
 
 const session = (id: string, title = "A session") =>
   ({ id, title, time: { created: 1, updated: 1 } }) as SessionInfo
@@ -17,3 +18,16 @@ test("the list stays three fields wide when nothing is scheduled", () => {
   const output = formatList([session("ses_a")], new Map())
   expect(output).toBe(`ses_a\tA session\t${new Date(1).toLocaleString()}`)
 })
+
+test("archived sessions do not consume the session list limit", async () => {
+  await using root = await temporary()
+  const cli = (...args: string[]) => run([process.execPath, "dev", ...args, "--standalone"], root.path, true)
+  const create = async (title: string) =>
+    JSON.parse(await cli("api", "session.create", "-d", JSON.stringify({ title, location: { directory: repo } }))).data.id
+  const visible = await create("Visible")
+  const archived = await create("QA run")
+  await cli("api", "PATCH", `/api/session/${archived}`, "-d", JSON.stringify({ archived: true }))
+
+  expect((await cli("session", "list", "-n", "1")).trim().split("\t")[0]).toBe(visible)
+  expect(JSON.parse(await cli("session", "list", "--format", "json"))).toEqual([expect.objectContaining({ id: visible })])
+}, 60_000)

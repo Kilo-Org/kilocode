@@ -222,6 +222,13 @@ export const dict = {
   "session.recap.generating": "جارٍ تلخيص آخر ما توقفت عنده…",
   "session.recap.dismiss": "رفض",
 
+  // Side question (/btw)
+  "session.btw.description": "اطرح سؤالًا جانبيًا دون إضافته إلى المحادثة",
+  "session.btw.generating": "جارٍ التفكير…",
+  "session.btw.empty": "لم تُرجَع أي إجابة.",
+  "session.btw.copy": "نسخ الإجابة",
+  "session.btw.dismiss": "رفض",
+
   // Review settings
   "settings.review.model.title": "نموذج مراجعة الكود",
   "settings.review.model.description":

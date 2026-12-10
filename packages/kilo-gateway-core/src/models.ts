@@ -265,19 +265,26 @@ export function get(scope: Scope): Effect.Effect<Result, Failure> {
 
 // Validates each entry individually so a single malformed model record does not drop the entire catalog.
 export function catalogModels(response: { readonly data: readonly unknown[] }, anonymous: boolean): Model[] {
-  return catalogModelsFrom(
-    response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry))),
-    anonymous,
-  )
+  return catalogModelsFrom(decodeEntries(response), anonymous)
+}
+
+/** The decoded rows, before the tool-capable filter, so an empty chat catalog is not mistaken for a schema failure. */
+export function catalogDecode(
+  response: { readonly data: readonly unknown[] },
+  anonymous: boolean,
+): { models: Model[]; images: Model[]; decoded: number } {
+  const entries = decodeEntries(response)
+  return { models: catalogModelsFrom(entries, anonymous), images: catalogImageModelsFrom(entries, anonymous), decoded: entries.length }
 }
 
 // Models that output an image. A tool-capable model stays a chat model; the Gateway also serves image-only models,
 // which a chat catalog drops and image generation needs.
 export function catalogImageModels(response: { readonly data: readonly unknown[] }, anonymous = false): Model[] {
-  return catalogImageModelsFrom(
-    response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry))),
-    anonymous,
-  )
+  return catalogImageModelsFrom(decodeEntries(response), anonymous)
+}
+
+function decodeEntries(response: { readonly data: readonly unknown[] }) {
+  return response.data.flatMap((entry) => Option.toArray(decodeRawModel(entry)))
 }
 
 function catalogModelsFrom(entries: readonly RawModel[], anonymous: boolean): Model[] {
@@ -366,10 +373,15 @@ const retryableEmbedding = (failure: Failure) =>
 // Ported from v1 `fetchKiloEmbeddingModelCatalog` (`api/embedding-models.ts`): the embedding model catalog for
 // codebase indexing. The route is public, so it sends no token. It refuses redirects, and it retries network
 // errors and transient statuses up to 3 attempts in total.
-export function embeddingModels(scope: Pick<Scope, "server" | "version">): Effect.Effect<EmbeddingCatalog, Failure> {
+export function embeddingModels(
+  scope: Pick<Scope, "server" | "version"> & { readonly pinned?: boolean },
+): Effect.Effect<EmbeddingCatalog, Failure> {
   return Effect.gen(function* () {
+    const server = KiloServer.normalize(scope.server)
+    // A pinned base is the managed account's own Gateway root: its `/api/v1` path is authoritative, so only a
+    // static legacy credential goes through the legacy `/api/gateway` rewrite.
     const response = yield* request(
-      `${KiloServer.gateway(KiloServer.normalize(scope.server))}/embedding-models`,
+      `${scope.pinned ? server : KiloServer.gateway(server)}/embedding-models`,
       { headers: KiloHeaders.provider({ version: scope.version ?? "unknown" }), redirect: "error" },
       "Embedding models fetch failed",
       TIMEOUT_MS,

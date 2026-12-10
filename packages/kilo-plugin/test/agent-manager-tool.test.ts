@@ -20,6 +20,7 @@ const ctx = {
   agent: Agent.ID.make("build"),
   messageID: SessionMessage.ID.make("msg_test"),
   id: Tool.CallID.make("call_agent_manager"),
+  tool: { call: () => Effect.die("Unexpected nested tool call") },
   progress: () => Effect.void,
 }
 

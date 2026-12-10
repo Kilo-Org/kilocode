@@ -31,6 +31,8 @@ import { useDisplaySettings } from "./display-settings"
 import { createBannerState, ErrorBanner } from "./error-banner"
 import { createRecap } from "./recap"
 import { RecapBanner } from "./recap-banner"
+import { createBtw } from "./btw"
+import { BtwBanner } from "./btw-banner"
 import { createInboxRefresh } from "./inbox-refresh"
 import { sessionMissing } from "./scope"
 import { childTools, createChildSessions } from "./child-session"
@@ -307,6 +309,7 @@ export function SessionView(props: {
   const goal = createGoal(session, (id) => selection.commit(id, selection.draft(id)))
   const review = createReviewStatus(session)
   const recap = createRecap({ session, draftKey, readOnly: () => !!props.readOnly })
+  const btw = createBtw({ session })
   // Subagent jobs feed the dock's agent stack and the stop and "continue in background" actions of subagent cards. A
   // read-only view has no dock and offers neither action.
   const jobs = createBackgroundJobs({ session })
@@ -534,6 +537,8 @@ export function SessionView(props: {
       agents: selection.agents().length > 1 ? picker("openModePicker") : undefined,
       variant: selection.variants().length > 0 ? picker("openVariantPicker") : undefined,
       compact: id ? () => compact(id) : undefined,
+      // A side question needs a conversation to read, so a draft without a session does not list it, as the TUI.
+      btw: id ? btw.ask : undefined,
       // Keep export a local action even in a draft, so submitting it cannot start a session.
       export: () => {
         if (!id || v2.connection.status() !== "connected") return
@@ -677,6 +682,9 @@ export function SessionView(props: {
               </Show>
               <Show when={!visiblePermission() ? recap.state() : undefined}>
                 {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
+              </Show>
+              <Show when={!visiblePermission() ? btw.state() : undefined}>
+                {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}

@@ -373,6 +373,7 @@ async function handleDiff(m: AgentManagerInMessage, host: MessageHost): Promise<
       .setBase(composeDiffId(m.sessionId, normalizeScope(m.scope)), m.branch)
       .catch((err: unknown) => host.log("Failed to set diff base:", err instanceof Error ? err.message : String(err)))
       .then(() => host.sendDiffBranches(m.sessionId, m.scope, projectId))
+    if (m.sessionId !== "local") host.pushState()
     return true
   }
   if (m.type === "agentManager.openFile") {

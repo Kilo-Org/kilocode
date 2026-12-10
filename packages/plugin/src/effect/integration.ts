@@ -75,6 +75,14 @@ export type IntegrationOAuthAuthorization = {
 export type IntegrationManagedCompletion =
   | { readonly type: "active"; readonly displayName: string }
   | { readonly type: "failed"; readonly failure: { readonly message: string } }
+  // kilocode_change(managed-account) - a profile-verified grant held for this exact attempt's confirmation
+  | {
+      readonly type: "confirm"
+      readonly displayName: string
+      readonly email: string
+      readonly name?: string
+      readonly confirm: () => Effect.Effect<IntegrationManagedCompletion, unknown>
+    }
 
 export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedCompletion
 // kilocode_change end
@@ -82,8 +90,16 @@ export type IntegrationOAuthResult = Credential.OAuth | IntegrationManagedComple
 export type IntegrationOAuthMethodRegistration = {
   readonly integrationID: string
   readonly method: IntegrationOAuthMethod
-  readonly authorize: (answer: Form.Answer) => Effect.Effect<IntegrationOAuthAuthorization, unknown, Scope.Scope>
+  // kilocode_change start - managed-account: explicit reconnect selection for the host-picked method
+  readonly authorize: (answer: Form.Answer, selection?: { reconnect: boolean }) => Effect.Effect<
+    IntegrationOAuthAuthorization,
+    unknown,
+    Scope.Scope
+  >
+  // kilocode_change end
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
+  /** Signs the credential out remotely before it is removed. A failure is logged and the credential is still removed. */
+  readonly revoke?: (credential: Credential.OAuth) => Effect.Effect<void, unknown>
   readonly label?: (credential: Credential.OAuth) => string | undefined
   // kilocode_change start - managed-account: opt-in marker for a plugin-owned connection
   /** Opts the method into credentialless completion; the plugin exposes its account through its own RPC. */

@@ -18,6 +18,7 @@ function setup() {
   const prompts: { sessionID: string; text: string; metadata?: Record<string, unknown> }[] = []
   const infos = new Map<string, Automation.Info>()
   const creates: { input: Parameters<Automation.Interface["create"]>[0] }[] = []
+  const visibility = { disabled: false }
   let sequence = 0
 
   const dueAt = (input: Parameters<Automation.Interface["create"]>[0]) => {
@@ -52,6 +53,7 @@ function setup() {
         return decoded
       }),
     list: (input?: { sessionID?: string }) =>
+      visibility.disabled ? Effect.fail(new Automation.DisabledError()) :
       Effect.sync(() =>
         [...infos.values()].filter((info) => input?.sessionID === undefined || info.sessionID === input.sessionID),
       ),
@@ -62,6 +64,7 @@ function setup() {
         return found
       }),
     remove: (id: string) =>
+      visibility.disabled ? Effect.fail(new Automation.DisabledError()) :
       infos.delete(id) ? Effect.void : Effect.fail(new Automation.NotFoundError({ automationID: id as Automation.ID })),
   }
 
@@ -105,7 +108,7 @@ function setup() {
     schedules as unknown as Automation.Interface,
     () => (event) => Effect.sync(() => void events.push(event)),
   )
-  return { wake, memory, events, prompts, infos, creates, failure }
+  return { wake, memory, events, prompts, infos, creates, failure, visibility }
 }
 
 const decodeInfo = (value: unknown) => Schema.decodeUnknownSync(Automation.Info)(value)
@@ -123,6 +126,20 @@ const record = (id: string, scheduleID: string, over: Partial<WakeupRecord> = {}
 })
 
 describe("wakeup service", () => {
+  it.effect("a disabled task stays hidden without losing its owner on recovery or cancel", () =>
+    Effect.gen(function* () {
+      const { wake, visibility } = setup()
+      const created = yield* wake.scheduleWakeup({ sessionID, prompt: "check", delay: "1m" })
+      if (!created.ok) throw new Error(created.error)
+      visibility.disabled = true
+      yield* wake.recover(directory)
+      expect(yield* wake.pending(directory)).toEqual([])
+      expect(yield* wake.cancel(sessionID, created.wakeup.id)).toBeUndefined()
+      visibility.disabled = false
+      expect(yield* wake.list(sessionID)).toEqual([created.wakeup])
+    }),
+  )
+
   it.effect("clamps a short delay and schedules a hook action that carries its prompt for inventories", () =>
     Effect.gen(function* () {
       const { wake, creates, events, memory } = setup()

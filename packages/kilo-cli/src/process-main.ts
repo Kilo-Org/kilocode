@@ -30,6 +30,11 @@ export function runCliProcess<E>(
   program: Effect.Effect<void, E, Scope | NodeServices.NodeServices | Global.Service>,
 ): void {
   let terminated = false
+  // Both service and its Kilo alias can carry a password or provider credential.
+  const args = process.argv.slice(2)
+  const set = args.findIndex((arg, index) => (arg === "service" || arg === "daemon") && args[index + 1] === "set")
+  const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
+  const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
 
   Effect.gen(function* () {
     yield* Heap.listen
@@ -58,14 +63,14 @@ export function runCliProcess<E>(
       version: OPENCODE_VERSION,
       channel: OPENCODE_CHANNEL,
       local: OPENCODE_LOCAL,
-      args: process.argv.slice(2),
+      args: loggedArgs,
     })
     return yield* program
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.logError("cli process failed", {
         cause,
-        args: process.argv.slice(2),
+        args: loggedArgs,
       }).pipe(Effect.andThen(Effect.failCause(cause))),
     ),
     Effect.annotateLogs({ role: "cli" }),

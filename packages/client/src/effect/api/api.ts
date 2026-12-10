@@ -40,6 +40,7 @@ import type { Pty } from "@opencode/schema/pty"
 import type { Automation } from "@opencode/schema/automation"
 import type { Artifact } from "@opencode/schema/artifact"
 import type { Job } from "@opencode/schema/job"
+import type { Push } from "@opencode/schema/push"
 import type { Reference } from "@opencode/schema/reference"
 import type { Worktree } from "@opencode/schema/worktree"
 import type { Vcs } from "@opencode/schema/vcs"
@@ -1569,6 +1570,8 @@ export interface ExperimentalGenerateApi<E = never> {
 export type ExperimentalVoiceModelsOutput = {
   readonly models: ReadonlyArray<{
     readonly model: string
+    readonly name: string
+    readonly engine: string
     readonly provider: string
     readonly transports: ReadonlyArray<"webrtc" | "websocket">
     readonly available: boolean
@@ -1660,6 +1663,7 @@ export type IntegrationOauthConnectInput = {
   readonly methodID: Integration.MethodID
   readonly answer?: Form.Answer | undefined
   readonly label?: string | undefined
+  readonly reconnect?: true
 }
 export type IntegrationOauthConnectOutput = {
   readonly location: Location.PublicRef
@@ -1692,6 +1696,17 @@ export type IntegrationOauthCompleteOutput = void
 export type IntegrationOauthCompleteOperation<E = never> = (
   input: IntegrationOauthCompleteInput,
 ) => Effect.Effect<IntegrationOauthCompleteOutput, E>
+
+export type IntegrationOauthConfirmInput = {
+  readonly integrationID: Integration.ID
+  readonly attemptID: Integration.AttemptID
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly accept: true
+}
+export type IntegrationOauthConfirmOutput = Integration.Confirmation
+export type IntegrationOauthConfirmOperation<E = never> = (
+  input: IntegrationOauthConfirmInput,
+) => Effect.Effect<IntegrationOauthConfirmOutput, E>
 
 export type IntegrationOauthCancelInput = {
   readonly integrationID: Integration.ID
@@ -1751,6 +1766,7 @@ export interface IntegrationApi<E = never> {
     readonly connect: IntegrationOauthConnectOperation<E>
     readonly status: IntegrationOauthStatusOperation<E>
     readonly complete: IntegrationOauthCompleteOperation<E>
+    readonly confirm: IntegrationOauthConfirmOperation<E>
     readonly cancel: IntegrationOauthCancelOperation<E>
   }
   readonly command: {
@@ -2179,10 +2195,12 @@ export type EventSubscribeInput = {
         | "shell.created"
         | "shell.exited"
         | "shell.deleted"
+        | "experimental.job.updated"
         | "form.created"
         | "form.replied"
         | "form.cancelled"
         | "websearch.updated"
+        | "experimental.push.updated"
         | "artifact.updated"
         | "session.status"
         | "session.idle"
@@ -2434,6 +2452,9 @@ export type ExperimentalPersistentPtyConnectTokenOperation<E = never> = (
   input: ExperimentalPersistentPtyConnectTokenInput,
 ) => Effect.Effect<ExperimentalPersistentPtyConnectTokenOutput, E>
 
+export type ExperimentalBrowserTunnelOutput = boolean
+export type ExperimentalBrowserTunnelOperation<E = never> = () => Effect.Effect<ExperimentalBrowserTunnelOutput, E>
+
 export type ExperimentalAutomationCreateInput = {
   readonly sessionID?: Session.ID | undefined
   readonly directory?: string | undefined
@@ -2559,6 +2580,188 @@ export type ExperimentalJobListOperation<E = never> = (
   input?: ExperimentalJobListInput,
 ) => Effect.Effect<ExperimentalJobListOutput, E>
 
+export type ExperimentalJobCancelInput = { readonly id: string }
+export type ExperimentalJobCancelOutput = void
+export type ExperimentalJobCancelOperation<E = never> = (
+  input: ExperimentalJobCancelInput,
+) => Effect.Effect<ExperimentalJobCancelOutput, E>
+
+export type ExperimentalMachineListOutput = ReadonlyArray<{
+  readonly id: string
+  readonly status:
+    | { readonly type: "unpaired" }
+    | { readonly type: "offline" }
+    | {
+        readonly type: "online"
+        readonly os: string
+        readonly arch: string
+        readonly connection?:
+          | { readonly type: "websocket" }
+          | { readonly type: "iroh"; readonly route?: { readonly path: "direct" | "relayed"; readonly rtt: number } }
+      }
+    | {
+        readonly type: "incompatible"
+        readonly reason:
+          | { readonly type: "protocol-mismatch"; readonly worker: number; readonly server: number }
+          | { readonly type: "protocol-error" }
+      }
+}>
+export type ExperimentalMachineListOperation<E = never> = () => Effect.Effect<ExperimentalMachineListOutput, E>
+
+export type ExperimentalMachineAddInput = {
+  readonly name: string
+  readonly reach: ReadonlyArray<{ readonly type: "url"; readonly url: string }>
+  readonly replace?: boolean | undefined
+}
+export type ExperimentalMachineAddOutput = {
+  readonly name: string
+  readonly join: string
+  readonly expires: number
+  readonly reach: ReadonlyArray<{ readonly type: "url"; readonly url: string } | { readonly type: "iroh" }>
+}
+export type ExperimentalMachineAddOperation<E = never> = (
+  input: ExperimentalMachineAddInput,
+) => Effect.Effect<ExperimentalMachineAddOutput, E>
+
+export type ExperimentalMachineRemoveInput = { readonly name: string }
+export type ExperimentalMachineRemoveOutput = void
+export type ExperimentalMachineRemoveOperation<E = never> = (
+  input: ExperimentalMachineRemoveInput,
+) => Effect.Effect<ExperimentalMachineRemoveOutput, E>
+
+export type ExperimentalPushGetOutput = Push.Info
+export type ExperimentalPushGetOperation<E = never> = () => Effect.Effect<ExperimentalPushGetOutput, E>
+
+export type ExperimentalPushDeviceRegisterInput = {
+  readonly deviceID: Push.DeviceID
+  readonly callbackURL: string
+  readonly expiresAt: number
+  readonly publicKey: string
+  readonly platform: Push.Platform
+  readonly name: string
+  readonly settings?: Push.DeviceSettings | undefined
+}
+export type ExperimentalPushDeviceRegisterOutput = Push.Registered
+export type ExperimentalPushDeviceRegisterOperation<E = never> = (
+  input: ExperimentalPushDeviceRegisterInput,
+) => Effect.Effect<ExperimentalPushDeviceRegisterOutput, E>
+
+export type ExperimentalPushDeviceRemoveInput = { readonly deviceID: Push.DeviceID }
+export type ExperimentalPushDeviceRemoveOutput = void
+export type ExperimentalPushDeviceRemoveOperation<E = never> = (
+  input: ExperimentalPushDeviceRemoveInput,
+) => Effect.Effect<ExperimentalPushDeviceRemoveOutput, E>
+
+export type ExperimentalPushDeviceUpdateInput = {
+  readonly deviceID: Push.DeviceID
+  readonly paused?: boolean | undefined
+  readonly settings?: Push.DeviceSettings | undefined
+}
+export type ExperimentalPushDeviceUpdateOutput = Push.Device
+export type ExperimentalPushDeviceUpdateOperation<E = never> = (
+  input: ExperimentalPushDeviceUpdateInput,
+) => Effect.Effect<ExperimentalPushDeviceUpdateOutput, E>
+
+export type ExperimentalPushDeviceSessionSetInput = {
+  readonly deviceID: Push.DeviceID
+  readonly sessionID: Session.ID
+  readonly level: Push.Level
+  readonly until?: number | undefined
+}
+export type ExperimentalPushDeviceSessionSetOutput = Push.Bell
+export type ExperimentalPushDeviceSessionSetOperation<E = never> = (
+  input: ExperimentalPushDeviceSessionSetInput,
+) => Effect.Effect<ExperimentalPushDeviceSessionSetOutput, E>
+
+export type ExperimentalPushDeviceSessionRemoveInput = {
+  readonly deviceID: Push.DeviceID
+  readonly sessionID: Session.ID
+}
+export type ExperimentalPushDeviceSessionRemoveOutput = void
+export type ExperimentalPushDeviceSessionRemoveOperation<E = never> = (
+  input: ExperimentalPushDeviceSessionRemoveInput,
+) => Effect.Effect<ExperimentalPushDeviceSessionRemoveOutput, E>
+
+export type ExperimentalPushSessionSetInput = {
+  readonly sessionID: Session.ID
+  readonly level: Push.Level
+  readonly until?: number | undefined
+}
+export type ExperimentalPushSessionSetOutput = Push.Bell
+export type ExperimentalPushSessionSetOperation<E = never> = (
+  input: ExperimentalPushSessionSetInput,
+) => Effect.Effect<ExperimentalPushSessionSetOutput, E>
+
+export type ExperimentalPushSessionRemoveInput = { readonly sessionID: Session.ID }
+export type ExperimentalPushSessionRemoveOutput = void
+export type ExperimentalPushSessionRemoveOperation<E = never> = (
+  input: ExperimentalPushSessionRemoveInput,
+) => Effect.Effect<ExperimentalPushSessionRemoveOutput, E>
+
+export type ExperimentalPushSettingsSetInput = { readonly paused: boolean; readonly until?: number | undefined }
+export type ExperimentalPushSettingsSetOutput = Push.Settings
+export type ExperimentalPushSettingsSetOperation<E = never> = (
+  input: ExperimentalPushSettingsSetInput,
+) => Effect.Effect<ExperimentalPushSettingsSetOutput, E>
+
+export type ExperimentalSpaceWriteInput = {
+  readonly changes: ReadonlyArray<{ readonly space: string; readonly key: string; readonly value: string | null }>
+}
+export type ExperimentalSpaceWriteOutput = {
+  readonly spaces: ReadonlyArray<{ readonly space: string; readonly revision: number; readonly cursor: string }>
+}
+export type ExperimentalSpaceWriteOperation<E = never> = (
+  input: ExperimentalSpaceWriteInput,
+) => Effect.Effect<ExperimentalSpaceWriteOutput, E>
+
+export type ExperimentalSpaceSyncInput = {
+  readonly spaces: ReadonlyArray<{ readonly space: string; readonly cursor?: string | undefined }>
+}
+export type ExperimentalSpaceSyncOutput = {
+  readonly pages: ReadonlyArray<
+    | {
+        readonly type: "snapshot"
+        readonly space: string
+        readonly epoch: string
+        readonly revision: number
+        readonly entries: ReadonlyArray<{ readonly key: string; readonly value: string }>
+        readonly cursor: string
+        readonly next?: string | undefined
+      }
+    | {
+        readonly type: "delta"
+        readonly space: string
+        readonly epoch: string
+        readonly revision: number
+        readonly entries: ReadonlyArray<{ readonly key: string; readonly value: string }>
+        readonly cursor: string
+        readonly next?: string | undefined
+        readonly deleted: ReadonlyArray<string>
+      }
+  >
+}
+export type ExperimentalSpaceSyncOperation<E = never> = (
+  input: ExperimentalSpaceSyncInput,
+) => Effect.Effect<ExperimentalSpaceSyncOutput, E>
+
+export type ExperimentalSpaceSubscribeInput = {
+  readonly stream: string
+  readonly spaces: ReadonlyArray<{ readonly space: string; readonly cursor: string }>
+}
+export type ExperimentalSpaceSubscribeOutput = void
+export type ExperimentalSpaceSubscribeOperation<E = never> = (
+  input: ExperimentalSpaceSubscribeInput,
+) => Effect.Effect<ExperimentalSpaceSubscribeOutput, E>
+
+export type ExperimentalSpaceUnsubscribeInput = { readonly stream: string; readonly spaces: ReadonlyArray<string> }
+export type ExperimentalSpaceUnsubscribeOutput = void
+export type ExperimentalSpaceUnsubscribeOperation<E = never> = (
+  input: ExperimentalSpaceUnsubscribeInput,
+) => Effect.Effect<ExperimentalSpaceUnsubscribeOutput, E>
+
+export type ExperimentalSpaceResetOutput = void
+export type ExperimentalSpaceResetOperation<E = never> = () => Effect.Effect<ExperimentalSpaceResetOutput, E>
+
 export interface ExperimentalApi<E = never> {
   readonly persistentPty: {
     readonly read: ExperimentalPersistentPtyReadOperation<E>
@@ -2572,6 +2775,7 @@ export interface ExperimentalApi<E = never> {
     readonly remove: ExperimentalPersistentPtyRemoveOperation<E>
     readonly connectToken: ExperimentalPersistentPtyConnectTokenOperation<E>
   }
+  readonly browser: { readonly tunnel: ExperimentalBrowserTunnelOperation<E> }
   readonly automation: {
     readonly create: ExperimentalAutomationCreateOperation<E>
     readonly list: ExperimentalAutomationListOperation<E>
@@ -2588,7 +2792,36 @@ export interface ExperimentalApi<E = never> {
     readonly update: ExperimentalArtifactsUpdateOperation<E>
     readonly delete: ExperimentalArtifactsDeleteOperation<E>
   }
-  readonly job: { readonly list: ExperimentalJobListOperation<E> }
+  readonly job: { readonly list: ExperimentalJobListOperation<E>; readonly cancel: ExperimentalJobCancelOperation<E> }
+  readonly machine: {
+    readonly list: ExperimentalMachineListOperation<E>
+    readonly add: ExperimentalMachineAddOperation<E>
+    readonly remove: ExperimentalMachineRemoveOperation<E>
+  }
+  readonly push: {
+    readonly get: ExperimentalPushGetOperation<E>
+    readonly device: {
+      readonly register: ExperimentalPushDeviceRegisterOperation<E>
+      readonly remove: ExperimentalPushDeviceRemoveOperation<E>
+      readonly update: ExperimentalPushDeviceUpdateOperation<E>
+      readonly session: {
+        readonly set: ExperimentalPushDeviceSessionSetOperation<E>
+        readonly remove: ExperimentalPushDeviceSessionRemoveOperation<E>
+      }
+    }
+    readonly session: {
+      readonly set: ExperimentalPushSessionSetOperation<E>
+      readonly remove: ExperimentalPushSessionRemoveOperation<E>
+    }
+    readonly settings: { readonly set: ExperimentalPushSettingsSetOperation<E> }
+  }
+  readonly space: {
+    readonly write: ExperimentalSpaceWriteOperation<E>
+    readonly sync: ExperimentalSpaceSyncOperation<E>
+    readonly subscribe: ExperimentalSpaceSubscribeOperation<E>
+    readonly unsubscribe: ExperimentalSpaceUnsubscribeOperation<E>
+    readonly reset: ExperimentalSpaceResetOperation<E>
+  }
 }
 
 export type ShellListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -2819,6 +3052,19 @@ export type ExperimentalUsageLimitsOperation<E = never> = (
 
 export interface ExperimentalUsageApi<E = never> {
   readonly limits: ExperimentalUsageLimitsOperation<E>
+}
+
+export type ExperimentalFlagGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
+export type ExperimentalFlagGetOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly [x: string]: boolean }
+}
+export type ExperimentalFlagGetOperation<E = never> = (
+  input?: ExperimentalFlagGetInput,
+) => Effect.Effect<ExperimentalFlagGetOutput, E>
+
+export interface ExperimentalFlagApi<E = never> {
+  readonly get: ExperimentalFlagGetOperation<E>
 }
 
 export type ConfigGetInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
@@ -3096,6 +3342,7 @@ export interface AppApi<E = never> {
     readonly file: ExperimentalFileApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
+    readonly flag: ExperimentalFlagApi<E>
     readonly config: ExperimentalConfigApi<E>
   }
   readonly message: MessageApi<E>

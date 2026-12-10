@@ -119,7 +119,7 @@ Actions are tool names: `read`, `edit` (covers write and patch), `shell`, `grep`
 
 Configure providers under `providers.<id>` (not v1 `provider`). `settings` holds `apiKey`, `baseURL`, `timeout` and options passed to the provider package (v1 `options`); `env`, `headers`, `body` and `models` are also accepted. There is no `whitelist` or `blacklist`; hide a model with `providers.<id>.models.<model>.disabled: true`.
 
-The Kilo Gateway is the `kilo` provider. Sign in with `kilo2 auth login` and pick **Kilo Gateway (Device Authorization)**, or `/connect` in the TUI; free models work signed out. `kilo2 auth list`, `logout` and `switch` manage connected integrations, and `KILO_API_KEY` and `KILO_ORG_ID` supply a Gateway token and team. `kilo2 models` lists available models.
+The Kilo Gateway is the `kilo` provider. Run `kilo2 account login` or use `/connect` in the TUI and choose Kilo Gateway. A previous sign-in that used a legacy token shows **Reconnect to Kilo**; confirm the displayed account when prompted. Kilo Gateway models are not listed while signed out. Use `kilo2 account status`, `profile`, `balance`, or `logout` to manage your Kilo account, and `kilo2 models` to list available models. The managed Kilo Gateway does not use a configured API key or team ID.
 
 ## Terminal settings
 

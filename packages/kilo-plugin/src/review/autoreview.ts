@@ -230,7 +230,7 @@ export function generateAutoReviewPrompt(input: {
 export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(function* (input: {
   readonly ctx: Context
   readonly bus: Bus.Interface
-  readonly env: Env
+  readonly env: Env | Effect.Effect<Env>
   readonly reviewStore: ReviewStore
   readonly graphStore?: ReviewGraphStore
   readonly controller?: ReviewRunController
@@ -416,7 +416,7 @@ type AutoReviewTriggerInput = {
   readonly sessionID: SessionID
   readonly ctx: Context
   readonly bus: Bus.Interface
-  readonly env: Env
+  readonly env: Env | Effect.Effect<Env>
   readonly reviewStore: ReviewStore
   readonly graphStore?: ReviewGraphStore
   readonly controller: ReviewRunController
@@ -436,7 +436,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
 })
 
 const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(function* (input: AutoReviewTriggerInput) {
-  const { sessionID, ctx, bus, env, reviewStore, graphStore, controller, tracker } = input
+  const { sessionID, ctx, bus, reviewStore, graphStore, controller, tracker } = input
   if (isHarnessReviewSession(sessionID)) return false
   const enabled = yield* readAutoReviewEnabled(ctx.storage)
   if (!enabled) return false
@@ -451,14 +451,16 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
           ),
     ),
   )
+  const expectedLocation = Effect.isEffect(input.env) ? ctx.location : input.env.location
   if (
     !session ||
     session.parentID ||
-    session.location.directory !== env.location.directory ||
-    session.location.workspaceID !== env.location.workspaceID
+    session.location.directory !== expectedLocation.directory ||
+    session.location.workspaceID !== expectedLocation.workspaceID
   ) {
     return false
   }
+  const env = Effect.isEffect(input.env) ? yield* input.env : input.env
 
   const scope = yield* initScope({ target: { kind: "uncommitted" }, guidance: "" }, env).pipe(
     Effect.catchCause((cause) =>

@@ -45,7 +45,8 @@ export const Plugin = define({
   id: "kilocode.review",
   effect: Effect.fn(function* (ctx) {
     const bus = yield* Bus.Service
-    const env = yield* initEnv(ctx, bus)
+    // Probe git remotes and gh auth once, when a review actually needs repository context.
+    const env = yield* Effect.cached(initEnv(ctx, bus))
     const reviewStore = createReviewStore()
     const graphStore = createReviewGraphStore()
     // Coordinates one active review per session across manual /review and /autoreview, allowing cancellation at any
@@ -153,7 +154,8 @@ export const Plugin = define({
                   // Give the durable notice to the event loop before the slow scope and graph work begins.
                   yield* Effect.yieldNow
 
-                  const scope = yield* initScope(args, env)
+                  const resolvedEnv = yield* env
+                  const scope = yield* initScope(args, resolvedEnv)
                   const patches = "patches" in scope ? scope.patches : undefined
                   const shouldBuildGraph = Boolean(patches && patches.length > 0)
                   const messages = shouldBuildGraph
@@ -168,7 +170,7 @@ export const Plugin = define({
                       )
                     : []
                   const graph = shouldBuildGraph
-                    ? yield* buildChangeGraph({ patches: patches!, directory: env.directory, messages }).pipe(
+                    ? yield* buildChangeGraph({ patches: patches!, directory: resolvedEnv.directory, messages }).pipe(
                           // The builder wraps promises, so a rejection is a defect that only a cause handler sees.
                           Effect.catchCause((cause) => {
                             if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt

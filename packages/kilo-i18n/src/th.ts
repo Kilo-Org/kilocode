@@ -225,6 +225,13 @@ export const dict = {
   "session.recap.generating": "กำลังสรุปจุดที่คุณทำค้างไว้…",
   "session.recap.dismiss": "ปิด",
 
+  // Side question (/btw)
+  "session.btw.description": "ถามคำถามเสริมโดยไม่เพิ่มลงในบทสนทนา",
+  "session.btw.generating": "กำลังคิด…",
+  "session.btw.empty": "ไม่มีคำตอบที่ส่งกลับมา",
+  "session.btw.copy": "คัดลอกคำตอบ",
+  "session.btw.dismiss": "ปิด",
+
   // Review settings
   "settings.review.model.title": "โมเดลสำหรับรีวิวโค้ด",
   "settings.review.model.description":

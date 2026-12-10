@@ -13,6 +13,10 @@ export const States = ["Disabled", "In Progress", "Complete", "Error", "Standby"
 export const State = Schema.Literals(States).annotate({ identifier: "IndexingStatusState" })
 export type State = typeof State.Type
 
+/** Shared status message when automatic indexing is disabled in home or filesystem root directories. */
+export const RESTRICTED_ROOT_MESSAGE =
+  "Automatic indexing is disabled in home and filesystem root directories. Open a project folder to enable indexing. File tools remain available."
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 export const Status = Schema.Struct({

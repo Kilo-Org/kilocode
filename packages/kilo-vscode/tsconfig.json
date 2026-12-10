@@ -47,6 +47,7 @@
     "test/fixtures/review-graph-notice-render.tsx",
     "test/fixtures/settings-search-focus.tsx",
     "test/fixtures/signed-out-render.tsx",
-    "test/fixtures/terminal-tab-selection.tsx"
+    "test/fixtures/terminal-tab-selection.tsx",
+    "test/profile-login-cancel.test.ts"
   ]
 }

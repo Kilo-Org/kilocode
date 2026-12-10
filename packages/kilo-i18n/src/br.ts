@@ -232,6 +232,13 @@ export const dict = {
   "session.recap.generating": "Resumindo de onde você parou…",
   "session.recap.dismiss": "Descartar",
 
+  // Side question (/btw)
+  "session.btw.description": "Faça uma pergunta paralela sem adicioná-la à conversa",
+  "session.btw.generating": "Pensando…",
+  "session.btw.empty": "Nenhuma resposta foi retornada.",
+  "session.btw.copy": "Copiar resposta",
+  "session.btw.dismiss": "Descartar",
+
   // Review settings
   "settings.review.model.title": "Modelo de revisão de código",
   "settings.review.model.description":

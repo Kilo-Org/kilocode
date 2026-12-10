@@ -6,11 +6,12 @@
  */
 
 import type { BrowserElement } from "../../../../src/services/browser-automation"
+import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
 import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../../../../src/shared/browser-stream"
@@ -99,14 +100,10 @@ export interface TerminalFont {
 export type TerminalPlacement = "tab" | "side"
 
 /** Worktree state as the host persists it. */
-export interface WorktreeState {
+export interface WorktreeState extends WorktreeBase {
   id: string
   branch: string
   path: string
-  /** Bare branch name (e.g. "main"), without remote prefix. */
-  parentBranch: string
-  /** Remote name (e.g. "origin"). */
-  remote?: string
   createdAt: string
   /** Shared identifier for worktrees created together via multi-version mode. */
   groupId?: string
@@ -568,9 +565,7 @@ export interface AgentManagerWorktreeDiffLoadingMessage {
 /** Source-level diff notice. */
 export type DiffViewerNotice = "snapshots-disabled"
 
-export interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
-}
+export type { BrowserStateMessage }
 
 export interface BrowserInspectionMessage {
   type: "agentManager.browserInspection"

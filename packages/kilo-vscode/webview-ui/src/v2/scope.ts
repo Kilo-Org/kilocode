@@ -1,5 +1,6 @@
 // The v2 data of one directory over a shared client and event stream. Kept free of JSX and webview contexts, so the
 // extension tests can load it.
+import { touch } from "@kilocode/kilo-ui/tool-motion"
 import type { ModelInfo, OpenCodeClient } from "@opencode/client"
 import { createClientConnection, createData } from "@opencode/client/solid"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
@@ -7,6 +8,7 @@ import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-
 import { createConnectionMetadata, type ConnectionMetadata } from "./connection-metadata"
 import { toFailure, type Failure } from "./error"
 import type { events } from "./events"
+import { listDirectorySessions } from "./history-directory"
 import { createKiloCatalog, failureNeedsSignIn } from "./kilo-catalog"
 import { createKiloModels } from "./kilo-models"
 import { createModelDrafts } from "./model-draft"
@@ -62,6 +64,11 @@ export function createV2Scope(input: {
   onCleanup(() => {
     lifecycle.disposed = true
   })
+  if (chat) {
+    // Mark live tool calls before `createData` mounts their rows so tool-motion animations play only for streamed updates.
+    onCleanup(input.event.on("session.tool.input.started", (event) => touch(event.data.id)))
+    onCleanup(input.event.on("session.tool.called", (event) => touch(event.data.id)))
+  }
   const dataApi = wrapLocationSync(api, () => data, () => lifecycle.disposed)
   const data = createData({
     api: () => dataApi,
@@ -138,10 +145,9 @@ export function createV2Scope(input: {
     clearTimeout(state.retry)
     state.listed = true
     setLoading(true)
-    state.pending = api.session
-      .list({ directory, parentID: null, order: "desc", limit: 50 })
-      .then((response) => {
-        response.data.forEach(data.session.remember)
+    state.pending = listDirectorySessions(api, directory)
+      .then((sessions) => {
+        sessions.forEach(data.session.remember)
         // Clear the failure this list reported, not one a later action owns.
         const reported = state.reported
         if (reported === undefined) return

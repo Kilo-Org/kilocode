@@ -80,11 +80,13 @@ export const registerIntegrationPolicy = Effect.fn(function* (input: {
         activate: () => Effect.die("unused Credential.activate"),
         update: () => Effect.die("unused Credential.update"),
         remove: () => Effect.die("unused Credential.remove"),
+        removeIntegration: () => Effect.die("unused Credential.removeIntegration"), // kilocode_change
       }),
     ),
     Effect.provideService(
       WebSearch.Service,
       WebSearch.Service.of({
+        available: () => Effect.die("unused WebSearch.available"),
         providers: () => Effect.die("unused WebSearch.providers"),
         default: () => Effect.die("unused WebSearch.default"),
         select: () => Effect.die("unused WebSearch.select"),

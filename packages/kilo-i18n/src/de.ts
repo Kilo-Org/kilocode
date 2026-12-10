@@ -234,6 +234,13 @@ export const dict = {
   "session.recap.generating": "Fasse zusammen, wo du aufgehört hast…",
   "session.recap.dismiss": "Verwerfen",
 
+  // Side question (/btw)
+  "session.btw.description": "Eine Nebenfrage stellen, ohne sie zur Unterhaltung hinzuzufügen",
+  "session.btw.generating": "Denkt nach…",
+  "session.btw.empty": "Es wurde keine Antwort zurückgegeben.",
+  "session.btw.copy": "Antwort kopieren",
+  "session.btw.dismiss": "Verwerfen",
+
   // Review settings
   "settings.review.model.title": "Code-Review-Modell",
   "settings.review.model.description":

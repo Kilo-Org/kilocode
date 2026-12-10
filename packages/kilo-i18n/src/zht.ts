@@ -211,6 +211,13 @@ export const dict = {
   "session.recap.generating": "正在總結上次進度…",
   "session.recap.dismiss": "忽略",
 
+  // Side question (/btw)
+  "session.btw.description": "提出附帶問題，不將其加入對話",
+  "session.btw.generating": "思考中…",
+  "session.btw.empty": "未傳回任何回答。",
+  "session.btw.copy": "複製回答",
+  "session.btw.dismiss": "忽略",
+
   // Review settings
   "settings.review.model.title": "程式碼審查模型",
   "settings.review.model.description":

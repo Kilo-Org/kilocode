@@ -59,6 +59,40 @@ describe("organization browser policy", () => {
     }
   })
 
+  test("a managed staging server is enforced when the host pins it as trusted", async () => {
+    const network = stub({ browserControl: "off" })
+    try {
+      // A managed staging account's API root is not the environment's Kilo API: only the explicit pin allows it.
+      expect(
+        await get({
+          server: "https://staging-app.kilo.ai",
+          endpoint: "https://staging-app.kilo.ai",
+          pinnedServer: "https://staging-app.kilo.ai",
+        }),
+      ).toEqual({ control: "off", origins: [] })
+      expect(network.calls).toHaveLength(1)
+      expect(network.calls[0].url).toBe("https://staging-app.kilo.ai/api/organizations/org-1/browser-policy")
+    } finally {
+      network.restore()
+    }
+  })
+
+  test("a pin for another origin never trusts the endpoint", async () => {
+    const network = stub({ browserControl: "off" })
+    try {
+      expect(
+        await get({
+          server: "https://staging-app.kilo.ai",
+          endpoint: "https://staging-app.kilo.ai",
+          pinnedServer: "https://api.kilo.ai",
+        }),
+      ).toBeUndefined()
+      expect(network.calls).toHaveLength(0)
+    } finally {
+      network.restore()
+    }
+  })
+
   test("a custom or self-hosted server makes no request", async () => {
     const network = stub([])
     try {

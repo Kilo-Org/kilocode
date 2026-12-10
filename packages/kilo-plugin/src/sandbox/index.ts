@@ -1,6 +1,6 @@
 export * as KiloSandbox from "./index"
 
-import { CurrentProxyFactory, enabled, startProxy, type ProxyFactory } from "@kilocode/sandbox"
+import { CurrentProxyFactory, enabled, startProxy, unrestricted, type ProxyFactory } from "@kilocode/sandbox"
 import { Config } from "@opencode/core/config"
 import { Job } from "@opencode/core/job"
 import { Session } from "@opencode/core/session"
@@ -19,7 +19,7 @@ import { hiddenTools, isMcp } from "./network"
 import * as SandboxPolicy from "./policy"
 import { Runtime, type Interface as RuntimeInterface, type Target } from "./runtime"
 
-export { layer as environment } from "./environment"
+export { layer as environment, shellDaemon } from "./environment"
 
 /** The tool call a sandboxed execution belongs to, for the shell hook's escalation prompt. */
 const CurrentCall = Context.Reference<Tool.Context | undefined>("@kilocode/kilo-plugin/SandboxCall", {
@@ -33,6 +33,9 @@ const CurrentLaunches = Context.Reference<Set<string> | undefined>("@kilocode/ki
 
 /** Tools that create their own sessions; each child session applies its own sandbox state. */
 const delegating = new Set(["subagent"])
+
+/** Local tools to keep native when Code Mode is unavailable in a restricted session. */
+const nativeFallback = new Set(["shell", "read", "edit", "write", "patch"])
 
 export const Plugin = define({
   id: "kilocode.sandbox",
@@ -48,6 +51,7 @@ export const Plugin = define({
     const global = yield* Global.Service
     // Per Location: each Location has its own tool registry and its own plugin instance.
     const wrapped = new Set<string>()
+    const nativeExecutors = new WeakSet<Tool.Info["execute"]>()
     /** MCP tools: delegated authority that needs unrestricted network. */
     const delegated = new Set<string>()
     /** Tools a network-restricted session does not offer, filled from this Location's registry below. */
@@ -167,6 +171,7 @@ export const Plugin = define({
                 ),
               )
             }
+            if (!mcp && id === name && nativeFallback.has(name)) nativeExecutors.add(tool.execute)
             wrapped.add(id)
           })
         }
@@ -193,32 +198,45 @@ export const Plugin = define({
       Effect.gen(function* () {
         if (!(yield* enabled)) return
         const call = yield* CurrentCall
-        if (call && (yield* escalate(invocation))) {
-          const approved = yield* ctx.permission
-            .assert({
-              sessionID: call.sessionID,
-              agent: call.agent,
-              action: "sandbox_escalation",
-              resources: [invocation.command],
-              save: [],
-              // `interactive`: headless runs (`run --auto`) reject the request instead of approving it.
-              metadata: { command: invocation.command, sandboxEscalation: true, interactive: true },
-              source: { type: "tool", messageID: call.messageID, id: call.id },
-            })
-            .pipe(
-              Effect.as(true),
-              Effect.catchTag("Tool.Error", () => Effect.succeed(false)),
-            )
-          if (approved) return
-        }
-        const token = yield* register
+        const approved =
+          call && (yield* escalate(invocation))
+            ? yield* ctx.permission
+                .assert({
+                  sessionID: call.sessionID,
+                  agent: call.agent,
+                  action: "sandbox_escalation",
+                  resources: [invocation.command],
+                  save: [],
+                  // `interactive`: headless runs (`run --auto`) reject the request instead of approving it.
+                  metadata: { command: invocation.command, sandboxEscalation: true, interactive: true },
+                  source: { type: "tool", messageID: call.messageID, id: call.id },
+                })
+                .pipe(
+                  Effect.as(true),
+                  Effect.catchTag("Tool.Error", () => Effect.succeed(false)),
+                )
+            : false
+        // Distinguish an approved unrestricted launch from a missing confinement token.
+        const token = yield* (approved ? unrestricted(register) : register)
         invocation.env[marker] = token
         ;(yield* CurrentLaunches)?.add(token)
       }),
     )
 
-    // kilo_port(sandbox:4918d15ae745) A network-restricted session does not offer MCP tools, MCP resources or Code
-    // Mode (which calls MCP tools) to the model; a call would fail closed anyway.
+    // Hide Code Mode before snapshotting so its catalog isn't advertised, and expose only the wrapped local fallback.
+    yield* ctx.session.hook("experimental.tool.snapshot", (event) =>
+      Effect.gen(function* () {
+        if (!(yield* SandboxPolicy.networkRestricted(event.sessionID).pipe(provide))) return
+        for (const id of hiddenTools(event.tools)) event.hidden.add(id)
+        for (const tool of event.tools) {
+          if (isMcp(tool)) event.hidden.add(tool.id)
+          else if (nativeExecutors.has(tool.execute)) event.direct.add(tool.id)
+        }
+      }),
+    )
+
+    // kilo_port(sandbox:4918d15ae745) Also filter MCP tools, MCP resources and Code Mode at the model request boundary
+    // if the snapshot was assembled before this plugin loaded.
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
         const status = yield* SandboxPolicy.status(event.sessionID).pipe(provide, Effect.orElseSucceed(() => undefined))

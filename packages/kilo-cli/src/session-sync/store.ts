@@ -21,6 +21,7 @@ import {
   limits,
 } from "./protocol"
 import { PersistedRevert, Revert } from "@opencode/schema/session-revert"
+import { retryLockTimeout } from "../sqlite-lock"
 
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 const encodeRevert = Schema.encodeSync(Revert)
@@ -260,6 +261,8 @@ function references(session: string, values: string) {
 }
 
 export const initialize = Effect.fn("SessionSync.Store.initialize")(function* (db: DB) {
+  // Acquire the write lock up front so SQLite obeys busy_timeout instead of failing immediately
+  // on a deferred read-to-write upgrade when another kilo2 process holds a write transaction.
   yield* db
     .transaction((tx) =>
       Effect.gen(function* () {
@@ -528,8 +531,9 @@ export const initialize = Effect.fn("SessionSync.Store.initialize")(function* (d
       ON CONFLICT(session_id,kind,id) DO UPDATE SET position=excluded.position,op='remove',value=NULL,cause=NULL;
     END`)
       }),
+      { behavior: "immediate" },
     )
-    .pipe(Effect.orDie)
+    .pipe(retryLockTimeout, Effect.orDie)
 })
 
 export const canonical = (directory: string) =>
@@ -545,6 +549,13 @@ export function contains(root: string, directory: string) {
 
 export const consent = (db: SQL, directory: string) =>
   db.get<Consent>(sql`SELECT * FROM _kilo_sync_consent WHERE directory=${directory}`).pipe(Effect.orDie)
+
+export const consentsByDepth = (db: SQL) =>
+  db.all<Consent>(sql`SELECT * FROM _kilo_sync_consent ORDER BY length(directory) DESC,directory`).pipe(Effect.orDie)
+
+export const owner = (consents: readonly Consent[], directory: string) =>
+  consents.find((c) => contains(c.directory, directory))
+
 export const epoch = (db: SQL, directory: string) =>
   db.get<{ epoch: number }>(sql`SELECT epoch FROM _kilo_sync_consent_epoch WHERE directory=${directory}`).pipe(
     Effect.orDie,
@@ -560,8 +571,16 @@ export const disable = (db: DB, directory: string) =>
         yield* tx.run(sql`DELETE FROM _kilo_sync_known_blob
           WHERE session_id IN (SELECT id FROM _kilo_sync_session WHERE directory=${directory})`)
       }),
+      { behavior: "immediate" },
     )
     .pipe(Effect.orDie)
+
+export const pauseCapture = (db: DB) =>
+  Effect.gen(function* () {
+    const active = yield* db.get("SELECT 1 FROM _kilo_sync_consent WHERE enabled=1 LIMIT 1")
+    if (!active) return
+    yield* db.run("UPDATE _kilo_sync_consent SET enabled=0 WHERE enabled=1").pipe(retryLockTimeout)
+  }).pipe(Effect.orDie, Effect.asVoid)
 export const sessions = (db: DB, directory?: string) =>
   db
     .all<SessionRow>(
@@ -689,6 +708,7 @@ export const enable = Effect.fn("SessionSync.Store.enable")(function* (
         yield* tx.run(sql`UPDATE _kilo_sync_session SET retry_at=0,attempts=0,error_code=NULL,error_message=NULL
       WHERE directory=${input.directory} AND error_code NOT IN ('unclassified_removal','identity_conflict')`)
       }),
+      { behavior: "immediate" },
     )
     .pipe(Effect.catch((error) => (error instanceof Failure ? Effect.fail(error) : Effect.die(error))))
 })
@@ -703,9 +723,7 @@ export const reconcileRevision = (db: SQL) =>
 // Existing rows are bootstrapped inside one transaction after capture is installed. Later scans only
 // enroll newly discovered sessions/aliases; the SQL triggers own every subsequent version.
 export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db: DB, only?: string, bootstrap = false) {
-  const consents = yield* db
-    .all<Consent>(sql`SELECT * FROM _kilo_sync_consent ORDER BY length(directory) DESC,directory`)
-    .pipe(Effect.orDie)
+  const consents = yield* consentsByDepth(db)
   if (!consents.length) return
   const directories = yield* db
     .all<{ directory: string }>(sql`SELECT DISTINCT directory FROM session_v2 WHERE workspace_id IS NULL`)
@@ -713,12 +731,12 @@ export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db:
   for (const row of directories) {
     const resolved = yield* canonical(row.directory).pipe(Effect.option)
     if (resolved._tag === "None") continue
-    const owner = consents.find((c) => contains(c.directory, resolved.value))
-    if (!owner) continue
+    const pinned = owner(consents, resolved.value)
+    if (!pinned) continue
     yield* db
       .run(
         sql`INSERT INTO _kilo_sync_directory(alias,directory,canonical)
-          VALUES(${row.directory},${owner.directory},${resolved.value})
+          VALUES(${row.directory},${pinned.directory},${resolved.value})
           ON CONFLICT(alias) DO UPDATE SET directory=excluded.directory,canonical=excluded.canonical
           WHERE directory IS NOT excluded.directory OR canonical IS NOT excluded.canonical`,
       )
@@ -757,6 +775,7 @@ export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db:
                 sql`UPDATE _kilo_sync_session SET bootstrap_complete=1 WHERE id=${row.id} AND local_deleted=0`,
               )
             }),
+            { behavior: "immediate" },
           )
           .pipe(Effect.orDie)
       }
@@ -831,6 +850,7 @@ export const freeze = Effect.fn("SessionSync.Store.freeze")(function* (
       VALUES(${frozen.session_id},${frozen.batch_id},${frozen.after},${frozen.through},${frozen.body},${frozen.digest},${frozen.blobs})`)
         return frozen
       }),
+      { behavior: "immediate" },
     )
     .pipe(Effect.catch((error) => (error instanceof Failure ? Effect.fail(error) : Effect.die(error))))
 })
@@ -895,6 +915,7 @@ export const acknowledge = Effect.fn("SessionSync.Store.acknowledge")(function* 
           sql`DELETE FROM _kilo_sync_packet WHERE session_id=${pending.session_id} AND batch_id=${pending.batch_id}`,
         )
       }),
+      { behavior: "immediate" },
     )
     .pipe(Effect.orDie)
 })

@@ -227,6 +227,13 @@ export const dict = {
   "session.recap.generating": "前回の続きを要約しています…",
   "session.recap.dismiss": "閉じる",
 
+  // Side question (/btw)
+  "session.btw.description": "会話に追加せずに補足の質問をする",
+  "session.btw.generating": "考え中…",
+  "session.btw.empty": "回答が返されませんでした。",
+  "session.btw.copy": "回答をコピー",
+  "session.btw.dismiss": "閉じる",
+
   // Review settings
   "settings.review.model.title": "コードレビューモデル",
   "settings.review.model.description":

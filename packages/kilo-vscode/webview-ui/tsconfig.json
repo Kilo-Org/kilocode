@@ -24,6 +24,7 @@
     "src/assets.d.ts",
     "../test/browser/edit-handoff.tsx",
     "../test/browser/sidebar-search.tsx",
+    "../test/fixtures/signed-out-render.tsx",
     "../test/browser/swarm-avatar-colors.tsx"
   ]
 }

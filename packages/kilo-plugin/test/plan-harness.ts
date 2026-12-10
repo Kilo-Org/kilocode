@@ -193,6 +193,7 @@ export async function handoff(input: {
                       : Effect.succeed(input.handover ?? "")
                   }),
                 video: {
+                  cancel: () => Effect.die("unused"),
                   start: () => Effect.die("unused Generate.video.start"),
                   status: () => Effect.die("unused Generate.video.status"),
                   result: () => Effect.die("unused Generate.video.result"),

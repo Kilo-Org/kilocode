@@ -254,6 +254,13 @@ export const dict = {
   "session.recap.generating": "Summarizing where you left off…",
   "session.recap.dismiss": "Dismiss",
 
+  // Side question (/btw)
+  "session.btw.description": "Ask a side question without adding it to the conversation",
+  "session.btw.generating": "Thinking…",
+  "session.btw.empty": "No answer was returned.",
+  "session.btw.copy": "Copy answer",
+  "session.btw.dismiss": "Dismiss",
+
   // Review settings
   "settings.review.model.title": "Code review model",
   "settings.review.model.description":
