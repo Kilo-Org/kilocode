@@ -860,7 +860,7 @@ test.skipIf(!compiledBinary || process.platform !== "linux")(
         XDG_CACHE_HOME: join(home, "cache"),
         XDG_STATE_HOME: join(home, "state"),
         XDG_RUNTIME_DIR: join(home, "no-dbus"),
-        KILO2_DB: join(home, "native.sqlite"),
+        KILO_DB: join(home, "native.sqlite"),
         KILO_CLI_UTS_ENVIRONMENT: "development",
         KILO_TELEMETRY_LEVEL: "off",
         KILO_API_BASE: "http://127.0.0.1:3000",

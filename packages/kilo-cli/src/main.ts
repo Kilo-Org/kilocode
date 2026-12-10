@@ -162,8 +162,8 @@ runCliProcess(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, Npm.node, EffectFlock.node]), {
         replacements: [
-          // Kilo: KILO2_CONFIG_DIR reaches OPENCODE_CONFIG_DIR through ./env, which also names Kilo's `kilo2` app
-          // directory before the global paths load (U-E1-01).
+          // Kilo: ./env names Kilo's `kilo2` app directory before the global paths load (U-E1-01). KILO_CONFIG_DIR is
+          // not OPENCODE_CONFIG_DIR: it adds a config directory and leaves the global one in place.
           Global.node.replace(
             Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),
           ),

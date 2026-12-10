@@ -43,10 +43,6 @@ function brandingToolchain() {
   return cachedToolchain
 }
 
-function configMode() {
-  return process.env.KILO_USE_RELEASE_CONFIG === "1" ? "release" : "v2"
-}
-
 function isCI() {
   return process.env.CI === "true" || process.env.CI === "1"
 }
@@ -91,7 +87,7 @@ export function createBrandingPlugin(options: { cacheDir?: string; disk?: boolea
       build.onLoad({ filter: brandingFilter }, async (args) => {
         const source = await Bun.file(args.path).text()
         const loader = args.path.endsWith(".txt") || args.path.endsWith(".tsx") ? "js" : "ts"
-        const key = hashParts("file", configMode(), args.path, source, brandingToolchain())
+        const key = hashParts("file", args.path, source, brandingToolchain())
         const memHit = memory.get(key)
         if (memHit !== undefined) return { loader, contents: memHit }
         const diskAllowed = canCacheDisk(args.path)

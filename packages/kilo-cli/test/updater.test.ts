@@ -58,7 +58,7 @@ async function profile(
   const lock = path.join(lockDirectory, Hash.fast("kilo-cli-upgrade") + ".lock", "meta.json")
   const lockProof = path.join(root, "held-lock")
   await Bun.write(manifest, JSON.stringify({ name: packageName, version: options.binaryVersion ?? current }))
-  if (options.policy) await Bun.write(path.join(root, "kilo2.jsonc"), JSON.stringify({ update: options.policy }))
+  if (options.policy) await Bun.write(path.join(root, "kilo.jsonc"), JSON.stringify({ update: options.policy }))
   const requests: string[] = []
   const installs: string[] = []
   const ownership = { active: true }

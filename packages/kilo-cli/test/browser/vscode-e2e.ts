@@ -114,7 +114,7 @@ const xdg = {
   XDG_RUNTIME_DIR: dirs.run,
 }
 const openerLog = path.join(root, "opener.log")
-const configFile = path.join(xdg.XDG_CONFIG_HOME, "kilo2", "kilo2.jsonc")
+const configFile = path.join(xdg.XDG_CONFIG_HOME, "kilo2", "kilo.jsonc")
 const hubsDirectory = path.join(xdg.XDG_STATE_HOME, "kilo2", "browser", "run", "hubs")
 
 function config(browser: Record<string, unknown> = {}) {

@@ -46,10 +46,9 @@ describe("kilo-cli transform disk cache", () => {
     }
   })
 
-  test("caches branding transforms on disk, invalidates on edits, and separates release config mode", async () => {
+  test("caches branding transforms on disk and invalidates on edits", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "kilo-cli-brand-root-"))
     const cacheDir = await mkdtemp(path.join(os.tmpdir(), "kilo-cli-brand-cache-"))
-    const saved = process.env.KILO_USE_RELEASE_CONFIG
     try {
       const dir = path.join(root, "packages/tui/src/util")
       await mkdir(dir, { recursive: true })
@@ -66,7 +65,6 @@ describe("kilo-cli transform disk cache", () => {
         return result.outputs[0]!.text()
       }
 
-      delete process.env.KILO_USE_RELEASE_CONFIG
       const first = await compile()
       expect(first).toContain("Restart kilo2 now")
 
@@ -78,20 +76,12 @@ describe("kilo-cli transform disk cache", () => {
 
       expect(await compile()).toContain("cached-brand-hit")
 
-      // Switching config mode must not reuse the cached v2 entry.
-      process.env.KILO_USE_RELEASE_CONFIG = "1"
-      expect(await compile()).toContain("Restart kilo2 now")
-      expect((await readdir(cacheDir)).filter((file) => file.endsWith(".ts"))).toHaveLength(2)
-
       // Editing source invalidates the entry cleanly.
-      delete process.env.KILO_USE_RELEASE_CONFIG
       await writeFile(entry, `export const hint = "Check OpenCode logs"\n`)
       const edited = await compile()
       expect(edited).toContain("Check Kilo logs")
       expect(edited).not.toContain("cached-brand-hit")
     } finally {
-      if (saved === undefined) delete process.env.KILO_USE_RELEASE_CONFIG
-      else process.env.KILO_USE_RELEASE_CONFIG = saved
       await rm(root, { recursive: true, force: true })
       await rm(cacheDir, { recursive: true, force: true })
     }

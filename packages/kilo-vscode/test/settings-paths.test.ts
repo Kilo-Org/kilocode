@@ -5,23 +5,17 @@ import path from "node:path"
 import { canonicalPath, matchConfigDocument, resolveGlobalConfigDir, resolveKiloProfile } from "../src/settings-paths"
 
 describe("resolveGlobalConfigDir", () => {
-  test("KILO2_CONFIG_DIR wins over OPENCODE_CONFIG_DIR and the dev profile", () => {
+  test("OPENCODE_CONFIG_DIR wins over the dev profile; KILO2_CONFIG_DIR has no effect", () => {
     expect(
       resolveGlobalConfigDir(
         { KILO2_CONFIG_DIR: "/cfg/kilo2", OPENCODE_CONFIG_DIR: "/cfg/oc", KILO_CONFIG_DIR: "/cfg/kilo" },
         "/prof",
       ),
-    ).toBe("/cfg/kilo2")
-    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe("/cfg/kilo2")
+    ).toBe("/cfg/oc")
+    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe(path.join(os.homedir(), ".config", "kilo2"))
   })
 
-  test("OPENCODE_CONFIG_DIR is used when KILO2_CONFIG_DIR is absent", () => {
-    expect(resolveGlobalConfigDir({ OPENCODE_CONFIG_DIR: "/cfg/oc", KILO_CONFIG_DIR: "/cfg/kilo" }, "/prof")).toBe(
-      "/cfg/oc",
-    )
-  })
-
-  test("KILO_CONFIG_DIR does not select the v2 config directory", () => {
+  test("KILO_CONFIG_DIR adds a config directory and does not replace the global one", () => {
     expect(resolveGlobalConfigDir({ KILO_CONFIG_DIR: "/cfg/kilo" }, "/prof")).toBe(
       path.join("/prof", "config", "kilo2"),
     )

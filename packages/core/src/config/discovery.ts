@@ -21,6 +21,8 @@ export type Diagnostic = ConfigNormalize.Diagnostic & { readonly severity?: "war
  * Config names and walk bound; for reads, a later name wins. `names`: root files of the system, global and project
  * directories, also the global write target (the last existing name, else the last name). `directories`: project config
  * directories at one level, read from `directoryFiles`. `walk`: bounds the upward walk (nearest first, also `.claude`).
+ * `extra`: config directories read like project directories, after them, also without project config. `watchIgnore`:
+ * more entries the config watch skips inside a watched directory.
  */
 export interface Layout {
   readonly names: readonly string[]
@@ -32,6 +34,8 @@ export interface Layout {
   readonly normalize?: (input: unknown) => unknown
   readonly commandDocuments?: (entries: readonly Entry[], documents: { commands: Info["commands"] }[]) => { commands: Info["commands"] }[]
   readonly commandMetadata?: boolean
+  readonly extra?: (env: NodeJS.ProcessEnv) => readonly string[]
+  readonly watchIgnore?: readonly string[] // kilocode_change(config) seam - host watch ignores
   readonly parse?: (
     input: unknown,
     normalized: Readonly<Record<string, unknown>>,
@@ -160,6 +164,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   )
   const visible = visibleEntries.map((entry) => entry.item)
 
+  const extra = yield* Effect.forEach(layout.extra?.(process.env) ?? [], (item) => fs.isDir(item).pipe(Effect.map((present) => ({ path: AbsolutePath.make(path.resolve(item)), present })))) // kilocode_change(config) seam - host extra directories
   // A custom system directory replaces platform discovery, so it also skips host MDM preferences.
   const preferences =
     globalEnabled && (options?.system ?? true) === true && process.platform === "darwin"
@@ -182,7 +187,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
           ? Effect.succeed({ path: entry.item, present: false })
           : fs.isDir(entry.item).pipe(Effect.map((present) => ({ path: entry.item, present }))),
       { concurrency: "unbounded" },
-    ),
+    ).pipe(Effect.map((project) => [...project, ...extra])), // kilocode_change(config) seam - host extra directories load last
     claude:
       options?.claude === false
         ? []

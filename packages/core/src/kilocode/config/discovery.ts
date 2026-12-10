@@ -17,11 +17,13 @@ export function systemDirectory(platform: NodeJS.Platform = process.platform, en
 /**
  * Kilo config discovery as a value for the generic discovery layout (`ConfigDiscovery.Layout`). The Kilo host
  * replaces `ConfigDiscovery.node` with it (packages/kilo-cli/src/host.ts), so every server it starts reads
- * `kilo2.json`, `kilo2.jsonc` and `.kilo2` and stops the upward walk at the worktree root. A linked git worktree
+ * `kilo.json`, `kilo.jsonc` and `.kilo` and stops the upward walk at the worktree root. A linked git worktree
  * also reads the primary checkout's config as a lower-priority fallback. The platform managed
  * system directory stays at the stable product path and reads the stable product names (`managedFiles`), so an
  * administrator's deployed policy keeps applying across internal releases. The global write target follows from
- * `names`: the last existing name, else `kilo2.jsonc`, preserving Kilo v1's file order with v2 names.
+ * `names`: the last existing name, else `kilo.jsonc`, preserving Kilo v1's file order. `KILO_CONFIG_DIR` names one
+ * more config directory, read after the global and project ones (also with project config off) and above them; the
+ * global directory stays in place. Kilo Desktop keeps its own entries there.
  */
 export const layout: ConfigDiscovery.Layout = {
   names: KiloConfigFiles.names,
@@ -32,6 +34,10 @@ export const layout: ConfigDiscovery.Layout = {
   normalize: KiloConfigPolicy.normalize,
   commandDocuments: KiloConfigPolicy.commandDocuments,
   commandMetadata: true,
+  extra: (env) => (env.KILO_CONFIG_DIR ? [env.KILO_CONFIG_DIR] : []),
+  // `.kilo/worktrees` holds the Agent Manager's git worktrees. Watching them recursively would reload the config on every
+  // edit in any worktree, including the session's own when it runs in one and reads the primary checkout's `.kilo`.
+  watchIgnore: ["worktrees"],
   parse: KiloConfigPolicy.parse,
   walk: (input) =>
     Effect.gen(function* () {

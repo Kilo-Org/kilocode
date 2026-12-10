@@ -1021,7 +1021,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p webview-ui",
     "lint": "cd ../.. && oxlint packages/kilo-vscode/src packages/kilo-vscode/webview-ui packages/kilo-vscode/script packages/kilo-vscode/test",
     "knip": "knip --treat-config-hints-as-errors",
-    "test": "bun test --timeout 30000",
+    "test": "bun script/test.ts --timeout 30000",
     "test:accessibility": "bun test ./test/browser/accessibility.ts"
   },
   "dependencies": {

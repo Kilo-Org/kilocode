@@ -27,9 +27,9 @@ test("the Kilo channel names the file: release channels share kilo2.db, others g
   expect(await file("v2", { KILO_DISABLE_CHANNEL_DB: "true" })).toBe(path.join(dir, "kilo2.db"))
 })
 
-test("KILO2_DB and the file of a parent process win, and the choice reaches OPENCODE_DB", async () => {
+test("KILO_DB and the file of a parent process win, and the choice reaches OPENCODE_DB", async () => {
   const dir = await data()
-  const env: Record<string, string | undefined> = { KILO2_DB: "/custom/sessions.db" }
+  const env: Record<string, string | undefined> = { KILO_DB: "/custom/sessions.db" }
   translate(env)
   expect(await KiloDatabase.select(env, { data: dir, channel: "v2" })).toBe("/custom/sessions.db")
 

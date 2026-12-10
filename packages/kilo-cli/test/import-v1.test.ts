@@ -264,7 +264,7 @@ test("refuses a Kilo v1 store as the target, so a naming mistake cannot migrate 
     .update(await readFile(target))
     .digest("hex")
   await expect(KiloDatabase.refuseV1Store(target)).rejects.toThrow("Kilo v1 session store")
-  // `KILO2_DB` reaches `select` as `OPENCODE_DB`, which must run the same guard as the default store file.
+  // `KILO_DB` reaches `select` as `OPENCODE_DB`, which must run the same guard as the default store file.
   await expect(KiloDatabase.select({ OPENCODE_DB: target }, { data, channel: "local" })).rejects.toThrow(
     "Kilo v1 session store",
   )
@@ -585,7 +585,7 @@ test("--config copies the v1 global config without overwriting kilo2 files", asy
   await writeFile(path.join(from, "plugins", "plugin.ts"), "")
   await writeFile(path.join(to, "skills", "shared", "SKILL.md"), "kilo2")
   expect(copyConfig(from, to)).toEqual(["kilo.jsonc", "skills"])
-  const copied = await readFile(path.join(to, "kilo2.jsonc"), "utf8")
+  const copied = await readFile(path.join(to, "kilo.jsonc"), "utf8")
   expect(copied).toContain("// v1 model")
   expect(copied).toContain('"model": "kilo/v1"')
   expect(copied).not.toContain("plugin")
@@ -607,12 +607,12 @@ test("--config copies the v1 global config without overwriting kilo2 files", asy
   const fresh = path.join(dir, "config", "fresh")
   expect(copyConfig(linked, fresh)).toEqual(["kilo.json"])
   expect(await readFile(path.join(dotfiles, "kilo.json"), "utf8")).toContain("v1-plugin")
-  expect((await lstat(path.join(fresh, "kilo2.json"))).isSymbolicLink()).toBe(false)
-  expect(await readFile(path.join(fresh, "kilo2.json"), "utf8")).not.toContain("plugin")
+  expect((await lstat(path.join(fresh, "kilo.json"))).isSymbolicLink()).toBe(false)
+  expect(await readFile(path.join(fresh, "kilo.json"), "utf8")).not.toContain("plugin")
   await chmod(path.join(dotfiles, "kilo.json"), 0o644)
   // Once kilo2 has its own config file, the v1 file stays out.
-  await rm(path.join(to, "kilo2.jsonc"))
-  await writeFile(path.join(to, "kilo2.json"), "{}")
+  await rm(path.join(to, "kilo.jsonc"))
+  await writeFile(path.join(to, "kilo.json"), "{}")
   expect(copyConfig(from, to)).toEqual(["skills"])
-  expect(existsSync(path.join(to, "kilo2.jsonc"))).toBe(false)
+  expect(existsSync(path.join(to, "kilo.jsonc"))).toBe(false)
 })

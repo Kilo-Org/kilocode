@@ -92,7 +92,7 @@ it.live("an upgraded opted-in database stops capturing new sessions and can pers
       yield* create(db, "ses_after_upgrade")
       expect(yield* db.all("SELECT DISTINCT session_id FROM _kilo_sync_dirty")).toEqual([{ session_id: "ses_before_upgrade" }])
       expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
-      expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo2.jsonc"), "utf8")))).toMatchObject({ session_sync: false })
+      expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo.jsonc"), "utf8")))).toMatchObject({ session_sync: false })
     }))
   }),
 )
@@ -127,7 +127,7 @@ it.live("the shipped sync RPC saves opt-out without enabling transport", () =>
       const options = { location: input }
       expect(await client.status(input, options)).toMatchObject({ enabled: false })
       expect(await client.disable(input, options)).toMatchObject({ enabled: false })
-      expect(JSON.parse(await readFile(path.join(config, "kilo2.jsonc"), "utf8"))).toMatchObject({ session_sync: false })
+      expect(JSON.parse(await readFile(path.join(config, "kilo.jsonc"), "utf8"))).toMatchObject({ session_sync: false })
       await expect(client.enable({ ...input, organizationID: null }, options)).rejects.toMatchObject({ data: { code: "sync_disabled" } })
       await expect(client.flush(input, options)).rejects.toMatchObject({ data: { code: "sync_disabled" } })
     })

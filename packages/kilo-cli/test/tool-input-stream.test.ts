@@ -17,7 +17,7 @@ test("a server booted with KiloHost.overrides streams session.tool.input.delta w
   await using temporary = await tmpdir("kilo-tool-stream-")
   const directory = temporary.path
   await Bun.write(
-    path.join(directory, "kilo2.json"),
+    path.join(directory, "kilo.json"),
     JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }),
   )
   await Effect.runPromise(

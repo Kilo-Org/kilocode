@@ -13,7 +13,7 @@ test("brands domains, the upstream repo and the config file name", () => {
   expect(span("see https://opencode.ai/docs")).toBe("see https://kilo.ai/docs")
   expect(span("github.com/anomalyco/opencode/issues")).toBe("github.com/Kilo-Org/kilocode/issues")
   expect(span("opencode.ai")).toBe("kilo.ai")
-  expect(span("edit opencode.json")).toBe("edit kilo2.json")
+  expect(span("edit opencode.json")).toBe("edit kilo.json")
 })
 
 test("leaves the bare executable-name string literal alone", () => {

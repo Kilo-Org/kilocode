@@ -26,14 +26,14 @@ export const channel = typeof KILO2_CHANNEL === "string" ? KILO2_CHANNEL : "loca
 const release = ["latest", "beta", "prod"]
 
 /**
- * Sets OPENCODE_DB to the Kilo database file and returns it. `KILO2_DB` (copied to OPENCODE_DB by ./env) wins, and a
+ * Sets OPENCODE_DB to the Kilo database file and returns it. `KILO_DB` (copied to OPENCODE_DB by ./env) wins, and a
  * child process keeps the file of its parent. `KILO_DISABLE_CHANNEL_DB` puts every channel in `kilo2.db`.
  */
 export async function select(
   env: Record<string, string | undefined>,
   input = { data: Global.Path.data, channel },
 ): Promise<string> {
-  // A store named by the caller or by `KILO2_DB` goes through the same guard: the server would migrate a Kilo v1 store
+  // A store named by the caller or by `KILO_DB` goes through the same guard: the server would migrate a Kilo v1 store
   // in place and v1 could no longer read it.
   if (env.OPENCODE_DB) {
     await refuseV1Store(env.OPENCODE_DB)

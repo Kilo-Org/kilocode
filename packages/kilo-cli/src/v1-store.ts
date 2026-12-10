@@ -74,6 +74,9 @@ function tablesOf(file: string, options: { strict?: boolean } = {}) {
   try {
     const db = openReadonly(file).db
     try {
+      // A v1 app checkpointing its WAL can hold the lock for a moment; wait for it instead of reading "busy" as "not a
+      // v1 store", which would let the server open and migrate it.
+      db.run("PRAGMA busy_timeout = 5000")
       const tables = new Set(
         db
           .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")

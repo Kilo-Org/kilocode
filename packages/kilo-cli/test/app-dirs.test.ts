@@ -111,20 +111,22 @@ test("KILO_TEST_HOME overrides the reported home directory", async () => {
   }
 }, 60_000)
 
-test("KILO2_CONFIG_DIR overrides the config directory", async () => {
+test("KILO_CONFIG_DIR and KILO2_CONFIG_DIR leave the global config directory in place", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-config-")))
   try {
     const config = path.join(root, "custom-config")
-    const result = await cli(environment(root, { KILO2_CONFIG_DIR: config }), "debug", "paths")
-    expect(parse(result).config).toBe(config)
-    expect(parse(result).data).toBe(path.join(root, ".local/share/kilo2"))
+    for (const name of ["KILO_CONFIG_DIR", "KILO2_CONFIG_DIR"]) {
+      const result = await cli(environment(root, { [name]: config }), "debug", "paths")
+      expect(parse(result).config).toBe(path.join(root, ".config/kilo2"))
+      expect(parse(result).data).toBe(path.join(root, ".local/share/kilo2"))
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 }, 60_000)
 
 // A build before the Kilo file names let the upstream server name the database. The first boot copies it to the
-// Kilo file. KILO2_DB still wins.
+// Kilo file. KILO_DB still wins.
 test("the first boot copies the database of an earlier build to the Kilo file", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-legacy-")))
   try {
@@ -142,52 +144,64 @@ test("the first boot copies the database of an earlier build to the Kilo file", 
     copy.close()
 
     const custom = path.join(root, "custom.db")
-    expect(parse(await cli(environment(root, { KILO2_DB: custom }), "debug", "paths")).db).toBe(custom)
+    expect(parse(await cli(environment(root, { KILO_DB: custom }), "debug", "paths")).db).toBe(custom)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 }, 60_000)
 
-// A v1 user can have KILO_DB, KILO_CONFIG and KILO_CONFIG_DIR set to v1's own storage. v2 ignores them: it keeps its
-// database and config under kilo2, and v1's files stay byte for byte as they were.
-test("v1 storage variables leave v1's database, config and credentials untouched", async () => {
+// KILO_CONFIG and KILO_CONFIG_DIR name config the server reads: they leave the global config directory in place and
+// never write the files they name. KILO_DB names the session store, and a Kilo v1 store there stops the start before
+// anything opens it. Either way v1's files stay byte for byte as they were.
+test("v1 storage variables are read, and leave v1's database, config and credentials untouched", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-v1-")))
   try {
     const data = path.join(root, ".local/share/kilo")
     const config = path.join(root, ".config/kilo")
     await mkdir(data, { recursive: true })
     await mkdir(config, { recursive: true })
+    const store = path.join(data, "kilo.db")
+    const db = new Database(store)
+    for (const table of ["session", "message", "part", "project", "kilo_am_project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+    db.close()
     const v1 = {
-      [path.join(data, "kilo.db")]: "v1 database",
       [path.join(data, "auth.json")]: JSON.stringify({ kilo: { type: "api", key: "v1-key" } }),
       [path.join(config, "kilo.json")]: JSON.stringify({ model: "kilo/v1" }),
     }
     await Promise.all(Object.entries(v1).map(([file, content]) => Bun.write(file, content)))
+    const storeBefore = await Bun.file(store).bytes()
     const listing = async () => [...(await readdir(data)), ...(await readdir(config))].toSorted()
     const before = await listing()
 
-    const paths = await boot(root, {
-      KILO_DB: path.join(data, "kilo.db"),
-      KILO_CONFIG: path.join(config, "kilo.json"),
-      KILO_CONFIG_DIR: config,
-    })
-
+    const paths = await boot(root, { KILO_CONFIG: path.join(config, "kilo.json"), KILO_CONFIG_DIR: config })
     expect(paths).toMatchObject({
       config: path.join(root, ".config/kilo2"),
       db: path.join(root, ".local/share/kilo2/kilo2-local.db"),
     })
+
+    const refused = Bun.spawn([process.execPath, entry, "debug", "paths"], {
+      cwd: path.dirname(import.meta.dir),
+      env: environment(root, { KILO_DB: store }),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stderr, code] = await Promise.all([new Response(refused.stderr).text(), refused.exited])
+    expect(code).not.toBe(0)
+    expect(stderr).toContain("is a Kilo v1 session store")
+
     expect(await listing()).toEqual(before)
+    expect(await Bun.file(store).bytes()).toEqual(storeBefore)
     for (const [file, content] of Object.entries(v1)) expect(await Bun.file(file).text()).toBe(content)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 }, 120_000)
 
-// The TUI's local plugins come from the project's `.kilo2/plugins`, as its config does. `plugin list` runs the same
-// discovery as the TUI, in the host process: a plugin in upstream's `.opencode`, or in v1 Kilo's `.kilo` or
-// `.kilocode`, is not listed, and the run writes nothing into the project: no new directory, and no file in the
+// The TUI's local plugins come from the project's `.kilo/plugins`, as its config does. `plugin list` runs the same
+// discovery as the TUI, in the host process: a plugin in upstream's `.opencode`, `.kilo2` or Kilo Code's
+// `.kilocode` is not listed, and the run writes nothing into the project: no new directory, and no file in the
 // fixture directories that already exist.
-test("plugin list reads the project's local plugins from .kilo2 only", async () => {
+test("plugin list reads the project's local plugins from .kilo only", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-plugins-")))
   const project = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-project-")))
   try {
@@ -195,19 +209,19 @@ test("plugin list reads the project's local plugins from .kilo2 only", async () 
     const env = environment(root, { KILO_API_URL: backend.url })
     await mkdir(env.TMPDIR, { recursive: true })
     await mkdir(path.join(project, ".git"))
-    const names = [".kilo2", ".opencode", ".kilo", ".kilocode"]
+    const names = [".kilo", ".opencode", ".kilo2", ".kilocode"]
     await Promise.all(
       names.map((name) =>
         Bun.write(path.join(project, name, "plugins", `from-${name.slice(1)}`, "tui.ts"), "export default {}\n"),
       ),
     )
-    // Every entry of the project, so a write into an existing `.opencode`, `.kilo` or `.kilocode` also shows.
+    // Every entry of the project, so a write into an existing `.opencode`, `.kilo2` or `.kilocode` also shows.
     const listing = async () => (await readdir(project, { recursive: true })).toSorted()
     const before = await listing()
 
     const output = await cliIn(project, env, "plugin", "list", "--standalone")
 
-    expect(output).toContain(path.join(project, ".kilo2", "plugins", "from-kilo2"))
+    expect(output).toContain(path.join(project, ".kilo", "plugins", "from-kilo"))
     for (const name of names.slice(1)) expect(output).not.toContain(path.join(project, name, "plugins"))
     expect(await listing()).toEqual(before)
     expect(await strays(root)).toEqual([])

@@ -246,7 +246,7 @@ test("config hints name a file that the Kilo host reads and writes", async () =>
     const filename = path.join(repo, "packages", file)
     const branded = KiloBranding.transform(filename, await Bun.file(filename).text())
     expect(branded).toContain(KiloConfigFiles.newFile)
-    expect(branded).not.toContain("kilo.json")
+    expect(branded).not.toContain("kilo2.json")
     expect(branded).not.toContain("opencode.json")
   }
 })
@@ -396,5 +396,5 @@ function checkPages(output: string, hosted: boolean) {
   expect(pages.bootstrap).toContain('var TOKEN_URL=new URL("/callback",window.location.origin).href')
   expect(pages.success).not.toContain("setTimeout(function(){try{window.close()}")
   expect(pages.modelError).toContain(`config (${hosted ? KiloConfigFiles.newFile : "opencode.json"})`)
-  expect(pages.modelError).not.toContain("kilo.json")
+  expect(pages.modelError).not.toContain("kilo2.json")
 }

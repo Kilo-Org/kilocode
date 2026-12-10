@@ -27,24 +27,17 @@ export const names = [
 ] as const
 
 /**
- * The variables that point at a config file, a config directory or the database. v1 Kilo reads them as KILO_<NAME>,
- * and a v1 user can have them set to v1's own storage. If v2 used them, it would read v1's config and open v1's
- * database, and its migrations would rewrite v1's sessions and credentials. While v1 and v2 ship side by side (D-4),
- * v2 reads them only as KILO2_<NAME>, like its `kilo2.json` and `.kilo2` config names.
+ * The variables that point at a config file or the database, copied like `names`. A KILO_DB that points at a Kilo v1
+ * store is refused when the store is selected (./database). KILO_CONFIG_DIR is not copied: OPENCODE_CONFIG_DIR would
+ * replace the global config directory, while Kilo reads KILO_CONFIG_DIR as one more config directory after the global
+ * and project ones (`extra` in packages/core/src/kilocode/config/discovery.ts).
  */
-export const storage = ["CONFIG", "CONFIG_DIR", "DB"] as const
+export const storage = ["CONFIG", "DB"] as const
 
-/**
- * Copies each set KILO_<NAME> of `names`, and each set KILO2_<NAME> of `storage`, to OPENCODE_<NAME>. The Kilo name
- * wins when both are set. A v1 KILO_CONFIG, KILO_CONFIG_DIR or KILO_DB has no effect.
- */
+/** Copies each set KILO_<NAME> of `names` and `storage` to OPENCODE_<NAME>. The Kilo name wins when both are set. */
 export function translate(env: Record<string, string | undefined>) {
-  for (const name of names) {
+  for (const name of [...names, ...storage]) {
     const value = env[`KILO_${name}`]
-    if (value !== undefined) env[`OPENCODE_${name}`] = value
-  }
-  for (const name of storage) {
-    const value = env[`KILO2_${name}`]
     if (value !== undefined) env[`OPENCODE_${name}`] = value
   }
   env.OPENCODE_TUI_USE_PINNED_MODE ??= "1"

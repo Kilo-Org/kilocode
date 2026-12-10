@@ -5,7 +5,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import type { Watcher } from "../filesystem/watcher.js"
 import type { ConfigDiscovery } from "./discovery.js"
 
-export function plan(sources: ConfigDiscovery.Sources) {
+export function plan(sources: ConfigDiscovery.Sources, ignore: readonly string[] = []) { // kilocode_change(config) seam - host watch ignores
   const directories = [
     ...(sources.system?.present ? [sources.system.path] : []),
     ...(sources.global ? [sources.global] : []),
@@ -29,7 +29,7 @@ export function plan(sources: ConfigDiscovery.Sources) {
       ...directories.map((path) => ({
         path,
         type: "directory" as const,
-        ignore: FSUtil.ignoreGlobs,
+        ignore: [...FSUtil.ignoreGlobs, ...ignore], // kilocode_change(config) seam - host watch ignores
       })),
       ...Array.from(parents, ([parent, files]) => ({
         path: parent,
