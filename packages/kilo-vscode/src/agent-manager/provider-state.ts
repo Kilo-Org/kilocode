@@ -29,7 +29,7 @@ import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
 
 export interface ProviderStateHost {
-  readonly host: Host
+  readonly host: Pick<Host, "getWorktreeLaunch">
   readonly contexts: ProjectContexts
   readonly panel: PanelContext | undefined
   readonly connection: AgentManagerConnection

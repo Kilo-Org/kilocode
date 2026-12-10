@@ -71,6 +71,10 @@ export function applySetupMessage(
     return
   }
   if (msg.status !== "ready" || (!msg.sessionId && !msg.terminalId)) return
+  applySetupReady(msg, deps)
+}
+
+function applySetupReady(msg: AgentManagerWorktreeSetupMessage, deps: Parameters<typeof applySetupMessage>[1]) {
   if (deps.shouldFocus && !deps.shouldFocus(msg.requestId)) {
     deps.creation.setup({ ...msg, status: "error" })
     return
