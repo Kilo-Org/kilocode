@@ -196,13 +196,12 @@ export class SourceController {
     // detail work enters the shared Git semaphore.
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     if (this.epoch !== epoch) return
-    while (this.epoch === epoch) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       const summary = this.lastHash
       const diff = await source.fetchFile(file).catch(() => null)
       if (this.epoch !== epoch) return
-      // The webview joins a stale-detail refresh to any pending request. If a
-      // summary arrived meanwhile, don't let an older detail satisfy that request.
-      if (summary !== this.lastHash) continue
+      // Retry a superseded read once, then answer even if edits keep arriving.
+      if (attempt === 0 && summary !== this.lastHash) continue
       this.send(this.messages.diffFile(source, file, diff))
       return
     }

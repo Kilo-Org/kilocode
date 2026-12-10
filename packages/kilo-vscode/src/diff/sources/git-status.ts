@@ -59,8 +59,7 @@ export function createFileEntry(
   }
 }
 
-/** Stamp image entries on their blob refs so cache invalidation tracks the
- *  encoded sides, not only the numstat counts. */
+/** Stamp both sides so a content change invalidates cached detail even when line counts match. */
 export function stamp(entry: FileEntry, before: string, after: string): FileEntry {
   return { ...entry, stamp: `${entry.status}:${before}:${after}` }
 }

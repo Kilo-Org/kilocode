@@ -1,9 +1,12 @@
-import { describe, expect, it } from "bun:test"
-import { createRoot } from "solid-js"
-import { createDiffReviewScope } from "../webview-ui/agent-manager/diff-review-scope"
+import { describe, expect, it, mock } from "bun:test"
 import { routeReview } from "../webview-ui/agent-manager/project/review-routing"
 import { applyProjectSelection } from "../webview-ui/agent-manager/project/selection"
 import type { ExtensionMessage } from "../webview-ui/src/types/messages/agent-manager"
+
+const CLIENT_SOLID = "solid-js/dist/solid.js"
+await mock.module("solid-js", () => import(CLIENT_SOLID))
+const { createRoot, createSignal } = await import("solid-js")
+const { createDiffReviewScope } = await import("../webview-ui/agent-manager/diff-review-scope")
 
 const messages = {
   diff: { type: "agentManager.worktreeDiff", sessionId: "shared#branch", diffs: [] },
@@ -45,6 +48,27 @@ function recorder() {
 }
 
 describe("project review routing", () => {
+  it("uses Branch immediately when a selected Session scope loses its session", () => {
+    createRoot((dispose) => {
+      const [session, setSession] = createSignal<string | undefined>("s1")
+      const review = createDiffReviewScope({
+        ctx: () => "local",
+        key: () => "project\0local",
+        session,
+        panelOpen: () => false,
+        reviewActive: () => false,
+        vscode: { postMessage: () => {} },
+        project: () => "project",
+      })
+      review.select("local#session:s1")
+      expect(review.id()).toBe("local#session:s1")
+      setSession(undefined)
+      expect(review.id()).toBe("local#branch")
+      expect(review.isBranch()).toBe(true)
+      dispose()
+    })
+  })
+
   it.each(Object.entries(messages))("routes %s by applied state throughout a project switch", (route, msg) => {
     const result = recorder()
     const active = "b"

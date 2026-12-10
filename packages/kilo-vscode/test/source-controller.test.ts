@@ -395,10 +395,11 @@ describe("SourceController.revertFile", () => {
 })
 
 describe("SourceController.requestFile", () => {
-  it("retries a pending detail if a changed summary was published during the read", async () => {
+  it("retries a superseded detail once even if the summary changes during both reads", async () => {
     const entered = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
     let text = "first"
+    let reads = 0
     const detail = (after: string) => ({
       file: "a.ts",
       before: "base",
@@ -414,10 +415,15 @@ describe("SourceController.requestFile", () => {
           return { diffs: [detail(text)] }
         },
         async fetchFile() {
+          reads++
           const value = text
           if (value === "first") {
             entered.resolve()
             await release.promise
+          }
+          if (value === "second") {
+            text = "third"
+            await controller.invalidate()
           }
           return detail(value)
         },
@@ -431,6 +437,7 @@ describe("SourceController.requestFile", () => {
     await controller.invalidate()
     release.resolve()
     await request
+    expect(reads).toBe(2)
     expect(byType(posted, "diffViewer.diffFile").map((msg) => msg.diff)).toEqual([detail("second")])
     controller.stop()
   })

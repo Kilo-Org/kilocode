@@ -1,4 +1,6 @@
-import { describe, it, expect, spyOn } from "bun:test"
+import { describe, it, expect, jest, mock, spyOn } from "bun:test"
+import { RelativePattern, Uri, workspace } from "vscode"
+import { fileWatcher } from "./setup/vscode-mock"
 import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
@@ -75,6 +77,36 @@ async function withRepo(run: (dir: string, base: string) => Promise<void>): Prom
 function turn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
+
+it("invalidates working-file edits but ignores the state manager's atomic save", async () => {
+  await withRepo(async (dir) => {
+    const ops = git()
+    const stop = new AbortController()
+    const files = fileWatcher()
+    const create = spyOn(workspace, "createFileSystemWatcher").mockReturnValue(files)
+    const invalidate = mock(() => {})
+    try {
+      await watchWorktreeDiff(ops, dir, stop.signal, invalidate, () => {})
+      expect(create).toHaveBeenCalledWith(new RelativePattern(dir, "**/*"))
+      jest.useFakeTimers()
+      const tmp = Uri.file(path.join(dir, ".kilo2/agent-manager.json.42.1234.tmp"))
+      files.fire("create", tmp)
+      files.fire("delete", tmp)
+      files.fire("change", Uri.file(path.join(dir, ".kilo2/agent-manager.json")))
+      jest.runAllTimers()
+      expect(invalidate).not.toHaveBeenCalled()
+
+      files.fire("change", Uri.file(path.join(dir, ".kilo2/config.json")))
+      jest.runAllTimers()
+      expect(invalidate).toHaveBeenCalledTimes(1)
+    } finally {
+      stop.abort()
+      jest.useRealTimers()
+      create.mockRestore()
+      ops.dispose()
+    }
+  })
+})
 
 it("watches a linked checkout's index replacement and HEAD-only changes", async () => {
   await withRepo(async (dir) => {

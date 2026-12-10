@@ -2,7 +2,7 @@ import { watch } from "node:fs"
 import path from "node:path"
 import { RelativePattern, workspace, type Uri } from "vscode"
 import type { GitOps } from "./GitOps"
-import { KILO_DIR, LEGACY_DIR } from "./constants"
+import { KILO_DIR, LEGACY_DIR, STATE_DIR } from "./constants"
 
 const COALESCE_MS = 150
 
@@ -28,8 +28,11 @@ export async function watchWorktreeDiff(
     const files = workspace.createFileSystemWatcher(new RelativePattern(directory, "**/*"))
     signal.addEventListener("abort", () => files.dispose(), { once: true })
     const changeFile = (uri: Uri) => {
-      const [top, nested] = path.relative(directory, uri.fsPath).split(path.sep)
+      const relative = path.relative(directory, uri.fsPath)
+      const [top, nested] = relative.split(path.sep)
       if (top === ".git" || (nested === "worktrees" && (top === KILO_DIR || top === LEGACY_DIR))) return
+      // State saves atomically rename a temporary sibling over agent-manager.json.
+      if (path.dirname(relative) === STATE_DIR && /^agent-manager\.json(?:\.\d+\.\d+\.tmp)?$/.test(nested)) return
       changed()
     }
     files.onDidCreate(changeFile)
