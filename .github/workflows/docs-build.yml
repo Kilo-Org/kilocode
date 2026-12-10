@@ -5,11 +5,19 @@ on:
     branches: [main]
     paths:
       - "packages/kilo-docs/**"
+      - "package.json" # kilocode_change
+      - "bun.lock" # kilocode_change
+      - "turbo.json" # kilocode_change
       - ".github/workflows/docs-build.yml" # kilocode_change
+      - ".github/actions/vercel-oidc-token/**" # kilocode_change
   pull_request:
     paths:
       - "packages/kilo-docs/**"
+      - "package.json" # kilocode_change
+      - "bun.lock" # kilocode_change
+      - "turbo.json" # kilocode_change
       - ".github/workflows/docs-build.yml" # kilocode_change
+      - ".github/actions/vercel-oidc-token/**" # kilocode_change
   workflow_dispatch:
 
 # kilocode_change start
@@ -17,10 +25,25 @@ permissions:
   contents: read
 # kilocode_change end
 
+# kilocode_change start
+# One production publish at a time. Only main pushes and dispatches share the
+# production group; a pull request run gets its own group, so it never queues
+# behind or evicts a pending production publish. `queue: max` keeps up to 100
+# pending runs, so a stale rerun can never evict the latest pending publish.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+    github.ref == 'refs/heads/main' && 'production-vercel-docs' ||
+    format('docs-build-{0}', github.run_id) }}
+  queue: max
+  cancel-in-progress: false
+# kilocode_change end
+
 jobs:
   build:
     name: Build docs site
     runs-on: blacksmith-4vcpu-ubuntu-2404 # kilocode_change
+    timeout-minutes: 20 # kilocode_change
     steps:
       - name: Checkout repository
         uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
@@ -36,18 +59,24 @@ jobs:
         run: bun run --filter @kilocode/kilo-docs test
 
   # kilocode_change start
+  # Keyless production publishing: this job holds no Vercel secret. It exchanges its GitHub OIDC
+  # token through one project-scoped Vercel OIDC policy (see .github/actions/vercel-oidc-token),
+  # then uploads the source tree so Vercel builds with the project's own production settings.
   publish:
     name: Publish production docs
     needs: build
-    if: github.repository == 'Kilo-Org/kilocode' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      github.repository == 'Kilo-Org/kilocode' &&
+      github.repository_id == '946087422' &&
+      github.repository_owner_id == '201822503' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04-8core-x64
-    timeout-minutes: 30
+    timeout-minutes: 35
     environment: production-vercel-docs
-    concurrency:
-      group: production-vercel-docs
-      cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
         env: { BLACKSMITH_VM_ID: "" }
@@ -55,14 +84,50 @@ jobs:
           lfs: true
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-bun
-        with:
-          install: "false"
-          cache: "false"
+      # This inline gate precedes OIDC and any repository code. A slow build (or a manual re-run)
+      # must not roll back newer docs: ignore unrelated main commits, since they do not trigger a
+      # replacement docs build.
+      - name: Verify the exact main commit before OIDC
+        id: revision
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          [[ "$GITHUB_REPOSITORY" == Kilo-Org/kilocode &&
+             "$GITHUB_REPOSITORY_ID" == 946087422 && "$GITHUB_REPOSITORY_OWNER_ID" == 201822503 ]]
+          [[ "$GITHUB_WORKFLOW_REF" == Kilo-Org/kilocode/.github/workflows/docs-build.yml@refs/heads/main ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse --verify HEAD)" == "$GITHUB_SHA" ]]
+          git diff --quiet HEAD --
+          git fetch --no-tags --depth=1 https://github.com/Kilo-Org/kilocode.git refs/heads/main
+          # Exit 1 means "differs" (superseded); anything else is a git failure and must not be
+          # read as "skip this deployment".
+          diff_rc=0
+          git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml .github/actions/vercel-oidc-token package.json bun.lock turbo.json || diff_rc=$?
+          case "$diff_rc" in
+            0) echo 'current=true' >> "$GITHUB_OUTPUT" ;;
+            1) echo 'Newer docs, workflow, action or root build changes on main; skipping this deployment.' ;;
+            *)
+              echo "::error::git diff failed with exit code $diff_rc"
+              exit "$diff_rc"
+              ;;
+          esac
 
-      # Same CLI version as Kilo-Org/cloud; verify the registry tarball before
-      # extracting just its executable. No npm install in the credentialed job.
+      # The deployment uploads the tracked tree without .git. Git LFS files are already
+      # materialized in the checkout, so the archive carries their content, not pointers.
+      - name: Stage the source tree
+        if: steps.revision.outputs.current == 'true'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/docs-src"
+          git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$RUNNER_TEMP/docs-src"
+          # The deployed copy carries its own commit so both public hosts can be
+          # proven to serve this exact build, not a stale one.
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/docs-src/packages/kilo-docs/public/kilo-commit.txt"
+
+      # Same CLI version as Kilo-Org/cloud; verify the registry tarball before extracting just its
+      # executable. No npm install in the credentialed job, and the binary stays off PATH.
       - name: Install pinned Vercel CLI
+        if: steps.revision.outputs.current == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --silent --show-error --retry 3 -o vercel.tgz https://registry.npmjs.org/@vercel/vc-native-linux-x64/-/vc-native-linux-x64-68.7.0.tgz
@@ -70,45 +135,161 @@ jobs:
           tar -xzOf vercel.tgz package/bin/vercel > vercel
           chmod 755 vercel
 
-      - name: Pull production build settings
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: |
-          : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN}" "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}" "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
-          "$RUNNER_TEMP/vercel" pull --yes --environment=production --token="$VERCEL_TOKEN"
-
-      # Use the project's Node 22 runtime. Dependency installs and build scripts
-      # get the pulled build settings, not the deployment token.
-      - name: Build Vercel production output on the runner
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 \
-            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
-            -v "$RUNNER_TEMP/vercel:/usr/local/bin/vercel:ro" \
-            -v "$(command -v bun):/usr/local/bin/bun:ro" \
-            -v "$(command -v bunx):/usr/local/bin/bunx:ro" \
-            node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844 \
-            vercel build --prod
-
-      # A slow build (or a manual re-run) must not roll back newer docs. Ignore
-      # unrelated main commits: they don't trigger a replacement docs build.
-      - name: Check for superseding docs changes
-        id: revision
-        run: |
-          git fetch --no-tags --depth=1 https://github.com/Kilo-Org/kilocode.git refs/heads/main
-          if git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- packages/kilo-docs .github/workflows/docs-build.yml; then
-            echo 'current=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'Newer docs or workflow changes on main; skipping this deployment.'
-          fi
-
-      - name: Publish prebuilt docs
+      # No fallback: this step has no continue-on-error, and the action fails on any error, so a
+      # refused exchange stops the deployment.
+      - name: Exchange the GitHub OIDC token for a Vercel token
+        id: vercel_oidc
         if: steps.revision.outputs.current == 'true'
+        uses: ./.github/actions/vercel-oidc-token
+        with:
+          policy-id: pol_6243fba7-5624-40d8-9fc9-bf6f419140f6
+
+      # Vercel builds against its own Production settings, including Sensitive values. Do not pull
+      # env, override the runtime selector, or upload a prebuilt artifact. The token reaches the
+      # CLI through the environment only, never argv.
+      - name: Deploy docs to production
+        id: deploy
+        if: steps.revision.outputs.current == 'true'
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/docs-src
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
+          VERCEL_ORG_ID: team_ItxRShuUkJaEd9GmXMEEgunb
+          VERCEL_PROJECT_ID: prj_4NHmDpAHYa39ZDwZqLaz6K6aooDR
+          NO_COLOR: "1"
+          VERCEL_TELEMETRY_DISABLED: "1"
         run: |
-          "$RUNNER_TEMP/vercel" deploy --prebuilt --prod --archive=tgz --meta "kiloCommitSha=$GITHUB_SHA" --token="$VERCEL_TOKEN"
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          # Submit only and read the JSON result: the verify step owns the build deadline, and the
+          # deployment id lets it cancel a build that outlives that deadline. `--json` prints
+          # `{id, url, ...}` (or `{deployment:{id, url, ...}}` for a redeploy); `url` is a bare host.
+          deployment_json=$("$RUNNER_TEMP/vercel" deploy --prod --archive=tgz --yes --no-wait --json --meta "kiloCommitSha=$GITHUB_SHA")
+          deployment_id=$(jq -r '.deployment.id // .id // ""' <<< "$deployment_json" 2>/dev/null || true)
+          deployment_url=$(jq -r '.deployment.url // .url // ""' <<< "$deployment_json" 2>/dev/null || true)
+          if [[ "$deployment_url" =~ ^[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
+            deployment_url="https://$deployment_url"
+          fi
+          if [[ ! "$deployment_id" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
+            echo '::error::Vercel deploy did not return a deployment id'
+            exit 1
+          fi
+          if [[ ! "$deployment_url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]]; then
+            echo '::error::Vercel deploy did not return a deployment URL'
+            exit 1
+          fi
+          echo "id=$deployment_id" >> "$GITHUB_OUTPUT"
+          echo "url=$deployment_url" >> "$GITHUB_OUTPUT"
+
+      # Prove the deployment Vercel built carries this commit, then prove both public hosts serve
+      # the site. The token reaches curl through a header file, never argv, and only status codes
+      # and the deployment's own commit stamp are compared.
+      - name: Verify the deployment serves this commit
+        if: steps.revision.outputs.current == 'true'
+        timeout-minutes: 25
+        env:
+          VERCEL_TOKEN: ${{ steps.vercel_oidc.outputs.token }}
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.id }}
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          # The deploy step returns the id before the build starts, so cancellation never depends
+          # on a successful poll.
+          if [[ ! "$DEPLOYMENT_ID" =~ ^dpl_[A-Za-z0-9]+$ ]]; then
+            echo '::error::The deploy step did not return a deployment id'
+            exit 1
+          fi
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" > "$tmp/headers"
+          host=${DEPLOYMENT_URL#https://}
+          deadline=$((SECONDS + 900))
+          ready=false
+          while ((SECONDS < deadline)); do
+            if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+                -H @"$tmp/headers" --output "$tmp/deployment.json" \
+                "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb"; then
+              state=$(jq -r '.readyState // ""' "$tmp/deployment.json")
+              # A terminal failure never recovers; stop instead of polling to the deadline.
+              if [[ "$state" == ERROR || "$state" == CANCELED ]]; then
+                echo "::error::The production deployment ended in $state"
+                exit 1
+              fi
+              if jq -e --arg sha "$GITHUB_SHA" '
+                  .readyState == "READY" and .target == "production" and .aliasError == null
+                  and ((.alias // []) | index("kilocode-docs.vercel.app") != null)
+                  and .meta.kiloCommitSha == $sha
+                ' "$tmp/deployment.json" >/dev/null; then
+                ready=true
+                break
+              fi
+            fi
+            remaining=$((deadline - SECONDS))
+            ((remaining > 0)) || break
+            if ((remaining < 10)); then sleep "$remaining"; else sleep 10; fi
+          done
+          if [[ "$ready" != true ]]; then
+            # The build can become READY while the deadline passes, and a cancel can be rejected
+            # for other transient reasons. Retry while the deployment is still active.
+            for cancel_attempt in 1 2 3; do
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+                  -X PATCH -H @"$tmp/headers" \
+                  "https://api.vercel.com/v12/deployments/$DEPLOYMENT_ID/cancel?teamId=team_ItxRShuUkJaEd9GmXMEEgunb" \
+                  >/dev/null; then
+                break
+              fi
+              if curl -q --silent --show-error --fail --proto '=https' --max-time 15 \
+                  -H @"$tmp/headers" --output "$tmp/deployment.json" \
+                  "https://api.vercel.com/v13/deployments/$host?teamId=team_ItxRShuUkJaEd9GmXMEEgunb"; then
+                state=$(jq -r '.readyState // ""' "$tmp/deployment.json")
+                if [[ "$state" == ERROR || "$state" == CANCELED ]]; then
+                  break
+                fi
+                if jq -e --arg sha "$GITHUB_SHA" '
+                    .readyState == "READY" and .target == "production" and .aliasError == null
+                    and ((.alias // []) | index("kilocode-docs.vercel.app") != null)
+                    and .meta.kiloCommitSha == $sha
+                  ' "$tmp/deployment.json" >/dev/null; then
+                  ready=true
+                  break
+                fi
+              fi
+              if ((cancel_attempt < 3)); then sleep 5; else echo '::warning::Failed to cancel timed-out deployment'; fi
+            done
+            if [[ "$ready" != true ]]; then
+              echo '::error::The production deployment did not become the READY production alias for this commit before the deadline'
+              exit 1
+            fi
+          fi
+          for url in https://kilocode-docs.vercel.app/docs https://kilo.ai/docs; do
+            served=false
+            for attempt in 1 2 3 4 5 6; do
+              if code=$(curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o /dev/null -w '%{http_code}' "$url") &&
+                [[ "$code" == 200 ]]; then
+                served=true
+                break
+              fi
+              if [[ $attempt -lt 6 ]]; then sleep 5; fi
+            done
+            if [[ "$served" != true ]]; then
+              echo "::error::$url did not load"
+              exit 1
+            fi
+          done
+          for url in https://kilocode-docs.vercel.app/docs/kilo-commit.txt https://kilo.ai/docs/kilo-commit.txt; do
+            matched=false
+            for attempt in 1 2 3 4 5 6; do
+              if code=$(curl -q --silent --show-error --fail --proto '=https' --max-time 10 -o "$tmp/commit.txt" -w '%{http_code}' "$url") &&
+                [[ "$code" == 200 ]] &&
+                [[ "$(tr -d '[:space:]' < "$tmp/commit.txt")" == "$GITHUB_SHA" ]]; then
+                matched=true
+                break
+              fi
+              if [[ $attempt -lt 6 ]]; then sleep 5; fi
+            done
+            if [[ "$matched" != true ]]; then
+              echo "::error::$url does not serve this commit"
+              exit 1
+            fi
+          done
   # kilocode_change end

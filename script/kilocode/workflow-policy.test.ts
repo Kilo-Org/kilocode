@@ -111,3 +111,56 @@ test("active workflows use Blacksmith and avoid upstream checkout in jobs and lo
   }
   expect(violations).toEqual([])
 })
+
+test("docs publishing is keyless and confined to the publish job", () => {
+  const docs = readFileSync(new URL("docs-build.yml", workflows), "utf8")
+  const { on, permissions, concurrency, jobs } = Bun.YAML.parse(docs) as {
+    on: { push?: { paths?: string[] }; pull_request?: { paths?: string[] } }
+    permissions: Record<string, string>
+    concurrency: { group?: string; queue?: string; "cancel-in-progress"?: boolean }
+    jobs: Record<
+      string,
+      {
+        if?: string
+        concurrency?: unknown
+        "runs-on"?: string
+        permissions?: Record<string, string>
+        steps?: Step[]
+      }
+    >
+  }
+  const tokenJobs = Object.entries(jobs)
+    .filter(([, job]) => "id-token" in (job.permissions ?? {}))
+    .map(([name]) => name)
+  expect(tokenJobs).toEqual(["publish"])
+  // Only the publish job may hold id-token; the workflow itself keeps read-only contents.
+  expect(permissions).toEqual({ contents: "read" })
+  expect(jobs.publish.permissions).toEqual({ contents: "read", "id-token": "write" })
+  // A stored Vercel credential would bypass the OIDC policy and never expire.
+  expect(docs).not.toMatch(/secrets\.VERCEL_/)
+  expect(jobs.publish["runs-on"]).toBe("ubuntu-24.04-8core-x64")
+  // The exchanged token reaches the CLI through the environment, never argv.
+  for (const step of jobs.publish.steps ?? []) expect(step.run ?? "").not.toMatch(/--token\b/)
+  const exchange = jobs.publish.steps?.find((step) => step.uses === "./.github/actions/vercel-oidc-token")
+  expect(exchange?.with?.["policy-id"]).toMatch(/^pol_[A-Za-z0-9][A-Za-z0-9-]{7,79}$/)
+  // Vercel must not build main from its Git integration; the workflow is the only publisher.
+  expect(JSON.parse(readFileSync(new URL("../../packages/kilo-docs/vercel.json", import.meta.url), "utf8"))).toEqual({
+    git: { deploymentEnabled: { main: false } },
+  })
+  // One production publish at a time, and a pull request run must never queue behind or evict a
+  // pending production publish: only main pushes and dispatches share the production group.
+  expect(concurrency.group).toContain("'production-vercel-docs'")
+  expect(concurrency.group).toContain("format('docs-build-{0}', github.run_id)")
+  expect(concurrency.queue).toBe("max")
+  expect(concurrency["cancel-in-progress"]).toBe(false)
+  expect(jobs.publish.concurrency).toBeUndefined()
+  // A re-run of a failed publish is allowed; the revision gate still skips superseded commits.
+  expect(jobs.publish.if).not.toContain("run_attempt")
+  // Root build inputs change the deployed site, so they must trigger and supersede a publish.
+  for (const input of ["package.json", "bun.lock", "turbo.json"]) {
+    expect(on.push?.paths).toContain(input)
+    expect(on.pull_request?.paths).toContain(input)
+  }
+  const revision = jobs.publish.steps?.find((step) => step.id === "revision")?.run ?? ""
+  expect(revision).toContain("package.json bun.lock turbo.json")
+})
