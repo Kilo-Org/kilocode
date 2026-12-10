@@ -13,7 +13,7 @@ import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../shared/browser-stream"
@@ -529,10 +529,6 @@ interface CommentReactionResultMessage {
   add: boolean
   success: boolean
   error?: string
-}
-
-interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
 }
 
 interface BrowserInspectionMessage {
