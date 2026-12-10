@@ -968,6 +968,10 @@ export const dict = {
   "settings.experimental.batch.description": "複数のツール呼び出しのバッチ処理を有効にする",
   "settings.experimental.imageGeneration.title": "画像生成",
   "settings.experimental.imageGeneration.description": "AI画像生成を有効にする",
+  "settings.agentBehaviour.delegation.title": "サブエージェントへの委任",
+  "settings.agentBehaviour.delegation.only_when_asked": "依頼された場合のみ",
+  "settings.agentBehaviour.delegation.auto": "自動",
+  "settings.agentBehaviour.delegation.prefer_parallel": "並列処理を優先",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "メインセッションと、そのタスクを担当するサブエージェント（ネストされたサブエージェントを含む）の間でボードを共有します。すべてのタスクで使うのではなく、並行して解決策を試す場合や、互いに補完し合う作業に使用してください。",

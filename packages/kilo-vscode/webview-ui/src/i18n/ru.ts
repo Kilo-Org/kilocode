@@ -970,6 +970,10 @@ export const dict = {
   "settings.experimental.batch.description": "Включить пакетную обработку вызовов инструментов",
   "settings.experimental.imageGeneration.title": "Генерация изображений",
   "settings.experimental.imageGeneration.description": "Включить генерацию изображений с помощью ИИ",
+  "settings.agentBehaviour.delegation.title": "Делегирование субагентам",
+  "settings.agentBehaviour.delegation.only_when_asked": "Только по запросу",
+  "settings.agentBehaviour.delegation.auto": "Автоматически",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Предпочитать параллельную работу",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Предоставьте общую доску основному сеансу и его подагентам, выполняющим задачи, включая вложенных подагентов. Используйте её для параллельных попыток найти решение или взаимодополняющей работы, а не для каждой задачи.",

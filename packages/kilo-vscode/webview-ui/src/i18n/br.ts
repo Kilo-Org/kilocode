@@ -979,6 +979,10 @@ export const dict = {
   "settings.experimental.batch.description": "Ativar processamento em lote de chamadas de ferramentas",
   "settings.experimental.imageGeneration.title": "Geração de imagens",
   "settings.experimental.imageGeneration.description": "Ativar geração de imagens por IA",
+  "settings.agentBehaviour.delegation.title": "Delegação a subagentes",
+  "settings.agentBehaviour.delegation.only_when_asked": "Somente quando solicitado",
+  "settings.agentBehaviour.delegation.auto": "Automático",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferir execução paralela",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Compartilhe um quadro entre uma sessão principal e seus subagentes de tarefas, incluindo subagentes aninhados. Use-o para tentativas de solução em paralelo ou trabalhos complementares, não para todas as tarefas.",

@@ -825,6 +825,10 @@ export const dict = {
     "Abilita l'indicizzazione semantica del codebase e il tool semantic_search. Richiede configurazione indicizzazione.",
   "settings.experimental.imageGeneration.title": "Generazione di immagini",
   "settings.experimental.imageGeneration.description": "Abilita la generazione di immagini con AI",
+  "settings.agentBehaviour.delegation.title": "Delega ai sottoagenti",
+  "settings.agentBehaviour.delegation.only_when_asked": "Solo su richiesta",
+  "settings.agentBehaviour.delegation.auto": "Automatico",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferisci il lavoro in parallelo",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Condividi una board tra una sessione principale e i suoi sotto-agenti incaricati dei task, inclusi quelli annidati. Usala per tentativi di soluzione in parallelo o attività complementari, non per ogni task.",

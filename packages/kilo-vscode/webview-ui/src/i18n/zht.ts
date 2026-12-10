@@ -890,6 +890,10 @@ export const dict = {
   "settings.experimental.batch.description": "啟用多個工具呼叫的批次處理",
   "settings.experimental.imageGeneration.title": "圖像生成",
   "settings.experimental.imageGeneration.description": "啟用 AI 圖像生成",
+  "settings.agentBehaviour.delegation.title": "委派給子代理程式",
+  "settings.agentBehaviour.delegation.only_when_asked": "僅在明確要求時",
+  "settings.agentBehaviour.delegation.auto": "自動",
+  "settings.agentBehaviour.delegation.prefer_parallel": "優先平行處理",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "讓主要工作階段與負責其任務的子代理共用看板，包括巢狀子代理。用於並行嘗試解決方案或進行相互補充的工作，而不是用於每一項任務。",

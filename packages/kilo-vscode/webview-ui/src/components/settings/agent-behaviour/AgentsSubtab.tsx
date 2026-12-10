@@ -30,6 +30,7 @@ import { MAX_IMPORT_SIZE, parseImport, type ImportError } from "./mode-io"
 type View = "list" | "create" | "edit"
 
 const DELIVERY_OPTIONS: Delivery[] = ["steer", "queue"]
+const delegationModes = ["only_when_asked", "auto", "prefer_parallel"] as const
 
 interface Option {
   value: string
@@ -106,6 +107,13 @@ const AgentsSubtab: Component<{ navigation?: number }> = (props) => {
   }
   const setSharedBoard = (checked: boolean) =>
     config.set(["shared_agent_board"], checked, config.source(["shared_agent_board"]) ?? "global")
+
+  const delegationPath = ["subagent_delegation"]
+  const delegation = () => {
+    const value =
+      config.value(delegationPath) ?? config.raw("project")?.subagent_delegation ?? config.raw("global")?.subagent_delegation
+    return delegationModes.find((mode) => mode === value) ?? "auto"
+  }
 
   const chooseDefault = (value: string) => {
     if (!value) {
@@ -311,6 +319,20 @@ const AgentsSubtab: Component<{ navigation?: number }> = (props) => {
             >
               {language.t("settings.agentBehaviour.pushFixes.title")}
             </Switch>
+          </SettingsRow>
+          <SettingsRow title={language.t("settings.agentBehaviour.delegation.title")}>
+            <Select
+              options={[...delegationModes]}
+              current={delegation()}
+              value={(mode) => mode}
+              label={(mode) => language.t(`settings.agentBehaviour.delegation.${mode}`)}
+              onSelect={(mode) => {
+                if (mode && mode !== delegation()) void config.set(delegationPath, mode)
+              }}
+              variant="secondary"
+              size="small"
+              triggerVariant="settings"
+            />
           </SettingsRow>
           <SettingsRow
             title={language.t("settings.agentBehaviour.sharedAgentBoard.title")}

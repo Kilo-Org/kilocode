@@ -990,6 +990,10 @@ export const dict = {
   "settings.experimental.batch.description": "Activer le traitement par lot d'appels d'outils",
   "settings.experimental.imageGeneration.title": "Génération d'images",
   "settings.experimental.imageGeneration.description": "Activer la génération d'images par IA",
+  "settings.agentBehaviour.delegation.title": "Délégation aux sous-agents",
+  "settings.agentBehaviour.delegation.only_when_asked": "Uniquement sur demande",
+  "settings.agentBehaviour.delegation.auto": "Automatique",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Privilégier le travail en parallèle",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Partagez un tableau entre une session principale et ses sous-agents chargés de tâches, y compris les sous-agents imbriqués. Utilisez-le pour des tentatives de résolution en parallèle ou des travaux complémentaires, pas pour toutes les tâches.",

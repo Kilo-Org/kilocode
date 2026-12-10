@@ -113,6 +113,7 @@ const AGENT_BEHAVIOUR_SUBTABS: Record<string, string> = {
   "settings.agentBehaviour.defaultAgent.title": "agents",
   "settings.agentBehaviour.sendWhileRunning.title": "agents",
   "settings.agentBehaviour.sharedAgentBoard.title": "agents",
+  "settings.agentBehaviour.delegation.title": "agents",
   "settings.agentBehaviour.claudeCompat.title": "rules",
   "settings.agentBehaviour.mcp.timeout.startup.title": "mcpServers",
   "settings.agentBehaviour.mcp.timeout.catalog.title": "mcpServers",

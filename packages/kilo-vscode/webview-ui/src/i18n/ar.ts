@@ -947,6 +947,10 @@ export const dict = {
   "settings.experimental.batch.description": "تمكين المعالجة الدفعية لاستدعاءات الأدوات",
   "settings.experimental.imageGeneration.title": "توليد الصور",
   "settings.experimental.imageGeneration.description": "تمكين توليد الصور بالذكاء الاصطناعي",
+  "settings.agentBehaviour.delegation.title": "تفويض المهام إلى الوكلاء الفرعيين",
+  "settings.agentBehaviour.delegation.only_when_asked": "عند الطلب فقط",
+  "settings.agentBehaviour.delegation.auto": "تلقائي",
+  "settings.agentBehaviour.delegation.prefer_parallel": "تفضيل التنفيذ المتوازي",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "شارك لوحة بين جلسة رئيسية ووكلائها الفرعيين المكلّفين بالمهام، بما يشمل الوكلاء الفرعيين المتداخلين. استخدمها لمحاولات حل متوازية أو أعمال متكاملة، وليس لكل مهمة.",

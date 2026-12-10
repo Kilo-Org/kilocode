@@ -962,6 +962,10 @@ export const dict = {
   "settings.experimental.batch.description": "Birden fazla araç çağrısının toplu işlenmesini etkinleştir",
   "settings.experimental.imageGeneration.title": "Görüntü oluşturma",
   "settings.experimental.imageGeneration.description": "AI görüntü oluşturmayı etkinleştir",
+  "settings.agentBehaviour.delegation.title": "Alt aracılara görev devri",
+  "settings.agentBehaviour.delegation.only_when_asked": "Yalnızca istendiğinde",
+  "settings.agentBehaviour.delegation.auto": "Otomatik",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Paralel çalışmayı tercih et",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Bir ana oturum ile görevlerini yürüten alt ajanları arasında, iç içe geçmiş alt ajanlar da dahil olmak üzere bir pano paylaşın. Her görev için değil, paralel çözüm denemeleri veya birbirini tamamlayan çalışmalar için kullanın.",
