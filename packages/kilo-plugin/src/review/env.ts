@@ -3,7 +3,7 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { TuiEvent } from "@opencode/schema/tui-event"
 import { Effect } from "effect"
 import { run } from "./exec"
-import { auth, github, githubRemote, type Github } from "./github"
+import { auth, github, githubRemote, githubRepo, type Github } from "./github"
 
 /** structural pick off of a slice of `ctx.vcs`
  * open to better ways of encoding this, but short-term, this is at least typesafe, if duplicative
@@ -15,6 +15,7 @@ export type Env = {
   readonly directory: string
   readonly vcs: VcsHandle
   readonly remote?: Github
+  readonly githubRepos: ReadonlySet<string>
 }
 
 const NOTICE = "GitHub CLI has no authenticated accounts. Run gh auth login to enable GitHub review context."
@@ -24,7 +25,11 @@ export const initEnv = Effect.fn("KiloReview.initEnv")(function* (ctx: Context, 
   const path = process.env.PATH
   const urls = yield* remotes(directory, path)
   const remote = yield* remoteFrom(directory, path, urls, bus)
-  return { location: ctx.location, directory, vcs: ctx.vcs, remote } satisfies Env
+  const githubRepos = new Set(urls.flatMap((url) => {
+    const repo = githubRepo(url)
+    return repo ? [repo] : []
+  }))
+  return { location: ctx.location, directory, vcs: ctx.vcs, remote, githubRepos } satisfies Env
 })
 
 const remotes = (directory: string, path: string | undefined) =>

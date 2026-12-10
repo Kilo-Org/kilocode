@@ -4,10 +4,12 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
 import { SessionEvent } from "@opencode/schema/session-event"
+import { TuiEvent } from "@opencode/schema/tui-event"
 import { Effect } from "effect"
 import { help, parseArgs } from "./args"
 import { initEnv } from "./env"
 import { initScope } from "./scope"
+import { resolvePolicySource } from "./policyText"
 import { generatePrompt } from "./prompt"
 
 export const name = "review"
@@ -37,8 +39,22 @@ export const Plugin = define({
             )
             const args = parseArgs(input.prompt.text, refs)
             if ("reason" in args) return yield* Effect.fail(new Error(args.reason))
-            const scope = yield* initScope(args, yield* env)
-            const text = generatePrompt(args, scope)
+            const resolved = yield* env
+            const scope = yield* initScope(args, resolved)
+            const policy = yield* resolvePolicySource({
+              directory: resolved.directory,
+              scope,
+              githubRepos: resolved.githubRepos,
+              localPolicy: args.localPolicy,
+            })
+            if (policy.kind === "none" && policy.reason) {
+              yield* bus.publish(TuiEvent.ToastShow, {
+                message: policy.reason,
+                variant: "warning",
+                duration: 10_000,
+              })
+            }
+            const text = generatePrompt({ args, scope, policy })
 
             yield* ctx.session
               .prompt({
