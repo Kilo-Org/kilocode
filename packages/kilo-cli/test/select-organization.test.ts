@@ -214,7 +214,11 @@ function setup() {
       state.policyMint
         ? state.policyMint
         : state.policyOrigin
-          ? async () => ({ access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: state.policyOrigin! })
+          ? async () => ({
+              access: "fixture-policy-token",
+              expiresAt: Date.now() + 60_000,
+              origin: state.policyOrigin!,
+            })
           : undefined,
   })
   const local: LocalAccount = {
