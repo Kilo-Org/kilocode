@@ -333,7 +333,7 @@ test("a cached org grant rejected with invalid_grant is evicted and falls back t
   let transientFailure = false
   state.policyMint = async (policy) => {
     if (transientFailure) throw new AccountError("Kilo policy mint temporarily unavailable")
-    if (policy.refresh === rejectGrant) throw new OAuthError(400, "invalid_grant")
+    if (policy.refresh === rejectGrant) throw new OAuthError(400, "invalid_grant", 0)
     return { access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin }
   }
   state.context = issuerContext({
