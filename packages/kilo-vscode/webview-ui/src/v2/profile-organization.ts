@@ -28,7 +28,8 @@ const sameOwner = (shown: ProfileData | undefined, owner: Owner) =>
 export type OrgSwitchState =
   | { kind: "idle" }
   | { kind: "switching"; id: number; target: string; email: string | undefined; version: string | undefined }
-  /** A refusal the user can retry: `origin` is the selection the account still shows. */
+  /** `organization.set` has already returned; post-RPC reconciliation is running and no longer cancellable. */
+  | { kind: "reconciling"; id: number; target: string; email: string | undefined; version: string | undefined }
   | {
       kind: "failed"
       target: string
@@ -157,9 +158,9 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   }
 
   // One organization switch: the picker's generation travels with the choice, so a concurrent switch rejects this
-  // stale one, and only the outcome of the account that made the request lands.
   const switchTo = async (organizationID: string | null) => {
-    if (host.disposed() || host.signingOut() || state().kind === "switching") return
+    const phase = state().kind
+    if (host.disposed() || host.signingOut() || phase === "switching" || phase === "reconciling") return
     const id = ++attempt
     const mine = new AbortController()
     controller = mine
@@ -180,6 +181,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     if (controller === mine) controller = undefined
     if (host.disposed() || id !== attempt) return
+    // `organization.set` has settled; leave the cancellable phase before running post-RPC reconciliation.
+    setState({ kind: "reconciling", id, ...correlation })
     // Reuse any refresh `provider.updated` already started for this switch; otherwise refresh once so refusals
     // and delayed server events still reconcile the shown account.
     try {
@@ -193,8 +196,6 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     settle({ id, ...correlation, refusal })
   }
-
-  // Cancels the in-flight switch: aborting the signal stops the pending loopback on the host, and bumping
   // the attempt drops any late result so the current account stays active and usable.
   const cancel = () => {
     if (state().kind !== "switching") return

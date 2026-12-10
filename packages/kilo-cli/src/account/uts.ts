@@ -287,6 +287,7 @@ export function client(
     device: ReturnType<typeof signer>,
     signal: AbortSignal,
     target: { scope: string; audience: string } = profileTarget,
+    finishDispatched = false,
   ) {
     const params = tokenParams(
       {
@@ -298,9 +299,11 @@ export function client(
       target,
     )
     const deadline = code.receivedAt + 45_000
-    const exchangeSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
+    const timeout = AbortSignal.timeout(Math.max(1, deadline - Date.now()))
+    const retrySignal = AbortSignal.any([signal, timeout])
+    const requestSignal = finishDispatched ? timeout : retrySignal
     // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-    return retryUnavailable(() => tokens(params, device, exchangeSignal, target), deadline, exchangeSignal, wait)
+    return retryUnavailable(() => tokens(params, device, requestSignal, target), deadline, retrySignal, wait)
   }
 
   async function acquirePolicy(
@@ -314,7 +317,10 @@ export function client(
     const device = signer(grant.key)
     const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
     if (!code) throw new AccountError("Kilo callback listener unavailable")
-    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget)
+    signal.throwIfAborted()
+    // Once /token is dispatched, let the exchange complete on its own deadline even if the caller cancels,
+    // so any issued refresh grant reaches `receive` and is journaled and revoked instead of leaking.
+    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget, true)
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined

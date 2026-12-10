@@ -131,6 +131,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let activeRefresh: Promise<void> | undefined
   let statusRefreshEpoch = 0
   let postSwitchRefresh: number | undefined
+  let pendingStatusRefresh = false
   let visibility = 0
   let visible = false
   let watchingOffer = false
@@ -235,6 +236,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
     // An explicit refresh owns publication over every probe dispatched before it.
     if (manual) applied = ++observation
     const run = (async () => {
+      let followUp = false
       try {
         const { next, current } = await readSnapshot()
         if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
@@ -245,7 +247,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
           refreshing = undefined
           activeRefresh = undefined
         }
-        if (postSwitchRefresh === read) postSwitchRefresh = undefined
+        if (postSwitchRefresh === read) {
+          postSwitchRefresh = undefined
+          followUp = pendingStatusRefresh
+          pendingStatusRefresh = false
+        }
+      }
+      if (followUp && !disposed && !signingOut && auth() === phase) {
+        // Re-check once after the post-switch refresh finishes: same-switch events become a no-op,
+        // while a newer external account change triggers one clean follow-up refresh.
+        const current = await authStatus().catch(() => undefined)
+        if (!current || disposed || signingOut || auth() !== phase) return
+        noteIssuer(current)
+        await applyAccountStatus(current)
       }
     })()
     activeRefresh = run
@@ -264,12 +278,14 @@ export function createProfile(v2: V2 = useV2()): Profile {
       return
     }
     if (action === "clear") publish(null)
-    if (action === "refresh" && postSwitchRefresh !== undefined && refreshing === postSwitchRefresh) return
+    if (action === "refresh" && postSwitchRefresh !== undefined && refreshing === postSwitchRefresh) {
+      pendingStatusRefresh = true
+      return
+    }
     ++statusRefreshEpoch
     loadUsage(true)
     return refresh()
   }
-
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return

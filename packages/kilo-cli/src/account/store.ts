@@ -12,20 +12,11 @@ import { keyring, nativeKeyring, selectCustody } from "./keyring"
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({
-    phase: z.literal("active"),
-    grant: Grant,
-    policy: PolicyGrant.optional(),
-    policies: z.array(PolicyGrant).optional(),
-  }),
-  z.strictObject({
-    phase: z.literal("revoking"),
-    refresh: RefreshToken,
-    policy: PolicyGrant.optional(),
-    policies: z.array(PolicyGrant).optional(),
-  }),
+  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
+  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
 ])
 type Record = z.infer<typeof Record>
+export const MAX_CACHED_POLICIES = 16
 const Handle = z.string().uuid()
 const Backend = z.literal(["keyring", "file", "mac-keychain", "windows-credential-manager"])
 type Backend = z.infer<typeof Backend>
@@ -53,6 +44,12 @@ const Revocations = z.array(
     publication_version: z.string().nullable(),
   }),
 )
+const CachedPolicyRow = z.object({
+  org: z.uuid(),
+  sid: Handle,
+  sub: z.string().min(1),
+  backend: Backend,
+})
 export type PolicyRecovery = "complete" | "incomplete" | "missing"
 export type PolicyRevocations = {
   grants: { sid: string; refresh: string }[]
@@ -173,6 +170,7 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS retired (handle TEXT PRIMARY KEY, confirmed INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0) STRICT;" +
         "CREATE TABLE IF NOT EXISTS mac_keychain_items (handle TEXT PRIMARY KEY, reference BLOB) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -311,7 +309,10 @@ function credentialStore(
         backend,
         legacyCleanup ? JSON.stringify(legacyCleanup) : null,
       ])
-      if (verified !== undefined) metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+      if (verified !== undefined) {
+        metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
+        metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
+      }
       metadata.run("DELETE FROM retired WHERE handle = ?", [next])
       // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
       return previous.handle ? { handle: previous.handle, backend: previous.backend } : undefined
@@ -326,6 +327,7 @@ function credentialStore(
   const retire = metadata.transaction(forgetRetired)
   const clearPointer = metadata.transaction((handle: string | null, backend: Backend) => {
     metadata.run("UPDATE account SET handle = NULL, revoking = 0, legacy_cleanup = NULL WHERE id = 1")
+    metadata.run("DELETE FROM policy_cache")
     if (handle) forgetRetired(handle, backend)
   })
 
@@ -346,6 +348,7 @@ function credentialStore(
       "INSERT INTO retired (handle, confirmed, backend) SELECT handle, 0, backend FROM policy_revocations WHERE handle = ?",
       [sid],
     )
+    metadata.run("DELETE FROM policy_cache WHERE sid = ?", [sid])
     return metadata.run("DELETE FROM policy_revocations WHERE handle = ?", [sid]).changes !== 0
   })
 
@@ -375,6 +378,30 @@ function credentialStore(
       })
   }
 
+  async function rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
+    const { sid, refresh } = policy
+    // The credential journal uses short metadata writes, independent of the lifetime account lock, so an
+    // in-flight browser authorization can journal its grant before any publish attempts the store lock.
+    using journal = openDatabase(metadataPath, { readwrite: true, create: false })
+    journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
+    const backend = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const inserted = journal.run(
+      "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
+      [sid, backend, publicationVersion ?? null],
+    ).changes
+    const item = factoryFor(journal)(backend)(env, sid)
+    if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+    journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
+  }
+
+  function nextCacheTimestamp() {
+    const now = Date.now()
+    const latest = metadata
+      .query<{ used_at: number | null }, []>("SELECT MAX(used_at) AS used_at FROM policy_cache")
+      .get()?.used_at
+    return latest !== null && latest !== undefined && latest >= now ? latest + 1 : now
+  }
+
   return {
     async metadata(): Promise<AccountMetadata> {
       return decodeMetadata(pointer.get())
@@ -386,60 +413,89 @@ function credentialStore(
       if (!metadata.run("UPDATE account SET revoking = 1 WHERE id = 1 AND handle IS NOT NULL").changes)
         throw new AccountError("Kilo account credential is missing")
     },
-    async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
-      const { sid, refresh } = policy
-      // The credential journal uses short metadata writes, independent of the lifetime account lock, so an
-      // in-flight browser authorization can journal its grant before any publish attempts the store lock.
-      using journal = openDatabase(metadataPath, { readwrite: true, create: false })
-      journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
-      const backend = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
-      const inserted = journal.run(
-        "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
-        [sid, backend, publicationVersion ?? null],
-      ).changes
-      const item = factoryFor(journal)(backend)(env, sid)
-      if (inserted || (await item.read()) !== refresh) await item.write(refresh)
-      journal.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [sid])
-    },
+    rememberPolicy,
     async acknowledgePolicy(sid: string) {
       const backend = Revocations.parse(
         metadata.query("SELECT * FROM policy_revocations WHERE handle = ?").all(sid),
       ).at(0)?.backend
       if (acknowledge(sid) && backend) await cleanup(sid, backend, false).catch(() => undefined)
     },
+    async cachePolicy(policy: PolicyGrant) {
+      await rememberPolicy(policy)
+      const storedBackend = Revocations.parse(
+        metadata.query("SELECT * FROM policy_revocations WHERE handle = ?").all(policy.sid),
+      ).at(0)?.backend
+      const backend = storedBackend ?? Metadata.parse(pointer.get()).backend
+      const usedAt = nextCacheTimestamp()
+      metadata.run(
+        "INSERT INTO policy_cache (org, sid, sub, backend, used_at) VALUES (?, ?, ?, ?, ?) " +
+          "ON CONFLICT(org) DO UPDATE SET sid = excluded.sid, sub = excluded.sub, backend = excluded.backend, used_at = excluded.used_at",
+        [policy.org, policy.sid, policy.sub, backend, usedAt],
+      )
+      // Evict least-recently-used entries past the cap; their sids remain in policy_revocations for retirement.
+      const extra = metadata
+        .query<{ sid: string }, [string, number]>(
+          "SELECT sid FROM policy_cache WHERE sid <> ? ORDER BY used_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+        )
+        .all(policy.sid, MAX_CACHED_POLICIES - 1)
+      for (const { sid } of extra) {
+        metadata.run("DELETE FROM policy_cache WHERE sid = ?", [sid])
+      }
+    },
+    async cachedPolicy(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined> {
+      const row = CachedPolicyRow.safeParse(
+        metadata.query("SELECT org, sid, sub, backend FROM policy_cache WHERE org = ? AND sub = ?").get(org, grant.sub),
+      ).data
+      if (!row) return undefined
+      const raw = await factory(row.backend)(env, row.sid).read(signal)
+      const parsed = PolicyGrant.safeParse({ org: row.org, sub: grant.sub, sid: row.sid, refresh: raw, key: grant.key })
+      if (!parsed.success) {
+        metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [row.org, row.sid])
+        return undefined
+      }
+      metadata.run("UPDATE policy_cache SET used_at = ? WHERE org = ? AND sid = ?", [
+        nextCacheTimestamp(),
+        row.org,
+        row.sid,
+      ])
+      return parsed.data
+    },
+    async evictPolicy(org: string, sid: string) {
+      metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])
+      metadata.run("UPDATE policy_revocations SET publication_version = NULL WHERE handle = ?", [sid])
+    },
     async policyRevocations(
       signal: AbortSignal,
-      options?: {
-        fallback?: PolicyGrant
-        fallbacks?: PolicyGrant[]
-        except?: string
-        keep?: string[]
-        retiring?: boolean
-      },
+      options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
     ): Promise<PolicyRevocations> {
-      const { fallback, fallbacks, except, keep, retiring } = options ?? {}
+      const { fallback, except, retiring } = options ?? {}
       const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
       const grants: PolicyRevocations["grants"] = []
       let recovery: PolicyRecovery = "complete"
       let failed = false
-      const keepSet = new Set(keep ?? [])
-      let actives: PolicyGrant[] = []
-      for (const item of [...(fallback ? [fallback] : []), ...(fallbacks ?? [])]) {
-        if (!actives.some((entry) => entry.sid === item.sid)) actives.push(item)
-      }
-      const version = retiring ? Metadata.parse(pointer.get()).handle : null
+      let active = fallback
+      const live = Metadata.parse(pointer.get())
+      const version = retiring ? live.handle : null
+      const cachedSids =
+        retiring && live.verified_sub !== null
+          ? new Set(
+              metadata
+                .query<{ sid: string }, [string]>("SELECT sid FROM policy_cache WHERE sub = ?")
+                .all(live.verified_sub)
+                .map((row) => row.sid),
+            )
+          : undefined
       for (const { handle, backend, stored, publication_version } of pending) {
-        if (keepSet.has(handle)) {
-          actives = actives.filter((entry) => entry.sid !== handle)
+        // Cached per-org grants survive retirement sweeps; sign-out (retiring falsy) revokes them all.
+        if (cachedSids?.has(handle)) {
+          if (handle === active?.sid) active = undefined
           continue
         }
         // A grant can still be published only by the account generation that began its acquisition.
         if (handle === except || (version !== null && publication_version === version)) continue
-        const activeIndex = actives.findIndex((entry) => entry.sid === handle)
-        if (activeIndex >= 0) {
-          const active = actives[activeIndex]!
-          actives.splice(activeIndex, 1)
+        if (handle === active?.sid) {
           grants.push({ sid: active.sid, refresh: active.refresh })
+          active = undefined
           continue
         }
         try {
@@ -453,7 +509,7 @@ function credentialStore(
           failed = true
         }
       }
-      for (const active of actives) grants.push({ sid: active.sid, refresh: active.refresh })
+      if (active) grants.push({ sid: active.sid, refresh: active.refresh })
       return { grants, recovery, failed }
     },
     async read(signal?: AbortSignal) {
@@ -474,7 +530,6 @@ function credentialStore(
           phase: "revoking" as const,
           refresh: record.data.grant.refresh,
           ...(record.data.phase === "active" && record.data.policy ? { policy: record.data.policy } : {}),
-          ...(record.data.phase === "active" && record.data.policies ? { policies: record.data.policies } : {}),
         }
       return record.data
     },

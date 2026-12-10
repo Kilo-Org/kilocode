@@ -92,6 +92,9 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     policyOrg: undefined as string | undefined,
     expected: undefined as string | undefined,
     detail: undefined as string | undefined,
+    holdAfterCommit: undefined as
+      | { committed: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> }
+      | undefined,
     hits: [] as { path: string; authorization: string | null }[],
   }
   const server = Bun.serve({
@@ -168,6 +171,10 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
         throw Object.assign(new Error("locked"), { reason: "denied", detail: "organization_locked" })
       state.org = org
       state.version = `v-${org ?? "personal"}`
+      if (state.holdAfterCommit) {
+        state.holdAfterCommit.committed.resolve()
+        await state.holdAfterCommit.release.promise
+      }
       return {
         organization: org,
         accountVersion: state.version,
@@ -272,6 +279,30 @@ describe("managed organizations", () => {
     ),
   )
 
+  it.live("interrupting organization.set after durable commit still publishes the account change and reloads the catalog", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { rpc, directory } = yield* site.start
+        const catalogHits = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const before = catalogHits()
+        let changes = 0
+        const unsubscribe = KiloGatewayAccounts.subscribe(directory, () => changes++)
+        // Hold setOrganization right after the durable commit so interruption deterministically races post-commit.
+        const hold = { committed: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() }
+        site.state.holdAfterCommit = hold
+        const fiber = yield* Effect.forkChild(rpc["organization.set"]({ organizationID: orgB }))
+        yield* Effect.promise(() => hold.committed.promise)
+        yield* Fiber.interrupt(fiber)
+        hold.release.resolve()
+        unsubscribe()
+        expect(site.state.org).toBe(orgB)
+        expect(changes).toBeGreaterThan(0)
+        expect(catalogHits()).toBeGreaterThan(before)
+        const found = yield* KiloGatewayAccounts.read(directory)
+        expect(found).toMatchObject({ state: "signed_in", account: { organizationID: orgB, key: `v-${orgB}` } })
+      }),
+    ),
+  )
   it.live("a locked organization refuses personal and another organization through the RPC", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {

@@ -105,32 +105,22 @@ class MemoryStore implements AccountStore {
 
   async policyRevocations(
     _signal: AbortSignal,
-    options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
   ) {
     const grants: { sid: string; refresh: string }[] = []
-    const keep = new Set(options?.keep ?? [])
-    let actives: PolicyGrant[] = []
-    for (const item of [...(options?.fallback ? [options.fallback] : []), ...(options?.fallbacks ?? [])]) {
-      if (!actives.some((entry) => entry.sid === item.sid)) actives.push(item)
-    }
+    let active = options?.fallback
     for (const [sid, entry] of this.policies) {
-      if (keep.has(sid)) {
-        actives = actives.filter((item) => item.sid !== sid)
-        continue
-      }
       if (sid === options?.except) continue
       if (options?.retiring && entry.publicationVersion !== undefined && entry.publicationVersion === this.pointer)
         continue
-      const index = actives.findIndex((item) => item.sid === sid)
-      if (index >= 0) {
-        const active = actives[index]!
-        actives.splice(index, 1)
-        grants.push({ sid: active.sid, refresh: active.refresh })
+      if (sid === active?.sid) {
+        grants.push(active)
+        active = undefined
         continue
       }
       grants.push({ sid, refresh: entry.refresh })
     }
-    for (const active of actives) grants.push({ sid: active.sid, refresh: active.refresh })
+    if (active) grants.push(active)
     return { grants, recovery: "complete" as const, failed: false }
   }
 
@@ -142,7 +132,6 @@ class MemoryStore implements AccountStore {
         phase: "revoking" as const,
         refresh: this.record.grant.refresh,
         ...(this.record.phase === "active" && this.record.policy ? { policy: this.record.policy } : {}),
-        ...(this.record.phase === "active" && this.record.policies ? { policies: this.record.policies } : {}),
       }
     return this.record
   }

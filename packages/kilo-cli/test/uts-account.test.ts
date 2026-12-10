@@ -1212,3 +1212,53 @@ test("a loopback refusal for an organization keeps its blocked reason", async ()
     /could not authorize this account for the selected organization/,
   )
 })
+
+test("acquirePolicy lets an already-dispatched /token exchange finish on cancel so receive can journal and revoke it", async () => {
+  const auth = Promise.withResolvers<URL>()
+  const tokenStarted = Promise.withResolvers<void>()
+  const finishToken = Promise.withResolvers<void>()
+  const cancel = new AbortController()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      tokenStarted.resolve()
+      await finishToken.promise
+      expect(request.signal.aborted).toBe(false)
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+        refresh: policyGrant.refresh,
+      })
+    }),
+  )
+  const received: PolicyGrant[] = []
+  const session = oauth.acquirePolicy(
+    orgId,
+    grant,
+    () => {},
+    async (url) => {
+      auth.resolve(new URL(url))
+    },
+    cancel.signal,
+    async (policy) => {
+      received.push(policy)
+      cancel.signal.throwIfAborted()
+    },
+  )
+  void session.catch(() => {})
+  const authorize = await auth.promise
+  const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+  callback.searchParams.set("code", "policy_code")
+  callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+  callback.searchParams.set("iss", issuer)
+  expect((await fetch(callback)).status).toBe(200)
+  await tokenStarted.promise
+  // User cancels after /token has already been dispatched: the exchange completes and hands the grant to receive.
+  cancel.abort()
+  finishToken.resolve()
+  await expect(session).rejects.toThrow()
+  expect(received).toEqual([policyGrant])
+})

@@ -154,10 +154,14 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     return phase
   })
 
-  // While approval is pending the current account stays active; the pending row names the wait and offers Cancel.
+  // While approval is pending the current account stays active; the pending card names the wait and offers Cancel.
   const orgSwitching = createMemo(() => {
     const phase = props.profile.orgSwitch()
     return phase.kind === "switching" ? phase : undefined
+  })
+  const orgBusy = createMemo(() => {
+    const kind = props.profile.orgSwitch().kind
+    return kind === "switching" || kind === "reconciling"
   })
 
   // A committed switch keeps saying what still needs attention, with no Retry that would repeat the mutation.
@@ -455,28 +459,30 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     variant="secondary"
                     size="small"
                     triggerVariant="settings"
-                    disabled={props.profile.orgSwitch().kind === "switching" || props.profile.signingOut()}
+                    disabled={orgBusy() || props.profile.signingOut()}
                   />
-                  <Show when={orgSwitching()}>
-                    <div style={{ display: "flex", "align-items": "center", gap: "8px", "margin-top": "8px" }}>
-                      <p
-                        role="status"
-                        style={{
-                          "font-size": "var(--kilo-font-size-13)",
-                          color: "var(--vscode-descriptionForeground)",
-                          margin: 0,
-                        }}
-                      >
-                        {language.t("profile.organization.waiting")}
-                      </p>
-                      <Button variant="ghost" size="small" onClick={() => props.profile.cancelOrganization()}>
-                        {language.t("common.cancel")}
-                      </Button>
-                    </div>
-                  </Show>
                 </Card>
               </Show>
 
+              <Show when={orgSwitching()}>
+                <Card>
+                  <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
+                    <p
+                      role="status"
+                      style={{
+                        "font-size": "var(--kilo-font-size-13)",
+                        color: "var(--vscode-descriptionForeground)",
+                        margin: 0,
+                      }}
+                    >
+                      {language.t("profile.organization.waiting")}
+                    </p>
+                    <Button variant="ghost" size="small" onClick={() => props.profile.cancelOrganization()}>
+                      {language.t("common.cancel")}
+                    </Button>
+                  </div>
+                </Card>
+              </Show>
               <Show when={orgFailure()}>
                 {(phase) => (
                   <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>

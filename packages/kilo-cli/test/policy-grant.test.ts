@@ -3,18 +3,18 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
+import { MAX_CACHED_POLICIES, drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import { PolicyGrant, type Environment, type Grant } from "../src/account/uts"
 
 const signal = new AbortController().signal
 
-function grantFor(): Grant {
+function grantFor(sub = "fixture-subject"): Grant {
   const sid = randomUUID()
   const refresh =
     "kilo_rt_" +
     Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
     randomBytes(32).toString("base64url")
-  return { sub: "fixture-subject", sid, key: "fixture-device-key", refresh }
+  return { sub, sid, key: "fixture-device-key", refresh }
 }
 
 function memoryKeyring() {
@@ -112,45 +112,77 @@ test("a journaled policy whose stored refresh vanished reports missing recovery"
   }
 })
 
-test("policyRevocations preserves kept cached grants, merges fallbacks, and fenceRevocation preserves cached policies", async () => {
+test("policy cache stores grants outside the live record, enforces LRU cap, clears on replacement, and revokes all on sign-out", async () => {
   const parent = await mkdtemp(join(tmpdir(), "kilo-policy-cache-"))
   const dir = join(parent, "account")
   const keys = memoryKeyring()
-  const grant = grantFor()
-  const policyA = { ...grantFor(), org: randomUUID() }
-  const policyB = { ...grantFor(), org: randomUUID() }
-  const orphan = { ...grantFor(), org: randomUUID() }
+  const grant = grantFor("sub-a")
+  const policyA = { ...grantFor("sub-a"), org: randomUUID() }
+  const policyB = { ...grantFor("sub-a"), org: randomUUID() }
+  const orphan = { ...grantFor("sub-a"), org: randomUUID() }
   try {
     await withAccountStore(
       dir,
       "development",
       async (store) => {
-        await store.write({ phase: "active", grant, policy: policyA, policies: [policyA, policyB] })
-        await store.rememberPolicy(policyA)
-        await store.rememberPolicy(policyB)
+        const handle = await store.write({ phase: "active", grant, policy: policyA })
+        await store.cachePolicy(policyA)
+        await store.cachePolicy(policyB)
         await store.rememberPolicy(orphan)
 
-        // Retiring with keep preserves cached per-org grants and returns only orphaned grants.
-        const retiring = await store.policyRevocations(signal, {
-          except: policyA.sid,
-          keep: [policyA.sid, policyB.sid],
-          retiring: true,
-        })
+        // Live record stays backwards-compatible (no `policies` array) while cached grants live in per-sid entries.
+        const rawLive = JSON.parse(keys.items.get("development:" + handle) ?? "{}") as Record<string, unknown>
+        expect("policies" in rawLive).toBe(false)
+        expect(keys.items.get("development:" + policyA.sid)).toBe(policyA.refresh)
+        expect(keys.items.get("development:" + policyB.sid)).toBe(policyB.refresh)
+        expect(await store.cachedPolicy(policyB.org, grant, signal)).toEqual(policyB)
+
+        // Retiring preserves cached per-org grants and returns only orphaned grants.
+        const retiring = await store.policyRevocations(signal, { except: policyA.sid, retiring: true })
         expect(retiring.grants).toEqual([{ sid: orphan.sid, refresh: orphan.refresh }])
 
-        // Sign-out without keep returns every journaled + fallback grant once.
-        keys.items.delete("development:" + policyB.sid)
-        const signOut = await store.policyRevocations(signal, { fallbacks: [policyA, policyB] })
-        expect(signOut.grants.map((item) => item.sid).sort()).toEqual([orphan.sid, policyA.sid, policyB.sid].sort())
+        // evictPolicy removes only the evicted entry without rotating the live handle or downgrading the live record.
+        const beforeEvict = (await store.metadata()).handle
+        await store.evictPolicy(policyB.org, policyB.sid)
+        expect((await store.metadata()).handle).toBe(beforeEvict)
+        expect(await store.cachedPolicy(policyB.org, grant, signal)).toBeUndefined()
+        expect(await store.read(signal)).toEqual({ phase: "active", grant, policy: policyA })
+        expect(
+          (await store.policyRevocations(signal, { except: policyA.sid, retiring: true })).grants
+            .map((g) => g.sid)
+            .sort(),
+        ).toEqual([orphan.sid, policyB.sid].sort())
+        await store.acknowledgePolicy(orphan.sid)
+        await store.acknowledgePolicy(policyB.sid)
 
-        // Fencing revocation keeps cached policies readable so resumed logout revokes them all.
-        await store.fenceRevocation()
-        expect(await store.read(signal)).toEqual({
-          phase: "revoking",
-          refresh: grant.refresh,
-          policy: policyA,
-          policies: [policyA, policyB],
-        })
+        // Bounded LRU cap: inserting MAX_CACHED_POLICIES + 1 evicts the least-recently-used entry for retirement.
+        const batch: PolicyGrant[] = [policyA]
+        for (let i = 1; i < MAX_CACHED_POLICIES; i++) {
+          const next = { ...grantFor("sub-a"), org: randomUUID() }
+          await store.cachePolicy(next)
+          batch.push(next)
+        }
+        // Touch policyA via cachedPolicy so batch[1] becomes the least-recently-used entry.
+        expect(await store.cachedPolicy(policyA.org, grant, signal)).toEqual(policyA)
+        const overflow = { ...grantFor("sub-a"), org: randomUUID() }
+        await store.cachePolicy(overflow)
+        expect(await store.cachedPolicy(policyA.org, grant, signal)).toEqual(policyA)
+        expect(await store.cachedPolicy(batch[1]!.org, grant, signal)).toBeUndefined()
+        expect((await store.policyRevocations(signal, { except: policyA.sid, retiring: true })).grants).toEqual([
+          { sid: batch[1]!.sid, refresh: batch[1]!.refresh },
+        ])
+
+        // Sign-out (no retiring flag) returns EVERY cached and journaled policy grant.
+        const signOut = await store.policyRevocations(signal, { fallback: policyA })
+        expect(signOut.grants.length).toBe(MAX_CACHED_POLICIES + 1)
+        expect(signOut.grants.map((g) => g.sid)).toContain(policyA.sid)
+        expect(signOut.grants.map((g) => g.sid)).toContain(overflow.sid)
+
+        // Account replacement clears the prior subject's policy_cache so another account cannot reuse its grants.
+        const other = grantFor("sub-b")
+        await store.write({ phase: "active", grant: other })
+        expect(await store.cachedPolicy(policyA.org, other, signal)).toBeUndefined()
+        expect((await store.policyRevocations(signal, { retiring: true })).grants.length).toBe(MAX_CACHED_POLICIES + 1)
       },
       keys.factory,
     )

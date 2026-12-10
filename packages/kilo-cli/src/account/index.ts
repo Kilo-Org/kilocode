@@ -11,7 +11,6 @@ import {
   type ManagedOrganizationInteraction,
   type ManagedSetOrganizationResult,
 } from "./managed"
-import { cachedPolicies } from "./managed-shared"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
@@ -154,35 +153,26 @@ export async function runAccount(args: string[], binary: string, services: Accou
 
       async function signOut() {
         if (!record) {
-          await drainPolicies([])
+          await drainPolicies(undefined)
           await store.clear(signal)
         } else if (record.phase === "enrolling") {
-          await drainPolicies([])
+          await drainPolicies(undefined)
           await store.clear(signal, "enrollment_abandoned")
         } else {
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
           const policy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
-          const policies = cachedPolicies(record)
           if (record.phase !== "revoking")
-            await store.write(
-              {
-                phase: "revoking",
-                refresh,
-                ...(policy ? { policy } : {}),
-                ...(policies.length ? { policies } : {}),
-              },
-              signal,
-            )
+            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
           await oauth.revoke(refresh, signal)
-          await drainPolicies(policies)
+          await drainPolicies(policy)
           await store.clear(signal, "issuer_revoked")
         }
         console.log("Signed out of the Kilo personal account")
         return 0
       }
 
-      async function drainPolicies(fallbacks: PolicyGrant[]) {
-        const pending = await store.policyRevocations(signal, { fallbacks })
+      async function drainPolicies(fallback: PolicyGrant | undefined) {
+        const pending = await store.policyRevocations(signal, { fallback })
         let failed = pending.failed
         for (const { refresh, sid } of pending.grants) {
           try {
