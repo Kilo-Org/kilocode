@@ -11,7 +11,7 @@ import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../../../../src/shared/browser-stream"
@@ -565,9 +565,7 @@ export interface AgentManagerWorktreeDiffLoadingMessage {
 /** Source-level diff notice. */
 export type DiffViewerNotice = "snapshots-disabled"
 
-export interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
-}
+export type { BrowserStateMessage }
 
 export interface BrowserInspectionMessage {
   type: "agentManager.browserInspection"

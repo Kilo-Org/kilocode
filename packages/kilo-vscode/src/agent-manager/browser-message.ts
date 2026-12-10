@@ -140,9 +140,10 @@ export function handleBrowserMessage(message: AgentManagerInMessage, deps: Depen
   return true
 }
 
-export function browserMessage(state: BrowserState): AgentManagerOutMessage {
+export function browserMessage(state: BrowserState, reveal = false): AgentManagerOutMessage {
   return {
     type: "agentManager.browserState",
+    reveal,
     ...browserStatePayload(state),
   }
 }
