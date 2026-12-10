@@ -1338,6 +1338,177 @@ describe("KiloGatewayPlugin", () => {
       ),
   )
 
+  it.live("aliases the legacy instant variant to a toggle off control", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => fixture()),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url, KILO_API_KEY: "token" }, () =>
+          Effect.gen(function* () {
+            const toggle = [{ type: "toggle" }]
+            backend.state.models = {
+              data: [
+                // The public shape of a toggle model: the legacy picker offered `instant` / `thinking`, while v2
+                // derives the toggle pair from `reasoning_options` as `none` / `thinking`.
+                {
+                  id: "nvidia/nemotron-3.5-super-vl:free",
+                  name: "Public toggle shape",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    variants: {
+                      instant: { reasoning: { enabled: false, effort: "none" } },
+                      thinking: { reasoning: { enabled: true, effort: "high" } },
+                    },
+                    reasoning_options: toggle,
+                  },
+                },
+                // A stored `instant` from an older picker must still work when the legacy variants are gone.
+                {
+                  id: "test/toggle-only",
+                  name: "Toggle without legacy variants",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { reasoning_options: toggle },
+                },
+                // Without `reasoning_options`, the legacy variants stay as they are: no toggle, no alias.
+                {
+                  id: "test/custom-instant",
+                  name: "Custom instant",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    variants: {
+                      instant: { reasoning: { enabled: false, effort: "none" }, verbosity: "low" },
+                      thinking: { reasoning: { enabled: true, effort: "high" } },
+                    },
+                  },
+                },
+                // An effort `none` is not a toggle off control, so it must not create an `instant` alias.
+                {
+                  id: "test/effort-none",
+                  name: "Effort without toggle",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { reasoning_options: [{ type: "effort", values: ["none", "low"] }] },
+                },
+                // OpenAI Responses has no toggle branch. The full resolve has an effort `none`, but the toggle-only
+                // resolve is empty, so `instant` stays unavailable.
+                {
+                  id: "test/mixed-openai",
+                  name: "Mixed effort and toggle",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    ai_sdk_provider: "openai",
+                    reasoning_options: [{ type: "effort", values: ["low", "high", "none"] }, ...toggle],
+                  },
+                },
+                // OpenRouter has a toggle branch, so the alias copies its off control, not the effort `none`.
+                {
+                  id: "test/mixed-openrouter",
+                  name: "Mixed effort and toggle",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    ai_sdk_provider: "openrouter",
+                    reasoning_options: [{ type: "effort", values: ["none", "low"] }, ...toggle],
+                  },
+                },
+              ],
+            }
+            const host = yield* addPlugin()
+            const models = yield* Model.Service
+            const hooks = yield* PluginHooks.Service
+            const session = yield* host.session.create({ title: "instant alias" })
+            const variantsOf = (id: string) =>
+              Effect.map(models.get(kilo, Model.ID.make(id)), (model) => model?.variants.map((variant) => variant.id))
+
+            expect(yield* variantsOf("nvidia/nemotron-3.5-super-vl:free")).toEqual([
+              Model.VariantID.make("none"),
+              Model.VariantID.make("thinking"),
+              Model.VariantID.make("instant"),
+            ])
+            expect(yield* variantsOf("test/toggle-only")).toEqual([
+              Model.VariantID.make("none"),
+              Model.VariantID.make("thinking"),
+              Model.VariantID.make("instant"),
+            ])
+            expect(yield* variantsOf("test/custom-instant")).toEqual([
+              Model.VariantID.make("instant"),
+              Model.VariantID.make("thinking"),
+            ])
+            expect(yield* variantsOf("test/effort-none")).toEqual([
+              Model.VariantID.make("none"),
+              Model.VariantID.make("low"),
+            ])
+            expect(yield* variantsOf("test/mixed-openai")).toEqual([
+              Model.VariantID.make("low"),
+              Model.VariantID.make("high"),
+              Model.VariantID.make("none"),
+            ])
+            expect(yield* variantsOf("test/mixed-openrouter")).toEqual([
+              Model.VariantID.make("none"),
+              Model.VariantID.make("low"),
+              Model.VariantID.make("instant"),
+            ])
+            const customInstant = (yield* models.get(kilo, Model.ID.make("test/custom-instant")))?.variants.find(
+              (variant) => variant.id === Model.VariantID.make("instant"),
+            )
+            expect(customInstant?.settings).toEqual({ reasoning: { enabled: false, effort: "none" }, verbosity: "low" })
+            const mixedInstant = (yield* models.get(kilo, Model.ID.make("test/mixed-openrouter")))?.variants.find(
+              (variant) => variant.id === Model.VariantID.make("instant"),
+            )
+            expect(mixedInstant?.settings).toEqual({ reasoning: { enabled: false } })
+
+            yield* Effect.gen(function* () {
+              const resolver = yield* ModelResolver.Service
+              const request = (id: string, variant: string) =>
+                Effect.gen(function* () {
+                  const resolved = yield* resolver.resolve({
+                    providerID: kilo,
+                    id: Model.ID.make(id),
+                    variant: Model.VariantID.make(variant),
+                  })
+                  expect(resolved).toBeDefined()
+                  const context = yield* hooks.trigger("session", "context", {
+                    sessionID: session.id,
+                    agent: Agent.ID.make("code"),
+                    model: resolved!.ref,
+                    system: [],
+                    messages: [],
+                    tools: {},
+                    options: {},
+                  })
+                  return yield* compileRequest(
+                    ai.request({ model: resolved!.model, prompt: "Hello", providerOptions: context.options }),
+                  )
+                })
+              const off = { reasoning: { enabled: false } }
+              const on = { reasoning: { enabled: true } }
+              for (const id of ["nvidia/nemotron-3.5-super-vl:free", "test/toggle-only"]) {
+                expect((yield* request(id, "instant")).body).toMatchObject(off)
+                expect((yield* request(id, "none")).body).toMatchObject(off)
+                expect((yield* request(id, "thinking")).body).toMatchObject(on)
+              }
+              expect((yield* request("test/mixed-openrouter", "none")).body).toMatchObject(off)
+              expect((yield* request("test/mixed-openrouter", "instant")).body).toMatchObject(off)
+              // The effort `none` still resolves as its own effort control on the OpenAI model.
+              expect((yield* request("test/mixed-openai", "none")).body).toMatchObject({ reasoning: { effort: "none" } })
+              const unavailable = yield* resolver
+                .resolve({
+                  providerID: kilo,
+                  id: Model.ID.make("test/mixed-openai"),
+                  variant: Model.VariantID.make("instant"),
+                })
+                .pipe(Effect.flip)
+              expect(unavailable).toMatchObject({ _tag: "SessionRunnerModel.VariantUnavailableError" })
+            }).pipe(Effect.provide(ModelResolver.layer))
+          }),
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    ),
+  )
+
   it.live("uses high reasoning for Gemini 3 by default but lets the selected explicit variant override it", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),

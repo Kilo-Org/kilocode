@@ -24,7 +24,6 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
-import { Variant } from "@opencode/core/variant"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -48,6 +47,7 @@ import { GatewayOptions } from "./options.js"
 import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import { GatewayVariants } from "./variants.js"
 import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 
@@ -1190,23 +1190,7 @@ export function toModelInfo(
   }
   return {
     ...base,
-    // kilo_port(gateway:59f57027c538) The Gateway's reasoning_options win; its `variants` are the legacy v1
-    // shape, so they only apply when reasoning_options is absent (e.g. admin-authored custom LLM variants).
-    variants: source.reasoningOptions
-      ? source.reasoning
-        ? Variant.resolve(base, source.reasoningOptions)
-        : []
-      : source.variants && Object.keys(source.variants).length > 0
-        ? Object.entries(source.variants)
-            // The native picker owns "default"; empty IDs cannot select a variant.
-            .filter(([name]) => name !== "" && name !== "default")
-            .map(([name, options]) => ({
-              id: Model.VariantID.make(name),
-              settings: GatewayOptions.lower(source.aiSDKProvider, options),
-            }))
-        : source.reasoning
-          ? Variant.resolve(base)
-          : [],
+    variants: GatewayVariants.fromModel(source, base),
   }
 }
 
