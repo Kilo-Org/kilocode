@@ -124,6 +124,11 @@ test("matches only known foreground executions, including a runtime shim, not ar
 
 test("known agents default to idle, and specific visible permission controls beat working chrome", () => {
   expect(screenActivity("pi", ["Copypasted logs: Working..."])).toBe("idle")
+  expect(screenActivity("pi", ["── ⠋ Working ──────", "", "────────────", "/repo", "model"])).toBe("busy")
+  expect(screenActivity("pi", ["→ Yes", "No", "↑↓ navigate  enter select  escape/ctrl+c cancel", "────"])).toBe(
+    "waiting",
+  )
+  expect(screenActivity("pi", ["→ Yes", "No"])).toBe("idle")
   expect(screenActivity("codex", ["codex> Explain how to press esc to interrupt"])).toBe("idle")
   const working = "• Working (5s • esc to interrupt)"
   expect(screenActivity("codex", [working])).toBe("busy")
@@ -131,6 +136,26 @@ test("known agents default to idle, and specific visible permission controls bea
     "waiting",
   )
   expect(screenActivity("claude", ["✻ Coalescing… (esc to interrupt)"])).toBe("busy")
+  expect(screenActivity("claude", ["❯", "────────────", "⏵⏵ auto mode on · esc to interrupt"])).toBe("busy")
+  expect(
+    screenActivity("claude", [
+      "✢ Generating… (3s · ↓ 357 tokens · thought for 1s)",
+      "❯",
+      "────────────",
+      "⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents       ◐ medium",
+    ]),
+  ).toBe("busy")
+  expect(
+    screenActivity("claude", [
+      "✻ Brewed for 3s · done 12:15 PM",
+      "❯",
+      "────────────",
+      "⏵⏵ auto mode on (shift+tab to cycle) · ← for agents       ◐ medium",
+    ]),
+  ).toBe("idle")
+  expect(screenActivity("claude", ["❯", "────────────", "⏵⏵ auto mode on (shift+tab to cycle)"])).toBe("idle")
+  expect(screenActivity("claude", ["❯ Explain how to use esc to interrupt"])).toBe("idle")
+  expect(screenActivity("claude", ["Would you like to proceed?", "❯ 1. Yes", "2. No"])).toBe("waiting")
   expect(screenActivity("claude", ["Do you want to proceed?", "❯ 1. Yes", "2. No"])).toBe("waiting")
   expect(screenActivity("opencode", ["Permission required", "Allow once", "Reject"])).toBe("waiting")
   expect(screenActivity("kilo", ["┃ esc interrupt"])).toBe("busy")

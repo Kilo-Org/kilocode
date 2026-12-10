@@ -19,6 +19,12 @@ export function screenActivity(agent: Agent, lines: string[]): State {
   const screen = lines.join("\n").toLowerCase()
   const footer = lines.slice(-5)
   if (agent === "pi") {
+    if (
+      lines.some((line) => /^→\s+\S/.test(line)) &&
+      footer.some((line) => /^↑↓ navigate\s+enter select\s+escape\/ctrl\+c cancel$/i.test(line))
+    )
+      return "waiting"
+    if (lines.some((line) => /^──\s+[⠀-⣿]\s+Working\s+─+$/.test(line))) return "busy"
     if (footer.some((line) => /^(?:[⠁-⣿]\s+)?working(?:\.{3}|…)(?:\s*\(esc to interrupt\))?$/i.test(line)))
       return "busy"
     return "idle"
@@ -34,11 +40,13 @@ export function screenActivity(agent: Agent, lines: string[]): State {
   }
   if (agent === "claude") {
     if (
-      /do you want to (?:proceed|make this edit)|allow this (?:command|tool)/.test(screen) &&
+      /(?:do you want|would you like) to (?:proceed|make this edit)|allow this (?:command|tool)/.test(screen) &&
       /(?:^|\n)[❯>]?\s*1\. yes\b/.test(screen)
     )
       return "waiting"
     if (footer.some((line) => /^[✻✶✳✢·✽✷✸✹✺✼].+\(.*esc to interrupt.*\)$/i.test(line))) return "busy"
+    // Claude's full-height layout puts the interrupt shortcut below the prompt, far from the spinner.
+    if (footer.some((line) => /(?:^| · )(?:esc|ctrl\+c) to interrupt(?: · |$)/i.test(line))) return "busy"
     return "idle"
   }
   if (/permission required|permission request/.test(screen) && /allow once/.test(screen) && /reject/.test(screen))

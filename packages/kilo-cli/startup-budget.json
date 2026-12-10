@@ -28,6 +28,7 @@
     "kilocode.settings": 10,
     "kilocode.branch-name": 10,
     "kilocode.agent-manager": 10,
+    "kilocode.terminal-activity": 10,
     "kilocode.background-jobs": 10,
     "kilocode.session-drain": 10,
     "kilocode.recall": 10,
