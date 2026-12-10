@@ -1282,7 +1282,6 @@ test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-
         audience: "kilo-api",
         sid: policySid,
         org: orgId,
-        refresh: policyGrant.refresh,
       })
     }),
   )

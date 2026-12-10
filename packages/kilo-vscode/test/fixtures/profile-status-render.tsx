@@ -1273,6 +1273,7 @@ try {
     return {}
   }
   await chooseAccount("Beta Team")
+  await settle()
   assert.equal(triggerText(), "Beta Team", "empty snapshot was not treated as moved; post-switch refresh recovered Beta Team")
 
   // 34. A stale queued pendingStatusRefresh follow-up authStatus probe cannot overwrite a newer manual refresh.
