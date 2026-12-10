@@ -6,6 +6,8 @@
  * files each call mock.module("vscode", ...) with competing mock shapes.
  */
 import { mock } from "bun:test"
+import { EventEmitter } from "node:events"
+import type { Uri } from "vscode"
 
 type Kind = { value: string; append: (part: string) => Kind }
 
@@ -15,6 +17,24 @@ const kind = (value: string): Kind => ({
 })
 
 const noop = () => {}
+
+export function fileWatcher() {
+  const events = new EventEmitter()
+  const listen = (event: string) => (fn: (uri: Uri) => void) => {
+    events.on(event, fn)
+    return { dispose: () => events.off(event, fn) }
+  }
+  return {
+    ignoreCreateEvents: false,
+    ignoreChangeEvents: false,
+    ignoreDeleteEvents: false,
+    onDidCreate: listen("create"),
+    onDidChange: listen("change"),
+    onDidDelete: listen("delete"),
+    fire: (event: "create" | "change" | "delete", uri: Uri) => events.emit(event, uri),
+    dispose: () => events.removeAllListeners(),
+  }
+}
 
 const mockUri = {
   parse: (value: string) => ({ scheme: "https", authority: "", path: value, query: "", fragment: "", fsPath: value }),
@@ -58,6 +78,7 @@ const mockVscode = {
   },
   version: "1.90.0",
   workspace: {
+    createFileSystemWatcher: fileWatcher,
     workspaceFolders: [{ uri: { fsPath: "/repo" } }],
     /** Overridden per test to stand in for the editor's own file index. */
     findFiles: async (_include: unknown, _exclude?: unknown, _max?: number): Promise<Array<{ fsPath: string }>> => [],
