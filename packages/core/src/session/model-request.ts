@@ -388,6 +388,7 @@ export const layer = Layer.effect(
         // Config may override the provider model id after the picker selection; validate what will receive the prompt.
         outboundModelID: model.model.id,
         accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
+        agent: input.agent,
       }
       // kilocode_change end
       const hasHttpHooks =

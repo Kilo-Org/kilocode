@@ -5,12 +5,10 @@ import {
   KiloDevice,
   KiloErrors,
   KiloHeaders,
-  KiloMachine,
   KiloModels,
   KiloModes,
   KiloNotifications,
   KiloProfile,
-  KiloProject,
   KiloServer,
   KiloStream,
   KiloTranscription,
@@ -44,6 +42,7 @@ import { GatewayAccountSelection } from "./account-selection.js"
 import { GatewayAuthRecovery } from "./auth-recovery.js"
 import { GatewayCatalog } from "./catalog.js"
 import { GatewayCoalesce } from "./coalesce.js"
+import { GatewayIdentity } from "./identity.js"
 import { GatewayOptions } from "./options.js"
 import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
@@ -126,8 +125,6 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     const snapshots = GatewayCatalog.createSnapshots(ctx.storage)
     const sessionMetadata = new Map<string, KiloGatewayRpc.SessionMetadata>()
     let retryFiber: Fiber.Fiber<void, never> | undefined
-    let cachedProjectID: string | null | undefined
-    let cachedMachineID: string | null | undefined
     let organizationModes: readonly KiloModes.OrganizationMode[] = []
     // The `catalog` event publishes only a changed reason, so a retry that fails the same way stays quiet. Clients
     // read the current reason with `catalog.status`. The emitter exists once the RPC is registered, and the first
@@ -159,20 +156,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.andThen(Effect.sync(() => KiloGatewayAccounts.changed(ctx.location.directory))),
     )
 
-    const getProjectID = Effect.gen(function* () {
-      if (cachedProjectID !== undefined) return cachedProjectID ?? undefined
-      const resolved = yield* KiloProject.resolve(ctx.location.directory)
-      cachedProjectID = resolved ?? null
-      return resolved
-    })
-
-    const getMachineID = Effect.gen(function* () {
-      if (process.env.KILO_MACHINE_ID?.trim()) return process.env.KILO_MACHINE_ID.trim()
-      if (cachedMachineID !== undefined) return cachedMachineID ?? undefined
-      const resolved = yield* KiloMachine.get(global.data)
-      cachedMachineID = resolved ?? null
-      return resolved
-    })
+    const identity = GatewayIdentity.make(ctx.location.directory, global.data)
 
     const cancelRetry = Effect.gen(function* () {
       if (!retryFiber) return
@@ -747,8 +731,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           const [session, projectID, machineID] = yield* Effect.all(
             [
               ctx.session.get({ sessionID: event.sessionID }).pipe(Effect.option),
-              getProjectID,
-              getMachineID,
+              identity.projectID,
+              identity.machineID,
             ],
             { concurrency: 3 },
           )
@@ -871,7 +855,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
         account: routerAccount(),
         routes: clientRoutes,
         models: catalogModels,
-        machineID: getMachineID,
+        machineID: identity.machineID,
         onClient: stampProvider,
       }),
     )

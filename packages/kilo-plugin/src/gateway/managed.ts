@@ -12,7 +12,9 @@ import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
 import * as GatewayPrivacy from "./privacy"
 import { KiloCustomRouter, KiloErrors, KiloHeaders, KiloModels, KiloStream } from "@kilocode/gateway-core"
 import { Provider } from "@opencode/schema/provider"
+import { Global } from "@opencode/util/global"
 import { KiloGatewayAccounts } from "./accounts"
+import { GatewayIdentity } from "./identity.js"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 import {
@@ -72,10 +74,11 @@ const decodeTranscriptions = Schema.decodeUnknownOption(
 )
 const decodeEmbeddings = Schema.decodeUnknownOption(KiloModels.EmbeddingCatalog)
 
-export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
+export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service | Scope.Scope>({
   id: "kilocode.gateway.managed",
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
+    const global = yield* Global.Service
     const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
@@ -96,6 +99,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
     })
 
     const directory = ctx.location.directory
+    const identity = GatewayIdentity.make(directory, global.data)
     const apiBase = account.managedApiBase?.() ?? account.gatewayBase()
     // The selected organization from the driver's store read; mints nothing and never fails a status read.
     const readOrganization: Effect.Effect<string | null> = account.organization
@@ -395,6 +399,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
           const parentSessionID = headers.get("x-opencode-parent-session-id") ?? undefined
           // The feature is attributed to the root session's client platform; the request only carries direct identity.
           const platform = session ? yield* rootPlatform(session) : undefined
+          const [projectID, machineID] = yield* Effect.all([identity.projectID, identity.machineID], {
+            concurrency: 2,
+          })
           const authorization = new Request(request.url, {
             method: request.method,
             headers,
@@ -407,6 +414,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
               ...(session ? { sessionID: session } : {}),
               ...(parentSessionID ? { parentSessionID } : {}),
               ...(platform ? { platform } : {}),
+              projectID,
+              machineID,
+              // The Gateway picks an organization's per-mode Auto route by the agent.
+              mode: input.agent,
             }),
           ))
             authorization.headers.set(name, value)
@@ -526,7 +537,6 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         .hook("http.response", handler, { providerID })
         .pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
     )
-    const machineID = Effect.sync(() => process.env.KILO_MACHINE_ID?.trim() || undefined)
     // No provider filter: every request clears the session's previous client route, so a later direct request
     // to the same provider is never stamped. `route` itself only routes `kilo` custom routers.
     yield* ctx.session.hook("route", (event) =>
@@ -534,7 +544,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
         account: routerAccount(),
         routes: clientRoutes,
         models: catalogModels,
-        machineID,
+        machineID: identity.machineID,
         onClient: stampProvider,
       }),
     )
