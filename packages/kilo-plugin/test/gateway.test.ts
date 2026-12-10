@@ -1414,6 +1414,18 @@ describe("KiloGatewayPlugin", () => {
                     reasoning_options: [{ type: "effort", values: ["none", "low"] }, ...toggle],
                   },
                 },
+                // An effort value named `instant` is a real variant. The alias must not append a second `instant`
+                // and replace its effort settings with the toggle off control.
+                {
+                  id: "test/mixed-instant-effort",
+                  name: "Mixed effort instant and toggle",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    ai_sdk_provider: "openrouter",
+                    reasoning_options: [{ type: "effort", values: ["instant", "low"] }, ...toggle],
+                  },
+                },
               ],
             }
             const host = yield* addPlugin()
@@ -1451,6 +1463,12 @@ describe("KiloGatewayPlugin", () => {
               Model.VariantID.make("low"),
               Model.VariantID.make("instant"),
             ])
+            // The effort `instant` stays the only `instant`: the alias does not append a second off control.
+            expect(yield* variantsOf("test/mixed-instant-effort")).toEqual([
+              Model.VariantID.make("none"),
+              Model.VariantID.make("instant"),
+              Model.VariantID.make("low"),
+            ])
             const customInstant = (yield* models.get(kilo, Model.ID.make("test/custom-instant")))?.variants.find(
               (variant) => variant.id === Model.VariantID.make("instant"),
             )
@@ -1459,6 +1477,10 @@ describe("KiloGatewayPlugin", () => {
               (variant) => variant.id === Model.VariantID.make("instant"),
             )
             expect(mixedInstant?.settings).toEqual({ reasoning: { enabled: false } })
+            const effortInstant = (yield* models.get(kilo, Model.ID.make("test/mixed-instant-effort")))?.variants.find(
+              (variant) => variant.id === Model.VariantID.make("instant"),
+            )
+            expect(effortInstant?.settings).toEqual({ reasoning: { effort: "instant" } })
 
             yield* Effect.gen(function* () {
               const resolver = yield* ModelResolver.Service
@@ -1492,6 +1514,10 @@ describe("KiloGatewayPlugin", () => {
               }
               expect((yield* request("test/mixed-openrouter", "none")).body).toMatchObject(off)
               expect((yield* request("test/mixed-openrouter", "instant")).body).toMatchObject(off)
+              // An existing effort `instant` keeps its own request settings; the toggle off alias is not added.
+              expect((yield* request("test/mixed-instant-effort", "instant")).body).toMatchObject({
+                reasoning: { effort: "instant" },
+              })
               // The effort `none` still resolves as its own effort control on the OpenAI model.
               expect((yield* request("test/mixed-openai", "none")).body).toMatchObject({ reasoning: { effort: "none" } })
               const unavailable = yield* resolver
