@@ -1,6 +1,6 @@
 # Part 3: Marketplace plugin kind
 
-> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/Kilo-Org/v2-migration-map) and are no longer steps in this repository.
+> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/marius-kilocode/v2-migration-map) and are no longer steps in this repository.
 
 Implementation plan for **phase 3 (PRs 7–8)** of `migration-tracking/plans/mcp-marketplace.md`, the follow-up to
 PR #16027 (phase 2, `git:` plugin sources).

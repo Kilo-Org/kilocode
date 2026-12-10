@@ -1,6 +1,6 @@
 # Agent Manager v1 -> v2 port: working plan
 
-> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/Kilo-Org/v2-migration-map) and are no longer steps in this repository.
+> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/marius-kilocode/v2-migration-map) and are no longer steps in this repository.
 
 Read this first after a compaction. Companion files in .kilo/plans/:
 - `agent-manager-v2-ledger.md`: per-file ledger (copied / adapted / rewritten / removed) and decisions log.

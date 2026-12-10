@@ -1,6 +1,6 @@
 # PR 2: MCP OAuth issuer binding and CIMD
 
-> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/Kilo-Org/v2-migration-map) and are no longer steps in this repository.
+> Historical plan: its map commands, cell counts and disposition edits refer to the [archived migration map](https://github.com/marius-kilocode/v2-migration-map) and are no longer steps in this repository.
 
 Implementation plan for **phase 1.1 (PR 2)** of `migration-tracking/plans/mcp-marketplace.md`, the follow-up to
 #15986 (phase 0: the `McpHost.Host` embedding hooks). Branch `mcp-oauth-issuer`, PR title
