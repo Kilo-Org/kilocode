@@ -28,6 +28,7 @@ import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
+import { RetentionRemoval } from "@opencode/core/kilocode/session/retention-removal"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
@@ -88,6 +89,7 @@ export const managed = true
 type HostServices =
   | Bus.Service
   | Database.Service
+  | RetentionRemoval.Service
   | FSUtil.Service
   | Global.Service
   | Npm.Service
@@ -107,6 +109,7 @@ const pluginLayer = Layer.unwrap(
         const services = Context.pick(
           Bus.Service,
           Database.Service,
+          RetentionRemoval.Service,
           FSUtil.Service,
           Global.Service,
           Npm.Service,
@@ -177,6 +180,7 @@ const plugins = makeGlobalNode({
     Npm.node,
     Credential.node,
     Database.node,
+    RetentionRemoval.node,
     Automation.node,
     SessionSync.node,
     Remote.node,
@@ -213,7 +217,9 @@ export const overrides: LayerNode.Replacements = [
     ),
   ),
   SessionProjector.node.replace(
-    KiloSessionTitle.cleanupNode(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
+    KiloSessionTitle.cleanupNode(
+      SessionProjector.node.mapLayer(SessionSync.captureLayer).mapLayer(RetentionRemoval.guardLayer),
+    ),
   ),
   // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
   // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.

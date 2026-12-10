@@ -19,20 +19,18 @@ test("expiry covers entire trees, including nested children and age-boundary row
     row("parent", 1),
     row("freshChild", 4, "parent"),
   ]
-  expect(expiredTrees(rows, 3).map((tree) => tree.members)).toEqual([rows.slice(0, 3)])
+  expect(expiredTrees(rows, 3)).toEqual([[rows[2]!.id, rows[1]!.id, rows[0]!.id]])
 })
 
 test("keeps cycles and evaluates orphaned subtrees by their own activity", () => {
   const rows = [row("a", 1, "b"), row("b", 1, "a"), row("orphan", 1, "gone")]
-  expect(expiredTrees(rows, 3).map((tree) => tree.members)).toEqual([[rows[2]!]])
+  expect(expiredTrees(rows, 3)).toEqual([[rows[2]!.id]])
 })
 
-test("a v2 fork protects its source and has its own deletion root", () => {
+test("a fresh v2 fork protects its source; expired forks and children are removed before their source", () => {
   const source = row("source", 1)
   const fork = { ...row("fork", 4), fork: { sessionID: source.id } }
   const child = row("child", 2, "fork")
   expect(expiredTrees([source, fork, child], 3)).toEqual([])
-  const old = expiredTrees([source, fork, child], 4)
-  expect(old.map((tree) => tree.members)).toEqual([[source], [fork, child]])
-  expect(old.every((tree) => tree.family.size === 3)).toBe(true)
+  expect(expiredTrees([source, fork, child], 4)).toEqual([[child.id, fork.id, source.id]])
 })

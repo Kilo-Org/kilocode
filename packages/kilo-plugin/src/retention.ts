@@ -1,7 +1,6 @@
-import { Config } from "@opencode/core/config"
 import { Database } from "@opencode/core/database/database"
 import { Job } from "@opencode/core/job"
-import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { RetentionRemoval } from "@opencode/core/kilocode/session/retention-removal"
 import { Session } from "@opencode/core/session"
 import { SessionStore } from "@opencode/core/session/store"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -10,13 +9,16 @@ import type { SessionID } from "@opencode/schema/session-id"
 import { Global } from "@opencode/util/global"
 import { Cause, Clock, DateTime, Deferred, Effect, Option, Schedule, Schema, Scope } from "effect"
 import { reclaim } from "./retention-reclaim"
+import { readRetentionConfig } from "./retention-policy"
+import { protectedSessions } from "./retention-readiness"
 
 const DAY = 86_400_000
 const decode = Schema.decodeUnknownOption(KiloRetentionRpc.Result)
 type Row = { id: SessionID; parentID?: SessionID; fork?: { sessionID: SessionID }; time: { updated: DateTime.Utc } }
 
-// Session.remove cascades: a fresh child protects its ancestors and an old child stays with its fresh parent.
-function groupTrees(rows: readonly Row[], parent: (row: Row) => SessionID | undefined) {
+// Forks and subagents share their family's age. Process leaves first, without cascading into new children.
+export function expiredTrees(rows: readonly Row[], cutoff: number) {
+  const parent = (row: Row) => row.parentID ?? row.fork?.sessionID
   const ids = new Set(rows.map((row) => row.id))
   const children = Map.groupBy(rows, parent)
   return rows
@@ -31,44 +33,30 @@ function groupTrees(rows: readonly Row[], parent: (row: Row) => SessionID | unde
       }
       return tree
     })
-}
-
-export function expiredTrees(rows: readonly Row[], cutoff: number) {
-  return groupTrees(rows, (row) => row.parentID ?? row.fork?.sessionID)
     .filter((tree) => tree.every((row) => DateTime.toEpochMillis(row.time.updated) <= cutoff))
-    .flatMap((tree) => {
-      const family = new Set(tree.map((row) => row.id))
-      // Session.remove cascades parentID, but v2 stores a fork as an independent physical root.
-      return groupTrees(tree, (row) => row.parentID).map((members) => ({ family, members }))
-    })
+    .map((tree) => tree.toReversed().map((row) => row.id))
 }
 
 type Progress = { -readonly [K in keyof KiloRetentionRpc.Progress]: KiloRetentionRpc.Progress[K] }
 type Pass = { progress: Progress; done: Deferred.Deferred<void>; sealed: boolean }
 const passes = new WeakMap<SessionStore.Interface, Pass>()
 
-export const KiloRetentionPlugin = define<SessionStore.Service | Database.Service | Global.Service | Scope.Scope>({
+export const KiloRetentionPlugin = define<
+  SessionStore.Service | Database.Service | Global.Service | RetentionRemoval.Service | Scope.Scope
+>({
   id: KiloRetentionRpc.Definition.id,
   effect: Effect.fn("KiloRetention")(function* (ctx) {
     const store = yield* SessionStore.Service
     const database = yield* Database.Service
+    const removal = yield* RetentionRemoval.Service
     const global = yield* Global.Service
     const scope = yield* Scope.Scope
-    // The supervisor supplies Location config and the process-global session and job services.
-    const config = yield* Effect.serviceOption(Config.Service)
     const sessions = yield* Effect.serviceOption(Session.Service)
     const jobs = yield* Effect.serviceOption(Job.Service)
-    if (Option.isNone(config) || Option.isNone(sessions) || Option.isNone(jobs))
-      return yield* Effect.die(new Error("Session retention requires config, sessions and jobs"))
-    const policy = config.value.entries().pipe(
-      Effect.map((entries) => {
-        const raw = KiloConfigPolicy.retentionConfig(entries, global.config)
-        const days = raw.maxAgeDays
-        return {
-          enabled: raw.enabled === true,
-          maxAgeDays: days !== undefined && Number.isSafeInteger(days) && days >= 1 ? days : 30,
-        }
-      }),
+    if (Option.isNone(sessions) || Option.isNone(jobs))
+      return yield* Effect.die(new Error("Session retention requires sessions and jobs"))
+    const policy = readRetentionConfig(global.config).pipe(
+      Effect.map((raw) => ({ enabled: raw.enabled === true, maxAgeDays: raw.maxAgeDays ?? 30 })),
     )
     const last = ctx.storage.get("last").pipe(Effect.map((value) => Option.getOrUndefined(decode(value))))
     const status = Effect.gen(function* () {
@@ -78,12 +66,11 @@ export const KiloRetentionPlugin = define<SessionStore.Service | Database.Servic
       return { policy: settings, ...(result && { last: result }), ...(pass && { progress: { ...pass.progress } }) }
     })
     const busy = Effect.gen(function* () {
-      const ids = new Set(yield* store.listSuspended())
+      const ids = new Set(yield* sessions.value.active)
       for (const job of yield* jobs.value.backgroundJobs) {
         ids.add(job.sessionID)
         if (job.kind === "subagent") ids.add(job.childSessionID)
       }
-      for (const id of yield* sessions.value.active) ids.add(id)
       return ids
     })
     const sweep = Effect.fn("KiloRetention.sweep")(function* (pass: Pass, force: boolean) {
@@ -96,44 +83,37 @@ export const KiloRetentionPlugin = define<SessionStore.Service | Database.Servic
       const rows = yield* store.list()
       const trees = expiredTrees(rows, cutoff)
       const progress = pass.progress
-      progress.total = trees.reduce((count, tree) => count + tree.members.length, 0)
+      progress.total = trees.reduce((count, tree) => count + tree.length, 0)
       if (progress.phase !== "cancelling") progress.phase = "deleting"
       const cancelled = () => progress.phase === "cancelling"
-      for (const { family, members } of trees) {
-        if (cancelled()) break
-        const active = yield* busy
-        // Read only rows touched since the scan. A resumed member or a newly created child/fork of any member
-        // now protects this family, even if its execution has already released its claim.
-        const changed = yield* store.list({
-          order: "asc",
-          anchor: { direction: "next", time: at - 1, id: members[0]!.id },
+      for (const members of trees) {
+        const family = new Set(members)
+        const eligible = Effect.gen(function* () {
+          const current = yield* policy
+          if (!current.enabled || current.maxAgeDays > settings.maxAgeDays) progress.phase = "cancelling"
+          if (cancelled() || !family.isDisjointFrom(yield* busy)) return false
+          return (yield* protectedSessions(database.db, cutoff, family)).size === 0
         })
-        // A Settings edit can withdraw consent or extend the age limit during a long pass.
-        const current = yield* policy
-        if (!current.enabled || current.maxAgeDays > settings.maxAgeDays) progress.phase = "cancelling"
-        if (cancelled()) break
-        if (
-          !family.isDisjointFrom(active) ||
-          changed.some(
-            (row) =>
-              family.has(row.id) ||
-              (row.parentID && family.has(row.parentID)) ||
-              (row.fork && family.has(row.fork.sessionID)),
-          )
-        ) {
-          progress.skippedActive += members.length
-          progress.total -= members.length
-          continue
+        for (const [index, id] of members.entries()) {
+          if (cancelled()) break
+          const outcome = yield* removal.removeLeaf(id, eligible).pipe(Effect.exit)
+          if (outcome._tag === "Failure") {
+            if (Cause.hasInterrupts(outcome.cause)) return yield* Effect.interrupt
+            yield* Effect.logWarning("Session retention could not remove family", { id, cause: outcome.cause })
+            progress.failed += members.length - index
+            progress.processed += members.length - index
+            break
+          }
+          if (!outcome.value) {
+            if (cancelled()) break
+            progress.skippedActive += members.length - index
+            progress.total -= members.length - index
+            break
+          }
+          progress.deleted++
+          progress.processed++
         }
-        const removed = yield* sessions.value.remove(members[0]!.id).pipe(Effect.exit)
-        if (removed._tag === "Failure" && Cause.hasInterrupts(removed.cause)) return yield* Effect.interrupt
-        const left =
-          removed._tag === "Success"
-            ? []
-            : yield* Effect.filter(members, (row) => store.get(row.id).pipe(Effect.map(Boolean)))
-        progress.failed += left.length
-        progress.deleted += members.length - left.length
-        progress.processed += members.length
+        if (cancelled()) break
       }
       pass.sealed = true
       const reclaimedBytes = cancelled() ? undefined : yield* reclaim(database.db)

@@ -84,23 +84,6 @@ const directories = (root: string) =>
   })
 
 describe("Kilo config discovery", () => {
-  it.live("only global config files can enable retention or change the deletion age", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      const global = path.join(tmp.path, "global")
-      const project = path.join(tmp.path, "project")
-      yield* write(path.join(project, "kilo2.json"), { retention: { enabled: true, maxAgeDays: 1 } })
-      const policy = Effect.gen(function* () {
-        const config = yield* Config.Service
-        return KiloConfigPolicy.retentionConfig(yield* config.entries(), global)
-      }).pipe(Effect.provide(configLayer({ directory: project, global, git: true })))
-      expect(yield* policy).toEqual({})
-      yield* write(path.join(global, "kilo2.json"), { retention: { enabled: true, maxAgeDays: 90 } })
-      yield* write(path.join(global, "kilo2.jsonc"), { retention: { maxAgeDays: 60 } })
-      expect(yield* policy).toEqual({ enabled: true, maxAgeDays: 60 })
-    }),
-  )
-
   test("uses Kilo's managed directory on each platform", () => {
     const system = KiloConfigDiscovery.layout.systemDirectory!
     expect(system("darwin", {})).toBe(AbsolutePath.make("/Library/Application Support/kilo"))

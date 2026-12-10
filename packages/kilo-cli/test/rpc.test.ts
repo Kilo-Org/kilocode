@@ -114,6 +114,42 @@ test(
 )
 
 test(
+  "global opt-out and longer retention take effect with the file watcher disabled",
+  boot(
+    async ({ client, db, options }) => {
+      const rpc = client.rpc(KiloRetentionRpc.Definition)
+      const session = await client.session.create(options)
+      const old = Date.now() - 3 * 86_400_000
+      await Effect.runPromise(
+        db.run(sql`UPDATE session_v2 SET time_created = ${old}, time_updated = ${old}
+        WHERE id = ${session.id}`),
+      )
+      expect((await rpc.status({}, options)).policy).toEqual({ enabled: true, maxAgeDays: 2 })
+
+      const file = path.join(options.location.directory, "kilo2.jsonc")
+      await Bun.write(file, '{ // keep longer\n"retention": {"maxAgeDays": 90,}, }')
+      const extended = await rpc.run({ force: true }, options)
+      expect(extended.policy).toEqual({ enabled: true, maxAgeDays: 90 })
+      expect(extended.last?.deleted).toBe(0)
+
+      for (const text of [
+        '{"retention": {"enabled": false}}',
+        '{"retention": {"enabled": false, "maxAgeDays": "90"}}',
+        '{"retention": {"enabled": false',
+      ]) {
+        await Bun.write(file, text)
+        const status = await rpc.run({ force: true }, options)
+        expect(status.policy.enabled).toBe(false)
+        expect(status.last).toEqual(extended.last)
+      }
+      expect((await client.session.list()).data.map((row) => row.id)).toEqual([session.id])
+    },
+    { enabled: true, maxAgeDays: 2 },
+  ),
+  30_000,
+)
+
+test(
   "retention deletes expired sessions, protects claimed and recent sessions, and spaces unforced runs",
   boot(
     async ({ client, db, options }) => {
