@@ -737,4 +737,32 @@ describe("member policy fetch and cache", () => {
       release.resolve()
     }
   })
+
+  test("does not let an in-flight stale-bearer 401 poison a concurrent fresh-bearer fetch", async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const seen: string[] = []
+    using server = serve(async (request) => {
+      const auth = request.headers.get("authorization") ?? ""
+      seen.push(auth)
+      if (auth === "Bearer stale-token") {
+        entered.resolve()
+        await release.promise
+        return new Response("expired", { status: 401 })
+      }
+      return ok()
+    })
+    try {
+      const client = createPolicyClient()
+      const stale = client.get({ ...server.scope, token: "stale-token", grantVersion: "v1" }, undefined, true)
+      await entered.promise
+      const fresh = client.get({ ...server.scope, token: "fresh-token", grantVersion: "v1" }, undefined, true)
+      release.resolve()
+      expect(await stale).toEqual({ status: "unavailable", reason: "authorization" })
+      expect(await fresh).toMatchObject({ status: "ok" })
+      expect(seen).toEqual(["Bearer stale-token", "Bearer fresh-token"])
+    } finally {
+      release.resolve()
+    }
+  })
 })

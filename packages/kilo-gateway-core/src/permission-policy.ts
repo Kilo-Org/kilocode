@@ -237,7 +237,9 @@ export interface PolicyClient {
   get(scope: PolicyScope, current?: PolicyCurrent, refresh?: boolean): Promise<PolicyResult>
 }
 
-type Flight = { refresh: boolean; checks: Set<PolicyCurrent>; result: Promise<PolicyResult> }
+type Flight = { refresh: boolean; token: string; checks: Set<PolicyCurrent>; result: Promise<PolicyResult> }
+const canJoin = (pending: Flight, refresh: boolean, token: string) =>
+  (!refresh || pending.refresh) && pending.token === token
 const unchecked = () => Promise.resolve(true)
 
 const unavailable = (reason: Extract<PolicyResult, { status: "unavailable" }>["reason"]): PolicyResult => ({
@@ -429,7 +431,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
       while (true) {
         const pending = flights.get(key)
         if (!pending) break
-        if (!refresh || pending.refresh) {
+        if (canJoin(pending, refresh, scope.token)) {
           pending.checks.add(current)
           return pending.result
         }
@@ -437,7 +439,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
       }
       const checks = new Set([current])
       const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() => flights.delete(key))
-      flights.set(key, { checks, result, refresh })
+      flights.set(key, { checks, result, refresh, token: scope.token })
       return result
     },
   }

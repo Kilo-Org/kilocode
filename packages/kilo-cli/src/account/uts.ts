@@ -23,6 +23,7 @@ import {
 import { loopback, type AuthorizationCode, type Display } from "./uts-loopback"
 import {
   OAuthError,
+  TransportError,
   boundedRetry,
   checked,
   devicePollInterval,
@@ -236,7 +237,10 @@ export function client(
       ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
-    } satisfies BunFetchRequestInit)
+    } satisfies BunFetchRequestInit).catch((error: unknown) => {
+      if (signal.aborted) throw error
+      throw new TransportError(error instanceof Error ? error.message : "Kilo sign-in transport failed")
+    })
     if (!response.ok) {
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       throw new OAuthError(

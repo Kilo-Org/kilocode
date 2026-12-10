@@ -42,6 +42,7 @@ import {
 import { createOrganizationActions } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
+import { OAuthError, TransportError } from "./uts-transport"
 
 export { ManagedAccountError } from "./managed-shared"
 export type {
@@ -102,7 +103,11 @@ export function createManagedAccount(
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
       return new ManagedAccountError("reauthorize_required", undefined, error.message)
-    return new ManagedAccountError(classify(error))
+    if (error instanceof TransportError)
+      return new ManagedAccountError("unavailable", undefined, undefined, undefined, true)
+    const transient =
+      error instanceof OAuthError && (error.status >= 500 || error.code === "temporarily_unavailable")
+    return new ManagedAccountError(classify(error), undefined, undefined, undefined, transient || undefined)
   }
 
   function detail(error: ManagedAccountError): Failure {

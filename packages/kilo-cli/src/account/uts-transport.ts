@@ -16,6 +16,8 @@ export class OAuthError extends AccountError {
   }
 }
 
+export class TransportError extends AccountError {}
+
 export function boundedRetry(ms: number) {
   const seconds = ms > 0 ? Math.ceil(ms / 1000) : 60
   return Math.min(Math.max(seconds, 1), 600)

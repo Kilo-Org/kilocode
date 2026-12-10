@@ -266,13 +266,9 @@ const TRANSIENT_MINT: Readonly<Record<string, true>> = {
 }
 
 function isTransientMint(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "reason" in error &&
-    typeof error.reason === "string" &&
-    TRANSIENT_MINT[error.reason] === true
-  )
+  if (typeof error !== "object" || error === null) return false
+  if ("transient" in error && error.transient === true) return true
+  return "reason" in error && typeof error.reason === "string" && TRANSIENT_MINT[error.reason] === true
 }
 
 /**

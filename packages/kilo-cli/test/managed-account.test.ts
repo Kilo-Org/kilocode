@@ -12,7 +12,15 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, RateLimitError, type Environment, type Grant, type PolicyGrant } from "../src/account/uts"
+import {
+  AccountError,
+  RateLimitError,
+  client as createUtsClient,
+  type Environment,
+  type Grant,
+  type PolicyGrant,
+} from "../src/account/uts"
+import { deviceKey } from "../src/account/managed-shared"
 import { ensurePrivateDirectory } from "../src/account/file-store"
 import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
 import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
@@ -1838,4 +1846,57 @@ test("logout revokes the policy grant beside the personal grant", async () => {
   expect(fake.revoked).toContain(policy.refresh)
   expect(store.record).toBeUndefined()
   expect(await account.organization()).toBeNull()
+})
+
+test("policyToken marks UTS 503 and transport failures transient while keeping 403, invalid_scope, and malformed responses non-transient", async () => {
+  const org = randomUUID()
+  const grant: Grant = { ...grantFor(), key: deviceKey() }
+  const policy: PolicyGrant = { ...grantFor(), key: deviceKey(), org }
+  let mode: "503" | "network" | "403" | "invalid_scope" | "malformed" = "503"
+  const oauth = createUtsClient(
+    "development",
+    async () => {
+      if (mode === "network") throw new TypeError("fetch failed")
+      if (mode === "503")
+        return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "1" } })
+      if (mode === "403") return new Response("forbidden", { status: 403 })
+      if (mode === "invalid_scope") return Response.json({ error: "invalid_scope" }, { status: 400 })
+      return Response.json({ unexpected: true }, { status: 200 })
+    },
+    async () => {},
+  )
+  const store = new MemoryStore()
+  store.seed({ phase: "active", grant, policy })
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+
+  mode = "503"
+  const err503 = await account.policyToken(signal).catch((e) => e)
+  expect(err503).toBeInstanceOf(ManagedAccountError)
+  expect(err503).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "network"
+  const errNet = await account.policyToken(signal).catch((e) => e)
+  expect(errNet).toBeInstanceOf(ManagedAccountError)
+  expect(errNet).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "403"
+  const err403 = await account.policyToken(signal).catch((e) => e)
+  expect(err403).toBeInstanceOf(ManagedAccountError)
+  expect(err403.reason).toBe("denied")
+  expect(err403.transient).toBeUndefined()
+
+  mode = "invalid_scope"
+  const errScope = await account.policyToken(signal).catch((e) => e)
+  expect(errScope).toBeInstanceOf(ManagedAccountError)
+  expect(errScope.reason).toBe("denied")
+  expect(errScope.transient).toBeUndefined()
+
+  mode = "malformed"
+  const errBad = await account.policyToken(signal).catch((e) => e)
+  expect(errBad).toBeInstanceOf(ManagedAccountError)
+  expect(errBad.reason).toBe("unavailable")
+  expect(errBad.transient).toBeUndefined()
 })
