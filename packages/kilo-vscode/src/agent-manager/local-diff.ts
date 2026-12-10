@@ -176,10 +176,7 @@ async function list(git: GitOps, dir: string, anc: string, log?: Log): Promise<M
           tracked: true,
           generatedLike: generatedLike(file),
           binary: stat.binary,
-          stamp:
-            status === "deleted"
-              ? `deleted:${anc}`
-              : `${imageMime(file) ? `${anc}:` : ""}${await statStamp(dir, file)}`,
+          stamp: status === "deleted" ? `deleted:${anc}` : `${anc}:${await statStamp(dir, file)}`,
         }
       }),
     )
@@ -310,10 +307,7 @@ async function detailMeta(
     tracked: true,
     generatedLike: classifyGenerated(pathPart, configured),
     binary: stat.binary,
-    stamp:
-      status === "deleted"
-        ? `deleted:${anc}`
-        : `${imageMime(pathPart) ? `${anc}:` : ""}${await statStamp(dir, pathPart)}`,
+    stamp: status === "deleted" ? `deleted:${anc}` : `${anc}:${await statStamp(dir, pathPart)}`,
   }
 }
 

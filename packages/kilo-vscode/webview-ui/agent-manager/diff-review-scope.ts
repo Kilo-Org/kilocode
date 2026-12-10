@@ -38,7 +38,11 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
   // A turn selected from a transcript row replaces the scoped source until the
   // user picks another scope or changes context.
   const [turn, setTurn] = createSignal<string>()
-  const activeScope = createMemo((): DiffScope => (turn() ? "turn" : scope.scope()))
+  const activeScope = createMemo((): DiffScope => {
+    if (opts.session() && turn()) return "turn"
+    const active = scope.scope()
+    return active === "session" && !opts.session() ? "branch" : active
+  })
   // The composite id (ctx#scope, ctx#session:<sid> or ctx#turn:<sid>:<mid>) the
   // extension keys diff data by. Rebuilds when the active session changes while
   // the Session scope is active, so a session tab switch refetches that diff.
@@ -92,11 +96,11 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     const value = next.slice(ctx.length + 1)
     if (value.startsWith("turn:")) return
     setTurn(undefined)
-    if (value.startsWith("session")) {
+    if (value.startsWith("session") && opts.session()) {
       scope.setScope("session")
       return
     }
-    scope.setScope(isDiffScope(value) && value !== "turn" ? value : "branch")
+    scope.setScope(isDiffScope(value) && value !== "turn" && value !== "session" ? value : "branch")
   }
 
   /** Show the files changed by one turn of the active session. */

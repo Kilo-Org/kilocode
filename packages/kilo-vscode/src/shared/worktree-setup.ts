@@ -18,6 +18,7 @@ export interface AgentManagerWorktreeSetupMessage {
   status: "creating" | "starting" | "ready" | "error"
   message: string
   sessionId?: string
+  terminalId?: string
   branch?: string
   worktreeId?: string
   errorCode?: WorktreeSetupErrorCode

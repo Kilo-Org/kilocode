@@ -219,6 +219,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "پیش‌فرض",
   "agentManager.dialog.creating": "در حال ایجاد...",
   "agentManager.dialog.createWorktree": "ایجاد Worktree",
+  "agentManager.dialog.startIn": "شروع در:",
+  "agentManager.dialog.agentSession": "نشست عامل",
   "agentManager.dialog.removeImage": "حذف تصویر",
   "agentManager.dialog.configureWorktree": "پیکربندی Worktree جدید...",
 

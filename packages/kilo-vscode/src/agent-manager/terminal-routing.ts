@@ -74,7 +74,7 @@ export class TerminalRouter {
   private readonly creating = new Set<string>()
 
   constructor(private readonly deps: TerminalRoutingDeps) {
-    const saved = deps.storage?.read()
+    const saved = deps.storage?.read?.()
     this.layouts = saved?.layouts ?? {}
     this.manager = this.createManager(saved?.tabs)
   }
@@ -89,9 +89,11 @@ export class TerminalRouter {
   }
 
   private persist(): void {
-    void this.deps.storage?.write({ tabs: this.manager.snapshot(), layouts: { ...this.layouts } }).catch((error) => {
-      this.deps.log(`Could not save terminal tabs: ${getErrorMessage(error)}`)
-    })
+    void this.deps.storage
+      ?.write?.({ tabs: this.manager.snapshot(), layouts: { ...this.layouts } })
+      ?.catch((error) => {
+        this.deps.log(`Could not save terminal tabs: ${getErrorMessage(error)}`)
+      })
   }
 
   snapshot(projectId: string | undefined): TerminalSnapshot {
@@ -127,7 +129,7 @@ export class TerminalRouter {
     }
     if (!isTerminalMessage(m)) return false
     if (m.type === "agentManager.terminal.create") {
-      void this.handleCreate(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
+      void this.create(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
       return true
     }
     if (m.type === "agentManager.terminal.close") {
@@ -237,13 +239,13 @@ export class TerminalRouter {
     }
   }
 
-  private async handleCreate(
+  async create(
     createId: string,
     placement: TerminalPlacement,
     worktreeId: string | null,
     cols?: number,
     rows?: number,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const generation = this.generation
     const manager = this.manager
     const cwd = this.resolveCwd(worktreeId)
@@ -288,6 +290,7 @@ export class TerminalRouter {
         title: created.title,
         font: this.deps.getTerminalFont(),
       })
+      return created.terminalId
     } catch (error) {
       if (generation !== this.generation) return
       const message = getErrorMessage(error)

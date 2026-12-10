@@ -6,6 +6,7 @@
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
   AgentManagerMultiVersionProgressMessage,
   AgentManagerWorktreeSetupMessage,
@@ -187,6 +188,7 @@ interface StateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -572,6 +574,7 @@ export type AgentManagerOutMessage =
   | WorktreeStatsMessage
   | LocalStatsMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | StateMessage
   | ProjectsMessage
   | SelectionActivatedMessage
@@ -620,14 +623,10 @@ export type AgentManagerOutMessage =
 // Webview → Extension messages (onMessage)
 // ---------------------------------------------------------------------------
 
-interface CreateWorktreeIn {
+interface CreateWorktreeIn extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
-  baseBranch?: string
-  branchName?: string
   /** Target project. Must match the active project when present; mismatches are dropped. */
   projectId?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Request the current project catalog. */
@@ -1372,6 +1371,7 @@ export type AgentManagerInMessage =
   | SetSidebarCollapsedIn
   | SetReviewDiffStyleIn
   | SetReviewMarkdownRenderIn
+  | SetWorktreeLaunchMessage
   | SetDefaultBaseBranchIn
   | ImportFromBranchIn
   | ImportFromPRIn
