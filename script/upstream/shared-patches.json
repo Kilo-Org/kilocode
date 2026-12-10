@@ -3,7 +3,7 @@
   "limits": {
     "files": 210,
     "markedLines": 5309,
-    "unmarkedLines": 897,
+    "unmarkedLines": 900,
     "deletedFiles": 0
   },
   "files": {
@@ -637,7 +637,7 @@
     },
     "packages/schema/src/config/flag.ts": {
       "rung": 4,
-      "seam": "Register the release-off terminal_agent_activity flag. The shared experimental flag registry feeds config and the location Flag service; it has no plugin or host registration API. Existing Kilo OSC reports do not depend on the flag. Its generated promise SDK config field adds one unmarked line."
+      "seam": "Register the release-off terminal_agent_activity flag. The shared experimental flag registry feeds config and the location Flag service; it has no plugin or host registration API. Existing Kilo OSC reports do not depend on the flag. Its generated config field adds one unmarked promise SDK line and three OpenAPI lines."
     },
     "packages/core/src/pty.ts": {
       "rung": 3,
