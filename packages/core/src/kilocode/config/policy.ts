@@ -12,6 +12,7 @@ import type { Interface } from "../../config.js"
 import type { ConfigDiscovery } from "../../config/discovery.js"
 import type { ConfigNormalize } from "../../config/normalize.js"
 import { KiloConfigExcess } from "./excess.js"
+import { withMcpOverrides } from "./project-mcp.js"
 
 // Allowed hosts are checked by the sandbox plugin, which owns the destination parser.
 const Sandbox = Schema.Struct({
@@ -328,7 +329,7 @@ export function parse(
         "ignored invalid sandbox; expected an object with optional enabled, network, writable_paths and allowed_hosts",
     })
   // Managed policy splitting clears optional fields with undefined; the encoded schema requires omitted keys.
-  return Option.getOrUndefined(
+  const document = Option.getOrUndefined(
     decode(
       Object.fromEntries(
         Object.entries({
@@ -348,6 +349,7 @@ export function parse(
       ),
     ),
   )
+  return withMcpOverrides(input, document)
 }
 
 /**

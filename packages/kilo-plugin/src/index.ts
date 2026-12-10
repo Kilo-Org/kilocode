@@ -32,6 +32,7 @@ import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
 import { KiloSkillPlugin } from "./skill"
+import { KiloProjectRules } from "./project-rules"
 import { KiloSkillConfigPlugin } from "./skill/config"
 import { KiloTodoPlugin } from "./todo"
 import { KiloBrowserToolPlugin } from "./browser"
@@ -56,6 +57,7 @@ import { KiloSandbox } from "./sandbox"
 import { KiloBoard } from "./board"
 import { KiloSoulPlugin } from "./soul"
 import { KiloRecap } from "./recap"
+import { ProjectIgnorePlugin } from "./project-ignore"
 
 export { KiloSandbox }
 
@@ -73,6 +75,7 @@ export { KiloSandbox }
 // the RPC of a plugin in this list.
 export const KiloPlugins = [
   KiloHandshakePlugin,
+  KiloProjectRules,
   // Global saved auto-approve: runs before Flow, Browser, Agent Manager, managed Policy and Sandbox hardening hooks.
   KiloAutoApprovePlugin,
   // v1 imported the Kilo agent module into agent.ts. kilo_port(agent:2e5632e7bfc6)
@@ -153,4 +156,5 @@ export const KiloPostPlugins = [
   KiloSubagentDelegationPlugin,
   // Leads the system prompt with the Kilo persona, after every plugin that replaces the first system part.
   KiloSoulPlugin,
+  ProjectIgnorePlugin,
 ] as const

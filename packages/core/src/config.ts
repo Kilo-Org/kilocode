@@ -418,7 +418,7 @@ export const layer = (options?: Options) =>
           ? yield* ConfigDiscovery.overlay(options)
           : undefined
         const effective = overlay ? { ...sources, project: [...sources.project, overlay] } : sources
-        return {
+        const result = { // kilocode_change(config) seam - resolve native precedence before composing project defaults
           integrationResults: new Map(integrated.map((result) => [result.document.integrationID, result])),
           configs: [
             ...below,
@@ -426,8 +426,19 @@ export const layer = (options?: Options) =>
             ...above,
           ],
           sources: effective,
-          isInput: yield* ConfigWatch.inputs(effective, references),
         }
+        // kilocode_change start - config seam: an optional host loader composes eligible project inputs and their watch paths
+        const loadDefaults = layout.projectDefaults
+        const defaults = loadDefaults && (yield* Effect.promise(() =>
+          loadDefaults(location, sources.project, references, result.configs),
+        ))
+        const nativeInput = yield* ConfigWatch.inputs(effective, references)
+        return {
+          ...result,
+          configs: defaults?.entries ?? result.configs,
+          isInput: (file: string) => nativeInput(file) || !!defaults?.isInput?.(file),
+        }
+        // kilocode_change end
       })
 
       const initial = yield* ConfigDiscovery.discover(options)

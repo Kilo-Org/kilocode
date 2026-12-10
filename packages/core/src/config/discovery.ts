@@ -31,6 +31,9 @@ export interface Layout {
   readonly walk: (input: Walk) => Effect.Effect<readonly string[]>
   readonly systemDirectory?: (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) => AbsolutePath
   readonly normalize?: (input: unknown) => unknown
+  readonly projectDefaults?: (
+    location: Location.Interface, roots: Sources["project"], references: Set<string>, entries: Entry[],
+  ) => Promise<{ entries: Entry[]; isInput?: (file: string) => boolean } | undefined>
   readonly commandDocuments?: (entries: readonly Entry[], documents: { commands: Info["commands"] }[]) => { commands: Info["commands"] }[]
   readonly commandMetadata?: boolean
   readonly parse?: (
