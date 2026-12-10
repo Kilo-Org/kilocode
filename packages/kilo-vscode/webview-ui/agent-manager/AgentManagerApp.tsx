@@ -1731,11 +1731,9 @@ const AgentManagerContent: Component = () => {
       if (current && localSessionIDs().includes(current) && !isPending(current)) return current
       return localSessionIDs().find((id) => !isPending(id))
     }
-    if (current) {
-      const item = managedSessions().find((entry) => entry.id === current)
-      if (item?.worktreeId === sel) return current
-    }
-    return managedSessions().find((entry) => entry.worktreeId === sel)?.id
+    const tabs = activeWorktreeSessions().filter((entry) => !isPending(entry.id))
+    if (tabs.some((entry) => entry.id === current)) return current
+    return tabs[0]?.id
   })
   const review = createDiffReviewScope({
     ctx: diffCtx,
