@@ -153,13 +153,10 @@ export function createWriteBatcher(
 }
 
 /**
- * Gate initial user input on the PTY replay boundary. The backend sends a
+ * Gate user input on every PTY replay boundary. The backend sends a
  * binary 0x00 metadata frame after retained output; waiting for libghostty to
  * parse everything queued before that frame keeps shell capability replies
- * ahead of the command the user typed while the PTY was starting.
- *
- * Reconnects keep their existing output-settle timer instead. Their buffered
- * input belongs to an exited shell recovery flow, not the initial attachment.
+ * ahead of the command the user typed while the PTY was attaching.
  */
 export function createReplayGate(deps: ReplayGateDeps) {
   let blocked = false
@@ -173,9 +170,9 @@ export function createReplayGate(deps: ReplayGateDeps) {
   // if a boundary frame never arrives.
   const limit = 8 * 1024 * 1024
 
-  const attach = (reconnecting: boolean) => {
+  const attach = () => {
     serial++
-    blocked = !reconnecting
+    blocked = true
     boundary = false
     draining = false
     pending = []

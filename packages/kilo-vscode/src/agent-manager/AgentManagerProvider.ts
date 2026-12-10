@@ -183,6 +183,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       post: (message) => this.postToWebview(message),
       closed: (terminalId) => this.relay.closeTerminal(terminalId),
       getTerminalFont: () => readTerminalFont(),
+      storage: host.terminals,
     })
     this.relay = new PtyRelay({
       connection: this.connection,
@@ -527,7 +528,6 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       this.visibleSession = null
       this.connection.view([])
       this.panel = undefined
-      void this.terminalRouter.dispose()
       this.relay.reset()
     })
     this.postCaffeination()

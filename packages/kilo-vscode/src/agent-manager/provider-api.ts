@@ -8,7 +8,6 @@ import type { Host, OutputHandle, PanelContext } from "./host"
 import type { GitOps } from "./GitOps"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { WorktreeManager } from "./WorktreeManager"
-import type { TerminalRouter } from "./terminal-routing"
 import type { WorktreeDiffController } from "./worktree-diff-controller"
 import type { DiffSourceCatalog } from "../diff/sources/catalog"
 import type { CaffeinationService } from "../services/caffeination"
@@ -40,7 +39,6 @@ export interface ProviderApiHost {
   readonly healthScheduler: { dispose(): void }
   readonly projectPollers: { dispose(): void }
   readonly relay: { dispose(): void }
-  readonly terminalRouter: TerminalRouter
   readonly scripts: { dispose(): Promise<void> }
   readonly caffeination: CaffeinationService
   readonly orchestration: { dispose(): void }
@@ -244,7 +242,6 @@ export async function disposeAsync(p: ProviderApiHost): Promise<void> {
   p.prBridge.poller.stop()
   p.run.dispose()
   p.relay.dispose()
-  await p.terminalRouter.dispose()
   const panel = p.panel
   p.panel = undefined
   panel?.dispose()

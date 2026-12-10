@@ -124,6 +124,7 @@ export function renderTerminalLayer(props: {
                   <TerminalTab
                     terminalId={term.id}
                     restartable={term.kind === undefined}
+                    restored={term.restored}
                     active={visible()}
                     focusSerial={focusSerial(props.state, term.id)}
                     font={term.font}
@@ -179,6 +180,7 @@ export function renderSideTerminalLayer(props: {
                   font={term.font}
                   status={() => props.state.scriptStatus(term.id)}
                   restartable={term.kind === undefined}
+                  restored={term.restored}
                   pending={term.pending === true}
                   onFocusChange={focus(props.state, term.id, props.onFocusChange)}
                   onFocusPrompt={props.onFocusPrompt}

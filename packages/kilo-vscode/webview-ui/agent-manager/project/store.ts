@@ -1,5 +1,4 @@
 import { createSignal, type Accessor, type Setter } from "solid-js"
-import { isTerminalTabId } from "../../src/utils/terminal-tab-id"
 import { mergeTransientTabs } from "../tab-order"
 import { PENDING_PREFIX, REVIEW_TAB_ID } from "../tab-ids"
 import { createClosedSessions } from "./closed-sessions"
@@ -122,7 +121,7 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
     setSections((prev) => keepUnchanged(prev, state.sections ?? []))
     if (state.tabOrder) {
       const incoming = state.tabOrder
-      const transient = (id: string) => id === REVIEW_TAB_ID || isTerminalTabId(id) || id.startsWith(PENDING_PREFIX)
+      const transient = (id: string) => id === REVIEW_TAB_ID || id.startsWith(PENDING_PREFIX)
       setTabOrder((previous) => {
         const next: Record<string, string[]> = { ...previous }
         for (const [key, order] of Object.entries(incoming)) {

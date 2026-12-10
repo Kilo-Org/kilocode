@@ -16,6 +16,7 @@ import type { RawData } from "ws"
 import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
 import { ptySocketUrl } from "./terminal-manager"
+import { ptyMissing } from "./pty-cleanup"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 
 /** The server PTY a webview terminal currently streams. */
@@ -77,7 +78,7 @@ export class PtyRelay {
   /** True for the socket messages this relay owns. */
   handle(m: AgentManagerInMessage): boolean {
     if (m.type === "agentManager.terminal.socket.open") {
-      void this.open(m.socketId, m.terminalId)
+      void this.open(m.socketId, m.terminalId, m.cursor)
       return true
     }
     if (m.type === "agentManager.terminal.socket.send") {
@@ -109,10 +110,15 @@ export class PtyRelay {
    * its own sockets.
    */
   reset(): void {
+    const pending = [...this.tokens.keys()]
     this.tokens.clear()
-    const entries = [...this.sockets.values()]
+    const entries = [...this.sockets.entries()]
     this.sockets.clear()
-    for (const entry of entries) entry.socket.close()
+    for (const [, entry] of entries) entry.socket.close()
+    if (this.disposed) return
+    // A project state push can mount a new socket before requestState is handled.
+    // Notify any still-listening client so it reattaches instead of stalling.
+    for (const id of [...pending, ...entries.map(([id]) => id)]) this.closed(id, CLOSED, "detached")
   }
 
   dispose(): void {
@@ -120,7 +126,7 @@ export class PtyRelay {
     this.reset()
   }
 
-  private async open(socketId: string, terminalId: string): Promise<void> {
+  private async open(socketId: string, terminalId: string, cursor?: number): Promise<void> {
     if (this.disposed) return
     // A duplicate id replaces the previous socket instead of leaking it.
     this.close(socketId)
@@ -128,8 +134,10 @@ export class PtyRelay {
     if (!target) return this.closed(socketId, NOT_FOUND, "Terminal is not available")
     const token = Symbol(socketId)
     this.tokens.set(socketId, { terminalId, token })
-    const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited).catch(
+    let code = UNAVAILABLE
+    const url = await ptySocketUrl(this.deps.connection, target.directory, target.ptyID, target.replayExited, cursor).catch(
       (error: unknown) => {
+        if (ptyMissing(error, target.ptyID)) code = NOT_FOUND
         this.deps.log(`PTY socket ${socketId} could not get a ticket: ${getErrorMessage(error)}`)
         return undefined
       },
@@ -140,7 +148,7 @@ export class PtyRelay {
       return
     }
     this.tokens.delete(socketId)
-    if (this.disposed || !url) return this.closed(socketId, UNAVAILABLE, "Terminal socket could not start")
+    if (this.disposed || !url) return this.closed(socketId, code, "Terminal socket could not start")
     this.connect(socketId, terminalId, url)
   }
 
@@ -148,7 +156,9 @@ export class PtyRelay {
     const socket = new WebSocket(url)
     const entry: Entry = { terminalId, socket }
     this.sockets.set(socketId, entry)
-    socket.on("open", () => this.deps.post({ type: "agentManager.terminal.socket.opened", socketId }))
+    socket.on("open", () => {
+      if (this.sockets.get(socketId) === entry) this.deps.post({ type: "agentManager.terminal.socket.opened", socketId })
+    })
     socket.on("message", (data, binary) => {
       if (this.sockets.get(socketId) !== entry) return
       const body = bytes(data)

@@ -6375,6 +6375,15 @@ body.vscode-high-contrast-light {
   box-shadow: inset 0 0 0 1px var(--border-focus, var(--vscode-focusBorder));
 }
 
+.am-terminal-recovery {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
+}
+
 .am-terminal-cursor {
   position: absolute;
   top: 8px;
