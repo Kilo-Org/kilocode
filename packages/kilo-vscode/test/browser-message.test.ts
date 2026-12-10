@@ -70,16 +70,15 @@ async function fixture() {
     }),
   })
   brokers.push(broker)
+  const directory = canonicalizePath("/fixture")
   const current = await broker.open(
-    { projectId: "project", sessionId: "session", directory: "/fixture" },
+    { projectId: "project", sessionId: "session", directory },
     "http://localhost:3000/",
   )
-  const context = { id: "project", root: "/fixture", peekState: () => undefined, sessions: () => [{ id: "session" }] }
+  const context = { id: "project", root: directory, peekState: () => undefined, sessions: () => [{ id: "session" }] }
   const contexts = {
     resolve: (id: string) => (id === "project" ? context : undefined),
-    // The lifecycle canonicalizes route directories, which changes "/fixture" on Windows.
-    byDirectory: (directory: string) =>
-      samePath(canonicalizePath(directory), canonicalizePath("/fixture")) ? context : undefined,
+    byDirectory: (path: string) => samePath(canonicalizePath(path), directory) ? context : undefined,
     active: () => context,
   } as unknown as ProjectContexts
   const host = { isTrusted: () => state.trusted, browserAutomation: () => state.enabled } as unknown as Host
