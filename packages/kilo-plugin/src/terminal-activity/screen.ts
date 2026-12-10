@@ -57,8 +57,8 @@ function droid({ lines }: Screen) {
 function openCode({ screen, footer }: Screen) {
   if (/permission required|permission request/.test(screen) && /allow once/.test(screen) && /reject/.test(screen))
     return "waiting"
-  // OpenCode's block animation shares a row with the interrupt key and right-aligned shortcuts.
-  if (footer.some((line) => /^[■⬝]{8}\s+[\w+-]+ interrupt(?:\s{2,}|$)/i.test(line))) return "busy"
+  // OpenCode replaces its eight-cell bar with [⋯] when animations are disabled.
+  if (footer.some((line) => /^(?:[■⬝]{8}|\[⋯\])\s+[\w+-]+ interrupt(?:\s{2,}|$)/i.test(line))) return "busy"
   if (
     footer.some(
       (line) =>
