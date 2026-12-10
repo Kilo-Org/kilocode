@@ -720,6 +720,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     agent?: string,
     boot?: CreationBoot,
     requestId?: string,
+    groupId?: string,
   ): Promise<SessionInfo | null> {
     return createSessionInWorktree(
       this as unknown as ProviderSessionHost,
@@ -731,6 +732,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       agent,
       boot,
       requestId,
+      groupId,
     )
   }
 

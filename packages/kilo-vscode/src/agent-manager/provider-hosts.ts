@@ -57,6 +57,7 @@ export interface ProviderHostsSource {
     agent?: string,
     boot?: CreationBoot,
     requestId?: string,
+    groupId?: string,
   ): Promise<SessionInfo | null>
   notifyWorktreeReady(
     sessionId: string,
@@ -172,8 +173,8 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     createOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     hasScript: () => p.getSetupScriptService()?.hasScript() ?? false,
     runSetup: (dir, branch, id, early) => p.runSetupScriptForWorktree(dir, branch, id, early),
-    createSession: (dir, branch, id, timing, model, requestId) =>
-      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId),
+    createSession: (dir, branch, id, timing, model, requestId, groupId) =>
+      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
     push: () => p.pushState(),

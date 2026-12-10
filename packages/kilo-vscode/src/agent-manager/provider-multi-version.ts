@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { getErrorMessage } from "./errors"
 import type { ProjectContext } from "./project/context"
 import type { AgentManagerInMessage } from "./types"
 import { sanitizeBranchName, versionedName } from "./branch-name"
@@ -44,7 +45,7 @@ export async function createMultiVersion(
   const { models, versions, providerID, modelID } = resolved
 
   // Generate a shared group ID for multi-version worktrees
-  const groupId = versions > 1 ? `grp-${Date.now()}` : undefined
+  const groupId = versions > 1 ? `grp-${randomUUID()}` : undefined
 
   host.log(
     `Creating ${versions} worktrees${models.length > 0 ? " (model comparison)" : ""}${text ? ` for: ${text.slice(0, 60)}` : ""}${groupId ? ` (group=${groupId})` : ""}`,
@@ -92,10 +93,13 @@ export async function createMultiVersion(
       label: spec.label ?? spec.name,
     })),
   })
-  const prepared: PreparedVersion[] = []
-  for (const spec of specs) {
-    const version = await prepareVersion(host, spec, failures)
-    if (version) prepared.push(version)
+  const failed = (spec: VersionSpec, error: unknown, worktreeId?: string) => {
+    const message = getErrorMessage(error)
+    host.log(`Version ${spec.index + 1} failed:`, error)
+    host.post({
+      type: "agentManager.worktreeSetup", status: "error", projectId: ctx.id,
+      requestId, groupId, checkoutId: spec.checkoutId, worktreeId, message,
+    })
   }
 
   // Only the first worktree that becomes ready in a multi-version run is eligible to take focus;
@@ -144,19 +148,27 @@ export async function createMultiVersion(
     })
   }
 
-  const gate = new Semaphore(PROVISION_CONCURRENCY)
-  await Promise.all(prepared.map((version) => gate.run(() => provision(version))))
-
-  // Notify completion
-  host.post({
-    type: "agentManager.multiVersionProgress",
-    projectId: ctx.id,
-    requestId,
-    status: "done",
-    total: versions,
-    completed: created.length,
-    groupId,
-  })
+  try {
+    const prepared = await prepareVersions(host, specs, failures, failed)
+    const gate = new Semaphore(PROVISION_CONCURRENCY)
+    const results = await Promise.allSettled(prepared.map((version) => gate.run(() => provision(version))))
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        const version = prepared[index]!
+        failed(version.spec, result.reason, version.wt.worktree.id)
+      }
+    })
+  } finally {
+    host.post({
+      type: "agentManager.multiVersionProgress",
+      projectId: ctx.id,
+      requestId,
+      status: "done",
+      total: versions,
+      completed: created.length,
+      groupId,
+    })
+  }
 
   if (created.length === 0) {
     const failure = failures.find((item) => item.code === "no_commits")
@@ -189,6 +201,25 @@ interface PreparedVersion {
   wt: NonNullable<Awaited<ReturnType<MultiVersionHost["createOnDisk"]>>>
 }
 
+/** Prepare Git checkouts serially; one failed checkout must not discard the others. */
+async function prepareVersions(
+  host: MultiVersionHost,
+  specs: VersionSpec[],
+  failures: WorktreeCreationFailure[],
+  failed: (spec: VersionSpec, error: unknown) => void,
+) {
+  const prepared: PreparedVersion[] = []
+  for (const spec of specs) {
+    try {
+      const version = await prepareVersion(host, spec, failures)
+      if (version) prepared.push(version)
+    } catch (error) {
+      failed(spec, error)
+    }
+  }
+  return prepared
+}
+
 /** Create one version's worktree while the shared-repository Git barrier is active. */
 async function prepareVersion(
   host: MultiVersionHost,
@@ -199,6 +230,7 @@ async function prepareVersion(
 
   const wt = await host.createOnDisk({
     checkoutId: spec.checkoutId,
+    requestId: spec.requestId,
     groupId: spec.groupId,
     baseBranch: spec.baseBranch,
     branchName: spec.branch,
@@ -237,7 +269,7 @@ async function provisionVersion(
       await host.runSetup(wt.result.path, wt.result.branch, wt.worktree.id, early)
       timing.mark("setup")
     },
-    () => host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model),
+    () => host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model, spec.requestId, spec.groupId),
   )
   const { session, ready, done } = provisioned
   if (!session) {

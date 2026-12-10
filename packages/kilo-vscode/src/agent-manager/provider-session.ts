@@ -24,6 +24,7 @@ export async function createSessionInWorktree(
   agent?: string,
   boot?: CreationBoot,
   requestId?: string,
+  groupId?: string,
 ): Promise<SessionInfo | null> {
   let client: OpenCodeClient
   try {
@@ -36,6 +37,7 @@ export async function createSessionInWorktree(
       message: "Not connected to CLI backend",
       worktreeId,
       requestId,
+      groupId,
     })
     return null
   }
@@ -47,6 +49,7 @@ export async function createSessionInWorktree(
     branch,
     worktreeId,
     requestId,
+    groupId,
   })
 
   try {
@@ -64,6 +67,7 @@ export async function createSessionInWorktree(
       message: `Failed to create session: ${getErrorMessage(error)}`,
       worktreeId,
       requestId,
+      groupId,
     })
     return null
   }

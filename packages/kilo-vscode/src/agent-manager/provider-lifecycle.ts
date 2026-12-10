@@ -106,6 +106,7 @@ export interface LifecycleHost {
     timing?: Timing,
     model?: { providerID: string; modelID: string; variant?: string },
     requestId?: string,
+    groupId?: string,
   ) => Promise<SessionInfo | null>
   notifyReady: (
     sessionId: string,

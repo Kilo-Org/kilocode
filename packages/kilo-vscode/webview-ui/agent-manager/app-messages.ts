@@ -3,6 +3,7 @@
  * the JSX; these functions only apply a host message to the app state they were given.
  */
 import type { Accessor } from "solid-js"
+import { isPanelLaunch } from "./launch-focus"
 import type {
   AgentManagerImportResultMessage,
   AgentManagerKeybindingsMessage,
@@ -99,7 +100,7 @@ function quickCreateBlocked(
     }
     // A quick create from another webview names a request but has no marker in this one.
     const project = msg.projectId ?? currentProjectId
-    if (msg.requestId && openBlocked && project) {
+    if (msg.requestId && !isPanelLaunch(msg.requestId) && openBlocked && project) {
       openBlocked(project)
       return true
     }
@@ -110,7 +111,7 @@ function quickCreateBlocked(
   // A terminal message for this request ends the marker. A ready message may come from the session
   // stage without the request ID, so its project is enough; an error never clears another request.
   if (mine && msg.status !== "creating") quick.done()
-  else if (msg.status === "ready" && (msg.projectId === quick.project || msg.projectId === undefined)) quick.done()
+  else if (!msg.requestId && msg.status === "ready" && (msg.projectId === quick.project || msg.projectId === undefined)) quick.done()
   return false
 }
 

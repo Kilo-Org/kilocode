@@ -39,9 +39,7 @@ import {
   isGroupEnd,
   isGroupStart,
   isGrouped,
-  mergeUngroupedPending,
-  type DisplayTopLevelItem,
-  type TopLevelItem,
+  sidebarRows,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
 import { outsideSidebar, sectionAwareDetector } from "./section-dnd"
@@ -156,7 +154,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     (wt) => wt.label || firstOrderedTitle(sessions(wt.id), store.tabOrder()[wt.id], wt.branch),
   )
   const sorted = completion.rows
-  const pinned = createMemo(() => sorted().filter((wt) => wt.pinned))
+  const rows = createMemo(() => sidebarRows(sorted(), store.pending(), worktreeIds()))
   // Pinned members render in the pinned block, so the section body uses this list.
   const members = (sectionId: string) => sorted().filter((wt) => wt.sectionId === sectionId && !wt.pinned)
   // Membership keeps pinned members: pinning does not remove a worktree from its section.
@@ -164,30 +162,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const ungrouped = createMemo(() => sorted().filter((wt) => !wt.sectionId && !wt.pinned))
   const top = createMemo(() => buildTopLevelItems(sections(), ungrouped(), sorted(), order()))
   const sidebarOrder = createMemo(() => projectSidebarOrder(top(), sorted(), sections(), members))
-  const ungroupedWithPending = createMemo(() => {
-    const trees = top()
-      .filter((item): item is Extract<TopLevelItem, { kind: "worktree" }> => item.kind === "worktree")
-      .map((item) => item.wt)
-    return mergeUngroupedPending(trees, store.pending(), worktreeIds())
-  })
-  const ungroupedGroups = createMemo(() =>
-    ungroupedWithPending().map((entry) => (entry.kind === "worktree" ? entry.wt : entry.item)),
-  )
-  // <For> keys rows by reference: a fresh wrapper per recompute would remount every row, restarting its spinner.
-  const wrappers = new WeakMap<object, DisplayTopLevelItem<PendingWorktree>>()
-  const displayTop = createMemo(() => {
-    const items: DisplayTopLevelItem<PendingWorktree>[] = [
-      ...ungroupedWithPending(),
-      ...top().filter((item): item is Extract<TopLevelItem, { kind: "section" }> => item.kind === "section"),
-    ]
-    return items.map((item) => {
-      const owner = item.kind === "worktree" ? item.wt : item.kind === "pending" ? item.item : item.section
-      const found = wrappers.get(owner)
-      if (found) return found
-      wrappers.set(owner, item)
-      return item
-    })
-  })
+  const orderedSections = createMemo(() => top().flatMap((item) => item.kind === "section" ? [item.section] : []))
   const groupSize = (groupId?: string) => {
     if (!groupId) return 0
     const ids = worktreeIds()
@@ -447,6 +422,19 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     )
   }
 
+  const renderRows = (list: () => (WorktreeState | PendingWorktree)[]) => (
+    <For each={list()}>{(item, idx) => "path" in item ? renderWorktree(item, idx, list) : (
+      <PendingWorktreeRow
+        item={item}
+        grouped={isGrouped(item)}
+        groupStart={isGroupStart(item, idx(), list())}
+        groupEnd={isGroupEnd(item, idx(), list())}
+        groupSize={groupSize(item.groupId)}
+        t={props.t}
+      />
+    )}</For>
+  )
+
   return (
     <div class="am-project-body" data-project-body={props.project.id}>
       <button
@@ -523,7 +511,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
               <DragDropSensors />
               <ConstrainDragXAxis />
               <SortableProvider ids={dragIds()}>
-                <Show when={pinned().length > 0}>
+                <Show when={rows().pinned.length > 0}>
                   <div class="am-pinned-group" data-pinned-group={props.project.id}>
                     <div class="am-pinned-header">
                       <span class="am-pinned-icon">
@@ -531,29 +519,13 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                       </span>
                       <span class="am-pinned-label">{props.t("agentManager.worktree.pinned")}</span>
                     </div>
-                    <For each={pinned()}>{(wt, idx) => renderWorktree(wt, idx, pinned)}</For>
+                    {renderRows(() => rows().pinned)}
                   </div>
                 </Show>
-                <For each={displayTop()}>
-                  {(item, index) => {
-                    if (item.kind === "worktree") {
-                      return renderWorktree(item.wt, () => ungroupedGroups().indexOf(item.wt), ungroupedGroups)
-                    }
-                    if (item.kind === "pending") {
-                      const idx = () => ungroupedGroups().indexOf(item.item)
-                      return (
-                        <PendingWorktreeRow
-                          item={item.item}
-                          grouped={isGrouped(item.item)}
-                          groupStart={isGroupStart(item.item, idx(), ungroupedGroups())}
-                          groupEnd={isGroupEnd(item.item, idx(), ungroupedGroups())}
-                          groupSize={groupSize(item.item.groupId)}
-                          t={props.t}
-                        />
-                      )
-                    }
-                    const section = item.section
-                    const list = () => members(section.id)
+                {renderRows(() => rows().top)}
+                <For each={orderedSections()}>
+                  {(section, index) => {
+                    const list = () => rows().sections.get(section.id) ?? []
                     return (
                       <SectionHeader
                         section={section}
@@ -571,14 +543,14 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                         onSetColor={(color: string | null) =>
                           post({ type: "agentManager.setSectionColor", sectionId: section.id, color })
                         }
-                        isFirst={index() === 0}
-                        isLast={index() === displayTop().length - 1}
+                        isFirst={index() === 0 && !rows().top.length}
+                        isLast={index() === orderedSections().length - 1}
                         onMoveUp={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: -1 })}
                         onMoveDown={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: 1 })}
                       >
                         <Show when={!section.collapsed}>
                           <div class="am-section-group-body">
-                            <For each={list()}>{(wt, wtIndex) => renderWorktree(wt, wtIndex, list)}</For>
+                            {renderRows(list)}
                           </div>
                         </Show>
                       </SectionHeader>

@@ -43,6 +43,7 @@ export interface LaunchGuard {
 }
 
 interface ArmedLaunch {
+  armedAt: number
   project: string | undefined
   selection: string | null
   tab: string | undefined
@@ -51,7 +52,12 @@ interface ArmedLaunch {
   eligible: boolean
 }
 
-export function createLaunchGuard(read: () => LaunchSnapshot): LaunchGuard {
+// Panel IDs distinguish expired launches from quick creates in the extension sidebar.
+export const panelLaunchId = () => `am:${crypto.randomUUID()}`
+export const isPanelLaunch = (id?: string) => id?.startsWith("am:") === true
+const OVERLAP_WINDOW = 60_000
+
+export function createLaunchGuard(read: () => LaunchSnapshot, clock = Date.now): LaunchGuard {
   const inflight = new Map<string, ArmedLaunch>()
 
   const unchanged = (entry: ArmedLaunch, now: LaunchSnapshot) =>
@@ -64,6 +70,10 @@ export function createLaunchGuard(read: () => LaunchSnapshot): LaunchGuard {
     entry.review === now.review
 
   const arm = (requestId: string) => {
+    const armedAt = clock()
+    for (const [id, entry] of inflight) {
+      if (armedAt - entry.armedAt >= OVERLAP_WINDOW) inflight.delete(id)
+    }
     const overlapping = inflight.size > 0
     if (overlapping) {
       // Rapid-fire: another launch started before the previous one settled, so keep the whole wave quiet.
@@ -71,6 +81,7 @@ export function createLaunchGuard(read: () => LaunchSnapshot): LaunchGuard {
     }
     const snap = read()
     inflight.set(requestId, {
+      armedAt,
       project: snap.project,
       selection: snap.selection,
       tab: snap.tab,
@@ -91,7 +102,7 @@ export function createLaunchGuard(read: () => LaunchSnapshot): LaunchGuard {
     if (now.dialogOpen) return false
     // Ready events without a matching armed entry (sidebar quick-create, Continue in Worktree,
     // branch/PR import) still focus as long as no modal dialog is open.
-    if (!entry) return true
+    if (!entry) return !isPanelLaunch(requestId)
     return unchanged(entry, now)
   }
 

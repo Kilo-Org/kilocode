@@ -1,10 +1,10 @@
 // Progress belongs to the project sidebar. A foreground ready event remembers the current tab before navigating.
 import { describe, expect, it } from "bun:test"
 import { applyMultiVersion, applySetupMessage } from "../webview-ui/agent-manager/app-messages"
-import { createLaunchGuard, type LaunchSnapshot } from "../webview-ui/agent-manager/launch-focus"
+import { createLaunchGuard, panelLaunchId, type LaunchSnapshot } from "../webview-ui/agent-manager/launch-focus"
 import { clearMultiVersionBusy } from "../webview-ui/agent-manager/project/progress"
 import { createProjectStore } from "../webview-ui/agent-manager/project/store"
-import { isGroupEnd, isGroupStart, mergeUngroupedPending } from "../webview-ui/agent-manager/section-helpers"
+import { isGroupEnd, isGroupStart, mergePending, sidebarRows } from "../webview-ui/agent-manager/section-helpers"
 import { hasDialog } from "../webview-ui/src/utils/focus"
 import type { WorktreeState } from "../webview-ui/src/types/messages/agent-manager"
 
@@ -121,7 +121,7 @@ describe("worktree setup selection", () => {
     const single = { id: "c4", groupId: undefined as string | undefined }
 
     // Before any grouped checkout lands, all three sit together after existing ungrouped rows.
-    const initial = mergeUngroupedPending(existing, [p1, p2, p3, single], new Set(["wt-old"]))
+    const initial = mergePending(existing, [p1, p2, p3, single], new Set(["wt-old"]))
     expect(initial.map((e) => (e.kind === "worktree" ? e.wt.id : e.item.id))).toEqual(["wt-old", "c1", "c2", "c3", "c4"])
     const initialGroups = initial.map((e) => (e.kind === "worktree" ? e.wt : e.item))
     expect(isGroupStart(initialGroups[1]!, 1, initialGroups)).toBe(true)
@@ -129,13 +129,36 @@ describe("worktree setup selection", () => {
     expect(isGroupEnd(initialGroups[3]!, 3, initialGroups)).toBe(true)
 
     // Once wt-1 lands, c2 and c3 stay attached directly after wt-1 in the exact same slots, ahead of c4.
-    const mid = mergeUngroupedPending([wt("wt-old"), wt("wt-1", "grp-1")], [p2, p3, single], new Set(["wt-old", "wt-1"]))
+    const mid = mergePending([wt("wt-old"), wt("wt-1", "grp-1")], [p2, p3, single], new Set(["wt-old", "wt-1"]))
     expect(mid.map((e) => (e.kind === "worktree" ? e.wt.id : e.item.id))).toEqual(["wt-old", "wt-1", "c2", "c3", "c4"])
     const midGroups = mid.map((e) => (e.kind === "worktree" ? e.wt : e.item))
     expect(isGroupStart(midGroups[1]!, 1, midGroups)).toBe(true)
     expect(isGroupEnd(midGroups[1]!, 1, midGroups)).toBe(false)
     expect(isGroupStart(midGroups[2]!, 2, midGroups)).toBe(false)
     expect(isGroupEnd(midGroups[3]!, 3, midGroups)).toBe(true)
+  })
+
+  it("keeps pending siblings in their group's section or pinned block without duplicating them", () => {
+    const landed = { ...wt("first", "group"), sectionId: "sec", pinned: false }
+    const pending = { id: "second", groupId: "group" }
+    const rows = () => sidebarRows([landed], [pending], new Set([landed.id]))
+    expect(rows().sections.get("sec")).toEqual([landed, pending])
+    expect(rows().top).toEqual([])
+    landed.pinned = true
+    expect(rows().pinned).toEqual([landed, pending])
+    expect(rows().sections.size).toBe(0)
+    expect(rows().top).toEqual([])
+  })
+
+  it("does not consume a grouped dialog launch or open a quick-create dialog on a sibling error", () => {
+    const test = scene("local")
+    const requestId = panelLaunchId()
+    const calls: string[] = []
+    applySetupMessage({ type: "agentManager.worktreeSetup", status: "error", message: "no commits",
+      requestId, groupId: "grp", errorCode: "no_commits" },
+      { ...test.deps, onError: () => calls.push("clear"), openBlocked: () => calls.push("dialog") })
+    expect(calls).toEqual([])
+    expect(test.calls).toEqual(["error"])
   })
 
   it("saves the tab of the context it leaves before selecting the ready session", () => {
@@ -337,7 +360,7 @@ describe("worktree setup selection", () => {
 })
 
 describe("createLaunchGuard", () => {
-  function harness(initial?: Partial<LaunchSnapshot>) {
+  function harness(initial?: Partial<LaunchSnapshot>, clock = Date.now) {
     const state: LaunchSnapshot = {
       project: "p1",
       selection: "local",
@@ -347,8 +370,21 @@ describe("createLaunchGuard", () => {
       review: false,
       ...initial,
     }
-    return { state, guard: createLaunchGuard(() => ({ ...state })) }
+    return { state, guard: createLaunchGuard(() => ({ ...state }), clock) }
   }
+
+  it("recovers after a dropped launch without focusing its late ready event", () => {
+    let time = 0
+    const { guard } = harness(undefined, () => time)
+    const old = panelLaunchId()
+    const fresh = panelLaunchId()
+    guard.arm(old)
+    time += 120_000
+    guard.arm(fresh)
+    expect(guard.size()).toBe(1)
+    expect(guard.take(old)).toBe(false)
+    expect(guard.take(fresh)).toBe(true)
+  })
 
   it("focuses a single launch when the user stayed put", () => {
     const { guard } = harness()

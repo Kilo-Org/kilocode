@@ -1,5 +1,6 @@
 import { type Component, For, Show, createSignal, createEffect, createMemo, on, onMount, onCleanup } from "solid-js"
 import type { AgentInfo, CommandInfo, ModelInfo, ProviderInfo } from "@opencode/client"
+import { panelLaunchId } from "./launch-focus"
 import type {
   AgentManagerBranchesMessage,
   AgentManagerImportResultMessage,
@@ -484,13 +485,12 @@ export const NewWorktreeDialog: Component<{
     setStarting(true)
 
     const payload = submitPayload(false, prompt().trim(), slash.commands())
-    const defaultAgent = props.agents[0]?.id
-    const selectedAgent = agent() !== defaultAgent ? agent() : undefined
+    const selectedAgent = agent() !== props.agents[0]?.id ? agent() : undefined
     const isCompare = compareMode()
     const allocations = isCompare ? allocationsToArray(modelAllocations()) : undefined
     const sel = isCompare ? null : model()
     const target = project()
-    const requestId = crypto.randomUUID()
+    const requestId = panelLaunchId()
     if (target) props.onCreate?.(target, requestId)
     vscode.postMessage({
       type: "agentManager.createMultiVersion",
