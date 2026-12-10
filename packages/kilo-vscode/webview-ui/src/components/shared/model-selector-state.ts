@@ -144,6 +144,8 @@ export function createModelTree(env: {
     return buildNodes(groups(), { allowClear: env.allowClear(), search: hasSearch(), open: isGroupOpen })
   })
   const nodeMap = createMemo(() => (env.open() ? new Map(nodes().map((node) => [node.key, node] as const)) : EMPTY))
+  // The virtualizer keys measured elements by item identity. Metadata updates rebuild nodes even for unchanged rows.
+  const keys = createMemo(() => nodes().map((node) => node.key))
   const nodeIndex = createMemo(() => (env.open() ? new Map(nodes().map((node, i) => [node.key, i] as const)) : EMPTY))
   const rowMap = createMemo(() => (env.open() ? new Map(rows().map((row) => [row.key, row] as const)) : EMPTY))
   const mounted = createMemo(() => {
@@ -216,10 +218,10 @@ export function createModelTree(env: {
   createEffect(() => {
     if (!env.open()) return
     const query = searched()
-    const list = filtered()
     const searchChanged = query !== timers.previous
     timers.previous = query
     untrack(() => {
+      const list = filtered()
       const active = env.active()
       const canon = active ? canonicalKey(active) : null
       const match = list[0]
@@ -250,7 +252,8 @@ export function createModelTree(env: {
 
   createEffect(() => {
     if (env.open()) {
-      const active = env.active()
+      // Capture the active model once per open. A metadata refresh must not refocus or recenter the picker.
+      const active = untrack(env.active)
       setOpenSnapshot(active ? modelKey(active.providerID, active.id) : null)
       // Defer key resolution to next microtask so favoriteModels/groups/rows
       // recompute with the snapshot before we try to resolve the key.
@@ -466,6 +469,7 @@ export function createModelTree(env: {
     pointer,
     groups,
     nodes,
+    keys,
     nodeMap,
     mounted,
     favoriteKeys,

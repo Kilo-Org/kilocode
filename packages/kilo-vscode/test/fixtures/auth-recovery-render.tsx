@@ -33,7 +33,7 @@ Object.assign(globalThis, {
   }),
 })
 
-const { createSignal } = await import("solid-js")
+const { createRoot, createSignal } = await import("solid-js")
 const { render } = await import("solid-js/web")
 const { LanguageContext } = await import("../../webview-ui/src/context/language")
 const { resolveTemplate } = await import("../../webview-ui/src/context/language-utils")
@@ -46,6 +46,7 @@ const { failureMessage, signInAction } = await import("../../webview-ui/src/v2/k
 const { createModelDrafts } = await import("../../webview-ui/src/v2/model-draft")
 const { createSelection, Selectors } = await import("../../webview-ui/src/v2/selectors")
 const { ModelSelectorBase } = await import("../../webview-ui/src/components/shared/ModelSelector")
+const { createModelTree } = await import("../../webview-ui/src/components/shared/model-selector-state")
 
 const language = {
   locale: () => "en" as const,
@@ -194,6 +195,41 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   host.remove()
 }
 
+// Refreshing metadata while browsing must not move focus or preview back to the current session model.
+{
+  const [models, setModels] = createSignal(["Alpha", "Beta"].map((name) => ({
+    id: name, name, providerID: "test", providerName: "Test",
+  })))
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open: () => true,
+      visible: models,
+      active: () => models()[0],
+      value: () => ({ providerID: "test" }),
+      allowClear: () => false,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  await Promise.resolve()
+  tree.preview("model:test/Beta")
+  setModels(models().map((model) => ({ ...model, name: `${model.name} updated` })))
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "model:test/Beta")
+  assert.equal(tree.previewModel()?.name, "Beta updated")
+  setModels(models().slice(0, 1))
+  assert.ok(!tree.keys().includes("model:test/Beta"), "removed models leave the live picker")
+  assert.notEqual(tree.selectedKey(), "model:test/Beta")
+  dispose()
+}
+
 // 6. ModelSelectorBase with a non-auth catalog failure keeps the trigger disabled.
 {
   let triggered = 0
@@ -296,6 +332,8 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
 
   const trigger = host.querySelector<HTMLButtonElement>("[data-part='model'] [data-slot='popover-trigger']")
   assert.ok(trigger, "expected model selector trigger inside Selectors")
+  const label = trigger.querySelector(".model-selector-trigger-label")
+  assert.ok(label)
   assert.equal(trigger.disabled, false)
   trigger.click()
   assert.ok(
@@ -310,6 +348,9 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   setModels([makeModel("kilo", "free", "Free", true)])
   selection.selectModel("kilo", "free")
   assert.deepEqual(selection.model(), { providerID: "kilo", id: "free" })
+  assert.equal(label.textContent, "Free")
+  assert.equal(trigger.querySelector(".model-selector-trigger-label"), label, "a pick updates the mounted label")
+  assert.ok(trigger.isConnected, "catalog recovery must not remount the picker")
 
   // Empty Wave 1 must preserve draftModel.
   setModels([])
