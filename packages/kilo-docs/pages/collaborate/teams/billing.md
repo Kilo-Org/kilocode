@@ -13,6 +13,8 @@ Kilo Code seats purchases of Teams or Enterprise are separate from Kilo credits.
 
 No Kilo credits are included with a Teams or Enterprise purchase.
 
+Teams and Enterprise organizations pay no [hourly compute fee](https://kilo.ai/pricing#cloud-compute-pricing) for Cloud Agents or Code Review. Model inference is billed separately. If a member runs either product under their personal account, individual compute pricing applies starting January 5, 2027.
+
 $1 of purchased credits funds $1 of usage. A payment-processing fee, when one is charged, is billed separately and does not increase the organization's credit balance.
 
 {% /callout %}
@@ -116,7 +118,7 @@ Once saved, your initial top-up will be processed immediately to verify your pay
 
 ## Spend alerts
 
-Owners can set spend alerts in the spend view, on the web or in the mobile app, to be notified when spending crosses a limit or when an hour runs far above the usual rate. Spending includes Cloud Agent compute charges as well as model inference. Alerts go by email or mobile push to the scope's recipients: your billing contacts for a personal account, or the alert's creator, the organization's owners, and members holding the `billing_manager` role for an organization. See [Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts) for how to configure them.
+Owners can set spend alerts in the spend view, on the web or in the mobile app, to be notified when spending crosses a limit or when an hour runs far above the usual rate. Alerts go by email or mobile push to the scope's recipients: your billing contacts for a personal account, or the alert's creator, the organization's owners, and members holding the `billing_manager` role for an organization. See [Spend alerts](/docs/getting-started/cost-controls-and-usage-safeguards#spend-alerts) for how to configure them.
 
 ## Invoices
 
