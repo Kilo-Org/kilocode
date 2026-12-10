@@ -150,7 +150,9 @@ export async function withAccountStore<T>(
   using lock = openDatabase(lockPath)
   // Two in-process consumers (the Gateway catalog and the organization policy) can enter the store in the same
   // millisecond at startup; wait briefly for the other's short transaction instead of failing the whole read.
-  lock.run("PRAGMA busy_timeout = 250")
+  // Cross-process operations (enroll/logout) hold the lock across issuer I/O; 2s covers that gap without
+  // turning a genuinely stuck holder into a long hang.
+  lock.run("PRAGMA busy_timeout = 2000")
   try {
     lock.run("BEGIN IMMEDIATE")
   } catch (error) {

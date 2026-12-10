@@ -1035,6 +1035,138 @@ describe("organization permission policy", () => {
       }),
     ),
   )
+  it.live("reads status and organization from the atomic snapshot when the driver provides one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-snapshot-${crypto.randomUUID()}`
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-snap"' } }),
+        })
+        try {
+          let snaps = 0
+          let statuses = 0
+          let orgs = 0
+          const account = controller({
+            statusSnapshot: async () => {
+              snaps++
+              return { state: "signed_in", displayName: "Fixture", version: "v-org", organizationID: orgA }
+            },
+            status: async () => {
+              statuses++
+              return { state: "signed_out", version: null }
+            },
+            organization: async () => {
+              orgs++
+              return null
+            },
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + 60_000,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(policyContext(directory).ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(statuses).toBe(0)
+          expect(orgs).toBe(0)
+          expect(snaps).toBeGreaterThanOrEqual(2)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+        } finally {
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("keeps BYOK providers during an in-flight refresh of the same organization, then evicts on failure", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const directory = `/tmp/kilo-org-policy-refresh-${crypto.randomUUID()}`
+        const gate = Promise.withResolvers<void>()
+        let entered = false
+        let hits = 0
+        let tokenTTL = 1_500
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch() {
+            hits++
+            if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+            entered = true
+            await gate.promise
+            return new Response("failed", { status: 500 })
+          },
+        })
+        try {
+          let reloads = 0
+          let transform: ((editor: never) => void) | undefined
+          const hooks: ((event: never) => Effect.Effect<void>)[] = []
+          const ctx = {
+            location: { directory },
+            provider: {
+              transform: (fn: (editor: never) => void) => {
+                transform = fn
+                return Effect.void
+              },
+              reload: () => Effect.sync(() => reloads++),
+            },
+            permission: {
+              hook: (_name: string, fn: (event: never) => Effect.Effect<void>) => {
+                hooks.push(fn)
+                return Effect.void
+              },
+            },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => ({
+              access: "policy-read-token",
+              expiresAt: Date.now() + tokenTTL,
+              origin: server.url.origin,
+              organization: orgA,
+              accountVersion: "v-org",
+            }),
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          const hook = hooks.at(0)
+          if (!hook) throw new Error("expected a permission hook")
+          tokenTTL = 60_000
+          yield* Effect.sleep(1600)
+          const baseline = reloads
+          const fiber = yield* hook(read() as never).pipe(Effect.forkScoped)
+          for (let attempt = 0; attempt < 200 && !entered; attempt++) yield* Effect.sleep(10)
+          expect(entered).toBe(true)
+          expect(reloads).toBe(baseline)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          gate.resolve()
+          yield* Fiber.await(fiber)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+          if (!transform) throw new Error("expected a provider transform")
+          const removed: string[] = []
+          transform({
+            list: () => [{ provider: { id: "openai" } }, { provider: { id: "kilo" } }],
+            remove: (id: string) => removed.push(id),
+          } as never)
+          expect(removed).toEqual(["openai"])
+        } finally {
+          gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
 
   it.live("publishes to subscribers and reports an unsettled policy as undefined", () =>
     Effect.scoped(

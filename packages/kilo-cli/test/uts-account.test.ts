@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import { Database } from "bun:sqlite"
 import { rejects } from "node:assert/strict"
 import { createHash, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto"
@@ -1010,6 +1010,34 @@ test("policy token mints the permission-policy scope and requires the matching o
   await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
   issuedOrg = undefined
   await expect(oauth.policy(policyGrant, signal)).rejects.toThrow(/grant binding/)
+})
+
+test("a 600s policy mint re-mints when under 30s remain instead of at the 1s cliff", async () => {
+  const start = Date.now()
+  setSystemTime(start)
+  try {
+    let mints = 0
+    const oauth = client(
+      "development",
+      transport(async () => {
+        mints++
+        return scopedTokens({
+          scope: "kilo-api:permission-policy.read",
+          audience: "kilo-api",
+          sid: policySid,
+          org: orgId,
+        })
+      }),
+    )
+    await oauth.policyToken(policyGrant, signal)
+    await oauth.policyToken(policyGrant, signal)
+    expect(mints).toBe(1)
+    setSystemTime(start + 571_000)
+    await oauth.policyToken(policyGrant, signal)
+    expect(mints).toBe(2)
+  } finally {
+    setSystemTime()
+  }
 })
 
 test("a personal mint rejects an org-scoped token", async () => {

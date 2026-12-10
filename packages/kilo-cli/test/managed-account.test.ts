@@ -1742,6 +1742,35 @@ test("policyToken mints for the selected organization and refuses the personal a
   expect(token.origin).toBe("https://profile.test")
   expect(await account.organization()).toBe(org)
 })
+test("organization serves the warm cached handle without the store lock and reloads on a handle change", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const local: LocalAccount = {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  await account.profile(signal)
+  runs = 0
+  store.reads = 0
+  expect(await account.organization()).toBe(org)
+  expect(runs).toBe(0)
+  expect(store.reads).toBe(0)
+  const next = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: next } })
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBeGreaterThan(0)
+  runs = 0
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBe(0)
+})
 
 test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
   const { store, fake, account } = setup()

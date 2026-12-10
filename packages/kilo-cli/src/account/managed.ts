@@ -684,8 +684,19 @@ export function createManagedAccount(
   async function organization(): Promise<string | null> {
     const signal = AbortSignal.timeout(10_000)
     try {
-      const { record, meta } = await snapshot(signal)
+      const owner = current()
+      const version = generation
+      const live = await local.handle()
+      if (live.revoking || live.handle === null) {
+        cachedFor(live)
+        return null
+      }
+      const warm = cachedFor(live)
+      if (warm) return warm.policy?.org ?? null
+      const { oauth, record, meta } = await snapshot(signal)
       if (meta.revoking || record?.phase !== "active") return null
+      if (ownsRead(owner, version) && meta.handle === live.handle && cached === undefined)
+        cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
       return record.policy?.org ?? null
     } catch (error) {
       throw normalize(error, signal)
