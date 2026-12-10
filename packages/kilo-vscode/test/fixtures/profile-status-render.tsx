@@ -1297,7 +1297,8 @@ try {
   }
   scenario = {
     authStatus: async () => {
-      if (blockFollowProbe) {
+      // Intercept specifically the queued follow-up authStatus probe (after v-fence-2 has published).
+      if (blockFollowProbe && control!.data()?.profile.accountVersion === "v-fence-2") {
         blockFollowProbe = false
         await holdFollowProbe.promise
         return {
@@ -1324,6 +1325,8 @@ try {
   blockFollowProbe = true
   holdSwitchRead.resolve()
   await settle()
+  assert.equal(control!.data()?.profile.accountVersion, "v-fence-2", "post-switch refresh published v-fence-2")
+  assert.equal(blockFollowProbe, false, "queued follow-up probe entered flight before manual refresh")
   // Now a newer manual refresh publishes v-fence-3 while the queued follow-up probe is still in flight.
   account.organizationID = beta
   account.version = "v-fence-3"
