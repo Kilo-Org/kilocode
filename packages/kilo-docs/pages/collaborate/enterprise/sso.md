@@ -64,11 +64,95 @@ After enabling SSO:
 
 ## Directory Sync (SCIM)
 
-Alongside SSO, Kilo Enterprise supports directory sync (SCIM) through WorkOS. When Directory Sync is enabled for your organization, Kilo applies WorkOS Directory Sync events so your identity provider drives provisioning instead of you inviting each person by hand. A directory group maps to a sub-organization, and a person's group memberships add or remove their access to match.
+Alongside SSO, Kilo Enterprise supports directory sync (SCIM) through WorkOS. With Directory Sync enabled, your identity provider drives provisioning: Kilo creates accounts, assigns people to sub-organizations, and removes access as your directory changes, so you don't need to invite or remove each person by hand.
 
-Creating, updating, reactivating, or deactivating a user in your IdP, and changing group membership, are applied automatically. As with SSO, the Kilo team configures Directory Sync in WorkOS for your organization. See [Sub-organizations](/docs/collaborate/enterprise/sub-organizations) for how provisioned sub-organizations are managed.
+### How your directory maps to Kilo
 
-Before Kilo provisions or binds an account for a directory user, Kilo accepts the user's email domain when it matches your organization's SSO policy domain or is a domain your WorkOS organization reports as verified. Kilo requires DNS verification: a domain verified manually in the WorkOS dashboard is not accepted, because a manual tick does not prove your organization controls the domain, and binding can take over an account someone already holds. A directory user whose address uses any other domain is refused — Kilo neither creates an account nor takes over a pre-existing one. Because only one domain can be the SSO policy domain, the verified-domain check lets a single directory provision people across every mail domain your organization routes through it.
+| In your identity provider | In Kilo |
+|---|---|
+| Directory | Your parent organization |
+| Directory group | A [sub-organization](/docs/collaborate/enterprise/sub-organizations) under that parent |
+| Directory user | A Kilo user account |
+| Group membership | Membership in the group's sub-organization and in the parent organization |
+
+Directory groups are not the same thing as the groups used for [Model Access Controls](/docs/collaborate/enterprise/model-access-controls). A directory group always maps to a sub-organization, and Directory Sync does not create or change model access groups.
+
+Because sub-organizations are one level deep, every directory group becomes a direct sub-organization of the parent. Groups cannot nest.
+
+### Set up Directory Sync
+
+Set up [SSO](#initiating-sso-configuration) first. Directory Sync uses the same WorkOS organization and the same domains.
+
+1. Ask the Kilo team to enable Directory Sync for your organization.
+2. Open the WorkOS Directory Sync setup. While SSO setup is in progress, Owners and Admins can select **Set up** next to **Directory Sync** in the Single Sign-On (SSO) card on the [Organization](https://app.kilo.ai/organizations) dashboard. If you don't see that option, the Kilo team sends you a setup link.
+3. Follow the WorkOS instructions to connect your identity provider's SCIM integration.
+4. In your identity provider, assign the users and push the groups you want in Kilo.
+
+Directory Sync attaches to the organization you configured SSO for. Your existing members, sub-organizations, credits, and settings stay in place.
+
+When you push a directory group, Kilo matches it to a sub-organization by name:
+
+- **One existing sub-organization has the same name.** The group takes over that sub-organization instead of creating a duplicate. Its existing members stay, and from then on the group adds and removes members. The comparison ignores letter case and leading or trailing spaces, and only considers sub-organizations of your parent organization that no other group manages.
+- **No sub-organization has that name.** The group creates a new sub-organization.
+- **More than one sub-organization has that name.** Kilo skips the group, because it cannot tell which one you mean. Rename the duplicates so the name is unique, then ask the Kilo team to re-sync the group.
+
+Sub-organizations whose names match no group stay outside Directory Sync. To have a group manage a sub-organization with a different name, rename one of them to match before you push the group, or ask the Kilo team to bind them.
+
+{% callout type="warning" %}
+Check your sub-organization names before you push groups. A group with the same name as an existing sub-organization starts managing its membership as soon as the group syncs.
+{% /callout %}
+
+### What Directory Sync changes
+
+Changes in your identity provider are usually applied in Kilo within a few minutes.
+
+| Change in your identity provider | Result in Kilo |
+|---|---|
+| A group is created | The group takes over the sub-organization with the same name, or creates a new one under the parent organization. |
+| A group is renamed | The sub-organization is renamed to match. |
+| A group is deleted | The sub-organization Directory Sync created is deleted. A sub-organization that existed before the group took it over is kept and only stops being managed by the directory. |
+| A user is created or reactivated | A Kilo account is created for the user, or an existing account with that address is linked. See [Email domains](#email-domains). |
+| A user's name or email changes | The linked Kilo account is updated. An email change signs the account out of its browser sessions. |
+| A user is added to a group | The user becomes a Member of that sub-organization and of the parent organization. |
+| A user is removed from a group | The user is removed from that sub-organization. When the user leaves their last directory group, they are also removed from the parent organization. |
+| A user is deactivated or deleted | The user is removed from the parent organization and from every sub-organization this directory manages. The Kilo account itself is not deleted. |
+
+Keep these behaviors in mind:
+
+- **Your directory is the source of truth for membership.** If you remove someone in Kilo while they are still in the directory group, Directory Sync adds them back the next time your identity provider asserts the membership. Remove people in your identity provider instead.
+- **Synced users join as Members.** Directory Sync does not assign Owner, Admin, or Billing Manager roles. Change roles in Kilo after the user is provisioned.
+- **Directory Sync only acts on people in your directory.** Someone you add by hand who is not a directory user is never removed by Directory Sync, even from a sub-organization that a group manages. A directory user you add by hand to a managed sub-organization stays there until your identity provider removes them from that group, or deactivates or deletes them. Deactivation and deletion remove every membership under the directory, including ones you added by hand.
+- **Unmanaged organizations are never touched.** Directory Sync does not change memberships in sub-organizations that are not bound to a directory group, or in other organizations.
+- **Per-user settings do not survive removal.** Removing a user from a sub-organization also removes their model access group assignments there. Adding them back does not restore those assignments.
+
+### Email domains
+
+Directory Sync creates or links an account only when the user's email domain belongs to your organization. Kilo accepts a domain when it is either:
+
+- One of your organization's SSO domains, or
+- A domain your WorkOS organization lists as verified.
+
+An organization can have more than one SSO domain, so a single directory can provision people across every mail domain you route through it.
+
+A user whose address is on any other domain is skipped. Kilo does not create an account for them and does not link an existing one. To fix this, verify the domain in WorkOS or ask the Kilo team to add it as an SSO domain, then ask the Kilo team to re-sync the affected users.
+
+{% callout type="warning" %}
+**Linking converts an existing account to SSO.** If someone already has a Kilo account with an address your directory provisions, that account is linked to your directory user. Its other sign-in methods are removed, its browser sessions are signed out, and the user signs in through your identity provider from then on.
+{% /callout %}
+
+Each Kilo account can be linked to one directory user. If your directory sends a second user for an account that is already linked, or an address another account already holds, Kilo skips that user.
+
+### Disconnect Directory Sync
+
+When you delete the directory connection:
+
+- Organizations and sub-organizations that Directory Sync created are deleted.
+- Organizations that existed before Directory Sync, and sub-organizations that a group took over, are kept with their members. They stop being managed by the directory.
+- User accounts are not deleted.
+
+{% callout type="warning" %}
+If Directory Sync created your parent organization, sub-organizations you created by hand under it are not deleted, but members on your SSO domains cannot sign in to them after the parent is deleted. Contact the Kilo team before you disconnect so those sub-organizations can be moved first.
+{% /callout %}
 
 ## Signing in with SSO
 
