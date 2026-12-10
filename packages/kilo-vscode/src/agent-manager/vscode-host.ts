@@ -10,6 +10,7 @@ import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { PRMergeMethod } from "./types"
+import type { SavedTerminals } from "./terminal-layout"
 import { repoName, validateCloneUrl } from "./project/clone"
 import { checkoutRoot, samePath } from "./project/paths"
 import { integratedBrowserEnabled } from "../services/browser-automation/chrome-setting"
@@ -23,6 +24,10 @@ const PROJECTS_KEY = "agentManager.projects"
 const NAMESPACE = "kilo-code.v2.agentManager"
 
 export class VscodeHost implements Host {
+  readonly terminals = {
+    read: () => this.context.workspaceState.get<SavedTerminals>("agentManager.terminals"),
+    write: async (value: SavedTerminals) => this.context.workspaceState.update("agentManager.terminals", value),
+  }
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly panel: { server: Manager; directory: string },

@@ -245,7 +245,7 @@ describe("libghostty WASM engine and lifecycle helpers", () => {
         flush: () => sent.push("FLUSHED"),
       })
 
-      replay.attach(false)
+      replay.attach()
       expect(replay.blocked()).toBe(true)
       // Server sends 0x00 metadata frame when cursor=0 (empty replay before shell output).
       expect(replay.frame(new Uint8Array([0, 123, 125]))).toBe(true)

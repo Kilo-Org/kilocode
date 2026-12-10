@@ -113,7 +113,7 @@ async function setup(options: { fail?: string; hold?: string } = {}) {
     prBridge: { poller: { setEnabled: () => {} }, replay: () => {}, reset: () => {} },
     projectPollers: { sync: () => {}, replay: () => {} },
     run: { state: () => ({ runStatuses: [] }) },
-    terminalRouter: { dispose: async () => {} },
+    terminalRouter: { snapshot: () => ({ tabs: [], layouts: {} }) },
     scripts: { manager: { snapshot: async () => {} } },
     healthScheduler: { schedule: () => {} },
     busySessions: new Set<string>(),
