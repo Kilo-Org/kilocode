@@ -84,9 +84,14 @@ const baseLayer = Layer.effect(
       read: Effect.fn("FileSystem.read")(function* (input) {
         const target = yield* resolve(input.path)
         if (target.target.type !== "file") return yield* Effect.die(new Error("Path is not a file")) // kilocode_change
-        // kilocode_change start - read from the validated descriptor, not a second pathname lookup.
-        // Use fs.readFile for sequential reads (works on GVFS-FUSE) instead of readAlloc (positional reads)
+        // kilocode_change start - sequential pathname read for GVFS-FUSE, identity re-validated after.
+        // fs.readFile reads sequentially by pathname. The previous descriptor loop used Effect
+        // File.readAlloc, which always passes an explicit position (pread) - lseek fails with
+        // ESPIPE on GVFS-FUSE mounts. Pathname re-resolution reopens the swap window the descriptor
+        // check closed, so re-validate dev/ino after the read and die (discarding the content) if
+        // the target changed, mirroring list's post-enumeration validate below.
         const content = yield* fs.readFile(target.real).pipe(Effect.orDie)
+        yield* SearchTarget.validate(fs, target.target).pipe(Effect.orDie)
         return {
           content,
           mime: FSUtil.mimeType(target.real),
