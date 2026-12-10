@@ -1209,14 +1209,132 @@ try {
   await settle()
   assert.equal(trigger(), null, "the account selector card is hidden when showAccounts() is false")
   assert.equal(text().includes("Waiting for browser approval…"), true, "waiting card stays visible when showAccounts() is false")
+  // Even when a transient failure clears the snapshot into unavailable (`data() === null`), Cancel stays visible.
+  account.version = "v-hide-3"
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      throw { type: "failed", message: "Profile fetch failed" }
+    },
+    balance: async () => null,
+  }
+  control!.refresh()
+  await settle()
+  assert.equal(control!.data(), null, "unavailable refresh cleared the snapshot")
+  assert.equal(
+    text().includes("Waiting for browser approval…"),
+    true,
+    "waiting card stays visible even when account snapshot is unavailable",
+  )
   const hiddenCancel = button("Cancel")
-  assert.ok(hiddenCancel, "Cancel remains clickable even when showAccounts() is false")
+  assert.ok(hiddenCancel, "Cancel remains clickable even when snapshot is unavailable")
   hiddenCancel.click()
   await settle()
   assert.equal(orgSignals.at(-1)?.aborted, true, "Cancel still aborts the in-flight organization.set")
   assert.equal(text().includes("Waiting for browser approval…"), false, "Cancel dismisses the waiting card")
   pendingHidden.reject({ type: "failed", message: "cancelled" })
   await settle()
+
+  // 33. An empty snapshot (`data() === null`) after an unavailable provider refresh during organization.set is NOT
+  //     treated as a moved account version: post-switch sync still runs refresh() to recover the switched org.
+  account.organizations = [
+    { id: locked, name: "Locked Team", role: "member" },
+    { id: beta, name: "Beta Team", role: "member" },
+  ]
+  account.personal = true
+  account.organizationID = locked
+  account.version = "v-empty-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  let failOnce = true
+  scenario = {
+    authStatus: managed,
+    profile: async () => {
+      if (failOnce) {
+        failOnce = false
+        throw { type: "failed", message: "transient profile failure" }
+      }
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-empty-2"
+    for (const listener of listeners) listener({ location: { directory: "/repo" } })
+    await settle()
+    // The provider refresh failed transiently and cleared data() to null because version changed.
+    assert.equal(control!.data(), null, "transient provider refresh cleared data() to null")
+    return {}
+  }
+  await chooseAccount("Beta Team")
+  assert.equal(triggerText(), "Beta Team", "empty snapshot was not treated as moved; post-switch refresh recovered Beta Team")
+
+  // 34. A stale queued pendingStatusRefresh follow-up authStatus probe cannot overwrite a newer manual refresh.
+  const holdSwitchRead = Promise.withResolvers<void>()
+  const holdFollowProbe = Promise.withResolvers<void>()
+  let blockNextProfile = true
+  let blockFollowProbe = false
+  account.organizationID = locked
+  account.version = "v-fence-1"
+  scenario = {
+    authStatus: managed,
+    profile: profileOf,
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  control!.refresh()
+  await settle()
+  orgSet = async (input) => {
+    account.organizationID = input.organizationID
+    account.version = "v-fence-2"
+    return {}
+  }
+  scenario = {
+    authStatus: async () => {
+      if (blockFollowProbe) {
+        blockFollowProbe = false
+        await holdFollowProbe.promise
+        return {
+          authenticated: true,
+          organizationID: locked,
+          server: "uts",
+          uts: { state: "signed_in", displayName: "Test User", version: "v-fence-stale" },
+        }
+      }
+      return managed()
+    },
+    profile: async () => {
+      if (blockNextProfile) {
+        blockNextProfile = false
+        await holdSwitchRead.promise
+      }
+      return profileOf()
+    },
+    balance: async () => ({ balance: 4.25, accountVersion: account.version }),
+  }
+  await startSwitch("Beta Team")
+  for (const listener of listeners) listener({ location: { directory: "/repo" } })
+  await settle()
+  blockFollowProbe = true
+  holdSwitchRead.resolve()
+  await settle()
+  // Now a newer manual refresh publishes v-fence-3 while the queued follow-up probe is still in flight.
+  account.organizationID = beta
+  account.version = "v-fence-3"
+  const callsBeforeStaleFollow = profileCalls
+  control!.refresh()
+  await settle()
+  const callsAfterManual = profileCalls
+  assert.equal(callsAfterManual, callsBeforeStaleFollow + 1, "manual refresh published v-fence-3")
+  holdFollowProbe.resolve()
+  await settle()
+  assert.equal(profileCalls, callsAfterManual, "stale queued follow-up probe was fenced and triggered no extra refresh")
+  assert.equal(control!.data()?.profile.accountVersion, "v-fence-3", "newer manual publication stays intact")
 } finally {
   dispose()
   root.remove()

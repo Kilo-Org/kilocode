@@ -259,8 +259,16 @@ export interface AccountClient {
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ): Promise<PolicyGrant>
-  policy?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
-  policyToken?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
+  policy?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
+  policyToken?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
   clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   gateway?(

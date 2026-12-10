@@ -254,10 +254,13 @@ export function createProfile(v2: V2 = useV2()): Profile {
         }
       }
       if (followUp && !disposed && !signingOut && auth() === phase) {
-        // Re-check once after the post-switch refresh finishes: same-switch events become a no-op,
-        // while a newer external account change triggers one clean follow-up refresh.
+        // Re-check once through the same observation/generation fence as provider.updated: same-switch events
+        // become a no-op, newer external changes refresh once, and stale probes never overwrite newer state.
+        const followRead = readGeneration
+        const token = ++observation
         const current = await authStatus().catch(() => undefined)
-        if (!current || disposed || signingOut || auth() !== phase) return
+        if (!current || disposed || followRead < published || token <= applied || auth() !== phase || signingOut) return
+        applied = token
         noteIssuer(current)
         await applyAccountStatus(current)
       }
@@ -729,9 +732,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (committed && statusRefreshEpoch > switchEpoch) {
         await activeRefresh
         const shown = data()
+        const afterVersion = shown?.profile.accountVersion
         const moved =
           beforeVersion !== undefined
-            ? shown?.profile.accountVersion !== beforeVersion
+            ? afterVersion !== undefined && afterVersion !== beforeVersion
             : shown !== null && shown !== undefined && selectionOf(shown.profile) === target
         if (moved) return
       }

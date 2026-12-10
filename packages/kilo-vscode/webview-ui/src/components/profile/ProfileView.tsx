@@ -464,25 +464,6 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                 </Card>
               </Show>
 
-              <Show when={orgSwitching()}>
-                <Card>
-                  <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
-                    <p
-                      role="status"
-                      style={{
-                        "font-size": "var(--kilo-font-size-13)",
-                        color: "var(--vscode-descriptionForeground)",
-                        margin: 0,
-                      }}
-                    >
-                      {language.t("profile.organization.waiting")}
-                    </p>
-                    <Button variant="ghost" size="small" onClick={() => props.profile.cancelOrganization()}>
-                      {language.t("common.cancel")}
-                    </Button>
-                  </div>
-                </Card>
-              </Show>
               <Show when={orgFailure()}>
                 {(phase) => (
                   <Card style={{ display: "flex", "flex-direction": "column", gap: "8px" }}>
@@ -563,6 +544,26 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
               {usage()}
             </div>
           )}
+        </Show>
+
+        <Show when={orgSwitching()}>
+          <Card>
+            <div style={{ display: "flex", "align-items": "center", gap: "8px" }}>
+              <p
+                role="status"
+                style={{
+                  "font-size": "var(--kilo-font-size-13)",
+                  color: "var(--vscode-descriptionForeground)",
+                  margin: 0,
+                }}
+              >
+                {language.t("profile.organization.waiting")}
+              </p>
+              <Button variant="ghost" size="small" onClick={() => props.profile.cancelOrganization()}>
+                {language.t("common.cancel")}
+              </Button>
+            </div>
+          </Card>
         </Show>
 
         <Show when={orgWarning()}>

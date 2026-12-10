@@ -169,6 +169,7 @@ function setup() {
     policyMint?: (
       grant: PolicyGrant,
       sig: AbortSignal,
+      options?: { fresh?: boolean },
     ) => Promise<{ access: string; expiresAt: number; origin: string }>
     acquireHook?: (
       org: string,
@@ -368,8 +369,10 @@ test("cached org grant validates live refresh, evicts without touching active or
   let rejectGrant: string | undefined
   let transientFailure = false
   const mintOrder: string[] = []
-  state.policyMint = async (policy) => {
-    mintOrder.push(`mint:${policy.refresh}:forgotten=${forgotten.includes(policy.refresh)}`)
+  state.policyMint = async (policy, _sig, options) => {
+    mintOrder.push(
+      `mint:${policy.refresh}:fresh=${Boolean(options?.fresh)}:forgotten=${forgotten.includes(policy.refresh)}`,
+    )
     if (transientFailure) throw new AccountError("Kilo policy mint temporarily unavailable")
     if (policy.refresh === rejectGrant) throw new OAuthError(400, "invalid_grant", 0)
     return { access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin }
@@ -389,10 +392,11 @@ test("cached org grant validates live refresh, evicts without touching active or
     forgotten.length = 0
     mintOrder.length = 0
 
-    // Transient failures preserve the cached grant and surface without opening the browser.
+    // Transient failures preserve the cached grant and surface without opening the browser;
+    // cached verification passes fresh: true without calling oauth.forget before minting.
     transientFailure = true
     await expect(account.setOrganization(orgA, signal)).rejects.toMatchObject({ reason: "unavailable" })
-    expect(mintOrder).toEqual([`mint:${staleA.refresh}:forgotten=true`])
+    expect(mintOrder).toEqual([`mint:${staleA.refresh}:fresh=true:forgotten=false`])
     expect(issued).toHaveLength(2)
     expect(revoked).toEqual([])
     expect(await account.organization()).toBe(orgB)
@@ -521,6 +525,23 @@ test("cancelling an in-flight org switch aborts loopback, journals late grants e
   expect(committed.revocationPending).toBeUndefined()
   expect(revoked).toEqual([latePolicy.refresh])
   expect(store.policies.has(latePolicy.sid)).toBe(false)
+})
+
+test("a failed store.write during publication does not expose the unpublished grant in policy_cache", async () => {
+  const { store, revoked, issued, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  const origWrite = store.write.bind(store)
+  store.write = async () => {
+    throw new AccountError("keyring write failed")
+  }
+  await expect(account.setOrganization(org, signal)).rejects.toMatchObject({ reason: "store_unavailable" })
+  expect(issued).toHaveLength(1)
+  expect(store.cache.has(org)).toBe(false)
+  expect(revoked).toEqual([issued[0]!.refresh])
+  expect(store.policies.has(issued[0]!.sid)).toBe(false)
+  store.write = origWrite
 })
 
 test("an unauthorized policy grant is revoked and never published", async () => {

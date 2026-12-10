@@ -1262,3 +1262,41 @@ test("acquirePolicy lets an already-dispatched /token exchange finish on cancel 
   await expect(session).rejects.toThrow()
   expect(received).toEqual([policyGrant])
 })
+
+test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-flight mint", async () => {
+  let calls = 0
+  const secondStarted = Promise.withResolvers<void>()
+  const finishSecond = Promise.withResolvers<void>()
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      const n = ++calls
+      if (n === 2) {
+        secondStarted.resolve()
+        await finishSecond.promise
+        expect(request.signal.aborted).toBe(false)
+      }
+      return scopedTokens({
+        scope: "kilo-api:permission-policy.read",
+        audience: "kilo-api",
+        sid: policySid,
+        org: orgId,
+        refresh: policyGrant.refresh,
+      })
+    }),
+  )
+  // Warm the in-memory bearer cache; ordinary policy() reuses it, while fresh: true hits /token live.
+  await oauth.policy(policyGrant, signal)
+  await oauth.policy(policyGrant, signal)
+  expect(calls).toBe(1)
+
+  const freshMint = oauth.policy(policyGrant, signal, { fresh: true })
+  await secondStarted.promise
+  // A concurrent caller shares the in-flight mint without either call aborting the other.
+  const joined = oauth.policy(policyGrant, signal, { fresh: true })
+  finishSecond.resolve()
+  const [first, second] = await Promise.all([freshMint, joined])
+  expect(calls).toBe(2)
+  expect(first.access).toBe(second.access)
+})

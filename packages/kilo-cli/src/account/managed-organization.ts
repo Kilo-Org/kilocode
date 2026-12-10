@@ -106,10 +106,9 @@ export async function verifyPolicy(
 ) {
   const mint = oauth.policyToken ?? oauth.policy
   if (!mint) return
-  // Evict any cached bearer for this grant so a cached switch always validates the refresh grant live
-  // against UTS /token and cannot hit a near-expiry bearer false-positive 401.
-  if (fromCache) oauth.forget(policy.refresh)
-  const token = await mint(policy, sig)
+  // Bypass any cached bearer without aborting concurrent mints so a cached switch validates the refresh
+  // grant live against UTS /token and cannot hit a near-expiry bearer false-positive 401.
+  const token = await mint(policy, sig, fromCache ? { fresh: true } : undefined)
   const result = await policyClient.get({
     origin: token.origin,
     token: token.access,
@@ -283,19 +282,17 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         if (live?.phase !== "active" || live.grant.refresh !== grant.refresh)
           throw new ManagedAccountError("account_busy")
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
-        if (live.policy) {
-          await store.rememberPolicy(live.policy)
-          await store.cachePolicy?.(live.policy)
-        }
-        if (policy) {
-          if (policy.sid !== live.policy?.sid) await store.rememberPolicy(policy)
-          await store.cachePolicy?.(policy)
-        }
+        if (live.policy) await store.rememberPolicy(live.policy)
+        if (policy && policy.sid !== live.policy?.sid) await store.rememberPolicy(policy)
         const handle = await store.write(
           { phase: "active", grant, ...(policy ? { policy } : {}) },
           sig,
           meta.legacyCleanup ?? undefined,
         )
+        // Expose grants in policy_cache only after store.write durably commits so a failed or cancelled
+        // publication stays only in policy_revocations and is never visible to a concurrent retry.
+        if (live.policy) await store.cachePolicy?.(live.policy).catch(() => undefined)
+        if (policy) await store.cachePolicy?.(policy).catch(() => undefined)
         const account = deps.activeAccount(liveOauth, grant, handle, policy)
         deps.setCached({ ...account, session: deps.getCached()?.session })
         return account

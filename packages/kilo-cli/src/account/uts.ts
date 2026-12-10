@@ -513,9 +513,9 @@ export function client(
     }
   }
 
-  async function accessToken(grant: Grant, path: Destination, signal: AbortSignal): Promise<Mint> {
+  async function accessToken(grant: Grant, path: Destination, signal: AbortSignal, fresh = false): Promise<Mint> {
     const id = key(grant, path)
-    const cached = minted.get(id)
+    const cached = fresh ? undefined : minted.get(id)
     if (cached && Date.now() < cached.expiresAt - 1_000) return cached
     let flight = minting.get(id)
     if (!flight) {
@@ -622,8 +622,8 @@ export function client(
     return { ...result, expiresAt: Math.min(result.expiresAt, token.expiresAt) }
   }
 
-  async function policy(grant: PolicyGrant, signal: AbortSignal) {
-    const token = await accessToken(grant, "policy", signal)
+  async function policy(grant: PolicyGrant, signal: AbortSignal, options?: { fresh?: boolean }) {
+    const token = await accessToken(grant, "policy", signal, options?.fresh)
     if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
       throw new AccountError("Unexpected Kilo grant binding")
     return { access: token.access, expiresAt: token.expiresAt, origin: new URL(where.profile).origin }
