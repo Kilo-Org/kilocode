@@ -1109,7 +1109,8 @@ describe("organization permission policy", () => {
           realClearTimeout(id)
         }) as typeof clearTimeout
         let hits = 0
-        const thirdDone = Promise.withResolvers<void>()
+        let statusAfterThird = 0
+        const thirdSettled = Promise.withResolvers<void>()
         const server = Bun.serve({
           hostname: "127.0.0.1",
           port: 0,
@@ -1117,10 +1118,7 @@ describe("organization permission policy", () => {
             hits++
             if (hits === 1) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
             if (hits === 2) return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
-            if (hits === 3) {
-              thirdDone.resolve()
-              return new Response("transient", { status: 500 })
-            }
+            if (hits === 3) return new Response("transient", { status: 500 })
             return new Response("denied", { status: 401 })
           },
         })
@@ -1137,7 +1135,10 @@ describe("organization permission policy", () => {
             event: { subscribe: () => Stream.never },
           }
           const account = controller({
-            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            status: async () => {
+              if (hits === 3 && ++statusAfterThird >= 2) thirdSettled.resolve()
+              return { state: "signed_in", displayName: "Fixture", version: "v-org" }
+            },
             organization: async () => orgA,
             policyToken: async () => ({
               access: "policy-read-token",
@@ -1172,7 +1173,7 @@ describe("organization permission policy", () => {
           setSystemTime(start + 540_000)
           const transientTimer = scheduled.shift()
           transientTimer?.()
-          yield* Effect.promise(() => thirdDone.promise)
+          yield* Effect.promise(() => thirdSettled.promise)
           yield* refreshOrganizationPolicy(directory)
           expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
           expect(reloads).toBe(baseline)
@@ -1183,6 +1184,82 @@ describe("organization permission policy", () => {
           transientTimer?.()
           const blocked = yield* Effect.promise(() => denied.promise)
           unsubDenied()
+          expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
+          expect(reloads).toBeGreaterThan(baseline)
+        } finally {
+          globalThis.setTimeout = realSetTimeout
+          globalThis.clearTimeout = realClearTimeout
+          setSystemTime()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
+  it.live("fails closed immediately when pre-expiry renewal hits an inactive policy grant", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const start = Date.now()
+        setSystemTime(start)
+        const directory = `/tmp/kilo-org-policy-revoked-${crypto.randomUUID()}`
+        const scheduled: (() => void)[] = []
+        const realSetTimeout = globalThis.setTimeout
+        const realClearTimeout = globalThis.clearTimeout
+        const fakeTimers = new Set<object>()
+        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
+            scheduled.push(fn)
+            const handle = { unref() {} }
+            fakeTimers.add(handle)
+            return handle as unknown as ReturnType<typeof setTimeout>
+          }
+          return realSetTimeout(fn, ms)
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+          realClearTimeout(id)
+        }) as typeof clearTimeout
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          fetch: () => Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } }),
+        })
+        try {
+          let mints = 0
+          let reloads = 0
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.sync(() => reloads++) },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => {
+              mints++
+              if (mints > 1) throw Object.assign(new Error("revoked"), { reason: "inactive" })
+              return {
+                access: "policy-read-token",
+                expiresAt: Date.now() + 600_000,
+                origin: server.url.origin,
+                organization: orgA,
+                accountVersion: "v-org",
+              }
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          const baseline = reloads
+          const denied = Promise.withResolvers<OrganizationPolicySnapshot>()
+          const unsub = subscribeOrganizationPolicy(directory, (snap) => denied.resolve(snap))
+          setSystemTime(start + 270_000)
+          scheduled.shift()?.()
+          const blocked = yield* Effect.promise(() => denied.promise)
+          unsub()
           expect(blocked).toMatchObject({ state: "unavailable", organizationID: orgA })
           expect(reloads).toBeGreaterThan(baseline)
         } finally {

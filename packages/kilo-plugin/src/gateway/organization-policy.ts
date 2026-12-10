@@ -254,9 +254,25 @@ const client = KiloPermissionPolicy.createPolicyClient()
 function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
     Effect.match({
-      onFailure: () => ({ ok: false as const }),
+      onFailure: (error) => ({ ok: false as const, error }),
       onSuccess: (value) => ({ ok: true as const, value }),
     }),
+  )
+}
+
+const TRANSIENT_MINT: Readonly<Record<string, true>> = {
+  unavailable: true,
+  rate_limited: true,
+  account_busy: true,
+}
+
+function isTransientMint(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    typeof error.reason === "string" &&
+    TRANSIENT_MINT[error.reason] === true
   )
 }
 
@@ -305,6 +321,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     const run = (effect: Effect.Effect<void>) =>
       Effect.runForkWith(context)(effect.pipe(Effect.forkIn(scope), Effect.asVoid))
     let current: OrganizationPolicySnapshot = organizationPolicySnapshot(directory)
+    let appliedByokBlocked = byokBlocked(current)
     // Fences a load still in flight when the plugin closes, so its completion never publishes into a disposed
     // Location. Serialization below means a newer load never supersedes a running one.
     let generation = 0
@@ -333,9 +350,10 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       const lead = Math.min(30_000, Math.max(1_000, Math.floor(remaining / 4)))
       const delay = remaining - lead
       if (delay < 1_000) return
+      const scheduled = next
       timer = setTimeout(() => {
         timer = undefined
-        if (!closed) run(refreshBeforeExpiry(next.organizationID, next.accountVersion))
+        if (!closed) run(refreshBeforeExpiry(scheduled))
       }, delay)
       timer.unref?.()
     }
@@ -346,14 +364,17 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         // The first publication is a change even when it lands on the `personal` default: a consumer that read
         // the pre-plugin default before this plugin started must restart against the settled policy.
         const first = !snapshots.has(directory)
-        const prevBlocked = byokBlocked(current)
         current = next
         snapshots.set(directory, next)
         scheduleRefresh(next)
         if (first || changed) notify(next)
-        // Only reshape the provider inventory when BYOK availability changes or a non-verified state settles;
-        // routine pre-expiry renewals of an unchanged policy must not drop providers mid-session.
-        if (changed && (prevBlocked !== byokBlocked(next) || next.state === "unavailable")) yield* ctx.provider.reload()
+        const nextBlocked = byokBlocked(next)
+        // Compare against the BYOK state last applied to the provider inventory rather than the clock on the
+        // previous snapshot, so a late renewal that crosses expiry and newly forbids BYOK still reloads.
+        if (changed && (appliedByokBlocked !== nextBlocked || next.state === "unavailable")) {
+          appliedByokBlocked = nextBlocked
+          yield* ctx.provider.reload()
+        }
       })
     const failClosed = (organizationID: string | null, accountVersion: string | null) =>
       publish({ state: "unavailable", organizationID, accountVersion })
@@ -446,7 +467,12 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // failure to prove the token and the policy still belong to the live selection.
     type FetchOutcome = { readonly snapshot: OrganizationPolicySnapshot; readonly transient: boolean }
 
-    const fetchSnapshot = (gen: number, key: string, organizationID: string, accountVersion: string) =>
+    const fetchSnapshot = (
+      gen: number,
+      organizationID: string,
+      accountVersion: string,
+      stillActive: () => boolean,
+    ) =>
       Effect.gen(function* () {
         const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
         const fail = (reason: string, transient = false) =>
@@ -457,7 +483,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         if (!account.policyToken) return yield* fail("mint_unavailable")
         const minted = yield* attempt((signal) => account.policyToken!(signal))
         if (gen !== generation) return { snapshot: blocked, transient: false } satisfies FetchOutcome
-        if (!minted.ok) return yield* fail("mint_failed", true)
+        if (!minted.ok) return yield* fail("mint_failed", isTransientMint(minted.error))
         const token = minted.value
         if (token.organization !== organizationID || token.accountVersion !== accountVersion)
           return yield* fail("mint_failed")
@@ -472,7 +498,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
               os: policyOs,
               grantVersion: token.accountVersion,
             },
-            () => Promise.resolve(gen === generation && loading === key),
+            () => Promise.resolve(gen === generation && stillActive()),
             true,
           ),
         )
@@ -498,34 +524,35 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         return { snapshot: settled, transient: false } satisfies FetchOutcome
       })
 
-    const refreshBeforeExpiry = (organizationID: string, accountVersion: string) =>
+    type SettledPolicySnapshot = Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>
+
+    const settleRenewal = (gen: number, scheduled: SettledPolicySnapshot, outcome: FetchOutcome) =>
       Effect.gen(function* () {
-        if (closed) return
-        const gen = generation
-        const same =
-          (current.state === "active" || current.state === "disabled") &&
-          current.organizationID === organizationID &&
-          current.accountVersion === accountVersion
-        if (!same) return
-        const key = `${organizationID}:${accountVersion}`
-        if (loading === key) return
-        loading = key
-        const outcome = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
-        if (gen !== generation || closed) return
-        loading = undefined
+        if (closed || gen !== generation || current !== scheduled) return
         if (outcome.snapshot.state !== "unavailable") {
           yield* publish(outcome.snapshot)
           return
         }
-        // Keep an unexpired verified snapshot across a transient pre-expiry transport error; definitive
-        // failures (authorization, invalid response, selection change) and expired snapshots fail closed.
-        if (!outcome.transient || current.expiresAt === undefined || Date.now() >= current.expiresAt) {
-          yield* publish(outcome.snapshot)
-        }
-      }).pipe(
-        Effect.catchCause(() => Effect.void),
-        semaphore.withPermits(1),
-      )
+        const expired = scheduled.expiresAt === undefined || Date.now() >= scheduled.expiresAt
+        const live = outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
+        if (closed || gen !== generation || current !== scheduled) return
+        if (!live) yield* publish(outcome.snapshot)
+      }).pipe(semaphore.withPermits(1))
+
+    // Runs renewal network I/O outside `semaphore` so live permission/BYOK checks against an unexpired policy
+    // never block on the background fetch, then reacquires `semaphore` to re-verify identity before publishing.
+    const refreshBeforeExpiry = (scheduled: SettledPolicySnapshot) =>
+      Effect.gen(function* () {
+        if (closed || current !== scheduled) return
+        const gen = generation
+        const outcome = yield* fetchSnapshot(
+          gen,
+          scheduled.organizationID,
+          scheduled.accountVersion,
+          () => !closed && current === scheduled,
+        )
+        yield* settleRenewal(gen, scheduled, outcome)
+      }).pipe(Effect.catchCause(() => Effect.void))
 
     const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
@@ -541,7 +568,7 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         loading = key
         // Fail closed from the moment the organization is known until its policy verifies.
         yield* failClosed(organizationID, accountVersion)
-        const outcome = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
+        const outcome = yield* fetchSnapshot(gen, organizationID, accountVersion, () => loading === key)
         if (gen !== generation) return
         loading = undefined
         yield* publish(outcome.snapshot)
