@@ -935,6 +935,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Bildegenerering",
   "settings.experimental.imageGeneration.description": "Aktiver AI-bildegenerering",
   "settings.agentBehaviour.delegation.title": "Delegering til underagenter",
+  "settings.agentBehaviour.delegation.description": "Når Kilo bruker bakgrunnsunderagenter. Automatisk er standard og gir ikke tillatelser eller setter en grense for antall agenter.",
   "settings.agentBehaviour.delegation.only_when_asked": "Bare på forespørsel",
   "settings.agentBehaviour.delegation.auto": "Automatisk",
   "settings.agentBehaviour.delegation.prefer_parallel": "Foretrekk parallelt arbeid",

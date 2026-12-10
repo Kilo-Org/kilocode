@@ -972,6 +972,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Generisanje slika",
   "settings.experimental.imageGeneration.description": "Omogući AI generisanje slika",
   "settings.agentBehaviour.delegation.title": "Delegiranje podagentima",
+  "settings.agentBehaviour.delegation.description": "Kada Kilo koristi pozadinske podagente. Automatski je zadano i ne dodjeljuje dozvole niti postavlja ograničenje broja agenata.",
   "settings.agentBehaviour.delegation.only_when_asked": "Samo na zahtjev",
   "settings.agentBehaviour.delegation.auto": "Automatski",
   "settings.agentBehaviour.delegation.prefer_parallel": "Daj prednost paralelnom radu",

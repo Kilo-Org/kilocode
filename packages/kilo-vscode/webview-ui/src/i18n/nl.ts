@@ -966,6 +966,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Afbeeldingsgeneratie",
   "settings.experimental.imageGeneration.description": "AI-afbeeldingsgeneratie inschakelen",
   "settings.agentBehaviour.delegation.title": "Delegeren aan subagenten",
+  "settings.agentBehaviour.delegation.description": "Wanneer Kilo achtergrondsubagenten gebruikt. Automatisch is de standaard en verleent geen machtigingen en stelt geen limiet aan het aantal agenten.",
   "settings.agentBehaviour.delegation.only_when_asked": "Alleen op verzoek",
   "settings.agentBehaviour.delegation.auto": "Automatisch",
   "settings.agentBehaviour.delegation.prefer_parallel": "Parallel werken heeft de voorkeur",

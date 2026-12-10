@@ -959,6 +959,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "การสร้างภาพ",
   "settings.experimental.imageGeneration.description": "เปิดใช้งานการสร้างภาพด้วย AI",
   "settings.agentBehaviour.delegation.title": "การมอบหมายงานให้เอเจนต์ย่อย",
+  "settings.agentBehaviour.delegation.description": "เวลาที่ Kilo ใช้เอเจนต์ย่อยเบื้องหลัง อัตโนมัติเป็นค่าเริ่มต้น และไม่ให้สิทธิ์หรือกำหนดจำนวนเอเจนต์",
   "settings.agentBehaviour.delegation.only_when_asked": "เมื่อร้องขอเท่านั้น",
   "settings.agentBehaviour.delegation.auto": "อัตโนมัติ",
   "settings.agentBehaviour.delegation.prefer_parallel": "เน้นการทำงานแบบขนาน",

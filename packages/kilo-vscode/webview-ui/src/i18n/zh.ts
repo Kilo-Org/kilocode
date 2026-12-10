@@ -932,6 +932,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "图像生成",
   "settings.experimental.imageGeneration.description": "启用 AI 图像生成",
   "settings.agentBehaviour.delegation.title": "委派给子智能体",
+  "settings.agentBehaviour.delegation.description": "Kilo 何时使用后台子智能体。自动为默认值，不会授予权限或限制智能体数量。",
   "settings.agentBehaviour.delegation.only_when_asked": "仅在明确要求时",
   "settings.agentBehaviour.delegation.auto": "自动",
   "settings.agentBehaviour.delegation.prefer_parallel": "优先并行处理",

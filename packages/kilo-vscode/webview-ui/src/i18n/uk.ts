@@ -963,6 +963,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Генерація зображень",
   "settings.experimental.imageGeneration.description": "Увімкнути генерацію зображень за допомогою ШІ",
   "settings.agentBehaviour.delegation.title": "Делегування субагентам",
+  "settings.agentBehaviour.delegation.description": "Коли Kilo використовує фонові субагенти. Автоматично є типовим значенням і не надає дозволів і не встановлює обмеження кількості агентів.",
   "settings.agentBehaviour.delegation.only_when_asked": "Лише на запит",
   "settings.agentBehaviour.delegation.auto": "Автоматично",
   "settings.agentBehaviour.delegation.prefer_parallel": "Віддавати перевагу паралельній роботі",

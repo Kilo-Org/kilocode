@@ -963,6 +963,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Görüntü oluşturma",
   "settings.experimental.imageGeneration.description": "AI görüntü oluşturmayı etkinleştir",
   "settings.agentBehaviour.delegation.title": "Alt aracılara görev devri",
+  "settings.agentBehaviour.delegation.description": "Kilo'nun arka plan alt aracılarını ne zaman kullanacağı. Otomatik varsayılandır ve izin vermez veya aracı sayısı sınırı koymaz.",
   "settings.agentBehaviour.delegation.only_when_asked": "Yalnızca istendiğinde",
   "settings.agentBehaviour.delegation.auto": "Otomatik",
   "settings.agentBehaviour.delegation.prefer_parallel": "Paralel çalışmayı tercih et",

@@ -969,6 +969,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "画像生成",
   "settings.experimental.imageGeneration.description": "AI画像生成を有効にする",
   "settings.agentBehaviour.delegation.title": "サブエージェントへの委任",
+  "settings.agentBehaviour.delegation.description": "Kilo がバックグラウンドのサブエージェントをいつ使うか。自動が既定で、権限を付与したりエージェント数の上限を設定したりはしません。",
   "settings.agentBehaviour.delegation.only_when_asked": "依頼された場合のみ",
   "settings.agentBehaviour.delegation.auto": "自動",
   "settings.agentBehaviour.delegation.prefer_parallel": "並列処理を優先",

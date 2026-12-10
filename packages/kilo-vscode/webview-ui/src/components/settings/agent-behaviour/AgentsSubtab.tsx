@@ -320,7 +320,10 @@ const AgentsSubtab: Component<{ navigation?: number }> = (props) => {
               {language.t("settings.agentBehaviour.pushFixes.title")}
             </Switch>
           </SettingsRow>
-          <SettingsRow title={language.t("settings.agentBehaviour.delegation.title")}>
+          <SettingsRow
+            title={language.t("settings.agentBehaviour.delegation.title")}
+            description={language.t("settings.agentBehaviour.delegation.description")}
+          >
             <Select
               options={[...delegationModes]}
               current={delegation()}

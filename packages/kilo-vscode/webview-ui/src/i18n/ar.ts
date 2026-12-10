@@ -948,6 +948,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "توليد الصور",
   "settings.experimental.imageGeneration.description": "تمكين توليد الصور بالذكاء الاصطناعي",
   "settings.agentBehaviour.delegation.title": "تفويض المهام إلى الوكلاء الفرعيين",
+  "settings.agentBehaviour.delegation.description": "متى يستخدم Kilo وكلاء الخلفية. الوضع التلقائي هو الافتراضي، ولا يمنح صلاحيات ولا يحدد عدد الوكلاء.",
   "settings.agentBehaviour.delegation.only_when_asked": "عند الطلب فقط",
   "settings.agentBehaviour.delegation.auto": "تلقائي",
   "settings.agentBehaviour.delegation.prefer_parallel": "تفضيل التنفيذ المتوازي",

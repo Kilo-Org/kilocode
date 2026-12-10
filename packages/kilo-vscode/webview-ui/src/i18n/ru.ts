@@ -971,6 +971,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Генерация изображений",
   "settings.experimental.imageGeneration.description": "Включить генерацию изображений с помощью ИИ",
   "settings.agentBehaviour.delegation.title": "Делегирование субагентам",
+  "settings.agentBehaviour.delegation.description": "Когда Kilo использует фоновых субагентов. Автоматически является значением по умолчанию и не предоставляет разрешения и не задает ограничение числа агентов.",
   "settings.agentBehaviour.delegation.only_when_asked": "Только по запросу",
   "settings.agentBehaviour.delegation.auto": "Автоматически",
   "settings.agentBehaviour.delegation.prefer_parallel": "Предпочитать параллельную работу",

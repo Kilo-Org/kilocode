@@ -826,6 +826,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Generazione di immagini",
   "settings.experimental.imageGeneration.description": "Abilita la generazione di immagini con AI",
   "settings.agentBehaviour.delegation.title": "Delega ai sottoagenti",
+  "settings.agentBehaviour.delegation.description": "Quando Kilo usa sottoagenti in background. Automatico è il valore predefinito e non concede autorizzazioni né imposta un limite di agenti.",
   "settings.agentBehaviour.delegation.only_when_asked": "Solo su richiesta",
   "settings.agentBehaviour.delegation.auto": "Automatico",
   "settings.agentBehaviour.delegation.prefer_parallel": "Preferisci il lavoro in parallelo",

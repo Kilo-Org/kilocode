@@ -956,6 +956,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "تولید تصویر",
   "settings.experimental.imageGeneration.description": "فعال‌سازی تولید تصویر با هوش مصنوعی",
   "settings.agentBehaviour.delegation.title": "واگذاری کار به عامل‌های فرعی",
+  "settings.agentBehaviour.delegation.description": "زمان استفاده Kilo از عامل‌های فرعی پس‌زمینه. حالت خودکار پیش‌فرض است و مجوزی نمی‌دهد و محدودیتی برای تعداد عامل‌ها تعیین نمی‌کند.",
   "settings.agentBehaviour.delegation.only_when_asked": "فقط در صورت درخواست",
   "settings.agentBehaviour.delegation.auto": "خودکار",
   "settings.agentBehaviour.delegation.prefer_parallel": "ترجیح اجرای موازی",

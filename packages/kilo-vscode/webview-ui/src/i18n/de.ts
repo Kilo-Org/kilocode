@@ -992,6 +992,7 @@ export const dict = {
   "settings.experimental.imageGeneration.title": "Bildgenerierung",
   "settings.experimental.imageGeneration.description": "KI-Bildgenerierung aktivieren",
   "settings.agentBehaviour.delegation.title": "Delegation an Unteragenten",
+  "settings.agentBehaviour.delegation.description": "Wann Kilo Hintergrund-Unteragenten verwendet. Automatisch ist die Voreinstellung und erteilt keine Berechtigungen und legt keine Agentenobergrenze fest.",
   "settings.agentBehaviour.delegation.only_when_asked": "Nur auf Anfrage",
   "settings.agentBehaviour.delegation.auto": "Automatisch",
   "settings.agentBehaviour.delegation.prefer_parallel": "Paralleles Arbeiten bevorzugen",
