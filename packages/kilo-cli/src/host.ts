@@ -87,6 +87,7 @@ export const managed = true
 // account mode the CLI also provides the account controller, only to the plugin that needs it.
 type HostServices =
   | Bus.Service
+  | Database.Service
   | FSUtil.Service
   | Global.Service
   | Npm.Service
@@ -105,6 +106,7 @@ const pluginLayer = Layer.unwrap(
         const sdk = yield* SdkPlugins.Service
         const services = Context.pick(
           Bus.Service,
+          Database.Service,
           FSUtil.Service,
           Global.Service,
           Npm.Service,

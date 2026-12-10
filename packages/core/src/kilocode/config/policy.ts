@@ -7,7 +7,9 @@ import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { optional } from "@opencode/schema/schema"
+import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { Effect, Option, Schema } from "effect"
+import path from "node:path"
 import type { Interface } from "../../config.js"
 import type { ConfigDiscovery } from "../../config/discovery.js"
 import type { ConfigNormalize } from "../../config/normalize.js"
@@ -483,6 +485,15 @@ export function indexingConfig(entries: readonly Config.Entry[]) {
       }),
     ) as KiloIndexingRpc.Config
   }, undefined)
+}
+
+/** Only the user's global config files can authorize or shorten machine-wide deletion. */
+export function retentionConfig(entries: readonly Config.Entry[], globalDirectory: string) {
+  return entries.reduce<typeof Retention.Type>((policy, entry) => {
+    if (entry.type !== "document" || !entry.path || !(entry.info instanceof Info)) return policy
+    if (!KiloConfigFiles.names.includes(path.relative(globalDirectory, entry.path))) return policy
+    return { ...policy, ...entry.info.retention }
+  }, {})
 }
 
 /** The `pages` key of the effective entries: for each field the last document that sets it wins. */

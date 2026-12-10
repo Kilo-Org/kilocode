@@ -49,6 +49,7 @@ import { KiloAgentManagerPlugin } from "./agent-manager"
 import { KiloTerminalActivityPlugin } from "./terminal-activity"
 import { KiloBackgroundJobs } from "./background-jobs"
 import { KiloSessionDrain } from "./session-drain"
+import { KiloRetentionPlugin } from "./retention"
 import { KiloSubagentDelegationPlugin } from "./subagent-delegation"
 import { KiloRecallPlugin } from "./recall"
 import { KiloIndexingPlugin } from "./indexing"
@@ -117,6 +118,7 @@ export const KiloPlugins = [
   KiloBackgroundJobs.Plugin,
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
   KiloSessionDrain.Plugin,
+  KiloRetentionPlugin,
   KiloSessionSync.plugin,
   KiloRecallPlugin,
   // Codebase indexing: its engine and `semantic_search`; the `kilo` embedder demand-mints through the Gateway

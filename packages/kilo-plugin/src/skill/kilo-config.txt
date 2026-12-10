@@ -165,7 +165,9 @@ Kilo adds these top-level keys to `kilo2.json`:
 | `terminal_command_display`, `code_edit_display`, `mcp_tool_display`, `code_mode_display` | `expanded` or `collapsed`, for the VS Code chat. |
 | `auto_approve` | Global config only. Saves auto-approve for every client; `/auto-approve` or Ctrl+Alt+A toggles it. A project can narrow it with `false`, never enable it. An explicit deny still wins, and interactive prompts stay for a person. |
 
-`retention`, `web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides` and `memory_model` are accepted but not applied yet in this version; say so rather than promising an effect.
+`retention` in the global config controls automatic local session cleanup. It is off unless `enabled` is `true`. `maxAgeDays` defaults to 30. Settings > Checkpoints can run cleanup immediately. Recent or running sessions keep their whole session tree.
+
+`web_search`, `subagent_model`, `subagent_variant`, `subagent_variant_overrides` and `memory_model` are accepted but not applied yet in this version.
 
 Some tools exist only in the VS Code extension: `browser_open`, the notebook tools and `agent_manager`. `subagent` always runs child sessions in the background: the call returns a session ID, and a `<subagent>` message reports each time the child goes idle. `kilo_local_recall` searches earlier sessions of the project. The marketplace (VS Code, `/marketplace`) installs skills, agents and MCP servers into the global or project config.
 

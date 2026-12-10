@@ -3766,5 +3766,41 @@
     "v2": "packages/kilo-cli/test/session-title.test.ts",
     "note": "Ported to `packages/kilo-cli/test/session-title.test.ts`, covering `shouldRefine` (empty/synthetic turns, 1-2 short turns waiting, 3-turn threshold, short prompt + completed tool trigger, running/errored tool exclusion, substantial first prompt waiting for 3 turns) and end-to-end `KiloSessionTitle.node` behavior (initial -> single refinement pass, turn-1 tool refinement including late Pass 1 race, manual rename protection, explicit title and manual regeneration exclusion, child/foreign-location guards, and KV cleanup on delete).",
     "by": "session-title-refinement"
+  },
+  "api:GET /kilocode/retention": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.status returns the effective policy, last result and active pass progress.",
+    "by": "session-retention"
+  },
+  "api:POST /kilocode/retention/run": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.run joins an ongoing pass; force bypasses spacing only.",
+    "by": "session-retention"
+  },
+  "api:POST /kilocode/retention/cancel": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.cancel stops the pass between removals, preserving completed deletions.",
+    "by": "session-retention"
+  },
+  "module:packages/opencode/src/kilocode/session/retention.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/src/retention.ts",
+    "note": "The plugin owns tree selection, active protection, the persisted 23-hour gate, progress, cancellation and thresholded SQLite reclamation.",
+    "by": "session-retention"
+  },
+  "module:packages/kilo-vscode/src/services/task-cleanup/retention.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/src/retention.ts",
+    "note": "The backend owns the two-minute initial delay and daily timer. Clients share one last result in plugin storage.",
+    "by": "session-retention"
+  },
+  "module:packages/kilo-vscode/webview-ui/src/components/settings/cleanup.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-vscode/webview-ui/src/components/settings/CheckpointsTab.tsx",
+    "note": "The mounted settings tab polls the typed RPC directly and confirms, runs and stops cleanup without a host message relay.",
+    "by": "session-retention"
   }
 }
