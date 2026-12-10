@@ -190,8 +190,26 @@ These rules apply to saved API keys. Eligible requests use a connected ChatGPT s
 
 - When you use the **Kilo Gateway** provider, Kilo checks if there's a BYOK key for the selected model's provider.
 - If a matching BYOK key exists and the request is not served by a connected subscription like ChatGPT or a Claude billing link, the request is routed using your key.
-- If the key is invalid, the request fails. It does not fall back to using Kilo's keys.
+- If the key is invalid, the request fails instead of falling back to Kilo's keys, unless [Fall back to Kilo credits](#fall-back-to-kilo-credits) is on.
 - Subscription-based providers (such as the Z.ai Coding Plan or Kimi Code) only expose the models included in that plan. Select one of those models to route traffic through your subscription.
+
+## Fall back to Kilo credits
+
+**Fall back to Kilo credits** controls what happens when a BYOK route cannot serve a request. It is off by default, so a request set up to use BYOK fails with an error that names the route and why instead of quietly spending Kilo credits. Turn it on when a route that is misconfigured, temporarily unavailable, or blocked by provider settings should not block the request, and the request may continue on Kilo's own route at Kilo's rates.
+
+| | Off (default) | On |
+|---|---|---|
+| A BYOK route configured for the request cannot serve it | The request fails with an error that names the route and why | It continues on Kilo's own route, billed to Kilo credits with the normal balance checks |
+| Failover between the owner's own BYOK routes | Unchanged | Unchanged |
+| No BYOK configured for the model | Kilo credits, as before | Kilo credits, as before |
+| The request names an auto model, such as `kilo-auto/*`, a custom router, or Organization Auto | Behaves as on, because the caller left the model choice to Kilo | On |
+
+A route that cannot serve a request is one that is enabled but unusable, such as a ChatGPT connection that is not connected or fails to renew, a key Kilo cannot read, or a Vercel AI Gateway key blocked by provider settings. Routes the owner turned off do not count: when every key and connection for a model is off, the request uses Kilo credits as before.
+
+### Where to set it
+
+- **Personal requests** use a switch on your [BYOK page](https://app.kilo.ai/byok).
+- **Organization requests** use an organization setting that owners and admins change; every member can read the current value.
 
 ## Using BYOK in the Extensions and CLI
 

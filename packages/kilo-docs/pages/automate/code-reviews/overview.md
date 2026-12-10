@@ -37,6 +37,15 @@ Before enabling Code Reviews:
     - [Kilo Discord](https://discord.gg/hZnd57qN)
 - **Kilo Code credits are still used** when the agent performs model reasoning during a review.
 
+## Review compute
+
+Organizations that connect their own AWS or Vercel compute can run code reviews on it instead of the dedicated Kilo review container. In an organization's Code Reviewer settings, a **Compute** field offers **Kilo default** and the organization's own allocations. Personal settings never show this field.
+
+- **Kilo default** runs each review on the dedicated Kilo review container.
+- Choosing one of the organization's allocations runs the review session on that compute and keeps its code-review billing attribution.
+
+The field is per platform, so each integration (GitHub/GitLab and Bitbucket) can use a different allocation. It lists only the allocations the organization is already offered for [Cloud Agent sandboxes](/docs/code-with-ai/platforms/cloud-agent#choosing-where-sessions-run), so it adds no new compute, and it disables an offer that is not currently available with the reason. Kilo-hosted container sizes are not review choices and are not listed; if one is saved, the review falls back to the Kilo default. When no allocation is chosen, or a saved one is no longer offered, reviews keep using the dedicated Kilo review container.
+
 ## Concurrent reviews
 
 Cloud Code Reviews limit how many reviews one owner can run at the same time. Reviews past that limit wait, then start when a slot opens. Local `/review` commands do not count toward this limit.

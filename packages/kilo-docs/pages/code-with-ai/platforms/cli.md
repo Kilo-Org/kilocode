@@ -722,3 +722,15 @@ There is no `--org` or `--team` flag on `kilo run`. Instead, the organization is
 1. **`KILO_ORG_ID` environment variable** — Best for non-interactive and CI environments.
 
 2. **`Persisted selection from the last `/teams` pick`** — If you've run an interactive session and selected an organization via `/teams`, that selection is stored in the CLI auth file and reused automatically.
+
+### Selecting an organization without a browser
+
+`kilo account select-organization <organization-id>` selects the organization your CLI account uses and attaches its permission policy; `kilo account select-organization personal` switches back to your personal account.
+
+On a machine without a display or an interactive terminal — inside Docker, over SSH, or in CI, for example — Kilo selects the RFC 8628 device-code flow instead of opening a local browser. It prints a short code and a URL; open the URL on any device with a browser, enter the code, and approve the organization there. To force this flow on a machine that does have a display, pass `--device`:
+
+```bash
+kilo account select-organization <organization-id> --device
+```
+
+`--device` is rejected with `personal`, because there is no organization to approve.
