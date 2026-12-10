@@ -34,6 +34,8 @@ export const Plugin = define({
       const state = Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
       // Drop stale generating markers left behind by a previous process crash/restart.
       if (state?.status === "generating" && !inFlight.has(sessionID)) return undefined
+      // Drop a recap an earlier generator budget clipped, so the next check regenerates it at the same cursor.
+      if (state?.status === "ready" && KiloRecapRpc.isClipped(state.text)) return undefined
       return state
     })
 

@@ -206,6 +206,7 @@ const DisplayTab: Component = () => {
           <Switch
             checked={config.sessionRecapEnabled()}
             onChange={(checked) => void config.setSessionRecapEnabled(checked)}
+            disabled={config.sessionRecapManaged()}
             hideLabel
           >
             {language.t("settings.display.sessionRecap.title")}

@@ -5,16 +5,11 @@ import { readListed } from "../../../src/shared/plugin-inventory"
 import { useVSCode } from "../context/vscode"
 import { useV2 } from "./client"
 import { promptDrafts } from "./prompt"
+import { visibleRecap } from "./recap-text"
 import { createPresenceTracker } from "./recap-tracker"
 import { useViewActive } from "./view-active"
 
 export type RecapState = KiloRecapRpc.State
-
-function visible(state: RecapState | null | undefined): RecapState | undefined {
-  const text = state?.text?.trim()
-  // Older generators stored a clipped fragment when the model exceeded its budget.
-  return state?.status === "ready" && text && !/(?:…|\.{3})$/.test(text) ? state : undefined
-}
 
 export function createRecap(input: {
   session: Accessor<string | undefined>
@@ -44,7 +39,7 @@ export function createRecap(input: {
       read: () => rpc.get({ sessionID: id }, { location }),
     }).then(
       (next) => {
-        if (input.session() === id && version === start) setState(visible(next))
+        if (input.session() === id && version === start) setState(visibleRecap(next))
       },
       () => undefined,
     )
@@ -60,7 +55,7 @@ export function createRecap(input: {
       read: () => rpc.check(awayMs === undefined ? { sessionID: id } : { sessionID: id, awayMs }, { location }),
     }).then(
       (next) => {
-        if (next && input.session() === id && version === start) setState(visible(next))
+        if (next && input.session() === id && version === start) setState(visibleRecap(next))
       },
       () => undefined,
     )
@@ -81,7 +76,7 @@ export function createRecap(input: {
     rpc.events.on("updated", (event) => {
       if (event.data.sessionID !== input.session()) return
       version++
-      setState(visible(event.data.recap))
+      setState(visibleRecap(event.data.recap))
     }),
   )
 

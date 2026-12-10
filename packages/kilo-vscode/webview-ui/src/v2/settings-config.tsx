@@ -236,15 +236,23 @@ export function createSettingsConfig() {
   const unset = (path: string[], scope?: SettingsScope) => set(path, undefined, scope)
 
   const recapPath = ["session_recap", "enabled"]
+  // The host resolves the effective value from every config document, because the config API cannot carry this
+  // Kilo-only field. A value this panel wrote wins, since the merged config never carries it, and the raw files are
+  // the fallback when the host could not read the policy.
   const sessionRecapEnabled = () => {
+    const written = value(recapPath)
+    if (typeof written === "boolean") return written
+    const effective = policy()?.sessionRecap
+    if (effective) return effective.enabled
     const saved = (scope: SettingsScope) => {
       const recap = raw(scope).session_recap
       const enabled = typeof recap === "boolean" ? recap : readPath(recap, ["enabled"])
       return typeof enabled === "boolean" ? enabled : undefined
     }
-    const next = pending(recapPath) && optimisticValue(recapPath)
-    return next && typeof next.value === "boolean" ? next.value : (saved("project") ?? saved("global") ?? true)
+    return saved("project") ?? saved("global") ?? true
   }
+  // A managed document outside the writable global and project files sets the switch, so the panel does not edit it.
+  const sessionRecapManaged = () => policy()?.sessionRecap.managed === true
 
   const setSetting = (key: KiloSettingKey, value: unknown) => {
     const writeValue = clone(value ?? null)
@@ -263,6 +271,7 @@ export function createSettingsConfig() {
     optimistic: optimisticValue,
     pending,
     sessionRecapEnabled,
+    sessionRecapManaged,
     setSessionRecapEnabled: (enabled: boolean) => set(recapPath, enabled),
     set,
     unset,

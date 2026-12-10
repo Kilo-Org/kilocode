@@ -43,12 +43,18 @@ export type ConfigFileContent = { path: string; text: string }
  */
 export type ToolActionDiff = { file: string; patch: string; additions: number; deletions: number }
 
+export type SessionRecapPolicy = { enabled: boolean; managed: boolean }
+
 /**
  * The effective Kilo policy values that the config API does not carry, because they are Kilo-only fields on the
  * upstream config schema. `managed` is true when a config document outside the writable global and project files
  * sets the value, for example a system or MDM document.
  */
-export type ConfigPolicy = { hidePromptTrainingModels: boolean; managed: boolean }
+export type ConfigPolicy = {
+  hidePromptTrainingModels: boolean
+  managed: boolean
+  sessionRecap: SessionRecapPolicy
+}
 
 export type ToolDisplayLayout = "expanded" | "collapsed"
 

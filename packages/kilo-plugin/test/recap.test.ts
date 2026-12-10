@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { Generate } from "@opencode/core/generate"
+import { KV } from "@opencode/core/kv"
 import { Plugin } from "@opencode/core/plugin"
-import { PluginHost } from "@opencode/core/plugin/host"
+import { PluginHost, storage } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Agent } from "@opencode/schema/agent"
@@ -343,5 +344,28 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     }
     expect(reopened).toMatchObject({ status: "ready", cursorMessageID: "msg_a4" })
     expect(prompts).toHaveLength(3)
+
+    // A recap an earlier generator budget clipped is hidden and regenerated at the same cursor, not kept silent.
+    const kv = yield* KV.Service
+    yield* storage(kv, "recap-test").set(`recap:${sessionID}`, {
+      sessionID,
+      status: "ready",
+      text: "Login refresh needs a single-flight lock…",
+      cursorMessageID: "msg_a4",
+      source: "auto",
+      updatedAt: Date.now(),
+    })
+    expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
+    const replaced = (yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })) as {
+      status: string
+      text?: string
+      cursorMessageID?: string
+    }
+    expect(replaced).toMatchObject({
+      status: "ready",
+      text: "Login refresh attempt 4 exposed a race that needs a single-flight lock.",
+      cursorMessageID: "msg_a4",
+    })
+    expect(prompts).toHaveLength(4)
   }),
 )

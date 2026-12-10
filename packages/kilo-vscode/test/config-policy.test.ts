@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test"
 import { configPolicy, displaySettings } from "../src/config-policy"
 
 const targets = { global: "/home/kilo2.json", project: "/repo/.kilo2/kilo2.json" }
+const recapDefault = { enabled: true, managed: false }
 
 describe("configPolicy", () => {
   test("is off and unmanaged when no document sets the value", () => {
     expect(configPolicy([{ path: targets.global, text: "{}" }], targets)).toEqual({
       hidePromptTrainingModels: false,
       managed: false,
+      sessionRecap: recapDefault,
     })
   })
 
@@ -16,7 +18,11 @@ describe("configPolicy", () => {
       { path: targets.global, text: '{"hide_prompt_training_models": false}' },
       { path: targets.project, text: '{"hide_prompt_training_models": true}' },
     ]
-    expect(configPolicy(documents, targets)).toEqual({ hidePromptTrainingModels: true, managed: false })
+    expect(configPolicy(documents, targets)).toEqual({
+      hidePromptTrainingModels: true,
+      managed: false,
+      sessionRecap: recapDefault,
+    })
   })
 
   test("is managed when a document outside the writable files sets the value", () => {
@@ -24,13 +30,18 @@ describe("configPolicy", () => {
       { path: targets.global, text: '{"hide_prompt_training_models": true}' },
       { path: "/Library/Application Support/kilo/kilo2.json", text: '{"hide_prompt_training_models": false}' },
     ]
-    expect(configPolicy(documents, targets)).toEqual({ hidePromptTrainingModels: false, managed: true })
+    expect(configPolicy(documents, targets)).toEqual({
+      hidePromptTrainingModels: false,
+      managed: true,
+      sessionRecap: recapDefault,
+    })
   })
 
   test("is managed for a document without a path", () => {
     expect(configPolicy([{ text: '{"hide_prompt_training_models": true}' }], targets)).toEqual({
       hidePromptTrainingModels: true,
       managed: true,
+      sessionRecap: recapDefault,
     })
   })
 
@@ -40,7 +51,46 @@ describe("configPolicy", () => {
       { path: targets.global, text: '{"hide_prompt_training_models": "yes"}' },
       { path: "/Library/Application Support/kilo/kilo2.json", text: "not json" },
     ]
-    expect(configPolicy(documents, targets)).toEqual({ hidePromptTrainingModels: true, managed: false })
+    expect(configPolicy(documents, targets)).toEqual({
+      hidePromptTrainingModels: true,
+      managed: false,
+      sessionRecap: recapDefault,
+    })
+  })
+
+  test("reads the session recap switch from its boolean shorthand and object form", () => {
+    expect(
+      configPolicy([{ path: targets.global, text: '{"session_recap": false}' }], targets).sessionRecap,
+    ).toEqual({ enabled: false, managed: false })
+    expect(
+      configPolicy(
+        [
+          { path: targets.global, text: '{"session_recap": {"enabled": true, "away_minutes": 5}}' },
+          { path: targets.project, text: '{"session_recap": {"min_turns": 2}}' },
+        ],
+        targets,
+      ).sessionRecap,
+    ).toEqual({ enabled: true, managed: false })
+    expect(
+      configPolicy(
+        [
+          { path: targets.global, text: '{"session_recap": true}' },
+          { path: targets.project, text: '{"session_recap": {"enabled": false}}' },
+        ],
+        targets,
+      ).sessionRecap,
+    ).toEqual({ enabled: false, managed: false })
+    expect(
+      configPolicy([{ path: targets.global, text: '{"session_recap": "off"}' }], targets).sessionRecap,
+    ).toEqual(recapDefault)
+  })
+
+  test("marks the session recap switch managed when another document sets it", () => {
+    const documents = [
+      { path: targets.global, text: '{"session_recap": {"enabled": true}}' },
+      { path: "/Library/Application Support/kilo/kilo2.json", text: '{"session_recap": false}' },
+    ]
+    expect(configPolicy(documents, targets).sessionRecap).toEqual({ enabled: false, managed: true })
   })
 })
 

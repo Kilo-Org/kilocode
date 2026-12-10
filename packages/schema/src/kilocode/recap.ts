@@ -72,6 +72,14 @@ export interface DismissInput extends Schema.Schema.Type<typeof DismissInput> {}
 export const NullableState = Schema.NullOr(State)
 export type NullableState = typeof NullableState.Type
 
+/**
+ * A recap text that an earlier generator budget cut off mid-sentence. Those are hidden and regenerated rather than
+ * shown, because the end of a recap carries its next step.
+ */
+export function isClipped(text: string | undefined) {
+  return text !== undefined && /(?:…|\.{3})$/u.test(text.trim())
+}
+
 export const Updated = Schema.Struct({
   sessionID: SessionID,
   recap: NullableState,

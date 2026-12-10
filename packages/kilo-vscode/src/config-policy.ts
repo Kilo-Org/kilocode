@@ -13,25 +13,44 @@ import {
 export type PolicyDocument = { path?: string; text: string }
 
 /**
- * The effective `hide_prompt_training_models` value, read in document priority order as core does, and whether the
- * document that sets it is outside the writable global and project files (a system, MDM or other managed document).
+ * The effective `hide_prompt_training_models` and `session_recap` values, read in document priority order as core
+ * does, and whether the document that sets each one is outside the writable global and project files (a system, MDM
+ * or other managed document).
  */
 export function configPolicy(
   documents: PolicyDocument[],
   targets: { global: string; project: string },
 ): ConfigPolicy {
   const writable = new Set([targets.global, targets.project])
+  const managedBy = (document: PolicyDocument) =>
+    document.path === undefined || !writable.has(document.path)
   let hidePromptTrainingModels = false
   let managed = false
+  let sessionRecap: ConfigPolicy["sessionRecap"] | undefined
   for (const document of documents) {
     const parsed: unknown = parse(document.text, [], { allowTrailingComma: true })
     if (!parsed || typeof parsed !== "object") continue
-    const value = (parsed as Record<string, unknown>).hide_prompt_training_models
-    if (typeof value !== "boolean") continue
-    hidePromptTrainingModels = value
-    managed = document.path === undefined || !writable.has(document.path)
+    const value = parsed as Record<string, unknown>
+    if (typeof value.hide_prompt_training_models === "boolean") {
+      hidePromptTrainingModels = value.hide_prompt_training_models
+      managed = managedBy(document)
+    }
+    const enabled = recapEnabled(value.session_recap)
+    if (enabled !== undefined) sessionRecap = { enabled, managed: managedBy(document) }
   }
-  return { hidePromptTrainingModels, managed }
+  return {
+    hidePromptTrainingModels,
+    managed,
+    sessionRecap: sessionRecap ?? { enabled: true, managed: false },
+  }
+}
+
+/** The `enabled` a `session_recap` value defines, from its boolean shorthand or its object form. */
+function recapEnabled(value: unknown) {
+  if (typeof value === "boolean") return value
+  if (!value || typeof value !== "object") return undefined
+  const enabled = (value as Record<string, unknown>).enabled
+  return typeof enabled === "boolean" ? enabled : undefined
 }
 
 function layout(value: unknown): ToolDisplayLayout | undefined {
