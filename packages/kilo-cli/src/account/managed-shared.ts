@@ -147,8 +147,8 @@ export type ManagedAccount = {
   organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
   /**
    * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears
-   * the selection for `null` and revokes the prior policy grant. Returns the new account version; when the new
-   * selection committed but retiring a previous grant is pending, `revocationPending` is set instead of throwing.
+   * the selection for `null` without revoking any cached per-org policy grant. Returns the new account version;
+   * when the new selection committed but retiring an orphaned grant is pending, `revocationPending` is set.
    */
   setOrganization(
     org: string | null,
@@ -206,8 +206,22 @@ export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetai
 export type StoredAccountRecord =
   | { phase: "enrolling"; key: string }
   | { phase: "verifying"; grant: Grant }
-  | { phase: "active"; grant: Grant; policy?: PolicyGrant }
-  | { phase: "revoking"; refresh: string; policy?: PolicyGrant }
+  | { phase: "active"; grant: Grant; policy?: PolicyGrant; policies?: PolicyGrant[] }
+  | { phase: "revoking"; refresh: string; policy?: PolicyGrant; policies?: PolicyGrant[] }
+
+/** Every cached per-org policy grant for the account, keyed by organization; the selected `policy` wins for its org. */
+export function cachedPolicies(record: StoredAccountRecord | undefined): PolicyGrant[] {
+  if (!record || record.phase === "enrolling" || record.phase === "verifying") return []
+  const byOrg = new Map<string, PolicyGrant>()
+  for (const policy of record.policies ?? []) byOrg.set(policy.org, policy)
+  if (record.policy) byOrg.set(record.policy.org, record.policy)
+  return [...byOrg.values()]
+}
+
+/** The cache with `policy` replacing any entry for its organization (or its session id). */
+export function withCachedPolicy(policies: PolicyGrant[], policy: PolicyGrant): PolicyGrant[] {
+  return [...policies.filter((entry) => entry.org !== policy.org && entry.sid !== policy.sid), policy]
+}
 
 export interface AccountStore {
   metadata(): Promise<AccountMetadata>
@@ -220,7 +234,7 @@ export interface AccountStore {
   acknowledgePolicy?(sid: string): Promise<void>
   policyRevocations?(
     signal: AbortSignal,
-    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+    options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
   ): Promise<PolicyRevocations>
 }
 
@@ -357,6 +371,7 @@ export type ActiveAccount = {
   handle: string
   accountVersion: string
   policy?: PolicyGrant
+  policies?: PolicyGrant[]
 }
 export type CachedAccount = ActiveAccount & { session?: ProfileSession }
 
@@ -419,12 +434,13 @@ export async function revokeStoredPolicies(
   store: AccountStore,
   oauth: AccountClient,
   signal: AbortSignal,
-  fallback?: PolicyGrant,
+  fallback?: PolicyGrant | PolicyGrant[],
 ) {
+  const fallbacks = fallback === undefined ? [] : Array.isArray(fallback) ? fallback : [fallback]
   const pending: PolicyRevocations = store.policyRevocations
-    ? await store.policyRevocations(signal, { fallback })
+    ? await store.policyRevocations(signal, { fallbacks })
     : {
-        grants: fallback ? [{ sid: fallback.sid, refresh: fallback.refresh }] : [],
+        grants: fallbacks.map((policy) => ({ sid: policy.sid, refresh: policy.refresh })),
         recovery: "complete",
         failed: false,
       }

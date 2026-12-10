@@ -16,6 +16,7 @@ import {
   ManagedAccountError,
   accountVersionFor,
   classify,
+  cachedPolicies,
   createLocalAccount,
   deviceKey,
   discardEnrollment,
@@ -455,9 +456,15 @@ export function createManagedAccount(
     return { state: "failed", ...detail(normalize(error, signal)), organizationID: null }
   }
 
-  function activeAccount(oauth: AccountClient, grant: Grant, handle: string, policy?: PolicyGrant): ActiveAccount {
+  function activeAccount(
+    oauth: AccountClient,
+    grant: Grant,
+    handle: string,
+    policy?: PolicyGrant,
+    policies?: PolicyGrant[],
+  ): ActiveAccount {
     // Every publish (including a policy-only change) writes a new handle, so the version changes with the policy.
-    return { oauth, grant, handle, accountVersion: accountVersionFor(handle), policy }
+    return { oauth, grant, handle, accountVersion: accountVersionFor(handle), policy, policies }
   }
 
   function signedIn(
@@ -514,7 +521,7 @@ export function createManagedAccount(
       if (!session) return undefined
       await check()
       if (!ownsRead(owner, version)) return undefined
-      cached = { ...activeAccount(oauth, grant, handle, record.policy), session }
+      cached = { ...activeAccount(oauth, grant, handle, record.policy, cachedPolicies(record)), session }
       return signedIn(session, cached.accountVersion, meta, record.policy?.org ?? null)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
@@ -589,7 +596,7 @@ export function createManagedAccount(
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
-    return activeAccount(read.oauth, read.record.grant, read.meta.handle, read.record.policy)
+    return activeAccount(read.oauth, read.record.grant, read.meta.handle, read.record.policy, cachedPolicies(read.record))
   }
 
   async function profile(signal: AbortSignal) {
@@ -710,13 +717,14 @@ export function createManagedAccount(
         const record: StoredAccountRecord | undefined = await store.read(signal)
         let refresh: string | undefined
         const policy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
+        const policies = cachedPolicies(record)
         if (record?.phase === "active" || record?.phase === "verifying") {
           refresh = record.grant.refresh
           // Durable metadata fence before the issuer call and before the native write, so a
           // failed native write still leaves another process reading this grant as revoking.
           await store.fenceRevocation()
           try {
-            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
+            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}), ...(policies.length ? { policies } : {}) }, signal)
           } catch {
             // The fence is durable; continue to the issuer revocation.
           }
@@ -731,7 +739,7 @@ export function createManagedAccount(
             throw new ManagedAccountError("revocation_pending")
           }
         }
-        const recovery = await revokeStoredPolicies(store, oauth, signal, policy)
+        const recovery = await revokeStoredPolicies(store, oauth, signal, policies)
         if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
         const completed =
           record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined

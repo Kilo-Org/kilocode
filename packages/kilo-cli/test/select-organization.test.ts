@@ -18,6 +18,7 @@ import {
 import { openAccountBrowser } from "../src/account/browser"
 import type { LegacyCleanup } from "../src/account/store"
 import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { OAuthError } from "../src/account/uts-transport"
 
 const signal = new AbortController().signal
 
@@ -62,6 +63,7 @@ class MemoryStore implements AccountStore {
         phase: "revoking" as const,
         refresh: this.record.grant.refresh,
         ...(this.record.policy ? { policy: this.record.policy } : {}),
+        ...(this.record.policies ? { policies: this.record.policies } : {}),
       }
     return this.record
   }
@@ -92,22 +94,32 @@ class MemoryStore implements AccountStore {
 
   async policyRevocations(
     _signal: AbortSignal,
-    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+    options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
   ) {
     const grants: { sid: string; refresh: string }[] = []
-    let active = options?.fallback
+    const keep = new Set(options?.keep ?? [])
+    let actives: PolicyGrant[] = []
+    for (const item of [...(options?.fallback ? [options.fallback] : []), ...(options?.fallbacks ?? [])]) {
+      if (!actives.some((entry) => entry.sid === item.sid)) actives.push(item)
+    }
     for (const [sid, entry] of this.policies) {
+      if (keep.has(sid)) {
+        actives = actives.filter((item) => item.sid !== sid)
+        continue
+      }
       if (sid === options?.except) continue
       if (options?.retiring && entry.publicationVersion !== undefined && entry.publicationVersion === this.pointer)
         continue
-      if (sid === active?.sid) {
-        grants.push(active)
-        active = undefined
+      const index = actives.findIndex((item) => item.sid === sid)
+      if (index >= 0) {
+        const active = actives[index]!
+        actives.splice(index, 1)
+        grants.push({ sid: active.sid, refresh: active.refresh })
         continue
       }
       grants.push({ sid, refresh: entry.refresh })
     }
-    if (active) grants.push(active)
+    for (const active of actives) grants.push({ sid: active.sid, refresh: active.refresh })
     return { grants, recovery: this.recovery, failed: false }
   }
 
@@ -128,6 +140,13 @@ function setup() {
     context?: ClientContextResult
     contexts: ClientContextResult[]
     policyOrigin?: string
+    policyMint?: (grant: PolicyGrant, sig: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
+    acquireHook?: (
+      org: string,
+      grant: Grant,
+      sig: AbortSignal,
+      receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    ) => Promise<PolicyGrant>
     open?: (url: string) => Promise<unknown>
     autoRoutingReauthorize: boolean
   } = { denied: false, contexts: [], autoRoutingReauthorize: false }
@@ -156,6 +175,7 @@ function setup() {
     forget() {},
     async acquirePolicy(org, grant, display, open, acquireSignal, receive) {
       state.open = open
+      if (state.acquireHook) return state.acquireHook(org, grant, acquireSignal, receive)
       acquireSignal.throwIfAborted()
       // The loopback result the issuer sends for an account that cannot authorize this organization.
       if (state.blocked) throw new OrganizationAccessBlockedError()
@@ -182,9 +202,11 @@ function setup() {
   Object.defineProperty(oauth, "policy", {
     configurable: true,
     get: () =>
-      state.policyOrigin
-        ? async () => ({ access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: state.policyOrigin! })
-        : undefined,
+      state.policyMint
+        ? state.policyMint
+        : state.policyOrigin
+          ? async () => ({ access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: state.policyOrigin! })
+          : undefined,
   })
   const local: LocalAccount = {
     run: (work) => work(store, oauth),
@@ -237,26 +259,187 @@ test("selecting an organization publishes its policy grant under a new account v
   expect(selected.organization).toBe(org)
   expect(selected.accountVersion).not.toBe(before)
   expect(await account.organization()).toBe(org)
-  expect(store.record).toEqual({ phase: "active", grant, policy: issued[0] })
+  expect(store.record).toEqual({ phase: "active", grant, policy: issued[0], policies: [issued[0]!] })
   // The published grant stays journaled until a later selection or logout retires it.
   expect(store.policies.has(issued[0]!.sid)).toBe(true)
 })
 
-test("switching organizations and clearing to personal revokes each prior policy grant", async () => {
+test("per-org policy cache reuses grants across Personal -> Org A -> Personal -> Org A -> Org B -> Org A", async () => {
   const { store, revoked, issued, account } = setup()
   const grant = grantFor()
   store.seed({ phase: "active", grant })
-  const first = randomUUID()
-  const second = randomUUID()
-  await account.setOrganization(first, signal)
-  await account.setOrganization(second, signal)
-  expect(revoked).toEqual([issued[0]!.refresh])
-  expect(await account.organization()).toBe(second)
-  const cleared = await account.setOrganization(null, signal)
-  expect(cleared.organization).toBeNull()
-  expect(revoked).toEqual([issued[0]!.refresh, issued[1]!.refresh])
-  expect(store.record).toEqual({ phase: "active", grant })
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+
+  // Personal -> Org A opens browser once and caches Org A's grant.
+  await account.setOrganization(orgA, signal)
+  expect(issued).toHaveLength(1)
+  expect(issued[0]!.org).toBe(orgA)
+  expect(await account.organization()).toBe(orgA)
+  expect(revoked).toEqual([])
+
+  // Org A -> Personal needs no browser and keeps Org A's grant cached.
+  const personal = await account.setOrganization(null, signal)
+  expect(personal.organization).toBeNull()
+  expect(issued).toHaveLength(1)
+  expect(revoked).toEqual([])
   expect(await account.organization()).toBeNull()
+  expect(store.record).toEqual({ phase: "active", grant, policies: [issued[0]!] })
+
+  // Personal -> Org A reuses the cached grant with no browser flow.
+  await account.setOrganization(orgA, signal)
+  expect(issued).toHaveLength(1)
+  expect(revoked).toEqual([])
+  expect(await account.organization()).toBe(orgA)
+
+  // Org A -> Org B opens browser once for Org B and caches both grants.
+  await account.setOrganization(orgB, signal)
+  expect(issued).toHaveLength(2)
+  expect(issued[1]!.org).toBe(orgB)
+  expect(revoked).toEqual([])
+  expect(await account.organization()).toBe(orgB)
+
+  // Org B -> Org A reuses Org A's cached grant with no browser flow.
+  await account.setOrganization(orgA, signal)
+  expect(issued).toHaveLength(2)
+  expect(revoked).toEqual([])
+  expect(await account.organization()).toBe(orgA)
+  expect(store.record?.phase === "active" ? store.record.policy : undefined).toEqual(issued[0])
+  expect(store.record?.phase === "active" ? store.record.policies?.map((entry) => entry.org) : undefined).toEqual([
+    orgB,
+    orgA,
+  ])
+})
+
+test("a cached org grant rejected with invalid_grant is evicted and falls back to browser loopback", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => {
+      const org = new URL(request.url).searchParams.get("organizationId") ?? orgA
+      return Response.json(
+        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 300, managed: true, policy: {} },
+        { headers: { etag: '"fixture"' } },
+      )
+    },
+  })
+  let rejectGrant: string | undefined
+  let transientFailure = false
+  state.policyMint = async (policy) => {
+    if (transientFailure) throw new AccountError("Kilo policy mint temporarily unavailable")
+    if (policy.refresh === rejectGrant) throw new OAuthError(400, "invalid_grant")
+    return { access: "fixture-policy-token", expiresAt: Date.now() + 60_000, origin: server.url.origin }
+  }
+  state.context = issuerContext({
+    enrolled: [
+      { id: orgA, managed: true },
+      { id: orgB, managed: true },
+    ],
+  })
+  try {
+    await account.setOrganization(orgA, signal)
+    await account.setOrganization(orgB, signal)
+    expect(issued).toHaveLength(2)
+    const staleA = issued[0]!
+
+    // Transient failures preserve the cached grant and surface without opening the browser.
+    transientFailure = true
+    await expect(account.setOrganization(orgA, signal)).rejects.toMatchObject({ reason: "unavailable" })
+    expect(issued).toHaveLength(2)
+    expect(revoked).toEqual([])
+    expect(await account.organization()).toBe(orgB)
+    transientFailure = false
+
+    // invalid_grant evicts the stale cached grant, revokes it, and re-acquires Org A via browser loopback.
+    rejectGrant = staleA.refresh
+    const result = await account.setOrganization(orgA, signal)
+    expect(result.organization).toBe(orgA)
+    expect(issued).toHaveLength(3)
+    expect(issued[2]!.org).toBe(orgA)
+    expect(revoked).toEqual([staleA.refresh])
+    expect(store.policies.has(staleA.sid)).toBe(false)
+    expect(store.policies.has(issued[2]!.sid)).toBe(true)
+    expect(await account.organization()).toBe(orgA)
+  } finally {
+    void server.stop(true)
+  }
+})
+
+test("sign-out revokes all cached org grants alongside the personal refresh grant", async () => {
+  const { store, revoked, issued, account } = setup()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+
+  await account.setOrganization(orgA, signal)
+  await account.setOrganization(orgB, signal)
+  await account.setOrganization(null, signal)
+  expect(issued).toHaveLength(2)
+  expect(revoked).toEqual([])
+
+  await account.logout(signal)
+  expect(store.cleared).toBe(true)
+  expect(store.policies.size).toBe(0)
+  expect(revoked).toContain(grant.refresh)
+  expect(revoked).toContain(issued[0]!.refresh)
+  expect(revoked).toContain(issued[1]!.refresh)
+})
+
+test("cancelling an in-flight org switch aborts loopback, keeps the previous org, and revokes any late callback grant", async () => {
+  const { store, revoked, issued, state, account } = setup()
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant })
+  await account.setOrganization(orgA, signal)
+  const policyA = issued[0]!
+
+  // 1. Abort while waiting for browser approval leaves Org A active with no grant leaked.
+  const waiting = Promise.withResolvers<void>()
+  let observedSignal: AbortSignal | undefined
+  state.acquireHook = async (_org, _grant, sig) => {
+    observedSignal = sig
+    waiting.resolve()
+    const aborted = Promise.withResolvers<never>()
+    sig.addEventListener("abort", () => aborted.reject(new DOMException("aborted", "AbortError")), { once: true })
+    await aborted.promise
+    throw new Error("unreachable")
+  }
+  const cancelLoopback = new AbortController()
+  const switching = account.setOrganization(orgB, cancelLoopback.signal)
+  await waiting.promise
+  cancelLoopback.abort()
+  await expect(switching).rejects.toMatchObject({ reason: "cancelled" })
+  expect(observedSignal?.aborted).toBe(true)
+  expect(await account.organization()).toBe(orgA)
+  expect(revoked).toEqual([])
+
+  // 2. Late callback delivering a grant after abort drops publication and revokes the late grant.
+  const callbackGate = Promise.withResolvers<void>()
+  const latePolicy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: orgB }
+  state.acquireHook = async (_org, _grant, sig, receive) => {
+    await callbackGate.promise
+    expect(sig.aborted).toBe(true)
+    await receive(latePolicy, true)
+    return latePolicy
+  }
+  const cancelLate = new AbortController()
+  const lateSwitch = account.setOrganization(orgB, cancelLate.signal)
+  cancelLate.abort()
+  callbackGate.resolve()
+  await expect(lateSwitch).rejects.toMatchObject({ reason: "cancelled" })
+  expect(revoked).toEqual([latePolicy.refresh])
+  expect(store.policies.has(latePolicy.sid)).toBe(false)
+  expect(await account.organization()).toBe(orgA)
+  expect(store.record?.phase === "active" ? store.record.policy : undefined).toEqual(policyA)
+  expect(store.record?.phase === "active" ? store.record.policies?.map((entry) => entry.org) : undefined).toEqual([orgA])
 })
 
 test("an unauthorized policy grant is revoked and never published", async () => {

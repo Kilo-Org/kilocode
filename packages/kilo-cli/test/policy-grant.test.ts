@@ -111,3 +111,51 @@ test("a journaled policy whose stored refresh vanished reports missing recovery"
     await rm(parent, { recursive: true, force: true })
   }
 })
+
+test("policyRevocations preserves kept cached grants, merges fallbacks, and fenceRevocation preserves cached policies", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-policy-cache-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  const grant = grantFor()
+  const policyA = { ...grantFor(), org: randomUUID() }
+  const policyB = { ...grantFor(), org: randomUUID() }
+  const orphan = { ...grantFor(), org: randomUUID() }
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant, policy: policyA, policies: [policyA, policyB] })
+        await store.rememberPolicy(policyA)
+        await store.rememberPolicy(policyB)
+        await store.rememberPolicy(orphan)
+
+        // Retiring with keep preserves cached per-org grants and returns only orphaned grants.
+        const retiring = await store.policyRevocations(signal, {
+          except: policyA.sid,
+          keep: [policyA.sid, policyB.sid],
+          retiring: true,
+        })
+        expect(retiring.grants).toEqual([{ sid: orphan.sid, refresh: orphan.refresh }])
+
+        // Sign-out without keep returns every journaled + fallback grant once.
+        keys.items.delete("development:" + policyB.sid)
+        const signOut = await store.policyRevocations(signal, { fallbacks: [policyA, policyB] })
+        expect(signOut.grants.map((item) => item.sid).sort()).toEqual([orphan.sid, policyA.sid, policyB.sid].sort())
+
+        // Fencing revocation keeps cached policies readable so resumed logout revokes them all.
+        await store.fenceRevocation()
+        expect(await store.read(signal)).toEqual({
+          phase: "revoking",
+          refresh: grant.refresh,
+          policy: policyA,
+          policies: [policyA, policyB],
+        })
+      },
+      keys.factory,
+    )
+  } finally {
+    await drainAccountMaintenance()
+    await rm(parent, { recursive: true, force: true })
+  }
+})

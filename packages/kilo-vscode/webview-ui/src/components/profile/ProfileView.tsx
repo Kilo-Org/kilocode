@@ -154,6 +154,12 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     return phase
   })
 
+  // While approval is pending the current account stays active; the pending row names the wait and offers Cancel.
+  const orgSwitching = createMemo(() => {
+    const phase = props.profile.orgSwitch()
+    return phase.kind === "switching" ? phase : undefined
+  })
+
   // A committed switch keeps saying what still needs attention, with no Retry that would repeat the mutation.
   const orgWarning = createMemo(() => {
     const phase = props.profile.orgSwitch()
@@ -451,6 +457,23 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
                     triggerVariant="settings"
                     disabled={props.profile.orgSwitch().kind === "switching" || props.profile.signingOut()}
                   />
+                  <Show when={orgSwitching()}>
+                    <div style={{ display: "flex", "align-items": "center", gap: "8px", "margin-top": "8px" }}>
+                      <p
+                        role="status"
+                        style={{
+                          "font-size": "var(--kilo-font-size-13)",
+                          color: "var(--vscode-descriptionForeground)",
+                          margin: 0,
+                        }}
+                      >
+                        {language.t("profile.organization.waiting")}
+                      </p>
+                      <Button variant="ghost" size="small" onClick={() => props.profile.cancelOrganization()}>
+                        {language.t("common.cancel")}
+                      </Button>
+                    </div>
+                  </Show>
                 </Card>
               </Show>
 

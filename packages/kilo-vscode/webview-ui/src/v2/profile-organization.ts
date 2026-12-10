@@ -73,25 +73,25 @@ function committed(error: unknown) {
 
 export type OrganizationSwitchHost = {
   data: () => ProfileData | null | undefined
-  refresh: () => Promise<void>
-  loadUsage: () => void
+  sync: (input: { committed: boolean; beforeVersion: string | undefined; target: string }) => Promise<void>
   report: (error: unknown) => void
   signingOut: () => boolean
   disposed: () => boolean
-  set: (input: { organizationID: string | null; accountVersion?: string }) => Promise<unknown>
+  set: (input: { organizationID: string | null; accountVersion?: string; signal?: AbortSignal }) => Promise<unknown>
 }
-
 export type OrganizationSwitch = {
   state: () => OrgSwitchState
   reconcile: (next: ProfileData | null) => void
   reset: () => void
   switchTo: (organizationID: string | null) => Promise<void>
+  cancel: () => void
   retry: () => Promise<void> | undefined
 }
 
 export function createOrganizationSwitch(host: OrganizationSwitchHost): OrganizationSwitch {
   const [state, setState] = createSignal<OrgSwitchState>({ kind: "idle" })
   let attempt = 0
+  let controller: AbortController | undefined
 
   // A failure belongs to the account it was read from, so a replaced account or a moved selection retires it. A
   // switch in flight is owned by its own attempt: a publication (a server event, a refresh, a transient clear) never
@@ -116,6 +116,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   // A sign-in, sign-out or confirmed account change cancels the switch state; its late result is dropped by the id.
   const reset = () => {
     ++attempt
+    controller?.abort()
+    controller = undefined
     if (state().kind !== "idle") setState({ kind: "idle" })
   }
 
@@ -159,6 +161,8 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
   const switchTo = async (organizationID: string | null) => {
     if (host.disposed() || host.signingOut() || state().kind === "switching") return
     const id = ++attempt
+    const mine = new AbortController()
+    controller = mine
     const owner = host.data() ?? null
     const target = organizationID === null ? PERSONAL_SELECTION : organizationSelection(organizationID)
     const correlation = {
@@ -170,18 +174,34 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     setState({ kind: "switching", id, ...correlation })
     let refusal: unknown
     try {
-      await host.set({ organizationID, accountVersion: correlation.version })
+      await host.set({ organizationID, accountVersion: correlation.version, signal: mine.signal })
     } catch (error) {
       refusal = error
     }
+    if (controller === mine) controller = undefined
     if (host.disposed() || id !== attempt) return
-    host.loadUsage()
+    // Reuse any refresh `provider.updated` already started for this switch; otherwise refresh once so refusals
+    // and delayed server events still reconcile the shown account.
     try {
-      await host.refresh()
+      await host.sync({
+        committed: refusal === undefined || committed(refusal),
+        beforeVersion: correlation.version,
+        target: correlation.target,
+      })
     } catch (error) {
       host.report(error)
     }
     settle({ id, ...correlation, refusal })
+  }
+
+  // Cancels the in-flight switch: aborting the signal stops the pending loopback on the host, and bumping
+  // the attempt drops any late result so the current account stays active and usable.
+  const cancel = () => {
+    if (state().kind !== "switching") return
+    ++attempt
+    controller?.abort()
+    controller = undefined
+    setState({ kind: "idle" })
   }
 
   const retry = () => {
@@ -190,5 +210,5 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     return switchTo(phase.target === PERSONAL_SELECTION ? null : phase.target.slice(ORG_SELECTION.length))
   }
 
-  return { state, reconcile, reset, switchTo, retry }
+  return { state, reconcile, reset, switchTo, cancel, retry }
 }

@@ -12,8 +12,18 @@ import { keyring, nativeKeyring, selectCustody } from "./keyring"
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
   z.strictObject({ phase: z.literal("verifying"), grant: Grant }),
-  z.strictObject({ phase: z.literal("active"), grant: Grant, policy: PolicyGrant.optional() }),
-  z.strictObject({ phase: z.literal("revoking"), refresh: RefreshToken, policy: PolicyGrant.optional() }),
+  z.strictObject({
+    phase: z.literal("active"),
+    grant: Grant,
+    policy: PolicyGrant.optional(),
+    policies: z.array(PolicyGrant).optional(),
+  }),
+  z.strictObject({
+    phase: z.literal("revoking"),
+    refresh: RefreshToken,
+    policy: PolicyGrant.optional(),
+    policies: z.array(PolicyGrant).optional(),
+  }),
 ])
 type Record = z.infer<typeof Record>
 const Handle = z.string().uuid()
@@ -399,21 +409,31 @@ function credentialStore(
     },
     async policyRevocations(
       signal: AbortSignal,
-      options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+      options?: { fallback?: PolicyGrant; fallbacks?: PolicyGrant[]; except?: string; keep?: string[]; retiring?: boolean },
     ): Promise<PolicyRevocations> {
-      const { fallback, except, retiring } = options ?? {}
+      const { fallback, fallbacks, except, keep, retiring } = options ?? {}
       const pending = Revocations.parse(metadata.query("SELECT * FROM policy_revocations ORDER BY rowid").all())
       const grants: PolicyRevocations["grants"] = []
       let recovery: PolicyRecovery = "complete"
       let failed = false
-      let active = fallback
+      const keepSet = new Set(keep ?? [])
+      let actives: PolicyGrant[] = []
+      for (const item of [...(fallback ? [fallback] : []), ...(fallbacks ?? [])]) {
+        if (!actives.some((entry) => entry.sid === item.sid)) actives.push(item)
+      }
       const version = retiring ? Metadata.parse(pointer.get()).handle : null
       for (const { handle, backend, stored, publication_version } of pending) {
+        if (keepSet.has(handle)) {
+          actives = actives.filter((entry) => entry.sid !== handle)
+          continue
+        }
         // A grant can still be published only by the account generation that began its acquisition.
         if (handle === except || (version !== null && publication_version === version)) continue
-        if (handle === active?.sid) {
+        const activeIndex = actives.findIndex((entry) => entry.sid === handle)
+        if (activeIndex >= 0) {
+          const active = actives[activeIndex]!
+          actives.splice(activeIndex, 1)
           grants.push({ sid: active.sid, refresh: active.refresh })
-          active = undefined
           continue
         }
         try {
@@ -427,7 +447,7 @@ function credentialStore(
           failed = true
         }
       }
-      if (active) grants.push({ sid: active.sid, refresh: active.refresh })
+      for (const active of actives) grants.push({ sid: active.sid, refresh: active.refresh })
       return { grants, recovery, failed }
     },
     async read(signal?: AbortSignal) {
@@ -448,6 +468,7 @@ function credentialStore(
           phase: "revoking" as const,
           refresh: record.data.grant.refresh,
           ...(record.data.phase === "active" && record.data.policy ? { policy: record.data.policy } : {}),
+          ...(record.data.phase === "active" && record.data.policies ? { policies: record.data.policies } : {}),
         }
       return record.data
     },
