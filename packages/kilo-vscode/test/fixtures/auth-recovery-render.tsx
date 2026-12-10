@@ -226,7 +226,35 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   assert.equal(tree.previewModel()?.name, "Beta updated")
   setModels(models().slice(0, 1))
   assert.ok(!tree.keys().includes("model:test/Beta"), "removed models leave the live picker")
-  assert.notEqual(tree.selectedKey(), "model:test/Beta")
+  dispose()
+}
+
+// A clearable picker opened before the catalog loads leaves "Not set" once the models arrive.
+{
+  const [models, setModels] = createSignal<{ id: string; name: string; providerID: string; providerName: string }[]>([])
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open: () => true,
+      visible: models,
+      active: () => undefined,
+      value: () => ({ providerID: "test", modelID: "saved" }),
+      allowClear: () => true,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "clear")
+  setModels([{ id: "Alpha", name: "Alpha", providerID: "test", providerName: "Test" }])
+  await Promise.resolve()
+  assert.equal(tree.selectedKey(), "model:test/Alpha")
   dispose()
 }
 

@@ -71,6 +71,7 @@ export function createModelTree(env: {
     search?: number
     scroll?: number
     previous?: string
+    catalog?: string
   } = {}
   const pointerAt: { x?: number; y?: number } = {}
 
@@ -211,14 +212,21 @@ export function createModelTree(env: {
     })
   })
 
-  // Reset selection when the search filter changes. Uses canonicalKey
+  // The available models, so a catalog that loads or changes re-derives the selection while a metadata refresh of
+  // the same models leaves an open list alone.
+  const catalog = createMemo(() => env.visible().map((model) => modelKey(model.providerID, model.id)).join("\n"))
+
+  // Reset selection when the search filter or the model set changes. Uses canonicalKey
   // directly (not activeKey) to avoid a reactive dependency on favoriteKeys,
   // which would cause star/unstar to reset selection mid-interaction.
   // Falls back to defaultKey when the active model is filtered out.
   createEffect(() => {
     if (!env.open()) return
     const query = searched()
+    const available = catalog()
     const searchChanged = query !== timers.previous
+    if (!searchChanged && available === timers.catalog) return
+    timers.catalog = available
     timers.previous = query
     untrack(() => {
       const list = filtered()
