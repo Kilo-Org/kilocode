@@ -259,6 +259,53 @@ function mount(element: () => ReturnType<typeof ErrorCard>) {
   dispose()
 }
 
+// A catalog-driven selection scrolls into view, and reopening recenters on the active model.
+{
+  type Item = { id: string; name: string; providerID: string; providerName: string }
+  const [models, setModels] = createSignal<Item[]>([])
+  const [open, setOpen] = createSignal(true)
+  const calls: Array<{ index: number; align: string | undefined }> = []
+  const { tree, dispose } = createRoot((dispose) => ({
+    dispose,
+    tree: createModelTree({
+      open,
+      visible: models,
+      active: () => models()[0],
+      value: () => ({ providerID: "test" }),
+      allowClear: () => false,
+      favorites: () => undefined,
+      usage: () => undefined,
+      recents: () => undefined,
+      labels: () => ({ favorites: "", auto: "", recommended: "", mostUsed: "" }),
+      toggleFavorite() {},
+      onSelect() {},
+      close() {},
+      cancel() {},
+    }),
+  }))
+  tree.setVirtualizer({
+    scrollToIndex(index: number, options?: { align?: string }) {
+      calls.push({ index, align: options?.align })
+    },
+  } as never)
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  setModels([
+    { id: "Alpha", name: "Alpha", providerID: "test", providerName: "Test" },
+    { id: "Beta", name: "Beta", providerID: "test", providerName: "Test" },
+  ])
+  await Promise.resolve()
+  await frame()
+  const alpha = tree.nodes().findIndex((node) => node.key === "model:test/Alpha")
+  assert.ok(calls.some((call) => call.index === alpha && call.align === "nearest"), "catalog load scrolls the selection")
+  calls.length = 0
+  setOpen(false)
+  setOpen(true)
+  await frame()
+  await frame()
+  assert.ok(calls.some((call) => call.index === alpha && call.align === "center"), "reopening recenters the active model")
+  dispose()
+}
+
 // 6. ModelSelectorBase with a non-auth catalog failure keeps the trigger disabled.
 {
   let triggered = 0
