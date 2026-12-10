@@ -330,11 +330,11 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     )
   }
 
-  async function journalPolicy(policyGrant: PolicyGrant, handleVersion: string | undefined) {
+  async function journalPolicy(policyGrant: PolicyGrant) {
     await deps.queued(() =>
       deps.local.run(async (store) => {
         if (!store.rememberPolicy) throw new ManagedAccountError("store_unavailable")
-        await store.rememberPolicy(policyGrant, handleVersion)
+        await store.rememberPolicy(policyGrant)
       }),
     )
   }
@@ -435,10 +435,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       input.interaction?.open ?? openAccountBrowser,
       input.sig,
       async (policyGrant, authorized) => {
-        // Record and durably journal the issued grant BEFORE honoring cancellation so even if immediate
-        // revocation fails, a late callback is never leaked without a durable revocation record.
+        // Record and durably journal the issued grant unpinned BEFORE honoring cancellation so even if
+        // cancellation lands while journaling or immediate revocation fails, the grant is never pinned or leaked.
         input.issued.grant = policyGrant
-        await journalPolicy(policyGrant, input.sig.aborted ? undefined : input.handleVersion)
+        await journalPolicy(policyGrant)
         input.issued.journaled = true
         input.sig.throwIfAborted()
         if (!authorized) return

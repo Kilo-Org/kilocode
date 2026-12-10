@@ -793,12 +793,16 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Scope.Scope>({
             // personal account, membership, managed policy) before publishing, for an organization and for
             // personal alike; a refusal leaves the current selection and its policy grant untouched. The account
             // version travels with the mutation, so the check and the write share one store snapshot.
-            const before = yield* readStatusWithOrg.pipe(Effect.option)
             const baselineVersion =
               input.accountVersion ??
-              (Option.isSome(before) && before.value.status.state === "signed_in"
-                ? before.value.status.version
-                : undefined)
+              (yield* readStatusWithOrg.pipe(
+                Effect.option,
+                Effect.map((before) =>
+                  Option.isSome(before) && before.value.status.state === "signed_in"
+                    ? before.value.status.version
+                    : undefined,
+                ),
+              ))
             const notifyCommitted = Effect.gen(function* () {
               eligibility = undefined
               if (emitOrganization) yield* emitOrganization(input.organizationID).pipe(Effect.ignore)

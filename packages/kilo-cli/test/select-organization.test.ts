@@ -317,21 +317,26 @@ test("per-org policy cache reuses grants across Personal -> Org A -> Personal ->
   expect(revoked).toEqual([])
   expect(store.record).toEqual({ phase: "active", grant, policy: issued[0] })
 
-  // Org A -> Personal needs no browser and keeps Org A's grant in the separate cache.
+  // Org A -> Personal needs no browser, re-caches live.policy even if absent from policy_cache,
+  // and retires unrelated orphaned grants without revoking the cached org grant.
+  const orphan: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: randomUUID() }
+  await store.rememberPolicy(orphan)
+  store.cache.delete(orgA)
   const personal = await account.setOrganization(null, signal)
   expect(personal.organization).toBeNull()
   expect(issued).toHaveLength(1)
-  expect(revoked).toEqual([])
+  expect(revoked).toEqual([orphan.refresh])
+  expect(store.policies.has(orphan.sid)).toBe(false)
   expect(await account.organization()).toBeNull()
   expect(store.record).toEqual({ phase: "active", grant })
   expect(store.cache.get(orgA)).toEqual(issued[0])
+  revoked.length = 0
 
   // Personal -> Org A reuses the cached grant with no browser flow.
   await account.setOrganization(orgA, signal)
   expect(issued).toHaveLength(1)
   expect(revoked).toEqual([])
   expect(await account.organization()).toBe(orgA)
-
   // Org A -> Org B opens browser once for Org B and caches both grants separately.
   await account.setOrganization(orgB, signal)
   expect(issued).toHaveLength(2)
@@ -538,11 +543,14 @@ test("a failed store.write during publication does not expose the unpublished gr
   store.seed({ phase: "active", grant })
   const org = randomUUID()
   const origWrite = store.write.bind(store)
+  let cachedBeforeWrite = false
   store.write = async () => {
+    cachedBeforeWrite = store.cache.has(org)
     throw new AccountError("keyring write failed")
   }
   await expect(account.setOrganization(org, signal)).rejects.toMatchObject({ reason: "store_unavailable" })
   expect(issued).toHaveLength(1)
+  expect(cachedBeforeWrite).toBe(false)
   expect(store.cache.has(org)).toBe(false)
   expect(revoked).toEqual([issued[0]!.refresh])
   expect(store.policies.has(issued[0]!.sid)).toBe(false)
@@ -661,8 +669,8 @@ test("cached policy 401 and managed downgrade evict and re-acquire, without revo
     const secondA = issued[2]!
     expect(await account.organization()).toBe(orgA)
 
-    // 2. Re-selecting the ALREADY-LIVE org when policy returns managed: false evicts policy_cache ONLY and does
-    //    NOT revoke the live grant if fallback browser approval is cancelled.
+    // 2. Re-selecting the ALREADY-LIVE org when policy returns managed: false leaves both policy_cache and the
+    //    live grant untouched if fallback browser approval is cancelled.
     mode = "unmanaged"
     const cancelLive = new AbortController()
     state.acquireHook = async (_org, _grant, sig) => {
