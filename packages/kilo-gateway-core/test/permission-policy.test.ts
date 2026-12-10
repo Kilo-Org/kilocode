@@ -766,4 +766,67 @@ describe("member policy fetch and cache", () => {
       release.resolve()
     }
   })
+
+  test("does not let a slow older-bearer allowing response overwrite or escape past a faster newer restriction or denial", async () => {
+    const slowEntered = Promise.withResolvers<void>()
+    const slowRelease = Promise.withResolvers<void>()
+    const allow = { ...enabled, revision: 1, policy: { ...enabled.policy, client_configuration: {} } }
+    const restrict = { ...enabled, revision: 2, policy: { ...enabled.policy, client_configuration: { disable_client_byok: true } } }
+    let hits = 0
+    using server = serve(async (request) => {
+      hits++
+      const auth = request.headers.get("authorization") ?? ""
+      if (auth === "Bearer old-token") {
+        slowEntered.resolve()
+        await slowRelease.promise
+        return ok(allow, '"v1"')
+      }
+      return ok(restrict, '"v2"')
+    })
+    try {
+      const client = createPolicyClient()
+      const slow = client.get({ ...server.scope, token: "old-token", grantVersion: "v1" }, undefined, true)
+      await slowEntered.promise
+      const fast = await client.get({ ...server.scope, token: "new-token", grantVersion: "v1" }, undefined, true)
+      slowRelease.resolve()
+      const delayed = await slow
+      expect(fast).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
+      expect(delayed).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
+      const cached = await client.get({ ...server.scope, token: "new-token", grantVersion: "v1" })
+      expect(cached).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
+      expect(hits).toBe(2)
+    } finally {
+      slowRelease.resolve()
+    }
+
+    // Also verify a newer 401 authorization denial blocks a delayed older allowing response.
+    const denyEntered = Promise.withResolvers<void>()
+    const denyRelease = Promise.withResolvers<void>()
+    let denyHits = 0
+    using denyServer = serve(async (request) => {
+      denyHits++
+      if (request.headers.get("authorization") === "Bearer old-token") {
+        denyEntered.resolve()
+        await denyRelease.promise
+        return ok(allow, '"v1"')
+      }
+      return new Response("denied", { status: 401 })
+    })
+    try {
+      const client = createPolicyClient()
+      const slow = client.get({ ...denyServer.scope, token: "old-token", grantVersion: "v1" }, undefined, true)
+      await denyEntered.promise
+      const fast = await client.get({ ...denyServer.scope, token: "new-token", grantVersion: "v1" }, undefined, true)
+      denyRelease.resolve()
+      expect(fast).toEqual({ status: "unavailable", reason: "authorization" })
+      expect(await slow).toEqual({ status: "unavailable", reason: "authorization" })
+      expect(await client.get({ ...denyServer.scope, token: "new-token", grantVersion: "v1" })).toEqual({
+        status: "unavailable",
+        reason: "authorization",
+      })
+      expect(denyHits).toBe(3)
+    } finally {
+      denyRelease.resolve()
+    }
+  })
 })

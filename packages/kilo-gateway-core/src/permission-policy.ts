@@ -274,7 +274,8 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
   const age = Math.max(0, opts.maxAge ?? AGE * 1000)
   const cells = new Map<string, Cached>()
   const flights = new Map<string, Flight>()
-
+  const settled = new Map<string, { order: number; result: PolicyResult }>()
+  let seq = 0
   function remember(key: string, value: Cached) {
     cells.delete(key)
     cells.set(key, value)
@@ -349,14 +350,44 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
     return headers
   }
 
-  async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean) {
+  function recordSettled(key: string, order: number, result: PolicyResult) {
+    settled.delete(key)
+    settled.set(key, { order, result })
+    if (settled.size > 32) {
+      const first = settled.keys().next()
+      if (!first.done) settled.delete(first.value)
+    }
+  }
+
+  function recordDenial(key: string, order: number, failure: PolicyResult) {
+    if (
+      failure.status === "unavailable" &&
+      (failure.reason === "authorization" || failure.reason === "unsupported-version") &&
+      (settled.get(key)?.order ?? 0) <= order
+    ) {
+      const existing = cells.get(key)
+      if (existing) remember(key, { ...existing, stale: true })
+      recordSettled(key, order, failure)
+    }
+    return failure
+  }
+
+  function supersededResult(latest: PolicyResult): PolicyResult {
+    if (latest.status === "unavailable") return latest
+    const ttl = Math.min(age, latest.entry.policy.max_age_seconds * 1000)
+    return now() - latest.entry.validatedAt < ttl ? latest : unavailable("transport")
+  }
+
+  async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean, order: number) {
     // A refresh must still have a caller in the scope that requested it.
     if (!(await checksPass(checks))) return unavailable("transport")
-    if ((cells.get(key)?.validatedAt ?? 0) <= fresh.validatedAt) {
-      remember(key, fresh)
-      if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
-    }
-    return { status: "ok", entry: fresh } satisfies PolicyResult
+    const latest = settled.get(key)
+    if (latest && order < latest.order) return supersededResult(latest.result)
+    const result = { status: "ok", entry: fresh } satisfies PolicyResult
+    recordSettled(key, order, result)
+    remember(key, fresh)
+    if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
+    return result
   }
 
   async function load(
@@ -376,6 +407,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
         const served = await servePrior(key, prior, time, persistent, refresh)
         if (served) return served
       }
+      const order = ++seq
       const response = await fetcher(url, {
         method: "GET",
         headers: policyHeaders(token, prior),
@@ -383,12 +415,12 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
         signal: AbortSignal.timeout(opts.timeout ?? 10_000),
       })
       const failure = responseFailure(response)
-      if (failure) return failure
+      if (failure) return recordDenial(key, order, failure)
       const tag = response.headers.get("etag")
       const policy = await responsePolicy(response, prior, tag, org)
-      if (policy === "unsupported-version") return unavailable(policy)
+      if (policy === "unsupported-version") return recordDenial(key, order, unavailable(policy))
       if (!policy || tag === null) return unavailable("invalid-response")
-      return commit(key, { policy, etag: tag, validatedAt: now() }, checks, persistent)
+      return commit(key, { policy, etag: tag, validatedAt: time }, checks, persistent, order)
     } catch {
       return unavailable("transport")
     }
