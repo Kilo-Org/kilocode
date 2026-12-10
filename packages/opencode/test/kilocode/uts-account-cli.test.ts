@@ -14,10 +14,14 @@ const PROFILE_SCOPE = "kilo-api:profile.read"
 const POLICY_SCOPE = "kilo-api:permission-policy.read"
 const policyTokens = new Map<string, string>()
 let authorizing: PromiseWithResolvers<void> | undefined
+let authorizeRequests = 0
 
 const grants = new Map<string, { sub: string; sid: string; org?: string }>()
 const subjects = new Map<string, string>()
 const emails = new Map<string, string>()
+const devices = new Map<string, { scope: string; org?: string }>()
+let deviceSubject: string | undefined
+let devicePolicySid: string | undefined
 let revokes = 0
 let inactive = false
 let lockedOrg: string | undefined
@@ -60,19 +64,25 @@ function startIssuer() {
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname
-      if (path === "/authorize" && authorizing) {
-        authorizing.resolve()
-        return new Response("Awaiting organization approval")
+      if (path === "/authorize") {
+        authorizeRequests++
+        if (authorizing) {
+          authorizing.resolve()
+          return new Response("Awaiting organization approval")
+        }
       }
       const form = new URLSearchParams(await req.text())
-      if (path === "/device_authorization")
+      if (path === "/device_authorization") {
+        const deviceCode = "code_" + randomUUID()
+        devices.set(deviceCode, { scope: form.get("scope") ?? "", org: form.get("org") ?? undefined })
         return Response.json({
-          device_code: "code_" + randomUUID(),
+          device_code: deviceCode,
           user_code: "BCDF-GHJK",
           verification_uri: issuer + "/device",
           interval: 1,
           expires_in: 60,
         })
+      }
       if (path === "/introspect") {
         const grant = grants.get(form.get("token") ?? "")
         if (!grant || inactive) return Response.json({ active: false })
@@ -94,6 +104,24 @@ function startIssuer() {
       expect(path).toBe("/token")
       expect(req.headers.get("DPoP")).toBeTruthy()
       if (form.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code") {
+        const pending = devices.get(form.get("device_code") ?? "")
+        if (!pending) throw new Error("Unknown device code")
+        if (pending.org) {
+          expect(form.get("scope")).toBe(POLICY_SCOPE)
+          if (!deviceSubject) throw new Error("No device subject was configured")
+          const sid = randomUUID()
+          devicePolicySid = sid
+          const refresh =
+            "kilo_rt_" +
+            Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+            randomBytes(32).toString("base64url")
+          grants.set(refresh, { sub: deviceSubject, sid, org: pending.org })
+          return Response.json({
+            ...access(deviceSubject, sid, pending.org),
+            refresh_token: refresh,
+            refresh_token_expires_in: 2_592_000,
+          })
+        }
         expect(form.get("scope")).toBe(PROFILE_SCOPE)
         const sid = randomUUID()
         const sub = "synthetic-" + randomUUID()
@@ -133,6 +161,10 @@ function startProfile() {
           { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
           { headers: { etag: '"policy"' } },
         )
+      }
+      if (path === "/api/profile/balance") {
+        expect(subjects.get(bearer)).toBeDefined()
+        return Response.json({ balance: 0, isDepleted: false })
       }
       expect(path).toBe("/api/profile")
       const sub = subjects.get(bearer)
@@ -292,12 +324,16 @@ linux("a CLI process can read the selected policy while another waits for browse
   const env = environment(dir)
   const opened = Promise.withResolvers<void>()
   authorizing = opened
-  const selection = Bun.spawn(command(["account", "select-organization", org]), {
-    cwd: dir,
-    env: { ...env, PATH: `${dir}:${env.PATH}` },
-    stdout: "ignore",
-    stderr: "ignore",
-  })
+  const selection = Bun.spawn(
+    ["script", "-qec", command(["account", "select-organization", org]).map(quote).join(" "), "/dev/null"],
+    {
+      cwd: dir,
+      env: { ...env, PATH: `${dir}:${env.PATH}`, DISPLAY: ":0" },
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  )
   try {
     expect(await Promise.race([opened.promise.then(() => true), selection.exited.then(() => false)])).toBe(true)
     const reader = Bun.spawn([process.execPath, "--conditions=browser", "-e", `
@@ -317,7 +353,10 @@ linux("a CLI process can read the selected policy while another waits for browse
     expect(await reader.exited).toBe(0)
     expect(selection.exitCode).toBeNull()
   } finally {
-    selection.kill("SIGTERM")
+    if (selection.exitCode === null) {
+      selection.stdin.write("\x03")
+      selection.stdin.flush()
+    }
     await selection.exited
     authorizing = undefined
   }
@@ -348,6 +387,130 @@ linux("select-organization personal returns to the personal account", async () =
     expect(record.policy).toBeUndefined()
   }, fileCredentials(storeDir))
 }, 60_000)
+
+async function prepareOrganizationDevice(dir: string) {
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const storeDir = join(dir, "data", "kilo-uts")
+  let subject = ""
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    subject = record.grant.sub
+  }, fileCredentials(storeDir))
+  const org = randomUUID()
+  // The issuer lists an organization only after it has seen the account's grant for it.
+  grants.set("kilo_rt_known_" + org, { sub: subject, sid: randomUUID(), org })
+  deviceSubject = subject
+  devicePolicySid = undefined
+  return { org, storeDir }
+}
+
+async function assertOrganizationSelected(storeDir: string, org: string) {
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    expect(record.policy?.org).toBe(org)
+    expect(record.policy?.sid).toBe(devicePolicySid)
+  }, fileCredentials(storeDir))
+}
+
+/** Runs the command under a terminal, so `loginFlow` sees a TTY like a local desktop shell. */
+function browserTerminal(dir: string, args: string[]) {
+  const child = Bun.spawn(["script", "-qec", command(args).map(quote).join(" "), "/dev/null"], {
+    cwd: dir,
+    env: { ...environment(dir), DISPLAY: ":0" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  return settle(child)
+}
+
+linux("select-organization chooses the device flow when no terminal is attached", async () => {
+  const dir = home("kilo-cli-device-org-auto-")
+  const { org, storeDir } = await prepareOrganizationDevice(dir)
+  authorizeRequests = 0
+  try {
+    const selected = await run(dir, ["account", "select-organization", org])
+    expect(selected.exit).toBe(0)
+    expect(selected.stdout).toContain("Open " + issuer + "/device\nEnter code: BCDF-GHJK")
+    expect(selected.stdout).toContain("Selected Kilo organization " + org)
+    expect(authorizeRequests).toBe(0)
+    await assertOrganizationSelected(storeDir, org)
+  } finally {
+    deviceSubject = undefined
+    devicePolicySid = undefined
+  }
+}, 60_000)
+
+linux("select-organization accepts --device in a browser-capable terminal", async () => {
+  const dir = home("kilo-cli-device-org-flag-")
+  const { org, storeDir } = await prepareOrganizationDevice(dir)
+  authorizeRequests = 0
+  try {
+    const selected = await browserTerminal(dir, ["account", "select-organization", org, "--device"])
+    expect(selected.exit).toBe(0)
+    expect(selected.output).toContain("Open " + issuer + "/device")
+    expect(selected.output).toContain("Enter code: BCDF-GHJK")
+    expect(selected.output).toContain("Selected Kilo organization " + org)
+    expect(authorizeRequests).toBe(0)
+    await assertOrganizationSelected(storeDir, org)
+  } finally {
+    deviceSubject = undefined
+    devicePolicySid = undefined
+  }
+}, 60_000)
+
+linux("select-organization refuses the device flag for the personal account", async () => {
+  const rejected = await run(home("kilo-cli-device-personal-"), [
+    "account",
+    "select-organization",
+    "personal",
+    "--device",
+  ])
+  expect(rejected.exit).toBe(1)
+  expect(rejected.stderr).toContain("select-organization <id> [--device] | personal")
+})
+
+linux(
+  "profile reports the selected organization and returns to personal after clearing it",
+  async () => {
+    const dir = home("kilo-cli-profile-org-")
+    expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+
+    const unselected = await run(dir, ["profile", "--json"])
+    expect(unselected.exit).toBe(0)
+    expect(JSON.parse(unselected.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+
+    const org = randomUUID()
+    const storeDir = join(dir, "data", "kilo-uts")
+    await withAccountStore(storeDir, "development", async (store) => {
+      const record = await store.read()
+      if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+      const sid = randomUUID()
+      const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+      grants.set(refresh, { sub: policy.sub, sid, org })
+      await store.rememberPolicy(policy)
+      store.verify(record.grant.sub)
+      await store.write({ ...record, policy })
+    }, fileCredentials(storeDir))
+
+    const human = await run(dir, ["profile"])
+    expect(human.exit).toBe(0)
+    expect(human.stdout).toContain("Team: Synthetic Org")
+    expect(human.stdout).toContain("Personal balance:")
+    const selected = await run(dir, ["profile", "--json"])
+    expect(selected.exit).toBe(0)
+    expect(JSON.parse(selected.stdout)).toMatchObject({ team: "Synthetic Org", organizationId: org })
+
+    expect((await run(dir, ["account", "select-organization", "personal"])).exit).toBe(0)
+    const cleared = await run(dir, ["profile", "--json"])
+    expect(cleared.exit).toBe(0)
+    expect(JSON.parse(cleared.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+  },
+  120_000,
+)
 
 linux("select-organization refuses to leave a locked or personal-disabled account", async () => {
   const dir = home("kilo-cli-locked-")
