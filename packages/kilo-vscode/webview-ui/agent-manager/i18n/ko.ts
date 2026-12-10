@@ -215,6 +215,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "기본",
   "agentManager.dialog.creating": "생성 중...",
   "agentManager.dialog.createWorktree": "워크트리 생성",
+  "agentManager.dialog.startIn": "시작 위치:",
+  "agentManager.dialog.agentSession": "에이전트 세션",
   "agentManager.dialog.removeImage": "이미지 제거",
 
   "agentManager.diff.toggle": "차이점 전환",

@@ -83,6 +83,7 @@ import {
   replaceRememberedTab,
   selectLocalAction,
   selectWorktreeAction,
+  contextHasNoTabs,
   vacantWorktreeTab,
 } from "./selection-actions"
 import { createProjectRegistry, type PersistedProjectTabs } from "./project/registry"
@@ -230,6 +231,7 @@ const AgentManagerContent: Component = () => {
   const [restricted, setRestricted] = createSignal(false)
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
+  const [worktreeLaunch, setWorktreeLaunch] = createSignal<AgentManagerStateMessage["worktreeLaunch"]>()
   const activeProjectId = createMemo(() => projectList().find((p) => p.active)?.id ?? currentProjectId())
   // Agent Manager owns worktree creation and movement, so its chat row reports transfer progress from the host.
   const transfer = createWorktreeTransfer({ project: activeProjectId })
@@ -908,19 +910,8 @@ const AgentManagerContent: Component = () => {
     if (sel) return activeWorktreeSessions()
     return []
   })
-  const contextEmpty = createMemo(() => {
-    const sel = selection()
-    if (terms.current().length > 0) return false
-    if (sel === LOCAL) return localSessionIDs().length === 0
-    if (sel) {
-      const closed = closedSessions()
-      return (
-        activeWorktreeSessions().length === 0 &&
-        managedSessions().every((ms) => ms.worktreeId !== sel || closed.has(ms.id))
-      )
-    }
-    return false
-  })
+  const contextEmpty = createMemo(() => contextHasNoTabs({ selection: selection(), terminals: terms.current().length,
+    locals: localSessionIDs, worktreeSessions: activeWorktreeSessions, managed: managedSessions, closed: closedSessions }))
   const showDetailStack = createMemo(
     () =>
       !restricted() &&
@@ -1046,7 +1037,7 @@ const AgentManagerContent: Component = () => {
       .filter((item) => item.worktreeId === worktreeId && !closed.has(item.id))
       .map((item) => item.id)
     selectWorktreeAction(selectionDeps, worktreeId, sessionsForWorktree(worktreeId), ids)
-    requestChatFocus()
+    main.focus()
   }
   // The session the chat shows. A worktree reads from the store of its own directory, so it never shows a session
   // that runs elsewhere: setup progress or a stale host entry can select a worktree while the current session belongs
@@ -1887,6 +1878,7 @@ const AgentManagerContent: Component = () => {
             projects={projectList}
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
+            launch={worktreeLaunch()}
             onCreate={creation.schedule}
             worktrees={dialogRefs}
             store={store}
@@ -2062,6 +2054,7 @@ const AgentManagerContent: Component = () => {
       stateHandlers.projects(message)
       stateHandlers.browser(message)
       if (message.type === "agentManager.state") {
+        setWorktreeLaunch(message.worktreeLaunch)
         browser.bind().browser(message.browserAutomation === true)
         preserveSidebarScroll(() => stateHandlers.state(message))
         return
@@ -2085,6 +2078,11 @@ const AgentManagerContent: Component = () => {
           evictLocal,
           requestChatFocus,
           saveTabMemory,
+          openTerminalWorktree: (projectId, worktreeId) => {
+            creation.abandon(projectId)
+            closeHistory()
+            activateSelection({ projectId, kind: "worktree", worktreeId })
+          },
         })
         applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
           ensure: (pid) => registry.ensure(pid),
@@ -2675,7 +2673,7 @@ const AgentManagerContent: Component = () => {
         t={t}
         bindings={kb}
         selection={selection}
-        empty={() => restricted() || contextEmpty()}
+        empty={() => restricted() || (selection() === LOCAL && contextEmpty())}
         collapsed={sidebarCollapsed()}
         onToggleSidebar={toggleSidebar}
         scroll={tabScroll}

@@ -17,9 +17,11 @@ import { t } from "../services/i18n"
 import { keybindings, watchKeybindings } from "../kilo-provider/shortcut-context"
 import { createPanel } from "./panel"
 import type { Manager } from "../server"
+import type { WorktreeLaunch } from "../shared/worktree-launch"
 
 const PR_MERGE_METHODS_KEY = "agentManager.prMergeMethod"
 const PROJECTS_KEY = "agentManager.projects"
+const WORKTREE_LAUNCH_KEY = "agentManager.worktreeLaunch"
 const NAMESPACE = "kilo-code.v2.agentManager"
 
 export class VscodeHost implements Host {
@@ -192,6 +194,14 @@ export class VscodeHost implements Host {
 
   async writeProjects(value: unknown): Promise<void> {
     await this.context.globalState.update(PROJECTS_KEY, value)
+  }
+
+  getWorktreeLaunch(): WorktreeLaunch {
+    return this.context.globalState.get(WORKTREE_LAUNCH_KEY) === "terminal" ? "terminal" : "agent"
+  }
+
+  async saveWorktreeLaunch(launch: WorktreeLaunch): Promise<void> {
+    await this.context.globalState.update(WORKTREE_LAUNCH_KEY, launch)
   }
 
   getPRMergeMethod(repo: string): PRMergeMethod | undefined {

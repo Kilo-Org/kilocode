@@ -10,6 +10,8 @@ import { WorktreeManager } from "./WorktreeManager"
 import { WorktreeStateManager, type Worktree } from "./WorktreeStateManager"
 import { GitOps } from "./GitOps"
 import type { GitExecutable } from "../util/git-executable"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import { launchWorktree, rememberWorktreeLaunch } from "./worktree-launch"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { AgentManagerOutMessage, AgentManagerInMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -29,7 +31,6 @@ import {
 import {
   addSessionToLifecycleWorktree,
   closeLifecycleSession,
-  createLifecycleWorktree,
   deleteLifecycleWorktree,
   promoteLifecycleSession,
   removeStaleLifecycleWorktree,
@@ -831,11 +832,9 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     return true
   }
 
-  public async onCreateWorktree(baseBranch?: string, branchName?: string, requestId?: string): Promise<null> {
+  public async onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void> {
     const ctx = this.context
-    if (!ctx) return null
-    await createLifecycleWorktree(ctx, this.lifecycleHost, { baseBranch, branchName, requestId })
-    return null
+    if (ctx) await launchWorktree(ctx, this.lifecycleHost, this.host, this.terminalRouter, opts)
   }
 
   public async onDeleteWorktree(worktreeId: string): Promise<null> {
@@ -935,8 +934,9 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   ): Promise<null> {
     await this.waitForStateReady("onCreateMultiVersion")
     const ctx = this.context
-    if (!ctx) return null
-    return createMultiVersion(ctx, this.multiVersionHost, msg)
+    if (ctx && (await createMultiVersion(ctx, this.multiVersionHost, msg)))
+      await rememberWorktreeLaunch(this.lifecycleHost, this.host, "agent")
+    return null
   }
 
   public sendKeybindings(): void {

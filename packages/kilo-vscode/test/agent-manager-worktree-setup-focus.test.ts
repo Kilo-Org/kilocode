@@ -31,6 +31,7 @@ function scene(selection: string | null) {
     evictLocal: () => undefined,
     requestChatFocus: () => calls.push("focus"),
     saveTabMemory: () => calls.push(`save:${current}`),
+    openTerminalWorktree: (projectId: string, worktreeId: string) => calls.push(`open:${projectId}:${worktreeId}`),
   }
   return { calls, deps }
 }
@@ -60,6 +61,22 @@ describe("worktree setup selection", () => {
     )
 
     expect(test.calls).toEqual(["save:local", "session:ses_1", "select:wt-1", "focus"])
+  })
+
+  it("opens a terminal-only worktree in its owning project without selecting chat", () => {
+    const test = scene("local")
+    applySetupMessage(
+      {
+        type: "agentManager.worktreeSetup",
+        status: "ready",
+        message: "",
+        projectId: "other",
+        worktreeId: "wt-1",
+        terminalId: "terminal:one",
+      },
+      { ...test.deps, isActivePayload: () => false },
+    )
+    expect(test.calls).toEqual(["open:other:wt-1"])
   })
 
   it("opens the dialog only for the quick create that reported the blocker", () => {

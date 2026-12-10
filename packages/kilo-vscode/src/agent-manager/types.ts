@@ -8,6 +8,7 @@
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type { WorktreeLaunch, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { BrowserElement } from "../services/browser-automation"
 import type {
   BrowserCursor,
@@ -174,6 +175,7 @@ interface WorktreeSetupMessage {
   status: "creating" | "starting" | "ready" | "error"
   message: string
   sessionId?: string
+  terminalId?: string
   branch?: string
   worktreeId?: string
   errorCode?: WorktreeSetupErrorCode
@@ -196,6 +198,7 @@ interface StateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -647,14 +650,10 @@ export type AgentManagerOutMessage =
 // Webview → Extension messages (onMessage)
 // ---------------------------------------------------------------------------
 
-interface CreateWorktreeIn {
+interface CreateWorktreeIn extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
-  baseBranch?: string
-  branchName?: string
   /** Target project. Must match the active project when present; mismatches are dropped. */
   projectId?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Request the current project catalog. */

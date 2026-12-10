@@ -87,7 +87,7 @@ export class TerminalRouter {
   handle(m: AgentManagerInMessage): boolean {
     if (!isTerminalMessage(m)) return false
     if (m.type === "agentManager.terminal.create") {
-      void this.handleCreate(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
+      void this.create(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
       return true
     }
     if (m.type === "agentManager.terminal.close") {
@@ -185,13 +185,13 @@ export class TerminalRouter {
     }
   }
 
-  private async handleCreate(
+  async create(
     createId: string,
     placement: TerminalPlacement,
     worktreeId: string | null,
     cols?: number,
     rows?: number,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const generation = this.generation
     const manager = this.manager
     const cwd = this.resolveCwd(worktreeId)
@@ -233,6 +233,7 @@ export class TerminalRouter {
         title: created.title,
         font: this.deps.getTerminalFont(),
       })
+      return created.terminalId
     } catch (error) {
       if (generation !== this.generation) return
       const message = getErrorMessage(error)

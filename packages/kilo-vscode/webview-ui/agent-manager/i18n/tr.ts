@@ -229,6 +229,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "Varsayılan",
   "agentManager.dialog.creating": "Oluşturuluyor...",
   "agentManager.dialog.createWorktree": "Worktree Oluştur",
+  "agentManager.dialog.startIn": "Başlangıç yeri:",
+  "agentManager.dialog.agentSession": "Aracı oturumu",
   "agentManager.dialog.removeImage": "Görüntüyü kaldır",
 
   "agentManager.diff.toggle": "diff'i aç/kapat",

@@ -5,7 +5,7 @@ import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
 import type { ProjectContexts } from "./project/contexts"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
-import type { PanelContext } from "./host"
+import type { Host, PanelContext } from "./host"
 import type { AgentManagerConnection } from "./connection"
 import type { GitStatsPoller, WorktreePresenceResult } from "./GitStatsPoller"
 import type { PRStatusBridge } from "./pr-status-bridge"
@@ -29,6 +29,7 @@ import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
 
 export interface ProviderStateHost {
+  readonly host: Host
   readonly contexts: ProjectContexts
   readonly panel: PanelContext | undefined
   readonly connection: AgentManagerConnection
@@ -225,6 +226,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     sidebarCollapsed: state.getSidebarCollapsed(),
     reviewDiffStyle: state.getReviewDiffStyle(),
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
     isGitRepo: true,
     restricted: isRestrictedRoot(target.root),
@@ -264,6 +266,7 @@ export function pushEmptyState(p: ProviderStateHost): void {
     staleWorktreeIds: [],
     reviewDiffStyle: "unified",
     reviewMarkdownRender: getReviewMarkdownRender(),
+    worktreeLaunch: p.host.getWorktreeLaunch?.(),
     terminalFont: readTerminalFont(),
     isGitRepo: false,
     restricted: isRestrictedRoot(p.contexts.active()?.root),

@@ -1,6 +1,7 @@
 // Message handlers split out of AgentManagerProvider so each function stays small. The webview owns session data and
 // talks to the server directly; handlers here own worktree state, host actions, and panel lifecycle.
 import * as vscode from "vscode"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { AgentManagerConnection } from "./connection"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
@@ -53,7 +54,7 @@ export interface MessageHost {
   pushState: (ctx?: ProjectContext) => void
   waitForStateReady: (where: string) => Promise<void>
   openPanel: (preserveFocus?: boolean) => void
-  onCreateWorktree: (baseBranch?: string, branchName?: string, requestId?: string) => Promise<null>
+  onCreateWorktree: (opts: WorktreeLaunchOptions) => Promise<void>
   onDeleteWorktree: (worktreeId: string) => Promise<null>
   onRemoveStaleWorktree: (worktreeId: string, keepSessions: boolean) => Promise<null>
   recover: (message: RecoveryMessage) => Promise<null>
@@ -123,7 +124,7 @@ async function shouldWaitForState(m: AgentManagerInMessage, ctx: ProjectContext,
 
 async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, host: MessageHost): Promise<boolean> {
   if (m.type === "agentManager.createWorktree") {
-    await host.onCreateWorktree(m.baseBranch, m.branchName, m.requestId)
+    await host.onCreateWorktree(m)
     return true
   }
   if (m.type === "agentManager.deleteWorktree") {

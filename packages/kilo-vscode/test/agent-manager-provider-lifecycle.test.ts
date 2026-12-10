@@ -21,6 +21,8 @@ import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 import { WorktreeManager } from "../src/agent-manager/WorktreeManager"
 import { fileSessionLocally } from "../src/agent-manager/route-session"
 import { restoreWorktrees } from "../src/agent-manager/state-recovery"
+import { launchWorktree } from "../src/agent-manager/worktree-launch"
+import type { WorktreeLaunch } from "../src/shared/worktree-launch"
 import { command, start, stop } from "../src/server"
 
 describe("Agent Manager worktree lifecycle", () => {
@@ -122,6 +124,13 @@ describe("Agent Manager worktree lifecycle", () => {
   })
 
   const deleteWorktree = async () => deleteLifecycleWorktree(ctx, host, state.getWorktrees()[0]!.id)
+  const checkout = () => {
+    const worktree = state.getWorktrees()[0]!
+    return {
+      worktree,
+      result: { branch: worktree.branch, path: worktree.path, parentBranch: worktree.parentBranch, startPointSource: "local-branch" as const },
+    }
+  }
 
   it("does not create the session until the setup script finishes", async () => {
     await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
@@ -146,6 +155,77 @@ describe("Agent Manager worktree lifecycle", () => {
     const result = await pending
     expect(calls).toEqual(["setup:start", "setup:end", "session"])
     expect(result?.session.id).toBe("created")
+  })
+
+  it("sets up the checkout before opening one main shell and remembers Terminal only after launch", async () => {
+    const wt = state.getWorktrees()[0]!
+    const gate = Promise.withResolvers<string | undefined>()
+    const opening = Promise.withResolvers<void>()
+    let launch: WorktreeLaunch = "agent"
+    const storage = {
+      getWorktreeLaunch: () => launch,
+      saveWorktreeLaunch: async (value: WorktreeLaunch) => {
+        launch = value
+      },
+    }
+    host.createOnDisk = async (options) => {
+      expect(options).toMatchObject({ branchName: "feature", baseBranch: "main", label: "Feature" })
+      return checkout()
+    }
+    host.runSetup = async (dir, branch, id) => {
+      expect([dir, branch, id]).toEqual([wt.path, wt.branch, wt.id])
+      calls.push("setup")
+    }
+    host.createSession = async () => {
+      throw new Error("Terminal launch must not create chat")
+    }
+    const create = mock(async (id, placement, worktreeId) => {
+      expect([placement, worktreeId]).toEqual(["tab", wt.id])
+      expect(id).toStartWith("terminal:")
+      calls.push("shell")
+      opening.resolve()
+      return gate.promise
+    })
+    const pending = launchWorktree(
+      ctx,
+      host,
+      storage,
+      { create },
+      { launch: "terminal", name: "Feature", baseBranch: "main" },
+    )
+    await opening.promise
+    expect(launch).toBe("agent")
+    expect(calls).toEqual(["setup", "shell"])
+    gate.resolve("terminal:one")
+    await pending
+    expect(storage.getWorktreeLaunch()).toBe("terminal")
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(state.getSessions()).toEqual([])
+
+    // No explicit launch choice means Quick Create will use the saved mode.
+    host.createOnDisk = async () => checkout()
+    await launchWorktree(ctx, host, storage, { create }, {})
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
+  it("leaves the saved mode alone on Git, setup, and shell failure", async () => {
+    const saveWorktreeLaunch = mock(async () => {})
+    const create = mock(async () => undefined)
+    const storage = { saveWorktreeLaunch }
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).not.toHaveBeenCalled()
+
+    host.createOnDisk = async () => checkout()
+    host.runSetup = async () => {
+      throw new Error("setup failed")
+    }
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).not.toHaveBeenCalled()
+
+    host.runSetup = async () => undefined
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(saveWorktreeLaunch).not.toHaveBeenCalled()
   })
 
   it("removes and persists a missing stale entry even when backend terminal cleanup fails", async () => {
@@ -767,7 +847,10 @@ describe("Agent Manager worktree lifecycle", () => {
 
   it("keeps the requested worktree for a session in a directory outside the project", async () => {
     const id = state.getWorktrees()[0]!.id
-    client.session.get.mockResolvedValue({ id: "outside", location: { directory: path.join(os.tmpdir(), "elsewhere") } })
+    client.session.get.mockResolvedValue({
+      id: "outside",
+      location: { directory: path.join(os.tmpdir(), "elsewhere") },
+    })
 
     await addSessionToLifecycleWorktree(ctx, host, id, "outside")
 

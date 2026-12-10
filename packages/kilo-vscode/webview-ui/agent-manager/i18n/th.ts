@@ -211,6 +211,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "ค่าเริ่มต้น",
   "agentManager.dialog.creating": "กำลังสร้าง...",
   "agentManager.dialog.createWorktree": "สร้าง Worktree",
+  "agentManager.dialog.startIn": "เริ่มใน:",
+  "agentManager.dialog.agentSession": "เซสชันเอเจนต์",
   "agentManager.dialog.removeImage": "ลบรูปภาพ",
 
   "agentManager.diff.toggle": "สลับ diff",

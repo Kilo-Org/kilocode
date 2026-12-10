@@ -222,6 +222,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "Predeterminado",
   "agentManager.dialog.creating": "Creando...",
   "agentManager.dialog.createWorktree": "Crear Worktree",
+  "agentManager.dialog.startIn": "Iniciar en:",
+  "agentManager.dialog.agentSession": "Sesión de agente",
   "agentManager.dialog.removeImage": "Eliminar imagen",
 
   "agentManager.diff.toggle": "Alternar diff",

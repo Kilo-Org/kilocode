@@ -1,6 +1,7 @@
 // Host adapters passed to the lifecycle, multi-version, and message handlers. Split out of
 // AgentManagerProvider so the class file stays readable; the provider supplies itself as the source.
 import type { AgentManagerConnection } from "./connection"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -66,7 +67,7 @@ export interface ProviderHostsSource {
   log(...args: unknown[]): void
   openPanel(preserveFocus?: boolean): void
   waitForStateReady(where: string): Promise<void>
-  onCreateWorktree(baseBranch?: string, branchName?: string, requestId?: string): Promise<null>
+  onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
   onDeleteWorktree(id: string): Promise<null>
   onRemoveStaleWorktree(id: string, keepSessions: boolean): Promise<null>
   recover(message: RecoveryMessage): Promise<null>
@@ -128,7 +129,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     pushState: (ctx) => p.pushState(ctx),
     waitForStateReady: (where) => p.waitForStateReady(where),
     openPanel: (preserve) => p.openPanel(preserve),
-    onCreateWorktree: (baseBranch, branchName, requestId) => p.onCreateWorktree(baseBranch, branchName, requestId),
+    onCreateWorktree: (opts) => p.onCreateWorktree(opts),
     onDeleteWorktree: (id) => p.onDeleteWorktree(id),
     onRemoveStaleWorktree: (id, keep) => p.onRemoveStaleWorktree(id, keep),
     recover: (message) => p.recover(message),

@@ -52,10 +52,11 @@ export function applySetupMessage(
     evictLocal: (id: string) => void
     requestChatFocus: (force?: boolean) => void
     saveTabMemory: () => void
+    openTerminalWorktree: (projectId: string, worktreeId: string) => void
   },
 ) {
   if (quickCreateBlocked(msg, deps.quick, deps.openBlocked, deps.currentProjectId())) return
-  deps.creation.setup(msg)
+  if (!msg.terminalId) deps.creation.setup(msg)
   const store = msg.projectId ? deps.ensure(msg.projectId) : deps.active()
   const previous = deps.setup()
   const next = updateSetup(store, previous, msg, deps.currentProjectId(), deps.selection())
@@ -66,6 +67,10 @@ export function applySetupMessage(
         () => deps.setSetup((current) => (current === next ? { active: false, message: "" } : current)),
         3000,
       )
+  }
+  if (msg.status === "ready" && msg.terminalId && msg.projectId && msg.worktreeId) {
+    deps.openTerminalWorktree(msg.projectId, msg.worktreeId)
+    return
   }
   if (!deps.isActivePayload(msg.projectId)) return
   // The new worktree takes the selection: the context it leaves remembers its tab before the new session replaces a
