@@ -274,8 +274,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
   const age = Math.max(0, opts.maxAge ?? AGE * 1000)
   const cells = new Map<string, Cached>()
   const flights = new Map<string, Flight>()
-  const settled = new Map<string, { order: number; result: PolicyResult }>()
-  let seq = 0
+
   function remember(key: string, value: Cached) {
     cells.delete(key)
     cells.set(key, value)
@@ -350,55 +349,12 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
     return headers
   }
 
-  function recordSettled(key: string, order: number, result: PolicyResult) {
-    settled.delete(key)
-    settled.set(key, { order, result })
-    if (settled.size > 32) {
-      const first = settled.keys().next()
-      if (!first.done) settled.delete(first.value)
-    }
-  }
-
-  function recordDenial(key: string, order: number, failure: PolicyResult) {
-    if (failure.status === "unavailable" && failure.reason !== "transport" && (settled.get(key)?.order ?? 0) <= order) {
-      const existing = cells.get(key)
-      if (existing) remember(key, { ...existing, stale: true })
-      recordSettled(key, order, failure)
-    }
-    return failure
-  }
-
-  function supersededResult(latest: PolicyResult): PolicyResult {
-    if (latest.status === "unavailable") return latest
-    const ttl = Math.min(age, latest.entry.policy.max_age_seconds * 1000)
-    return now() - latest.entry.validatedAt < ttl ? latest : unavailable("transport")
-  }
-
-  function overlapDecision(
-    key: string,
-    fresh: Cached,
-    order: number,
-    latest: { order: number; result: PolicyResult },
-  ): PolicyResult | undefined {
-    if (order >= latest.order) return undefined
-    if (latest.result.status === "unavailable") return latest.result
-    if (fresh.etag === latest.result.entry.etag) return supersededResult(latest.result)
-    const existing = cells.get(key)
-    if (existing) remember(key, { ...existing, stale: true })
-    return unavailable("transport")
-  }
-
-  async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean, order: number) {
+  async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean) {
     // A refresh must still have a caller in the scope that requested it.
     if (!(await checksPass(checks))) return unavailable("transport")
-    const latest = settled.get(key)
-    const resolved = latest ? overlapDecision(key, fresh, order, latest) : undefined
-    if (resolved) return resolved
-    const result = { status: "ok", entry: fresh } satisfies PolicyResult
-    recordSettled(key, Math.max(order, latest?.order ?? 0), result)
     remember(key, fresh)
     if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
-    return result
+    return { status: "ok", entry: fresh } satisfies PolicyResult
   }
 
   async function load(
@@ -418,7 +374,6 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
         const served = await servePrior(key, prior, time, persistent, refresh)
         if (served) return served
       }
-      const order = ++seq
       const response = await fetcher(url, {
         method: "GET",
         headers: policyHeaders(token, prior),
@@ -426,12 +381,12 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
         signal: AbortSignal.timeout(opts.timeout ?? 10_000),
       })
       const failure = responseFailure(response)
-      if (failure) return recordDenial(key, order, failure)
+      if (failure) return failure
       const tag = response.headers.get("etag")
       const policy = await responsePolicy(response, prior, tag, org)
-      if (policy === "unsupported-version") return recordDenial(key, order, unavailable(policy))
-      if (!policy || tag === null) return recordDenial(key, order, unavailable("invalid-response"))
-      return commit(key, { policy, etag: tag, validatedAt: time }, checks, persistent, order)
+      if (policy === "unsupported-version") return unavailable(policy)
+      if (!policy || tag === null) return unavailable("invalid-response")
+      return commit(key, { policy, etag: tag, validatedAt: now() }, checks, persistent)
     } catch {
       return unavailable("transport")
     }
@@ -471,9 +426,8 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
           ),
         )
         .digest("hex")
-      const flightKey = `${key}\0${scope.token}`
       while (true) {
-        const pending = flights.get(flightKey)
+        const pending = flights.get(key)
         if (!pending) break
         if (!refresh || pending.refresh) {
           pending.checks.add(current)
@@ -482,10 +436,8 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
         await pending.result
       }
       const checks = new Set([current])
-      const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() =>
-        flights.delete(flightKey),
-      )
-      flights.set(flightKey, { checks, result, refresh })
+      const result = load(key, org, url, scope.token, checks, persistent, refresh).finally(() => flights.delete(key))
+      flights.set(key, { checks, result, refresh })
       return result
     },
   }

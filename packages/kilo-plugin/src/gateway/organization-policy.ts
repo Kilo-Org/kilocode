@@ -462,27 +462,20 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // failure to prove the token and the policy still belong to the live selection.
     type FetchOutcome = { readonly snapshot: OrganizationPolicySnapshot; readonly transient: boolean }
 
-    const fetchSnapshot = (
+    const mintAndGet = (
       gen: number,
       organizationID: string,
       accountVersion: string,
       stillActive: () => boolean,
     ) =>
       Effect.gen(function* () {
-        const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
-        const fail = (reason: string, transient = false) =>
-          Effect.gen(function* () {
-            yield* warn("fetch", reason)
-            return { snapshot: blocked, transient } satisfies FetchOutcome
-          })
-        if (!account.policyToken) return yield* fail("mint_unavailable")
         const minted = yield* attempt((signal) => account.policyToken!(signal))
-        if (gen !== generation) return { snapshot: blocked, transient: false } satisfies FetchOutcome
-        if (!minted.ok) return yield* fail("mint_failed", isTransientMint(minted.error))
+        if (gen !== generation) return { kind: "stale" as const }
+        if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
         const token = minted.value
         if (token.organization !== organizationID || token.accountVersion !== accountVersion)
-          return yield* fail("mint_failed")
-        if (Date.now() >= token.expiresAt) return yield* fail("expired_in_transit", true)
+          return { kind: "fail" as const, reason: "mint_failed", transient: false }
+        if (Date.now() >= token.expiresAt) return { kind: "fail" as const, reason: "expired_in_transit", transient: true }
         const result = yield* Effect.promise(() =>
           client.get(
             {
@@ -497,8 +490,36 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
             true,
           ),
         )
-        if (gen !== generation) return { snapshot: blocked, transient: false } satisfies FetchOutcome
+        if (gen !== generation) return { kind: "stale" as const }
+        return { kind: "done" as const, token, result }
+      })
+
+    const fetchSnapshot = (
+      gen: number,
+      organizationID: string,
+      accountVersion: string,
+      stillActive: () => boolean,
+    ) =>
+      Effect.gen(function* () {
+        const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
+        const fail = (reason: string, transient = false) =>
+          Effect.gen(function* () {
+            yield* warn("fetch", reason)
+            return { snapshot: blocked, transient } satisfies FetchOutcome
+          })
+        if (!account.policyToken) return yield* fail("mint_unavailable")
+        let step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
+        if (step.kind === "done" && step.result?.status === "unavailable" && step.result.reason === "authorization") {
+          // A single-flighted request may have joined an older flight's expired bearer; re-mint and retry once.
+          const retry = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
+          if (retry.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
+          if (retry.kind === "fail") return yield* fail(retry.reason, false)
+          step = retry
+        }
+        if (step.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
+        if (step.kind === "fail") return yield* fail(step.reason, step.transient)
         if (!(yield* stillLive(organizationID, accountVersion))) return yield* fail("still_live_failed")
+        const { token, result } = step
         if (!result || result.status !== "ok")
           return yield* fail(result ? `policy_${result.reason}` : "policy_failed", result?.reason === "transport")
         const policy = result.entry.policy

@@ -1369,6 +1369,97 @@ describe("organization permission policy", () => {
     ),
   )
 
+  it.live("retries once with a fresh mint when a demand load joins an older stale-bearer 401 flight", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const start = Date.now()
+        setSystemTime(start)
+        const directory = `/tmp/kilo-org-policy-retry-${crypto.randomUUID()}`
+        const scheduled: (() => void)[] = []
+        const realSetTimeout = globalThis.setTimeout
+        const realClearTimeout = globalThis.clearTimeout
+        const fakeTimers = new Set<object>()
+        globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+          if (typeof ms === "number" && ms >= 250_000 && ms <= 280_000) {
+            scheduled.push(fn)
+            const handle = { unref() {} }
+            fakeTimers.add(handle)
+            return handle as unknown as ReturnType<typeof setTimeout>
+          }
+          return realSetTimeout(fn, ms)
+        }) as typeof setTimeout
+        globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+          if (typeof id === "object" && id !== null && fakeTimers.has(id)) return
+          realClearTimeout(id)
+        }) as typeof clearTimeout
+        const entered = Promise.withResolvers<void>()
+        const gate = Promise.withResolvers<void>()
+        const seen: string[] = []
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            const auth = request.headers.get("authorization") ?? ""
+            seen.push(auth)
+            if (auth === "Bearer stale-token") {
+              entered.resolve()
+              await gate.promise
+              return new Response("expired", { status: 401 })
+            }
+            return Response.json(policyDocument(orgA), { headers: { etag: '"policy-r1"' } })
+          },
+        })
+        try {
+          let mints = 0
+          const ctx = {
+            location: { directory },
+            provider: { transform: () => Effect.void, reload: () => Effect.void },
+            permission: { hook: () => Effect.void },
+            session: { hook: () => Effect.void },
+            event: { subscribe: () => Stream.never },
+          }
+          const demandMinted = Promise.withResolvers<void>()
+          const account = controller({
+            status: async () => ({ state: "signed_in", displayName: "Fixture", version: "v-org" }),
+            organization: async () => orgA,
+            policyToken: async () => {
+              mints++
+              if (mints === 3) demandMinted.resolve()
+              return {
+                access: mints === 2 ? "stale-token" : "fresh-token",
+                expiresAt: Date.now() + 600_000,
+                origin: server.url.origin,
+                organization: orgA,
+                accountVersion: "v-org",
+              }
+            },
+          })
+          yield* KiloOrganizationPolicyPlugin.effect(ctx as never).pipe(
+            Effect.provideService(ManagedAccount, account),
+          )
+          // Fire background renewal with stale-token, then expire snapshot and run foreground demand load.
+          setSystemTime(start + 270_000)
+          scheduled.shift()?.()
+          yield* Effect.promise(() => entered.promise)
+          setSystemTime(start + 301_000)
+          const demand = Effect.runPromise(refreshOrganizationPolicy(directory))
+          yield* Effect.promise(() => demandMinted.promise)
+          gate.resolve()
+          yield* Effect.promise(() => demand)
+          expect(organizationPolicySnapshot(directory)).toMatchObject({ state: "active", organizationID: orgA })
+          expect(seen).toContain("Bearer stale-token")
+          expect(seen.at(-1)).toBe("Bearer fresh-token")
+        } finally {
+          globalThis.setTimeout = realSetTimeout
+          globalThis.clearTimeout = realClearTimeout
+          setSystemTime()
+          gate.resolve()
+          server.stop(true)
+        }
+      }),
+    ),
+  )
+
   it.live("publishes to subscribers and reports an unsettled policy as undefined", () =>
     Effect.scoped(
       Effect.gen(function* () {
