@@ -534,8 +534,9 @@ test("does not leave an unpublished file when the credential write fails after o
   }
 })
 
-test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention and succeeds once released", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "kilo-account-lock-retry-"))
+test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention and fails cleanly at the deadline", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-lock-retry-"))
+  const dir = join(parent, "account")
   const keys = memoryKeyring()
   try {
     const grant = grantFor()
@@ -563,15 +564,19 @@ test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention an
       } finally {
         clearTimeout(timer)
       }
+      blocker.run("BEGIN IMMEDIATE")
+      await expect(
+        withAccountStore(dir, "development", (store) => store.read(), keys.factory, undefined, undefined, 60),
+      ).rejects.toThrow("Another Kilo account operation is running")
     } finally {
       try {
         blocker.run("ROLLBACK")
       } catch {
-        // Already committed above.
+        // Already committed or rolled back above.
       }
       blocker.close()
     }
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(parent, { recursive: true, force: true })
   }
 })
