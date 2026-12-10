@@ -44,6 +44,7 @@ import { Automation } from "@opencode/core/automation"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
@@ -95,6 +96,7 @@ type HostServices =
   | KiloSessionSync.Service
   | KiloRemote.Service
   | BrowserHub.Service
+  | SessionInbox.Service
   | SessionStore.Service
   | Scope.Scope
 
@@ -113,6 +115,7 @@ const pluginLayer = Layer.unwrap(
           KiloSessionSync.Service,
           KiloRemote.Service,
           BrowserHub.Service,
+          SessionInbox.Service,
           SessionStore.Service,
         )(yield* Effect.context<Exclude<HostServices, Scope.Scope>>())
         const timed = (id: string, effect: Effect.Effect<void, never, Scope.Scope>) =>
@@ -180,6 +183,7 @@ const plugins = makeGlobalNode({
     SessionSync.node,
     Remote.node,
     KiloBrowserHub.node,
+    SessionInbox.node,
     SessionStore.node,
   ],
 })

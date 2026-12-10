@@ -1,0 +1,370 @@
+import type { Bus } from "@opencode/core/bus"
+import { Environment } from "@opencode/core/environment/index"
+import { EnvironmentPath } from "@opencode/core/environment/path"
+import { SessionInbox } from "@opencode/core/session/inbox"
+import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
+import type { Context } from "@opencode/plugin/effect/plugin"
+import type { SessionContext } from "@opencode/plugin/effect/session"
+import type { ToolHooks } from "@opencode/plugin/effect/tool"
+import { SessionEvent } from "@opencode/schema/session-event"
+import type { SessionID } from "@opencode/schema/session-id"
+import type { SessionMessage } from "@opencode/schema/session-message"
+import { Cause, Effect, Option } from "effect"
+import path from "node:path"
+import {
+  findLatestHumanPromptId,
+  loadCurrentTurnMessages,
+  resolveScopedAutoReview,
+} from "./autoreview-scope"
+import type { Env } from "./env"
+import { computePatchesHash } from "./graph"
+import { readAutoReviewEnabled } from "./settings"
+
+export const AUTOREVIEW_FIX_SOURCE = "kilo.review.autofix"
+
+const READ_ONLY_ACTIONS = new Set(["read", "glob", "grep", "list", "question", "todowrite"])
+const PERMITTED_FIX_ACTIONS = new Set([...READ_ONLY_ACTIONS, "edit"])
+
+export type AutoReviewFixState = "admitted" | "active" | "retracted"
+
+export interface ActiveAutoReviewFix {
+  readonly fixId: string
+  readonly sessionID: SessionID
+  readonly messageID: SessionMessage.ID | undefined
+  readonly directory: string
+  readonly sessionDirectory: string
+  readonly allowedFiles: ReadonlySet<string>
+  readonly touchedFiles: ReadonlySet<string>
+  readonly contentHash: string
+  readonly latestUserPromptId: string | undefined
+  readonly verifiedFiles: Set<string>
+  state: AutoReviewFixState
+  verifiedAtDelivery: boolean
+}
+
+export interface AutoReviewFixGuard {
+  readonly nextFixId: () => string
+  readonly register: (input: {
+    readonly fixId: string
+    readonly sessionID: SessionID
+    readonly messageID: SessionMessage.ID | undefined
+    readonly directory: string
+    readonly sessionDirectory: string
+    readonly allowedFiles: readonly string[]
+    readonly touchedFiles: ReadonlySet<string>
+    readonly contentHash: string
+    readonly latestUserPromptId: string | undefined
+  }) => ActiveAutoReviewFix
+  readonly get: (sessionID: SessionID) => ActiveAutoReviewFix | undefined
+  readonly retractSession: (
+    sessionID: SessionID,
+    ctx: Context,
+    inbox: Option.Option<SessionInbox.Interface>,
+  ) => Effect.Effect<boolean>
+  readonly retractAll: (
+    ctx: Context,
+    inbox: Option.Option<SessionInbox.Interface>,
+  ) => Effect.Effect<number>
+  readonly onContext: (
+    draft: SessionContext,
+    deps: {
+      readonly ctx: Context
+      readonly bus: Bus.Interface
+      readonly env: Env | Effect.Effect<Env>
+      readonly onStaleDelivery?: (sessionID: SessionID) => Effect.Effect<void>
+    },
+  ) => Effect.Effect<void>
+  readonly onPermissionEvaluate: (event: PermissionEvaluation) => void
+  readonly onToolExecuteAfter: (event: ToolHooks["execute.after"]) => void
+  readonly onExecutionSettled: (sessionID: SessionID) => void
+  readonly onInboxCancelled: (sessionID: SessionID, inboxID: SessionMessage.ID) => void
+  readonly forget: (sessionID: SessionID) => void
+}
+
+let fixSequence = 0
+
+function normalizeRepoPath(relativeFile: string): string | undefined {
+  const normalized = path.posix.normalize(relativeFile.replaceAll("\\", "/")).replace(/^\.\//, "")
+  if (!normalized || normalized === "." || normalized === ".." || normalized.startsWith("../") || path.isAbsolute(normalized)) {
+    return undefined
+  }
+  return normalized
+}
+
+/**
+ * Resolves a permission resource or tool path input against the repository root and session directory, returning a
+ * normalized repo-relative POSIX path or `undefined` when the path escapes the repository or targets another environment.
+ */
+export function resolveResourceToRepoRelative(
+  resource: string,
+  directory: string,
+  sessionDirectory: string,
+): string | undefined {
+  const parsed = EnvironmentPath.parse(resource)
+  if (parsed && parsed.environment !== Environment.localID) return undefined
+  const raw = parsed ? parsed.path : resource
+  if (!raw) return undefined
+  const absolute = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(sessionDirectory, raw)
+  const rel = path.relative(path.resolve(directory), absolute)
+  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) return undefined
+  return normalizeRepoPath(rel)
+}
+
+function isAutoFixMessage(metadata: Record<string, unknown> | undefined): metadata is {
+  readonly source: typeof AUTOREVIEW_FIX_SOURCE
+  readonly fixId: string
+} {
+  return metadata?.source === AUTOREVIEW_FIX_SOURCE && typeof metadata.fixId === "string"
+}
+
+function stripFixMessages(draft: SessionContext, keepFixId?: string): boolean {
+  const before = draft.messages.length
+  draft.messages = draft.messages.filter((message) => {
+    if (!isAutoFixMessage(message.metadata)) return true
+    return keepFixId !== undefined && message.metadata.fixId === keepFixId
+  })
+  return draft.messages.length !== before
+}
+
+function readToolPath(input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || !("path" in input)) return undefined
+  return typeof input.path === "string" ? input.path : undefined
+}
+
+function clampToAsk(event: PermissionEvaluation, message: string) {
+  if (event.effect !== "deny") event.effect = "ask"
+  event.message = message
+}
+
+function evaluateActiveFixPermission(record: ActiveAutoReviewFix, event: PermissionEvaluation) {
+  if (READ_ONLY_ACTIONS.has(event.action)) return
+  if (!PERMITTED_FIX_ACTIONS.has(event.action)) {
+    clampToAsk(
+      event,
+      "Auto-review fix requires explicit user approval for actions outside reading and editing the reviewed files.",
+    )
+    return
+  }
+  // `edit` covers edit, write, and patch tools in Core. Every target must be inside the captured reviewed scope
+  // AND must have been independently read during this fix turn before automatic editing is allowed.
+  if (event.resources.length === 0) {
+    clampToAsk(event, "Auto-review fix attempted an edit without target paths; explicit user approval is required.")
+    return
+  }
+  for (const resource of event.resources) {
+    const rel = resolveResourceToRepoRelative(resource, record.directory, record.sessionDirectory)
+    if (!rel || !record.allowedFiles.has(rel)) {
+      clampToAsk(
+        event,
+        "Auto-review fix attempted to modify a file outside the captured reviewed scope; explicit user approval is required.",
+      )
+      return
+    }
+    if (!record.verifiedFiles.has(rel)) {
+      clampToAsk(
+        event,
+        "Auto-review fix must independently read and verify the file before editing it, or obtain explicit user approval.",
+      )
+      return
+    }
+  }
+}
+
+const cancelOrInterruptFix = Effect.fn("KiloReview.cancelOrInterruptFix")(function* (
+  record: ActiveAutoReviewFix,
+  ctx: Context,
+  inbox: Option.Option<SessionInbox.Interface>,
+): Effect.fn.Return<boolean> {
+  const wasActive = record.state === "active"
+  record.state = "retracted"
+  let cancelledQueued = false
+  if (record.messageID && Option.isSome(inbox)) {
+    const result = yield* inbox.value.cancel({ sessionID: record.sessionID, id: record.messageID }).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false))),
+    )
+    cancelledQueued = result
+  }
+  if ((wasActive || !cancelledQueued) && typeof ctx.session.interrupt === "function") {
+    yield* ctx.session
+      .interrupt({ sessionID: record.sessionID })
+      .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)))
+  }
+  // When a queued (not yet active) directive was cleanly cancelled from session_inbox, no fix turn will ever run.
+  return !wasActive && cancelledQueued
+})
+
+const checkDeliverySnapshot = Effect.fn("KiloReview.checkDeliverySnapshot")(function* (
+  record: ActiveAutoReviewFix,
+  ctx: Context,
+  envInput: Env | Effect.Effect<Env>,
+): Effect.fn.Return<"ok" | "opted-out" | "stale"> {
+  if (record.state === "retracted") return "opted-out"
+  const enabled = yield* readAutoReviewEnabled(ctx.storage)
+  if (!enabled) return "opted-out"
+
+  const freshMessages = yield* loadCurrentTurnMessages(ctx, record.sessionID)
+  if (findLatestHumanPromptId(freshMessages) !== record.latestUserPromptId) return "stale"
+
+  const env = Effect.isEffect(envInput) ? yield* envInput : envInput
+  const freshScope = yield* resolveScopedAutoReview(env, record.sessionID, record.touchedFiles)
+  if (freshScope.kind !== "ok") return "stale"
+  if (computePatchesHash(freshScope.patches) !== record.contentHash) return "stale"
+  return "ok"
+})
+
+const handleStaleOrOptedOutDelivery = Effect.fn("KiloReview.handleStaleOrOptedOutDelivery")(function* (input: {
+  readonly record: ActiveAutoReviewFix
+  readonly draft: SessionContext
+  readonly check: "opted-out" | "stale"
+  readonly bus: Bus.Interface
+  readonly onStaleDelivery?: (sessionID: SessionID) => Effect.Effect<void>
+}) {
+  input.record.state = "retracted"
+  stripFixMessages(input.draft)
+  const notice =
+    input.check === "opted-out"
+      ? "Auto-review fix aborted: auto-review was disabled before delivery."
+      : "Auto-review fix discarded: working tree or conversation changed before delivery."
+  yield* input.bus
+    .publish(SessionEvent.Synthetic, { sessionID: input.draft.sessionID, text: notice, description: notice })
+    .pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)))
+  if (input.check === "stale" && input.onStaleDelivery) {
+    yield* input.onStaleDelivery(input.draft.sessionID)
+  }
+  return yield* Effect.interrupt
+})
+
+/**
+ * Runtime guard enforcing both open auto-review security invariants without any upstream Core patch:
+ * 1. Enforced edit scope & read-before-edit independent verification (`permission.evaluate` + `tool.execute.after`).
+ * 2. Retraction of admitted synthetic fix directives on opt-out/new prompt (`SessionInbox.cancel` + `session.interrupt`)
+ *    and delivery-time opt-in + snapshot hash verification (`session.context`).
+ */
+export function createAutoReviewFixGuard(): AutoReviewFixGuard {
+  const active = new Map<SessionID, ActiveAutoReviewFix>()
+
+  return {
+    nextFixId: () => {
+      fixSequence += 1
+      return `arfix_${fixSequence}`
+    },
+    register: (input) => {
+      const allowedFiles = new Set<string>()
+      for (const file of input.allowedFiles) {
+        const normalized = normalizeRepoPath(file)
+        if (normalized) allowedFiles.add(normalized)
+      }
+      const record: ActiveAutoReviewFix = {
+        fixId: input.fixId,
+        sessionID: input.sessionID,
+        messageID: input.messageID,
+        directory: input.directory,
+        sessionDirectory: input.sessionDirectory,
+        allowedFiles,
+        touchedFiles: new Set(input.touchedFiles),
+        contentHash: input.contentHash,
+        latestUserPromptId: input.latestUserPromptId,
+        verifiedFiles: new Set(),
+        state: "admitted",
+        verifiedAtDelivery: false,
+      }
+      active.set(input.sessionID, record)
+      return record
+    },
+    get: (sessionID) => active.get(sessionID),
+    retractSession: (sessionID, ctx, inbox) =>
+      Effect.gen(function* () {
+        const record = active.get(sessionID)
+        if (!record) return false
+        const removedBeforeDelivery = yield* cancelOrInterruptFix(record, ctx, inbox)
+        if (removedBeforeDelivery) active.delete(sessionID)
+        return true
+      }),
+    retractAll: (ctx, inbox) =>
+      Effect.gen(function* () {
+        const records = [...active.values()]
+        for (const record of records) {
+          const removedBeforeDelivery = yield* cancelOrInterruptFix(record, ctx, inbox)
+          if (removedBeforeDelivery) active.delete(record.sessionID)
+        }
+        return records.length
+      }),
+    onContext: (draft, deps) =>
+      Effect.gen(function* () {
+        const record = active.get(draft.sessionID)
+        const latest = draft.messages.at(-1)
+        const latestFixId = isAutoFixMessage(latest?.metadata) ? latest.metadata.fixId : undefined
+        const hasTrackedFixMessage =
+          record !== undefined &&
+          draft.messages.some((message) => isAutoFixMessage(message.metadata) && message.metadata.fixId === record.fixId)
+
+        if (record?.state === "retracted") {
+          stripFixMessages(draft)
+          if (hasTrackedFixMessage) return yield* Effect.interrupt
+          active.delete(draft.sessionID)
+          return
+        }
+        if (!draft.messages.some((message) => isAutoFixMessage(message.metadata))) return
+
+        if (!record || (latestFixId !== undefined && latestFixId !== record.fixId)) {
+          stripFixMessages(draft)
+          if (latestFixId !== undefined) return yield* Effect.interrupt
+          return
+        }
+
+        stripFixMessages(draft, record.fixId)
+        if (record.verifiedAtDelivery || latestFixId !== record.fixId) return
+
+        const check = yield* checkDeliverySnapshot(record, deps.ctx, deps.env)
+        if (check === "ok") {
+          record.verifiedAtDelivery = true
+          record.state = "active"
+          return
+        }
+        return yield* handleStaleOrOptedOutDelivery({
+          record,
+          draft,
+          check,
+          bus: deps.bus,
+          onStaleDelivery: deps.onStaleDelivery,
+        })
+      }),
+    onPermissionEvaluate: (event) => {
+      const record = active.get(event.sessionID)
+      if (!record || record.state === "admitted") return
+      if (record.state === "retracted") {
+        if (!READ_ONLY_ACTIONS.has(event.action)) {
+          event.effect = "deny"
+          event.message = "Auto-review fix was retracted or disabled; automatic modifications are blocked."
+        }
+        return
+      }
+      evaluateActiveFixPermission(record, event)
+    },
+    onToolExecuteAfter: (event) => {
+      if (event.tool !== "read" || event.status !== "completed") return
+      const record = active.get(event.sessionID)
+      if (!record || record.state !== "active") return
+      const rawPath = readToolPath(event.input)
+      if (!rawPath) return
+      const rel = resolveResourceToRepoRelative(rawPath, record.directory, record.sessionDirectory)
+      if (rel && record.allowedFiles.has(rel)) {
+        record.verifiedFiles.add(rel)
+      }
+    },
+    onExecutionSettled: (sessionID) => {
+      const record = active.get(sessionID)
+      if (!record) return
+      // Keep `"admitted"` fixes queued in session_inbox across the preceding turn's settlement; clear once active/retracted finishes.
+      if (record.state !== "admitted") active.delete(sessionID)
+    },
+    onInboxCancelled: (sessionID, inboxID) => {
+      const record = active.get(sessionID)
+      if (record?.messageID === inboxID) active.delete(sessionID)
+    },
+    forget: (sessionID) => {
+      active.delete(sessionID)
+    },
+  }
+}

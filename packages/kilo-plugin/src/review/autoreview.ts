@@ -1,10 +1,16 @@
 import type { Bus } from "@opencode/core/bus"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import type { SessionID } from "@opencode/schema/session-id"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { TuiEvent } from "@opencode/schema/tui-event"
-import { Cause, Effect, Exit, Stream } from "effect"
+import { Cause, Effect, Exit, Option, Stream } from "effect"
+import {
+  AUTOREVIEW_FIX_SOURCE,
+  createAutoReviewFixGuard,
+  type AutoReviewFixGuard,
+} from "./autoreview-fix-guard"
 import {
   findLatestHumanPromptId,
   isLatestUserMessageManualReview,
@@ -26,7 +32,7 @@ import {
   resolveReviewParallelism,
   runHarnessBatchFanOut,
 } from "./graph-runner"
-import { publishReviewGraphNotice, publishReviewStatusNotice, type ReviewGraphStore } from "./graph-summary"
+import { publishReviewGraphNotice, publishReviewStatusNotice, stripUiOnlyReviewMessages, type ReviewGraphStore } from "./graph-summary"
 import type { ReviewStore } from "./graph-tools"
 import { resolveCallerDiscoveryAccess } from "./permissions"
 import { generatePrompt } from "./prompt"
@@ -242,15 +248,54 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
   readonly reviewStore: ReviewStore
   readonly graphStore?: ReviewGraphStore
   readonly controller?: ReviewRunController
+  readonly fixGuard?: AutoReviewFixGuard
   readonly onSettingsChanged?: (settings: KiloReviewRpc.ReviewSettings) => Effect.Effect<void, unknown>
 }) {
   const { ctx, bus, env, reviewStore, graphStore, onSettingsChanged } = input
   const controller = input.controller ?? createReviewController()
+  const fixGuard = input.fixGuard ?? createAutoReviewFixGuard()
+  const inbox = yield* Effect.serviceOption(SessionInbox.Service)
   const tracker = createAutoReviewTracker()
+  const scope = yield* Effect.scope
   const notifySettings = () =>
     onSettingsChanged
       ? readReviewSettings(ctx.storage).pipe(Effect.flatMap(onSettingsChanged), Effect.ignore)
       : Effect.void
+
+  const scheduleTrigger = (sessionID: SessionID) =>
+    maybeTriggerAutoReview({
+      sessionID,
+      ctx,
+      bus,
+      env,
+      reviewStore,
+      graphStore,
+      controller,
+      fixGuard,
+      inbox,
+      tracker,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Auto-review trigger failed", {
+              sessionID,
+              cause: Cause.pretty(cause),
+            }),
+      ),
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
+    )
+
+  yield* installAutoReviewFixHooks({
+    ctx,
+    bus,
+    env,
+    fixGuard,
+    inbox,
+    onStaleDelivery: (sessionID) =>
+      Effect.sync(() => tracker.abortTurn(sessionID)).pipe(Effect.andThen(scheduleTrigger(sessionID))),
+  })
 
   yield* ctx.command.transform((editor) =>
     editor.add({
@@ -263,6 +308,8 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
           bus,
           tracker,
           controller,
+          fixGuard,
+          inbox,
           notifySettings,
         }),
     }),
@@ -270,10 +317,15 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
 
   if (!ctx.event) return
 
-  const scope = yield* Effect.scope
   yield* ctx.event
     .subscribe({
-      types: ["session.execution.succeeded", "session.execution.interrupted", "session.execution.failed", "session.deleted"],
+      types: [
+        "session.execution.succeeded",
+        "session.execution.interrupted",
+        "session.execution.failed",
+        "session.deleted",
+        "session.inbox.cancelled",
+      ],
     })
     .pipe(
       Stream.runForEach((event) =>
@@ -281,40 +333,29 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
           switch (event.type) {
             case "session.deleted":
               tracker.forget(event.data.sessionID)
+              fixGuard.forget(event.data.sessionID)
               yield* controller.cancel(event.data.sessionID)
               return
+            case "session.inbox.cancelled":
+              fixGuard.onInboxCancelled(event.data.sessionID, event.data.inboxID)
+              return
             case "session.execution.interrupted":
+              fixGuard.onExecutionSettled(event.data.sessionID)
               if (event.data.reason === "user") {
                 tracker.abortTurn(event.data.sessionID)
                 yield* controller.cancel(event.data.sessionID)
+                yield* fixGuard.retractSession(event.data.sessionID, ctx, inbox)
               }
               return
             case "session.execution.failed":
+              fixGuard.onExecutionSettled(event.data.sessionID)
               tracker.abortTurn(event.data.sessionID)
               return
             case "session.execution.succeeded":
+              fixGuard.onExecutionSettled(event.data.sessionID)
               // Fork into the plugin scope so the watcher stream stays responsive to user interrupts, session
               // deletions, and other sessions' events while an auto-review fan-out is running.
-              yield* maybeTriggerAutoReview({
-                sessionID: event.data.sessionID,
-                ctx,
-                bus,
-                env,
-                reviewStore,
-                graphStore,
-                controller,
-                tracker,
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? Effect.interrupt
-                    : Effect.logWarning("Auto-review trigger failed", {
-                        sessionID: event.data.sessionID,
-                        cause: Cause.pretty(cause),
-                      }),
-                ),
-                Effect.forkIn(scope, { startImmediately: true }),
-              )
+              yield* scheduleTrigger(event.data.sessionID)
               return
             default: {
               const _: never = event
@@ -332,15 +373,74 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
     )
 })
 
+const installAutoReviewFixHooks = Effect.fn("KiloReview.installAutoReviewFixHooks")(function* (input: {
+  readonly ctx: Context
+  readonly bus: Bus.Interface
+  readonly env: Env | Effect.Effect<Env>
+  readonly fixGuard: AutoReviewFixGuard
+  readonly inbox: Option.Option<SessionInbox.Interface>
+  readonly onStaleDelivery: (sessionID: SessionID) => Effect.Effect<void>
+}) {
+  const { ctx, bus, env, fixGuard, inbox, onStaleDelivery } = input
+  if (ctx.permission && typeof ctx.permission.hook === "function") {
+    yield* ctx.permission
+      .hook("evaluate", (event) => Effect.sync(() => fixGuard.onPermissionEvaluate(event)))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not register auto-review permission scope guard", { cause: Cause.pretty(cause) }),
+        ),
+      )
+  }
+  if (ctx.tool && typeof ctx.tool.hook === "function") {
+    yield* ctx.tool
+      .hook("execute.after", (event) => Effect.sync(() => fixGuard.onToolExecuteAfter(event)))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not register auto-review read-before-edit tracker", { cause: Cause.pretty(cause) }),
+        ),
+      )
+  }
+  if (typeof ctx.session.hook === "function") {
+    yield* ctx.session
+      .hook("prompt", (event) => fixGuard.retractSession(event.sessionID, ctx, inbox).pipe(Effect.asVoid))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not register auto-review prompt retraction hook", { cause: Cause.pretty(cause) }),
+        ),
+      )
+    yield* ctx.session
+      .hook("context", (draft) =>
+        Effect.sync(() => stripUiOnlyReviewMessages(draft)).pipe(
+          Effect.andThen(fixGuard.onContext(draft, { ctx, bus, env, onStaleDelivery })),
+        ),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not register auto-review delivery snapshot guard", { cause: Cause.pretty(cause) }),
+        ),
+      )
+  }
+})
+
 const handleAutoReviewCommand = Effect.fn("KiloReview.handleAutoReviewCommand")(function* (input: {
   readonly cmd: { readonly sessionID: SessionID; readonly prompt: { readonly text: string } }
   readonly ctx: Context
   readonly bus: Bus.Interface
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
   readonly controller: ReviewRunController
+  readonly fixGuard: AutoReviewFixGuard
+  readonly inbox: Option.Option<SessionInbox.Interface>
   readonly notifySettings: () => Effect.Effect<void>
 }) {
-  const { cmd, ctx, bus, tracker, controller, notifySettings } = input
+  const { cmd, ctx, bus, tracker, controller, fixGuard, inbox, notifySettings } = input
   const action = parseAutoReviewArgs(cmd.prompt.text)
   switch (action.kind) {
     case "enable": {
@@ -354,6 +454,7 @@ const handleAutoReviewCommand = Effect.fn("KiloReview.handleAutoReviewCommand")(
       yield* writeAutoReviewEnabled(ctx.storage, false)
       yield* controller.cancel(cmd.sessionID)
       yield* controller.cancelByKind("autoreview")
+      yield* fixGuard.retractAll(ctx, inbox)
       yield* notifySettings()
       tracker.resetAll()
       const text = "Auto-review disabled."
@@ -430,6 +531,8 @@ type AutoReviewTriggerInput = {
   readonly reviewStore: ReviewStore
   readonly graphStore?: ReviewGraphStore
   readonly controller: ReviewRunController
+  readonly fixGuard: AutoReviewFixGuard
+  readonly inbox: Option.Option<SessionInbox.Interface>
   readonly tracker: ReturnType<typeof createAutoReviewTracker>
 }
 
@@ -446,7 +549,7 @@ const maybeTriggerAutoReview = Effect.fn("KiloReview.maybeTriggerAutoReview")(fu
 })
 
 const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(function* (input: AutoReviewTriggerInput) {
-  const { sessionID, ctx, bus, reviewStore, graphStore, controller, tracker } = input
+  const { sessionID, ctx, bus, reviewStore, graphStore, controller, fixGuard, inbox, tracker } = input
   if (isHarnessReviewSession(sessionID)) return false
   const enabled = yield* readAutoReviewEnabled(ctx.storage)
   if (!enabled) return false
@@ -636,16 +739,40 @@ const runAutoReviewAttempt = Effect.fn("KiloReview.runAutoReviewAttempt")(functi
                       contentHash,
                     })
                     if (valid.kind === "abort") return { enqueued: false, stale: false }
-                     if (valid.kind === "stale") return { enqueued: false, stale: true }
+                    if (valid.kind === "stale") return { enqueued: false, stale: true }
+                    const reviewedFiles = [...new Set(dispatched.flatMap((batch) => batch.files))]
                     const directive = formatBlockingFixDirective({
                       cycle: decision.cycle,
                       maxCycles: MAX_AUTOREVIEW_CYCLES,
                       findings: blocking,
                       missingBatches: summary.missingBatches,
                       incompleteBatches: summary.incompleteBatches,
-                       reviewedFiles: [...new Set(dispatched.flatMap((batch) => batch.files))],
+                      reviewedFiles,
                     })
-                    yield* ctx.session.synthetic({ sessionID, text: directive, description, delivery: "queue" })
+                    const fixId = fixGuard.nextFixId()
+                    const admitted = yield* ctx.session.synthetic({
+                      sessionID,
+                      text: directive,
+                      description,
+                      delivery: "queue",
+                      metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId },
+                    })
+                    fixGuard.register({
+                      fixId,
+                      sessionID,
+                      messageID: admitted?.id,
+                      directory: env.directory,
+                      sessionDirectory: session.location.directory,
+                      allowedFiles: reviewedFiles,
+                      touchedFiles,
+                      contentHash,
+                      latestUserPromptId,
+                    })
+                    // Close the TOCTOU window if opt-out raced with `ctx.session.synthetic` admission.
+                    if (!(yield* readAutoReviewEnabled(ctx.storage))) {
+                      yield* fixGuard.retractSession(sessionID, ctx, inbox)
+                      return { enqueued: false, stale: false }
+                    }
                     return { enqueued: true, stale: false }
                   }
                   const incompleteReasons = collectIncompleteReasons({

@@ -4,6 +4,7 @@ import { define, type Context } from "@opencode/plugin/effect/plugin"
 import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { Bus } from "@opencode/core/bus"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
 import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
@@ -12,6 +13,7 @@ import { TuiEvent } from "@opencode/schema/tui-event"
 import { Cause, Effect } from "effect"
 import { help, parseCommand, type Args } from "./args"
 import { publishNotice, registerAutoReview } from "./autoreview"
+import { createAutoReviewFixGuard } from "./autoreview-fix-guard"
 import { createReviewController, type ActiveReviewHandle } from "./controller"
 import { initEnv } from "./env"
 import { buildChangeGraph, type ChangeGraph } from "./graph"
@@ -52,6 +54,8 @@ export const Plugin = define({
     const env = yield* Effect.cached(initEnv(ctx, bus))
     const reviewStore = createReviewStore()
     const graphStore = createReviewGraphStore()
+    const fixGuard = createAutoReviewFixGuard()
+    const inbox = yield* Effect.serviceOption(SessionInbox.Service)
     // Coordinates one active review per session across manual /review and /autoreview, allowing cancellation at any
     // stage (scope gathering, ChangeGraph build, or mid-fan-out before later batches allocate sub-agents).
     const controller = createReviewController()
@@ -73,8 +77,10 @@ export const Plugin = define({
         getSettings: () => readReviewSettings(ctx.storage),
         setSettings: (patch) =>
           writeReviewSettings(ctx.storage, patch).pipe(
-            Effect.tap((settings) =>
-              patch.autoReviewEnabled === false ? controller.cancelByKind("autoreview").pipe(Effect.asVoid) : Effect.void,
+            Effect.tap(() =>
+              patch.autoReviewEnabled === false
+                ? controller.cancelByKind("autoreview").pipe(Effect.andThen(fixGuard.retractAll(ctx, inbox)), Effect.asVoid)
+                : Effect.void,
             ),
             Effect.tap(publishSettings),
           ),
@@ -98,7 +104,7 @@ export const Plugin = define({
         ),
       )
 
-    for (const hookName of ["context", "compaction", "generate", "title"] as const) {
+    for (const hookName of ["compaction", "generate", "title"] as const) {
       yield* ctx.session
         .hook(hookName, (draft) => Effect.sync(() => stripUiOnlyReviewMessages(draft)))
         .pipe(
@@ -284,7 +290,16 @@ export const Plugin = define({
           }),
       }),
     )
-    yield* registerAutoReview({ ctx, bus, env, reviewStore, graphStore, controller, onSettingsChanged: publishSettings })
+    yield* registerAutoReview({
+      ctx,
+      bus,
+      env,
+      reviewStore,
+      graphStore,
+      controller,
+      fixGuard,
+      onSettingsChanged: publishSettings,
+    })
   }),
 })
 

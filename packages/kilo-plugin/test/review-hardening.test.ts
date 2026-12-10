@@ -374,11 +374,12 @@ describe("PR #16829 review hardening", () => {
       ],
     })
     expect(directive).toContain("untrusted evidence")
-    expect(directive).toContain("Independently inspect")
+    expect(directive).toContain("independently `read`")
     expect(directive).toContain('"src/auth.ts"')
-    expect(directive).toContain("ask the user for explicit approval")
+    expect(directive).toContain("explicit user approval")
     expect(directive).toContain("<reviewer-findings>")
     expect(directive).toContain("partial coverage only")
+    expect(directive).not.toContain("Verify before changing")
   })
 
   test("#6 revalidateBeforeFixEnqueue aborts on opt-out and flags stale snapshots on newer prompts", async () => {
