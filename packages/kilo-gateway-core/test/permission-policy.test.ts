@@ -791,10 +791,11 @@ describe("member policy fetch and cache", () => {
       slowRelease.resolve()
       const delayed = await slow
       expect(fast).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
-      expect(delayed).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
-      const cached = await client.get({ ...server.scope, token: "new-token", grantVersion: "v1" })
-      expect(cached).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
-      expect(hits).toBe(2)
+      // Overlapping responses disagreed on ETag: delayed older response fails closed and marks cache stale for revalidation.
+      expect(delayed).toEqual({ status: "unavailable", reason: "transport" })
+      const revalidated = await client.get({ ...server.scope, token: "new-token", grantVersion: "v1" })
+      expect(revalidated).toMatchObject({ status: "ok", entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } } })
+      expect(hits).toBe(3)
     } finally {
       slowRelease.resolve()
     }
@@ -827,6 +828,60 @@ describe("member policy fetch and cache", () => {
       expect(denyHits).toBe(3)
     } finally {
       denyRelease.resolve()
+    }
+
+    // Verify a slow older-started request carrying a restrictive policy never gets substituted with a fast older allow.
+    const upEntered = Promise.withResolvers<void>()
+    const upRelease = Promise.withResolvers<void>()
+    let upHits = 0
+    using upServer = serve(async (request) => {
+      upHits++
+      if (request.headers.get("authorization") === "Bearer old-token") {
+        upEntered.resolve()
+        await upRelease.promise
+        return ok(restrict, '"v2"')
+      }
+      return upHits <= 2 ? ok(allow, '"v1"') : ok(restrict, '"v2"')
+    })
+    try {
+      const client = createPolicyClient()
+      const slow = client.get({ ...upServer.scope, token: "old-token", grantVersion: "v1" }, undefined, true)
+      await upEntered.promise
+      const fast = await client.get({ ...upServer.scope, token: "new-token", grantVersion: "v1" }, undefined, true)
+      expect(fast).toMatchObject({ status: "ok", entry: { etag: '"v1"' } })
+      upRelease.resolve()
+      // Disagreement fails closed (never substitutes allow for restrict) and forces revalidation on the next read.
+      expect(await slow).toEqual({ status: "unavailable", reason: "transport" })
+      expect(await client.get({ ...upServer.scope, token: "new-token", grantVersion: "v1" })).toMatchObject({
+        status: "ok",
+        entry: { etag: '"v2"', policy: { policy: { client_configuration: { disable_client_byok: true } } } },
+      })
+      expect(upHits).toBe(3)
+    } finally {
+      upRelease.resolve()
+    }
+
+    // Verify a newer definitive invalid-response fences a delayed older allowing response.
+    const invEntered = Promise.withResolvers<void>()
+    const invRelease = Promise.withResolvers<void>()
+    using invServer = serve(async (request) => {
+      if (request.headers.get("authorization") === "Bearer old-token") {
+        invEntered.resolve()
+        await invRelease.promise
+        return ok(allow, '"v1"')
+      }
+      return new Response("not-json", { status: 200, headers: { etag: '"bad"' } })
+    })
+    try {
+      const client = createPolicyClient()
+      const slow = client.get({ ...invServer.scope, token: "old-token", grantVersion: "v1" }, undefined, true)
+      await invEntered.promise
+      const fast = await client.get({ ...invServer.scope, token: "new-token", grantVersion: "v1" }, undefined, true)
+      invRelease.resolve()
+      expect(fast).toEqual({ status: "unavailable", reason: "invalid-response" })
+      expect(await slow).toEqual({ status: "unavailable", reason: "invalid-response" })
+    } finally {
+      invRelease.resolve()
     }
   })
 })

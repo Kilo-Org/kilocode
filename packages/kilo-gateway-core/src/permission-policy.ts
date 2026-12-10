@@ -360,11 +360,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
   }
 
   function recordDenial(key: string, order: number, failure: PolicyResult) {
-    if (
-      failure.status === "unavailable" &&
-      (failure.reason === "authorization" || failure.reason === "unsupported-version") &&
-      (settled.get(key)?.order ?? 0) <= order
-    ) {
+    if (failure.status === "unavailable" && failure.reason !== "transport" && (settled.get(key)?.order ?? 0) <= order) {
       const existing = cells.get(key)
       if (existing) remember(key, { ...existing, stale: true })
       recordSettled(key, order, failure)
@@ -378,13 +374,28 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
     return now() - latest.entry.validatedAt < ttl ? latest : unavailable("transport")
   }
 
+  function overlapDecision(
+    key: string,
+    fresh: Cached,
+    order: number,
+    latest: { order: number; result: PolicyResult },
+  ): PolicyResult | undefined {
+    if (order >= latest.order) return undefined
+    if (latest.result.status === "unavailable") return latest.result
+    if (fresh.etag === latest.result.entry.etag) return supersededResult(latest.result)
+    const existing = cells.get(key)
+    if (existing) remember(key, { ...existing, stale: true })
+    return unavailable("transport")
+  }
+
   async function commit(key: string, fresh: Cached, checks: Flight["checks"], persistent: boolean, order: number) {
     // A refresh must still have a caller in the scope that requested it.
     if (!(await checksPass(checks))) return unavailable("transport")
     const latest = settled.get(key)
-    if (latest && order < latest.order) return supersededResult(latest.result)
+    const resolved = latest ? overlapDecision(key, fresh, order, latest) : undefined
+    if (resolved) return resolved
     const result = { status: "ok", entry: fresh } satisfies PolicyResult
-    recordSettled(key, order, result)
+    recordSettled(key, Math.max(order, latest?.order ?? 0), result)
     remember(key, fresh)
     if (persistent) await opts.storage?.write(key, fresh).catch(() => undefined)
     return result
@@ -419,7 +430,7 @@ export function createPolicyClient(opts: PolicyClientOptions = {}): PolicyClient
       const tag = response.headers.get("etag")
       const policy = await responsePolicy(response, prior, tag, org)
       if (policy === "unsupported-version") return recordDenial(key, order, unavailable(policy))
-      if (!policy || tag === null) return unavailable("invalid-response")
+      if (!policy || tag === null) return recordDenial(key, order, unavailable("invalid-response"))
       return commit(key, { policy, etag: tag, validatedAt: time }, checks, persistent, order)
     } catch {
       return unavailable("transport")
