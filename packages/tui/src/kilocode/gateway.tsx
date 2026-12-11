@@ -544,6 +544,12 @@ function DialogKiloProfile(props: {
       : organization.name
     : (props.profile.organizationName ?? props.profile.organizationID ?? "Personal")
   const balance = () => {
+    if (
+      props.balance?.accountVersion &&
+      props.profile.accountVersion &&
+      props.balance.accountVersion !== props.profile.accountVersion
+    )
+      return undefined
     const value = props.balance?.balance
     return value == null ? undefined : `Balance: $${value.toFixed(2)}`
   }
