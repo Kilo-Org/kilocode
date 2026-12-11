@@ -66,6 +66,7 @@ import ai.kilocode.client.session.ui.attachment.ensureAttachmentEditorKind
 import ai.kilocode.client.session.ui.attachment.isEmbeddedAttachment
 import ai.kilocode.client.agentManager.worktree.GithubIntegrationListener
 import ai.kilocode.client.agentManager.worktree.KiloWorktreeService
+import ai.kilocode.client.session.ui.header.BackgroundAgentToolbar
 import ai.kilocode.client.session.ui.header.BranchDock
 import ai.kilocode.client.session.ui.header.SessionHeaderPanel
 import ai.kilocode.client.session.ui.selection.SessionContextMenu
@@ -265,6 +266,8 @@ class SessionUi(
     private lateinit var header: SessionHeaderPanel
 
     private var dock: BranchDock? = null
+
+    private var agentToolbar: BackgroundAgentToolbar? = null
 
     private var bottom: JComponent? = null
 
@@ -661,8 +664,11 @@ class SessionUi(
         messageBody.revalidate()
     }
 
+    internal fun agentToolbar(): BackgroundAgentToolbar? = agentToolbar
+
     internal fun setModalContent(content: JComponent?, maxW: (() -> Int)? = null, focus: (() -> JComponent)? = null) {
         modalFocus = if (content == null) null else focus
+        if (content != null) agentToolbar?.closePopup()
         root.setModalContent(content, maxW)
     }
 
@@ -800,9 +806,18 @@ class SessionUi(
             compactVisible = { manager?.supportsCompact != false },
             boardVisible = { board },
             onShowBoard = ::showBoard,
-            onOpenSubagent = ::openSubagent,
             onJumpTimeline = { message, part -> jumpTimeline(message, part) },
         )
+        if (!readonly && !hosted && !hostedRef) {
+            agentToolbar = BackgroundAgentToolbar(
+                readonly = false,
+                onOpen = ::openSubagent,
+                onCancel = controller::cancelBackgroundAgent,
+                onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
+                onDismiss = controller::dismissBackgroundAgents,
+                avatarColor = { id -> AgentAvatarIdentity.palette(controller.model.childSessions())[id] },
+            ).also { it.update(controller.model.backgroundAgents) }
+        }
         if (!readonly && showBranchDock()) {
             val owner = manager
             val newWorktree = if (owner?.supportsNewWorktree == true) owner::newWorktree else null
@@ -815,6 +830,7 @@ class SessionUi(
                 onMove = move,
                 onNewWorktree = newWorktree,
                 header = owner?.hostedInEditorTab != true,
+                agents = agentToolbar,
             )
         }
 
@@ -948,6 +964,34 @@ class SessionUi(
                     it
                 }
                 container.next(row)
+            }
+            // Linked-worktree tabs show no branch dock, but their sessions can still run background
+            // agents. Give the same trigger its own slot above the prompt instead of hiding it.
+            if (dock == null) {
+                agentToolbar?.let { toolbar ->
+                    val slot = JPanel(BorderLayout()).apply {
+                        isOpaque = false
+                        add(toolbar, BorderLayout.CENTER)
+                        isVisible = toolbar.isVisible
+                    }
+                    val row = if (tab) {
+                        slot.align(
+                            HAlign.CENTER,
+                            VAlign.FIT,
+                            maxW = { SessionUiStyle.SessionLayout.readableWidth(slot, style.transcriptFont) },
+                        )
+                    } else {
+                        slot
+                    }
+                    row.isVisible = toolbar.isVisible
+                    toolbar.onVisibilityChange = {
+                        slot.isVisible = toolbar.isVisible
+                        row.isVisible = toolbar.isVisible
+                        row.revalidate()
+                        row.repaint()
+                    }
+                    container.next(row)
+                }
             }
             container.next(aligned)
             bottom = container
@@ -1104,6 +1148,7 @@ class SessionUi(
                 is SessionModelEvent.HistoryLoaded,
                 is SessionModelEvent.Cleared -> {
                     if (event is SessionModelEvent.HistoryLoaded) historyReady = true
+                    agentToolbar?.update(controller.model.backgroundAgents)
                     // A reload can surface the pending send's own message without a MessageAdded,
                     // so re-check here too; otherwise the retained draft would linger until the
                     // next submit.
@@ -1128,9 +1173,10 @@ class SessionUi(
                 is SessionModelEvent.ContentRemoved,
                 is SessionModelEvent.DiffUpdated,
                 is SessionModelEvent.TodosUpdated,
-                is SessionModelEvent.BackgroundAgentsUpdated,
                 is SessionModelEvent.HeaderUpdated,
                 is SessionModelEvent.Compacted -> Unit
+
+                is SessionModelEvent.BackgroundAgentsUpdated -> agentToolbar?.update(event.agents)
             }
         }
     }
@@ -1196,6 +1242,7 @@ class SessionUi(
             } else {
                 popup.hideAll()
                 promptRail.hideAll()
+                agentToolbar?.closePopup()
             }
         }
 
@@ -1905,6 +1952,7 @@ class SessionUi(
         load.applyStyle(style)
         header.applyStyle(style)
         dock?.applyStyle(style)
+        agentToolbar?.applyStyle(style)
         prompt.applyStyle(style)
         connection.applyStyle(style)
         scroll.applyStyle(style)
@@ -2021,6 +2069,7 @@ class SessionUi(
         issuesJob?.cancel()
         hide.stop()
         popup.hideAll()
+        agentToolbar?.closePopup()
         if (this::promptRail.isInitialized) promptRail.hideAll()
         if (this::search.isInitialized) Disposer.dispose(search)
         modalFocus = null

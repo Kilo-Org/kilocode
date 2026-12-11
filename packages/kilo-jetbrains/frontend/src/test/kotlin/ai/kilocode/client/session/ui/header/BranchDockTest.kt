@@ -2,6 +2,8 @@ package ai.kilocode.client.session.ui.header
 
 import ai.kilocode.client.actions.ChatMoveToWorktreeAction
 import ai.kilocode.client.actions.ChatNewWorktreeAction
+import ai.kilocode.client.session.background.BackgroundAgent
+import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.ChangesPanel
 import ai.kilocode.client.ui.FilledBadgeIcon
@@ -101,6 +103,38 @@ class BranchDockTest : BasePlatformTestCase() {
         val badge = edt { components(dock).filterIsInstance<JBLabel>().single { it.icon is FilledBadgeIcon } }
         val center = edt { SwingUtilities.convertPoint(badge, Point(0, 0), dock).y + badge.height / 2 }
         assertTrue(kotlin.math.abs(edt { dock.height / 2 } - center) <= 1)
+    }
+
+    // ---- background agents ----
+
+    fun `test agent toolbar keeps the dock visible without git`() {
+        val agents = edt { agentToolbar() }
+        val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents) }
+        edt { dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.GIT_MISSING)) }
+
+        assertTrue(edt { dock.isVisible })
+        assertSame(agents, edt { dock.agentToolbar() })
+        assertTrue(edt { agents.isVisible })
+    }
+
+    fun `test agent toolbar keeps the dock visible while the session is busy`() {
+        val agents = edt { agentToolbar() }
+        val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents) }
+        edt {
+            dock.setBranch(BranchStatusDto(branch = "feature-x", worktree = false, availability = GhAvailability.OK))
+            dock.setHasMessages(true)
+            dock.setBusy(true)
+        }
+
+        assertTrue(edt { dock.isVisible })
+    }
+
+    fun `test hidden agent toolbar leaves the dock hidden`() {
+        val agents = edt { BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {}) }
+        val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents) }
+        edt { dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.GIT_MISSING)) }
+
+        assertFalse(edt { dock.isVisible })
     }
 
     // ---- active session ----
@@ -374,6 +408,20 @@ class BranchDockTest : BasePlatformTestCase() {
             }
         }
     }
+
+    private fun agentToolbar(): BackgroundAgentToolbar =
+        BackgroundAgentToolbar(false, { _, _ -> }, {}, {}, {}).apply {
+            update(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+        }
 
     private fun dock(): BranchDock = edt { BranchDock(openDiff = {}, onMove = {}) }
 
