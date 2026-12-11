@@ -792,23 +792,6 @@ test("caches each exact-scope token separately and never falls back when the rec
   ])
 })
 
-test("reads the selected organization's balance and sends no organization for Personal", async () => {
-  const sent: (string | null)[] = []
-  const oauth = client("development", transport((request) => {
-    const path = new URL(request.url).pathname
-    if (path === "/token") return tokens()
-    expect(path).toBe("/api/profile/balance")
-    const org = request.headers.get(HEADER_ORGANIZATIONID)
-    sent.push(org)
-    return Response.json({ balance: org ? 42 : 0, isDepleted: false })
-  }))
-  const org = randomUUID()
-  expect(await oauth.balance(grant, signal, undefined, org)).toEqual({ balance: 42, isDepleted: false })
-  expect(await oauth.balance(grant, signal, undefined, null)).toEqual({ balance: 0, isDepleted: false })
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 0, isDepleted: false })
-  expect(sent).toEqual([org, null, null])
-})
-
 test("fences the pinned receiver after an in-flight access mint loses its account generation", async () => {
   const mint = Promise.withResolvers<Response>()
   const entered = Promise.withResolvers<void>()

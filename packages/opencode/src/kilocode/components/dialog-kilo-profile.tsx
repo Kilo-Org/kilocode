@@ -59,7 +59,7 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
         <text fg={theme.text}>Team: {teamDisplay}</text>
         {balanceDisplay && (
           <text fg={theme.text}>
-            Balance: {balanceDisplay}
+            {props.currentOrgId ? "Personal balance" : "Balance"}: {balanceDisplay}
           </text>
         )}
         <box marginTop={1}>

@@ -164,7 +164,7 @@ describe("profile CLI formatting", () => {
       }),
     })
 
-    expect(writes.join("")).toBe("Name: User One\nEmail: one@example.com\nTeam: Team Two\nBalance: $4.00\n")
+    expect(writes.join("")).toBe("Name: User One\nEmail: one@example.com\nTeam: Team Two\nPersonal balance: $4.00\n")
   })
 
   test("reports the selected organization in JSON output", async () => {
@@ -182,7 +182,7 @@ describe("profile CLI formatting", () => {
     expect(lines).toEqual([
       [
         JSON.stringify(
-          { name: "User One", email: "one@example.com", team: "Team One", organizationId: "org-1", balance: 4 },
+          { name: "User One", email: "one@example.com", team: "Team One", organizationId: "org-1", balance: 4, balanceScope: "personal" },
           null,
           2,
         ),
@@ -203,7 +203,7 @@ describe("profile CLI formatting", () => {
     expect(lines).toEqual([
       [
         JSON.stringify(
-          { name: null, email: "one@example.com", team: "Personal", organizationId: null, balance: 0 },
+          { name: null, email: "one@example.com", team: "Personal", organizationId: null, balance: 0, balanceScope: "personal" },
           null,
           2,
         ),
@@ -245,7 +245,7 @@ describe("profile CLI formatting", () => {
     expect(lines).toEqual([
       [
         JSON.stringify(
-          { name: "User One", email: "one@example.com", team: "org-9", organizationId: "org-9", balance: 0 },
+          { name: "User One", email: "one@example.com", team: "org-9", organizationId: "org-9", balance: 0, balanceScope: "personal" },
           null,
           2,
         ),
@@ -273,7 +273,7 @@ describe("profile CLI formatting", () => {
     expect(lines).toEqual([
       [
         JSON.stringify(
-          { name: "User One", email: "one@example.com", team: "Locked Team", organizationId: "org-1", balance: 0 },
+          { name: "User One", email: "one@example.com", team: "Locked Team", organizationId: "org-1", balance: 0, balanceScope: "personal" },
           null,
           2,
         ),

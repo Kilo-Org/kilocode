@@ -11,12 +11,14 @@ interface Info {
   team: string
   organizationId: string | null
   balance: number
+  balanceScope?: "personal"
 }
 
 export function payload(input: {
   profile: KilocodeProfile
   balance: KilocodeBalance | null
   organizationId?: string | null
+  balanceScope?: "personal"
 }): Info {
   const org = input.profile.organizations?.find((item) => item.id === input.organizationId)
   return {
@@ -25,15 +27,20 @@ export function payload(input: {
     team: org?.name || (input.organizationId ?? "Personal"),
     organizationId: input.organizationId ?? null,
     balance: input.balance?.balance ?? 0,
+    ...(input.balanceScope ? { balanceScope: input.balanceScope } : {}),
   }
 }
 
 export function format(info: Info): string {
+  const balance =
+    info.organizationId !== null && info.balanceScope === "personal"
+      ? `Personal balance: $${info.balance.toFixed(2)}`
+      : `Balance: $${info.balance.toFixed(2)}`
   const lines = [
     ...(info.name ? [`Name: ${info.name}`] : []),
     `Email: ${info.email}`,
     `Team: ${info.team}`,
-    `Balance: $${info.balance.toFixed(2)}`,
+    balance,
   ]
   return lines.join("\n")
 }
@@ -165,6 +172,7 @@ export async function handle(args: Args) {
     },
     balance: balance === undefined ? null : { balance },
     organizationId,
+    balanceScope: "personal",
   })
 
   if (args.json) {

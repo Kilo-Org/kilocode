@@ -1,4 +1,4 @@
-import { HEADER_ORGANIZATIONID, resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
+import { resolveClientContext, type ClientContextResult } from "@kilocode/kilo-gateway"
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID, sign } from "node:crypto"
 import { createServer } from "node:http"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -486,13 +486,7 @@ export type AccountClient = {
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
-  /** `org` reads that organization's balance; null reads the personal balance. */
-  balance: (
-    grant: Grant,
-    signal: AbortSignal,
-    check?: () => void,
-    org?: string | null,
-  ) => Promise<{ balance: number; isDepleted: boolean }>
+  balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
   gateway: (
     grant: Grant,
     url: string,
@@ -973,16 +967,13 @@ export function client(
     destination: "profile" | "balance",
     signal: AbortSignal,
     check?: () => void,
-    org?: string | null,
   ) {
     check?.()
     const token = await scopedToken(grant, destination, signal)
     signal.throwIfAborted()
     check?.()
-    const headers: Record<string, string> = { Authorization: "Bearer " + token.access }
-    if (org != null) headers[HEADER_ORGANIZATIONID] = org
     const response = await request(destination === "profile" ? where.profile : where.profile + "/balance", {
-      headers,
+      headers: { Authorization: "Bearer " + token.access },
       redirect: "error",
       ...utsFetchOptions,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
@@ -1032,8 +1023,8 @@ export function client(
     return { ...result, expiresAt: Math.min(result.expiresAt, expiresAt) }
   }
 
-  async function balance(grant: Grant, signal: AbortSignal, check?: () => void, org?: string | null) {
-    return checked(Balance, (await personalReceiver(grant, "balance", signal, check, org)).value)
+  async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
+    return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
   }
 
   async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
