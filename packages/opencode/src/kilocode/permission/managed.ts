@@ -70,7 +70,7 @@ export function metadata(reason: Refused["reason"]) {
   return { managedPermission: { reason } }
 }
 
-export function refusal(reason: typeof Reason.Type, permission?: string) {
+export function refusal(reason: typeof Reason.Type, permission?: string, message?: string) {
   const messages = {
     unavailable: "Organization permission policy is unavailable.",
     unauthorized: "Your account is not authorized to read this organization's permission policy.",
@@ -80,7 +80,7 @@ export function refusal(reason: typeof Reason.Type, permission?: string) {
     changed: "Organization permission policy changed before execution. Retry the operation for a new authorization.",
     "interactive-required": "Organization permission policy requires interactive approval for this operation.",
   }
-  return new Refused({ reason, message: messages[reason] })
+  return new Refused({ reason, message: message ?? messages[reason] })
 }
 
 export function publicState(state: PolicyState): PermissionV1.ManagedState {
@@ -119,7 +119,7 @@ export const authorize = Effect.fn("Permission.managed")(function* (
   mdm: () => Effect.Effect<readonly PermissionV1.Ruleset[]>,
 ) {
   const state = yield* policy
-  if (state.status === "unavailable") return yield* refusal(state.reason)
+  if (state.status === "unavailable") return yield* refusal(state.reason, undefined, state.denial?.message)
   if (request.scope !== undefined && request.scope !== scope(state)) return yield* refusal("changed")
   if (state.status !== "active") return { state, ask: false, enforced: false, manual: false }
   const action = decision(state.policy, request)

@@ -192,16 +192,26 @@ function header(headers: unknown) {
 }
 
 type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+type PersonalCache = { key: string; sub: string; expiresAt: number }
 const policyReads = new Map<string, Promise<PolicyRead>>()
+// Bounded non-secret personal-account classification cache (monotonic clock) to avoid hot-path SQLite lock/keyring reads.
+const PERSONAL_CACHE_MS = 30_000
+let cachedPersonal: PersonalCache | undefined
+
+function policyReadKey(version: string) {
+  const { dir, env } = accountLocation()
+  return JSON.stringify([dir, env, version, serveAccount.windowScope()])
+}
 
 function readManagedPolicy(version: string) {
-  const pending = policyReads.get(version)
+  const key = policyReadKey(version)
+  const pending = policyReads.get(key)
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
     if (store.version() !== version) return undefined
     return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
-  }).finally(() => policyReads.delete(version))
-  policyReads.set(version, flight)
+  }).finally(() => policyReads.delete(key))
+  policyReads.set(key, flight)
   return flight
 }
 
@@ -210,7 +220,21 @@ async function managedSelection(override?: string): Promise<Selection> {
   try {
     const noSelection = override ? unavailable(override, "unauthorized") : ({ status: "personal" } as const)
     const version = localAccountVersion()
-    if (!version) return noSelection
+    if (!version) {
+      cachedPersonal = undefined
+      return noSelection
+    }
+    const key = policyReadKey(version)
+    if (!override && cachedPersonal?.key === key && performance.now() < cachedPersonal.expiresAt) {
+      return attributed(
+        { status: "personal" },
+        {
+          origin: accountLocation().env,
+          account: cachedPersonal.sub,
+          current: () => localAccountVersion() === version,
+        },
+      )
+    }
     const snapshot = await readManagedPolicy(version)
     if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
     const { record, oauth } = snapshot
@@ -220,6 +244,9 @@ async function managedSelection(override?: string): Promise<Selection> {
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (!override && record?.phase === "active" && !policy) {
+      if (policyReadKey(version) === key) {
+        cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
+      }
       return attributed(
         { status: "personal" },
         {
@@ -229,6 +256,7 @@ async function managedSelection(override?: string): Promise<Selection> {
         },
       )
     }
+    cachedPersonal = undefined
     if (record?.phase !== "active" || !policy) return noSelection
     org = override ?? policy.org
     if (policy.org !== org || policy.sub !== record.grant.sub) return unavailable(org, "unauthorized")
@@ -245,10 +273,15 @@ async function managedSelection(override?: string): Promise<Selection> {
       expiresAt,
     }
   } catch (error) {
-    return unavailable(
-      org,
-      error instanceof AccountError && error.reason === "inactive" ? "unauthorized" : "unavailable",
-    )
+    if (error instanceof AccountError) {
+      const inactive = error.reason === "inactive"
+      return refusal(
+        org,
+        { reason: inactive ? "credential_rejected" : "context_unavailable", message: error.message },
+        inactive ? "unauthorized" : "unavailable",
+      )
+    }
+    return unavailable(org, "unavailable")
   }
 }
 

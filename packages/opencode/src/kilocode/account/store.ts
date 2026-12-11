@@ -66,6 +66,8 @@ function openReadonly(path: string) {
 }
 
 const VAULT_LOCK_WAIT_MS = 10_000
+const ACCOUNT_LOCK_WAIT_MS = 2_000
+const ACCOUNT_LOCK_RETRY_MS = 25
 
 /**
  * Serializes first-time vault-key creation across processes with an OS-enforced SQLite immediate transaction lock.
@@ -227,6 +229,7 @@ export async function withAccountStore<T>(
   fn: (store: AccountStore) => Promise<T>,
   native = keyring,
   select?: (saved: AccountBackend | null) => Promise<{ name: AccountBackend; factory: KeyringFactory }>,
+  lockTimeoutMs = ACCOUNT_LOCK_WAIT_MS,
 ) {
   if (process.platform === "win32") windowsAccountDirectory(dir, true)
   else {
@@ -239,13 +242,26 @@ export async function withAccountStore<T>(
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
   using lock = openDb(lockPath)
-  try {
-    lock.run("BEGIN IMMEDIATE")
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
+  // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
+  lock.run("PRAGMA busy_timeout = 0")
+  const boundedTimeout = Number.isFinite(lockTimeoutMs) && lockTimeoutMs >= 0 ? lockTimeoutMs : ACCOUNT_LOCK_WAIT_MS
+  const deadline = performance.now() + boundedTimeout
+  let attempts = 0
+  while (true) {
+    if (attempts > 0 && performance.now() >= deadline) {
       throw new AccountError("Another Kilo account operation is running", "account_busy")
     }
-    throw error
+    attempts++
+    try {
+      lock.run("BEGIN IMMEDIATE")
+      break
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error
+      if (performance.now() >= deadline) {
+        throw new AccountError("Another Kilo account operation is running", "account_busy")
+      }
+      await sleep(ACCOUNT_LOCK_RETRY_MS)
+    }
   }
   try {
     // Keep the lifetime lock separate from metadata so pointer commits never release it.
