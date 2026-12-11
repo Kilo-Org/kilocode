@@ -243,7 +243,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           if (state.pending) save()
         })
 
-      const fallbackModel = createMemo(() => {
+      // kilocode_change start - keep explicit CLI model ahead of persisted per-agent picks
+      const arg = createMemo(() => {
         if (args.model) {
           const { providerID, modelID } = parseModel(args.model)
           if (isModelValid({ providerID, modelID })) {
@@ -253,6 +254,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             }
           }
         }
+      })
+
+      const fallbackModel = createMemo(() => {
+        const value = arg()
+        if (value) return value
+        // kilocode_change end
 
         if (sync.data.config.model) {
           const { providerID, modelID } = parseModel(sync.data.config.model)
@@ -289,6 +296,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         return (
           getFirstValidModel(
             () => a && modelStore.override[key(a.name)],
+            arg,
             () => a && a.model,
             () => a && modelStore.model[a.name],
             fallbackModel,
