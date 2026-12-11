@@ -854,17 +854,20 @@ export function createManagedAccount(
 
 
 
+  function revocationTargets(record: StoredAccountRecord | undefined) {
+    if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
+    if (record.phase === "verifying") return { refresh: record.grant.refresh, policy: undefined, fence: true }
+    const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
+    const policy = record.policy?.refresh !== refresh ? record.policy : undefined
+    return { refresh, policy, fence: record.phase === "active" }
+  }
+
   // The durable half of sign-out, run under the store lock: fence, revoke the primary grant (and any non-silent
   // policy grant) at the issuer, then clear. A silent live policy shares the primary refresh, revoked here once.
   async function signOut(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
     const record: StoredAccountRecord | undefined = await store.read(signal)
-    let refresh: string | undefined
-    const primary =
-      record?.phase === "active" ? record.grant.refresh : record?.phase === "revoking" ? record.refresh : undefined
-    const livePolicy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
-    const policy = livePolicy?.refresh !== primary ? livePolicy : undefined
-    if (record?.phase === "active" || record?.phase === "verifying") {
-      refresh = record.grant.refresh
+    const { refresh, policy, fence } = revocationTargets(record)
+    if (fence && refresh) {
       // Durable metadata fence before the issuer call and before the native write, so a
       // failed native write still leaves another process reading this grant as revoking.
       await store.fenceRevocation()
@@ -873,8 +876,6 @@ export function createManagedAccount(
       } catch {
         // The fence is durable; continue to the issuer revocation.
       }
-    } else if (record?.phase === "revoking") {
-      refresh = record.refresh
     }
     oauth.forget()
     if (refresh) {
