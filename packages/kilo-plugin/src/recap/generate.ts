@@ -1,5 +1,6 @@
 export * as RecapGenerate from "./generate"
 
+import type { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import type { Model } from "@opencode/schema/model"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Cause, Duration, Effect, Option } from "effect"
@@ -26,16 +27,9 @@ export const PROMPT = [
   "Then state the concrete next step or where things paused. Skip status reports, file lists, and commit recaps.",
 ].join(" ")
 
-export interface Settings {
-  readonly enabled: boolean
+export interface Settings extends KiloRecapRpc.Settings {
   readonly awayMs: number
   readonly minTurns: number
-}
-
-export interface ConfigInput {
-  readonly enabled?: boolean
-  readonly away_minutes?: number
-  readonly min_turns?: number
 }
 
 export interface Runtime {
@@ -48,16 +42,16 @@ export interface Runtime {
 }
 
 export function resolveSettings(
-  config: ConfigInput,
+  config: KiloRecapRpc.ConfigObject & { source?: KiloRecapRpc.Settings["source"] },
   env: Readonly<Record<string, string | undefined>> = {},
 ): Settings {
   const raw = env.KILO_SESSION_RECAP?.trim().toLowerCase()
-  const enabled =
+  const override =
     raw === "0" || raw === "false"
       ? false
       : raw === "1" || raw === "true"
         ? true
-        : (config.enabled ?? true)
+        : undefined
   const awayMs =
     typeof config.away_minutes === "number" && Number.isFinite(config.away_minutes) && config.away_minutes > 0
       ? Math.round(config.away_minutes * 60_000)
@@ -66,7 +60,12 @@ export function resolveSettings(
     typeof config.min_turns === "number" && Number.isFinite(config.min_turns) && config.min_turns >= 1
       ? Math.floor(config.min_turns)
       : DEFAULT_MIN_TURNS
-  return { enabled, awayMs, minTurns }
+  return {
+    enabled: override ?? config.enabled ?? true,
+    source: override === undefined ? (config.source ?? "default") : "environment",
+    awayMs,
+    minTurns,
+  }
 }
 
 function isCompletedCompaction(

@@ -2,7 +2,7 @@ export * as KiloRecapRpc from "./recap.js"
 
 import { Schema } from "effect"
 import { Rpc } from "../rpc.js"
-import { optional } from "../schema.js"
+import { AbsolutePath, optional } from "../schema.js"
 import { SessionID } from "../session-id.js"
 
 const portable = Schema.toStandardSchemaV1
@@ -47,6 +47,13 @@ export const Config = Schema.Union([Schema.Boolean, ConfigObject]).annotate({
 })
 export type Config = typeof Config.Type
 
+export const Settings = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** The defining file, or a non-file source. Managed documents without a path and environment overrides are read-only. */
+  source: Schema.Union([Schema.Literals(["default", "environment", "managed"]), AbsolutePath]),
+}).annotate({ identifier: "KiloRecap.Settings" })
+export interface Settings extends Schema.Schema.Type<typeof Settings> {}
+
 export const GetInput = Schema.Struct({
   sessionID: SessionID,
 }).annotate({ identifier: "KiloRecap.GetInput" })
@@ -89,6 +96,11 @@ export interface Updated extends Schema.Schema.Type<typeof Updated> {}
 export const Definition = Rpc.define({
   id: "kilocode.recap",
   methods: {
+    settings: {
+      input: portable(Schema.Struct({})),
+      output: portable(Settings),
+      errors: {},
+    },
     get: {
       input: portable(GetInput),
       output: portable(NullableState),

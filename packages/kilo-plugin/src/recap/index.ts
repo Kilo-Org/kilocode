@@ -145,7 +145,7 @@ export const Plugin = define({
         )
         const current = yield* read(input.sessionID)
         const unchanged = current?.status === "generating" && current.cursorMessageID === cursorMessageID
-        const busy = input.source === "auto" ? yield* isBusy(input.sessionID) : false
+        const busy = input.source === "auto" && (!(yield* readSettings()).enabled || (yield* isBusy(input.sessionID)))
         if (!unchanged || busy) {
           if (unchanged && busy) yield* write(input.sessionID, undefined)
           return null
@@ -258,7 +258,13 @@ export const Plugin = define({
 
     const registration = yield* ctx.rpc
       .register(KiloRecapRpc.Definition, {
-        get: (input) => read(input.sessionID).pipe(Effect.map((state) => (state?.status === "dismissed" ? null : state ?? null))),
+        settings: () => readSettings().pipe(Effect.map(({ enabled, source }) => ({ enabled, source }))),
+        get: Effect.fn(function* (input) {
+          const state = yield* read(input.sessionID)
+          if (!state || state.status === "dismissed") return null
+          if (state.source !== "manual" && !(yield* readSettings()).enabled) return null
+          return state
+        }),
         check: (input) => checkAuto(input),
         generate: (input) => generateManual(input.sessionID),
         dismiss: (input) => dismiss(input.sessionID).pipe(Effect.as({})),

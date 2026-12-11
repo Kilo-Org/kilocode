@@ -79,6 +79,14 @@ export function createRecap(input: {
       setState(visibleRecap(event.data.recap))
     }),
   )
+  onCleanup(
+    v2.data.on("config.updated", () => {
+      const id = input.session()
+      if (!id || v2.connection.status() !== "connected") return
+      version++
+      load(id)
+    }),
+  )
 
   createEffect(
     on([input.session, v2.connection.status] as const, ([id, status], previous) => {

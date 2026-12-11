@@ -498,13 +498,14 @@ export function pagesConfig(entries: readonly Config.Entry[]) {
 
 /** The `session_recap` key of the effective entries: later documents win per field. */
 export function sessionRecapConfig(entries: readonly Config.Entry[]) {
-  return entries.reduce<{ enabled?: boolean; away_minutes?: number; min_turns?: number }>((value, entry) => {
+  return entries.reduce<KiloRecapRpc.ConfigObject & { source?: KiloRecapRpc.Settings["source"] }>((value, entry) => {
     if (entry.type !== "document" || !(entry.info instanceof Info) || entry.info.session_recap === undefined)
       return value
-    const next = entry.info.session_recap
-    if (typeof next === "boolean") return { ...value, enabled: next }
+    const recap = entry.info.session_recap
+    const next = typeof recap === "boolean" ? { enabled: recap } : recap
     return {
-      enabled: next.enabled ?? value.enabled,
+      ...value,
+      ...(next.enabled !== undefined && { enabled: next.enabled, source: entry.path ?? "managed" }),
       away_minutes: next.away_minutes ?? value.away_minutes,
       min_turns: next.min_turns ?? value.min_turns,
     }

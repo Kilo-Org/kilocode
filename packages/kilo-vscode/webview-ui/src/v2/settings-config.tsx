@@ -19,13 +19,15 @@ import {
 import { parse as parseJsonc } from "jsonc-parser/lib/esm/main.js"
 import { unwrap } from "solid-js/store"
 import { showToast } from "@kilocode/kilo-ui/toast"
+import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import type { ConfigEdit, ConfigFileContent, ConfigPolicy, ToHost, ToWebview } from "../../../src/protocol"
 import { scopeOf } from "../../../src/config-aliases"
+import { readListed } from "../../../src/shared/plugin-inventory"
 import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { useLanguage } from "../context/language"
 import { useV2 } from "./client"
 import { mergeConfigDocuments } from "./settings-merge"
-import { createGate, writeScope, type SettingsScope } from "./settings-scope"
+import { createGate, recapWriteScope, writeScope, type SettingsScope } from "./settings-scope"
 
 export type { SettingsScope }
 
@@ -103,6 +105,8 @@ export function createSettingsConfig() {
 
   const [files, setFiles] = createSignal<{ global?: ConfigFileContent; project?: ConfigFileContent }>({})
   const [policy, setPolicy] = createSignal<ConfigPolicy>()
+  const [recapSettings, setRecapSettings] = createSignal<KiloRecapRpc.Settings>()
+  const [recapRevision, setRecapRevision] = createSignal(0)
   const [settingsValues, setSettingsValues] = createSignal<Record<string, unknown>>(initialSettings())
   const [optimistic, setOptimistic] = createSignal<Optimistic[]>([])
   const [inflight, setInflight] = createSignal<{ path: string; token: number }[]>([])
@@ -147,6 +151,40 @@ export function createSettingsConfig() {
     on(v2.connection.status, (status) => {
       if (status !== "connected") return
       void v2.data.location.config.sync().catch(v2.report)
+    }),
+  )
+  const recapRpc = v2.api.rpc(KiloRecapRpc.Definition)
+  createEffect(
+    on([v2.connection.status, recapRevision], ([status]) => {
+      if (status !== "connected") {
+        setRecapSettings(undefined)
+        return
+      }
+      let active = true
+      onCleanup(() => {
+        active = false
+      })
+      void readListed({
+        api: v2.api,
+        directory: v2.directory,
+        active: () => active,
+        read: () => recapRpc.settings({}, { location: { directory: v2.directory } }),
+      }).then(
+        (settings) => {
+          if (active) setRecapSettings(settings)
+        },
+        () => {
+          if (active) setRecapSettings(undefined)
+        },
+      )
+    }),
+  )
+  const refreshRecap = () => setRecapRevision((revision) => revision + 1)
+  onCleanup(v2.data.on("plugin.updated", refreshRecap))
+  onCleanup(
+    v2.data.on("config.updated", () => {
+      refreshRecap()
+      post({ type: "configRead" })
     }),
   )
   post({ type: "requestVSCodeSettings" })
@@ -236,23 +274,13 @@ export function createSettingsConfig() {
   const unset = (path: string[], scope?: SettingsScope) => set(path, undefined, scope)
 
   const recapPath = ["session_recap", "enabled"]
-  // The host resolves the effective value from every config document, because the config API cannot carry this
-  // Kilo-only field. A value this panel wrote wins, since the merged config never carries it, and the raw files are
-  // the fallback when the host could not read the policy.
-  const sessionRecapEnabled = () => {
-    const written = value(recapPath)
-    if (typeof written === "boolean") return written
-    const effective = policy()?.sessionRecap
-    if (effective) return effective.enabled
-    const saved = (scope: SettingsScope) => {
-      const recap = raw(scope).session_recap
-      const enabled = typeof recap === "boolean" ? recap : readPath(recap, ["enabled"])
-      return typeof enabled === "boolean" ? enabled : undefined
-    }
-    return saved("project") ?? saved("global") ?? true
+  const recapScope = () => recapWriteScope(recapSettings()?.source, path("global"), path("project"), source(recapPath))
+  const setSessionRecapEnabled = async (enabled: boolean) => {
+    const scope = recapScope()
+    if (!scope) return
+    const result = await write(scope, [{ path: recapPath, value: enabled }])
+    if (!result.ok) toastError(result.error ?? language.t("settings.saveBar.saveFailed"))
   }
-  // A managed document outside the writable global and project files sets the switch, so the panel does not edit it.
-  const sessionRecapManaged = () => policy()?.sessionRecap.managed === true
 
   const setSetting = (key: KiloSettingKey, value: unknown) => {
     const writeValue = clone(value ?? null)
@@ -270,9 +298,9 @@ export function createSettingsConfig() {
     value,
     optimistic: optimisticValue,
     pending,
-    sessionRecapEnabled,
-    sessionRecapManaged,
-    setSessionRecapEnabled: (enabled: boolean) => set(recapPath, enabled),
+    sessionRecapEnabled: () => recapSettings()?.enabled ?? true,
+    sessionRecapManaged: () => recapScope() === undefined,
+    setSessionRecapEnabled,
     set,
     unset,
     setting: (key: KiloSettingKey) => settingsValues()[key],

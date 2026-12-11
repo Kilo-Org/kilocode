@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
+import { Config } from "@opencode/core/config"
 import { Generate } from "@opencode/core/generate"
 import { KV } from "@opencode/core/kv"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost, storage } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { SessionEvent } from "@opencode/core/session/event"
 import { Agent } from "@opencode/schema/agent"
+import { Document } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Project } from "@opencode/schema/project"
@@ -68,16 +71,19 @@ describe("RecapGenerate helpers", () => {
   test("resolves defaults, config overrides, and env overrides", () => {
     expect(RecapGenerate.resolveSettings({}, {})).toEqual({
       enabled: true,
+      source: "default",
       awayMs: RecapGenerate.DEFAULT_AWAY_MS,
       minTurns: RecapGenerate.DEFAULT_MIN_TURNS,
     })
-    expect(RecapGenerate.resolveSettings({ enabled: false, away_minutes: 5, min_turns: 2 }, {})).toEqual({
+    const config = { enabled: false, away_minutes: 5, min_turns: 2, source: AbsolutePath.make("/project/kilo2.json") }
+    expect(RecapGenerate.resolveSettings(config, { KILO_SESSION_RECAP: "invalid" })).toEqual({
       enabled: false,
+      source: config.source,
       awayMs: 300_000,
       minTurns: 2,
     })
-    expect(RecapGenerate.resolveSettings({ enabled: true }, { KILO_SESSION_RECAP: "0" }).enabled).toBe(false)
-    expect(RecapGenerate.resolveSettings({ enabled: false }, { KILO_SESSION_RECAP: "1" }).enabled).toBe(true)
+    expect(RecapGenerate.resolveSettings({ enabled: true }, { KILO_SESSION_RECAP: "0" })).toMatchObject({ enabled: false, source: "environment" })
+    expect(RecapGenerate.resolveSettings(config, { KILO_SESSION_RECAP: " True " })).toMatchObject({ enabled: true, source: "environment" })
   })
 
   test("strips reasoning and labels and returns one complete sentence", () => {
@@ -277,6 +283,15 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     expect(cached).toEqual(first)
     expect(prompts).toHaveLength(1)
 
+    const config = yield* Config.Test
+    const disabled = new Document({ type: "document", info: KiloConfigPolicy.Info.make({ session_recap: false }) })
+    yield* config.setEntries([disabled])
+    expect(yield* rpc.call("kilocode.recap", "settings", {})).toEqual({ enabled: false, source: "managed" })
+    expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
+    yield* config.setEntries([])
+    expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toEqual(first)
+    expect(prompts).toHaveLength(1)
+
     // Dismiss hides it and prevents auto re-trigger at the same cursor.
     yield* rpc.call("kilocode.recap", "dismiss", { sessionID })
     expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
@@ -284,6 +299,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     expect(prompts).toHaveLength(1)
 
     // Manual `/recap` command regenerates even after dismiss.
+    yield* config.setEntries([disabled])
     const registered = yield* commands.get("recap")
     expect(registered?.name).toBe("recap")
     yield* commands.execute({
@@ -305,6 +321,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       text: "Login refresh attempt 2 exposed a race that needs a single-flight lock.",
       source: "manual",
     })
+    yield* config.setEntries([])
 
     // Starting the next execution clears the visible recap automatically.
     yield* bus.publish(SessionEvent.Execution.Started, { sessionID })
