@@ -215,6 +215,9 @@ function dedicated(policy: PolicyGrant, refresh: string) {
   return policy.refresh !== refresh
 }
 
+// Refusals that retire a cached organization grant: the grant is gone, or the organization now needs consent again.
+const staleGrant: readonly string[] = ["invalid_grant", "interaction_required", "invalid_scope", "invalid_request"]
+
 /**
  * Finds an organization policy grant without opening a browser: the grant cached when the account last left the
  * organization, then a silent issuer mint for an organization that needs no fresh consent. Returns undefined when only
@@ -230,13 +233,14 @@ export async function silentOrganizationPolicy(
   // A custody outage only skips reuse; it never evicts a grant that may still be valid.
   const cached = await withPolicyStore(run, (store) => store.cachedPolicy(org, grant, signal)).catch(() => undefined)
   if (cached) {
-    // An issuer refusal retires the cached grant; a transient failure keeps it and fails this attempt.
+    // A refusal of the grant itself retires it; any other failure keeps it and fails this attempt.
     const outcome = await oauth.policy(cached, signal).then(
       () => "live" as const,
       (error: unknown) => {
         const code = issuerRefusal(error)
         if (code === "access_denied") return "denied" as const
-        if (code !== undefined || (error instanceof AccountError && error.reason === "inactive")) return "stale" as const
+        if ((code !== undefined && staleGrant.includes(code)) || (error instanceof AccountError && error.reason === "inactive"))
+          return "stale" as const
         throw error
       },
     )

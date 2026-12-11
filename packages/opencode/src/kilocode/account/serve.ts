@@ -207,6 +207,9 @@ export function managedAccount(
   // This process's own organization choice and, once the issuer admitted it for one grant, the policy that serves it.
   let preference = scope.org === undefined ? undefined : { org: scope.org }
   let resolved: { sub: string; sid: string; org: string | null; policy?: PolicyGrant } | undefined
+  // The store version and organization of the last verified snapshot. Unlike `cached`, an unrelated failed sign-in
+  // does not clear it, so a live relay bound to that projection keeps its binding.
+  let published: { version: string | null; organization?: string } | undefined
   // A process that can hold its own organization folds it into the public version, so work evaluated under one
   // organization can never dispatch under another. Other processes keep the store's version unchanged.
   const folded = scope.window || scope.org !== undefined
@@ -376,6 +379,7 @@ export function managedAccount(
           const projection = project(profile, projectedVersion(version))
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
           cached = preference ? undefined : { lease: { version, grant, oauth }, projection, expiresAt }
+          published = preference ? undefined : { version }
           state = {
             phase: "idle",
             settled: {
@@ -558,11 +562,13 @@ export function managedAccount(
           if (flight.generation !== flightGeneration) continue
           if (!("lease" in loaded)) {
             if (cached?.lease.version === stamp) cached = undefined
+            if (published?.version === stamp) published = undefined
             return loaded
           }
           if (loaded.lease.version !== stamp || loaded.expiresAt <= now()) continue
           throttled = undefined
           cached = snapshot = loaded
+          published = { version: loaded.lease.version, organization: loaded.lease.organization }
         } else snapshot = hit
         if (!includeBalance) return snapshot.projection
         const { grant, oauth, version: leaseVersion } = snapshot.lease
@@ -592,7 +598,10 @@ export function managedAccount(
           }
         }
         const failure = accountFailure(error)
-        if (failure.reason === "inactive") cached = undefined
+        if (failure.reason === "inactive") {
+          cached = undefined
+          published = undefined
+        }
         if (failure.reason === "rate_limited" && stamp !== undefined)
           throttled = { stamp, until: now() + (failure.retryAfterSeconds ?? 60) * 1000 }
         return { state: failure }
@@ -617,6 +626,7 @@ export function managedAccount(
       preference = undefined
       resolved = undefined
       cached = undefined
+      published = undefined
       flightGeneration++
       return profile(refresh, signal)
     }
@@ -652,6 +662,7 @@ export function managedAccount(
     preference = scope.window ? { org } : undefined
     resolved = scope.window ? { sub, sid, org, policy: selected.policy } : undefined
     cached = undefined
+    published = undefined
     selection = undefined
     flightGeneration++
     return true
@@ -926,11 +937,16 @@ export function managedAccount(
   let selection: { stamp: string | null; org: string | undefined } | undefined
   async function selectedOrganization() {
     if (preference) {
-      await read()
+      const { state: status } = await read()
       const lease = cached?.lease
       if (lease && lease.version === version()) return lease.organization
-      // An unresolved window preference never falls back to the stored selection.
-      if (preference) throw fail("unavailable")
+      // An unresolved window preference never falls back to the stored selection; the read reports why.
+      if (preference) {
+        if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+        if (status.state === "pending") throw fail("sign_in_in_progress")
+        if (status.state === "signed_in") throw fail("unavailable")
+        return undefined
+      }
     }
     if (selection?.stamp === version()) return selection.org
     const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
@@ -1008,13 +1024,12 @@ export function managedAccount(
   function checkLiveConnectBinding(binding: RelayBinding) {
     if (state.phase === "logging_out") throw fail("inactive")
     const stamp = version()
-    const lease = cached?.lease
     const current =
       stamp === null
         ? undefined
         : folded
-          ? lease?.version === stamp
-            ? leaseVersion(lease)
+          ? published?.version === stamp
+            ? projectedVersion(stamp, published.organization)
             : undefined
           : accountVersionStamp(stamp)
     if ((process.env.KILO_CLI_UTS_ENVIRONMENT ?? "production") !== binding.environment || current !== binding.accountVersion)
@@ -1026,7 +1041,10 @@ export function managedAccount(
     const lease = cached?.lease ?? await run(async (store, oauth) => {
       const record = await store.read(signal)
       if (record?.phase !== "active") throw fail("inactive")
-      return { grant: record.grant, oauth, version: store.version() }
+      const stamp = store.version()
+      // The organization this process last verified for the same store version names the relay's projection.
+      const organization = published?.version === stamp ? published.organization : undefined
+      return { grant: record.grant, oauth, version: stamp, organization }
     })
     signal.throwIfAborted()
     checkLiveConnectBinding(binding)
@@ -1084,6 +1102,9 @@ export function managedAccount(
             throw error
           }
         })
+        // The next sign-in may be another account: no organization choice carries over to it. A failed logout keeps
+        // the window's choice for the account that is still signed in.
+        preference = undefined
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
@@ -1093,8 +1114,7 @@ export function managedAccount(
       }
     })
     cached = undefined
-    // The next sign-in may be another account: no organization choice carries over to it.
-    preference = undefined
+    published = undefined
     resolved = undefined
     retireHostedLease()
     state = { phase: "logging_out", finished }

@@ -15,6 +15,7 @@ import {
 } from "../../src/kilocode/account/serve"
 import { accountStoreVersion, withAccountStore } from "../../src/kilocode/account/store"
 import { AccountError, client, type AccountClient, type PolicyGrant } from "../../src/kilocode/account/uts"
+import type { AccountFailureReason } from "../../src/kilocode/account/wire"
 
 const env = "development"
 const sub = "window-subject"
@@ -43,8 +44,8 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
   const root = await mkdtemp(join(tmpdir(), "kilo-window-org-"))
   const dir = join(root, "store")
   const routed: (string | null)[] = []
-  // Account-context reads that fail as an unreachable issuer would, before answering normally.
-  const faults = { transient: 0 }
+  // Account-context reads that fail with `reason`, as an unreachable or busy issuer would, before answering normally.
+  const faults: { transient: number; reason: AccountFailureReason } = { transient: 0, reason: "unavailable" }
   const policyServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -76,7 +77,7 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
     async organizations() {
       if (faults.transient > 0) {
         faults.transient--
-        throw new AccountError("Kilo token service could not complete the request", "unavailable")
+        throw new AccountError("Kilo token service could not complete the request", faults.reason)
       }
       const organizations = [{ id: org, managed: true }]
       return {
@@ -188,6 +189,16 @@ test("a transient account-context failure keeps the window's organization and fa
 
   expect(organizationOf(await team.read())).toBe(org)
   expect(await team.windowSelection(grant)).toEqual({ org, policy: { ...grant, org } })
+  expect(await team.selectedOrganization()).toBe(org)
+})
+
+test("an unresolved window organization reports the account read's own failure", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, false)
+  const team = account.window({ window: true, org })
+  account.faults.transient = 1
+  account.faults.reason = "account_busy"
+  await rejects(team.selectedOrganization(), { reason: "account_busy" })
   expect(await team.selectedOrganization()).toBe(org)
 })
 
