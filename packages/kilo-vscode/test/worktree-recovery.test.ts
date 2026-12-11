@@ -189,10 +189,51 @@ describe("worktree recovery", () => {
     expect(calls).not.toContain(`teardown:${target}`)
   })
 
+  it("refuses to delete against a degraded report that lists no orphans", async () => {
+    host.reconcile = async () => ({ entries: [], orphans: [], dropped: [], pruned: false, degraded: true })
+    await cleanOrphans(ctx, host, [target])
+    expect(fs.existsSync(target)).toBe(true)
+    expect(calls).toContain("notify:error:Failed to remove 1 folder")
+    expect(calls).not.toContain(`teardown:${target}`)
+  })
+
   it("refreshes without a failure notification when cleanup is cancelled", async () => {
     host.withProgress = async (_title, task) => task(() => true)
     await cleanOrphans(ctx, host, [target])
     expect(calls).toEqual(["reconcile", "reconcile", "push"])
+  })
+
+  it("stays silent when cancellation stops the loop after a removal", async () => {
+    const first = path.join(root, ".kilo", "worktrees", "first")
+    const second = path.join(root, ".kilo", "worktrees", "second")
+    fs.mkdirSync(first, { recursive: true })
+    fs.mkdirSync(second, { recursive: true })
+    const orphans: OrphanDirectory[] = [
+      { path: first, kind: "leftover" },
+      { path: second, kind: "leftover" },
+    ]
+    ctx.report = { entries: [], orphans, dropped: [], pruned: false, degraded: false }
+    let checks = 0
+    // False for the guard before the loop and for the first folder, true when the second comes up.
+    host.withProgress = async (title, task) => {
+      calls.push(`progress:${title}`)
+      return task(() => ++checks > 2)
+    }
+
+    await cleanOrphans(ctx, host, [first, second])
+
+    // The first folder is gone, the second was never attempted, and the partial result is not
+    // reported as a completed run.
+    expect(fs.existsSync(first)).toBe(false)
+    expect(fs.existsSync(second)).toBe(true)
+    expect(calls).toEqual([
+      "progress:Removing leftover worktree folders",
+      "reconcile",
+      `teardown:${first}`,
+      `removeSnapshot:${first}`,
+      "reconcile",
+      "push",
+    ])
   })
 
   it("cancels the size pass when a delete starts, then measures only what survived", async () => {

@@ -104,18 +104,25 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   let failed = 0
   let removedBytes = 0
   let sizeKnown = true
+  let cancelledRun = false
   pauseOrphanSizes(ctx)
   try {
     await host.withProgress("Removing leftover worktree folders", async (cancelled) => {
       const fresh = await host.reconcile(ctx)
-      if (cancelled()) return
+      if (cancelled()) {
+        cancelledRun = true
+        return
+      }
       if (!fresh || fresh.degraded) {
         failed = paths.length
         return
       }
       const known = new Set(fresh.orphans.map((orphan) => orphan.path))
       for (const target of paths) {
-        if (cancelled()) break
+        if (cancelled()) {
+          cancelledRun = true
+          break
+        }
         if (!known.has(target)) {
           host.log(`Ignored cleanup for a path that is not a known orphan: ${target}`)
           continue
@@ -149,7 +156,9 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   // was paused above, for the leftovers that are still on disk.
   await host.reconcile(ctx)
   host.push()
-  notifyCleanupResult(host, removed, failed, sizeKnown ? removedBytes : undefined)
+  // A cancelled cleanup says nothing about the folders it never reached, so it reports no result at
+  // all: a success would hide the remainder and a failure would blame folders the user still sees.
+  if (!cancelledRun) notifyCleanupResult(host, removed, failed, sizeKnown ? removedBytes : undefined)
   host.log(`Removed ${removed} orphaned worktree director${removed === 1 ? "y" : "ies"}`)
 }
 
