@@ -179,6 +179,8 @@ export function recap(context: Plugin.Context) {
   const offConnected = context.data.on("server.connected", reload)
   // The initial read can precede RPC registration on a cold Location.
   const offPlugins = context.data.on("plugin.updated", reload)
+  // `get` follows the effective setting, so a config edit must show or hide the saved recap without a remount.
+  const offConfig = context.data.on("config.updated", reload)
 
   context.ui.slot({
     append: "session.composer.top",
@@ -245,6 +247,7 @@ export function recap(context: Plugin.Context) {
     offEvent()
     offConnected()
     offPlugins()
+    offConfig()
     context.renderer.off("blur", onBlur)
     context.renderer.off("focus", onFocus)
     context.renderer.keyInput.off("keypress", onKeypress)

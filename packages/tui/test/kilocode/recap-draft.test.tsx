@@ -10,6 +10,7 @@ test("a cold first open restores the saved recap when the server plugin activate
   const recap = { sessionID, status: "ready", source: "auto", text: "Test the kiosk receipts.", updatedAt: 1 }
   const unavailable = Promise.withResolvers<void>()
   let active = false
+  let hidden = false
   let checks = 0
   await using app = await createAppFixture({
     args: { sessionID },
@@ -21,6 +22,7 @@ test("a cold first open restores the saved recap when the server plugin activate
         return json({ output: null })
       }
       if (url.pathname === "/api/rpc/kilocode.recap/get") {
+        if (hidden) return json({ output: null })
         if (active) return json({ output: recap })
         unavailable.resolve()
         return json({ _tag: "RpcError", type: "rpc.unavailable", message: "RPC is unavailable" }, { status: 400 })
@@ -35,6 +37,11 @@ test("a cold first open restores the saved recap when the server plugin activate
   active = true
   app.events.emit({ id: "evt_recap_activated", created: 1, type: "plugin.updated", data: {} })
   await app.waitForFrame((frame) => frame.includes(recap.text))
+  expect(checks).toBe(1)
+
+  hidden = true
+  app.events.emit({ id: "evt_recap_disabled", created: 2, type: "config.updated", data: {} })
+  await app.waitForFrame((frame) => !frame.includes(recap.text))
   expect(checks).toBe(1)
 })
 

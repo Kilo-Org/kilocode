@@ -106,6 +106,7 @@ export function createSettingsConfig() {
   const [files, setFiles] = createSignal<{ global?: ConfigFileContent; project?: ConfigFileContent }>({})
   const [policy, setPolicy] = createSignal<ConfigPolicy>()
   const [recapSettings, setRecapSettings] = createSignal<KiloRecapRpc.Settings>()
+  const [recapWritten, setRecapWritten] = createSignal<boolean>()
   const [recapRevision, setRecapRevision] = createSignal(0)
   const [savedSessionSync, setSavedSessionSync] = createSignal<boolean>()
   const [settingsValues, setSettingsValues] = createSignal<Record<string, unknown>>(initialSettings())
@@ -174,10 +175,13 @@ export function createSettingsConfig() {
         read: () => recapRpc.settings({}, { location: { directory: v2.directory } }),
       }).then(
         (settings) => {
-          if (active) setRecapSettings(settings)
+          if (!active) return
+          // The server's effective value replaces a toggle that was only waiting for this read.
+          setRecapWritten(undefined)
+          setRecapSettings(settings)
         },
         () => {
-          if (active) setRecapSettings(undefined)
+          // Keep the last known value and any pending toggle: an unanswered read is not the managed state.
         },
       )
     }),
@@ -278,11 +282,24 @@ export function createSettingsConfig() {
 
   const recapPath = ["session_recap", "enabled"]
   const recapScope = () => recapWriteScope(recapSettings()?.source, path("global"), path("project"), source(recapPath))
+  // While the first settings read is in flight, the switch still has a usable value: the raw files it would write.
+  const recapStored = () => {
+    const saved = (scope: SettingsScope) => {
+      const recap = raw(scope).session_recap
+      const enabled = typeof recap === "boolean" ? recap : readPath(recap, ["enabled"])
+      return typeof enabled === "boolean" ? enabled : undefined
+    }
+    return saved("project") ?? saved("global")
+  }
   const setSessionRecapEnabled = async (enabled: boolean) => {
-    const scope = recapScope()
-    if (!scope) return
+    // An unknown or read-only effective source still falls back to the file the key lives in, or the global file.
+    const scope = recapScope() ?? source(recapPath) ?? "global"
+    const previous = recapWritten()
+    setRecapWritten(enabled)
     const result = await write(scope, [{ path: recapPath, value: enabled }])
-    if (!result.ok) toastError(result.error ?? language.t("settings.saveBar.saveFailed"))
+    if (result.ok) return
+    setRecapWritten(previous)
+    toastError(result.error ?? language.t("settings.saveBar.saveFailed"))
   }
 
   const setSetting = (key: KiloSettingKey, value: unknown) => {
@@ -306,8 +323,9 @@ export function createSettingsConfig() {
     value,
     optimistic: optimisticValue,
     pending,
-    sessionRecapEnabled: () => recapSettings()?.enabled ?? true,
-    sessionRecapManaged: () => recapScope() === undefined,
+    sessionRecapEnabled: () => recapWritten() ?? recapSettings()?.enabled ?? recapStored() ?? true,
+    // Only a known non-file source is read-only. A read that has not answered yet is not managed, so the switch still works.
+    sessionRecapManaged: () => recapSettings() !== undefined && recapScope() === undefined,
     setSessionRecapEnabled,
     set,
     unset,
