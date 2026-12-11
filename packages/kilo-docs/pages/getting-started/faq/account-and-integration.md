@@ -18,6 +18,10 @@ Your organization will become inaccessible.
 No charges will be applied.
 If you have any remaining credits in your organization, you can contact Support to request that they be moved to your personal account.
 
+### How do I see or sign out devices signed in to my account?
+
+Your [profile page](https://app.kilo.ai/profile) includes a **Signed-in devices** card that lists each device or browser session currently signed in to your account. To sign a device out, select **Disconnect** next to it; revoking its grant signs that device out without affecting your other sessions. Use this to remove access from a device you no longer use or do not recognize.
+
 ### How do I delete my account?
 
 Account deletion is permanent. Cancel active subscriptions before starting.
