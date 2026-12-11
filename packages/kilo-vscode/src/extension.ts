@@ -64,6 +64,13 @@ import { DiffVirtualProvider } from "./DiffVirtualProvider"
 import { gitChanges } from "./git-changes"
 import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { tabShortcutTarget } from "./tab-shortcuts"
+import {
+  showWorkspaceOrganization,
+  validWorkspaceOrganization,
+  workspaceOrganizationEnv,
+  WORKSPACE_ORGANIZATION_KEY,
+  WORKSPACE_ORGANIZATION_NAME_KEY,
+} from "./workspace-organization"
 
 let shutdownExtension: (() => Promise<void>) | undefined
 
@@ -191,8 +198,16 @@ export function activate(context: ExtensionContext) {
       ...browser,
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
+      // This window's organization: the workspace's confirmed choice, read fresh at each server start.
+      ...workspaceOrganizationEnv(context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_KEY)),
     }
   }
+  const savedOrganization = context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_KEY)
+  if (validWorkspaceOrganization(savedOrganization))
+    showWorkspaceOrganization(
+      savedOrganization === "personal" ? null : savedOrganization,
+      context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_NAME_KEY),
+    )
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })
   const serverCommand = () => command({ extension: context.extensionPath, storage, env: process.env })
   // Plan mode writes plans outside a version-controlled project to the server's data directory, so plan links resolve there too.

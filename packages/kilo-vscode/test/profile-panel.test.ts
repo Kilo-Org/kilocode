@@ -294,6 +294,37 @@ describe("profile panel auto-login", () => {
     panel.dispose()
   })
 
+  it("persists a confirmed workspace organization from the webview message", async () => {
+    const updates: [string, unknown][] = []
+    const recording = {
+      ...context,
+      workspaceState: {
+        get: () => undefined,
+        update: async (key: string, value: unknown) => {
+          updates.push([key, value])
+        },
+      },
+    } as unknown as vscode.ExtensionContext
+    const panel = profile({ context: recording, server: {} as Manager, directory: "/tmp/project" })
+    panel.open()
+    const org = "11111111-2222-3333-4444-555555555555"
+    state.created[0]!.receive({ type: "persistWorkspaceOrganization", organizationID: org, organizationName: "Acme" })
+    await Promise.resolve()
+    expect(updates).toEqual([
+      ["kilo.v2.workspaceOrganizationId", org],
+      ["kilo.v2.workspaceOrganizationName", "Acme"],
+    ])
+    state.created[0]!.receive({ type: "persistWorkspaceOrganization", organizationID: null })
+    await Promise.resolve()
+    expect(updates).toEqual([
+      ["kilo.v2.workspaceOrganizationId", org],
+      ["kilo.v2.workspaceOrganizationName", "Acme"],
+      ["kilo.v2.workspaceOrganizationId", "personal"],
+      ["kilo.v2.workspaceOrganizationName", undefined],
+    ])
+    panel.dispose()
+  })
+
   it("routes openProfile with and without login: true from both Sidebar and Agent Manager webviews", () => {
     for (const view of ["chat", "agentManager"] as const) {
       const panel = fakePanel()

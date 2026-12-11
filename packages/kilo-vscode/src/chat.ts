@@ -46,6 +46,11 @@ import { managedSessions } from "./managed-sessions"
 import { promptKeybindings, promptSelection, watchPromptContext } from "./prompt-keybindings"
 import { readDisplaySettings } from "./display-settings"
 import { workStyleHost } from "./work-style-host"
+import {
+  showWorkspaceOrganization,
+  WORKSPACE_ORGANIZATION_KEY,
+  WORKSPACE_ORGANIZATION_NAME_KEY,
+} from "./workspace-organization"
 import { SANDBOX_DEFAULT_KEY, SandboxPreference } from "./services/sandbox-preference"
 import { createSpeechToTextHost, type SpeechAuthSubscribe } from "./speech-to-text/host"
 import { setSidebarSession, sidebarSession } from "./browser-tab/sidebar-session"
@@ -460,6 +465,16 @@ export function wire(input: {
         return true
       case "requestSandboxDefault":
         void sandboxDefaultMessage().then((reply) => post(reply))
+        return true
+      case "persistWorkspaceOrganization":
+        // Only a confirmed switch reaches here (the webview posts after `organization.set` settles), so this
+        // workspace's next server start resumes on the same organization without touching other windows.
+        void input.context.workspaceState.update(
+          WORKSPACE_ORGANIZATION_KEY,
+          message.organizationID ?? "personal",
+        )
+        void input.context.workspaceState.update(WORKSPACE_ORGANIZATION_NAME_KEY, message.organizationName)
+        showWorkspaceOrganization(message.organizationID, message.organizationName)
         return true
       case "persistSandboxDefault":
         void sandboxPreference

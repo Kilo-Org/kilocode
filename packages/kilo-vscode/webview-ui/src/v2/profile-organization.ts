@@ -79,6 +79,8 @@ export type OrganizationSwitchHost = {
   signingOut: () => boolean
   disposed: () => boolean
   set: (input: { organizationID: string | null; accountVersion?: string; signal?: AbortSignal }) => Promise<unknown>
+  /** Persists the confirmed selection for this workspace. Called only after the switch committed. */
+  persist?: (organizationID: string | null) => void
 }
 export type OrganizationSwitch = {
   state: () => OrgSwitchState
@@ -182,6 +184,9 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     if (controller === mine) controller = undefined
     if (host.disposed() || id !== attempt) return
+    // The switch committed (success, or a committed refusal): persist this workspace's choice. A Deny or cancel
+    // never reaches here, so the saved selection — and this window's server — stay on the current organization.
+    if (refusal === undefined || committed(refusal)) host.persist?.(organizationID)
     // `organization.set` has settled; leave the cancellable phase before running post-RPC reconciliation.
     setState({ kind: "reconciling", id, ...correlation })
     // Reuse any refresh `provider.updated` already started for this switch; otherwise refresh once so refusals

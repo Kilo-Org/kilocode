@@ -11,6 +11,7 @@ import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
 import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
+import { getVSCodeAPI } from "../context/vscode"
 
 export type { ProfileData, ProfileStatus }
 
@@ -732,6 +733,24 @@ export function createProfile(v2: V2 = useV2()): Profile {
         { organizationID: input.organizationID, accountVersion: input.accountVersion },
         { location, signal: input.signal },
       )
+    },
+    // A committed switch persists this workspace's organization in the host, so the next server start in this
+    // window resumes on it. A refusal never reaches here.
+    persist: (organizationID) => {
+      const shown = data()?.profile
+      const name =
+        organizationID === null
+          ? undefined
+          : (shown?.organizations.find((org) => org.id === organizationID)?.name ?? shown?.organizationName)
+      try {
+        getVSCodeAPI().postMessage({
+          type: "persistWorkspaceOrganization",
+          organizationID,
+          ...(name ? { organizationName: name } : {}),
+        } as never)
+      } catch {
+        return
+      }
     },
     sync: async ({ committed, beforeVersion, target }) => {
       if (committed && statusRefreshEpoch > switchEpoch) {
