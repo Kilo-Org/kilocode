@@ -37,7 +37,10 @@ function secretService(): SecretService | undefined {
     }
   }
   const gdbus = executable("gdbus")
-  if (!gdbus) throw new AccountError("Kilo needs gdbus to check for the system credential store")
+  if (!gdbus)
+    throw new AccountError(
+      "Kilo needs gdbus to check for the system credential store (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+    )
   return { address, gdbus, secretTool: executable("secret-tool") }
 }
 
@@ -51,9 +54,14 @@ async function probeSecretService() {
         "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
     )
     if (code !== 0 || !/^\((?:@as )?\[(?:'[A-Za-z0-9_.:-]+'(?:, '[A-Za-z0-9_.:-]+')*)?\],\)\s*$/.test(out))
-      throw new AccountError("Kilo could not determine if the system credential store is available")
+      throw new AccountError(
+        "Kilo could not determine if the system credential store is available (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+      )
     if (out.includes("'org.freedesktop.secrets'")) {
-      if (!service.secretTool) throw new AccountError("Kilo needs secret-tool for the system credential store")
+      if (!service.secretTool)
+        throw new AccountError(
+          "Kilo needs secret-tool for the system credential store (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+        )
       pinned = service
       return true
     }
@@ -66,7 +74,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
   const executable = args[0] === "gdbus" ? service?.gdbus : service?.secretTool
   if (!service || !executable)
     throw new AccountError(
-      "Kilo needs gdbus and secret-tool on its session bus; unlock your keyring or set KILO_ACCOUNT_BACKEND=file for SSH/headless sessions",
+      "Kilo needs gdbus and secret-tool on its session bus; unlock or restore your keyring (to switch to file custody over SSH, run `kilo account logout` from a session with the keyring available, then sign in with KILO_ACCOUNT_BACKEND=file)",
     )
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
@@ -98,7 +106,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
     signal?.throwIfAborted()
     if (deadline.aborted)
       throw new AccountError(
-        "Kilo credential store did not answer; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+        "Kilo credential store did not answer; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)",
       )
     return { code, out: out + decoder.decode() }
   } finally {
@@ -132,12 +140,12 @@ export function keyring(env: Environment, handle: string) {
     const match = code === 0 ? searchReply.exec(out) : null
     if (!match)
       throw new AccountError(
-        "Kilo needs an available system credential store; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+        "Kilo needs an available system credential store; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is available, then sign in with KILO_ACCOUNT_BACKEND=file)",
       )
     const [, unlocked, locked] = match
     if (locked)
       throw new AccountError(
-        "Kilo credential store is locked; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+        "Kilo credential store is locked; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)",
       )
     if (unlocked?.includes(",")) throw new AccountError("Kilo credential store has multiple matching entries")
     return unlocked !== undefined
@@ -377,9 +385,9 @@ async function security(args: string[], signal?: AbortSignal) {
 }
 
 export async function selectCustody(env: Environment) {
-  if (process.env.KILO_ACCOUNT_BACKEND === "file") return "file"
   if (process.platform === "darwin") return (await macUsable(env)) ? "mac-keychain" : "file"
   if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
+  if (process.env.KILO_ACCOUNT_BACKEND === "file") return "file"
   return (await probeSecretService()) ? "keyring" : "file"
 }
 
