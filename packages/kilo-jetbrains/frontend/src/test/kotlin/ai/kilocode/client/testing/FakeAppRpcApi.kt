@@ -19,6 +19,7 @@ import ai.kilocode.rpc.dto.ModelVariantUpdateDto
 import ai.kilocode.rpc.dto.PermissionConfigDto
 import ai.kilocode.rpc.dto.PermissionRuleDto
 import ai.kilocode.rpc.dto.ProfileDto
+import ai.kilocode.rpc.dto.ProfileSyncDto
 import ai.kilocode.rpc.dto.RetentionConfigDto
 import ai.kilocode.rpc.dto.RetentionStatusDto
 import ai.kilocode.rpc.dto.SkillsConfigDto
@@ -67,6 +68,14 @@ class FakeAppRpcApi : KiloAppRpcApi {
         private set
     var configUpdateGate: CompletableDeferred<Unit>? = null
     var configUpdateError: Exception? = null
+
+    /** Fails the update whose patch matches, so a test can fail one write in a two-write sequence. */
+    var configUpdateErrorWhen: ((ConfigPatchDto) -> Boolean)? = null
+
+    /** Counts the writes rejected by [configUpdateErrorWhen], so a bounded retry is observable. */
+    var configUpdateFailedAttempts = 0
+        private set
+
     var configUpdateReturnStale = false
     var afterConfig: (suspend (ConfigPatchDto) -> Unit)? = null
     var speechModels = listOf(SpeechModelDto("openai/whisper-1", "Whisper"))
@@ -197,12 +206,35 @@ class FakeAppRpcApi : KiloAppRpcApi {
         configUpdateAttempts += 1
         configUpdateGate?.await()
         configUpdateError?.let { throw it }
+        if (configUpdateErrorWhen?.invoke(patch) == true) {
+            configUpdateFailedAttempts += 1
+            throw IllegalStateException("config update rejected")
+        }
         configPatches.add(patch)
         afterConfig?.invoke(patch)
         val current = state.value
         val next = current.copy(config = applyPatch(current.config ?: ConfigDto(), patch))
         state.value = next
         if (configUpdateReturnStale) return current
+        return next
+    }
+
+    var telemetryLevels = mutableListOf<Boolean>()
+    var telemetryLevelGate: CompletableDeferred<Unit>? = null
+    var telemetryLevelError: Throwable? = null
+    var telemetryAllowed = true
+    var telemetryLevelAttempts = 0
+        private set
+
+    override suspend fun setTelemetryLevel(enabled: Boolean): KiloAppStateDto {
+        assertNotEdt("setTelemetryLevel")
+        telemetryLevelAttempts += 1
+        telemetryLevelGate?.await()
+        telemetryLevelError?.let { throw it }
+        telemetryLevels.add(enabled)
+        val current = state.value
+        val next = current.copy(config = (current.config ?: ConfigDto()).copy(telemetry = enabled && telemetryAllowed))
+        state.value = next
         return next
     }
 
@@ -402,42 +434,133 @@ class FakeAppRpcApi : KiloAppRpcApi {
     var completes = 0
         private set
 
+    /** When set, [completeLogin] returns this result instead of the profile-derived one. */
+    var completeResult: ProfileSyncDto? = null
+    var completeReplyGate: CompletableDeferred<Unit>? = null
+    var completeReplyEntered: CompletableDeferred<Unit>? = null
+    var publishAccountState = false
+
+    /** When set, [refreshAccount] returns this result instead of the profile-derived one. */
+    var refreshAccountResult: ProfileSyncDto? = null
+
+    /** When set, [refreshAccount] will throw this exception. */
+    var refreshAccountError: Exception? = null
+
+    /** When set, [setOrganization] returns this result instead of the profile-derived one. */
+    var organizationResult: ProfileSyncDto? = null
+
+    /** Number of [refreshProfile] calls, so a test can tell the tolerant read from [refreshAccount]. */
+    var profileReads = 0
+        private set
+
+    /** Number of [refreshAccount] calls, the reporting read the account notice offers. */
+    var accountReads = 0
+        private set
+
     override suspend fun refreshProfile(): ProfileDto? {
         assertNotEdt("refreshProfile")
+        profileReads++
         refreshError?.let { throw it }
-        return fakeProfile
+        return fakeProfile.also { publishProfile(it, signedOut = false) }
     }
 
-    override suspend fun startLogin(directory: String?): DeviceAuthDto {
+    override suspend fun refreshAccount(): ProfileSyncDto {
+        assertNotEdt("refreshAccount")
+        accountReads++
+        refreshAccountError?.let { throw it }
+        return publishResult(refreshAccountResult ?: ProfileSyncDto(profile = fakeProfile))
+    }
+
+    /** The `reconnect` flag of every [startLogin] call, in order. */
+    val startReconnects = mutableListOf<Boolean>()
+
+    override suspend fun startLogin(directory: String?, reconnect: Boolean): DeviceAuthDto {
         assertNotEdt("startLogin")
         starts++
         startDirectories.add(directory)
+        startReconnects.add(reconnect)
         startError?.let { throw it }
         return fakeDeviceAuth
     }
 
-    override suspend fun completeLogin(directory: String?): ProfileDto? {
+    /** Attempt ids passed to [completeLogin] in order. */
+    val completeAttempts = mutableListOf<String?>()
+
+    override suspend fun completeLogin(directory: String?, attemptID: String?): ProfileSyncDto {
         assertNotEdt("completeLogin")
         completes++
         completeDirectories.add(directory)
+        completeAttempts.add(attemptID)
         completeGate?.await()
         completeError?.let { throw it }
-        return fakeProfile
+        val result = publishResult(completeResult ?: ProfileSyncDto(profile = fakeProfile))
+        completeReplyEntered?.complete(Unit)
+        completeReplyGate?.await()
+        return result
+    }
+
+    /** Attempt ids passed to [cancelLogin] in order. */
+    val cancelAttempts = mutableListOf<String?>()
+
+    /** Attempt ids passed to [confirmLogin] in order. */
+    val confirmAttempts = mutableListOf<String?>()
+
+    /** When set, [confirmLogin] returns this result instead of the profile-derived one. */
+    var confirmResult: ProfileSyncDto? = null
+
+    /** When set, [confirmLogin] awaits this before returning. */
+    var confirmGate: CompletableDeferred<Unit>? = null
+
+    /** When set, [confirmLogin] throws this exception. */
+    var confirmError: Exception? = null
+
+    override suspend fun confirmLogin(attemptID: String?): ProfileSyncDto {
+        assertNotEdt("confirmLogin")
+        confirmAttempts.add(attemptID)
+        confirmGate?.await()
+        confirmError?.let { throw it }
+        return publishResult(confirmResult ?: ProfileSyncDto(profile = fakeProfile))
+    }
+
+    /** When set, [cancelLogin] returns this result. */
+    var cancelLoginResult = true
+
+    override suspend fun cancelLogin(attemptID: String?): Boolean {
+        assertNotEdt("cancelLogin")
+        cancelAttempts.add(attemptID)
+        return cancelLoginResult
     }
 
     override suspend fun logout(): Boolean {
         assertNotEdt("logout")
         logoutError?.let { throw it }
-        if (logoutResult) fakeProfile = null
+        if (logoutResult) {
+            fakeProfile = null
+            publishProfile(null, signedOut = true)
+        }
         return logoutResult
     }
 
-    override suspend fun setOrganization(organizationId: String?): ProfileDto? {
+    override suspend fun setOrganization(organizationId: String?): ProfileSyncDto {
         assertNotEdt("setOrganization")
         organizationError?.let { throw it }
         orgSelections.add(organizationId)
+        organizationResult?.let { return publishResult(it) }
         if (orgProfiles.containsKey(organizationId)) fakeProfile = orgProfiles[organizationId]
-        return fakeProfile
+        return publishResult(ProfileSyncDto(profile = fakeProfile))
+    }
+
+    private fun publishResult(result: ProfileSyncDto): ProfileSyncDto {
+        if (!result.superseded && !result.confirmationRequired && result.error == null) {
+            fakeProfile = result.profile
+            publishProfile(result.profile, signedOut = result.profile == null)
+        }
+        return result
+    }
+
+    private fun publishProfile(profile: ProfileDto?, signedOut: Boolean) {
+        if (!publishAccountState) return
+        state.value = state.value.copy(status = KiloAppStatusDto.READY, profile = profile, profileSignedOut = signedOut)
     }
 
     override suspend fun captureTelemetry(capture: TelemetryCaptureDto) {

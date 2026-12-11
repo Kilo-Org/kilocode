@@ -88,7 +88,7 @@ test("platform pages route to the matching extension surface", () => {
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/vscode/whats-new.md", map), "vscode")
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/jetbrains.md", map), "jetbrains")
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/cli.md", map), "cli")
-  assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/features/autocomplete.md", map), "cli")
+  assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/features/code-actions.md", map), "cli")
   // Longest prefix wins: the specific platform prefix beats the broad cli one.
   assert.equal(surfaceForDoc("packages/kilo-docs/pages/code-with-ai/platforms/vscode/nested/deep.md", map), "vscode")
 })
@@ -357,7 +357,7 @@ test("an unreachable cloud history falls back to the fixed other pair, never thr
   assert.deepEqual(result.sourcePrefixes, ["apps/web/"])
   assert.match(result.note, /Kilo-Org\/cloud/)
   assert.match(result.note, /fixed `other` reviewers/)
-  assert.match(result.note, /CROSS_REPO_ACCESS_TOKEN/)
+  assert.match(result.note, /metadata: read/)
   assert.match(result.note, /CLOUD_REPO_TOKEN/)
 })
 
@@ -379,7 +379,8 @@ test("a cloud surface with no token falls back before making any call", async ()
     assert.equal(calls, 0)
     assert.deepEqual(result.reviewers, ["lambertjosh", "intentionally-left-nil"])
     assert.equal(result.fallback, true)
-    assert.match(result.note, /CROSS_REPO_ACCESS_TOKEN/)
+    assert.match(result.note, /metadata: read/)
+    assert.match(result.note, /CLOUD_REPO_TOKEN/)
   } finally {
     if (saved !== undefined) process.env.CLOUD_REPO_TOKEN = saved
     else delete process.env.CLOUD_REPO_TOKEN

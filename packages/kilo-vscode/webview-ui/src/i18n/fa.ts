@@ -230,6 +230,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "تأیید خودکار فعال است. درخواست‌های مجوز به‌صورت خودکار تأیید می‌شوند.",
   "prompt.action.autoApprove.disabled": "تأیید خودکار غیرفعال است. برای تأیید خودکار درخواست‌های مجوز کلیک کنید.",
   "prompt.action.autoApprove.sandboxExcluded": "درخواست‌های خروج از sandbox همیشه مستثنا هستند.",
+  "prompt.action.autoApprove.managed": "سازمان شما تأیید دستی را الزامی کرده است. تنظیم ذخیره‌شده تغییر نکرده است.",
+  "prompt.action.autoApprove.unavailable": "تأیید خودکار تا زمان اعتبارسنجی سیاست مجوزها در دسترس نیست.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "سازمان شما حالت بدون محدودیت را مجاز نمی‌داند.",
   "prompt.action.sandbox.enable": "فعال‌سازی سندباکس",
   "prompt.action.sandbox.disable": "غیرفعال‌سازی سندباکس",
   "prompt.action.sandbox.enabled": "سندباکس فعال است. دستورات شل عامل به پوشه‌های پروژه و Kilo محدود شده‌اند.",
@@ -303,6 +306,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "این کل فرمان را با حذف محدودیت‌های فایل‌سیستم و شبکه، فقط برای همین فرمان اجرا می‌کند. Git باید در .git بنویسد؛ این مسیر در sandbox فقط‌خواندنی است و در یک worktree مرتبط خارج از worktree قرار دارد. قواعد اجازه Bash و تأیید خودکار هرگز این درخواست را به‌صورت خودکار تأیید نمی‌کنند.",
   "ui.permission.manageAutoApprove": "مدیریت قوانین تأیید خودکار",
+  "ui.permission.managedApproval": "سازمان شما برای این اقدام تأیید یک‌باره را الزامی می‌داند.",
   "ui.permission.reject": "رد",
   "ui.permission.feedbackPlaceholder": "به Kilo بگویید چه کاری را متفاوت انجام دهد",
   "ui.permission.feedbackHint": "Enter برای رد، Esc برای لغو",
@@ -312,6 +316,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "حذف از لیست مجاز",
   "ui.permission.rule.addToDenied": "افزودن به لیست مسدود",
   "ui.permission.rule.removeFromDenied": "حذف از لیست مسدود",
+  "ui.permission.rule.fromConfig": "توسط یک فایل پیکربندی مدیریت می‌شود",
   "ui.permission.toolLabel.read": "خواندن",
   "ui.permission.toolLabel.edit": "ویرایش",
   "ui.permission.toolLabel.write": "نوشتن",
@@ -416,6 +421,8 @@ export const dict = {
   "settings.providers.connected.empty": "هیچ ارائه‌دهنده متصلی وجود ندارد",
   "settings.providers.section.popular": "ارائه‌دهندگان محبوب",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "سازمان شما استفاده از اعتبارنامه‌های محلی برای استنتاج را محدود می‌کند. برای این زمینه، یکی از مدل‌های سازمان خود را انتخاب کنید.",
   "settings.providers.tag.environment": "محیط",
   "settings.providers.tag.config": "پیکربندی",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -599,6 +606,7 @@ export const dict = {
   "deviceAuth.status.waiting": "در انتظار تأیید...",
   "deviceAuth.status.success": "ورود موفقیت‌آمیز بود!",
   "deviceAuth.status.failed": "ورود ناموفق بود",
+  "deviceAuth.error.rateLimited": "تعداد تلاش‌های ورود بیش از حد است. {{delay}} دیگر دوباره تلاش کنید.",
   "deviceAuth.status.cancelled": "ورود لغو شد",
   "deviceAuth.action.copyError": "خطا در کپی",
   "deviceAuth.action.showDetails": "مشاهده جزئیات",
@@ -612,7 +620,16 @@ export const dict = {
 
   "profile.title": "پروفایل",
   "profile.notLoggedIn": "وارد نشده‌اید",
+  "profile.expired": "ورود شما به Kilo منقضی یا لغو شده است. برای ادامه دوباره وارد شوید.",
+  "profile.unavailable": "بارگیری نمایه Kilo شما ممکن نشد. ممکن است Kilo در حال حاضر در دسترس نباشد.",
+  "profile.stale": "به‌روزرسانی نمایه شما ممکن نشد. آخرین اطلاعات بارگیری‌شده نمایش داده می‌شود.",
   "profile.action.login": "ورود با Kilo Code",
+  "profile.reconnect.confirm.title": "آیا این حساب Kilo شماست؟",
+  "profile.reconnect.confirm.description":
+    "Kilo نتوانست حسابی را که در این دستگاه ذخیره شده است تأیید کند، بنابراین حسابی را که با آن وارد شدید بررسی کرد. تأیید همان حساب را حفظ می‌کند.",
+  "profile.reconnect.confirm.account": "اتصال دوباره به‌عنوان {account}",
+  "profile.reconnect.cancel": "لغو",
+  "deviceAuth.title.reconnect": "در حال اتصال دوباره حساب Kilo",
   "profile.balance.title": "موجودی",
   "profile.balance.refresh": "بازخوانی موجودی",
   "profile.usage.title": "طرح‌ها و میزان استفاده",
@@ -672,7 +689,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "جستجوی وب را برای مدل‌های همه ارائه‌دهندگان در دسترس قرار دهید.",
   "settings.checkpoints.title": "نقاط بازیابی",
   "settings.display.title": "نمایش",
-  "settings.autocomplete.title": "تکمیل خودکار",
   "settings.notifications.title": "اعلان‌ها",
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
@@ -759,6 +775,7 @@ export const dict = {
   "session.costAlert.header": "هشدار هزینه جلسه",
   "session.costAlert.continue": "ادامه",
   "session.costAlert.question": "هزینه این جلسه از آستانه هشدار {{limit}} شما فراتر رفت و {{cost}} شد. ادامه می‌دهید؟",
+  "session.costAlert.question.hidden": "هزینه این جلسه به آستانه هشدار رسیده است. ادامه می‌دهید؟",
   "session.costAlert.stop": "توقف",
   "sidebar.topBar.label": "پیمایش Kilo Code",
   "sidebar.topBar.newTask": "وظیفه جدید",
@@ -797,6 +814,9 @@ export const dict = {
 
   "dialog.model.noProviders": "هیچ ارائه‌دهنده‌ای وجود ندارد",
   "dialog.model.unavailable": "مدل‌های Kilo در دسترس نیستند",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) در دسترس نیست. دوباره به ارائه‌دهنده متصل شوید یا مدل دیگری انتخاب کنید.",
+  "dialog.model.loadFailed": "بارگذاری ارائه‌دهندگان این پروژه ممکن نشد.",
 
   "prompt.placeholder.connecting": "در حال اتصال به سرور...",
   "prompt.placeholder.default": "پیامی بنویسید... (Enter برای ارسال، Shift+Enter برای خط جدید)",
@@ -848,8 +868,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "تله‌متری",
   "settings.aboutKiloCode.telemetry.description":
-    "تله‌متری توسط تنظیمات داخلی تله‌متری VS Code کنترل می‌شود. برای غیرفعال کردن آن، به Settings > Telemetry > Telemetry Level بروید و آن را روی «off» تنظیم کنید. VS Code را مجدداً راه‌اندازی کنید تا تغییر اعمال شود.",
-  "settings.aboutKiloCode.telemetry.openSettings": "باز کردن تنظیمات تله‌متری",
+    "با این کلید می‌توانید تنظیم تله‌متری Kilo را تغییر دهید. اگر VS Code یا محیط اجرا تله‌متری را غیرفعال کند، تله‌متری غیرفعال می‌ماند.",
+  "settings.aboutKiloCode.telemetry.toggle": "فعال کردن تله‌متری",
+  "settings.aboutKiloCode.telemetry.saveFailed": "به‌روزرسانی تنظیم تله‌متری ممکن نبود",
 
   "settings.agentBehaviour.subtab.agents": "عوامل",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -874,16 +895,6 @@ export const dict = {
   "settings.language.current": "فعلی:",
 
   "common.add": "افزودن",
-
-  "settings.autocomplete.model.title": "مدل تکمیل خودکار",
-  "settings.autocomplete.model.description": "مدل مورد استفاده برای تکمیل‌های درون‌خطی کد را انتخاب کنید",
-  "settings.autocomplete.autoTrigger.title": "فعال‌سازی تکمیل‌های خودکار درون‌خطی",
-  "settings.autocomplete.autoTrigger.description": "پیشنهادهای تکمیل درون‌خطی را هنگام تایپ به‌صورت خودکار نمایش بده",
-  "settings.autocomplete.smartKeybinding.title": "فعال‌سازی میانبر هوشمند وظایف درون‌خطی",
-  "settings.autocomplete.smartKeybinding.description": "از یک میانبر هوشمند برای فعال‌سازی وظایف درون‌خطی استفاده کن",
-  "settings.autocomplete.chatAutocomplete.title": "فعال‌سازی تکمیل خودکار متن چت",
-  "settings.autocomplete.chatAutocomplete.description": "نمایش پیشنهادات تکمیل خودکار در کادر متنی چت",
-  "settings.autocomplete.modelsHint": "برای انتخاب مدل مورد استفاده در تکمیل خودکار، به تنظیمات مدل‌ها مراجعه کنید.",
 
   "settings.notifications.sounds": "صداها",
   "settings.notifications.enable.title": "فعال‌سازی اعلان‌های صوتی",
@@ -1327,7 +1338,17 @@ export const dict = {
   "dialog.model.notSet": "تنظیم نشده",
 
   "profile.personalAccount": "حساب شخصی",
+  "profile.policyOrganization": "سیاست سازمان",
+  "profile.policyOrganization.hint":
+    "سازمان انتخاب‌شده تعیین می‌کند چه سیاستی به‌صورت محلی اعمال شود و چه مدل‌هایی در Kilo Gateway در دسترس باشند. Kilo Gateway برای درخواست‌ها و صورت‌حساب از همان سازمان استفاده می‌کند. تاریخچهٔ میزبانی‌شده بدون تغییر می‌ماند.",
+  "profile.policyOrganization.switchFailed": "تغییر سیاست سازمان تأیید نشد.",
+  "profile.policyOrganization.denied": "تغییر سیاست سازمان در مرورگر شما تأیید نشد.",
+  "profile.policyOrganization.expired": "مهلت تأیید در مرورگر به پایان رسید. دوباره برای تغییر سیاست سازمان تلاش کنید.",
+  "profile.policyOrganization.accountMismatch":
+    "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",
+  "profile.unavailableAccount": "حساب در دسترس نیست",
+  "profile.switchFailed": "تغییر حساب تأیید نشد.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1413,6 +1434,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "در هر صورت ذخیره کن",
   "settings.saveBar.cancel": "لغو",
   "settings.saveBar.saveFailed": "ذخیره تنظیمات ممکن نشد",
+  "settings.saveBar.dismissError": "رد کردن",
+  "settings.saveBar.unconfirmedWrite": "میزبان افزونه «{{name}}» را تأیید نکرد.",
+  "settings.saveBar.unconfirmedSave": "میزبان افزونه ذخیره کردن را تأیید نکرد. دوباره تلاش کنید.",
 
   "notifications.action.next": "بعدی",
   "notifications.action.close": "بستن",

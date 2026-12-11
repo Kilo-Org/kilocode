@@ -223,6 +223,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "الموافقة التلقائية مفعلة. ستتم الموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.disabled": "الموافقة التلقائية معطلة. انقر للموافقة على طلبات الأذونات تلقائياً.",
   "prompt.action.autoApprove.sandboxExcluded": "تُستثنى دائماً مطالبات الخروج من البيئة المعزولة.",
+  "prompt.action.autoApprove.managed": "تشترط مؤسستك الموافقة اليدوية. لم يتغيّر إعدادك المحفوظ.",
+  "prompt.action.autoApprove.unavailable": "لا تتوفر الموافقة التلقائية حتى يتم التحقق من سياسة الأذونات.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "لا تسمح مؤسستك بالوضع غير المقيّد.",
   "prompt.action.enhanceDescription":
     "زر «حسّن الموجه» يطوّر موجهك بإضافة سياق أو توضيح أو إعادة صياغة. جرّب اكتب موجه هنا ثم اضغط الزر مرة ثانية وشوف النتيجة.",
   "prompt.action.sandbox.enable": "تفعيل sandbox",
@@ -297,6 +300,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "يُشغّل هذا الأمر بالكامل مع إزالة قيود نظام الملفات والشبكة، لهذا الأمر فقط. يجب أن يكتب Git في .git، وهو للقراءة فقط داخل البيئة المعزولة ويقع خارج شجرة العمل في worktree مرتبط. لا توافق قواعد سماح Bash والموافقة التلقائية على هذا الطلب تلقائياً أبداً.",
   "ui.permission.manageAutoApprove": "إدارة قواعد الموافقة التلقائية",
+  "ui.permission.managedApproval": "تشترط مؤسستك موافقة لمرة واحدة على هذا الإجراء.",
   "ui.permission.reject": "رفض",
   "ui.permission.feedbackPlaceholder": "أخبر Kilo بما يجب فعله بشكل مختلف",
   "ui.permission.feedbackHint": "Enter للرفض، Esc للإلغاء",
@@ -306,6 +310,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "أزل من قائمة المسموح",
   "ui.permission.rule.addToDenied": "أضف إلى قائمة المرفوض",
   "ui.permission.rule.removeFromDenied": "أزل من قائمة المرفوض",
+  "ui.permission.rule.fromConfig": "تتم الإدارة بواسطة ملف تكوين",
   "ui.permission.toolLabel.read": "قراءة",
   "ui.permission.toolLabel.edit": "تعديل",
   "ui.permission.toolLabel.write": "كتابة",
@@ -440,6 +445,8 @@ export const dict = {
   "settings.providers.section.popular": "الموفرون الشائعون",
   "settings.providers.select.placeholder": "اختر موفرًا...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "تقيّد مؤسستك استخدام بيانات الاعتماد المحلية للاستدلال. اختر نموذجًا من مؤسستك لهذا السياق.",
   "settings.providers.tag.environment": "البيئة",
   "settings.providers.tag.config": "التكوين",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -630,6 +637,7 @@ export const dict = {
   "deviceAuth.status.waiting": "في انتظار التفويض...",
   "deviceAuth.status.success": "تم تسجيل الدخول بنجاح!",
   "deviceAuth.status.failed": "فشل تسجيل الدخول",
+  "deviceAuth.error.rateLimited": "محاولات تسجيل الدخول كثيرة جدًا. يُرجى الانتظار {{delay}} قبل إعادة المحاولة.",
   "deviceAuth.error.detailsTitle": "تفاصيل خطأ تسجيل الدخول",
   "deviceAuth.status.cancelled": "تم إلغاء تسجيل الدخول",
   "deviceAuth.action.tryAgain": "حاول مرة أخرى",
@@ -643,7 +651,16 @@ export const dict = {
 
   "profile.title": "الملف الشخصي",
   "profile.notLoggedIn": "لم يتم تسجيل الدخول",
+  "profile.expired": "انتهت صلاحية تسجيل دخولك إلى Kilo أو تم إلغاؤه. سجّل الدخول مرة أخرى للمتابعة.",
+  "profile.unavailable": "تعذّر تحميل ملفك الشخصي في Kilo. قد يتعذّر الوصول إلى Kilo حاليًا.",
+  "profile.stale": "تعذّر تحديث ملفك الشخصي. يتم عرض آخر بيانات تم تحميلها.",
   "profile.action.login": "تسجيل الدخول باستخدام Kilo Code",
+  "profile.reconnect.confirm.title": "هل هذا حساب Kilo الخاص بك؟",
+  "profile.reconnect.confirm.description":
+    "تعذّر على Kilo التحقق من الحساب المحفوظ على هذا الجهاز، لذا تحقق من الحساب الذي سجّلت الدخول به. الموافقة تحافظ على الحساب نفسه.",
+  "profile.reconnect.confirm.account": "إعادة التوصيل باسم {account}",
+  "profile.reconnect.cancel": "إلغاء",
+  "deviceAuth.title.reconnect": "جارٍ إعادة توصيل حساب Kilo",
   "profile.balance.title": "الرصيد",
   "profile.balance.refresh": "تحديث الرصيد",
   "profile.usage.title": "الخطط والاستخدام",
@@ -703,9 +720,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "اجعل البحث على الويب متاحًا لنماذج جميع المزوّدين.",
   "settings.checkpoints.title": "نقاط التحقق",
   "settings.display.title": "العرض",
-  "settings.autocomplete.title": "الإكمال التلقائي",
-  "settings.autocomplete.model.title": "نموذج الإكمال التلقائي",
-  "settings.autocomplete.model.description": "حدد النموذج المستخدم لإكمال الكود المضمن (inline completions)",
   "settings.notifications.title": "الإشعارات",
   "settings.context.title": "السياق",
   "settings.indexing.title": "الفهرسة",
@@ -792,6 +806,7 @@ export const dict = {
   "session.costAlert.continue": "متابعة",
   "session.costAlert.question":
     "تجاوزت هذه الجلسة للتو حد التنبيه لكل جلسة البالغ {{limit}} وبلغت تكلفتها {{cost}}. هل تريد المتابعة؟",
+  "session.costAlert.question.hidden": "بلغت تكلفة هذه الجلسة حد التنبيه. هل تريد المتابعة؟",
   "session.costAlert.stop": "إيقاف",
 
   "ui.sessionTurn.cancel": "إلغاء",
@@ -800,6 +815,8 @@ export const dict = {
 
   "dialog.model.noProviders": "لا يوجد موفرون",
   "dialog.model.unavailable": "نماذج Kilo غير متاحة",
+  "dialog.model.selectedUnavailable": "{{model}} ({{provider}}) غير متاح. أعد الاتصال بالموفر أو اختر نموذجًا آخر.",
+  "dialog.model.loadFailed": "تعذّر تحميل الموفرين لهذا المشروع.",
 
   "prompt.placeholder.connecting": "جارٍ الاتصال بالخادم...",
   "prompt.placeholder.error": "فشل الاتصال. تحقق من لوحة الإخراج أو أعد تشغيل الإضافة.",
@@ -847,8 +864,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetry",
   "settings.aboutKiloCode.telemetry.description":
-    'يتم التحكم في Telemetry بواسطة إعداد Telemetry المدمج في VS Code. لتعطيله، انتقل إلى الإعدادات > Telemetry > Telemetry Level واضبطه على "off". أعد تشغيل VS Code لتطبيق التغيير.',
-  "settings.aboutKiloCode.telemetry.openSettings": "فتح إعدادات Telemetry",
+    "استخدم هذا المفتاح لتغيير إعداد القياس عن بُعد في Kilo. يظل القياس عن بُعد معطّلًا إذا عطّله VS Code أو عطّلته بيئة التشغيل.",
+  "settings.aboutKiloCode.telemetry.toggle": "تفعيل القياس عن بُعد",
+  "settings.aboutKiloCode.telemetry.saveFailed": "تعذّر تحديث إعداد القياس عن بُعد",
 
   "settings.agentBehaviour.subtab.agents": "الوكلاء",
   "settings.agentBehaviour.subtab.mcpServers": "خوادم MCP",
@@ -872,13 +890,6 @@ export const dict = {
 
   "common.add": "إضافة",
 
-  "settings.autocomplete.autoTrigger.title": "تمكين الإكمال التلقائي المضمّن",
-  "settings.autocomplete.autoTrigger.description": "عرض اقتراحات الإكمال المضمّن تلقائياً أثناء الكتابة",
-  "settings.autocomplete.smartKeybinding.title": "تمكين اختصار المهمة المضمّنة الذكي",
-  "settings.autocomplete.smartKeybinding.description": "استخدام اختصار ذكي لتشغيل المهام المضمّنة",
-  "settings.autocomplete.chatAutocomplete.title": "تمكين الإكمال التلقائي للدردشة",
-  "settings.autocomplete.chatAutocomplete.description": "عرض اقتراحات الإكمال التلقائي في مربع الدردشة",
-  "settings.autocomplete.modelsHint": "لاختيار النموذج المستخدم للإكمال التلقائي، راجع إعدادات النماذج.",
   "settings.notifications.sounds": "أصوات",
   "settings.notifications.enable.title": "تمكين الإشعارات الصوتية",
   "settings.notifications.enable.description": "تشغيل أصوات عند اكتمال الجلسات أو حدوث خطأ أو الحاجة إلى ردّك",
@@ -1299,7 +1310,17 @@ export const dict = {
   "settings.providers.notSet": "غير محدد (استخدام الافتراضي)",
   "dialog.model.notSet": "غير محدد",
   "profile.personalAccount": "حساب شخصي",
+  "profile.policyOrganization": "سياسة المؤسسة",
+  "profile.policyOrganization.hint":
+    "تحدد المؤسسة المختارة السياسة المطبّقة محليًا والنماذج المتاحة في Kilo Gateway. يستخدم Kilo Gateway هذه المؤسسة للطلبات والفوترة. يبقى السجل المستضاف دون تغيير.",
+  "profile.policyOrganization.switchFailed": "تعذّر تأكيد تغيير سياسة المؤسسة.",
+  "profile.policyOrganization.denied": "لم تتم الموافقة على تغيير سياسة المؤسسة في متصفحك.",
+  "profile.policyOrganization.expired": "انتهت مهلة الموافقة في المتصفح. حاول تغيير سياسة المؤسسة مرة أخرى.",
+  "profile.policyOrganization.accountMismatch":
+    "وافِق على التغيير في متصفحك باستخدام حساب Kilo نفسه الذي تستخدمه في VS Code.",
   "profile.switchingAccount": "جارٍ تبديل الحساب…",
+  "profile.unavailableAccount": "حساب غير متاح",
+  "profile.switchFailed": "تعذّر تأكيد تبديل الحساب.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ar.ts
 
@@ -1385,6 +1406,9 @@ export const dict = {
   "settings.saveBar.cancel": "إلغاء",
   "settings.saveBar.saving": "جارٍ الحفظ…",
   "settings.saveBar.saveFailed": "تعذر حفظ الإعدادات",
+  "settings.saveBar.dismissError": "رفض",
+  "settings.saveBar.unconfirmedWrite": "لم يؤكد مضيف الإضافة «{{name}}».",
+  "settings.saveBar.unconfirmedSave": "لم يؤكد مضيف الإضافة عملية الحفظ. حاول مرة أخرى.",
   "notifications.action.next": "التالي",
   "notifications.action.close": "إغلاق",
   "notifications.action.tryModel": "جرّب {{model}}",

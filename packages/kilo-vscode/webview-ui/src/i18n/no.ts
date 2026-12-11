@@ -232,6 +232,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatisk godkjenning er deaktivert. Klikk for å godkjenne tillatelsesforespørsler automatisk.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-eskaleringsforespørsler er alltid ekskludert.",
+  "prompt.action.autoApprove.managed":
+    "Organisasjonen din krever manuell godkjenning. Den lagrede innstillingen din er uendret.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatisk godkjenning er ikke tilgjengelig før reglene for tillatelser kan bekreftes.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Organisasjonen din tillater ikke ubegrenset modus.",
   "prompt.action.indexing": "Indekseringsinnstillinger",
   "prompt.action.enhanceDescription":
     "Knappen 'Forbedre prompt' hjelper med å forbedre forespørselen din ved å gi ekstra kontekst, avklaring eller omformulering. Prøv å skrive en forespørsel her og klikk på knappen igjen for å se hvordan det fungerer.",
@@ -311,6 +316,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dette kjører hele kommandoen uten begrensninger for filsystem og nettverk, kun for denne kommandoen. Git må skrive til .git, som er skrivebeskyttet i sandkassen og ligger utenfor arbeidstreet i et koblet worktree. Bash-tillatelsesregler og automatisk godkjenning godkjenner aldri denne forespørselen automatisk.",
   "ui.permission.manageAutoApprove": "Administrer regler for automatisk godkjenning",
+  "ui.permission.managedApproval": "Organisasjonen din krever engangsgodkjenning for denne handlingen.",
   "ui.permission.reject": "Avvis",
   "ui.permission.feedbackPlaceholder": "Fortell Kilo hva den skal gjøre annerledes",
   "ui.permission.feedbackHint": "Enter for å avvise, Esc for å avbryte",
@@ -320,6 +326,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Fjern fra tillatt-listen",
   "ui.permission.rule.addToDenied": "Legg til i blokkert-listen",
   "ui.permission.rule.removeFromDenied": "Fjern fra blokkert-listen",
+  "ui.permission.rule.fromConfig": "Styrt av en konfigurasjonsfil",
   "ui.permission.toolLabel.read": "Les",
   "ui.permission.toolLabel.edit": "Rediger",
   "ui.permission.toolLabel.write": "Skriv",
@@ -454,6 +461,8 @@ export const dict = {
   "settings.providers.section.popular": "Populære leverandører",
   "settings.providers.select.placeholder": "Velg leverandør...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Organisasjonen din begrenser bruken av lokale autentiseringsopplysninger for inferens. Velg en modell fra organisasjonen din for denne konteksten.",
   "settings.providers.tag.environment": "Miljø",
   "settings.providers.tag.config": "Konfigurasjon",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -646,6 +655,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Venter på autorisasjon...",
   "deviceAuth.status.success": "Pålogging vellykket!",
   "deviceAuth.status.failed": "Pålogging mislyktes",
+  "deviceAuth.error.rateLimited": "For mange påloggingsforsøk. Prøv igjen om {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detaljer om påloggingsfeil",
   "deviceAuth.status.cancelled": "Pålogging avbrutt",
   "deviceAuth.action.tryAgain": "Prøv igjen",
@@ -659,7 +669,16 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Ikke pålogget",
+  "profile.expired": "Kilo-påloggingen din har utløpt eller blitt tilbakekalt. Logg på igjen for å fortsette.",
+  "profile.unavailable": "Kunne ikke laste inn Kilo-profilen din. Kilo er kanskje ikke tilgjengelig akkurat nå.",
+  "profile.stale": "Kunne ikke oppdatere profilen din. Viser de sist innlastede opplysningene.",
   "profile.action.login": "Logg inn med Kilo Code",
+  "profile.reconnect.confirm.title": "Er dette Kilo-kontoen din?",
+  "profile.reconnect.confirm.description":
+    "Kilo kunne ikke bekrefte kontoen som er lagret på denne enheten, og kontrollerte derfor kontoen du logget inn med. Godkjenning beholder samme konto.",
+  "profile.reconnect.confirm.account": "Koble til på nytt som {account}",
+  "profile.reconnect.cancel": "Avbryt",
+  "deviceAuth.title.reconnect": "Kobler til Kilo-kontoen din på nytt",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Oppdater saldo",
   "profile.usage.title": "Abonnementer og forbruk",
@@ -719,9 +738,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gjør nettsøk tilgjengelig for modeller fra alle leverandører.",
   "settings.checkpoints.title": "Kontrollpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofullfør",
-  "settings.autocomplete.model.title": "Autocomplete-modell",
-  "settings.autocomplete.model.description": "Velg modellen som brukes for inline kodefullføring",
   "settings.notifications.title": "Varslinger",
   "settings.context.title": "Kontekst",
 
@@ -771,6 +787,7 @@ export const dict = {
   "session.costAlert.continue": "Fortsett",
   "session.costAlert.question":
     "Denne økten gikk nettopp over varselgrensen per økt på {{limit}} og koster {{cost}}. Fortsette?",
+  "session.costAlert.question.hidden": "Kostnaden for denne økten har nådd varselgrensen. Fortsette?",
   "session.costAlert.stop": "Stopp",
 
   "ui.sessionTurn.cancel": "Avbryt",
@@ -779,6 +796,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Ingen leverandører",
   "dialog.model.unavailable": "Kilo-modeller er utilgjengelige",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) er utilgjengelig. Koble til leverandøren på nytt, eller velg en annen modell.",
+  "dialog.model.loadFailed": "Kunne ikke laste inn leverandører for dette prosjektet.",
 
   "prompt.placeholder.connecting": "Kobler til server...",
   "prompt.placeholder.error": "Tilkobling mislyktes. Sjekk utdatapanelet eller start utvidelsen på nytt.",
@@ -829,8 +849,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetri",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetri styres av den innebygde telemetri-innstillingen i VS Code. For å deaktivere den, gå til Innstillinger > Telemetry > Telemetry Level og sett den til "off". Start VS Code på nytt for å ta i bruk endringen.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Åpne innstillinger for telemetri",
+    "Bruk denne bryteren til å endre telemetriinnstillingen din i Kilo. Telemetri forblir av hvis VS Code eller miljøet slår den av.",
+  "settings.aboutKiloCode.telemetry.toggle": "Slå på telemetri",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Kunne ikke oppdatere telemetriinnstillingen",
 
   "settings.agentBehaviour.subtab.agents": "Agenter",
   "settings.agentBehaviour.subtab.mcpServers": "MCP-servere",
@@ -855,14 +876,6 @@ export const dict = {
 
   "common.add": "Legg til",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk innebygd fullføring",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk innebygde fullføringsforslag ved skriving",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart innebygd oppgavetastbinding",
-  "settings.autocomplete.smartKeybinding.description": "Bruk en smart tastbinding for å utløse innebygde oppgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofullføring",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofullføringsforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For å velge hvilken modell som brukes til autofullføring, se Modellinnstillinger.",
   "settings.notifications.sounds": "Lyder",
   "settings.notifications.enable.title": "Aktiver lydvarsler",
   "settings.notifications.enable.description":
@@ -1332,7 +1345,19 @@ export const dict = {
   "settings.providers.notSet": "Ikke angitt (bruk serverstandard)",
   "dialog.model.notSet": "Ikke angitt",
   "profile.personalAccount": "Personlig konto",
+  "profile.policyOrganization": "Organisasjonens retningslinjer",
+  "profile.policyOrganization.hint":
+    "Den valgte organisasjonen bestemmer hvilke retningslinjer som gjelder lokalt, og hvilke modeller som er tilgjengelige i Kilo Gateway. Kilo Gateway bruker denne organisasjonen for forespørsler og fakturering. Historikken i skyen endres ikke.",
+  "profile.policyOrganization.switchFailed": "Kunne ikke bekrefte endringen av organisasjonens retningslinjer.",
+  "profile.policyOrganization.denied":
+    "Endringen av organisasjonens retningslinjer ble ikke godkjent i nettleseren din.",
+  "profile.policyOrganization.expired":
+    "Fristen for å godkjenne i nettleseren er utløpt. Prøv å endre organisasjonens retningslinjer på nytt.",
+  "profile.policyOrganization.accountMismatch":
+    "Godkjenn endringen i nettleseren med den samme Kilo-kontoen som i VS Code.",
   "profile.switchingAccount": "Bytter konto…",
+  "profile.unavailableAccount": "Utilgjengelig konto",
+  "profile.switchFailed": "Kunne ikke bekrefte kontobytte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/no.ts
 
   "question.summary": "{{n}} av {{total}} spørsmål",
@@ -1415,6 +1440,9 @@ export const dict = {
   "settings.saveBar.cancel": "Avbryt",
   "settings.saveBar.saving": "Lagrer…",
   "settings.saveBar.saveFailed": "Kunne ikke lagre innstillinger",
+  "settings.saveBar.dismissError": "Avvis",
+  "settings.saveBar.unconfirmedWrite": "«{{name}}» ble ikke bekreftet av utvidelsesverten.",
+  "settings.saveBar.unconfirmedSave": "Lagringen ble ikke bekreftet av utvidelsesverten. Prøv igjen.",
   "notifications.action.next": "Neste",
   "notifications.action.close": "Lukk",
   "notifications.action.tryModel": "Prøv {{model}}",

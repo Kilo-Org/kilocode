@@ -6,14 +6,17 @@ import { useSDK } from "@tui/context/sdk"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogConfirm } from "@tui/ui/dialog-confirm"
 import { createSimpleContext } from "@tui/context/helper"
+import { SessionVisibilityProvider, useSessionDollars } from "@tui/kilocode/session-visibility"
+import type { ParentProps } from "solid-js"
 
-export const { use: useNudge, provider: NudgeProvider } = createSimpleContext({
+export const { use: useNudge, provider: Provider } = createSimpleContext({
   name: "Nudge",
   init: () => {
     const sync = useSync()
     const event = useEvent()
     const sdk = useSDK()
     const dialog = useDialog()
+    const dollars = useSessionDollars()
 
     const nudge = new MaxCostNudge()
     const seeded = new Set<string>()
@@ -42,14 +45,28 @@ export const { use: useNudge, provider: NudgeProvider } = createSimpleContext({
     }
 
     function showCostAlert(sid: string, limit: number, cost: number) {
-      const message = `This session just went above your ${MaxCostNudge.formatCost(
-        limit,
-      )} alert threshold and cost ${MaxCostNudge.formatCost(cost)}. Keep going?`
-      void DialogConfirm.show(dialog, "Session Cost Alert", message, "Stop").then((result) => {
+      const result = Promise.withResolvers<boolean | undefined>()
+      dialog.replace(
+        () => (
+          <DialogConfirm
+            title="Session Cost Alert"
+            message={
+              dollars(sid)
+                ? `This session just went above your ${MaxCostNudge.formatCost(limit)} alert threshold and cost ${MaxCostNudge.formatCost(cost)}. Keep going?`
+                : "This session went above your cost alert threshold. Keep going?"
+            }
+            label="Stop"
+            onConfirm={() => result.resolve(true)}
+            onCancel={() => result.resolve(false)}
+          />
+        ),
+        () => result.resolve(undefined),
+      )
+      void result.promise.then((result) => {
         // Dismissed via Esc/outside-click: snooze for this run (stays in #alerted) without
         // acking, so the alert re-appears on the next run rather than nagging mid-run.
         if (result === undefined) return
-        const choice: MaxCostChoice = result === false ? "stop" : "continue"
+        const choice: MaxCostChoice = result ? "continue" : "stop"
         nudge.resolve(sid, choice, limit)
         if (choice === "stop") abort(sid)
       })
@@ -100,14 +117,15 @@ export const { use: useNudge, provider: NudgeProvider } = createSimpleContext({
         return { limit: 0, cost: info.cost }
       }
       nudge.setLimit(limit)
-      const total = sid ? cost(sid) : 0
+      const total = sid ? cost(sid) : undefined
       if (sid) check(sid)
-      return { limit, cost: total }
+      return { limit, cost: dollars(sid) ? total : undefined }
     }
 
     function clearLimit(sid: string | undefined) {
       nudge.setLimit(undefined)
-      return { cost: sid ? cost(sid) : 0 }
+      const total = sid ? cost(sid) : undefined
+      return { cost: dollars(sid) ? total : undefined }
     }
 
     function formatCost(value: number) {
@@ -121,3 +139,11 @@ export const { use: useNudge, provider: NudgeProvider } = createSimpleContext({
     }
   },
 })
+
+export function NudgeProvider(props: ParentProps) {
+  return (
+    <SessionVisibilityProvider>
+      <Provider>{props.children}</Provider>
+    </SessionVisibilityProvider>
+  )
+}

@@ -60,7 +60,7 @@
       "drizzle-orm": "1.0.0-rc.2",
       "effect": "4.0.0-beta.83",
       "ai": "6.0.235",
-      "cross-spawn": "7.0.6",
+      "cross-spawn": "7.1.0",
       "hono": "4.13.18",
       "hono-openapi": "1.1.2",
       "ipaddr.js": "2.4.0",
@@ -149,6 +149,7 @@
   "overrides": {
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
+    "cross-spawn": "7.1.0",
     "effect": "catalog:",
     "@effect/platform-node-shared": "4.0.0-beta.74",
     "path-to-regexp": ">=8.4.0",
@@ -330,6 +331,6 @@
     "@ai-sdk/groq@3.0.45": "patches/@ai-sdk%2Fgroq@3.0.45.patch",
     "babel-plugin-module-resolver@5.0.2": "patches/babel-plugin-module-resolver@5.0.2.patch"
   },
-  "version": "7.8.30",
+  "version": "7.8.44",
   "peerDependencies": {}
 }

@@ -23,7 +23,7 @@ import { DiffVirtualProvider } from "../DiffVirtualProvider"
 import { buildWebviewHtml } from "../utils"
 import { openFileInEditor, getWorkspaceRoot } from "../review-utils"
 import { isWebLink } from "../browser-links"
-import { TelemetryProxy, type TelemetryEventName } from "../services/telemetry"
+import { TelemetryProxy } from "../services/telemetry"
 import type { AutoApproveController } from "../commands/toggle-auto-approve"
 import type { RemoteStatusService } from "../services/RemoteStatusService"
 import type { CaffeinationService } from "../services/caffeination"
@@ -560,8 +560,13 @@ export class VscodeHost implements Host {
     return vscode.env.clipboard.readText()
   }
 
-  capture(event: string, properties?: Record<string, unknown>): void {
-    TelemetryProxy.capture(event as TelemetryEventName, properties)
+  capture(
+    event: string,
+    properties?: Record<string, unknown>,
+    target?: Pick<Session, "id" | "directory" | "workspaceID">,
+  ): void {
+    const route = target && { sessionID: target.id, directory: target.directory, workspace: target.workspaceID }
+    TelemetryProxy.capture(event, properties, route)
   }
 
   openExternal(url: string): void {

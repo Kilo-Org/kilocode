@@ -53,6 +53,14 @@ export class ServerManager {
   ) {}
 
   /**
+   * The live CLI process, or null before start and after exit. Its identity is stable while one process serves and
+   * changes only when a replacement process starts.
+   */
+  getInstance(): ServerInstance | null {
+    return this.instance
+  }
+
+  /**
    * Get or start the server instance
    */
   async getServer(): Promise<ServerInstance> {
@@ -96,19 +104,18 @@ export class ServerManager {
     console.log("[Kilo New] ServerManager: 📄 CLI mode (octal):", (stat.mode & 0o777).toString(8))
 
     const extraEnv = await this.env?.()
+    const folders = vscode.workspace.workspaceFolders
+    const spawnCwd = resolveServerCwd(folders, this.context.globalStorageUri.fsPath)
+    ensureServerCwd(spawnCwd)
+    const inheritedEnv = { ...process.env, ...extraEnv }
     return new Promise((resolve, reject) => {
       console.log("[Kilo New] ServerManager: 🎬 Spawning CLI process:", cliPath, ["serve", "--port", "0"])
       const cfg = vscode.workspace.getConfiguration("kilo-code.new")
       const claudeCompat = cfg.get<boolean>("claudeCodeCompat", false)
       const claudeMigration = resolveClaudeMigrationEnv(
-        { ...process.env, ...(extraEnv ?? {}) },
+        inheritedEnv,
         cfg.get<boolean>("experimental.claudeMigration", false),
       )
-      // Pin cwd so the CLI doesn't inherit the extension host's cwd ("/" under F5 debug)
-      // or "$HOME" in empty VS Code windows.
-      const folders = vscode.workspace.workspaceFolders
-      const spawnCwd = resolveServerCwd(folders, this.context.globalStorageUri.fsPath)
-      ensureServerCwd(spawnCwd)
       const indexingEnv = resolveIndexingEnv(folders)
       const localCli =
         this.context.extensionMode === vscode.ExtensionMode.Development ||
@@ -154,7 +161,6 @@ export class ServerManager {
           KILO_ENABLE_QUESTION_TOOL: "true",
           KILOCODE_FEATURE: "vscode-extension",
           ...indexingEnv,
-          KILO_TELEMETRY_LEVEL: vscode.env.isTelemetryEnabled ? "all" : "off",
           KILO_APP_NAME: "kilo-code",
           KILO_EDITOR_NAME: vscode.env.appName,
           KILO_PLATFORM: "vscode",
@@ -167,6 +173,8 @@ export class ServerManager {
           ...resolveTreeSitterEnv(this.context.extensionPath),
           ...bwrapEnv,
           ...extraEnv,
+          KILO_CLI_TOKEN_ISSUER: undefined,
+          KILO_TELEMETRY_HOST_DISABLED: vscode.env.isTelemetryEnabled ? "0" : "1",
           KILO_EXPERIMENTAL_CLAUDE_MIGRATION: claudeMigration,
         },
         stdio: ["ignore", "pipe", "pipe"],

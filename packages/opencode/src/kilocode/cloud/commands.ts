@@ -1,26 +1,27 @@
 import { CliError, fail } from "@/cli/effect-cmd"
-import { Effect, Layer, Redacted } from "effect"
+import { Effect } from "effect"
 import { CloudAuth } from "./auth"
-import { CloudCatalog } from "./catalog"
-import { ControlTokenError, createControlTokenClient } from "./control-token"
+import { createClient, type Interface as AgentClient } from "./client"
 import {
   CloudAgentSessionIdSchema,
+  HostedSessionIdSchema,
   MessageIdSchema,
   PromptSchema,
   projectStatus,
   resultExitCode,
   type AgentResultExitCode,
+  type AgentSendRequest,
   type AgentStartRequest,
   type AgentStartResponse,
-  type GetMessageResultInput,
+  type GetHostedTurnResultInput,
+  type GetHostedTurnResultOutput,
+  type MessageResult,
 } from "./contracts"
 import { CloudDefaults } from "./defaults"
 import { CloudError } from "./errors"
-import { resolveCloudAgentOrigin, resolveWebAppOrigin, type ServiceOrigin } from "./origin"
+import type { ServiceOrigin } from "./origin"
 import { CloudRepository } from "./repository"
-import { createStreamTicketClient, type StreamTicketClient } from "./stream-ticket"
-import { createCloudAgentClient, type AgentClient } from "./trpc"
-import { streamAgentEvents, type StreamAgentEventsOptions } from "./websocket-stream"
+import { streamManagedEvents, type Options as StreamOptions } from "./stream"
 
 export namespace CloudCommands {
   export interface StartInput {
@@ -31,6 +32,7 @@ export namespace CloudCommands {
     readonly branch?: string
     readonly model?: string
     readonly mode?: string
+    /** An explicitly selected organization is refused; it never falls back to the personal account. */
     readonly orgID?: string
     readonly stream?: boolean
   }
@@ -42,35 +44,37 @@ export namespace CloudCommands {
 
   export interface LookupInput {
     readonly sessionID: string
-    readonly messageID: string
+    /** Exact turn to read; without it the latest durably submitted turn is read. */
+    readonly messageID?: string
   }
 
-  export interface ClientOptions {
+  export type ClientFactory = (options: {
     readonly origin: ServiceOrigin
-    readonly apiKey: string
-  }
-
-  export type ClientFactory = (options: ClientOptions) => AgentClient
+    readonly auth: CloudAuth.Hosted
+  }) => AgentClient
 
   export interface Deps {
     readonly env?: CloudAuth.Environment
+    readonly account?: CloudAuth.LoadHostedAccount
     readonly make?: ClientFactory
     readonly write?: (text: string) => unknown
     readonly exit?: (code: AgentResultExitCode) => unknown
-    readonly createStreamTicketClient?: (options: {
-      readonly origin: ServiceOrigin
-      readonly apiKey: string
-    }) => StreamTicketClient
-    readonly streamAgentEvents?: (options: StreamAgentEventsOptions) => Promise<void>
+    readonly stream?: (options: StreamOptions) => Effect.Effect<void, CloudError | CloudAuth.ResolutionError>
+    /** Model and mode resolution seams; tests provide the managed catalog without a sign-in. */
+    readonly defaults?: CloudDefaults.Deps
   }
 
-  const factory: ClientFactory = (options) => createCloudAgentClient(options)
+  export interface LookupResult {
+    readonly cloudAgentSessionId: string
+    readonly turn: MessageResult | null
+  }
+
+  const factory: ClientFactory = (options) => createClient(options)
 
   function diagnostic(error: unknown) {
     if (error instanceof CliError) return error.message
     if (error instanceof CloudError) return error.message
     if (error instanceof CloudAuth.ResolutionError) return error.message
-    if (error instanceof CloudCatalog.CatalogError) return error.message
     if (error instanceof CloudDefaults.ResolutionError) return error.message
     if (error instanceof CloudRepository.InvalidRepositoryError) return error.message
     if (error instanceof CloudRepository.InvalidBranchError) return error.message
@@ -126,53 +130,21 @@ export namespace CloudCommands {
     )
   }
 
-  function attempt<A>(run: () => Promise<A>) {
-    return Effect.tryPromise({
-      try: run,
-      catch: (error) => (error instanceof CloudError ? error : new CloudError("Cloud Agent request failed")),
+  const origin = (target: "worker" | "web", env: CloudAuth.Environment) =>
+    Effect.try({
+      try: () => CloudAuth.hostedOrigin(target, env),
+      catch: (error) => CloudAuth.hostedFailure(error),
     })
-  }
 
-  const auth = Effect.fn("CloudCommands.auth")(function* (deps: Deps) {
+  const auth = Effect.fn("CloudCommands.auth")(function* (deps: Deps, orgID?: string) {
     const env = deps.env ?? process.env
-    return yield* CloudAuth.token({ KILO_API_KEY: env.KILO_API_KEY })
+    return yield* CloudAuth.hosted({ ...(orgID === undefined ? {} : { orgID }), env }, deps.account)
   })
 
-  function client(token: CloudAuth.Resolved["token"], deps: Deps, organizationID?: string) {
-    return Effect.tryPromise({
-      try: async () => {
-        const env = deps.env ?? process.env
-        const origin = resolveCloudAgentOrigin(env)
-        const control = await createControlTokenClient().exchange({
-          source: token,
-          organizationID,
-          issuer: resolveWebAppOrigin(env),
-          worker: origin,
-        })
-        return (deps.make ?? factory)({ origin, apiKey: Redacted.value(control.token) })
-      },
-      catch: (error) =>
-        error instanceof CloudError
-          ? error
-          : new CloudError(error instanceof ControlTokenError ? error.message : "Cloud Agent client setup failed"),
-    })
-  }
-
-  const lookup = Effect.fn("CloudCommands.lookup")(function* (input: LookupInput, deps: Deps) {
-    if (!CloudAgentSessionIdSchema.safeParse(input.sessionID).success) {
-      return yield* fail("Cloud Agent session ID is invalid")
-    }
-    if (!MessageIdSchema.safeParse(input.messageID).success) {
-      return yield* fail("Cloud Agent message ID is invalid")
-    }
-
-    const token = yield* auth(deps)
-    const agent = yield* client(token, deps)
-    const request = {
-      cloudAgentSessionId: input.sessionID,
-      messageId: input.messageID,
-    } satisfies GetMessageResultInput
-    return yield* attempt(() => agent.getMessageResult(request))
+  const client = Effect.fn("CloudCommands.client")(function* (hosted: CloudAuth.Hosted, deps: Deps) {
+    const env = deps.env ?? process.env
+    const base = yield* origin("worker", env)
+    return (deps.make ?? factory)({ origin: base, auth: hosted })
   })
 
   export const start = Effect.fn("CloudCommands.start")(function* (input: StartInput, deps: Deps = {}) {
@@ -180,49 +152,67 @@ export namespace CloudCommands {
       Effect.gen(function* () {
         if (!PromptSchema.safeParse(input.prompt).success) return yield* fail("Cloud Agent prompt is invalid")
 
-        const env = deps.env ?? process.env
-        const defaults = yield* CloudDefaults.resolve({
-          env,
-          ...(input.mode === undefined ? {} : { mode: input.mode }),
-          ...(input.model === undefined ? {} : { model: input.model }),
-          ...(input.orgID === undefined ? {} : { orgID: input.orgID }),
-        }).pipe(Effect.provide(Layer.mergeAll(CloudDefaults.modelStateLayer, CloudCatalog.layer({ env }))))
+        const hosted = yield* auth(deps, input.orgID)
+        const defaults = yield* CloudDefaults.resolve(
+          {
+            ...(input.mode === undefined ? {} : { mode: input.mode }),
+            ...(input.model === undefined ? {} : { model: input.model }),
+          },
+          { env: deps.env ?? process.env, ...deps.defaults },
+        )
         const repository = yield* CloudRepository.resolve({
           cwd: input.cwd ?? process.cwd(),
           ...(input.repo === undefined ? {} : { repo: input.repo }),
           ...(input.repoType === undefined ? {} : { type: input.repoType }),
           ...(input.branch === undefined ? {} : { branch: input.branch }),
         })
-        const agent = yield* client(defaults.token, deps, defaults.organizationID)
+        const agent = yield* client(hosted, deps)
         const request = {
           message: { prompt: input.prompt },
           agent: { mode: defaults.mode, model: defaults.model },
           repository,
-          options: {
-            createdOnPlatform: "kilo-cli",
-            ...(defaults.organizationID ? { kilocodeOrganizationId: defaults.organizationID } : {}),
-          },
+          options: { createdOnPlatform: "kilo-cli" },
         } satisfies AgentStartRequest
-        const result = yield* attempt(() => agent.start(request))
+        const result = yield* agent.start(request)
         yield* print({ ...result, streamUrl: undefined }, deps, "start")
         if (input.stream) {
-          yield* Effect.gen(function* () {
-            const streamUrl = yield* resolveStreamUrl(result, defaults, env, deps)
-            yield* Effect.tryPromise({
-              try: () =>
-                (deps.streamAgentEvents ?? streamAgentEvents)({
-                  streamUrl,
-                  origin: resolveCloudAgentOrigin(env),
-                  writeLine: (line) => writeLine(line, deps),
-                  WebSocket: globalThis.WebSocket,
-                }),
-              catch: (error) => (error instanceof CloudError ? error : new CloudError("Cloud Agent stream failed")),
-            })
-          }).pipe(Effect.catch((error) => notice(error, deps)))
+          yield* follow(result, hosted, agent, deps)
         }
         return result
       }),
     )
+  })
+
+  const follow = Effect.fn("CloudCommands.follow")(function* (
+    result: AgentStartResponse,
+    hosted: CloudAuth.Hosted,
+    agent: AgentClient,
+    deps: Deps,
+  ) {
+    return yield* Effect.gen(function* () {
+      const env = deps.env ?? process.env
+      const base = yield* origin("worker", env)
+      const terminal = () =>
+        Effect.runPromise(
+          agent.getHostedTurnResult({ sessionId: result.kiloSessionId, messageId: result.messageId }).pipe(
+            Effect.map(
+              (output) =>
+                output.turn !== null &&
+                (output.turn.status === "completed" ||
+                  output.turn.status === "failed" ||
+                  output.turn.status === "interrupted"),
+            ),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+        )
+      yield* (deps.stream ?? streamManagedEvents)({
+        origin: base,
+        auth: hosted,
+        sessionID: result.kiloSessionId,
+        writeLine: (line) => writeLine(line, deps),
+        terminal,
+      })
+    }).pipe(Effect.catch((error) => notice(error, deps)))
   })
 
   export const send = Effect.fn("CloudCommands.send")(function* (input: SendInput, deps: Deps = {}) {
@@ -233,24 +223,41 @@ export namespace CloudCommands {
         }
         if (!PromptSchema.safeParse(input.prompt).success) return yield* fail("Cloud Agent prompt is invalid")
 
-        const token = yield* auth(deps)
-        const agent = yield* client(token, deps)
-        const result = yield* attempt(() =>
-          agent.send({
-            cloudAgentSessionId: input.sessionID,
-            message: { prompt: input.prompt },
-          }),
-        )
+        const hosted = yield* auth(deps)
+        const agent = yield* client(hosted, deps)
+        const request = {
+          cloudAgentSessionId: input.sessionID,
+          message: { prompt: input.prompt },
+        } satisfies AgentSendRequest
+        const result = yield* agent.send(request)
         yield* print({ ...result, streamUrl: undefined }, deps, "send")
         return result
       }),
     )
   })
 
+  const lookup = Effect.fn("CloudCommands.lookup")(function* (input: LookupInput, deps: Deps) {
+    if (!HostedSessionIdSchema.safeParse(input.sessionID).success) {
+      return yield* fail("Cloud Agent session ID is invalid")
+    }
+    if (input.messageID !== undefined && !MessageIdSchema.safeParse(input.messageID).success) {
+      return yield* fail("Cloud Agent message ID is invalid")
+    }
+
+    const hosted = yield* auth(deps)
+    const agent = yield* client(hosted, deps)
+    const request: GetHostedTurnResultInput = {
+      sessionId: input.sessionID,
+      ...(input.messageID === undefined ? {} : { messageId: input.messageID }),
+    }
+    return yield* agent.getHostedTurnResult(request)
+  })
+
   export const status = Effect.fn("CloudCommands.status")(function* (input: LookupInput, deps: Deps = {}) {
     return yield* clean(
       Effect.gen(function* () {
-        const result = projectStatus(yield* lookup(input, deps))
+        const output = yield* lookup(input, deps)
+        const result = view(output)
         yield* print(result, deps)
         return result
       }),
@@ -260,46 +267,19 @@ export namespace CloudCommands {
   export const result = Effect.fn("CloudCommands.result")(function* (input: LookupInput, deps: Deps = {}) {
     return yield* clean(
       Effect.gen(function* () {
-        const result = yield* lookup(input, deps)
-        const code = resultExitCode(result.status)
-        yield* print(result, deps)
+        const output = yield* lookup(input, deps)
+        const code = resultExitCode(output.turn?.status ?? "queued")
+        yield* print(output.turn === null ? view(output) : output.turn, deps)
         yield* Effect.sync(() => (deps.exit ?? ((value: AgentResultExitCode) => (process.exitCode = value)))(code))
-        return result
+        return output
       }),
     )
   })
 
-  function resolveStreamUrl(
-    response: AgentStartResponse,
-    defaults: CloudDefaults.Resolved,
-    env: CloudAuth.Environment,
-    deps: Deps,
-  ): Effect.Effect<string, CloudError> {
-    if (response.streamUrl !== undefined) {
-      return Effect.succeed(response.streamUrl)
-    }
-
-    const origin = resolveWebAppOrigin(env)
-    const ticketClient = (deps.createStreamTicketClient ?? createStreamTicketClient)({
-      origin,
-      apiKey: Redacted.value(defaults.token),
-    })
-
-    return Effect.tryPromise({
-      try: () =>
-        ticketClient.fetchTicket({
-          cloudAgentSessionId: response.cloudAgentSessionId,
-          ...(defaults.organizationID ? { organizationId: defaults.organizationID } : {}),
-        }),
-      catch: (error) => (error instanceof CloudError ? error : new CloudError("Unable to obtain stream ticket")),
-    }).pipe(
-      Effect.map((ticket) => {
-        const params = new URLSearchParams({
-          cloudAgentSessionId: response.cloudAgentSessionId,
-          ticket: ticket.ticket,
-        })
-        return `/stream?${params.toString()}`
-      }),
-    )
+  /** A turn keeps the v1 shape; an empty session reports the resolved ID and no turn. */
+  function view(output: GetHostedTurnResultOutput): MessageResult | LookupResult {
+    return output.turn === null
+      ? { cloudAgentSessionId: output.cloudAgentSessionId, turn: null }
+      : projectStatus(output.turn)
   }
 }
