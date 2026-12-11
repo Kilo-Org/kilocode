@@ -11,14 +11,14 @@ interface Info {
   team: string
   organizationId: string | null
   balance: number
-  balanceScope?: "personal"
+  balanceScope?: "organization" | "personal"
 }
 
 export function payload(input: {
   profile: KilocodeProfile
   balance: KilocodeBalance | null
   organizationId?: string | null
-  balanceScope?: "personal"
+  balanceScope?: "organization" | "personal"
 }): Info {
   const org = input.profile.organizations?.find((item) => item.id === input.organizationId)
   return {
@@ -51,6 +51,7 @@ export type AccountRead =
       state: { state: "signed_in"; version?: string | null }
       profile: { email: string; name: string | null }
       balance?: number
+      balanceScope?: "organization" | "personal"
       organization?: string
       context?: {
         profile?: { organizations?: Organization[] }
@@ -172,7 +173,7 @@ export async function handle(args: Args) {
     },
     balance: balance === undefined ? null : { balance },
     organizationId,
-    balanceScope: "personal",
+    balanceScope: ("balanceScope" in result ? result.balanceScope : undefined) ?? "personal",
   })
 
   if (args.json) {
