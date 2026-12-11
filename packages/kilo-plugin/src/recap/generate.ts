@@ -5,7 +5,7 @@ import type { Model } from "@opencode/schema/model"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { Cause, Duration, Effect, Option } from "effect"
 
-export const DEFAULT_AWAY_MS = 3 * 60_000
+export const DEFAULT_AWAY_MS = 30 * 60_000
 export const DEFAULT_MIN_TURNS = 3
 export const MAX_CHARS = 160
 export const MAX_TRANSCRIPT_CHARS = 14_000

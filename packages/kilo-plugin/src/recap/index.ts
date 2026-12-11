@@ -15,6 +15,7 @@ import { Cause, Clock, DateTime, Deferred, Effect, FiberMap, Option, Schema, Str
 import { RecapGenerate } from "./generate"
 
 const PREFIX = "recap:"
+const SEEN = "seen:"
 const MINIMAL = ["none", "minimal", "low"]
 const decodeState = Schema.decodeUnknownOption(KiloRecapRpc.State)
 
@@ -37,6 +38,15 @@ export const Plugin = define({
       // Drop a recap an earlier generator budget clipped, so the next check regenerates it at the same cursor.
       if (state?.status === "ready" && KiloRecapRpc.isClipped(state.text)) return undefined
       return state
+    })
+
+    const readSeen = Effect.fn("KiloRecapPlugin.readSeen")(function* (sessionID: string) {
+      const value = yield* ctx.storage.get(SEEN + sessionID)
+      return typeof value === "number" ? value : undefined
+    })
+
+    const markSeen = Effect.fn("KiloRecapPlugin.markSeen")(function* (sessionID: string) {
+      yield* ctx.storage.set(SEEN + sessionID, yield* Clock.currentTimeMillis)
     })
 
     const publish = {
@@ -224,14 +234,14 @@ export const Plugin = define({
       if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
         return null
 
-      // The away threshold is the cheapest guard and the one most returns fail, so it runs before the busy check and
-      // the transcript load. A short return must not pay for isBusy or session.context, which the TUI fallback can
-      // otherwise hit on every keypress in terminals without focus reporting.
+      // Away time counts from when any client last had the session on screen. Sessions never viewed since this was
+      // tracked fall back to idle time. The away threshold is the cheapest guard and the one most returns fail, so it
+      // runs before the busy check and the transcript load.
       const now = yield* Clock.currentTimeMillis
-      const idleMs =
-        session.time.idle !== undefined ? Math.max(0, now - DateTime.toEpochMillis(session.time.idle)) : undefined
-      const elapsed = input.awayMs !== undefined ? input.awayMs : idleMs
-      if (elapsed === undefined || elapsed < settings.awayMs) return null
+      const lastSeen = yield* readSeen(input.sessionID)
+      yield* markSeen(input.sessionID)
+      const since = lastSeen ?? (session.time.idle !== undefined ? DateTime.toEpochMillis(session.time.idle) : undefined)
+      if (since === undefined || now - since < settings.awayMs) return null
 
       if (yield* isBusy(input.sessionID)) return null
 
@@ -266,6 +276,7 @@ export const Plugin = define({
           return state
         }),
         check: (input) => checkAuto(input),
+        seen: (input) => markSeen(input.sessionID).pipe(Effect.as({})),
         generate: (input) => generateManual(input.sessionID),
         dismiss: (input) => dismiss(input.sessionID).pipe(Effect.as({})),
       })
@@ -297,7 +308,10 @@ export const Plugin = define({
         Stream.runForEach((event) => {
           const sessionID = event.data.sessionID
           if (event.type === "session.deleted") {
-            return FiberMap.remove(jobs, sessionID).pipe(Effect.andThen(ctx.storage.remove(PREFIX + sessionID)))
+            return FiberMap.remove(jobs, sessionID).pipe(
+              Effect.andThen(ctx.storage.remove(PREFIX + sessionID)),
+              Effect.andThen(ctx.storage.remove(SEEN + sessionID)),
+            )
           }
           return FiberMap.remove(jobs, sessionID).pipe(
             Effect.andThen(

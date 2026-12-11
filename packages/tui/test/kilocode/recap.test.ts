@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
-import { createAwayTracker, createRecapStore } from "../../src/kilocode/recap"
+import { createPresenceTracker, createRecapStore, SEEN_INTERVAL_MS } from "../../src/kilocode/recap"
 
 const ready = (sessionID: string, text: string): KiloRecapRpc.State => ({
   sessionID: sessionID as KiloRecapRpc.State["sessionID"],
@@ -11,65 +11,109 @@ const ready = (sessionID: string, text: string): KiloRecapRpc.State => ({
   updatedAt: 1000,
 })
 
+function presence() {
+  const clock = { now: 1_000 }
+  const events: string[] = []
+  const tracker = createPresenceTracker({
+    now: () => clock.now,
+    onReturn: (sessionID) => events.push(`return ${sessionID}`),
+    onLeave: (sessionID) => events.push(`leave ${sessionID}`),
+    onSeen: (sessionID) => events.push(`seen ${sessionID}`),
+  })
+  return { clock, events, tracker }
+}
+
 describe("TUI recap tracker and store", () => {
-  test("tracks terminal blur/focus elapsed duration and tab switches", () => {
-    let clock = 1_000
-    const events: Array<{ sessionID: string; awayMs: number | undefined }> = []
-    const tracker = createAwayTracker({
-      now: () => clock,
-      onReturn: (sessionID, awayMs) => events.push({ sessionID, awayMs }),
-    })
+  test("reports returns, leaves, and last-seen refreshes with terminal focus reporting", () => {
+    const { clock, events, tracker } = presence()
 
-    // Opening a session passes undefined awayMs so the server can check elapsed session idle time.
     tracker.setSession("ses_1")
-    expect(events).toEqual([{ sessionID: "ses_1", awayMs: undefined }])
+    expect(events).toEqual(["return ses_1"])
 
-    // Blurring and refocusing reports elapsed away time.
-    clock = 10_000
+    // Blurring marks the session seen; refocusing is a return the server judges by last-seen time.
     tracker.onBlur()
-    clock = 210_000
+    clock.now = 210_000
+    tracker.tick()
     tracker.onFocus()
-    expect(events).toEqual([
-      { sessionID: "ses_1", awayMs: undefined },
-      { sessionID: "ses_1", awayMs: 200_000 },
-    ])
+    expect(events).toEqual(["return ses_1", "seen ses_1", "return ses_1"])
 
-    // Switching away to another session and returning reports per-session hidden duration.
-    clock = 220_000
+    // While focused, each tick refreshes last-seen.
+    tracker.tick()
+    expect(events.at(-1)).toBe("seen ses_1")
+
+    // Switching sessions leaves the previous one and returns to the next.
     tracker.setSession("ses_2")
-    clock = 450_000
-    tracker.setSession("ses_1")
-    expect(events.at(-1)).toEqual({ sessionID: "ses_1", awayMs: 230_000 })
+    expect(events.slice(-2)).toEqual(["leave ses_1", "return ses_2"])
+    tracker.setSession(undefined)
+    expect(events.at(-1)).toBe("leave ses_2")
   })
 
-  test("falls back to keypress idle only when terminal focus events were never observed", () => {
-    let clock = 1_000
-    const events: Array<{ sessionID: string; awayMs: number | undefined }> = []
-    const tracker = createAwayTracker({
-      now: () => clock,
-      onReturn: (sessionID, awayMs) => events.push({ sessionID, awayMs }),
-    })
+  test("falls back to keypresses only when terminal focus events were never observed", () => {
+    const { clock, events, tracker } = presence()
 
     tracker.setSession("ses_1")
-    clock = 200_000
-    tracker.onKeypress()
-    expect(events.at(-1)).toEqual({ sessionID: "ses_1", awayMs: 199_000 })
+    // Without focus reporting a tick cannot tell whether the session is on screen.
+    tracker.tick()
+    expect(events).toEqual(["return ses_1"])
 
-    // Ordinary typing gaps do not send a check per keystroke.
-    clock = 203_000
+    clock.now = 200_000
+    tracker.onKeypress()
+    expect(events.at(-1)).toBe("return ses_1")
+
+    // Ordinary typing refreshes last-seen at most once per interval and never sends a check per keystroke.
+    clock.now = 203_000
     tracker.onKeypress()
     expect(events).toHaveLength(2)
-    clock = 206_000
-    tracker.onKeypress()
-    expect(events).toHaveLength(2)
+    for (const at of [220_000, 240_000, 200_000 + SEEN_INTERVAL_MS]) {
+      clock.now = at
+      tracker.onKeypress()
+    }
+    expect(events.at(-1)).toBe("seen ses_1")
+    expect(events).toHaveLength(3)
 
-    // Once blur/focus is seen, keypress no longer emits idle returns.
+    // Once blur/focus is seen, keypresses no longer stand in for presence.
     tracker.onBlur()
     tracker.onFocus()
     const count = events.length
-    clock = 500_000
+    clock.now = 900_000
     tracker.onKeypress()
     expect(events).toHaveLength(count)
+  })
+
+  test("shows an automatic recap only for the return that checked it", async () => {
+    let saved: KiloRecapRpc.State | null = ready("ses_1", "Saved recap")
+    let checked: KiloRecapRpc.State | null = null
+    const store = createRecapStore({
+      stored: () => "/repo",
+      get: async () => saved,
+      check: async () => checked,
+      dismiss: async () => undefined,
+    })
+
+    // Reopening a session does not bring back a saved automatic recap.
+    await store.load("ses_1")
+    expect(store.get("ses_1")).toBeUndefined()
+
+    // A check that finds the session out of sight long enough shows it.
+    checked = ready("ses_1", "Away recap")
+    await store.check("ses_1")
+    expect(store.get("ses_1")?.text).toBe("Away recap")
+
+    // Later reads and updates refresh the shown recap.
+    saved = ready("ses_1", "Refreshed recap")
+    await store.load("ses_1")
+    expect(store.get("ses_1")?.text).toBe("Refreshed recap")
+
+    // Leaving the session forgets it; an update for a session not being checked does not resurrect it.
+    store.forget("ses_1")
+    expect(store.get("ses_1")).toBeUndefined()
+    store.set("ses_1", ready("ses_1", "Late update"))
+    expect(store.get("ses_1")).toBeUndefined()
+
+    // Manual recaps are not tied to a return.
+    store.set("ses_1", { ...ready("ses_1", "Manual recap"), source: "manual" })
+    store.forget("ses_1")
+    expect(store.get("ses_1")?.text).toBe("Manual recap")
   })
 
   test("guards stale loads against newer SSE updates and optimistically dismisses", async () => {
@@ -87,15 +131,16 @@ describe("TUI recap tracker and store", () => {
       },
     })
 
+    const manual = (text: string): KiloRecapRpc.State => ({ ...ready("ses_1", text), source: "manual" })
     const loading = store.load("ses_1")
-    store.set("ses_1", ready("ses_1", "Fresh SSE recap"))
-    resolveLoad?.(ready("ses_1", "Stale initial load"))
+    store.set("ses_1", manual("Fresh SSE recap"))
+    resolveLoad?.(manual("Stale initial load"))
     await loading
     expect(store.get("ses_1")?.text).toBe("Fresh SSE recap")
 
     const reloading = store.load("ses_1")
     await store.dismiss("ses_1")
-    resolveLoad?.(ready("ses_1", "Previously saved recap"))
+    resolveLoad?.(manual("Previously saved recap"))
     await reloading
     expect(store.get("ses_1")).toBeUndefined()
     expect(dismissed).toEqual(["ses_1"])

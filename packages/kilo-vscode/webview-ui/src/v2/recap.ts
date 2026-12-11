@@ -1,4 +1,6 @@
-// Session recap state and away/return trigger for VS Code Sidebar and Agent Manager.
+// Session recap state and presence reporting for VS Code Sidebar and Agent Manager. The webview reports
+// `kilocode.recap.seen` while a session is on screen and calls `kilocode.recap.check` when it returns to one; the server
+// decides whether the session was out of sight long enough for a recap.
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 import { readListed } from "../../../src/shared/plugin-inventory"
@@ -10,6 +12,9 @@ import { createPresenceTracker } from "./recap-tracker"
 import { useViewActive } from "./view-active"
 
 export type RecapState = KiloRecapRpc.State
+
+// How often an on-screen session refreshes its last-seen time; well below the away threshold.
+const SEEN_INTERVAL_MS = 60_000
 
 export function createRecap(input: {
   session: Accessor<string | undefined>
@@ -25,10 +30,23 @@ export function createRecap(input: {
   const [state, setState] = createSignal<RecapState>()
 
   let version = 0
-  let pendingCheck: { sessionID: string; awayMs: number | undefined } | undefined
+  let checking = 0
+  let pendingCheck: string | undefined
 
   const hasDraft = () => promptDrafts.get(input.draftKey()).trim().length > 0
   const present = () => !input.readOnly?.() && vscode.active() && vscode.windowFocused() && viewActive()
+
+  // An automatic recap belongs to one return: it only appears from a check (or updates one already shown), so
+  // reopening a session does not bring back an old recap.
+  const accept = (next: RecapState | undefined, adopt: boolean) => {
+    if (next?.source === "auto" && !adopt && !state()) return
+    setState(next)
+  }
+
+  const seen = (id: string) => {
+    if (v2.connection.status() !== "connected") return
+    void rpc.seen({ sessionID: id }, { location }).catch(() => undefined)
+  }
 
   const load = (id: string) => {
     const start = version
@@ -39,44 +57,62 @@ export function createRecap(input: {
       read: () => rpc.get({ sessionID: id }, { location }),
     }).then(
       (next) => {
-        if (input.session() === id && version === start) setState(visibleRecap(next))
+        if (input.session() === id && version === start) accept(visibleRecap(next), false)
       },
       () => undefined,
     )
   }
 
-  const runCheck = (id: string, awayMs: number | undefined) => {
-    if (hasDraft()) return
+  const runCheck = (id: string) => {
+    // A check also marks the session seen, so a skipped check must still report it.
+    if (hasDraft()) {
+      seen(id)
+      return
+    }
     const start = version
+    checking++
     void readListed({
       api: v2.api,
       directory: v2.directory,
       active: () => input.session() === id && version === start,
-      read: () => rpc.check(awayMs === undefined ? { sessionID: id } : { sessionID: id, awayMs }, { location }),
-    }).then(
-      (next) => {
-        if (next && input.session() === id && version === start) setState(visibleRecap(next))
-      },
-      () => undefined,
-    )
+      read: () => rpc.check({ sessionID: id }, { location }),
+    })
+      .then(
+        (next) => {
+          if (next && input.session() === id && version === start) accept(visibleRecap(next), true)
+        },
+        () => undefined,
+      )
+      .finally(() => checking--)
   }
 
   const tracker = createPresenceTracker({
-    onReturn: (sessionID, awayMs) => {
+    onReturn: (sessionID) => {
       if (v2.connection.status() !== "connected") {
-        pendingCheck = { sessionID, awayMs }
+        pendingCheck = sessionID
         return
       }
       pendingCheck = undefined
-      runCheck(sessionID, awayMs)
+      runCheck(sessionID)
     },
+    onLeave: seen,
+  })
+
+  const heartbeat = setInterval(() => {
+    const id = tracker.present()
+    if (id) seen(id)
+  }, SEEN_INTERVAL_MS)
+  onCleanup(() => {
+    clearInterval(heartbeat)
+    const id = tracker.present()
+    if (id) seen(id)
   })
 
   onCleanup(
     rpc.events.on("updated", (event) => {
       if (event.data.sessionID !== input.session()) return
       version++
-      setState(visibleRecap(event.data.recap))
+      accept(visibleRecap(event.data.recap), checking > 0)
     }),
   )
   onCleanup(
@@ -96,10 +132,9 @@ export function createRecap(input: {
       }
       if (!id || status !== "connected") return
       load(id)
-      if (pendingCheck && pendingCheck.sessionID === id && present()) {
-        const queued = pendingCheck
+      if (pendingCheck === id && present()) {
         pendingCheck = undefined
-        runCheck(queued.sessionID, queued.awayMs)
+        runCheck(id)
       }
     }),
   )

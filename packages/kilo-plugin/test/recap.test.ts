@@ -255,16 +255,24 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
 
     yield* KiloRecap.Plugin.effect(host).pipe(Effect.provideService(Generate.Service, fakeGenerate))
 
+    const kv = yield* KV.Service
+    const store = storage(kv, "recap-test")
+    const lastSeen = (ms: number) => store.set(`seen:${sessionID}`, Date.now() - ms)
+    const away = 31 * 60_000
+
     // Subagent session is skipped.
-    expect(yield* rpc.call("kilocode.recap", "check", { sessionID: childID, awayMs: 300_000 })).toBeNull()
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID: childID })).toBeNull()
     expect(prompts).toHaveLength(0)
 
-    // Short away time is skipped.
-    expect(yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 60_000 })).toBeNull()
+    // A session viewed recently is skipped, and the check marks it seen again.
+    yield* lastSeen(60_000)
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID })).toBeNull()
     expect(prompts).toHaveLength(0)
+    expect(Date.now() - Number(yield* store.get(`seen:${sessionID}`))).toBeLessThan(5_000)
 
-    // Away >= 3 min triggers generation once and caches by cursorMessageID.
-    const first = (yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 200_000 })) as {
+    // Last seen longer ago than the threshold triggers generation once and caches by cursorMessageID.
+    yield* lastSeen(away)
+    const first = (yield* rpc.call("kilocode.recap", "check", { sessionID })) as {
       status: string
       text?: string
       cursorMessageID?: string
@@ -278,10 +286,19 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     })
     expect(prompts).toHaveLength(1)
 
-    // Second check at the same cursor reuses the stored recap with no extra model call.
-    const cached = yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })
+    // The check marked the session seen, so checking again right away shows nothing.
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID })).toBeNull()
+
+    // Second away check at the same cursor reuses the stored recap with no extra model call.
+    yield* lastSeen(away)
+    const cached = yield* rpc.call("kilocode.recap", "check", { sessionID })
     expect(cached).toEqual(first)
     expect(prompts).toHaveLength(1)
+
+    // Reporting the session as seen keeps the next check quiet.
+    yield* lastSeen(away)
+    expect(yield* rpc.call("kilocode.recap", "seen", { sessionID })).toEqual({})
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID })).toBeNull()
 
     const config = yield* Config.Test
     const disabled = new Document({ type: "document", info: KiloConfigPolicy.Info.make({ session_recap: false }) })
@@ -295,7 +312,8 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     // Dismiss hides it and prevents auto re-trigger at the same cursor.
     yield* rpc.call("kilocode.recap", "dismiss", { sessionID })
     expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
-    expect(yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })).toBeNull()
+    yield* lastSeen(away)
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID })).toBeNull()
     expect(prompts).toHaveLength(1)
 
     // Manual `/recap` command regenerates even after dismiss.
@@ -335,11 +353,9 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       userMessage("msg_u5", "Start over with the lock implementation"),
       assistantMessage("msg_a5", "Ready to implement"),
     ]
-    currentIdleOffsetMs = 240_000
     textDelayMs = 500
-    const pending = yield* rpc
-      .call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })
-      .pipe(Effect.forkScoped)
+    yield* lastSeen(away)
+    const pending = yield* rpc.call("kilocode.recap", "check", { sessionID }).pipe(Effect.forkScoped)
     yield* Effect.sleep("100 millis")
     yield* bus.publish(SessionEvent.Execution.Started, { sessionID })
     yield* Effect.sleep("150 millis")
@@ -348,13 +364,17 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     textDelayMs = 0
     expect(prompts).toHaveLength(2)
 
-    // Fallback to session idle time when awayMs is omitted (e.g. reopening an old session).
+    // A session never seen falls back to its idle time (e.g. one last opened before seen tracking existed).
     currentMessages = [
       ...currentMessages,
       userMessage("msg_u4", "Implement the lock"),
       assistantMessage("msg_a4", "Added lock in auth.ts; tests still need to run"),
     ]
+    yield* store.remove(`seen:${sessionID}`)
     currentIdleOffsetMs = 240_000
+    expect(yield* rpc.call("kilocode.recap", "check", { sessionID })).toBeNull()
+    yield* store.remove(`seen:${sessionID}`)
+    currentIdleOffsetMs = away
     const reopened = (yield* rpc.call("kilocode.recap", "check", { sessionID })) as {
       status: string
       cursorMessageID?: string
@@ -363,8 +383,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     expect(prompts).toHaveLength(3)
 
     // A recap an earlier generator budget clipped is hidden and regenerated at the same cursor, not kept silent.
-    const kv = yield* KV.Service
-    yield* storage(kv, "recap-test").set(`recap:${sessionID}`, {
+    yield* store.set(`recap:${sessionID}`, {
       sessionID,
       status: "ready",
       text: "Login refresh needs a single-flight lock…",
@@ -373,7 +392,8 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       updatedAt: Date.now(),
     })
     expect(yield* rpc.call("kilocode.recap", "get", { sessionID })).toBeNull()
-    const replaced = (yield* rpc.call("kilocode.recap", "check", { sessionID, awayMs: 400_000 })) as {
+    yield* lastSeen(away)
+    const replaced = (yield* rpc.call("kilocode.recap", "check", { sessionID })) as {
       status: string
       text?: string
       cursorMessageID?: string
