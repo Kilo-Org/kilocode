@@ -37,7 +37,7 @@ function checkout() {
 }
 
 describe("command", () => {
-  test("uses the repository dev entry with an isolated profile when bin/kilo2 is missing", () => {
+  test("uses the repository dev entry with an isolated profile when bin/kilo is missing", () => {
     const { dir, extension } = checkout()
     const found = command({ extension, storage: "/storage", env: {} })
     expect(found?.args).toEqual([path.join(dir, "script", "dev-isolated.ts"), "serve", "--port", "0", "--stdio"])
@@ -53,12 +53,12 @@ describe("command", () => {
     rmSync(dir, { recursive: true })
   })
 
-  test("prefers a bundled bin/kilo2", async () => {
+  test("prefers a bundled bin/kilo", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "kilo-vscode-"))
     await mkdir(path.join(dir, "bin"))
-    await Bun.write(path.join(dir, "bin", "kilo2"), "")
+    await Bun.write(path.join(dir, "bin", "kilo"), "")
     expect(command({ extension: dir, storage: "/storage", env: {}, platform: "darwin" })).toEqual({
-      cmd: path.join(dir, "bin", "kilo2"),
+      cmd: path.join(dir, "bin", "kilo"),
       args: ["serve", "--port", "0", "--stdio"],
       env: {},
     })
@@ -79,7 +79,7 @@ describe("serverPlans", () => {
   })
 
   test("is the Kilo data plan directory for the bundled server", () => {
-    expect(serverPlans({ cmd: "kilo2", args: [], env: {} }, { XDG_DATA_HOME: "/d" })).toBe(
+    expect(serverPlans({ cmd: "kilo", args: [], env: {} }, { XDG_DATA_HOME: "/d" })).toBe(
       path.join("/d", "kilo", "plans"),
     )
   })

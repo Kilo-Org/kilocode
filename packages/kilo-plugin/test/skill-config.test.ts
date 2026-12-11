@@ -20,7 +20,7 @@ const config = Layer.succeed(
 )
 const context = (skill: Skill.Interface) =>
   host({
-    app: { name: "kilo2", version: "1.2.3", channel: "beta" },
+    app: { name: "kilo", version: "1.2.3", channel: "beta" },
     skill: {
       list: () => Effect.die("unused skill.list"),
       transform: skill.transform,

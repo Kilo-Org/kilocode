@@ -62,7 +62,7 @@ const BROWSER = ["KILO_BROWSER_BROKER_URL", "KILO_BROWSER_BROKER_TOKEN"]
 const NOTEBOOK = ["KILO_NOTEBOOK_BROKER_URL", "KILO_NOTEBOOK_BROKER_TOKEN"]
 
 /**
- * The bundled `bin/kilo2` when it exists. Otherwise, in a repository checkout, the isolated dev entry
+ * The bundled `bin/kilo` when it exists. Otherwise, in a repository checkout, the isolated dev entry
  * `script/dev-isolated.ts` with its own profile: `KILO_V2_PROFILE`, or a `profile` directory in the extension storage.
  */
 export function command(input: {
@@ -72,7 +72,7 @@ export function command(input: {
   platform?: NodeJS.Platform
 }): Command | undefined {
   const platform = input.platform ?? process.platform
-  const bin = path.join(input.extension, "bin", platform === "win32" ? "kilo2.exe" : "kilo2")
+  const bin = path.join(input.extension, "bin", platform === "win32" ? "kilo.exe" : "kilo")
   if (existsSync(bin)) return { cmd: bin, args: ARGS, env: {} }
   const script = path.join(input.extension, "..", "..", "script", "dev-isolated.ts")
   if (!existsSync(script)) return undefined
@@ -359,7 +359,7 @@ export function manager(input: {
     const promise = (async () => {
       const found = input.command()
       if (!found)
-        throw new Error("No Kilo v2 server found. Put a kilo2 binary in bin/ or run the extension from the repository.")
+        throw new Error("No Kilo v2 server found. Put a kilo binary in bin/ or run the extension from the repository.")
       // Settings may await host work, such as the loopback notebook and Integrated Browser broker endpoints.
       const settings = typeof input.settings === "function" ? await input.settings() : input.settings
       return start({

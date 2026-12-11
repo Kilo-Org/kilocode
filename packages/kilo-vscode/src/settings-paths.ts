@@ -16,7 +16,7 @@ export function resolveKiloProfile(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const bundled = existsSync(path.join(context.extensionPath, "bin", platform === "win32" ? "kilo2.exe" : "kilo2"))
+  const bundled = existsSync(path.join(context.extensionPath, "bin", platform === "win32" ? "kilo.exe" : "kilo"))
   if (bundled) return ""
   return env.KILO_V2_PROFILE ?? path.join(context.globalStorageUri.fsPath, "profile")
 }

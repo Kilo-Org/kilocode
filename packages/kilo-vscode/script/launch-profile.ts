@@ -27,7 +27,7 @@ export function mainCheckout(extensionRoot: string): string {
  * 1. Explicit `KILO_V2_PROFILE` always wins.
  * 2. `--fresh` and `--isolated` keep the profile inside the per-run/per-worktree `state` directory.
  * 3. Default shares `<main-repo>/packages/kilo-vscode/.kilo-dev/profile` across worktrees, separate from installed
- *    Kilo v2 (`~/.local/share/kilo2`) and `bun dev` (`packages/kilo-cli/.kilo-v2-dev`).
+ *    Kilo v2 (`~/.local/share/kilo`) and `bun dev` (`packages/kilo-cli/.kilo-v2-dev`).
  */
 export function launchProfile(input: {
   root: string

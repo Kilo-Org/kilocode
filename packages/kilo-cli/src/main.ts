@@ -2,7 +2,7 @@
 
 // kilo_mirror: packages/cli/src/index.ts
 // The Kilo host entry (U-E0-01, #15172). Mirror of packages/cli/src/index.ts (v2.2.6): the same layers and the
-// upstream command handlers, with Kilo's composition added: KILO_* environment translation and the `kilo2` app
+// upstream command handlers, with Kilo's composition added: KILO_* environment translation and the `kilo` app
 // directory (./env, imported first), Kilo's app name, and a serve handler (./serve) that gives the server the Kilo
 // plugins and service overrides (./host). Every server the CLI starts (background service, standalone, stdio) runs this entry with `serve`.
 // Keep it in step with the upstream file; the differences are marked "Kilo:".
@@ -162,7 +162,7 @@ runCliProcess(
     Effect.provide(
       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node, Npm.node, EffectFlock.node]), {
         replacements: [
-          // Kilo: ./env names Kilo's `kilo2` app directory before the global paths load (U-E1-01). KILO_CONFIG_DIR is
+          // Kilo: ./env names Kilo's `kilo` app directory before the global paths load (U-E1-01). KILO_CONFIG_DIR is
           // not OPENCODE_CONFIG_DIR: it adds a config directory and leaves the global one in place.
           Global.node.replace(
             Global.layerWith(process.env.OPENCODE_CONFIG_DIR ? { config: process.env.OPENCODE_CONFIG_DIR } : {}),

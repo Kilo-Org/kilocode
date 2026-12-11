@@ -179,7 +179,7 @@ test("does not rename a trace span, in any of its call shapes", () => {
     source
       // A string in the options of a span call.
       .replace('label: "OpenCode label"', 'label: "Kilo label"')
-      .replace('hint: "Restart opencode"', 'hint: "Restart kilo2"')
+      .replace('hint: "Restart opencode"', 'hint: "Restart kilo"')
       // A string inside an expression of a template name, and a second string after the name.
       .replace('"OpenCode failed"', '"Kilo failed"')
       .replace('"OpenCode text"', '"Kilo text"')
@@ -282,7 +282,7 @@ test("brands user-visible text dynamically instead of failing on an unknown anch
   // not an error: the rule engine brands what it recognizes and leaves the rest
   // for the branding audit, rather than throwing like the old exact list.
   expect(KiloBranding.transform("/repo/packages/tui/src/util/error.ts", 'const help = "Restart opencode now"')).toBe(
-    'const help = "Restart kilo2 now"',
+    'const help = "Restart kilo now"',
   )
   expect(KiloBranding.transform("/repo/packages/tui/src/util/error.ts", 'const ok = "nothing to rebrand"')).toBe(
     'const ok = "nothing to rebrand"',
@@ -342,7 +342,8 @@ for (const args of [["--help"], ["auth", "logout", "--help"]]) {
   test(`Kilo CLI help: ${args.join(" ")}`, async () => {
     await using root = await temporary()
     const output = await run([process.execPath, "run", "dev", ...args], root.path, true)
-    expect(output).toContain("kilo2")
+    expect(output).toMatch(/\bkilo\b/)
+    expect(output).not.toContain("kilo2")
     expect(output).not.toContain("OpenCode")
     expect(output).not.toContain("opencode ")
   }, 60_000)
@@ -381,10 +382,10 @@ function checkPages(output: string, hosted: boolean) {
   expect(pages.catchUp).toContain(`conversation history from ${product} that you have not seen`)
   for (const output of [pages.update, pages.updateSession]) {
     const text = Bun.stripANSI(output)
-    expect(text).toContain(`Run ${hosted ? "kilo2" : "opencode"} to use 2.1.4`)
-    expect(text).not.toContain(hosted ? "opencode" : "kilo2")
+    expect(text).toContain(`Run ${hosted ? "kilo" : "opencode"} to use 2.1.4`)
+    expect(text).not.toContain(hosted ? "opencode" : "Run kilo")
   }
-  expect(Bun.stripANSI(pages.updateSession)).toContain(`${hosted ? "kilo2" : "opencode"} -s test-session`)
+  expect(Bun.stripANSI(pages.updateSession)).toContain(`${hosted ? "kilo" : "opencode"} -s test-session`)
   expect(pages.relative).toBe(pages.success)
   for (const html of [pages.success, pages.error, pages.bootstrap]) {
     expect(html).toContain(hosted ? "· Kilo</title>" : "· OpenCode</title>")

@@ -25,10 +25,10 @@ import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { Global } from "@opencode/util/global"
 import { Option, Schema } from "effect"
 
-declare const KILO2_CHANNEL: string | undefined
+declare const KILO_BUILD_CHANNEL: string | undefined
 
 /** The build channel (`KILO_CHANNEL` when `script/build.ts` ran). A run from source is `local`. */
-export const channel = typeof KILO2_CHANNEL === "string" ? KILO2_CHANNEL : "local"
+export const channel = typeof KILO_BUILD_CHANNEL === "string" ? KILO_BUILD_CHANNEL : "local"
 
 /** The release channels share `kilo.db`. Each other channel has its own file, so a preview never migrates it. */
 const release = ["latest", "beta", "prod"]

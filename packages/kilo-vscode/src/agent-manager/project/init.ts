@@ -10,7 +10,7 @@
 import * as fs from "fs"
 import * as path from "path"
 import type { SessionInfo } from "@opencode/client"
-import { STATE_DIR } from "../constants"
+import { STATE_DIR, STATE_FILE } from "../constants"
 import type { AgentManagerOutMessage } from "../types"
 import { restoreWorktrees } from "../state-recovery"
 import { reconcileWorktrees, summarize, type WorktreeHealthReport } from "../worktree-reconcile"
@@ -28,7 +28,7 @@ async function loadPersistedState(
   const manager = ctx.worktreeManager()
   const state = ctx.stateManager()
   const exclude = manager.ensureGitExclude().catch((err) => log("Failed to update git exclude:", err))
-  const hasStateFile = fs.existsSync(path.join(ctx.root, STATE_DIR, "agent-manager.json"))
+  const hasStateFile = fs.existsSync(path.join(ctx.root, STATE_DIR, STATE_FILE))
   if (!hasStateFile) {
     await exclude
     if (!ctx.isCurrent(generation)) return undefined

@@ -1022,7 +1022,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     pushEmptyState(this.stateHost())
   }
 
-  /** Adds the v1 Agent Manager sessions created since `since` to the workspace and known projects after `kilo2 import v1`. */
+  /** Adds the v1 Agent Manager sessions created since `since` to the workspace and known projects after `kilo import v1`. */
   public async importLegacySessions(since: number): Promise<number> {
     this.contexts.pinned()
     const counts = await Promise.all(

@@ -1,5 +1,5 @@
 // The temporary "Import from Kilo v1" action for internal users until the release migration lands. It runs
-// `kilo2 import v1` with the same command and environment as the server, so it writes the store and config directory
+// `kilo import v1` with the same command and environment as the server, so it writes the store and config directory
 // that server reads, also from a repository checkout with its isolated profile.
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
@@ -24,7 +24,7 @@ export function importV1(input: {
     // Its own process group, so a stop also reaches the CLI that the dev entry of a checkout starts.
     detached: process.platform !== "win32",
   })
-  // The CLI converts into a private store and merges in one transaction, so stopping it leaves kilo2 as it was.
+  // The CLI converts into a private store and merges in one transaction, so stopping it leaves kilo as it was.
   input.signal?.addEventListener("abort", () => {
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
     if (process.platform === "win32") return void child.kill()
@@ -49,7 +49,7 @@ export function v1Store(env: NodeJS.ProcessEnv, home = homedir()) {
     .find((file) => existsSync(file))
 }
 
-/** The counts of a successful `kilo2 import v1` run, read from its output lines. */
+/** The counts of a successful `kilo import v1` run, read from its output lines. */
 export function summarize(output: string) {
   return {
     sessions: Number(/^Imported (\d+)/m.exec(output)?.[1] ?? 0),

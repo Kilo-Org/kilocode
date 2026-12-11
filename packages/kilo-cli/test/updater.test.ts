@@ -85,7 +85,7 @@ async function profile(
       {
         channel: options.channel ?? "v2",
         version: current,
-        executable: path.join(root, "kilo2.exe"),
+        executable: path.join(root, "kilo.exe"),
         request: async (url) => {
           requests.push(url)
           if (url.endsWith(".tgz"))
@@ -117,7 +117,7 @@ async function profile(
               }
             : undefined,
         ),
-      () => [process.execPath, "-e", "console.log(process.argv[1])", options.reported ?? `kilo2 v${next}`],
+      () => [process.execPath, "-e", "console.log(process.argv[1])", options.reported ?? `kilo v${next}`],
     ),
   )
   return {
@@ -238,7 +238,7 @@ test("rechecks ownership before applying an earlier notification", async () => {
 })
 
 test("an updated manifest cannot disguise a stale executable", async () => {
-  await using temp = await profile({ reported: `kilo2 v${current}` })
+  await using temp = await profile({ reported: `kilo v${current}` })
   await temp.run(
     Effect.gen(function* () {
       const updater = yield* Updater.Service

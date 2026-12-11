@@ -66,12 +66,12 @@ describe("kilo-cli transform disk cache", () => {
       }
 
       const first = await compile()
-      expect(first).toContain("Restart kilo2 now")
+      expect(first).toContain("Restart kilo now")
 
       const files = (await readdir(cacheDir)).filter((file) => file.endsWith(".ts"))
       expect(files).toHaveLength(1)
       const cachedPath = path.join(cacheDir, files[0]!)
-      expect(await readFile(cachedPath, "utf8")).toContain("Restart kilo2 now")
+      expect(await readFile(cachedPath, "utf8")).toContain("Restart kilo now")
       await writeFile(cachedPath, `export const hint = "cached-brand-hit"\n`)
 
       expect(await compile()).toContain("cached-brand-hit")
@@ -102,7 +102,7 @@ describe("kilo-cli transform disk cache", () => {
         plugins: [createBrandingPlugin({ cacheDir, disk: false })],
       })
       expect(result.success, result.logs.map(String).join("\n")).toBe(true)
-      expect(await result.outputs[0]!.text()).toContain("Restart kilo2 now")
+      expect(await result.outputs[0]!.text()).toContain("Restart kilo now")
       expect(await readdir(cacheDir)).toHaveLength(0)
     } finally {
       await rm(root, { recursive: true, force: true })
