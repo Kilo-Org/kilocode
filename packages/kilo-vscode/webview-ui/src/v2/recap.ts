@@ -30,11 +30,12 @@ export function createRecap(input: {
   const [state, setState] = createSignal<RecapState>()
 
   let version = 0
-  let checking = 0
   let pendingCheck: string | undefined
+  const checking = new Set<string>()
 
   const hasDraft = () => promptDrafts.get(input.draftKey()).trim().length > 0
-  const present = () => !input.readOnly?.() && vscode.active() && vscode.windowFocused() && viewActive()
+  const visible = () => !input.readOnly?.() && vscode.active() && viewActive()
+  const focused = () => visible() && vscode.windowFocused()
 
   // An automatic recap belongs to one return: it only appears from a check (or updates one already shown), so
   // reopening a session does not bring back an old recap.
@@ -70,7 +71,7 @@ export function createRecap(input: {
       return
     }
     const start = version
-    checking++
+    checking.add(id)
     void readListed({
       api: v2.api,
       directory: v2.directory,
@@ -83,7 +84,7 @@ export function createRecap(input: {
         },
         () => undefined,
       )
-      .finally(() => checking--)
+      .finally(() => checking.delete(id))
   }
 
   const tracker = createPresenceTracker({
@@ -95,12 +96,19 @@ export function createRecap(input: {
       pendingCheck = undefined
       runCheck(sessionID)
     },
-    onLeave: seen,
+    // Leaving the session ends its return: drop an automatic recap and invalidate checks still in flight.
+    onLeave: (sessionID) => {
+      seen(sessionID)
+      if (state()?.source === "manual") return
+      version++
+      checking.delete(sessionID)
+      setState(undefined)
+    },
   })
 
   const heartbeat = setInterval(() => {
     const id = tracker.present()
-    if (id) seen(id)
+    if (id && focused()) seen(id)
   }, SEEN_INTERVAL_MS)
   onCleanup(() => {
     clearInterval(heartbeat)
@@ -112,7 +120,7 @@ export function createRecap(input: {
     rpc.events.on("updated", (event) => {
       if (event.data.sessionID !== input.session()) return
       version++
-      accept(visibleRecap(event.data.recap), checking > 0)
+      accept(visibleRecap(event.data.recap), checking.has(event.data.sessionID))
     }),
   )
   onCleanup(
@@ -132,7 +140,7 @@ export function createRecap(input: {
       }
       if (!id || status !== "connected") return
       load(id)
-      if (pendingCheck === id && present()) {
+      if (pendingCheck === id && focused()) {
         pendingCheck = undefined
         runCheck(id)
       }
@@ -140,7 +148,7 @@ export function createRecap(input: {
   )
 
   createEffect(() => {
-    tracker.update(input.session(), present(), vscode.focused())
+    tracker.update(input.session(), visible(), vscode.windowFocused())
   })
 
   const dismiss = () => {

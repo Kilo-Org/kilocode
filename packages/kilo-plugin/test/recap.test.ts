@@ -229,7 +229,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
         get: (input: { sessionID: Session.ID }) =>
           Effect.succeed(
             input.sessionID === childID
-              ? makeSessionInfo(childID, { idleOffsetMs: 300_000, parentID: sessionID })
+              ? makeSessionInfo(childID, { idleOffsetMs: 3 * 60 * 60_000, parentID: sessionID })
               : makeSessionInfo(sessionID, { idleOffsetMs: currentIdleOffsetMs }),
           ),
         context: () => Effect.succeed(currentMessages),
@@ -260,7 +260,7 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     const lastSeen = (ms: number) => store.set(`seen:${sessionID}`, Date.now() - ms)
     const away = 31 * 60_000
 
-    // Subagent session is skipped.
+    // Subagent session is skipped, even when its idle time alone would pass the away threshold.
     expect(yield* rpc.call("kilocode.recap", "check", { sessionID: childID })).toBeNull()
     expect(prompts).toHaveLength(0)
 
@@ -404,5 +404,11 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
       cursorMessageID: "msg_a4",
     })
     expect(prompts).toHaveLength(4)
+
+    // Deleting the session removes its last-seen record with the recap.
+    yield* lastSeen(0)
+    yield* bus.publish(SessionEvent.Deleted, { sessionID })
+    yield* Effect.sleep("50 millis")
+    expect(yield* store.get(`seen:${sessionID}`)).toBeUndefined()
   }),
 )

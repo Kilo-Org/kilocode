@@ -116,6 +116,47 @@ describe("TUI recap tracker and store", () => {
     expect(store.get("ses_1")?.text).toBe("Manual recap")
   })
 
+  test("adopts an SSE recap while a check for that session is running", async () => {
+    let release: ((value: KiloRecapRpc.State | null) => void) | undefined
+    const store = createRecapStore({
+      stored: () => "/repo",
+      get: async () => null,
+      check: () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+      dismiss: async () => undefined,
+    })
+
+    const checking = store.check("ses_1")
+    store.set("ses_1", ready("ses_1", "Generated while checking"))
+    expect(store.get("ses_1")?.text).toBe("Generated while checking")
+    release?.(null)
+    await checking
+    expect(store.get("ses_1")?.text).toBe("Generated while checking")
+  })
+
+  test("a check that finishes after the user left does not show its recap", async () => {
+    let release: ((value: KiloRecapRpc.State | null) => void) | undefined
+    const store = createRecapStore({
+      stored: () => "/repo",
+      get: async () => null,
+      check: () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+      dismiss: async () => undefined,
+    })
+
+    const checking = store.check("ses_1")
+    store.forget("ses_1")
+    store.set("ses_1", ready("ses_1", "Late SSE recap"))
+    expect(store.get("ses_1")).toBeUndefined()
+    release?.(ready("ses_1", "Late check result"))
+    await checking
+    expect(store.get("ses_1")).toBeUndefined()
+  })
+
   test("guards stale loads against newer SSE updates and optimistically dismisses", async () => {
     let resolveLoad: ((value: KiloRecapRpc.State | null) => void) | undefined
     const dismissed: string[] = []

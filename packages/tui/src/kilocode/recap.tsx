@@ -98,8 +98,10 @@ export function createRecapStore(input: {
     return input.dismiss(sessionID, location(sessionID)).catch(() => undefined)
   }
 
+  // Invalidate the session's checks too, so a generation that finishes after the user left cannot appear.
   const forget = (sessionID: string) => {
-    if (items().get(sessionID)?.source !== "auto") return
+    if (items().get(sessionID)?.source === "manual") return
+    checking.delete(sessionID)
     set(sessionID, null)
   }
 

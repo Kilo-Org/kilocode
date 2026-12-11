@@ -276,7 +276,16 @@ export const Plugin = define({
           return state
         }),
         check: (input) => checkAuto(input),
-        seen: (input) => markSeen(input.sessionID).pipe(Effect.as({})),
+        seen: (input) =>
+          Effect.gen(function* () {
+            // Only a root session that still exists can earn a recap, so a stale or foreign ID must not leave a key.
+            const session = yield* ctx.session
+              .get({ sessionID: input.sessionID })
+              .pipe(Effect.orElseSucceed(() => undefined))
+            if (!session || session.parentID !== undefined) return {}
+            yield* markSeen(input.sessionID)
+            return {}
+          }),
         generate: (input) => generateManual(input.sessionID),
         dismiss: (input) => dismiss(input.sessionID).pipe(Effect.as({})),
       })
@@ -309,8 +318,13 @@ export const Plugin = define({
           const sessionID = event.data.sessionID
           if (event.type === "session.deleted") {
             return FiberMap.remove(jobs, sessionID).pipe(
-              Effect.andThen(ctx.storage.remove(PREFIX + sessionID)),
-              Effect.andThen(ctx.storage.remove(SEEN + sessionID)),
+              Effect.andThen(
+                Effect.all(
+                  [ctx.storage.remove(PREFIX + sessionID), ctx.storage.remove(SEEN + sessionID)],
+                  { discard: true },
+                ),
+              ),
+              Effect.catchCause((cause) => Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause })),
             )
           }
           return FiberMap.remove(jobs, sessionID).pipe(
