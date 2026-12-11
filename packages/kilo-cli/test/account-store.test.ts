@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { keyring as linuxKeyring, selectCustody } from "../src/account/keyring"
 import { Database } from "bun:sqlite"
 import { execFileSync } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -578,5 +579,26 @@ test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention an
     }
   } finally {
     await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("selectCustody honors KILO_ACCOUNT_BACKEND=file and Linux keyring errors include SSH recovery hint", async () => {
+  const priorBackend = process.env.KILO_ACCOUNT_BACKEND
+  const priorDbus = process.env.DBUS_SESSION_BUS_ADDRESS
+  const priorRuntime = process.env.XDG_RUNTIME_DIR
+  try {
+    process.env.KILO_ACCOUNT_BACKEND = "file"
+    expect(await selectCustody("development")).toBe("file")
+
+    delete process.env.DBUS_SESSION_BUS_ADDRESS
+    delete process.env.XDG_RUNTIME_DIR
+    await expect(linuxKeyring("development", "fixture").read()).rejects.toThrow(/KILO_ACCOUNT_BACKEND=file/)
+  } finally {
+    if (priorBackend === undefined) delete process.env.KILO_ACCOUNT_BACKEND
+    else process.env.KILO_ACCOUNT_BACKEND = priorBackend
+    if (priorDbus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS
+    else process.env.DBUS_SESSION_BUS_ADDRESS = priorDbus
+    if (priorRuntime === undefined) delete process.env.XDG_RUNTIME_DIR
+    else process.env.XDG_RUNTIME_DIR = priorRuntime
   }
 })

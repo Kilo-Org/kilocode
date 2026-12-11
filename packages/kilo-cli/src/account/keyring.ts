@@ -64,7 +64,10 @@ async function probeSecretService() {
 async function command(args: string[], signal?: AbortSignal, input?: string, service = pinned ?? secretService()) {
   signal?.throwIfAborted()
   const executable = args[0] === "gdbus" ? service?.gdbus : service?.secretTool
-  if (!service || !executable) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus")
+  if (!service || !executable)
+    throw new AccountError(
+      "Kilo needs gdbus and secret-tool on its session bus; unlock your keyring or set KILO_ACCOUNT_BACKEND=file for SSH/headless sessions",
+    )
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
     proc = Bun.spawn({
@@ -93,7 +96,10 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
     }
     const code = await proc.exited
     signal?.throwIfAborted()
-    if (deadline.aborted) throw new AccountError("Kilo credential store did not answer; unlock your keyring and retry")
+    if (deadline.aborted)
+      throw new AccountError(
+        "Kilo credential store did not answer; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+      )
     return { code, out: out + decoder.decode() }
   } finally {
     // A command must stop before the caller releases the account lock, including on timeout and Ctrl-C.
@@ -124,9 +130,15 @@ export function keyring(env: Environment, handle: string) {
       signal,
     )
     const match = code === 0 ? searchReply.exec(out) : null
-    if (!match) throw new AccountError("Kilo needs an available system credential store; unlock your keyring and retry")
+    if (!match)
+      throw new AccountError(
+        "Kilo needs an available system credential store; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+      )
     const [, unlocked, locked] = match
-    if (locked) throw new AccountError("Kilo credential store is locked; unlock your keyring and retry")
+    if (locked)
+      throw new AccountError(
+        "Kilo credential store is locked; unlock your keyring and retry (for SSH/headless sessions, set KILO_ACCOUNT_BACKEND=file)",
+      )
     if (unlocked?.includes(",")) throw new AccountError("Kilo credential store has multiple matching entries")
     return unlocked !== undefined
   }
@@ -365,6 +377,7 @@ async function security(args: string[], signal?: AbortSignal) {
 }
 
 export async function selectCustody(env: Environment) {
+  if (process.env.KILO_ACCOUNT_BACKEND === "file") return "file"
   if (process.platform === "darwin") return (await macUsable(env)) ? "mac-keychain" : "file"
   if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
   return (await probeSecretService()) ? "keyring" : "file"
