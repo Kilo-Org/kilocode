@@ -6,12 +6,30 @@ import { Option, Schema } from "effect"
 import { StatusBarAlignment, window, type Memento, type StatusBarItem } from "vscode"
 import type { AgentManagerConnection } from "./agent-manager/connection"
 
-export const WORKSPACE_ORGANIZATION_KEY = "kilo.v2.workspaceOrganizationId"
-export const WORKSPACE_ORGANIZATION_NAME_KEY = "kilo.v2.workspaceOrganizationName"
+/** One key holds the ID and its name together, so a crash between two writes can never pair them wrongly. */
+export const WORKSPACE_ORGANIZATION_KEY = "kilo.v2.workspaceOrganization"
+/** Earlier builds stored the ID and the name under two keys: still read, and removed on the next write. */
+export const LEGACY_WORKSPACE_ORGANIZATION_KEY = "kilo.v2.workspaceOrganizationId"
+export const LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY = "kilo.v2.workspaceOrganizationName"
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const GATEWAY_ORG_EVENT = `rpc.${KiloGatewayRpc.Definition.id}.organization`
 const decodeStatus = Schema.decodeUnknownOption(KiloGatewayRpc.AuthStatus)
+const decodeSaved = Schema.decodeUnknownOption(
+  Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) }),
+)
+
+type State = Pick<Memento, "update"> & { get(key: string): unknown }
+
+/** This workspace's saved selection (`"personal"` or an organization UUID, with its name), or `undefined`. */
+export function savedWorkspaceOrganization(state: Pick<State, "get">): { id: string; name?: string } | undefined {
+  const saved = Option.getOrUndefined(decodeSaved(state.get(WORKSPACE_ORGANIZATION_KEY)))
+  if (saved) return validWorkspaceOrganization(saved.id) ? saved : undefined
+  const legacy = state.get(LEGACY_WORKSPACE_ORGANIZATION_KEY)
+  if (typeof legacy !== "string" || !validWorkspaceOrganization(legacy)) return undefined
+  const name = state.get(LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY)
+  return typeof name === "string" ? { id: legacy, name } : { id: legacy }
+}
 
 /** A saved selection: `"personal"` or an organization UUID. Anything else is not a choice this window made. */
 export function validWorkspaceOrganization(saved: string | undefined): saved is string {
@@ -51,11 +69,7 @@ export function disposeWorkspaceOrganization() {
  * Persists a confirmed switch from the webview. The message is untrusted input: only `null` (Personal) or an
  * organization UUID is saved, with a trimmed non-empty name; anything else is refused before any write.
  */
-export async function persistWorkspaceOrganization(
-  state: Pick<Memento, "update">,
-  organizationID: unknown,
-  organizationName: unknown,
-) {
+export async function persistWorkspaceOrganization(state: State, organizationID: unknown, organizationName: unknown) {
   if (organizationID !== null && (typeof organizationID !== "string" || !UUID.test(organizationID)))
     throw new Error("Invalid workspace organization")
   const id = organizationID === null ? null : organizationID.toLowerCase()
@@ -63,11 +77,17 @@ export async function persistWorkspaceOrganization(
     id !== null && typeof organizationName === "string" && organizationName.trim() !== ""
       ? organizationName.trim()
       : undefined
-  await Promise.all([
-    state.update(WORKSPACE_ORGANIZATION_KEY, id ?? "personal"),
-    state.update(WORKSPACE_ORGANIZATION_NAME_KEY, name),
-  ])
+  // The combined key first: once it exists it wins over any legacy pair, so dropping the pair after is crash-safe.
+  await state.update(WORKSPACE_ORGANIZATION_KEY, name === undefined ? { id: id ?? "personal" } : { id, name })
+  await dropLegacy(state)
   showWorkspaceOrganization(id, name)
+}
+
+async function dropLegacy(state: State) {
+  await Promise.all([
+    state.update(LEGACY_WORKSPACE_ORGANIZATION_KEY, undefined),
+    state.update(LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY, undefined),
+  ])
 }
 
 /**
@@ -76,7 +96,7 @@ export async function persistWorkspaceOrganization(
  * hides it and clears this workspace's saved organization, so a later account never inherits the previous one's.
  */
 export function watchWorkspaceOrganization(input: {
-  state: Pick<Memento, "update"> & { get(key: string): unknown }
+  state: State
   connection: Pick<AgentManagerConnection, "onEvent" | "onState" | "state">
   status: () => Promise<unknown>
   log: (message: string) => void
@@ -91,20 +111,16 @@ export function watchWorkspaceOrganization(input: {
     const signedOut = status.uts ? status.uts.state === "signed_out" : !status.authenticated
     if (signedOut) {
       indicator?.hide()
-      await Promise.all([
-        input.state.update(WORKSPACE_ORGANIZATION_KEY, undefined),
-        input.state.update(WORKSPACE_ORGANIZATION_NAME_KEY, undefined),
-      ])
+      // The legacy pair first: clearing the combined key last never lets an older pair resurface after a crash.
+      await dropLegacy(input.state)
+      await input.state.update(WORKSPACE_ORGANIZATION_KEY, undefined)
       return
     }
     // Pending, failed (an unresolved window organization fails closed) or unknown: no confirmed organization to show.
     if (!status.authenticated || (status.uts && status.uts.state !== "signed_in")) return indicator?.hide()
-    const saved = input.state.get(WORKSPACE_ORGANIZATION_KEY)
-    const name =
-      status.organizationID !== null && saved === status.organizationID
-        ? input.state.get(WORKSPACE_ORGANIZATION_NAME_KEY)
-        : undefined
-    showWorkspaceOrganization(status.organizationID, typeof name === "string" ? name : undefined)
+    const saved = savedWorkspaceOrganization(input.state)
+    const name = status.organizationID !== null && saved?.id === status.organizationID ? saved.name : undefined
+    showWorkspaceOrganization(status.organizationID, name)
   }
 
   const refresh = () => {

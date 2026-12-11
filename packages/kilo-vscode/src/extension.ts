@@ -67,9 +67,9 @@ import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { tabShortcutTarget } from "./tab-shortcuts"
 import {
   disposeWorkspaceOrganization,
+  savedWorkspaceOrganization,
   watchWorkspaceOrganization,
   workspaceOrganizationEnv,
-  WORKSPACE_ORGANIZATION_KEY,
 } from "./workspace-organization"
 
 let shutdownExtension: (() => Promise<void>) | undefined
@@ -199,7 +199,7 @@ export function activate(context: ExtensionContext) {
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
       // This window's organization: the workspace's confirmed choice, read fresh at each server start.
-      ...workspaceOrganizationEnv(context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_KEY)),
+      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id),
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })

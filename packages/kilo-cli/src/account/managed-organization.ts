@@ -249,6 +249,8 @@ export interface OrganizationDeps {
   readonly windowScope: boolean
   /** Starts one window switch; only the newest switch's ticket may apply. */
   beginWindowSwitch(): number
+  /** Whether this switch is still the newest and `sid` is not this window's applied policy grant. */
+  windowEvictable(ticket: number, sid: string): boolean
   /** Applies a confirmed window selection bound to this account; a stale ticket throws `account_busy`. */
   applyWindowPolicy(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined): void
   windowVersion(handle: string, policy: PolicyGrant | undefined): string
@@ -452,7 +454,14 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       await verifyPolicy(input.oauth, input.grant, input.cached, input.enrollment, input.sig, true)
     } catch (error) {
       if (input.sig.aborted || classify(error) !== "inactive") throw error
-      await evictCached(input.cached, input.handleVersion, input.oauth, input.sig)
+      // Only the newest switch of the same live account may evict, and never the grant this window just applied:
+      // a slower stale switch must not revoke a cached grant a newer switch selected meanwhile.
+      await deps.durableFence(input.handleVersion, input.owner, input.version)
+      const sid = input.cached.sid
+      if (!deps.windowEvictable(input.ticket, sid)) throw new ManagedAccountError("account_busy")
+      await evictCached(input.cached, input.handleVersion, input.oauth, input.sig, () =>
+        deps.windowEvictable(input.ticket, sid),
+      )
       return undefined
     }
     return applyWindow(input, input.cached)
@@ -535,8 +544,17 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     return acquireWindowSelection(selection)
   }
 
-  /** Evicts a rejected cached grant from the separate cache without touching the live account selection or version. */
-  async function evictCached(stale: PolicyGrant, handleVersion: string, oauth: AccountClient, sig: AbortSignal) {
+  /**
+   * Evicts a rejected cached grant from the separate cache without touching the live account selection or version.
+   * `evictable`, checked under the store lock, can keep a grant that this process selected meanwhile.
+   */
+  async function evictCached(
+    stale: PolicyGrant,
+    handleVersion: string,
+    oauth: AccountClient,
+    sig: AbortSignal,
+    evictable: () => boolean = () => true,
+  ) {
     const shouldRevoke = await deps.queued(() =>
       deps.local.run(async (store) => {
         const meta = await store.metadata()
@@ -546,7 +564,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         // Never evict or revoke the currently live policy grant before its replacement commits:
         // when browser re-authorization publishes, publishSelection overwrites policy_cache and
         // retireOrphans revokes the replaced grant.
-        if (live.policy?.sid === stale.sid) return false
+        if (live.policy?.sid === stale.sid || !evictable()) return false
         await store.evictPolicy?.(stale.org, stale.sid)
         // A row an older build cached for a silent grant shares the primary refresh: drop it, never revoke it.
         if (stale.refresh !== live.grant.refresh) return true

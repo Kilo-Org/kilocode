@@ -220,6 +220,15 @@ export function createManagedAccount(
 
   const discard = discardEnrollment
 
+  // The version a completed sign-in reports is the one status and the cache report: in window scope it names the
+  // window organization resolved for the new account. Never throws, since the account is already published: an
+  // unresolved window keeps the unscoped version, and status reports that failure and retries.
+  async function signedInVersion(handle: string) {
+    if (!windowScope) return accountVersionFor(handle)
+    const bound = await scope.ensure(AbortSignal.timeout(30_000), handle).catch(() => undefined)
+    return scope.version(handle, bound?.handle === handle ? bound.policy : undefined)
+  }
+
   // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
   async function enroll(
     store: AccountStore,
@@ -240,7 +249,7 @@ export function createManagedAccount(
         account: ManagedAccountIdentity
         legacyCleanup: LegacyCleanup | undefined
       }
-    | { kind: "published"; displayName: string; accountVersion: string }
+    | { kind: "published"; displayName: string; handle: string }
   > {
     const key = deviceKey()
     let enrolling = false
@@ -286,7 +295,7 @@ export function createManagedAccount(
       // A new sign-in starts unscoped: in window scope its organization resolves on the next read, gated by overlay.
       scope.drop()
       cached = { oauth, grant: acquired, handle, accountVersion: scope.version(handle, undefined), session }
-      return { kind: "published" as const, displayName, accountVersion: accountVersionFor(handle) }
+      return { kind: "published" as const, displayName, handle }
     } catch (error) {
       await discard(store, oauth, { grant, durable, enrolling })
       cached = undefined
@@ -323,7 +332,9 @@ export function createManagedAccount(
         }),
       )
       retryAt = 0
-      return result
+      if (result.kind === "confirm") return result
+      const accountVersion = await signedInVersion(result.handle)
+      return { kind: result.kind, displayName: result.displayName, accountVersion }
     } catch (error) {
       const failed = normalize(error, signal)
       if (failed.reason === "rate_limited" && failed.retryAfterSeconds !== undefined)
@@ -375,7 +386,7 @@ export function createManagedAccount(
       throw new ManagedAccountError("account_busy")
     awarded.publishing = true
     try {
-      const accountVersion = await queued(() =>
+      const handle = await queued(() =>
         local.run(async (store, oauth) => {
           signal.throwIfAborted()
           const record = await store.read(signal)
@@ -383,17 +394,17 @@ export function createManagedAccount(
           if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
-          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
+          const published = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
             scope.drop()
-            const accountVersion = scope.version(handle, undefined)
-            cached = { oauth, grant: awarded.grant, handle, accountVersion, session: awarded.session }
+            const accountVersion = scope.version(published, undefined)
+            cached = { oauth, grant: awarded.grant, handle: published, accountVersion, session: awarded.session }
             attempt = { kind: "idle" }
           }
-          return accountVersionFor(handle)
+          return published
         }),
       )
-      return { displayName: awarded.displayName, accountVersion }
+      return { displayName: awarded.displayName, accountVersion: await signedInVersion(handle) }
     } catch (error) {
       const failed = normalize(error, signal)
       await revokeHeld(awarded.grant)
@@ -894,6 +905,7 @@ export function createManagedAccount(
     windowScope,
     applyWindowPolicy,
     beginWindowSwitch: () => scope.begin(),
+    windowEvictable: (ticket, sid) => scope.evictable(ticket, sid),
     windowVersion: (handle, policy) => scope.version(handle, policy),
     windowPolicy: (sig, handle) => scope.policyFor(sig, handle),
   })

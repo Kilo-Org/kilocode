@@ -219,6 +219,11 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     return ++switches
   }
 
+  /** A stale cached grant may be evicted only by the newest switch, and never while it is this window's policy. */
+  function evictable(ticket: number, sid: string) {
+    return ticket === switches && scoped?.policy?.sid !== sid
+  }
+
   /** Applies a confirmed in-window selection, fenced by the switch ticket and bound to this exact account. */
   function apply(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
     if (ticket !== switches || (policy && policy.sub !== grant.sub)) throw new ManagedAccountError("account_busy")
@@ -235,5 +240,5 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     switches++
   }
 
-  return { enabled, version, bound, ensure, policyFor, begin, apply, drop, reset }
+  return { enabled, version, bound, ensure, policyFor, begin, evictable, apply, drop, reset }
 }

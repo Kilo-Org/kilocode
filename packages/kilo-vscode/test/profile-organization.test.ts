@@ -7,15 +7,20 @@ import {
 } from "../webview-ui/src/v2/profile-organization"
 
 const org = "11111111-2222-3333-4444-555555555555"
+const previous = "66666666-7777-8888-9999-000000000000"
 
 function shown(organizationID: string | null): ProfileData {
   return {
     profile: {
       email: "user@example.test",
       name: "Test User",
-      organizations: [{ id: org, name: "Acme" }],
+      organizations: [
+        { id: org, name: "Acme" },
+        { id: previous, name: "Previous Org" },
+      ],
       hasPersonalAccount: true,
       organizationID,
+      ...(organizationID === previous ? { organizationName: "Previous Org" } : {}),
       accountVersion: "v1",
     },
     balance: null,
@@ -23,9 +28,10 @@ function shown(organizationID: string | null): ProfileData {
   }
 }
 
-function fixture(set: OrganizationSwitchHost["set"]) {
+function fixture(set: OrganizationSwitchHost["set"], from: string | null = null) {
   const persisted: (string | null)[] = []
-  let current = shown(null)
+  const names: (string | undefined)[] = []
+  let current = shown(from)
   const host: OrganizationSwitchHost = {
     data: () => current,
     sync: async () => {},
@@ -33,10 +39,14 @@ function fixture(set: OrganizationSwitchHost["set"]) {
     signingOut: () => false,
     disposed: () => false,
     set,
-    persist: (organizationID) => persisted.push(organizationID),
+    persist: (organizationID, organizationName) => {
+      persisted.push(organizationID)
+      names.push(organizationName)
+    },
   }
   return {
     persisted,
+    names,
     switcher: createOrganizationSwitch(host),
     show: (organizationID: string | null) => {
       current = shown(organizationID)
@@ -75,6 +85,28 @@ describe("organization switch outcomes", () => {
     expect(calls).toBe(1)
     expect(persisted).toEqual([org])
     expect(switcher.state().kind).toBe("idle")
+  })
+
+  test("a confirmed switch persists the new organization's name, never the previously shown one", async () => {
+    const { persisted, names, switcher } = fixture(async () => ({}), previous)
+    await switcher.switchTo(org)
+    expect(persisted).toEqual([org])
+    expect(names).toEqual(["Acme"])
+  })
+
+  test("an unlisted target never inherits the previously shown organization's name", async () => {
+    const unlisted = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    const { persisted, names, switcher } = fixture(async () => ({}), previous)
+    await switcher.switchTo(unlisted)
+    expect(persisted).toEqual([unlisted])
+    expect(names).toEqual([undefined])
+  })
+
+  test("a switch to Personal persists no organization name", async () => {
+    const { persisted, names, switcher } = fixture(async () => ({}), previous)
+    await switcher.switchTo(null)
+    expect(persisted).toEqual([null])
+    expect(names).toEqual([undefined])
   })
 
   test("cancelling an in-flight switch persists nothing and returns to idle", async () => {

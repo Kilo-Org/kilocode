@@ -4,9 +4,11 @@ import {
   persistWorkspaceOrganization,
   validWorkspaceOrganization,
   watchWorkspaceOrganization,
+  savedWorkspaceOrganization,
   workspaceOrganizationEnv,
+  LEGACY_WORKSPACE_ORGANIZATION_KEY,
+  LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY,
   WORKSPACE_ORGANIZATION_KEY,
-  WORKSPACE_ORGANIZATION_NAME_KEY,
 } from "../src/workspace-organization"
 
 const org = "11111111-2222-3333-4444-555555555555"
@@ -53,17 +55,22 @@ describe("server environment organization ownership", () => {
 function memory(initial: Record<string, unknown> = {}) {
   const values = new Map<string, unknown>(Object.entries(initial))
   const updates: [string, unknown][] = []
-  const written = { next: Promise.withResolvers<void>() }
+  const waiters = new Map<string, PromiseWithResolvers<void>>()
+  const waiter = (key: string) => {
+    const found = waiters.get(key) ?? Promise.withResolvers<void>()
+    waiters.set(key, found)
+    return found
+  }
   return {
     values,
     updates,
-    written,
+    wrote: (key: string) => waiter(key).promise,
     get: (key: string) => values.get(key),
     update: async (key: string, value: unknown) => {
       updates.push([key, value])
       if (value === undefined) values.delete(key)
       else values.set(key, value)
-      written.next.resolve()
+      waiter(key).resolve()
     },
   }
 }
@@ -72,15 +79,29 @@ describe("persistWorkspaceOrganization", () => {
   test("saves only Personal or an organization UUID with a trimmed non-empty name", async () => {
     const state = memory()
     await persistWorkspaceOrganization(state, org.toUpperCase(), "  Acme  ")
-    expect(state.updates).toEqual([
-      [WORKSPACE_ORGANIZATION_KEY, org],
-      [WORKSPACE_ORGANIZATION_NAME_KEY, "Acme"],
-    ])
+    // The ID and its name are one write, so a crash can never leave them out of sync.
+    expect(state.updates[0]).toEqual([WORKSPACE_ORGANIZATION_KEY, { id: org, name: "Acme" }])
+    expect(savedWorkspaceOrganization(state)).toEqual({ id: org, name: "Acme" })
     await persistWorkspaceOrganization(state, null, "Acme")
-    expect(state.values.get(WORKSPACE_ORGANIZATION_KEY)).toBe("personal")
-    expect(state.values.has(WORKSPACE_ORGANIZATION_NAME_KEY)).toBe(false)
+    expect(state.values.get(WORKSPACE_ORGANIZATION_KEY)).toEqual({ id: "personal" })
     await persistWorkspaceOrganization(state, org, "   ")
-    expect(state.values.has(WORKSPACE_ORGANIZATION_NAME_KEY)).toBe(false)
+    expect(state.values.get(WORKSPACE_ORGANIZATION_KEY)).toEqual({ id: org })
+  })
+
+  test("reads the legacy two-key selection and replaces it on the next write", async () => {
+    const state = memory({ [LEGACY_WORKSPACE_ORGANIZATION_KEY]: org, [LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY]: "Acme" })
+    expect(savedWorkspaceOrganization(state)).toEqual({ id: org, name: "Acme" })
+    await persistWorkspaceOrganization(state, null, undefined)
+    expect(state.values.has(LEGACY_WORKSPACE_ORGANIZATION_KEY)).toBe(false)
+    expect(state.values.has(LEGACY_WORKSPACE_ORGANIZATION_NAME_KEY)).toBe(false)
+    expect(savedWorkspaceOrganization(state)).toEqual({ id: "personal" })
+  })
+
+  test("the combined key wins over a stale legacy pair and an invalid saved ID is ignored", () => {
+    const stale = memory({ [WORKSPACE_ORGANIZATION_KEY]: { id: "personal" }, [LEGACY_WORKSPACE_ORGANIZATION_KEY]: org })
+    expect(savedWorkspaceOrganization(stale)).toEqual({ id: "personal" })
+    expect(savedWorkspaceOrganization(memory({ [WORKSPACE_ORGANIZATION_KEY]: { id: "team-name" } }))).toBeUndefined()
+    expect(savedWorkspaceOrganization(memory({ [LEGACY_WORKSPACE_ORGANIZATION_KEY]: "team-name" }))).toBeUndefined()
   })
 
   test("refuses a malformed organization before any write", async () => {
@@ -112,7 +133,10 @@ describe("watchWorkspaceOrganization", () => {
   }
 
   test("a server-confirmed sign-out clears the saved organization so a later account never inherits it", async () => {
-    const state = memory({ [WORKSPACE_ORGANIZATION_KEY]: org, [WORKSPACE_ORGANIZATION_NAME_KEY]: "Acme" })
+    const state = memory({
+      [WORKSPACE_ORGANIZATION_KEY]: { id: org, name: "Acme" },
+      [LEGACY_WORKSPACE_ORGANIZATION_KEY]: org,
+    })
     const reads: unknown[] = [
       { authenticated: true, organizationID: org, server: "managed", uts: { state: "signed_in", displayName: "U" } },
       { authenticated: false, organizationID: null, server: "managed", uts: { state: "signed_out" } },
@@ -129,11 +153,12 @@ describe("watchWorkspaceOrganization", () => {
     expect(state.updates).toEqual([])
 
     fake.emit({ type: "credential.switched", data: { integrationID: "kilo" } })
-    await state.written.next.promise
+    await state.wrote(WORKSPACE_ORGANIZATION_KEY)
     expect(reads.length).toBe(0)
     expect(state.updates.every(([, value]) => value === undefined)).toBe(true)
-    expect(state.values.has(WORKSPACE_ORGANIZATION_KEY)).toBe(false)
-    expect(state.values.has(WORKSPACE_ORGANIZATION_NAME_KEY)).toBe(false)
+    // The legacy pair is cleared before the combined key, so it can never resurface after a crash.
+    expect(state.updates.at(-1)?.[0]).toBe(WORKSPACE_ORGANIZATION_KEY)
+    expect(state.values.size).toBe(0)
     watcher.dispose()
   })
 })

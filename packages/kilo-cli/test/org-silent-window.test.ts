@@ -229,6 +229,35 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
   expect(challenges.some((challenge) => challenge.kind === "device" && challenge.code === "BCDF-GHJK")).toBe(true)
 })
 
+test("acquirePolicy without a device fallback fails fast and never starts a device authorization", async () => {
+  const requests: string[] = []
+  const received: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return Response.json({ error: "invalid_request" }, { status: 400 })
+    }),
+    async () => {},
+  )
+  await expect(
+    oauth.acquirePolicy(
+      randomUUID(),
+      primaryGrant,
+      () => {},
+      async () => {
+        throw new Error("no browser available")
+      },
+      signal,
+      async (grant) => {
+        received.push(grant.org)
+      },
+    ),
+  ).rejects.toThrow("Kilo callback listener unavailable")
+  expect(requests).toEqual([])
+  expect(received).toEqual([])
+})
+
 // ---- Managed controller level: a fake issuer client and an in-memory shared store ----
 
 class MemoryStore implements AccountStore {

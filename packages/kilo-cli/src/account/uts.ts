@@ -413,9 +413,11 @@ export function client(
     const cached = force ? undefined : silent.get(id)
     if (cached && Date.now() < cached.expiresAt - 1_000) return policy.data
     const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh, org }, policyTarget)
+    // Sign before registering the flight: a synchronous signer failure must never leave a flight behind.
+    const proof = signer(grant.key)
     const flight = { refresh: grant.refresh, live: true }
     silentFlights.add(flight)
-    const issued = await tokens(params, signer(grant.key), signal, policyTarget)
+    const issued = await tokens(params, proof, signal, policyTarget)
       .catch((error: unknown) => silentRefusal(error, grant))
       .finally(() => silentFlights.delete(flight))
     if (issued === undefined) return undefined

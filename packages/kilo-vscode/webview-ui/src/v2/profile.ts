@@ -738,14 +738,7 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
     },
     // A committed switch persists this workspace's organization in the host, so the next server start in this
     // window resumes on it. A refusal never reaches here.
-    persist: (organizationID) => {
-      // Only the target's own listed name: the shown profile's `organizationName` still names the previous org.
-      const name =
-        organizationID === null
-          ? undefined
-          : data()?.profile.organizations.find((org) => org.id === organizationID)?.name
-      persistOrganization?.(organizationID, name)
-    },
+    persist: persistOrganization,
     sync: async ({ committed, beforeVersion, target }) => {
       if (committed && statusRefreshEpoch > switchEpoch) {
         await activeRefresh
