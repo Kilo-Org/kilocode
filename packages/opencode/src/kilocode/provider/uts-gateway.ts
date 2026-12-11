@@ -128,18 +128,24 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
   }).then(
     async (result): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
-      if (result.error) return (retryable(result) && (await lastValid(stamp, scope, identity))) || unavailable()
+      if (result.error) {
+        const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
+        if (catalog?.pending !== pending) return undefined
+        return fallback || unavailable()
+      }
       const known = previous?.scope === scope ? previous.catalog : undefined
       if (known?.stamp === stamp && isDeepStrictEqual(known.models, result.models)) return known
       const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
       previous = { scope, catalog: next }
       if (identity && !isDeepStrictEqual(known?.models, result.models))
         await saveSnapshot(identity, result.models).catch(() => undefined)
-      return next
+      return catalog?.pending === pending ? next : undefined
     },
     async (error: unknown): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
-      return (transient(error) && (await lastValid(stamp, scope, identity))) || unavailable(error)
+      const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
+      if (catalog?.pending !== pending) return undefined
+      return fallback || unavailable(error)
     },
   )
   const entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending }

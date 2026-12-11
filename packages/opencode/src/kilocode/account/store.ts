@@ -73,7 +73,9 @@ const VAULT_LOCK_WAIT_MS = 10_000
  */
 export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
   await privateDirectory(vault)
-  const db = openDb(join(vault, ".key.lock.sqlite"))
+  const lockPath = join(vault, ".key.lock.sqlite")
+  await protect(lockPath)
+  const db = openDb(lockPath)
   const deadline = Date.now() + VAULT_LOCK_WAIT_MS
   try {
     db.run("PRAGMA journal_mode = DELETE")
@@ -89,16 +91,9 @@ export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>):
         await sleep(25)
       }
     }
-    try {
-      return await run()
-    } finally {
-      try {
-        db.run("COMMIT")
-      } catch {
-        db.run("ROLLBACK")
-      }
-    }
+    return await run()
   } finally {
+    // This database holds no writes; closing ends the immediate transaction and releases the OS lock without masking run().
     db.close()
   }
 }
