@@ -586,7 +586,8 @@ test("maps each Kilo catalog failure to the v1 message", () => {
   expect(failedDescription({ kind: "scope_conflict" })).toBe(
     "(Selected team conflicts with the Kilo token - use /teams)",
   )
-  expect(failedDescription({ kind: "personal_unavailable" })).toBe("(No personal account - select a team with /teams)")
+  // A signed-in account that must select an organization is not a rejected credential.
+  expect(failedDescription({ kind: "personal_unavailable" })).toBe("(Select an organization to continue - use /teams)")
 })
 
 // The visible rows that start with one of the names, in screen order.

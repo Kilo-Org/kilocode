@@ -206,7 +206,7 @@ export function snapshotStatus(snapshot: ManagedStatusSnapshot): ManagedAccountS
  * Whether this issuer-context snapshot allows the personal account: the context verified as `available`, no
  * locked organization (in any status), and a personal account exists. Anything unprovable reads as not allowed.
  */
-export function personalAllowed(orgs: ManagedOrganizations): boolean {
+function personalAllowed(orgs: ManagedOrganizations): boolean {
   const state = orgs.context?.state
   if (state !== undefined) {
     if (state.status !== "available") return false
@@ -217,6 +217,37 @@ export function personalAllowed(orgs: ManagedOrganizations): boolean {
   if (orgs.lockedOrganizationId !== null) return false
   if (orgs.lockedOrganization !== undefined) return false
   return orgs.hasPersonalAccount === true
+}
+
+/**
+ * Why a signed-in account with no selected organization cannot use its personal account: the issuer rejected the
+ * credential (a new sign-in), the issuer context could not be read for this account version (a retry), or the
+ * account is locked, organization-only or personal-disabled (an organization selection, not a new sign-in).
+ */
+export type PersonalBlock = "rejected" | "unreadable" | "organization"
+
+/** The block of one issuer-context snapshot for this account version, or `null` when the personal account is usable. */
+export function personalBlock(found: ManagedOrganizations | undefined, version: string): PersonalBlock | null {
+  if (!found || found.accountVersion !== version) return "unreadable"
+  if (found.contextStatus === "credential_rejected") return "rejected"
+  if (found.selectedOrganizationId === null && personalAllowed(found)) return null
+  return "organization"
+}
+
+/**
+ * The settled catalog failure of a blocked personal account and the remedy `models` reports. Only a rejected
+ * credential reads as `unauthorized` ("Credentials rejected - sign in again"); a signed-in account that must
+ * select an organization reads as `personal_unavailable`.
+ */
+export function blockedCatalog(block: PersonalBlock): { failure: KiloGatewayRpc.CatalogFailure; remedy: string } {
+  if (block === "rejected")
+    return {
+      failure: { kind: "unauthorized" },
+      remedy: "Kilo rejected your sign-in. Sign out of Kilo and sign in again.",
+    }
+  if (block === "unreadable")
+    return { failure: { kind: "network" }, remedy: "Could not verify your Kilo organizations. Try again." }
+  return { failure: { kind: "personal_unavailable" }, remedy: "Select your organization to use Kilo Gateway." }
 }
 
 /**
