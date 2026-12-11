@@ -820,11 +820,20 @@ export function createManagedAccount(
       await ensureScoped(signal).catch(() => undefined)
     const warm = cachedFor(live)
     if (warm) return { done: true, org: warm.policy?.org ?? null }
-    const afterLookup = cached
+    return snapshotOrganization(signal, owner, version, cached, live.handle)
+  }
+
+  async function snapshotOrganization(
+    signal: AbortSignal,
+    owner: Attempt,
+    version: number,
+    afterLookup: CachedAccount | undefined,
+    liveHandle: string,
+  ): Promise<{ done: true; org: string | null } | { done: false }> {
     const { oauth, record, meta } = await snapshot(signal)
     if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
     if (meta.revoking || record?.phase !== "active") return { done: true, org: null }
-    if (meta.handle === live.handle && cached === undefined)
+    if (meta.handle === liveHandle && cached === undefined)
       cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
     return { done: true, org: (windowScope && scoped ? scoped.policy : record.policy)?.org ?? null }
   }
@@ -845,6 +854,43 @@ export function createManagedAccount(
 
 
 
+  // The durable half of sign-out, run under the store lock: fence, revoke the primary grant (and any non-silent
+  // policy grant) at the issuer, then clear. A silent live policy shares the primary refresh, revoked here once.
+  async function signOut(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
+    const record: StoredAccountRecord | undefined = await store.read(signal)
+    let refresh: string | undefined
+    const primary =
+      record?.phase === "active" ? record.grant.refresh : record?.phase === "revoking" ? record.refresh : undefined
+    const livePolicy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
+    const policy = livePolicy?.refresh !== primary ? livePolicy : undefined
+    if (record?.phase === "active" || record?.phase === "verifying") {
+      refresh = record.grant.refresh
+      // Durable metadata fence before the issuer call and before the native write, so a
+      // failed native write still leaves another process reading this grant as revoking.
+      await store.fenceRevocation()
+      try {
+        await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
+      } catch {
+        // The fence is durable; continue to the issuer revocation.
+      }
+    } else if (record?.phase === "revoking") {
+      refresh = record.refresh
+    }
+    oauth.forget()
+    if (refresh) {
+      try {
+        await oauth.revoke(refresh, signal)
+      } catch {
+        throw new ManagedAccountError("revocation_pending")
+      }
+    }
+    const recovery = await revokeStoredPolicies(store, oauth, signal, policy)
+    if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
+    const completed =
+      record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
+    await store.clear(signal, completed)
+  }
+
   function logout(signal: AbortSignal): Promise<void> {
     if (attempt.kind === "sign_out") return attempt.promise
     revision++
@@ -859,41 +905,7 @@ export function createManagedAccount(
       if (signal.aborted) throw new ManagedAccountError("cancelled")
       // Hold the cross-process store lock through issuer revocation and clear. A process that
       // starts a new sign-in cannot acquire the same store until this logout has finished.
-      await local.run(async (store, oauth) => {
-        const record: StoredAccountRecord | undefined = await store.read(signal)
-        let refresh: string | undefined
-        const primary =
-          record?.phase === "active" ? record.grant.refresh : record?.phase === "revoking" ? record.refresh : undefined
-        // A silent live policy shares the primary refresh, which is revoked below; never revoke it twice.
-        const livePolicy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
-        const policy = livePolicy?.refresh !== primary ? livePolicy : undefined
-        if (record?.phase === "active" || record?.phase === "verifying") {
-          refresh = record.grant.refresh
-          // Durable metadata fence before the issuer call and before the native write, so a
-          // failed native write still leaves another process reading this grant as revoking.
-          await store.fenceRevocation()
-          try {
-            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
-          } catch {
-            // The fence is durable; continue to the issuer revocation.
-          }
-        } else if (record?.phase === "revoking") {
-          refresh = record.refresh
-        }
-        oauth.forget()
-        if (refresh) {
-          try {
-            await oauth.revoke(refresh, signal)
-          } catch {
-            throw new ManagedAccountError("revocation_pending")
-          }
-        }
-        const recovery = await revokeStoredPolicies(store, oauth, signal, policy)
-        if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
-        const completed =
-          record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
-        await store.clear(signal, completed)
-      })
+      await local.run((store, oauth) => signOut(store, oauth, signal))
     })
     promise = work
       .catch((error: unknown) => {

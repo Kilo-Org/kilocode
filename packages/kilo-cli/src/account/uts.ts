@@ -475,19 +475,29 @@ export function client(
       } catch (error) {
         if (signal.aborted) throw error
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired")
-        if (error instanceof OAuthError) {
-          interval = devicePollInterval(error, interval)
-          delay = Math.max(interval, error.retryAfter)
-          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (
-          error instanceof TransportError ||
-          error instanceof TypeError ||
-          (error instanceof Error && error.name === "TimeoutError")
-        ) {
-          delay *= 2
-        } else throw error
+        const retry = devicePoll(error, { interval, delay }, deadline)
+        interval = retry.interval
+        delay = retry.delay
       }
     }
+  }
+
+  // The next poll delay after a failed device poll: issuer-paced for OAuth refusals, doubling for transport
+  // failures, and a throw for anything else (including a denial, which `devicePollInterval` rethrows as refusal).
+  function devicePoll(error: unknown, state: { interval: number; delay: number }, deadline: number) {
+    if (error instanceof OAuthError) {
+      const interval = devicePollInterval(error, state.interval)
+      const delay = Math.max(interval, error.retryAfter)
+      if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
+      return { interval, delay }
+    }
+    if (
+      error instanceof TransportError ||
+      error instanceof TypeError ||
+      (error instanceof Error && error.name === "TimeoutError")
+    )
+      return { interval: state.interval, delay: state.delay * 2 }
+    throw error
   }
 
   async function status(grant: Grant, signal: AbortSignal) {

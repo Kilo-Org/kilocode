@@ -567,6 +567,72 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
   }
 
+  // The picker's generation must still be the exact snapshot being mutated: a switch in between rejects here,
+  // inside the same snapshot, so no window opens between the check and the publish. In window scope the
+  // generation is this process's own, derived from the handle and its in-memory organization.
+  async function assertExpectedVersion(input: { handleVersion: string; expectedVersion?: string; sig: AbortSignal }) {
+    if (input.expectedVersion === undefined) return
+    const current = deps.windowScope
+      ? deps.windowVersion(input.handleVersion, await deps.windowPolicy(input.sig))
+      : accountVersionFor(input.handleVersion)
+    if (current !== input.expectedVersion) throw new ManagedAccountError("account_mismatch")
+  }
+
+  async function selectPersonal(input: {
+    grant: Grant
+    oauth: AccountClient
+    handleVersion: string
+    previousPolicy: PolicyGrant | undefined
+    sig: AbortSignal
+  }): Promise<ManagedSetOrganizationResult> {
+    if (deps.windowScope) {
+      deps.applyWindowPolicy(undefined)
+      return { organization: null, accountVersion: deps.windowVersion(input.handleVersion, undefined) }
+    }
+    if (!input.previousPolicy)
+      return {
+        organization: null,
+        accountVersion: deps.activeAccount(input.oauth, input.grant, input.handleVersion).accountVersion,
+      }
+    const account = await publishSelection(input.grant, input.handleVersion, undefined, input.sig)
+    const revocationPending = await retireOrphans(input.oauth)
+    return {
+      organization: null,
+      accountVersion: account.accountVersion,
+      ...(revocationPending ? { revocationPending: true as const } : {}),
+    }
+  }
+
+  // Silent `/token` org mint first: a non-SSO organization switches with zero browser opens. A non-member
+  // refusal throws before any interactive fallback, so Deny can never loop into Chrome.
+  async function selectSilent(input: {
+    org: string
+    grant: Grant
+    oauth: AccountClient
+    handleVersion: string
+    enrollment: Enrollment | undefined
+    owner: Attempt
+    version: number
+    sig: AbortSignal
+  }): Promise<ManagedSetOrganizationResult | undefined> {
+    const silent = await silentOrganizationPolicy(input.oauth, input.grant, input.org, input.sig)
+    deps.assertOwner(input.owner, input.version)
+    if (!silent) return undefined
+    await verifyPolicy(input.oauth, input.grant, silent, input.enrollment, input.sig)
+    input.sig.throwIfAborted()
+    if (deps.windowScope) {
+      deps.applyWindowPolicy(silent)
+      return { organization: input.org, accountVersion: deps.windowVersion(input.handleVersion, silent) }
+    }
+    const account = await publishSelection(input.grant, input.handleVersion, silent, input.sig)
+    const revocationPending = await retireOrphans(input.oauth)
+    return {
+      organization: input.org,
+      accountVersion: account.accountVersion,
+      ...(revocationPending ? { revocationPending: true as const } : {}),
+    }
+  }
+
   async function setOrganization(
     org: string | null,
     signal?: AbortSignal,
@@ -584,33 +650,11 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       const { grant, policy: previousPolicy } = snap.record
       const handleVersion = snap.meta.handle
       const oauth = snap.oauth
-      // The picker's generation must still be the exact snapshot being mutated: a switch in between rejects
-      // here, inside the same snapshot, so no window opens between the check and the publish. In window scope
-      // the generation is this process's own, derived from the handle and its in-memory organization.
-      if (expectedVersion !== undefined) {
-        const current = deps.windowScope
-          ? deps.windowVersion(handleVersion, await deps.windowPolicy(sig))
-          : accountVersionFor(handleVersion)
-        if (current !== expectedVersion) throw new ManagedAccountError("account_mismatch")
-      }
+      await assertExpectedVersion({ handleVersion, expectedVersion, sig })
       if (!(await oauth.status(grant, sig))) throw new ManagedAccountError("inactive")
       const enrollment = await verifySelection(oauth, grant, org, sig, true)
       deps.assertOwner(owner, version)
-      if (org === null && deps.windowScope) {
-        deps.applyWindowPolicy(undefined)
-        return { organization: null, accountVersion: deps.windowVersion(handleVersion, undefined) }
-      }
-      if (org === null && !previousPolicy)
-        return { organization: null, accountVersion: deps.activeAccount(oauth, grant, handleVersion).accountVersion }
-      if (org === null) {
-        const account = await publishSelection(grant, handleVersion, undefined, sig)
-        const revocationPending = await retireOrphans(oauth)
-        return {
-          organization: null,
-          accountVersion: account.accountVersion,
-          ...(revocationPending ? { revocationPending: true as const } : {}),
-        }
-      }
+      if (org === null) return selectPersonal({ grant, oauth, handleVersion, previousPolicy, sig })
       const cached = await deps.queued(() => deps.local.run(async (store) => store.cachedPolicy?.(org, grant, sig)))
       if (cached) {
         const reused = deps.windowScope
@@ -619,25 +663,8 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         if (reused) return reused
         deps.assertOwner(owner, version)
       }
-      // Silent `/token` org mint first: a non-SSO organization switches with zero browser opens. A non-member
-      // refusal throws before any interactive fallback, so Deny can never loop into Chrome.
-      const silent = await silentOrganizationPolicy(oauth, grant, org, sig)
-      deps.assertOwner(owner, version)
-      if (silent) {
-        await verifyPolicy(oauth, grant, silent, enrollment, sig)
-        sig.throwIfAborted()
-        if (deps.windowScope) {
-          deps.applyWindowPolicy(silent)
-          return { organization: org, accountVersion: deps.windowVersion(handleVersion, silent) }
-        }
-        const account = await publishSelection(grant, handleVersion, silent, sig)
-        const revocationPending = await retireOrphans(oauth)
-        return {
-          organization: org,
-          accountVersion: account.accountVersion,
-          ...(revocationPending ? { revocationPending: true as const } : {}),
-        }
-      }
+      const silent = await selectSilent({ org, grant, oauth, handleVersion, enrollment, owner, version, sig })
+      if (silent) return silent
       // The issuer needs interaction (SSO) or predates silent minting: only an explicit user action may open
       // a browser or device flow; startup and background callers fail cleanly instead.
       if (interaction?.interactive === false) throw new ManagedAccountError("unavailable")
