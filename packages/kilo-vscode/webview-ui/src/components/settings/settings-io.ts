@@ -68,7 +68,8 @@ export function buildExport(cfg: Record<string, unknown>, sessionSync: boolean |
   const out: Record<string, unknown> = { _meta: meta }
   for (const key of KNOWN_KEYS) {
     // The global sync preference can be inherited from a different file than the other exported settings.
-    const value = key === "session_sync" ? sessionSync : cfg[key]
+    const value = key === "session_sync" ? sessionSync ?? cfg[key] : cfg[key]
+    if (key === "session_sync" && typeof value !== "boolean") continue
     if (value === undefined || value === null) continue
     out[key] = value
   }

@@ -143,6 +143,7 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
   }
 
   const syncDescription = () => {
+    if (config.path("global") === undefined) return language.t("common.loading")
     const enabled = config.sessionSync()
     if (enabled === undefined) return language.t("settings.aboutKiloCode.sessionSync.unavailable")
     return language.t(

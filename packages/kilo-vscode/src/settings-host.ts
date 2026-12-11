@@ -21,7 +21,7 @@ import {
   resolveGlobalConfigDir,
   resolveStateDir,
 } from "./settings-paths"
-import { sessionSyncConfig, sessionSyncEdit } from "./session-sync-config"
+import { sessionSyncConfig, sessionSyncEdit, writeSessionSyncConfig } from "./session-sync-config"
 import { command, type Manager } from "./server"
 import type {
   AgentManagerSettings,
@@ -142,7 +142,7 @@ export function settingsHost(input: {
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   const refresh = () => {
     clearTimeout(refreshTimer)
-    refreshTimer = setTimeout(() => void readConfig(), 100)
+    refreshTimer = setTimeout(refreshConfig, 100)
   }
   watcher.onDidCreate(refresh)
   watcher.onDidChange(refresh)
@@ -249,6 +249,9 @@ export function settingsHost(input: {
     }
   }
 
+  // Post snapshots in the same order as writes, even when a watcher refresh is still resolving its documents.
+  const refreshConfig = () => void configWriteQueue(readConfig)
+
   // Immediate writes can overlap, and two overlapping read-modify-write passes over the same file would drop one
   // edit. Every writer in the host shares one chain so each reads the text the previous one wrote.
   const writeConfig = (id: number, scope: ConfigScope, edits: ConfigEdit[]) => {
@@ -256,13 +259,20 @@ export function settingsHost(input: {
       try {
         const files = await targets()
         const sessionSync = sessionSyncEdit(scope, edits)
-        const preference = sessionSync === undefined ? undefined : await sessionSyncConfig(sessionSyncDirectory)
-        const target = await canonicalPath(files[scope])
-        const file = preference ? await canonicalPath(preference.file) : target
-        if (file !== target && edits.some((edit) => edit.path[0] !== "session_sync"))
-          throw new Error("These edits target different global configuration files")
+        const file = await canonicalPath(files[scope])
+        if (sessionSync !== undefined) {
+          const updated = await writeSessionSyncConfig(sessionSyncDirectory, file, edits)
+          input.post({
+            type: "configWritten",
+            id,
+            ok: true,
+            sessionSync,
+            file: updated.file === file ? { scope, path: files[scope], text: updated.text } : undefined,
+          })
+          return
+        }
         if (!isKiloConfigFile(file)) throw new Error(`Refused a config write outside a Kilo config file: ${file}`)
-        const existing = preference?.text ?? (await read(file))
+        const existing = await read(file)
         if (existing.trim().length === 0 && edits.every((edit) => edit.value === undefined)) {
           input.post({ type: "configWritten", id, ok: true, file: { scope, path: files[scope], text: existing } })
           return
@@ -274,8 +284,7 @@ export function settingsHost(input: {
           type: "configWritten",
           id,
           ok: true,
-          sessionSync,
-          file: file === target ? { scope, path: files[scope], text } : undefined,
+          file: { scope, path: files[scope], text },
         })
       } catch (error) {
         input.post({
@@ -408,7 +417,7 @@ export function settingsHost(input: {
 
   const handle = (message: ToHost) => {
     if (message.type === "configRead") {
-      void readConfig()
+      refreshConfig()
       return true
     }
     if (

@@ -41,6 +41,11 @@ describe("buildExport", () => {
     expect(buildExport({ session_sync: true }, false).session_sync).toBe(false)
   })
 
+  it.each([false, true])("keeps an explicit %p when the effective preference is unavailable", (enabled) => {
+    const exported = buildExport({ session_sync: enabled }, undefined)
+    expect(parseImport(JSON.stringify(exported))).toEqual({ ok: true, config: { session_sync: enabled } })
+  })
+
   it("preserves other settings without transferring an unknown preference", () => {
     const exported = buildExport({ session_sync: "false", username: "ada" }, undefined)
     expect(parseImport(JSON.stringify(exported))).toEqual({ ok: true, config: { username: "ada" } })
