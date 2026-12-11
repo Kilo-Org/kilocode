@@ -1262,6 +1262,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Manter sessões por (dias)",
   "settings.autoCleanup.defaultRetention.description":
     "Por quanto tempo o histórico de sessões é mantido antes da limpeza automática excluí-lo.",
+  "settings.autoCleanup.defaultRetention.invalid": "Insira um número inteiro de dias de 1 a {{max}}.",
   "settings.autoCleanup.lastRun.title": "Última limpeza",
   "settings.autoCleanup.lastRun.never": "Nunca executada",
   "settings.autoCleanup.result":

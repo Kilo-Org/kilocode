@@ -63,6 +63,12 @@ describe("settings search targets", () => {
     expect(result).toMatchObject({ tab: "experimental", tabOnly: false })
   })
 
+  test.each(["enable", "defaultRetention", "lastRun"])("finds the cleanup row %s on Checkpoints", (row) => {
+    const titleKey = `settings.autoCleanup.${row}.title`
+    const result = searchSettings(translate(titleKey), translate).find((item) => item.titleKey === titleKey)
+    expect(result).toMatchObject({ tab: "checkpoints", tabOnly: false })
+  })
+
   test("finds the image generation row", () => {
     const result = searchSettings("image generation", translate).find(
       (item) => item.titleKey === "settings.experimental.imageGeneration.title",

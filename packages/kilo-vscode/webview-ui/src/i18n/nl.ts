@@ -1211,6 +1211,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Sessies bewaren (dagen)",
   "settings.autoCleanup.defaultRetention.description":
     "Hoe lang sessiegeschiedenis wordt bewaard voordat automatische opschoning deze verwijdert.",
+  "settings.autoCleanup.defaultRetention.invalid": "Voer een geheel aantal dagen in van 1 tot {{max}}.",
   "settings.autoCleanup.lastRun.title": "Laatste opschoning",
   "settings.autoCleanup.lastRun.never": "Nooit uitgevoerd",
   "settings.autoCleanup.result":
