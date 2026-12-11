@@ -172,10 +172,13 @@ export function recap(context: Plugin.Context) {
   const offEvent = rpc.events.on("updated", (event) => {
     store.set(event.data.sessionID, event.data.recap)
   })
-  const offConnected = context.data.on("server.connected", () => {
+  const reload = () => {
     const id = activeSession()
     if (id) void store.load(id)
-  })
+  }
+  const offConnected = context.data.on("server.connected", reload)
+  // The initial read can precede RPC registration on a cold Location.
+  const offPlugins = context.data.on("plugin.updated", reload)
 
   context.ui.slot({
     append: "session.composer.top",
@@ -241,6 +244,7 @@ export function recap(context: Plugin.Context) {
   return () => {
     offEvent()
     offConnected()
+    offPlugins()
     context.renderer.off("blur", onBlur)
     context.renderer.off("focus", onFocus)
     context.renderer.keyInput.off("keypress", onKeypress)

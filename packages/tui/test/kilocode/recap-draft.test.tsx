@@ -5,6 +5,39 @@ import { createAppFixture } from "../fixture/app"
 import { session } from "../fixture/local"
 import { json } from "../fixture/tui-client"
 
+test("a cold first open restores the saved recap when the server plugin activates", async () => {
+  const sessionID = "ses_recap_cold"
+  const recap = { sessionID, status: "ready", source: "auto", text: "Test the kiosk receipts.", updatedAt: 1 }
+  const unavailable = Promise.withResolvers<void>()
+  let active = false
+  let checks = 0
+  await using app = await createAppFixture({
+    args: { sessionID },
+    fetch(url) {
+      if (url.pathname === `/api/session/${sessionID}`) return json({ data: session(sessionID) })
+      if (url.pathname.endsWith("/message") || url.pathname.endsWith("/inbox")) return json({ data: [], cursor: {} })
+      if (url.pathname === "/api/rpc/kilocode.recap/check") {
+        checks++
+        return json({ output: null })
+      }
+      if (url.pathname === "/api/rpc/kilocode.recap/get") {
+        if (active) return json({ output: recap })
+        unavailable.resolve()
+        return json({ _tag: "RpcError", type: "rpc.unavailable", message: "RPC is unavailable" }, { status: 400 })
+      }
+    },
+  })
+  await app.ready
+  await unavailable.promise
+  await app.waitForFrame(() => !!app.renderer.currentFocusedEditor && checks === 1)
+  expect(app.captureCharFrame()).not.toContain(recap.text)
+
+  active = true
+  app.events.emit({ id: "evt_recap_activated", created: 1, type: "plugin.updated", data: {} })
+  await app.waitForFrame((frame) => frame.includes(recap.text))
+  expect(checks).toBe(1)
+})
+
 test.each(["draft text", ""])("opening a session checks for a recap only without a draft: %j", async (draft) => {
   const sessionID = "ses_recap_draft"
   if (draft) saveDraft(sessionID, { prompt: { ...emptyPrompt(), text: draft }, cursor: draft.length })
