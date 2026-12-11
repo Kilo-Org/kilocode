@@ -124,7 +124,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
 
   Keymap.createLayer(() => ({
     mode: "modal",
-    enabled: selection().state === "switching",
+    enabled: selection().state === "switching" || selection().state === "committing",
     commands: [{ bind: "escape", title: "Cancel account switch", group: "Dialog", run: cancel }],
   }))
 
