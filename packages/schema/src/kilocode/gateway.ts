@@ -277,8 +277,9 @@ export type ModelEntry = typeof ModelEntry.Type
 // Why the Kilo model catalog of the current scope failed to load. `unauthorized` and `http` carry the HTTP status when
 // the Kilo API answered. `unauthenticated`: a team is selected but no Kilo credential is available.
 // `organization_missing`: the account is no longer a member of the selected team. `scope_conflict`: the token is
-// scoped to another team than the selected one. `personal_unavailable`: the account has no personal account and no
-// team is selected.
+// scoped to another team than the selected one. `personal_unavailable`: the account is signed in, but has no usable
+// personal account (none, disabled, or locked to an organization) and no team is selected; it needs an organization
+// selection, not a new sign-in, so it never reads as `unauthorized`.
 export const CatalogFailure = Schema.Struct({
   kind: Schema.Literals([
     "unauthorized",
@@ -313,7 +314,7 @@ export function catalogFailureMessage(failure: CatalogFailure) {
     case "scope_conflict":
       return "Selected team conflicts with the Kilo token - use /teams"
     case "personal_unavailable":
-      return "No personal account - select a team with /teams"
+      return "Select an organization to continue - use /teams"
   }
 }
 

@@ -24,6 +24,7 @@ import {
   UPSTREAM_REQUEST_HEADERS,
   authStatus,
   beginManagedAuthorization,
+  blockedCatalog,
   claimCatalogPublication,
   failedStatus,
   failureCode,
@@ -32,10 +33,11 @@ import {
   loadManagedCatalog,
   managedRouterAccount,
   mintManagedGateway,
-  personalAllowed,
+  personalBlock,
   snapshotStatus,
   transient,
   type ManagedAccountController,
+  type PersonalBlock,
 } from "./managed-helpers"
 
 export { managedCatalogSnapshot } from "./managed-helpers"
@@ -146,23 +148,20 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     // is selected. A driver without `organizations` carries no such context and keeps serving (test fakes);
     // a driver that has it but cannot answer fails closed. The verdict is cached briefly per account version
     // because the catalog owner re-reads it on the inference path.
-    let eligibility: { version: string; allowed: boolean; checkedAt: number } | undefined
+    let eligibility: { version: string; block: PersonalBlock | null; checkedAt: number } | undefined
     const personalEligible = (version: string) =>
       Effect.gen(function* () {
         const list = account.organizations
         if (!list) return true
-        if (eligibility?.version === version && Date.now() - eligibility.checkedAt < 30_000) return eligibility.allowed
+        if (eligibility?.version === version && Date.now() - eligibility.checkedAt < 30_000)
+          return eligibility.block === null
         const found = yield* Effect.tryPromise({
           try: (signal) => list(undefined, signal),
           catch: (error) => error,
         }).pipe(Effect.option)
-        const allowed =
-          Option.isSome(found) &&
-          found.value.accountVersion === version &&
-          found.value.selectedOrganizationId === null &&
-          personalAllowed(found.value)
-        eligibility = { version, allowed, checkedAt: Date.now() }
-        return allowed
+        const block = personalBlock(Option.getOrUndefined(found), version)
+        eligibility = { version, block, checkedAt: Date.now() }
+        return block === null
       })
     const usablePersonal = (version: string, organizationID: string | null) =>
       organizationID !== null ? Effect.succeed(true) : personalEligible(version)
@@ -223,7 +222,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     }
 
     // The settled-empty paths of the catalog owner, kept out of `refreshCatalog` so its decision shape stays
-    // readable: signed out drops everything, a blocked personal account settles on its remedy failure.
+    // readable: signed out drops everything, a blocked personal account settles on its remedy failure. The block
+    // was just read by `usablePersonal`, so a signed-in account that must select an organization never reads as a
+    // rejected credential.
     const dropCatalog = Effect.gen(function* () {
       snapshot = undefined
       const changed = catalog !== undefined || pending !== undefined
@@ -236,10 +237,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     const blockCatalog = Effect.gen(function* () {
       snapshot = undefined
       pending = undefined
-      const blocked: Catalog = {
-        failure: { kind: "unauthorized" },
-        remedy: "Select your organization to use Kilo Gateway.",
-      }
+      const blocked: Catalog = blockedCatalog(eligibility?.block ?? "organization")
       const changed = !(catalog && "failure" in catalog && catalog.remedy === blocked.remedy)
       catalog = blocked
       publish(undefined)

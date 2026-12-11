@@ -45,6 +45,7 @@ import {
   migrateIntegratedBrowserUseSystemChrome,
 } from "./services/browser-automation/chrome-setting"
 import { createSpeechAuthWatcher } from "./speech-to-text/host"
+import { callSpeechRpc } from "./speech-to-text/rpc"
 import {
   createChatTarget,
   KiloCodeActionProvider,
@@ -64,6 +65,12 @@ import { DiffVirtualProvider } from "./DiffVirtualProvider"
 import { gitChanges } from "./git-changes"
 import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { tabShortcutTarget } from "./tab-shortcuts"
+import {
+  disposeWorkspaceOrganization,
+  savedWorkspaceOrganization,
+  watchWorkspaceOrganization,
+  workspaceOrganizationEnv,
+} from "./workspace-organization"
 
 let shutdownExtension: (() => Promise<void>) | undefined
 
@@ -191,6 +198,8 @@ export function activate(context: ExtensionContext) {
       ...browser,
       ...notebook,
       ...indexingEnvironment(workspace.workspaceFolders?.length),
+      // This window's organization: the workspace's confirmed choice, read fresh at each server start.
+      ...workspaceOrganizationEnv(savedWorkspaceOrganization(context.workspaceState)?.id),
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })
@@ -290,6 +299,15 @@ export function activate(context: ExtensionContext) {
   const connection = createAgentManagerConnection({ server })
   const speechAuth = createSpeechAuthWatcher(connection)
   context.subscriptions.push({ dispose: speechAuth.dispose })
+  // The organization badge follows the server's reported account, not the saved choice alone.
+  const organizationBadge = watchWorkspaceOrganization({
+    state: context.workspaceState,
+    connection,
+    status: async () =>
+      callSpeechRpc({ server: await server.get(), directory, method: "authStatus", body: {} }),
+    log: (message) => output.appendLine(message),
+  })
+  context.subscriptions.push({ dispose: organizationBadge.dispose }, { dispose: disposeWorkspaceOrganization })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })
   // The Changes editor tab diffs the workspace, the staged and unstaged tree, a session, or one turn. Its catalog
   // reads server session diffs through the same connection as the Agent Manager.

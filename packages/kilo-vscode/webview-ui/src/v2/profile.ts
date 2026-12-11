@@ -103,7 +103,10 @@ export type DeviceAuthStatus = Extract<
   { status: "initiating" | "success" | "cancelled" | "error" | "pending" }
 >["status"]
 
-export function createProfile(v2: V2 = useV2()): Profile {
+/** Persists a committed organization switch for this workspace in the host; the panel supplies the host bridge. */
+export type PersistWorkspaceOrganization = (organizationID: string | null, organizationName?: string) => void
+
+export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWorkspaceOrganization): Profile {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -733,6 +736,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
         { location, signal: input.signal },
       )
     },
+    // A committed switch persists this workspace's organization in the host, so the next server start in this
+    // window resumes on it. A refusal never reaches here.
+    persist: persistOrganization,
     sync: async ({ committed, beforeVersion, target }) => {
       if (committed && statusRefreshEpoch > switchEpoch) {
         await activeRefresh
