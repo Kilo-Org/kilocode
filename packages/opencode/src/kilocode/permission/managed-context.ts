@@ -200,7 +200,7 @@ let cachedPersonal: PersonalCache | undefined
 
 function policyReadKey(version: string) {
   const { dir, env } = accountLocation()
-  return JSON.stringify([dir, env, version, serveAccount.windowOrg() ?? null])
+  return JSON.stringify([dir, env, version, serveAccount.windowScope()])
 }
 
 function readManagedPolicy(version: string) {
@@ -244,7 +244,9 @@ async function managedSelection(override?: string): Promise<Selection> {
     const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (!override && record?.phase === "active" && !policy) {
-      cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
+      if (policyReadKey(version) === key) {
+        cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
+      }
       return attributed(
         { status: "personal" },
         {
