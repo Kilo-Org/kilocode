@@ -339,12 +339,14 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    deviceFallback = false,
   ) {
     const device = signer(grant.key)
     const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
-    // No loopback listener (or the browser could not open): the headless device flow is the v1 fallback. The
-    // browser exchange, once dispatched, completes on its own deadline even if the caller cancels, so any issued
-    // refresh grant reaches `receive` and is journaled and revoked instead of leaking.
+    if (!code && !deviceFallback) throw new AccountError("Kilo callback listener unavailable")
+    // No loopback listener (or the browser could not open): only fall back to the headless device flow when the
+    // caller can display the device code (e.g., CLI `select-organization`). Otherwise fail fast instead of polling
+    // an invisible challenge until expiry.
     const issued = code
       ? await redeem(code, device, signal, policyTarget, true)
       : await acquireDevice(

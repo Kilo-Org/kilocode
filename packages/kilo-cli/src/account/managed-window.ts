@@ -170,6 +170,15 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
   }
 
+  function raceAbort<T>(promise: Promise<T>, sig: AbortSignal): Promise<T> {
+    if (sig.aborted) return Promise.reject(sig.reason ?? new DOMException("Aborted", "AbortError"))
+    const gate = Promise.withResolvers<T>()
+    const onAbort = () => gate.reject(sig.reason ?? new DOMException("Aborted", "AbortError"))
+    sig.addEventListener("abort", onAbort, { once: true })
+    promise.then(gate.resolve, gate.reject)
+    return gate.promise.finally(() => sig.removeEventListener("abort", onAbort))
+  }
+
   /** Resolves the window policy for this handle once; failures propagate unmemoized so the next read retries. */
   function ensure(sig: AbortSignal, handle: string): Promise<WindowPolicy | undefined> {
     if (!enabled) return Promise.resolve(undefined)
@@ -178,7 +187,8 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     // The live account moved on (another process signed out, or signed in to another account): re-resolve for it.
     if (scoped) drop()
     const start = epoch
-    pending ??= resolve(sig).then(
+    // Run the shared resolution under its own bounded signal so one cancelled caller never aborts concurrent waiters.
+    pending ??= resolve(AbortSignal.timeout(30_000)).then(
       (value) => {
         // A switch, logout or account change landed while resolving: never overwrite it with this older result.
         if (start !== epoch) {
@@ -194,7 +204,7 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
         throw error
       },
     )
-    return pending
+    return raceAbort(pending, sig)
   }
 
   /** The policy of the window bound to this handle, resolving it first; an unbound window fails closed. */

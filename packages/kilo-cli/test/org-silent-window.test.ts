@@ -222,6 +222,7 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
     async (grant, authorized) => {
       received.push({ org: grant.org, authorized })
     },
+    true,
   )
   expect(policy.org).toBe(org)
   expect(received).toEqual([{ org, authorized: true }])

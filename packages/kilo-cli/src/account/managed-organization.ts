@@ -497,6 +497,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
           issued.result = await applyWindow(input, policyGrant)
           await cacheWindowPolicy(input.handleVersion, policyGrant)
         },
+        input.interaction?.display !== undefined,
       )
     } catch (error) {
       // The grant never became this window's organization: revoke that exact grant and retire its journal row.
@@ -603,6 +604,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         input.sig.throwIfAborted()
         published = (await publishSelection(input.grant, input.handleVersion, policyGrant, input.sig)).accountVersion
       },
+      input.interaction?.display !== undefined,
     )
     if (published === undefined) throw new ManagedAccountError("unavailable")
     return published
