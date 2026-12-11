@@ -224,6 +224,13 @@ export function activate(context: ExtensionContext) {
       connection.stopped()
       alerts.stop()
     },
+    onUnresponsive: () => {
+      const text = "The Kilo local server stopped responding. Restarting it now."
+      output.appendLine(text)
+      void window.showWarningMessage(text, "Show Output").then((choice) => {
+        if (choice) output.show()
+      })
+    },
     onError: (error) => {
       output.appendLine(error.message)
       void window.showErrorMessage(error.message.split("\n")[0], "Show Output").then((choice) => {

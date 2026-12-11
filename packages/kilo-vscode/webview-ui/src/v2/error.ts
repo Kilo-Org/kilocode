@@ -16,6 +16,8 @@ export interface Failure {
 }
 
 const connectionFailed = "Couldn't reach the Kilo server. Check that it is running, then try again."
+// A socket error on the loopback address is the local Kilo server, whatever layer reported it.
+const loopback = /^(?:Error:\s*)?(?:connect|read|write) E[A-Z]+ (?:127\.0\.0\.1|\[?::1\]?|localhost)(?=[:\s]|$)/
 const unreadableResponse = "The Kilo server sent a response this client couldn't read."
 
 /** Whether a structured session error represents missing, expired, or rejected authentication. */
@@ -110,7 +112,8 @@ function unknownFailure(): Failure {
 // The client names its failure reason for the wire, and a provider can report its rejection as a JSON
 // envelope inside the message; both reach here as text, so they are rewritten into a sentence.
 function clientFailure(message: string, error: unknown): Failure | undefined {
-  if (/^Transport(?::|$)/.test(message)) return { key: "error.failure.transport", message: connectionFailed }
+  if (/^Transport(?::|$)/.test(message) || loopback.test(message))
+    return { key: "error.failure.transport", message: connectionFailed }
   const status = /^UnexpectedStatus(?::\s*(\d{3}))?/.exec(message)
   if (status) return statusFailure(status[1] === undefined ? causeStatus(error) : Number(status[1]))
   if (/^(?:UnsupportedContentType|MalformedResponse|SseEventTooLarge)(?::|$)/.test(message))

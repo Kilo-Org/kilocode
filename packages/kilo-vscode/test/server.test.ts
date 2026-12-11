@@ -247,6 +247,61 @@ test("manager reports every started and stopped server", async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }, 10_000)
 
+test("manager replaces a server that stops answering its health probes", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-manager-health-"))
+  // Answers the two identity probes of `start`, then never answers again, like a server whose event loop is blocked.
+  const script = `
+    const http = require("node:http")
+    ${CREDENTIAL}
+    let answered = 0
+    const server = http.createServer((request, response) => {
+      if (answered >= 2) return
+      answered++
+      if (request.headers.authorization !== authorization) {
+        response.writeHead(401, { "content-type": "application/json" })
+        return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
+      }
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ version: "test", pid: process.pid }))
+    })
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port }))
+    })
+    process.stdin.resume()
+    process.stdin.on("end", () => process.exit(0))
+  `
+  const urls: string[] = []
+  const replaced = Promise.withResolvers<void>()
+  const unresponsive: number[] = []
+  const server = manager({
+    command: () => ({ cmd: process.execPath, args: ["-e", script], env: {} }),
+    cwd: root,
+    env: process.env,
+    health: { interval: 20, timeout: 100, failures: 3 },
+    onUnresponsive: () => {
+      unresponsive.push(urls.length)
+    },
+    onStart: (value) => {
+      urls.push(value.url)
+      if (urls.length === 2) replaced.resolve()
+    },
+  })
+  try {
+    const first = await server.get()
+    const exited = Promise.withResolvers<void>()
+    first.process.once("exit", () => exited.resolve())
+    await replaced.promise
+    expect(unresponsive).toEqual([1])
+    expect(urls[1]).not.toBe(urls[0])
+    expect(await server.get()).not.toBe(first)
+    // The blocked server is stopped, not left running beside its replacement.
+    await exited.promise
+  } finally {
+    await server.stop()
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+}, 15_000)
+
 test("start gives the child only the operator token issuer selector", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-env-selector-"))
   const marker = path.join(root, "child-selector")

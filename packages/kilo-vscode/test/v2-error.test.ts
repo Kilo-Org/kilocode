@@ -25,6 +25,16 @@ describe("chat error text", () => {
     expect(failure.details).toContain("fetch failed")
   })
 
+  test("names an unresponsive local server for a raw loopback socket error, whatever layer reported it", () => {
+    const expected = "Couldn't reach the Kilo server. Check that it is running, then try again."
+    expect(readableMessage("Transport: connect ETIMEDOUT 127.0.0.1:50276")).toBe(expected)
+    expect(readableMessage(new Error("connect ETIMEDOUT 127.0.0.1:50276"))).toBe(expected)
+    expect(readableMessage({ message: "Error: connect ECONNREFUSED [::1]:50276" })).toBe(expected)
+    expect(readableMessage(new Error("connect ETIMEDOUT 127.0.0.1:50276"), t)).toBe(expected)
+    // A remote host's socket error is the provider's, not the local server's.
+    expect(readableMessage("connect ETIMEDOUT 203.0.113.9:443")).toBe("connect ETIMEDOUT 203.0.113.9:443")
+  })
+
   test("explains a malformed stream response", () => {
     expect(readableMessage(new ClientError("MalformedResponse"))).toBe(
       "The Kilo server sent a response this client couldn't read.",
