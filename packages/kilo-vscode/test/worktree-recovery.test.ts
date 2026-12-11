@@ -70,7 +70,7 @@ describe("worktree recovery", () => {
         calls.push(`progress:${title}`)
         return task(() => false)
       },
-      notifyResult: (kind) => calls.push(`notify:${kind}`),
+      notifyResult: (kind, message) => calls.push(`notify:${kind}:${message}`),
     }
   })
 
@@ -130,9 +130,7 @@ describe("worktree recovery", () => {
       `removeSnapshot:${orphan}`,
       "reconcile",
       "push",
-      // One of the two requested paths was not a known orphan (the fresh reconcile never listed
-      // it), so the completion notification reports a partial result even though nothing failed.
-      "notify:warning",
+      "notify:info:Removed 1 folder",
     ])
   })
 
@@ -145,7 +143,7 @@ describe("worktree recovery", () => {
       degraded: false,
     }
 
-    await cleanOrphans(ctx, host, [target])
+    await cleanOrphans(ctx, host, [target, path.join(root, ".kilo", "worktrees", "already-gone")])
 
     expect(fs.existsSync(target)).toBe(true)
     expect(calls).toEqual([
@@ -156,7 +154,8 @@ describe("worktree recovery", () => {
       // Reconciles even though nothing was removed: the size pass was paused for the delete, and this
       // is what resumes measuring whatever is still on disk.
       "reconcile",
-      "notify:error",
+      "push",
+      "notify:error:Failed to remove 1 folder",
     ])
   })
 
@@ -180,7 +179,20 @@ describe("worktree recovery", () => {
     await cleanOrphans(ctx, host, [orphan])
 
     expect(fs.existsSync(orphan)).toBe(true)
-    expect(calls).toEqual(["progress:Removing leftover worktree folders", "reconcile", "reconcile", "notify:error"])
+    expect(calls).toEqual(["progress:Removing leftover worktree folders", "reconcile", "reconcile", "push"])
+  })
+
+  it("reports a failed health check instead of treating every selection as stale", async () => {
+    host.reconcile = async () => undefined
+    await cleanOrphans(ctx, host, [target])
+    expect(calls).toContain("notify:error:Failed to remove 1 folder")
+    expect(calls).not.toContain(`teardown:${target}`)
+  })
+
+  it("refreshes without a failure notification when cleanup is cancelled", async () => {
+    host.withProgress = async (_title, task) => task(() => true)
+    await cleanOrphans(ctx, host, [target])
+    expect(calls).toEqual(["reconcile", "reconcile", "push"])
   })
 
   it("cancels the size pass when a delete starts, then measures only what survived", async () => {

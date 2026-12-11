@@ -108,7 +108,12 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   try {
     await host.withProgress("Removing leftover worktree folders", async (cancelled) => {
       const fresh = await host.reconcile(ctx)
-      const known = new Set(fresh?.orphans.map((orphan) => orphan.path) ?? [])
+      if (cancelled()) return
+      if (!fresh || fresh.degraded) {
+        failed = paths.length
+        return
+      }
+      const known = new Set(fresh.orphans.map((orphan) => orphan.path))
       for (const target of paths) {
         if (cancelled()) break
         if (!known.has(target)) {
@@ -143,8 +148,8 @@ export async function cleanOrphans(ctx: ProjectContext, host: RecoveryHost, path
   // Unconditional: this refreshes the report after failures *and* is what restarts the size pass that
   // was paused above, for the leftovers that are still on disk.
   await host.reconcile(ctx)
-  if (removed > 0) host.push()
-  notifyCleanupResult(host, removed, failed, paths.length, sizeKnown ? removedBytes : undefined)
+  host.push()
+  notifyCleanupResult(host, removed, failed, sizeKnown ? removedBytes : undefined)
   host.log(`Removed ${removed} orphaned worktree director${removed === 1 ? "y" : "ies"}`)
 }
 
@@ -152,19 +157,19 @@ function notifyCleanupResult(
   host: RecoveryHost,
   removed: number,
   failed: number,
-  total: number,
   bytes: number | undefined,
 ): void {
+  if (!removed && !failed) return
   const size = bytes !== undefined ? ` (${formatBytes(bytes)})` : ""
-  if (failed === 0 && removed === total) {
+  if (failed === 0) {
     host.notifyResult("info", `Removed ${removed} folder${removed === 1 ? "" : "s"}${size}`)
     return
   }
   if (removed > 0) {
-    host.notifyResult("warning", `Removed ${removed} of ${total}, ${failed} failed`)
+    host.notifyResult("warning", `Removed ${removed} of ${removed + failed}, ${failed} failed`)
     return
   }
-  host.notifyResult("error", `Failed to remove ${total} folder${total === 1 ? "" : "s"}`)
+  host.notifyResult("error", `Failed to remove ${failed} folder${failed === 1 ? "" : "s"}`)
 }
 
 /** Apparent size formatted for a completion notification, e.g. `1.2 GB`. */
