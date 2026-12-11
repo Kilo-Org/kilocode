@@ -205,8 +205,8 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
       expect(request.url).toBe(issuer + "/token")
       const fields = new URLSearchParams(await request.text())
       expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
-      // The device fallback of an organization selection redeems for the policy scope, never the profile scope.
-      expect(fields.get("scope")).toBe(policyScope)
+      // The device fallback of an organization selection requests policy and org-scoped profile read.
+      expect(fields.get("scope")).toBe(`${policyScope} kilo-api:profile.read`)
       return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
     }),
     async () => {},
