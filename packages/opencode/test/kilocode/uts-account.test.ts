@@ -123,9 +123,14 @@ function device(expiresIn = 60, interval = 1) {
   })
 }
 
-function failure(error: string, status = 400, retry = "0") {
-  return Response.json({ error }, { status, headers: { "Retry-After": retry } })
+function failure(error: string, status = 400, retry = "0", description?: string) {
+  return Response.json(description === undefined ? { error } : { error, error_description: description }, {
+    status,
+    headers: { "Retry-After": retry },
+  })
 }
+
+const grantLimit = "too many grants; disconnect an existing sign-in and retry"
 
 test("validates callback origin and state, then retries an explicit issuer outage with the same code and fresh proof", async () => {
   const auth = Promise.withResolvers<URL>()
@@ -355,6 +360,26 @@ test.each([
   expect(received).toBe(false)
 })
 
+test("device organization selection reports the issuer's refusal reason", async () => {
+  const org = randomUUID()
+  let received = false
+  const oauth = client(
+    "development",
+    transport((request) =>
+      request.url === issuer + "/device_authorization" ? device() : failure("access_denied", 400, "0", grantLimit),
+    ),
+    async () => {},
+  )
+  const receive = async () => {
+    received = true
+  }
+  await rejects(oauth.acquirePolicy(org, grant, () => {}, async () => {}, signal, receive, "device"), {
+    reason: "denied",
+    message: "Kilo device sign-in was refused: " + grantLimit,
+  })
+  expect(received).toBe(false)
+})
+
 test("browser organization selection reports an unavailable callback listener", async () => {
   const org = randomUUID()
   const requests: string[] = []
@@ -504,6 +529,82 @@ test.each([
     message,
   )
   expect(polls).toBe(1)
+})
+
+test.each([
+  { name: "grant limit", description: grantLimit, message: "Kilo device sign-in was refused: " + grantLimit },
+  { name: "user denial", description: "the user denied the device", message: "Kilo device sign-in was denied" },
+  { name: "line break", description: "a\nb", message: "Kilo device sign-in was denied" },
+  { name: "oversized", description: "x".repeat(201), message: "Kilo device sign-in was denied" },
+  { name: "quote", description: 'say "hi"', message: "Kilo device sign-in was denied" },
+])("device flow access_denied reports a sanitized description: $name", async ({ description, message }) => {
+  let polls = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      if (request.url.endsWith("/device_authorization")) return device()
+      polls++
+      return failure("access_denied", 400, "0", description)
+    }),
+    async () => {},
+  )
+  await rejects(oauth.acquire("device", key, () => {}, async () => {}, signal), { reason: "denied", message })
+  expect(polls).toBe(1)
+})
+
+test("browser code exchange access_denied reports the issuer's refusal reason", async () => {
+  let exchanges = 0
+  const oauth = client(
+    "development",
+    transport((request) => {
+      expect(request.url).toBe(issuer + "/token")
+      exchanges++
+      return failure("access_denied", 400, "0", grantLimit)
+    }),
+    async () => {},
+    async () => ({
+      code: "approved_code",
+      receivedAt: Date.now(),
+      redirect: "http://127.0.0.1:1/callback",
+      verifier: "verifier",
+    }),
+  )
+  await rejects(oauth.acquire("browser", key, () => {}, async () => {}, signal), {
+    reason: "denied",
+    message: "Kilo browser sign-in was refused: " + grantLimit,
+  })
+  expect(exchanges).toBe(1)
+})
+
+test.each([
+  { name: "grant limit", description: grantLimit, message: "Kilo browser sign-in was refused: " + grantLimit },
+  { name: "line break", description: "a\nb", message: "Kilo browser sign-in was denied" },
+])("browser callback access_denied reports a sanitized description: $name", async ({ description, message }) => {
+  const requests: string[] = []
+  const oauth = client(
+    "development",
+    transport((request) => {
+      requests.push(request.url)
+      return failure("temporarily_unavailable", 503)
+    }),
+  )
+  const session = oauth.acquire(
+    "browser",
+    key,
+    () => {},
+    async (url) => {
+      const authorize = new URL(url)
+      const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
+      callback.searchParams.set("error", "access_denied")
+      callback.searchParams.set("error_description", description)
+      callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
+      callback.searchParams.set("iss", issuer)
+      expect((await fetch(callback)).status).toBe(200)
+    },
+    signal,
+  )
+  await rejects(session, { reason: "denied", message })
+  expect(requests).toEqual([])
 })
 
 test.each([

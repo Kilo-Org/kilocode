@@ -297,6 +297,7 @@ export type KiloManagedAccountError = {
     | "reconnect_required"
     | "pending"
   retryAfterSeconds?: number
+  message?: string
 }
 
 export type MoveSessionError = {
