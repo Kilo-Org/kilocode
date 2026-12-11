@@ -1061,7 +1061,14 @@ export function client(
       if (
         error instanceof OrgBalanceMismatch ||
         (error instanceof OAuthError &&
-          (error.status === 403 || error.code === "invalid_scope" || error.code === "interaction_required")) ||
+          (error.status === 401 ||
+            error.status === 403 ||
+            error.code === "invalid_scope" ||
+            error.code === "interaction_required" ||
+            error.code === "access_denied" ||
+            error.code === "invalid_request" ||
+            error.code === "invalid_target" ||
+            (!shared && error.code === "invalid_grant"))) ||
         (error instanceof AccountError && error.message.startsWith("Unexpected Kilo"))
       )
         return undefined
@@ -1081,8 +1088,9 @@ export function client(
       const slot = "org-balance:" + policy.org
       const current = entries?.get(slot)
       if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+      await response.body?.cancel().catch(() => undefined)
     }
-    if (response.status === 403) return undefined
+    if (response.status === 401 || response.status === 403) return undefined
     if (!response.ok) throw new AccountError("Kilo organization balance request failed")
     return checked(Balance, await json(response))
   }

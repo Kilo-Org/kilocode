@@ -176,10 +176,17 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
               return
             }
 
-            const { profile, balance, currentOrgId } = response.data
+            const { profile, balance, balanceScope, currentOrgId } = response.data
 
             // Show profile dialog with clickable usage link
-            dialog.replace(() => <DialogKiloProfile profile={profile} balance={balance} currentOrgId={currentOrgId} />)
+            dialog.replace(() => (
+              <DialogKiloProfile
+                profile={profile}
+                balance={balance}
+                balanceScope={balanceScope}
+                currentOrgId={currentOrgId}
+              />
+            ))
           } catch (error) {
             dialog.replace(() => <DialogAlert title="Error" message={`Failed to fetch profile: ${error}`} />)
           }

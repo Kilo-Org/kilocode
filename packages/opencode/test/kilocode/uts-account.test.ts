@@ -870,6 +870,42 @@ test("falls back to the personal balance when the organization balance read is r
   ])
 })
 
+test("falls back to the personal balance on silent access_denied and dedicated org invalid_grant", async () => {
+  const org = randomUUID()
+  const silent: PolicyGrant = { ...grant, org }
+  const oauth1 = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      if (body.get("org") === org) return failure("access_denied", 400)
+      return tokens()
+    }
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 13, isDepleted: false })
+  }))
+  expect(await oauth1.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 13,
+    isDepleted: false,
+    scope: "personal",
+  })
+
+  const policySid = randomUUID()
+  const dedicated: PolicyGrant = { sub, sid: policySid, key, refresh: refreshOf(policySid), org }
+  const oauth2 = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      const body = new URLSearchParams(await request.text())
+      if (body.get("refresh_token") === dedicated.refresh) return failure("invalid_grant", 400)
+      return tokens()
+    }
+    expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+    return Response.json({ balance: 19, isDepleted: false })
+  }))
+  expect(await oauth2.balance(grant, signal, undefined, dedicated)).toEqual({
+    balance: 19,
+    isDepleted: false,
+    scope: "personal",
+  })
+})
+
 test("caches each exact-scope token separately and never falls back when the receiver is closed", async () => {
   let mints = 0
   let responseStatus = 200
