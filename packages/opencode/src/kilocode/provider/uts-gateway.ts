@@ -118,6 +118,7 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
   const superseded = async () => {
     if (catalog?.pending !== pending) return true
     const { state: current } = await serveAccount.read()
+    if (catalog?.pending !== pending) return true
     if (current.state === "failed" && ["unavailable", "rate_limited", "account_busy"].includes(current.reason))
       return false
     return current.state !== "signed_in" || current.version !== stamp

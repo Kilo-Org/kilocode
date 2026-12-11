@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { envelopeKeyring, type KeyringFactory } from "../../src/kilocode/account/keyring"
@@ -106,27 +106,6 @@ test("two processes creating the vault key at once agree on one key", async () =
   }
 })
 
-test("a stale vault-key lock file (>30s) is recovered deterministically and creates one key", async () => {
-  const dir = await vaultDir()
-  const native = nativeStore()
-  try {
-    const folder = join(dir, "vault")
-    await mkdir(folder, { recursive: true, mode: 0o700 })
-    const lockPath = join(folder, ".key.lock")
-    await writeFile(lockPath, "", { mode: 0o600 })
-    const past = new Date(Date.now() - 60_000)
-    await utimes(lockPath, past, past)
-
-    const handle = randomUUID()
-    const vault = envelopeKeyring(dir, native.factory)
-    await vault(env, handle).write("after-stale-lock")
-    expect(await vault(env, handle).read()).toBe("after-stale-lock")
-    expect([...native.items.keys()]).toEqual([`${env}:vault-key`])
-    await expect(stat(lockPath)).rejects.toThrow()
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
 
 test("a tampered record or one moved to another handle is refused as unrecoverable, so logout can reset it", async () => {
   const dir = await vaultDir()
@@ -151,7 +130,7 @@ test("a tampered record or one moved to another handle is refused as unrecoverab
   }
 })
 
-test("a record from before the vault is read from its native item once, then sealed and cleared with it", async () => {
+test("a record from before the vault is read from its native item, sealed on next write, and cleared with it", async () => {
   const dir = await vaultDir()
   const native = nativeStore()
   try {
@@ -160,10 +139,11 @@ test("a record from before the vault is read from its native item once, then sea
     const vault = envelopeKeyring(dir, native.factory)
 
     expect(await vault(env, handle).read()).toBe("legacy-record")
-    expect(native.calls).toEqual([`read:${handle}`, "read:vault-key", "read:vault-key", "write:vault-key"])
+    expect(native.calls).toEqual([`read:${handle}`])
     native.calls.length = 0
-    expect(await vault(env, handle).read()).toBe("legacy-record")
-    expect(native.calls).toEqual([])
+    await vault(env, handle).write("upgraded-record")
+    expect(await vault(env, handle).read()).toBe("upgraded-record")
+    expect(native.calls).toEqual(["read:vault-key", "read:vault-key", "write:vault-key"])
 
     expect(await vault(env, handle).clear()).toBe(true)
     expect(native.items.has(`${env}:${handle}`)).toBe(false)

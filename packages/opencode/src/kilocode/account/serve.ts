@@ -535,6 +535,7 @@ export function managedAccount(
         continue
       }
       let stamp: string | null | undefined
+      let readGeneration = flightGeneration
       try {
         stamp = version()
         if (hostedLease && hostedLease.stamp !== stamp) retireHostedLease()
@@ -557,6 +558,7 @@ export function managedAccount(
             existing && existing.owner === owner && existing.version === stamp && (existing.force || !force)
               ? existing
               : startFlight(owner, stamp, force)
+          readGeneration = flight.generation
           const loaded = await flight.result
           if (owner !== state || stamp !== version()) continue
           if (flight.generation !== flightGeneration) continue
@@ -598,8 +600,8 @@ export function managedAccount(
           }
         }
         const failure = accountFailure(error)
-        if (failure.reason === "inactive" && (stamp === undefined || cached?.lease.version === stamp)) {
-          cached = undefined
+        if (failure.reason === "inactive" && readGeneration === flightGeneration) {
+          if (stamp === undefined || cached?.lease.version === stamp) cached = undefined
           if (stamp === undefined || published?.version === stamp) published = undefined
         }
         if (failure.reason === "rate_limited" && stamp !== undefined)
