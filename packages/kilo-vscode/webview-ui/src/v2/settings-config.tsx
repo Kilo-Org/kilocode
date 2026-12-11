@@ -107,6 +107,7 @@ export function createSettingsConfig() {
   const [policy, setPolicy] = createSignal<ConfigPolicy>()
   const [recapSettings, setRecapSettings] = createSignal<KiloRecapRpc.Settings>()
   const [recapRevision, setRecapRevision] = createSignal(0)
+  const [savedSessionSync, setSavedSessionSync] = createSignal<boolean>()
   const [settingsValues, setSettingsValues] = createSignal<Record<string, unknown>>(initialSettings())
   const [optimistic, setOptimistic] = createSignal<Optimistic[]>([])
   const [inflight, setInflight] = createSignal<{ path: string; token: number }[]>([])
@@ -131,6 +132,7 @@ export function createSettingsConfig() {
       applyFile("global", message.global)
       applyFile("project", message.project)
       setPolicy(message.policy)
+      setSavedSessionSync(message.sessionSync)
       filesReady.open()
       return
     }
@@ -140,6 +142,7 @@ export function createSettingsConfig() {
       const file = message.file
       // A write carries the document it wrote, so the panel does not read every config file again for one edit.
       if (file) applyFile(file.scope, { path: file.path, text: file.text })
+      if (message.sessionSync !== undefined) setSavedSessionSync(message.sessionSync)
       resolve?.({ ok: message.ok, error: message.error })
       return
     }
@@ -292,6 +295,11 @@ export function createSettingsConfig() {
     entries,
     merged,
     raw,
+    sessionSync: () => {
+      const path = ["session_sync"]
+      const desired = pending(path) && optimisticValue(path)
+      return desired && typeof desired.value === "boolean" ? desired.value : savedSessionSync()
+    },
     policy,
     path,
     source,
