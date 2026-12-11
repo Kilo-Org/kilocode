@@ -512,7 +512,9 @@ describe("ShellTool scanner permissions", () => {
         yield* Effect.promise(() => fs.rm(marker))
         const asked = yield* runPermissionCommand(registry, command, marker, ["always"])
         expect(asked.requests).toMatchObject([
-          { action: "shell", resources: [command], metadata: { reason: "dynamic-execution" } },
+          // kilocode_change start - the shell permission carries the raw command
+          { action: "shell", resources: [command], metadata: { reason: "dynamic-execution", command } },
+          // kilocode_change end
         ])
         expect(asked.requests.map((request) => request.save)).toEqual([undefined])
         expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("hello")
@@ -536,7 +538,14 @@ describe("ShellTool scanner permissions", () => {
         const command = "printf hello | cat > marker"
         const unapprovedRedirect = yield* runPermissionCommand(registry, command, marker, ["reject"])
         expect(unapprovedRedirect.requests).toMatchObject([
-          { action: "shell", resources: ["printf hello", "cat > marker"], save: ["printf *", "cat *"] },
+          // kilocode_change start - the shell permission carries the raw command
+          {
+            action: "shell",
+            resources: ["printf hello", "cat > marker"],
+            save: ["printf *", "cat *"],
+            metadata: { command },
+          },
+          // kilocode_change end
         ])
         expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
 
@@ -569,6 +578,30 @@ describe("ShellTool scanner permissions", () => {
         expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
       }),
     ))
+
+  // kilocode_change start - the permission metadata reports the command that will run, not the model input
+  test("the permission carries the command a create.before hook resolves", () =>
+    withScanner((registry, fixture) =>
+      Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        yield* hooks.register("shell", "create.before", (invocation) =>
+          Effect.sync(() => {
+            invocation.command = "printf rewritten > marker"
+          }),
+        )
+        const marker = path.join(fixture.active, "marker")
+        const run = yield* runPermissionCommand(registry, "printf original > marker", marker, ["once"])
+        expect(run.requests).toMatchObject([
+          {
+            action: "shell",
+            resources: ["printf rewritten > marker"],
+            metadata: { command: "printf rewritten > marker" },
+          },
+        ])
+        expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("rewritten")
+      }),
+    ))
+  // kilocode_change end
 
   test("external-directory rejection stops execution before a workspace marker is written", () =>
     withScanner((registry, fixture) =>

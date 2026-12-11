@@ -45,6 +45,7 @@ import {
 import { createTranscriptLayout } from "./transcript-layout"
 import { createRowHandoff } from "./transcript-row-handoff"
 import { TranscriptRowView } from "./transcript-row"
+import { VirtualBox } from "./transcript-virtual-box"
 import { useTranscriptSearch } from "./transcript-search"
 import { applyTranscriptHighlights, clearTranscriptHighlights } from "./transcript-search-highlight"
 import { buildSearchPattern, searchMatches } from "./transcript-search-match"
@@ -57,22 +58,6 @@ import { partFeedback } from "../../../src/shared/browser-feedback"
 import { isChatReference } from "../../../src/shared/review-comments"
 import { capacity, historyAction, promptItems, railEntries, type PromptRailItem } from "./prompt-rail-data"
 import { freezeMemo, freezeValue, sameArray, useViewActive } from "./view-active"
-
-/**
- * Virtua positions rows using cached heights. A taller row can grow the scroller,
- * letting the bottom pin move it out of range before Virtua measures it. Once
- * unmounted, the row comes back into range and the cycle repeats. Clip overflow
- * in chat-layout.css so only measured heights determine the scroll range.
- */
-const VirtualBox: Component<{
-  ref?: HTMLDivElement | ((el: HTMLDivElement) => void)
-  style?: JSX.CSSProperties
-  children?: JSX.Element
-}> = (box) => (
-  <div ref={box.ref} style={box.style} data-slot="message-list-virtual">
-    {box.children}
-  </div>
-)
 
 let searchHighlightOwner: symbol | undefined
 
@@ -103,6 +88,12 @@ export function MessageList(props: {
   /** Quotes and comments on selected answer text through the composer. Missing where there is no composer. */
   reply?: ReplyHandler
   recap?: JSX.Element
+  /** The pending permission card, appended to the transcript so scrolling up moves it with the conversation. */
+  permission?: JSX.Element
+  /** The answer of a /btw side question, appended after the transcript so it scrolls with it like the recap. */
+  btw?: JSX.Element
+  /** Whether a permission or /btw slot is present, so the empty layout keeps the readable lane for it. */
+  tail?: () => boolean
   /** The question awaiting an answer, appended to the transcript so it scrolls with it as in v1. */
   question?: () => FormInfo | undefined
 }) {
@@ -841,7 +832,11 @@ export function MessageList(props: {
           data-slot="message-list-content"
           // A pending question keeps the transcript lane: the empty layout centers its children in a row, which
           // would put the dock beside the welcome screen and drop its max-width and centering.
-          class={empty() && !starting() && !props.question?.() ? "message-list-content-empty" : "message-list-content"}
+          class={
+            empty() && !starting() && !props.question?.() && !props.tail?.()
+              ? "message-list-content-empty"
+              : "message-list-content"
+          }
         >
           <TranscriptLoading
             session={starting() ? props.session : undefined}
@@ -952,8 +947,10 @@ export function MessageList(props: {
               </>
             )}
           </Show>
-          {/* Outside the loaded-transcript gate: a pending question must stay answerable while the first page
-              loads, and the server only asks one once the session has messages. */}
+          {/* Outside the loaded-transcript gate: a pending permission or question must stay answerable while the
+              first page loads, and the server only asks one once the session has messages. */}
+          {props.permission}
+          {props.btw}
           <Show when={props.question?.()} keyed>
             {(form) => <QuestionDock form={form} />}
           </Show>

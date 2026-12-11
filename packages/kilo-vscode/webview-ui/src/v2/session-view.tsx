@@ -671,6 +671,17 @@ export function SessionView(props: {
                       </Show>
                     }
                     reply={props.readOnly ? undefined : reply()}
+                    permission={
+                      <Show when={props.readOnly ? undefined : visiblePermission()} keyed>
+                        {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
+                      </Show>
+                    }
+                    btw={
+                      <Show when={!props.readOnly && !visiblePermission() ? btw.state() : undefined}>
+                        {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
+                      </Show>
+                    }
+                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state())}
                     question={() => (props.readOnly ? undefined : forms()[0])}
                   />
                 </div>
@@ -683,12 +694,6 @@ export function SessionView(props: {
                 {(item) => (
                   <ErrorBanner failure={item().failure} action={item().action} onDismiss={item().onDismiss} />
                 )}
-              </Show>
-              <Show when={visiblePermission()} keyed>
-                {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
-              </Show>
-              <Show when={!visiblePermission() ? btw.state() : undefined}>
-                {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}

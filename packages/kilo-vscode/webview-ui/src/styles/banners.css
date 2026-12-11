@@ -325,10 +325,8 @@
   font-style: italic;
 }
 
-/* Long answers scroll inside the banner so the composer stays in view. */
+/* The banner ends the transcript, so a long answer scrolls with it instead of inside the banner. */
 .session-btw-answer {
-  max-height: min(40vh, 320px);
-  overflow-y: auto;
   color: var(--text-base, var(--vscode-foreground));
   font-size: var(--kilo-font-size-12);
 }
