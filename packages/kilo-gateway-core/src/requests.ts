@@ -65,16 +65,29 @@ function carriesDataCollection(body: string, expected: "allow" | "deny") {
 // 3. Injects `provider.data_collection` when specified (`"allow"` or `"deny"`).
 // A strict rewrite refuses an empty, undecodable or unverifiable body: forwarding it unchanged could send a prompt
 // without the deny instruction.
-function decodeBody(body: string | undefined, options?: TransformOptions) {
+function decodeBody(urlOrPath: string | URL, body: string | undefined, options?: TransformOptions) {
   const decoded = body ? Option.getOrUndefined(decodeJsonRecord(body)) : undefined
   if (!body || !decoded) {
     if (options?.strict || options?.expectedModel !== undefined)
       throw new Error("Kilo Gateway request body cannot be verified for the data policy")
     return undefined
   }
-  if (options?.expectedModel !== undefined && (!own(decoded, "model") || decoded.model !== options.expectedModel))
+  // Gemini's generateContent names the model in the path and the Gateway routes by it, so the path is what is checked.
+  const generateContent = generateContentModel(urlOrPath)
+  const model = generateContent ?? (own(decoded, "model") ? decoded.model : undefined)
+  if (options?.expectedModel !== undefined && (model === undefined || model !== options.expectedModel))
     throw new Error("The requested Gateway model does not match the resolved model")
   return { raw: body, data: decoded }
+}
+
+function pathname(urlOrPath: string | URL) {
+  const raw = urlOrPath instanceof URL ? urlOrPath.pathname : urlOrPath
+  return URL.canParse(raw) ? new URL(raw).pathname : (raw.split(/[?#]/, 1)[0] ?? "")
+}
+
+// `/models/<model>:generateContent` or `:streamGenerateContent`; the model id itself may contain `/` and `:`.
+function generateContentModel(urlOrPath: string | URL) {
+  return /\/models\/(.+):(?:generateContent|streamGenerateContent)$/.exec(pathname(urlOrPath))?.[1]
 }
 
 export function transformBody(
@@ -82,7 +95,7 @@ export function transformBody(
   body: string | undefined,
   options?: TransformOptions,
 ): string | undefined {
-  const decoded = decodeBody(body, options)
+  const decoded = decodeBody(urlOrPath, body, options)
   if (!decoded) return body
   const { data, raw } = decoded
 
@@ -126,7 +139,7 @@ export interface Rewritten {
 
 // Rewrites an outgoing Web `Request` for the Kilo Gateway:
 // - Promotes `x-api-key` to `Authorization: Bearer <key>` (needed when an Anthropic dialect client sends
-//   a key credential to `/api/gateway/messages`).
+//   a key credential to `/api/gateway/messages`) and drops the Gemini dialect's `x-goog-api-key`.
 // - Applies `transformBody` to JSON bodies, returning the materialized bytes with the request.
 export async function rewriteRequestBytes(request: Request, options?: TransformOptions): Promise<Rewritten> {
   const headers = new Headers(request.headers)
@@ -137,6 +150,7 @@ export async function rewriteRequestBytes(request: Request, options?: TransformO
     }
     headers.delete("x-api-key")
   }
+  headers.delete("x-goog-api-key")
 
   if (options?.expectedModel !== undefined) {
     const encoding = headers.get("content-encoding")
@@ -164,9 +178,7 @@ export async function rewriteRequest(request: Request, options?: TransformOption
 }
 
 function isResponsesEndpoint(urlOrPath: string | URL): boolean {
-  const raw = urlOrPath instanceof URL ? urlOrPath.pathname : urlOrPath
-  const pathname = URL.canParse(raw) ? new URL(raw).pathname : (raw.split(/[?#]/, 1)[0] ?? "")
-  return pathname.endsWith("/responses")
+  return pathname(urlOrPath).endsWith("/responses")
 }
 
 function stripResponsesInput(input: readonly unknown[]) {

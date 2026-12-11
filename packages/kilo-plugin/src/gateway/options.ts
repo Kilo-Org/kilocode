@@ -1,6 +1,8 @@
 export * as GatewayOptions from "./options.js"
 
 import type { KiloModels } from "@kilocode/gateway-core"
+import type { Model } from "@opencode/core/model"
+import { Variant } from "@opencode/core/variant"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect, Option, Schema } from "effect"
 
@@ -23,11 +25,13 @@ export const Plugin = define({
         const provider =
           model.package === "@opencode/ai/providers/anthropic"
             ? "anthropic"
-            : model.package === "@opencode/ai/providers/openai"
-              ? "openai"
-              : model.package === "@opencode/ai/providers/openai-compatible"
-                ? "openai-compatible"
-                : undefined
+            : model.package === "@opencode/ai/providers/google"
+              ? "google"
+              : model.package === "@opencode/ai/providers/openai"
+                ? "openai"
+                : model.package === "@opencode/ai/providers/openai-compatible"
+                  ? "openai-compatible"
+                  : undefined
         if (!provider) continue
         model.settings = {
           ...model.settings,
@@ -47,6 +51,7 @@ const decode = Schema.decodeUnknownOption(
       Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
         effort: Schema.optionalKey(Schema.String),
+        max_tokens: Schema.optionalKey(Schema.Number),
       }),
     ),
     verbosity: Schema.optionalKey(Schema.String),
@@ -66,6 +71,11 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
       ...(shared.verbosity !== undefined ? { effort: shared.verbosity } : {}),
       ...options,
     }
+  // generateContent has no verbosity setting.
+  if (provider === "google") {
+    const thinkingConfig = shared.reasoning === undefined ? undefined : geminiThinking(shared.reasoning)
+    return { ...(thinkingConfig ? { thinkingConfig } : {}), ...options }
+  }
   return {
     ...(shared.reasoning?.effort !== undefined ? { reasoningEffort: shared.reasoning.effort } : {}),
     ...(shared.verbosity !== undefined ? { textVerbosity: shared.verbosity } : {}),
@@ -74,6 +84,19 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
       : {}),
     ...options,
   }
+}
+
+// The Gateway's own Gemini mapping: off is a zero budget, and Gemini's highest thinking level serves xhigh and max.
+function geminiThinking(reasoning: { enabled?: boolean; effort?: string; max_tokens?: number }) {
+  if (reasoning.enabled === false || reasoning.effort === "none") return { includeThoughts: false, thinkingBudget: 0 }
+  if (reasoning.effort !== undefined)
+    return {
+      includeThoughts: true,
+      thinkingLevel: reasoning.effort === "xhigh" || reasoning.effort === "max" ? "HIGH" : reasoning.effort.toUpperCase(),
+    }
+  if (reasoning.max_tokens !== undefined) return { includeThoughts: true, thinkingBudget: reasoning.max_tokens }
+  if (reasoning.enabled) return { includeThoughts: true }
+  return undefined
 }
 
 export function request(
@@ -88,6 +111,7 @@ export function request(
     "reasoningEffort",
     "textVerbosity",
     "forceReasoning",
+    "thinkingConfig",
     "store",
   ])
   return Object.assign(
@@ -96,4 +120,24 @@ export function request(
       lower(provider, Object.fromEntries(Object.entries(layer ?? {}).filter(([key]) => keys.has(key)))),
     ),
   )
+}
+
+// kilo_port(gateway:742c02b40457) v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
+export function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
+  if (aiSDKProvider === "anthropic") return "@opencode/ai/providers/anthropic"
+  if (aiSDKProvider === "google") return "@opencode/ai/providers/google"
+  if (aiSDKProvider === "openai") return "@opencode/ai/providers/openai"
+  if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
+  // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
+  return "@opencode/ai/providers/openrouter"
+}
+
+// The Gateway's Gemini contract has its own thinking levels and turns reasoning off with a zero budget, unlike the
+// generic Gemini variants. Gemini variants use the shared Gateway shape and lower it like the legacy Gateway variants.
+export function variants(source: KiloModels.Model, base: Model.Info, supports?: readonly Variant.Support[]) {
+  if (source.aiSDKProvider !== "google") return Variant.resolve(base, supports)
+  return Variant.resolve({ ...base, package: packageFor() }, supports).map((variant) => ({
+    ...variant,
+    settings: lower(source.aiSDKProvider, variant.settings ?? {}),
+  }))
 }

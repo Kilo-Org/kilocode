@@ -161,6 +161,42 @@ describe("KiloRequests", () => {
       ),
     ).toEqual({ messages: [], provider: { order: ["a"], data_collection: "deny" } })
   })
+
+  test("verifies the managed model of a Gemini request by its path and drops the Gemini key header", async () => {
+    const base = "https://ai-gateway.kilo.ai/api/v1"
+    const post = (path: string, body: object) =>
+      new Request(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": "kilo-secret" },
+        body: JSON.stringify(body),
+      })
+    const options = { dataCollection: "deny", strict: true, expectedModel: "opencode-go/gemini-4-argon" } as const
+    const contents = [{ role: "user", parts: [{ text: "hi" }] }]
+    for (const path of [
+      "/models/opencode-go/gemini-4-argon:streamGenerateContent?alt=sse",
+      "/models/opencode-go/gemini-4-argon:generateContent",
+    ]) {
+      const outbound = await KiloRequests.rewriteRequestBytes(post(path, { contents }), options)
+      expect(outbound.headers.get("x-goog-api-key")).toBeNull()
+      expect(JSON.parse(new TextDecoder().decode(outbound.body))).toEqual({
+        contents,
+        provider: { data_collection: "deny" },
+      })
+    }
+    // The Gateway routes generateContent by the path, so a body model cannot vouch for another path model.
+    await expect(
+      KiloRequests.rewriteRequestBytes(
+        post("/models/google/gemini-3.5-pro:streamGenerateContent?alt=sse", {
+          model: "opencode-go/gemini-4-argon",
+          contents,
+        }),
+        options,
+      ),
+    ).rejects.toThrow(/does not match/)
+    await expect(
+      KiloRequests.rewriteRequestBytes(post("/chat/completions", { messages: [] }), options),
+    ).rejects.toThrow(/does not match/)
+  })
 })
 
 describe("KiloErrors", () => {
