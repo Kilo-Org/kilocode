@@ -17,7 +17,8 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && (inputs.oidc_check &&
 # It also publishes the preview VS Code extension (`kilocode.kilo-code-v2`) to the VS Code Marketplace and Open VSX
 # as a pre-release. The id is separate from v1 (`kilocode.kilo-code`), so users can install both side by side. The
 # extension uses a plain `0.1.<run number>` version because the Marketplace does not accept semver pre-release
-# versions. Windows and macOS binary signing and SBOM evidence are deferred for the preview.
+# versions. The macOS executables are signed with the Kilo Developer ID (`sign-macos`) when the `release-v2`
+# environment holds APPLE_SIGNING_CERTIFICATE. Windows binary signing and SBOM evidence are deferred for the preview.
 #
 # npm trusted publishing (OIDC) must trust this workflow file for `@kilocode/cli`, each `@kilocode/cli-<target>`
 # package (a second trusted publisher next to v1's `publish.yml`) and the three client packages. Trusted publishing
@@ -71,6 +72,7 @@ on:
       - packages/kilo-cli/test/publish-npm.test.ts
       - script/kilocode/client-manifest.ts
       - script/kilocode/release-env.ts
+      - script/kilocode/sign-cli-macos.sh
       - packages/kilo-vscode/package.json
       - packages/kilo-vscode/LICENSE
       - packages/kilo-vscode/README.md
@@ -173,7 +175,9 @@ jobs:
 
   smoke:
     name: smoke (${{ matrix.target }})
-    needs: build
+    needs: [build, sign-macos]
+    # `sign-macos` runs only on a v2 dispatch (skipped on a pull request, which smoke-tests the unsigned build).
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -211,7 +215,8 @@ jobs:
       - &verify-npm-archive
         name: Verify npm archive before extraction
         env:
-          EXPECTED: ${{ needs.build.outputs.npm_sha256 }}
+          # A signing run replaced the archive and recorded its own digest.
+          EXPECTED: ${{ needs.sign-macos.outputs.npm_sha256 || needs.build.outputs.npm_sha256 }}
         run: |
           actual="$(shasum -a 256 "$RUNNER_TEMP/kilo-v2-npm.tar" | cut -d ' ' -f 1)"
           if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
@@ -229,7 +234,8 @@ jobs:
 
   smoke-windows:
     name: smoke (windows-x64)
-    needs: build
+    needs: [build, sign-macos]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 15
     steps:
@@ -238,7 +244,7 @@ jobs:
       - name: Verify CLI artifact
         shell: pwsh
         env:
-          EXPECTED: ${{ needs.build.outputs.npm_sha256 }}
+          EXPECTED: ${{ needs.sign-macos.outputs.npm_sha256 || needs.build.outputs.npm_sha256 }}
         run: |
           $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $env:RUNNER_TEMP 'kilo-v2-npm.tar')).Hash.ToLowerInvariant()
           if (-not $env:EXPECTED -or $actual -cne $env:EXPECTED) {
@@ -256,10 +262,88 @@ jobs:
         shell: bash
         run: test "$(package/bin/kilo2.exe --version)" = "kilo2 v${{ needs.build.outputs.version }}"
 
+  # Signs the three macOS kilo2 executables inside the npm tarballs before anything tests, packages or publishes them,
+  # then replaces the archive and records its digest and inventory. The signing certificate lives only in the
+  # `release-v2` environment, which accepts only the `v2` branch, so pull requests and forks never reach it. Without
+  # the certificate the job warns and keeps the unsigned build, whose CLI then uses the file credential store.
+  sign-macos:
+    name: sign macOS CLI
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
+    runs-on: blacksmith-6vcpu-macos-15
+    environment: release-v2
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+
+      - *setup-bun-only
+      - *download-npm
+
+      - name: Verify and unpack the build's npm archive
+        env:
+          EXPECTED: ${{ needs.build.outputs.npm_sha256 }}
+        run: |
+          actual="$(shasum -a 256 "$RUNNER_TEMP/kilo-v2-npm.tar" | cut -d ' ' -f 1)"
+          if [ -z "$EXPECTED" ] || [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::kilo-v2-npm.tar has digest $actual; the build job recorded ${EXPECTED:-none}. Nothing was signed."
+            exit 1
+          fi
+          mkdir npm-release && tar -xf "$RUNNER_TEMP/kilo-v2-npm.tar" -C npm-release
+
+      - name: Sign and verify the macOS executables
+        id: sign
+        env:
+          APPLE_SIGNING_CERTIFICATE: ${{ secrets.APPLE_SIGNING_CERTIFICATE }}
+          KILO_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -z "$APPLE_SIGNING_CERTIFICATE" ]; then
+            echo "::warning::release-v2 has no APPLE_SIGNING_CERTIFICATE; the macOS executables stay unsigned."
+            exit 0
+          fi
+          bash .github/release/import-certificate.sh
+          bash script/kilocode/sign-cli-macos.sh npm-release
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Remove the signing keychain
+        if: always()
+        run: |
+          if security list-keychains -d user | grep -q build.keychain; then security delete-keychain build.keychain; fi
+
+      - name: Bind the signed files to job outputs
+        id: archive
+        if: steps.sign.outputs.signed == 'true'
+        env:
+          COPYFILE_DISABLE: "1"
+          KILO_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          inventory="$(bun script/kilocode/npm-tarballs.ts npm-release "$KILO_VERSION")"
+          echo "inventory=$inventory" >> "$GITHUB_OUTPUT"
+          tar -cf kilo-v2-npm.tar -C npm-release .
+          echo "sha256=$(shasum -a 256 kilo-v2-npm.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Replace the npm tarballs
+        if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: kilo-v2-npm.tar
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+    # Empty when nothing was signed; consumers then use the build job's digest and inventory.
+    outputs:
+      npm_sha256: ${{ steps.archive.outputs.sha256 }}
+      npm_inventory: ${{ steps.archive.outputs.inventory }}
+
   publish:
     name: publish to npm
     needs:
       - build
+      - sign-macos
       - smoke
       - smoke-windows
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
@@ -306,7 +390,7 @@ jobs:
         run: bun script/kilocode/publish-npm.ts cli npm-release ${{ inputs.dry_run && '--dry-run' || '' }}
         env: &publish-npm-env
           KILO_VERSION: ${{ needs.build.outputs.version }}
-          NPM_INVENTORY: ${{ needs.build.outputs.npm_inventory }}
+          NPM_INVENTORY: ${{ needs.sign-macos.outputs.npm_inventory || needs.build.outputs.npm_inventory }}
           NPM_CONFIG_PROVENANCE: true
 
       - name: Summary
@@ -324,6 +408,7 @@ jobs:
     name: publish client packages to npm
     needs:
       - build
+      - sign-macos
       - smoke
       - smoke-windows
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
@@ -380,8 +465,12 @@ jobs:
   # packaging path is checked without publishing. The publish job below runs only on a `v2` dispatch.
   package-vscode:
     name: package VS Code extension
-    needs: build
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2')
+    # The darwin VSIXs bundle the signed executables on a v2 dispatch.
+    needs: [build, sign-macos]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') &&
+      (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2')) }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
     steps:
@@ -455,11 +544,13 @@ jobs:
       vsix_sha256: ${{ steps.vsix-digest.outputs.sha256 }}
 
   # Publishes the packaged VSIXs on a `v2` dispatch after the CLI smoke tests pass. The extension is a separate
-  # id from v1, so users keep Kilo Code v1 installed and opt into the preview. Windows and macOS binary signing
-  # and SBOM evidence are deferred.
+  # id from v1, so users keep Kilo Code v1 installed and opt into the preview. The darwin VSIXs carry the executables
+  # `sign-macos` signed; Windows binary signing and SBOM evidence are deferred.
   publish-vscode:
     name: publish VS Code extension
+    # Listing `sign-macos` keeps an unsigned darwin VSIX from publishing when signing failed or was cancelled.
     needs:
+      - sign-macos
       - package-vscode
       - smoke
       - smoke-windows

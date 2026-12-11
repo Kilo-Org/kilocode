@@ -14,6 +14,7 @@ import {
 import type { AccountMetadata, LegacyCleanup, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
+  accountIdentityFor,
   accountVersionFor,
   classify,
   createLocalAccount,
@@ -469,15 +470,20 @@ export function createManagedAccount(
 
   function signedIn(
     session: ProfileSession,
-    version: string,
+    account: ActiveAccount,
     meta: AccountMetadata,
-    organizationID: string | null,
   ): ManagedStatusSnapshot {
+    const organizationID = account.policy?.org ?? null
     return {
       state: "signed_in",
       displayName: session.profile.name ?? session.profile.email,
-      version,
+      version: account.accountVersion,
       organizationID,
+      identity: accountIdentityFor({
+        environment: environment(process.env.KILO_CLI_UTS_ENVIRONMENT),
+        sub: account.grant.sub,
+        organizationID,
+      }),
       ...(meta.legacyCleanup && meta.legacyCleanup.database === legacy?.database
         ? { cleanupPending: true as const }
         : {}),
@@ -522,7 +528,7 @@ export function createManagedAccount(
       await check()
       if (!ownsRead(owner, version)) return undefined
       cached = { ...activeAccount(oauth, grant, handle, record.policy), session }
-      return signedIn(session, cached.accountVersion, meta, record.policy?.org ?? null)
+      return signedIn(session, cached, meta)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
       return failedSnapshot(error, signal)
@@ -549,7 +555,7 @@ export function createManagedAccount(
       if (live.revoking) return { state: "failed", reason: "revocation_pending", organizationID: null }
       if (live.handle === null) return idleStatus(true)
       if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
-        return signedIn(warm.session, warm.accountVersion, live, warm.policy?.org ?? null)
+        return signedIn(warm.session, warm, live)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }

@@ -7,7 +7,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
-import { keyring, nativeKeyring, selectCustody } from "./keyring"
+import { keyring, nativeKeyring, retainsCustody, selectCustody } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -279,26 +279,11 @@ function credentialStore(
 ) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   const metadataPath = join(dir, env + ".keyring.sqlite")
-  const factoryFor =
-    (db: Database): KeyringFor =>
-    (backend) => {
-      if (backend === "file") return (inner, handle) => files(dir, inner, handle)
-      if (backend === "keyring") return keys ?? keyring
-      return (inner, handle) =>
-        nativeKeyring(backend, inner, handle, {
-          get: () =>
-            db
-              .query<
-                { reference: Uint8Array | null },
-                [string]
-              >("SELECT reference FROM mac_keychain_items WHERE handle = ?")
-              .get(handle)?.reference,
-          set: (reference) => {
-            db.run("INSERT OR REPLACE INTO mac_keychain_items (handle, reference) VALUES (?, ?)", [handle, reference])
-          },
-        })
-    }
-  const factory = factoryFor(metadata)
+  const factory: KeyringFor = (backend) => {
+    if (backend === "file") return (inner, handle) => files(dir, inner, handle)
+    if (backend === "keyring") return keys ?? keyring
+    return (inner, handle) => nativeKeyring(backend, dir, inner, handle)
+  }
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction(
@@ -326,6 +311,7 @@ function credentialStore(
 
   function forgetRetired(handle: string, backend: Backend) {
     metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
+    // Pre-vault releases kept a Keychain reference per handle; drop the row with its handle.
     if (backend === "mac-keychain") metadata.run("DELETE FROM mac_keychain_items WHERE handle = ?", [handle])
   }
 
@@ -392,16 +378,26 @@ function credentialStore(
     const existing = journal
       .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
       .get(sid)
-    const existingBackend = existing?.backend ? Backend.parse(existing.backend) : undefined
-    const backend = existingBackend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const recorded = existing?.backend ? Backend.parse(existing.backend) : undefined
+    const preferred = recorded ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    // An unsigned macOS build cannot write Keychain (`retainsCustody`), so its grants go to the custody it selects now.
+    const backend = preferred === "file" || retainsCustody(preferred) ? preferred : await selectCustody(env)
     const inserted = existing
       ? 0
       : journal.run(
           "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
           [sid, backend, publicationVersion ?? null],
         ).changes
-    const item = factoryFor(journal)(backend)(env, sid)
+    const item = factory(backend)(env, sid)
     if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+    if (recorded !== undefined && recorded !== backend) {
+      // The journal follows the copy just written. Removing the old copy is best effort: it holds the same grant, which
+      // sign-out revokes through the new copy.
+      journal.run("UPDATE policy_revocations SET backend = ? WHERE handle = ?", [backend, sid])
+      await factory(recorded)(env, sid)
+        .clear()
+        .catch(() => undefined)
+    }
     journal.run("UPDATE policy_revocations SET stored = 1, backend = COALESCE(backend, ?) WHERE handle = ?", [
       backend,
       sid,
@@ -557,8 +553,13 @@ function credentialStore(
     async write(record: Record, signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
       signal?.throwIfAborted()
       const live = Metadata.parse(pointer.get())
-      // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable.
-      const backend = selected ?? (live.handle && live.backend !== "file" ? live.backend : await selectCustody())
+      // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable. An
+      // unsigned macOS build is the exception: its Keychain access would prompt after every update.
+      const backend =
+        selected ??
+        (live.handle && live.backend !== "file" && retainsCustody(live.backend)
+          ? live.backend
+          : await selectCustody(env))
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, backend])
