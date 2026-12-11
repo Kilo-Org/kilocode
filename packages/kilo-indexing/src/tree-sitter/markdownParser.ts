@@ -26,7 +26,7 @@ export function parseMarkdown(content: string): QueryCapture[] {
     return []
   }
 
-  const lines = content.split("\n")
+  const lines = content.split(/\r?\n/)
   const captures: MockCapture[] = []
 
   const atxHeaderRegex = /^(#{1,6})\s+(.+)$/
