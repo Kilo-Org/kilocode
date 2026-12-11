@@ -646,7 +646,7 @@ export function createManagedAccount(
       assertOwner(owner, version)
       const { oauth, grant, handle } = account
       const check = () => durableFence(handle, owner, version)
-      const value = await oauth.balance(grant, signal, check).catch(async (error: unknown) => {
+      const value = await oauth.balance(grant, signal, check, account.policy?.org).catch(async (error: unknown) => {
         await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })

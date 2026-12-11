@@ -611,13 +611,17 @@ export function client(
     path: "" | "/balance",
     signal: AbortSignal,
     beforeSend?: () => void | Promise<void>,
+    organization?: string,
   ) {
     const token = await accessToken(grant, path, signal)
     if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
       throw new AccountError("Unexpected Kilo grant binding")
     await beforeSend?.()
+    // The selected organization scopes the receiver, as on the Gateway: without it `/balance` answers the personal one.
+    const headers = new Headers({ Authorization: "Bearer " + token.access })
+    if (organization) headers.set(ORGANIZATION_HEADER, organization)
     const response = await request(where.profile + path, {
-      headers: { Authorization: "Bearer " + token.access },
+      headers,
       redirect: "error",
       ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
@@ -641,8 +645,13 @@ export function client(
     return (await profileSession(grant, signal)).profile
   }
 
-  async function balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
-    const { body } = await receive(grant, "/balance", signal, beforeSend)
+  async function balance(
+    grant: Grant,
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+    organization?: string,
+  ) {
+    const { body } = await receive(grant, "/balance", signal, beforeSend, organization)
     return checked(Balance, body)
   }
 
