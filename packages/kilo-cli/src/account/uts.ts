@@ -621,7 +621,7 @@ export function client(
         if (error.status === 403 || error.code === "invalid_target")
           throw new AccountError("Kilo refused auto-routing access for this account")
       }
-      if (error instanceof OAuthError && error.code === "invalid_grant") {
+      if (path !== "org-balance" && error instanceof OAuthError && error.code === "invalid_grant") {
         evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       }
@@ -719,7 +719,10 @@ export function client(
     timeout: HTTP_TIMEOUT,
     send: (url, init) => request(url, { ...init, ...secureFetch } satisfies BunFetchRequestInit),
     token: (grant, path, signal, org) => accessToken(grant, path, signal, false, org),
-    evict: (grant, org) => minted.delete(key(grant, "org-balance", org)),
+    evict: (grant, org, token) => {
+      const slot = key(grant, "org-balance", org)
+      if (minted.get(slot) === token) minted.delete(slot)
+    },
   })
 
   async function clientContext(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult> {

@@ -7,6 +7,8 @@ const Profile = z.object({
 })
 const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
 
+class OrgBalanceMismatch extends Error {}
+
 type Grant = { sub: string; sid: string; refresh: string; key: string }
 type Policy = Grant & { org: string; silent?: boolean }
 type Mint = { access: string; refresh: string; sub: string; sid: string; expiresAt: number }
@@ -22,7 +24,7 @@ export type ProfileDeps = {
     signal: AbortSignal,
     org?: Org,
   ) => Promise<Mint>
-  evict: (grant: Grant, org: string) => void
+  evict: (grant: Grant, org: string, token: Mint) => void
 }
 
 // The pinned profile receiver reads: the personal profile and balance, plus the org-scoped balance read. The
@@ -86,13 +88,14 @@ export function createProfileReads(deps: ProfileDeps) {
             return undefined
           throw error
         }
-        if (error instanceof AccountError) return undefined
+        if (error instanceof OrgBalanceMismatch) return undefined
+        if (error instanceof AccountError && error.message.startsWith("Unexpected Kilo")) return undefined
         throw error
       })
       if (value) return value
     }
     const { body } = await receive(grant, "/balance", signal, beforeSend)
-    return checked(Balance, body)
+    return { ...checked(Balance, body), scope: "personal" as const }
   }
 
   async function orgBalance(
@@ -106,7 +109,7 @@ export function createProfileReads(deps: ProfileDeps) {
     const org = { id: policy.org, param: shared }
     const token = await deps.token(source, "org-balance", signal, org)
     if (token.refresh !== source.refresh || token.sub !== source.sub || token.sid !== source.sid)
-      throw new AccountError("Unexpected Kilo grant binding")
+      throw new OrgBalanceMismatch("Unexpected Kilo grant binding")
     await beforeSend?.()
     const response = await deps.send(
       deps.profile + "/balance?organizationId=" + encodeURIComponent(policy.org),
@@ -117,12 +120,15 @@ export function createProfileReads(deps: ProfileDeps) {
       },
     )
     if (response.status === 401 || response.status === 403) {
-      deps.evict(source, policy.org)
+      deps.evict(source, policy.org, token)
       void response.body?.cancel().catch(() => undefined)
       return undefined
     }
-    if (!response.ok) throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
-    return checked(Balance, await json(response))
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined)
+      throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
+    }
+    return { ...checked(Balance, await json(response)), scope: "organization" as const }
   }
 
   return { profile, profileSession, balance }
