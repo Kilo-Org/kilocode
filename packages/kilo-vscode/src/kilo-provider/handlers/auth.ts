@@ -80,6 +80,8 @@ export interface AuthContext {
   broadcastProfile?(msg: unknown): void
   /** Remember this workspace's organization, so its window's CLI restores it on the next start. */
   rememberWorkspaceOrganization?(id: string | null): PromiseLike<void> | undefined
+  /** Forget this workspace's organization, so the next sign-in starts without a stale selection. */
+  forgetWorkspaceOrganization?(): PromiseLike<void> | undefined
 }
 
 /** The account state an enrollment starts from, captured before authorize can race another surface. */
@@ -736,6 +738,7 @@ export async function handleLogout(ctx: AuthContext): Promise<boolean> {
   const cleared = { type: "profileData", data: null }
   if (ctx.broadcastProfile) ctx.broadcastProfile(cleared)
   else ctx.postMessage(cleared)
+  await forgetOrganization(ctx)
 
   ctx.invalidateProviderUsage()
   ctx.invalidateProviders()
@@ -743,6 +746,18 @@ export async function handleLogout(ctx: AuthContext): Promise<boolean> {
 
   await ctx.fetchAndSendProviders()
   return true
+}
+
+/**
+ * The next sign-in may be another account, so no organization choice carries over to it; the CLI drops its own on
+ * sign-out the same way. A failure to forget must not skip the sign-out cleanup that follows.
+ */
+async function forgetOrganization(ctx: AuthContext) {
+  try {
+    await ctx.forgetWorkspaceOrganization?.()
+  } catch (error) {
+    console.error("[Kilo New] KiloProvider: Failed to forget the workspace organization:", error)
+  }
 }
 
 /** The non-empty `message` a nested object carries, or nothing. */

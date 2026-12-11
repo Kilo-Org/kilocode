@@ -5863,6 +5863,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       broadcastProfile: (msg) => this.connectionService.notifyProfileChanged(msg),
       rememberWorkspaceOrganization: (id) =>
         this.extensionContext?.workspaceState.update(WORKSPACE_ORGANIZATION_KEY, id ?? "personal"),
+      forgetWorkspaceOrganization: () =>
+        this.extensionContext?.workspaceState.update(WORKSPACE_ORGANIZATION_KEY, undefined),
     }
   }
 

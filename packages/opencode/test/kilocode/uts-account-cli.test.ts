@@ -391,6 +391,40 @@ linux("select-organization personal returns to the personal account", async () =
   }, fileCredentials(storeDir))
 }, 60_000)
 
+linux("account personal switches from an active organization back to Personal", async () => {
+  const dir = home("kilo-cli-account-personal-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const selected = await run(dir, ["profile", "--json"])
+  expect(JSON.parse(selected.stdout)).toMatchObject({ organizationId: org })
+
+  const personal = await run(dir, ["account", "personal"])
+  expect(personal.exit).toBe(0)
+  expect(personal.stderr).not.toContain("Usage:")
+  expect(personal.stdout).toContain("Selected Kilo personal account")
+  const cleared = await run(dir, ["profile", "--json"])
+  expect(cleared.exit).toBe(0)
+  expect(JSON.parse(cleared.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+}, 120_000)
+
+linux("account personal refuses extra arguments", async () => {
+  const rejected = await run(home("kilo-cli-account-personal-args-"), ["account", "personal", "--device"])
+  expect(rejected.exit).toBe(1)
+  expect(rejected.stderr).toContain("Usage:")
+})
+
 async function prepareOrganizationDevice(dir: string) {
   expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
   const storeDir = join(dir, "data", "kilo-uts")

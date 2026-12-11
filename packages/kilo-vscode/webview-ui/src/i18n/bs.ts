@@ -1361,6 +1361,7 @@ export const dict = {
     "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",
   "profile.unavailableAccount": "Nedostupan račun",
+  "profile.selectOrganization": "Odaberite organizaciju",
   "profile.switchFailed": "Nije moguće potvrditi promjenu računa.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/bs.ts
