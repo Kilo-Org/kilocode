@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { rejects } from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { envelopeKeyring, type KeyringFactory } from "../../src/kilocode/account/keyring"
@@ -101,6 +101,28 @@ test("two processes creating the vault key at once agree on one key", async () =
     const reader = envelopeKeyring(dir, nativeStore(first.items).factory)
     expect(await reader(env, a).read()).toBe("first-record")
     expect(await reader(env, b).read()).toBe("second-record")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a stale vault-key lock file (>30s) is recovered deterministically and creates one key", async () => {
+  const dir = await vaultDir()
+  const native = nativeStore()
+  try {
+    const folder = join(dir, "vault")
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    const lockPath = join(folder, ".key.lock")
+    await writeFile(lockPath, "", { mode: 0o600 })
+    const past = new Date(Date.now() - 60_000)
+    await utimes(lockPath, past, past)
+
+    const handle = randomUUID()
+    const vault = envelopeKeyring(dir, native.factory)
+    await vault(env, handle).write("after-stale-lock")
+    expect(await vault(env, handle).read()).toBe("after-stale-lock")
+    expect([...native.items.keys()]).toEqual([`${env}:vault-key`])
+    await expect(stat(lockPath)).rejects.toThrow()
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

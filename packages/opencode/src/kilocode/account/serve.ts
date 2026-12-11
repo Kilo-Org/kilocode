@@ -598,9 +598,9 @@ export function managedAccount(
           }
         }
         const failure = accountFailure(error)
-        if (failure.reason === "inactive") {
+        if (failure.reason === "inactive" && (stamp === undefined || cached?.lease.version === stamp)) {
           cached = undefined
-          published = undefined
+          if (stamp === undefined || published?.version === stamp) published = undefined
         }
         if (failure.reason === "rate_limited" && stamp !== undefined)
           throttled = { stamp, until: now() + (failure.retryAfterSeconds ?? 60) * 1000 }

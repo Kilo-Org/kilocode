@@ -236,6 +236,10 @@ async function keyLock(vault: string) {
       const fd = await open(path, "wx", 0o600)
       const owned = await fd.stat().finally(() => fd.close())
       return {
+        async owned() {
+          const current = await lstat(path).catch(() => undefined)
+          return Boolean(current && same(current, owned))
+        },
         // Only this process's own lock file is removed, never one another process created after it.
         async release() {
           const current = await lstat(path).catch(() => undefined)
@@ -293,6 +297,9 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
       // Another process may have created the key while this one waited for the lock.
       const stored = await item.read()
       if (stored !== undefined) return stored
+      // Verify the lock was not stolen while waiting on the native read before writing a new key.
+      if (!(await lock.owned()))
+        throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
       const created = randomBytes(32).toString("base64url")
       await item.write(created)
       return created
@@ -310,15 +317,27 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
     return key
   }
 
+  async function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise
+    signal.throwIfAborted()
+    const gate = Promise.withResolvers<T>()
+    const onAbort = () => gate.reject(signal.reason ?? new DOMException("Aborted", "AbortError"))
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(gate.resolve, gate.reject)
+    return gate.promise.finally(() => signal.removeEventListener("abort", onAbort))
+  }
+
   async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
     signal?.throwIfAborted()
     const known = cache.get(env)
     if (known) return known
-    // The shared lookup runs without any one caller's signal, so one caller's cancellation never fails the others.
-    const slot = env + (create ? ":create" : "")
-    const pending = loading.get(slot) ?? loadKey(env, create).finally(() => loading.delete(slot))
-    loading.set(slot, pending)
-    const key = await pending
+    // A read joins any in-flight create for the same env so mixed concurrent callers share one lookup.
+    const createSlot = env + ":create"
+    const existing = create ? loading.get(createSlot) : (loading.get(createSlot) ?? loading.get(env))
+    const slot = create ? createSlot : env
+    const pending = existing ?? loadKey(env, create).finally(() => loading.delete(slot))
+    if (!existing) loading.set(slot, pending)
+    const key = await raceAbort(pending, signal)
     signal?.throwIfAborted()
     return key
   }

@@ -114,9 +114,13 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
       error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
   })
   // A fetch superseded by an account, organization, or reload change publishes nothing, not even a fallback.
+  // A transient account-read failure is not a supersession, so the stale-catalog fallback still applies.
   const superseded = async () => {
+    if (catalog?.pending !== pending) return true
     const { state: current } = await serveAccount.read()
-    return current.state !== "signed_in" || current.version !== stamp || catalog?.pending !== pending
+    if (current.state === "failed" && ["unavailable", "rate_limited", "account_busy"].includes(current.reason))
+      return false
+    return current.state !== "signed_in" || current.version !== stamp
   }
   const pending = fetchKiloModels({
     managed: { baseURL: gatewayBase(), fetch: (url, init) => serveAccount.gateway(stamp, url, init) },
