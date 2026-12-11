@@ -135,7 +135,7 @@ test("isolated dev ignores the database, home, session and client of a parent Ki
     expect(JSON.parse(line?.slice("KILO_DEV_ENV ".length) ?? "null"), stderr).toEqual({
       KILO_TEST_HOME: path.join(root, "test-home"),
     })
-    expect(await Bun.file(path.join(profile, "data", "kilo2", "kilo2-local.db")).exists()).toBe(true)
+    expect(await Bun.file(path.join(profile, "data", "kilo", "kilo-local.db")).exists()).toBe(true)
     expect(await Bun.file(path.join(real, "opencode.db")).exists()).toBe(false)
     expect(await Bun.file(path.join(real, "kilo2.db")).exists()).toBe(false)
     expect(await Bun.file(path.join(real, "kilo.db")).exists()).toBe(false)

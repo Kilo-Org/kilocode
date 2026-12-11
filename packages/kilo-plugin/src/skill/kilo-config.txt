@@ -4,9 +4,9 @@ Kilo configures itself with `kilo.json` and `kilo.jsonc`, and its command is `ki
 
 ## Documentation
 
-Product documentation is at <https://kilo.ai/docs>, with a machine-readable index at <https://kilo.ai/docs/llms.txt>. Fetch the relevant page before answering a question it covers. Those pages use the same config file names (`kilo.json`, `.kilo/kilo.json`), but still show the v1 command `kilo` and global directory `~/.config/kilo/`; translate those to `kilo2` and `~/.config/kilo2/`.
+Product documentation is at <https://kilo.ai/docs>, with a machine-readable index at <https://kilo.ai/docs/llms.txt>. Fetch the relevant page before answering a question it covers. Those pages use the same config file names (`kilo.json`, `.kilo/kilo.json`) and global directory `~/.config/kilo/`, but still show the v1 command `kilo`; translate it to `kilo2`.
 
-Kilo runs on the OpenCode V2 runtime. For the shared runtime only (plugin API, SDK and client, HTTP API, terminal settings reference and keybind IDs) the OpenCode V2 docs at <https://opencode.ai/docs/> apply, with `opencode` read as `kilo2`, `opencode.json` as `kilo.json`, `.opencode/` as `.kilo/` and `~/.config/opencode/` as `~/.config/kilo2/`. Never use them for Kilo-specific features, file locations or providers.
+Kilo runs on the OpenCode V2 runtime. For the shared runtime only (plugin API, SDK and client, HTTP API, terminal settings reference and keybind IDs) the OpenCode V2 docs at <https://opencode.ai/docs/> apply, with `opencode` read as `kilo2`, `opencode.json` as `kilo.json`, `.opencode/` as `.kilo/` and `~/.config/opencode/` as `~/.config/kilo/`. Never use them for Kilo-specific features, file locations or providers.
 
 The loaded configuration and this guide win over any documentation page. If they disagree or the docs are silent, say so instead of guessing.
 
@@ -16,7 +16,7 @@ Kilo reads JSON or JSONC. The root files of a config directory are `kilo.json` a
 
 Search order, lowest precedence to highest:
 
-1. Global directory: `~/.config/kilo2/`, or `$XDG_CONFIG_HOME/kilo2/` when that variable is set.
+1. Global directory: `~/.config/kilo/`, or `$XDG_CONFIG_HOME/kilo/` when that variable is set.
 2. Explicit file: the path in `KILO_CONFIG`.
 3. Project directories: the current directory and each ancestor up to the git worktree root, or to the filesystem root outside version control. Farther directories load first, so the nearest directory wins.
 4. Extra directory: the path in `KILO_CONFIG_DIR`, read like a `.kilo` directory (its config files, commands, agents and skills), also when project config is off. It adds to the global directory and does not replace it; Kilo Desktop keeps its own entries there.
@@ -50,7 +50,7 @@ Each project directory on the walk is a config directory. It loads its root file
 
 `AGENTS.md` is read as an instruction file in the global directory and in each directory from the workspace up to the project root. `CLAUDE.md` is read too: `./CLAUDE.md` in each directory up to the project root and `~/.claude/CLAUDE.md`; `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_PROMPT=1` stops those files. `.claude` skills stop with `KILO_DISABLE_CLAUDE_CODE=1` or `KILO_DISABLE_CLAUDE_CODE_SKILLS=1`; `.agents` skills are always loaded. Add any other file to `instructions`.
 
-To find where `/name` or an agent comes from, list the loaded set first (`kilo2 api get /api/command`, `kilo2 api get /api/agent`), then search the patterns above in `~/.config/kilo2/`, each `.kilo/` from the workspace up to the worktree root, `$KILO_CONFIG_DIR`, and the `commands` or `agents` keys of the config files. Never search `.kilo2/` (apart from Agent Manager state), `.kilocode/` or `~/.kilo*`: v2 does not read them. MCP prompts also appear as `/<server>:<prompt>` commands.
+To find where `/name` or an agent comes from, list the loaded set first (`kilo2 api get /api/command`, `kilo2 api get /api/agent`), then search the patterns above in `~/.config/kilo/`, each `.kilo/` from the workspace up to the worktree root, `$KILO_CONFIG_DIR`, and the `commands` or `agents` keys of the config files. Never search `.kilo2/` (apart from Agent Manager state), `.kilocode/` or `~/.kilo*`: v2 does not read them. MCP prompts also appear as `/<server>:<prompt>` commands.
 
 ## Commands
 
@@ -126,11 +126,11 @@ The Kilo Gateway is the `kilo` provider. Run `kilo2 account login` or use `/conn
 
 In the full TUI, `/models` remembers your pick for the active agent across launches. A fresh chat uses that pick ahead of the top-level `model` if it is still available. If the agent has its own configured `model`, that model wins on restart; you can still switch temporarily. Resuming a chat restores the chat's saved model.
 
-CLI and TUI preferences are not in `kilo.json`. They live only in the global `~/.config/kilo2/cli.json` (JSONC); there is no project-level CLI config. `OPENCODE_CLI_CONFIG_CONTENT` merges inline JSON over it. Keys include `theme` (`name`, `mode`), `keybinds`, `leader`, `attention` (notifications and sounds, off by default), `diffs`, `session` (`thinking`, `sidebar`, `scrollbar` and more), `tabs`, `prompt`, `terminal`, `mini`, `animations`, `mouse`, `cursor` and terminal `plugins`. Most can be changed with `Ctrl+P` → **Open settings**; keybindings only in the file.
+CLI and TUI preferences are not in `kilo.json`. They live only in the global `~/.config/kilo/cli.json` (JSONC); there is no project-level CLI config. `OPENCODE_CLI_CONFIG_CONTENT` merges inline JSON over it. Keys include `theme` (`name`, `mode`), `keybinds`, `leader`, `attention` (notifications and sounds, off by default), `diffs`, `session` (`thinking`, `sidebar`, `scrollbar` and more), `tabs`, `prompt`, `terminal`, `mini`, `animations`, `mouse`, `cursor` and terminal `plugins`. Most can be changed with `Ctrl+P` → **Open settings**; keybindings only in the file.
 
 Keybindings go under `keybinds`. The leader defaults to `ctrl+x` (`keybinds.leader`, timeout `leader.timeout`, 2000 ms). A binding is a string, an array or an object with event options; `"none"` or `false` disables it. Never guess a command ID or default: fetch the keybind reference first.
 
-The default theme is `kilo`. Custom themes are JSON files in `~/.config/kilo2/themes/` and appear in `/themes`.
+The default theme is `kilo`. Custom themes are JSON files in `~/.config/kilo/themes/` and appear in `/themes`.
 
 Common slash commands: `/sessions`, `/new`, `/models`, `/agents`, `/variants` (`/thinking` opens it), `/mcps`, `/connect`, `/settings`, `/themes`, `/status`, `/compact`, `/undo`, `/redo`, `/fork`, `/rename`, `/timeline`, `/copy`, `/copy-session`, `/export`, `/skills`, `/worktrees`, `/terminal`, `/diff`, `/stats`, `/help`, `/exit`. Kilo adds `/review`, `/periodic`, `/usage` (`/plans`, `/quota`), `/profile`, `/teams`, `/marketplace`, `/indexing`, `/sandbox`, `/privacy`, `/remote`, `/caffeinate` and `/about`. `/share`, `/timestamps` and `/summarize` no longer exist.
 
@@ -185,7 +185,7 @@ Some tools exist only in the VS Code extension: `browser_open`, the notebook too
 
 ## Coming from v1
 
-`kilo2 import v1 [--from <kilo.db or data dir>] [--since 14d] [--config]` copies v1 sessions into the `kilo2` store. It only reads v1. A new store gets the v1 store; an existing one gets only the v1 sessions it does not have yet, so it is safe to run again, also while Kilo runs. `--config` also copies the v1 global config (`kilo.json(c)`, skills, agents, commands, modes, rules, `AGENTS.md`) into the `kilo2` config directory without overwriting files there. In VS Code, "Import Sessions and Config from Kilo v1" in the sidebar `...` menu runs it for a chosen timespan and adds the v1 Agent Manager sessions of that timespan. A project's `.kilo/` config is read in place. Plugins, credentials, TUI preferences and workflows are not imported; recreate them as described above.
+Kilo v2 uses the same directories as v1: config in `~/.config/kilo/`, which it reads in place, and sessions in `~/.local/share/kilo/kilo.db`, which it converts in place only after the user confirms the move to v2. Until then a v2 run keeps its sessions in memory and leaves `kilo.db` and `auth.json` as they are. `kilo2 import v1 [--from <kilo.db or data dir>] [--since 14d] [--config]` copies the sessions of another v1 store into the v2 store; it only reads v1, and an existing store gets only the v1 sessions it does not have yet, so it is safe to run again. Before the move there is no v2 store to import into. In VS Code, "Import Sessions and Config from Kilo v1" in the sidebar `...` menu runs it for a chosen timespan and adds the v1 Agent Manager sessions of that timespan. A project's `.kilo/` config is read in place. Plugins, credentials, TUI preferences and workflows are not imported; recreate them as described above.
 
 `kilo2 upgrade` or `/update` updates a verified global npm, pnpm, or Yarn Classic preview from `@kilocode/cli@kilo-v2`. The interactive CLI notifies by default; set `"update": "auto"` in the global config for unattended installs. Keep v1 and v2 in separate npm prefixes. For native macOS arm64 alpha installs rerun `bun run install:alpha`; VS Code updates its own bundled server through the extension gallery.
 
@@ -264,7 +264,7 @@ First decide whether the problem is the client, the shared service or one projec
 
 - Check `kilo2 service status` and `kilo2 api get /api/info`.
 - Compare with `kilo2 --standalone`, which runs the TUI with a private server.
-- Read `~/.local/share/kilo2/log/opencode.log` (a build from source writes `opencode-local.log`). Filter `role=cli` for client startup and `role=server` for sessions, providers, plugins, permissions and tools. `--print-logs` mirrors logs to stderr.
+- Read `~/.local/share/kilo/log/opencode.log` (a build from source writes `opencode-local.log`). Filter `role=cli` for client startup and `role=server` for sessions, providers, plugins, permissions and tools. `--print-logs` mirrors logs to stderr.
 - Reproduce once with `OPENCODE_LOG_LEVEL=DEBUG` when normal logs are not enough.
-- Do not delete or edit the database (`kilo2.db`), service registration or service config while diagnosing. Back up persistent data before inspecting it.
+- Do not delete or edit the database (`kilo.db`), service registration or service config while diagnosing. Back up persistent data before inspecting it.
 - Redact API keys, authorization headers, prompts and file contents before sharing diagnostics. Report bugs at <https://github.com/Kilo-Org/kilocode/issues>.

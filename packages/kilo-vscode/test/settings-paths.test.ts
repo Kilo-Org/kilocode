@@ -12,28 +12,28 @@ describe("resolveGlobalConfigDir", () => {
         "/prof",
       ),
     ).toBe("/cfg/oc")
-    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe(path.join(os.homedir(), ".config", "kilo2"))
+    expect(resolveGlobalConfigDir({ KILO2_CONFIG_DIR: "/cfg/kilo2" }, "")).toBe(path.join(os.homedir(), ".config", "kilo"))
   })
 
   test("KILO_CONFIG_DIR adds a config directory and does not replace the global one", () => {
     expect(resolveGlobalConfigDir({ KILO_CONFIG_DIR: "/cfg/kilo" }, "/prof")).toBe(
-      path.join("/prof", "config", "kilo2"),
+      path.join("/prof", "config", "kilo"),
     )
     expect(resolveGlobalConfigDir({ KILO_CONFIG_DIR: "/cfg/kilo", XDG_CONFIG_HOME: "/xdg" }, "")).toBe(
-      path.join("/xdg", "kilo2"),
+      path.join("/xdg", "kilo"),
     )
   })
 
-  test("the dev profile maps to <profile>/config/kilo2", () => {
-    expect(resolveGlobalConfigDir({}, "/prof")).toBe(path.join("/prof", "config", "kilo2"))
-    expect(resolveGlobalConfigDir({ OPENCODE_APP_DIR_NAME: "kilo", XDG_CONFIG_HOME: "/xdg" }, "/prof")).toBe(
-      path.join("/prof", "config", "kilo2"),
+  test("the dev profile maps to <profile>/config/kilo", () => {
+    expect(resolveGlobalConfigDir({}, "/prof")).toBe(path.join("/prof", "config", "kilo"))
+    expect(resolveGlobalConfigDir({ OPENCODE_APP_DIR_NAME: "opencode", XDG_CONFIG_HOME: "/xdg" }, "/prof")).toBe(
+      path.join("/prof", "config", "kilo"),
     )
   })
 
-  test("a bundled server uses XDG_CONFIG_HOME and the kilo2 app directory", () => {
-    expect(resolveGlobalConfigDir({ XDG_CONFIG_HOME: "/xdg" }, "")).toBe(path.join("/xdg", "kilo2"))
-    expect(resolveGlobalConfigDir({}, "")).toBe(path.join(os.homedir(), ".config", "kilo2"))
+  test("a bundled server uses XDG_CONFIG_HOME and the kilo app directory", () => {
+    expect(resolveGlobalConfigDir({ XDG_CONFIG_HOME: "/xdg" }, "")).toBe(path.join("/xdg", "kilo"))
+    expect(resolveGlobalConfigDir({}, "")).toBe(path.join(os.homedir(), ".config", "kilo"))
   })
 })
 

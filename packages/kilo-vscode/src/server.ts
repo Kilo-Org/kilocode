@@ -86,7 +86,7 @@ export function command(input: {
 /** The global plan directory the server writes. The isolated dev profile moves the data directory into the profile. */
 export function serverPlans(cmd: Command | undefined, env: NodeJS.ProcessEnv): string {
   const profile = cmd?.env.KILO_V2_PROFILE
-  if (profile) return path.join(path.resolve(profile), "data", "kilo2", "plans")
+  if (profile) return path.join(path.resolve(profile), "data", "kilo", "plans")
   return dataPlans(env)
 }
 

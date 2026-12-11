@@ -119,7 +119,24 @@ reconnect and the engine resumes from `v2-install.json`. How the restart happens
 background service's own restart) is step 10's job; every launcher (service, VS Code, Desktop, `kilo migrate`) must
 handle it.
 
-`KILO_DB` pointing at an unconverted v1 store gets the same treatment as `kilo.db` (step 4).
+`KILO_DB` pointing at an unconverted v1 store is refused (step 4).
+
+Step 5 builds this table in `KiloDatabase.select` (`packages/kilo-cli/src/database.ts`), with these rules:
+
+- The guard fails closed. Before `v2-install.json` exists, the server opens the store only when a read-only open
+  (`openReadonly`, which creates no file beside an at-rest store) finds the `session_v2` table, which Kilo v1 never
+  creates. A Kilo v1 store, an older upstream store, a file without tables, a file it cannot read and a store another
+  process holds locked all get the in-memory store. The channel stores (`kilo-<channel>.db`) follow the same rule, so a
+  v1 build from source that wrote `kilo-local.db` is protected too.
+- A `v2-install.json` that cannot be decoded keeps the store closed. A `failed` record opens the store only when it
+  failed after the backup (`error.during` is `restarting` or later).
+- A process started by a server on the in-memory store (`OPENCODE_DB=:memory:`) stays on it.
+- The host prints one line to stderr when it keeps the store closed, so a user running v2 before the welcome flow
+  exists (steps 12 and 13) knows that the run keeps nothing.
+- The adoption of an earlier build's database (`opencode*.db` copied to `kilo2*.db`) is gone: beta kilo2 data is not
+  carried over (Decision, 2026-12-11), and an upstream-named file in the shared folder could be a Kilo v1 file.
+
+Until step 10 writes `v2-install.json`, a machine with v1 data only ever runs v2 on the in-memory store.
 
 ## What the engine reuses from upstream
 

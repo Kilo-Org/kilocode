@@ -44,12 +44,15 @@ async function removeDir(dir: string) {
   }
 }
 
-/** A test directory with an empty kilo2 data directory; the Kilo v1 store goes in `kilo` beside it. */
+/**
+ * A test directory with an empty Kilo data directory `kilo`, which Kilo v1 and v2 share: the v1 store is its `kilo.db`,
+ * and the import writes the separate store `kilo-local.db` there.
+ */
 async function root() {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-import-v1-")))
   dirs.push(dir)
-  await mkdir(path.join(dir, "kilo2"))
-  return { dir, data: path.join(dir, "kilo2") }
+  await mkdir(path.join(dir, "kilo"))
+  return { dir, data: path.join(dir, "kilo") }
 }
 
 const model = { providerID: "kilo", modelID: "kilo-auto/free" }
@@ -258,7 +261,7 @@ const strays = async (data: string) =>
 
 test("refuses a Kilo v1 store as the target, so a naming mistake cannot migrate the user's only copy", async () => {
   const { dir, data } = await root()
-  const target = path.join(data, "kilo2.db")
+  const target = path.join(data, "custom.db")
   await v1Store(target, path.join(dir, "work"))
   const before = createHash("sha256")
     .update(await readFile(target))
@@ -275,18 +278,19 @@ test("refuses a Kilo v1 store as the target, so a naming mistake cannot migrate 
   ).toBe(before)
 })
 
-test("a file that cannot be read stops the start instead of counting as a normal store", async () => {
+test("a default store that cannot be read gets the in-memory store instead of counting as a normal store", async () => {
   const { data } = await root()
-  await writeFile(path.join(data, "kilo2-local.db"), "not a database")
-  await expect(KiloDatabase.select({}, { data, channel: "local" })).rejects.toThrow("could not be read")
+  await writeFile(path.join(data, "kilo-local.db"), "not a database")
+  expect(await KiloDatabase.select({}, { data, channel: "local" })).toBe(KiloDatabase.memory)
+  expect(await readFile(path.join(data, "kilo-local.db"), "utf8")).toBe("not a database")
 })
 
 test("a Kilo v1 store is not adopted, so the start cannot create the store the guard refuses", async () => {
   const { dir, data } = await root()
   // The upstream-named file of an earlier build for this channel is the one `adopt` copies when no file has sessions.
   await v1Store(path.join(data, "opencode-local.db"), path.join(dir, "work"))
-  expect(await KiloDatabase.select({}, { data, channel: "local" })).toBe(path.join(data, "kilo2-local.db"))
-  expect(existsSync(path.join(data, "kilo2-local.db"))).toBe(false)
+  expect(await KiloDatabase.select({}, { data, channel: "local" })).toBe(path.join(data, "kilo-local.db"))
+  expect(existsSync(path.join(data, "kilo-local.db"))).toBe(false)
   expect(existsSync(path.join(data, "opencode-local.db"))).toBe(true)
 })
 
@@ -295,8 +299,8 @@ test("the next start opens a store that was just imported, although it has no -w
   await v1Store(KiloDatabase.v1Store(data), path.join(dir, "work"))
   const file = await importStore(data)
   expect(existsSync(`${file}-wal`) || existsSync(`${file}-shm`)).toBe(false)
-  expect(await KiloDatabase.select({}, { data, channel: "latest" })).toBe(file)
-  expect(await KiloDatabase.select({ OPENCODE_DB: file }, { data, channel: "latest" })).toBe(file)
+  expect(await KiloDatabase.select({}, { data, channel: "local" })).toBe(file)
+  expect(await KiloDatabase.select({ OPENCODE_DB: file }, { data, channel: "local" })).toBe(file)
 })
 
 test("a v1 store at rest, after v1 closed it, is imported without creating files beside it", async () => {
@@ -309,7 +313,7 @@ test("a v1 store at rest, after v1 closed it, is imported without creating files
     await mkdir(path.dirname(store), { recursive: true })
     await copyFile(KiloDatabase.v1Store(data), store)
     const before = await hashes(path.dirname(store))
-    expect(await KiloDatabase.importV1({ store, file: path.join(data, "kilo2.db"), data, since })).toEqual({
+    expect(await KiloDatabase.importV1({ store, file: path.join(data, "kilo-local.db"), data, since })).toEqual({
       imported: 2,
       skipped: false,
     })
@@ -324,7 +328,7 @@ test("a v1 store from before the Kilo tables is still imported, and is not taken
   const v1 = await v1Store(store, path.join(dir, "work"))
   for (const table of ["kilo_board_message", "kilo_board", "kilo_continuation_intent"]) v1.db.run(`DROP TABLE ${table}`)
   await expect(KiloDatabase.refuseV1Store(store)).resolves.toBeUndefined()
-  expect(await KiloDatabase.importV1({ store, file: path.join(data, "kilo2.db"), data })).toEqual({
+  expect(await KiloDatabase.importV1({ store, file: path.join(data, "kilo-local.db"), data })).toEqual({
     imported: 2,
     skipped: false,
   })
@@ -334,7 +338,7 @@ test("the import API returns the session count and reports an existing store as 
   const { dir, data } = await root()
   const store = KiloDatabase.v1Store(data)
   await v1Store(store, path.join(dir, "work"))
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   expect(await KiloDatabase.importV1({ store, file, data })).toEqual({ imported: 2, skipped: false })
   expect(await KiloDatabase.importV1({ store, file, data })).toEqual({ imported: 0, skipped: true })
   expect(await strays(data)).toEqual([])
@@ -389,7 +393,7 @@ test("an import lock that cannot be taken fails the import instead of writing a 
   const { dir, data } = await root()
   const store = KiloDatabase.v1Store(data)
   await v1Store(store, path.join(dir, "work"))
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   await mkdir(`${file}.import.lock`)
   await expect(KiloDatabase.importV1({ store, file, data })).rejects.toThrow()
   expect(await Bun.file(file).exists()).toBe(false)
@@ -399,7 +403,7 @@ test("a lock of a live process that stopped reporting progress is taken over", a
   const { dir, data } = await root()
   const store = KiloDatabase.v1Store(data)
   await v1Store(store, path.join(dir, "work"))
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   // A live PID (this process) whose lock has not been touched for ten minutes: a stuck owner or a reused PID.
   await writeFile(`${file}.import.lock`, String(process.pid))
   const old = new Date(Date.now() - 10 * 60_000)
@@ -412,7 +416,7 @@ test("parallel imports convert once, and a lock of a process that no longer runs
   const { dir, data } = await root()
   const store = KiloDatabase.v1Store(data)
   await v1Store(store, path.join(dir, "work"))
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   // A crashed import: its lock names a process ID that cannot be running.
   await writeFile(`${file}.import.lock`, "2147483646")
   const results = await Promise.all([0, 1, 2].map(() => KiloDatabase.importV1({ store, file, data })))
@@ -429,12 +433,11 @@ test("the v1 files stay byte-identical", async () => {
   expect(await hashes(path.join(dir, "kilo"))).toEqual(before)
 })
 
-test("after the release renames the data directory to kilo, the default source is the kilo.db in it", async () => {
-  const { dir } = await root()
-  const data = path.join(dir, "kilo")
+test("the default source is the kilo.db in the shared data directory", async () => {
+  const { dir, data } = await root()
   await v1Store(path.join(data, "kilo.db"), path.join(dir, "work"))
   expect(KiloDatabase.v1Store(data)).toBe(path.join(data, "kilo.db"))
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   expect(await KiloDatabase.importV1({ store: KiloDatabase.v1Store(data), file, data })).toEqual({
     imported: 2,
     skipped: false,
@@ -460,7 +463,7 @@ test("--since imports the recent sessions and the complete parent and child tree
   const store = KiloDatabase.v1Store(data)
   const now = Date.now()
   await windowStore(store, path.join(dir, "work"), now)
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   expect(await KiloDatabase.importV1({ store, file, data, since: now - 7 * 86_400_000 })).toEqual({
     imported: 5,
     skipped: false,
@@ -504,7 +507,7 @@ test("--since leaves the v1 files byte-identical and still applies the Kilo step
 test("--since with an empty window fails instead of publishing an empty store", async () => {
   const { dir, data } = await root()
   await v1Store(KiloDatabase.v1Store(data), path.join(dir, "work"), Date.now())
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   const since = Date.now() + 86_400_000
   await expect(KiloDatabase.importV1({ store: KiloDatabase.v1Store(data), file, data, since })).rejects.toThrow(
     "No Kilo v1 sessions were updated since",
@@ -512,9 +515,9 @@ test("--since with an empty window fails instead of publishing an empty store", 
   expect(existsSync(file)).toBe(false)
 })
 
-/** Imports the v1 store beside `data` into `<data>/kilo2.db`, the way the command does without `--from`. */
+/** Imports the v1 store of `data` into `<data>/kilo-local.db`, the store a run from source selects. */
 async function importStore(data: string, since?: number) {
-  const file = path.join(data, "kilo2.db")
+  const file = path.join(data, "kilo-local.db")
   await KiloDatabase.importV1({ store: KiloDatabase.v1Store(data), file, data, since })
   return file
 }
@@ -525,7 +528,7 @@ test("an existing store gets only the v1 sessions it does not have, in the proje
   const now = Date.now()
   await windowStore(store, path.join(dir, "work"), now)
   const file = await importStore(data, now - 7 * 86_400_000)
-  // kilo2 changed an imported session, and knows the project under its own ID.
+  // Kilo v2 changed an imported session, and knows the project under its own ID.
   read(file, (db) => {
     db.run("UPDATE session_v2 SET title = 'kept' WHERE id = 'ses_recent'")
     db.run("UPDATE project SET id = 'prj_v2' WHERE id = 'prj_window'")

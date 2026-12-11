@@ -45,14 +45,13 @@ export function translate(env: Record<string, string | undefined>) {
 }
 
 /**
- * Kilo v2's app directory name (D-4): config, data, cache, state and tmp are `<XDG base>/kilo2`, apart from both
- * upstream's `opencode` and v1 Kilo's `kilo` directories during internal releases. Release migration to `kilo`
- * is explicit (U-E3-03, U-E8-02); v1 storage remains separate while v1 clients ship. The upstream
- * global paths read it when their module loads (`packages/util/src/global.ts`), so every path follows it: the
- * `Global` service, logs, locks, tmp and the database. Every process the host starts runs this module first. The
- * database file name is Kilo's too (./database).
+ * Kilo's app directory name: config, data, cache, state and tmp are `<XDG base>/kilo`, the directories Kilo v1 uses,
+ * apart from upstream's `opencode`. The upstream global paths read it when their module loads
+ * (`packages/util/src/global.ts`), so every path follows it: the `Global` service, logs, locks, tmp and the database.
+ * Every process the host starts runs this module first. The session store is `kilo.db` in the same data directory, the
+ * file Kilo v1 uses, and ./database keeps every server off it until the user has confirmed the move to v2.
  */
-export const directory = "kilo2"
+export const directory = "kilo"
 
 translate(process.env)
 process.env.OPENCODE_APP_DIR_NAME = directory // kilo_port(global:0e189a57d108)

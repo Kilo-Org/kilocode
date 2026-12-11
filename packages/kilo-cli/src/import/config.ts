@@ -1,4 +1,4 @@
-// The global config part of `import v1 --config`: copies the Kilo v1 global config directory into the kilo2 one. It
+// The global config part of `import v1 --config`: copies a Kilo v1 global config directory into the Kilo one. It
 // only adds what is missing and never overwrites a file there, so it is safe to run again. Plugins are left out, also
 // the `plugin` and `plugins` lists of the config file: they target the v1 plugin API and their dependencies are
 // installed per version.

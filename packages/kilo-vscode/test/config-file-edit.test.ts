@@ -198,10 +198,10 @@ describe("aliasOf", () => {
 
 describe("isKiloConfigFile", () => {
   test("accepts only the Kilo config file names", () => {
-    expect(isKiloConfigFile("/home/.config/kilo2/kilo.json")).toBe(true)
-    expect(isKiloConfigFile("/home/.config/kilo2/kilo.jsonc")).toBe(true)
-    expect(isKiloConfigFile("/home/.config/kilo2/kilo2.json")).toBe(false)
-    expect(isKiloConfigFile("/home/.config/kilo2/other.json")).toBe(false)
+    expect(isKiloConfigFile("/home/.config/kilo/kilo.json")).toBe(true)
+    expect(isKiloConfigFile("/home/.config/kilo/kilo.jsonc")).toBe(true)
+    expect(isKiloConfigFile("/home/.config/kilo/kilo2.json")).toBe(false)
+    expect(isKiloConfigFile("/home/.config/kilo/other.json")).toBe(false)
   })
 })
 

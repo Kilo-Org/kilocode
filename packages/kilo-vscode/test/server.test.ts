@@ -75,12 +75,12 @@ describe("command", () => {
 describe("serverPlans", () => {
   test("is the profile data plan directory for the isolated dev server", () => {
     const cmd = { cmd: "bun", args: [], env: { KILO_V2_PROFILE: path.join(tmpdir(), "profile") } }
-    expect(serverPlans(cmd, {})).toBe(path.join(tmpdir(), "profile", "data", "kilo2", "plans"))
+    expect(serverPlans(cmd, {})).toBe(path.join(tmpdir(), "profile", "data", "kilo", "plans"))
   })
 
   test("is the Kilo data plan directory for the bundled server", () => {
     expect(serverPlans({ cmd: "kilo2", args: [], env: {} }, { XDG_DATA_HOME: "/d" })).toBe(
-      path.join("/d", "kilo2", "plans"),
+      path.join("/d", "kilo", "plans"),
     )
   })
 })

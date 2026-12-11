@@ -4,7 +4,7 @@ import { candidateConfigFiles, chooseConfigFile, configDirectories } from "../sr
 
 const root = path.join("/", "repo")
 const projectDir = path.join(root, ".kilo")
-const globalDir = path.join("/", "home", ".config", "kilo2")
+const globalDir = path.join("/", "home", ".config", "kilo")
 const systemDir = path.join("/", "Library", "Application Support", "kilo")
 const projectJson = path.join(root, "kilo.json")
 const projectJsonc = path.join(root, "kilo.jsonc")

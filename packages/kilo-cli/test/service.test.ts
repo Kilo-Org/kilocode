@@ -137,7 +137,7 @@ const unit = KiloLoginService.unit({
   log: "/tmp/log",
   config: "/tmp/config",
   uid: process.getuid?.() ?? 0,
-  app: "kilo2",
+  app: "kilo",
   channel: "local",
 })
 
