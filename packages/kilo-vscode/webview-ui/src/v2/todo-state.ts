@@ -75,29 +75,46 @@ export function todoState(
   return { items: [], last: undefined, user }
 }
 
-/** Whether the visible messages already hold a write, so paging older history cannot change the list. */
-export function hasTodoWrite(
-  messages: ReadonlyArray<SessionMessageInfo>,
-  revert?: TodoRevert,
-) {
-  const cut = boundary(messages, revert)
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
-    if (message.type !== "assistant") continue
-    const parts = active(message, side(message.id, index, cut, revert), revert)
-    if (parts.some((part) => part.type === "tool" && part.name === "todowrite")) return true
-  }
-  return false
+/** Whether the visible messages already hold a valid completed write, so paging older history cannot change the list. */
+export function hasTodoWrite(messages: ReadonlyArray<SessionMessageInfo>, revert?: TodoRevert) {
+  return todoState(messages, revert).last !== undefined
 }
 
 /**
  * Combine live store state with a background history scan when the loaded
- * transcript window has no todowrite call. Any newer user message in the live
- * window still updates the visibility boundary for a finished list.
+ * transcript window has no valid completed todowrite call. Any newer user
+ * message in the live window still updates the visibility boundary for a
+ * finished list.
  */
 export function mergeTodoState(live: TodoState, liveHasWrite: boolean, scanned: TodoState | undefined): TodoState {
   if (liveHasWrite || !scanned) return live
   return { items: scanned.items, last: scanned.last, user: live.user ?? scanned.user }
+}
+
+/** Maximum number of session/revert scan results retained in memory. */
+export const TODO_SCAN_CACHE_LIMIT = 50
+
+/**
+ * Store a scanned todo result in a bounded LRU map, removing evicted keys from
+ * `started` so a later visit to an evicted session or revert boundary rescans.
+ */
+export function rememberScannedTodo(
+  prev: ReadonlyMap<string, TodoState>,
+  started: Set<string>,
+  key: string,
+  value: TodoState,
+  limit = TODO_SCAN_CACHE_LIMIT,
+): Map<string, TodoState> {
+  const next = new Map(prev)
+  next.delete(key)
+  next.set(key, value)
+  while (next.size > limit) {
+    const oldest = next.keys().next().value
+    if (oldest === undefined) break
+    next.delete(oldest)
+    started.delete(oldest)
+  }
+  return next
 }
 
 /**
@@ -122,9 +139,10 @@ export async function scanTodoHistory(
     if (signal?.aborted) return undefined
     newestFirst.push(...response.data)
     const chronological = newestFirst.toReversed()
-    if (hasTodoWrite(chronological, revert)) return todoState(chronological, revert)
+    const state = todoState(chronological, revert)
+    if (state.last !== undefined) return state
     const next = response.cursor.next ?? undefined
-    if (!next || response.data.length < TODO_SCAN_LIMIT) return todoState(chronological, revert)
+    if (!next || response.data.length < TODO_SCAN_LIMIT) return state
     cursor = next
   }
   if (signal?.aborted) return undefined

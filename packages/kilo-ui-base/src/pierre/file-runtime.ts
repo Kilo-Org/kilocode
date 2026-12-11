@@ -48,18 +48,11 @@ export function observeViewerScheme(getHost: () => HTMLElement | undefined) {
   return () => monitor.disconnect()
 }
 
-export function sameAnnotations<A extends { lineNumber: number; side?: string; metadata?: unknown }>(
-  prev: readonly A[],
-  next: readonly A[],
-) {
-  if (prev === next) return true
-  if (prev.length !== next.length) return false
-  for (let i = 0; i < prev.length; i++) {
-    const a = prev[i]!
-    const b = next[i]!
-    if (a !== b && (a.side !== b.side || a.lineNumber !== b.lineNumber || a.metadata !== b.metadata)) return false
-  }
-  return true
+// Treat two empty arrays as equal so unannotated viewers never rerender redundantly,
+// while letting any newly constructed non-empty array rerender (some callers reuse
+// annotation metadata objects and mutate fields in place).
+export function sameAnnotations<A>(prev: readonly A[], next: readonly A[]) {
+  return prev === next || (prev.length === 0 && next.length === 0)
 }
 
 export function scrollParent(el: HTMLElement): HTMLElement | undefined {

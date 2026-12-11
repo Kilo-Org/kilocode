@@ -12,10 +12,12 @@ import {
 import {
   hasTodoWrite,
   mergeTodoState,
+  rememberScannedTodo,
   scanTodoHistory,
   TODO_SCAN_LIMIT,
   todoState,
   type TodoMessageClient,
+  type TodoState,
 } from "../webview-ui/src/v2/todo-state"
 
 // Same shape as the backend sends: no ID, the text is the identity.
@@ -278,6 +280,35 @@ describe("todoState", () => {
     expect(hasTodoWrite(messages)).toBe(true)
     expect(hasTodoWrite(messages, { messageID: "msg_1" })).toBe(false)
   })
+
+  it("treats running, errored, or malformed todowrite parts as absent while keeping empty completed clears", () => {
+    expect(hasTodoWrite([write("msg_1", [item("1", "pending")], "running")])).toBe(false)
+    expect(hasTodoWrite([write("msg_1", [item("1", "pending")], "error")])).toBe(false)
+    expect(hasTodoWrite([write("msg_1", [{ content: 123, status: "pending" }])])).toBe(false)
+    expect(hasTodoWrite([write("msg_1", [])])).toBe(true)
+  })
+})
+
+describe("rememberScannedTodo", () => {
+  it("retains multiple session/revert entries and evicts oldest keys from started", () => {
+    const started = new Set(["A:", "A:rev", "B:"])
+    let cache = new Map<string, TodoState>()
+    const a = { items: [item("a", "pending")], last: "m1", user: "u1" }
+    const aRev = { items: [item("r", "pending")], last: "m0", user: "u0" }
+    const b = { items: [item("b", "pending")], last: "m2", user: "u2" }
+
+    cache = rememberScannedTodo(cache, started, "A:", a, 2)
+    cache = rememberScannedTodo(cache, started, "A:rev", aRev, 2)
+    expect(cache.get("A:")).toEqual(a)
+    expect(cache.get("A:rev")).toEqual(aRev)
+
+    // Exceeding the limit evicts "A:" from both the cache and started so returning later rescans.
+    cache = rememberScannedTodo(cache, started, "B:", b, 2)
+    expect(cache.has("A:")).toBe(false)
+    expect(started.has("A:")).toBe(false)
+    expect(cache.get("A:rev")).toEqual(aRev)
+    expect(cache.get("B:")).toEqual(b)
+  })
 })
 
 describe("mergeTodoState", () => {
@@ -306,7 +337,7 @@ describe("mergeTodoState", () => {
 
 describe("scanTodoHistory", () => {
   const user = (id: string): SessionMessageInfo => ({ id, type: "user", text: id, time: { created: 1 } })
-  const write = (id: string, todos: unknown) =>
+  const write = (id: string, todos: unknown, status = "completed") =>
     ({
       id,
       type: "assistant",
@@ -317,18 +348,22 @@ describe("scanTodoHistory", () => {
           id: `${id}-part`,
           name: "todowrite",
           time: { created: 1 },
-          state: { status: "completed", input: {}, content: [], metadata: { todos } },
+          state: status === "completed" ? { status, input: {}, content: [], metadata: { todos } } : { status, input: {} },
         },
       ],
     }) as unknown as SessionMessageInfo
 
-  function mockClient(pages: Array<{ data: SessionMessageInfo[]; next?: string | null }>) {
-    const calls: Array<{ sessionID: string; limit?: number; order?: "asc" | "desc"; cursor?: string }> = []
+  function mockClient(
+    pages: Array<{ data: SessionMessageInfo[]; next?: string | null }>,
+    onCall?: (index: number, signal?: AbortSignal) => void,
+  ) {
+    const calls: Array<{ sessionID: string; limit?: number; order?: "asc" | "desc"; cursor?: string; signal?: AbortSignal }> = []
     const client: TodoMessageClient = {
       message: {
-        list: async (input) => {
-          calls.push(input)
+        list: async (input, options) => {
           const index = input.cursor ? Number(input.cursor) : 0
+          calls.push({ ...input, signal: options?.signal })
+          onCall?.(index, options?.signal)
           const page = pages[index] ?? { data: [], next: null }
           return { data: page.data, cursor: { next: page.next ?? null } }
         },
@@ -346,12 +381,25 @@ describe("scanTodoHistory", () => {
 
     const state = await scanTodoHistory(client, "ses_1", undefined)
     expect(calls).toEqual([
-      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, order: "desc" },
-      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, cursor: "1" },
+      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, order: "desc", signal: undefined },
+      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, cursor: "1", signal: undefined },
     ])
     expect(state?.items).toEqual([item("a", "in_progress")])
     expect(state?.last).toBe("msg_50")
     expect(state?.user).toBe("u_300")
+  })
+
+  it("keeps paging past running or malformed todowrite parts to find the last completed write", async () => {
+    const filler = Array.from({ length: TODO_SCAN_LIMIT - 2 }, (_, i) => user(`u_${300 - i}`))
+    const { client, calls } = mockClient([
+      { data: [write("msg_200", [item("live", "pending")], "running"), write("msg_199", [{ bad: true }]), ...filler], next: "1" },
+      { data: [write("msg_50", [item("kept", "in_progress")]), user("u_40")], next: null },
+    ])
+
+    const state = await scanTodoHistory(client, "ses_1", undefined)
+    expect(calls).toHaveLength(2)
+    expect(state?.items).toEqual([item("kept", "in_progress")])
+    expect(state?.last).toBe("msg_50")
   })
 
   it("skips a reverted todowrite and finds the earlier active one", async () => {
@@ -365,7 +413,7 @@ describe("scanTodoHistory", () => {
     expect(state?.user).toBe("msg_40")
   })
 
-  it("bounds pages scanned and returns undefined when aborted", async () => {
+  it("bounds pages scanned, forwards the AbortSignal, and stops on mid-flight abort", async () => {
     const full = Array.from({ length: TODO_SCAN_LIMIT }, (_, i) => user(`u_${i}`))
     const { client, calls } = mockClient([
       { data: full, next: "1" },
@@ -378,8 +426,33 @@ describe("scanTodoHistory", () => {
     expect(calls).toHaveLength(2)
     expect(result?.items).toEqual([])
 
-    const controller = new AbortController()
-    controller.abort()
-    expect(await scanTodoHistory(client, "ses_1", undefined, controller.signal)).toBeUndefined()
+    // Abort mid-flight while page 1 is resolving: forwards signal, returns undefined, never requests page 2.
+    const mid = new AbortController()
+    const midMock = mockClient(
+      [
+        { data: full, next: "1" },
+        { data: [write("msg_1", [item("never", "pending")])], next: null },
+      ],
+      () => mid.abort(),
+    )
+    expect(await scanTodoHistory(midMock.client, "ses_1", undefined, mid.signal)).toBeUndefined()
+    expect(midMock.calls).toHaveLength(1)
+    expect(midMock.calls[0]?.signal).toBe(mid.signal)
+
+    // Abort mid-flight with client rejecting (real fetch behavior): propagates abort error without requesting page 2.
+    const rejectCtl = new AbortController()
+    let rejectCalls = 0
+    const rejectingClient: TodoMessageClient = {
+      message: {
+        list: async (_input, options) => {
+          rejectCalls++
+          expect(options?.signal).toBe(rejectCtl.signal)
+          rejectCtl.abort()
+          throw new DOMException("Aborted", "AbortError")
+        },
+      },
+    }
+    await expect(scanTodoHistory(rejectingClient, "ses_1", undefined, rejectCtl.signal)).rejects.toThrow("Aborted")
+    expect(rejectCalls).toBe(1)
   })
 })

@@ -34,7 +34,7 @@ function makePage(page: number) {
 function Transcript() {
   const [keys, setKeys] = createSignal(makePage(0))
   const [shift, setShift] = createSignal(false)
-  const [tall, setTall] = createSignal(false)
+  const [growth, setGrowth] = createSignal(0)
   let page = 1
   const Edit = ToolRegistry.render("edit")!
   let scroller!: HTMLDivElement
@@ -47,9 +47,9 @@ function Transcript() {
 
   return (
     <>
-      <button onClick={() => setTall((v) => !v)}>Resize</button>
+      <button onClick={() => setGrowth((n) => n + 80)}>Resize</button>
       <button onClick={prepend}>Prepend</button>
-      <div ref={scroller} class="message-list" style={{ height: "500px", width: "700px", overflow: "auto" }}>
+      <div ref={scroller} class="message-list" style={{ height: "400px", width: "700px", overflow: "auto" }}>
         <div class="message-list-turns">
           <Virtualizer data={keys()} scrollRef={scroller} shift={shift()} bufferSize={520} itemSize={260}>
             {(key) => (
@@ -66,7 +66,7 @@ function Transcript() {
                     forceOpen
                   />
                 ) : (
-                  <div style={{ height: key === "p0_14" && tall() ? "140px" : "40px" }}>Row {key}</div>
+                  <div style={{ height: key === "p0_8" ? `${40 + growth()}px` : "40px" }}>Row {key}</div>
                 )}
               </div>
             )}

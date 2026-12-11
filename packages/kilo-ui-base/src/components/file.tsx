@@ -453,7 +453,7 @@ function createLineCallbacks(opts: {
   }
 }
 
-function useAnnotationRerender<A extends { lineNumber: number; side?: string; metadata?: unknown }>(opts: {
+function useAnnotationRerender<A>(opts: {
   viewer: Viewer
   current: () => AnnotationTarget<A> | undefined
   annotations: () => A[]
