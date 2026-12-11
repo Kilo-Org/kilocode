@@ -195,7 +195,13 @@ describe("KiloRequests", () => {
       ),
     ).rejects.toThrow(/does not match/)
     // Without the `models/` prefix the Gateway still routes by the path, so neither may a body model vouch for it.
-    for (const path of ["/opencode-go/gemini-4-argon:generateContent", "/models/%E0%A4%A:generateContent"])
+    for (const path of [
+      "/opencode-go/gemini-4-argon:generateContent",
+      "/models/%E0%A4%A:generateContent",
+      "/models/opencode-go/gemini-4-argon:generateContent/",
+      "/models/opencode-go/gemini-4-argon:GenerateContent",
+      "/models/opencode-go/gemini-4-argon%3AgenerateContent",
+    ])
       await expect(
         KiloRequests.rewriteRequestBytes(post(path, { model: "opencode-go/gemini-4-argon", contents }), options),
       ).rejects.toThrow(/does not match/)

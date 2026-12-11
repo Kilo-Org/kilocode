@@ -75,13 +75,15 @@ function decodeBody(urlOrPath: string | URL, body: string | undefined, options?:
   // Gemini's generateContent names the model in the path and the Gateway routes by it and ignores a body model, so
   // only the path can vouch for it.
   const path = pathname(urlOrPath)
-  const model = GENERATE_CONTENT.test(path) ? generateContentModel(path) : own(decoded, "model") ? decoded.model : undefined
+  const routed = GENERATE_CONTENT.test(Option.getOrElse(Option.liftThrowable(decodeURIComponent)(path), () => path))
+  const model = routed ? generateContentModel(path) : own(decoded, "model") ? decoded.model : undefined
   if (options?.expectedModel !== undefined && (model === undefined || model !== options.expectedModel))
     throw new Error("The requested Gateway model does not match the resolved model")
   return { raw: body, data: decoded }
 }
 
-const GENERATE_CONTENT = /:(?:generateContent|streamGenerateContent)$/
+// Any spelling that names the action is treated as path-routed, so an unparsable one fails closed.
+const GENERATE_CONTENT = /generatecontent/i
 
 function pathname(urlOrPath: string | URL) {
   const raw = urlOrPath instanceof URL ? urlOrPath.pathname : urlOrPath

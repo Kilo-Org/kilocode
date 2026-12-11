@@ -88,13 +88,13 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
 
 // The Gateway's own Gemini mapping: off is a zero budget, and Gemini's highest thinking level serves xhigh and max.
 function geminiThinking(reasoning: { enabled?: boolean; effort?: string; max_tokens?: unknown }) {
-  if (reasoning.enabled === false || reasoning.effort === "none") return { includeThoughts: false, thinkingBudget: 0 }
-  if (reasoning.effort !== undefined)
-    return {
-      includeThoughts: true,
-      thinkingLevel: reasoning.effort === "xhigh" || reasoning.effort === "max" ? "HIGH" : reasoning.effort.toUpperCase(),
-    }
-  if (typeof reasoning.max_tokens === "number") return { includeThoughts: true, thinkingBudget: reasoning.max_tokens }
+  const effort = reasoning.effort?.trim().toLowerCase() || undefined
+  const budget = Number.isInteger(reasoning.max_tokens) && Number(reasoning.max_tokens) >= 0 ? Number(reasoning.max_tokens) : undefined
+  if (reasoning.enabled === false || effort === "none" || (effort === undefined && budget === 0))
+    return { includeThoughts: false, thinkingBudget: 0 }
+  if (effort !== undefined)
+    return { includeThoughts: true, thinkingLevel: effort === "xhigh" || effort === "max" ? "HIGH" : effort.toUpperCase() }
+  if (budget !== undefined) return { includeThoughts: true, thinkingBudget: budget }
   if (reasoning.enabled) return { includeThoughts: true }
   return undefined
 }
