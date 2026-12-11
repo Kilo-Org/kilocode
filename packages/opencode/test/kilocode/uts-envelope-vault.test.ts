@@ -8,9 +8,11 @@ import { envelopeKeyring, type KeyringFactory } from "../../src/kilocode/account
 
 const env = "development"
 
-/** A native credential store that records every call, standing in for the Keychain or Credential Manager. */
-function nativeStore() {
-  const items = new Map<string, string>()
+/**
+ * A native credential store that records every call, standing in for the Keychain or Credential Manager. Its writes
+ * overwrite, like Secret Service and Credential Manager. Passing `items` shares them with another process's store.
+ */
+function nativeStore(items = new Map<string, string>()) {
   const calls: string[] = []
   const factory: KeyringFactory = (env, handle) => ({
     async read() {
@@ -44,7 +46,9 @@ test("every handle write reuses one fixed native vault key and seals the record 
     for (const handle of handles) await vault(env, handle).write(JSON.stringify({ phase: "enrolling", handle }))
 
     expect([...native.items.keys()]).toEqual([`${env}:vault-key`])
-    expect(native.calls).toEqual(["read:vault-key", "write:vault-key"])
+    // The key is read again under the creation lock before it is written once.
+    const created = ["read:vault-key", "read:vault-key", "write:vault-key"]
+    expect(native.calls).toEqual(created)
     for (const handle of handles) {
       const file = sealed(dir, handle)
       const content = await readFile(file, "utf8")
@@ -54,7 +58,7 @@ test("every handle write reuses one fixed native vault key and seals the record 
       expect(await vault(env, handle).read()).toBe(JSON.stringify({ phase: "enrolling", handle }))
     }
     // An active session keeps the key in memory, so reads make no further native calls.
-    expect(native.calls).toEqual(["read:vault-key", "write:vault-key"])
+    expect(native.calls).toEqual(created)
 
     // A new process reads the same key once and opens every record.
     const restarted = nativeStore()
@@ -68,7 +72,27 @@ test("every handle write reuses one fixed native vault key and seals the record 
   }
 })
 
-test("a tampered record or one moved to another handle is refused", async () => {
+test("two processes creating the vault key at once agree on one key", async () => {
+  const dir = await vaultDir()
+  const first = nativeStore()
+  const second = nativeStore(first.items)
+  try {
+    const [a, b] = [randomUUID(), randomUUID()]
+    await Promise.all([
+      envelopeKeyring(dir, first.factory)(env, a).write("first-record"),
+      envelopeKeyring(dir, second.factory)(env, b).write("second-record"),
+    ])
+    const writes = [...first.calls, ...second.calls].filter((call) => call === "write:vault-key")
+    expect(writes).toEqual(["write:vault-key"])
+    const reader = envelopeKeyring(dir, nativeStore(first.items).factory)
+    expect(await reader(env, a).read()).toBe("first-record")
+    expect(await reader(env, b).read()).toBe("second-record")
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("a tampered record or one moved to another handle is refused as unrecoverable, so logout can reset it", async () => {
   const dir = await vaultDir()
   const native = nativeStore()
   try {
@@ -81,11 +105,11 @@ test("a tampered record or one moved to another handle is refused", async () => 
     const at = original.length - 5
     const tampered = original.slice(0, at) + (original[at] === "A" ? "B" : "A") + original.slice(at + 1)
     await writeFile(sealed(dir, first), tampered, { mode: 0o600 })
-    await rejects(vault(env, first).read(), { reason: "store_unavailable" })
+    await rejects(vault(env, first).read(), { reason: "store_inconsistent" })
 
     // The handle is authenticated data: a record copied under another handle cannot be opened there.
     await writeFile(sealed(dir, second), original, { mode: 0o600 })
-    await rejects(vault(env, second).read(), { reason: "store_unavailable" })
+    await rejects(vault(env, second).read(), { reason: "store_inconsistent" })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -100,7 +124,7 @@ test("a record from before the vault is read from its native item once, then sea
     const vault = envelopeKeyring(dir, native.factory)
 
     expect(await vault(env, handle).read()).toBe("legacy-record")
-    expect(native.calls).toEqual([`read:${handle}`, "read:vault-key", "write:vault-key"])
+    expect(native.calls).toEqual([`read:${handle}`, "read:vault-key", "read:vault-key", "write:vault-key"])
     native.calls.length = 0
     expect(await vault(env, handle).read()).toBe("legacy-record")
     expect(native.calls).toEqual([])

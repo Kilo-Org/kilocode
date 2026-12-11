@@ -483,8 +483,10 @@ function credentialStore(
             if (!stored) metadata.run("UPDATE policy_revocations SET stored = 1 WHERE handle = ?", [handle])
             grants.push({ refresh, sid: handle })
           } else if (recovery !== "missing") recovery = stored ? "missing" : "incomplete"
-        } catch {
-          failed = true
+        } catch (error) {
+          // A record no key can open can never be revoked from here; sign-out reports it like a missing one.
+          if (error instanceof AccountError && error.reason === "store_inconsistent") recovery = "missing"
+          else failed = true
         }
       }
       if (active) grants.push(active)

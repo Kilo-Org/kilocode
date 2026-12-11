@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { realpathSync } from "node:fs"
+import { open, stat, unlink } from "node:fs/promises"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { systemNative, type NativeCredentials } from "./native"
 import { fileCredentials, privateDirectory } from "./file"
 import { AccountError, type Environment } from "./uts"
@@ -193,9 +195,38 @@ const SEALED = "v1."
 const MAX_SEALED_BYTES = 8 * 1024
 // One key per native store and environment, kept for the process so active sessions make no repeat native calls.
 const vaultKeys = new WeakMap<KeyringFactory, Map<Environment, Buffer>>()
+// A key write takes well under a second; a lock older than this was left by a process that stopped.
+const STALE_LOCK_MS = 30_000
+const LOCK_WAIT_MS = 10_000
 
+// A record no key can open is as unusable as a missing one, so logout recovers the account instead of failing.
 function vaultError() {
-  return new AccountError("Kilo account vault record is invalid", "store_unavailable")
+  return new AccountError(
+    "The saved Kilo credential cannot be opened; run account logout to recover the account, then sign in again",
+    "store_inconsistent",
+  )
+}
+
+/** Holds `<vault>/.key.lock` so only one process creates the vault key; native writes may overwrite each other. */
+async function keyLock(vault: string, signal?: AbortSignal) {
+  await privateDirectory(vault)
+  const path = join(vault, ".key.lock")
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    signal?.throwIfAborted()
+    try {
+      // "wx" is O_CREAT | O_EXCL, which never follows a symlink at the lock path.
+      await (await open(path, "wx", 0o600)).close()
+      return { release: () => unlink(path).catch(() => undefined) }
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+      const held = await stat(path).catch(() => undefined)
+      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) await unlink(path).catch(() => undefined)
+      else if (Date.now() > deadline)
+        throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
+      else await sleep(50, undefined, { signal })
+    }
+  }
 }
 
 function seal(value: string, key: Buffer, aad: Buffer) {
@@ -231,14 +262,26 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
   const cache = vaultKeys.get(native) ?? new Map<Environment, Buffer>()
   vaultKeys.set(native, cache)
 
+  async function createKey(env: Environment, signal?: AbortSignal) {
+    const item = native(env, VAULT_KEY)
+    const lock = await keyLock(vault, signal)
+    try {
+      // Another process may have created the key while this one waited for the lock.
+      const stored = await item.read(signal)
+      if (stored !== undefined) return stored
+      const created = randomBytes(32).toString("base64url")
+      await item.write(created, signal)
+      return created
+    } finally {
+      await lock.release()
+    }
+  }
+
   async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
     const known = cache.get(env)
     if (known) return known
-    const item = native(env, VAULT_KEY)
-    const stored = await item.read(signal)
-    if (stored === undefined && !create) return undefined
-    const encoded = stored ?? randomBytes(32).toString("base64url")
-    if (stored === undefined) await item.write(encoded, signal)
+    const encoded = (await native(env, VAULT_KEY).read(signal)) ?? (create ? await createKey(env, signal) : undefined)
+    if (encoded === undefined) return undefined
     const key = Buffer.from(encoded, "base64url")
     if (key.length !== 32) throw new AccountError("Kilo account vault key is invalid", "store_unavailable")
     cache.set(env, key)
@@ -260,7 +303,10 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
         if (sealed === undefined) {
           const legacy = await native(env, handle).read(signal)
           // Sealing only spares later native reads; if it fails, the native item keeps serving this handle.
-          if (legacy !== undefined) await store(env, handle, legacy, aad, signal).catch(() => undefined)
+          if (legacy !== undefined)
+            await store(env, handle, legacy, aad, signal).catch((error: unknown) => {
+              if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error
+            })
           return legacy
         }
         // Without its key a sealed record can never be opened again, so it reads as missing.
