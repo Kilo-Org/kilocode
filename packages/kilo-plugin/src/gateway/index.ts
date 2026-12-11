@@ -489,7 +489,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       )
     })
 
-    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server)))
 
     // The first start (no stored catalog) and team scope, which fails closed, wait for the catalog, but only for
     // FIRST_CATALOG_WAIT: the server answers 503 when the plugins of a Location take longer than 5 seconds to
@@ -1208,7 +1208,7 @@ export function toImageModelInfo(source: KiloModels.Model, baseURL: string, head
   }
 }
 
-function device(server: () => string, data: string) {
+function device(server: () => string) {
   return {
     integrationID: id,
     method: { id: methodID, type: "oauth", label: "Kilo Gateway (Device Authorization)" },
@@ -1222,10 +1222,10 @@ function device(server: () => string, data: string) {
           instructions: `Enter code: ${code.code}`,
           expiresAt: (yield* Clock.currentTimeMillis) + code.expiresIn * 1000,
           callback: Effect.gen(function* () {
-            // A new login starts on the team of the Kilo v1 login on this machine when its profile allows it: the team
-            // selected on the backend can be an older one.
-            const preferred = yield* KiloAccount.v1Organization(data)
-            const login = yield* KiloDevice.login(base, code, { preferred })
+            // A new login keeps the team selected on the backend. It never inherits an organization from the v1
+            // login's `auth.json` on this machine: under managed UTS (or an explicit Personal selection) that
+            // file's team is another client's state, not this login's choice.
+            const login = yield* KiloDevice.login(base, code, {})
             // v1 reuses the token as the refresh token and has no refresh endpoint.
             return Credential.OAuth.make({
               type: "oauth",
