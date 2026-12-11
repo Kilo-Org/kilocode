@@ -1,12 +1,17 @@
 // This window's confirmed organization, persisted per workspace. The shared managed store keeps one signed-in
 // identity for the machine; which organization this window uses is this workspace's choice alone, passed to the
 // window's own `kilo2 serve` as `KILO_ORGANIZATION_SCOPE=window` plus `KILO_ORGANIZATION_ID`.
-import { StatusBarAlignment, window, type StatusBarItem } from "vscode"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { Option, Schema } from "effect"
+import { StatusBarAlignment, window, type Memento, type StatusBarItem } from "vscode"
+import type { AgentManagerConnection } from "./agent-manager/connection"
 
 export const WORKSPACE_ORGANIZATION_KEY = "kilo.v2.workspaceOrganizationId"
 export const WORKSPACE_ORGANIZATION_NAME_KEY = "kilo.v2.workspaceOrganizationName"
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const GATEWAY_ORG_EVENT = `rpc.${KiloGatewayRpc.Definition.id}.organization`
+const decodeStatus = Schema.decodeUnknownOption(KiloGatewayRpc.AuthStatus)
 
 /** A saved selection: `"personal"` or an organization UUID. Anything else is not a choice this window made. */
 export function validWorkspaceOrganization(saved: string | undefined): saved is string {
@@ -24,7 +29,7 @@ export function workspaceOrganizationEnv(saved: string | undefined): Record<stri
 let indicator: StatusBarItem | undefined
 
 /** The one compact badge naming the organization this window bills: Personal, or the selected organization's name. */
-export function showWorkspaceOrganization(organizationID: string | null, name?: string) {
+function showWorkspaceOrganization(organizationID: string | null, name?: string) {
   indicator ??= window.createStatusBarItem(StatusBarAlignment.Right, 90)
   const label = organizationID === null ? "Personal" : name?.trim() || "Organization"
   indicator.text = `$(organization) Kilo: ${label}`
@@ -34,4 +39,96 @@ export function showWorkspaceOrganization(organizationID: string | null, name?: 
       : `This window uses ${label === "Organization" ? "the selected organization" : label}`
   indicator.command = "kilo-code.v2.profile"
   indicator.show()
+}
+
+/** Removes the badge for good (extension deactivation). */
+export function disposeWorkspaceOrganization() {
+  indicator?.dispose()
+  indicator = undefined
+}
+
+/**
+ * Persists a confirmed switch from the webview. The message is untrusted input: only `null` (Personal) or an
+ * organization UUID is saved, with a trimmed non-empty name; anything else is refused before any write.
+ */
+export async function persistWorkspaceOrganization(
+  state: Pick<Memento, "update">,
+  organizationID: unknown,
+  organizationName: unknown,
+) {
+  if (organizationID !== null && (typeof organizationID !== "string" || !UUID.test(organizationID)))
+    throw new Error("Invalid workspace organization")
+  const id = organizationID === null ? null : organizationID.toLowerCase()
+  const name =
+    id !== null && typeof organizationName === "string" && organizationName.trim() !== ""
+      ? organizationName.trim()
+      : undefined
+  await Promise.all([
+    state.update(WORKSPACE_ORGANIZATION_KEY, id ?? "personal"),
+    state.update(WORKSPACE_ORGANIZATION_NAME_KEY, name),
+  ])
+  showWorkspaceOrganization(id, name)
+}
+
+/**
+ * Drives the badge from the server's reported account state, never from the saved choice alone: hidden until the
+ * server reports a signed-in account, then naming the organization the server actually uses. A confirmed sign-out
+ * hides it and clears this workspace's saved organization, so a later account never inherits the previous one's.
+ */
+export function watchWorkspaceOrganization(input: {
+  state: Pick<Memento, "update"> & { get(key: string): unknown }
+  connection: Pick<AgentManagerConnection, "onEvent" | "onState" | "state">
+  status: () => Promise<unknown>
+  log: (message: string) => void
+}) {
+  let latest = 0
+  let disposed = false
+
+  async function reconcile() {
+    const run = ++latest
+    const status = Option.getOrUndefined(decodeStatus(await input.status()))
+    if (disposed || run !== latest || !status) return
+    const signedOut = status.uts ? status.uts.state === "signed_out" : !status.authenticated
+    if (signedOut) {
+      indicator?.hide()
+      await Promise.all([
+        input.state.update(WORKSPACE_ORGANIZATION_KEY, undefined),
+        input.state.update(WORKSPACE_ORGANIZATION_NAME_KEY, undefined),
+      ])
+      return
+    }
+    // Pending, failed (an unresolved window organization fails closed) or unknown: no confirmed organization to show.
+    if (!status.authenticated || (status.uts && status.uts.state !== "signed_in")) return indicator?.hide()
+    const saved = input.state.get(WORKSPACE_ORGANIZATION_KEY)
+    const name =
+      status.organizationID !== null && saved === status.organizationID
+        ? input.state.get(WORKSPACE_ORGANIZATION_NAME_KEY)
+        : undefined
+    showWorkspaceOrganization(status.organizationID, typeof name === "string" ? name : undefined)
+  }
+
+  const refresh = () => {
+    if (input.connection.state() !== "connected") return
+    void reconcile().catch((error: unknown) => input.log(`Workspace organization: ${String(error)}`))
+  }
+  const unsubEvent = input.connection.onEvent((event) => {
+    if (event.type === GATEWAY_ORG_EVENT || event.type === "provider.updated") return refresh()
+    if (event.type !== "credential.switched") return
+    const id =
+      "integrationID" in event.data && typeof event.data.integrationID === "string"
+        ? event.data.integrationID
+        : undefined
+    if (id === undefined || id === "kilo") refresh()
+  })
+  const unsubState = input.connection.onState((state) => {
+    if (state === "connected") refresh()
+  })
+  refresh()
+  return {
+    dispose() {
+      disposed = true
+      unsubEvent()
+      unsubState()
+    },
+  }
 }

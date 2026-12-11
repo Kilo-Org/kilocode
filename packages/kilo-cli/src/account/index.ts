@@ -103,7 +103,13 @@ export async function runAccount(args: string[], binary: string, services: Accou
     if (action === "select-organization") {
       const managed = (services.createManagedAccount ?? createManagedAccount)()
       const result = await managed.setOrganization(org ?? null, signal, undefined, {
-        display: () => console.log("Complete organization selection in your browser."),
+        // Without a browser the selection falls back to the device flow: print where to enter its code.
+        display: (challenge) =>
+          console.log(
+            challenge.kind === "device"
+              ? "Open " + challenge.url + " and enter code: " + challenge.code
+              : "Complete organization selection in your browser.",
+          ),
         open: openAccountBrowser,
       })
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")

@@ -622,10 +622,12 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         ),
         service: Flag.Boolean("service").pipe(Flag.withDefault(false)),
         stdio: Flag.Boolean("stdio").pipe(Flag.withDefault(false)),
+        // kilocode_change start
         org: Flag.String("org").pipe(
           Flag.withDescription("Organization for this server process only: an organization UUID or `personal`"),
           Flag.optional,
         ),
+        // kilocode_change end
       },
     }),
   ],

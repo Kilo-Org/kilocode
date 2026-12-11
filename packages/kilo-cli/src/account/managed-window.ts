@@ -1,0 +1,229 @@
+// Window scope (VS Code spawns one `kilo2 serve` per window): the shared store holds only the signed-in identity, its
+// primary grant and the per-org policy cache. This process's active organization is the in-memory window policy,
+// bound to the exact account (store handle, subject and session) it was resolved for, so another process signing
+// out or into another account can never leave this window on the previous account's organization. Startup resolves
+// `KILO_ORGANIZATION_ID` from the cached policy grant or a silent `/token` mint only, never a browser, and fails
+// closed: a transient failure is never memoized and never falls back to another organization.
+import type { Grant, PolicyGrant } from "./uts"
+import { OrganizationAccessBlockedError } from "./uts-loopback"
+import {
+  ManagedAccountError,
+  accountVersionFor,
+  classify,
+  type AccountClient,
+  type ManagedDetail,
+} from "./managed-shared"
+import {
+  silentOrganizationPolicy,
+  verifyPolicy,
+  verifySelection,
+  type OrganizationSnapshot,
+} from "./managed-organization"
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** This process's organization, bound to the account it was resolved or confirmed for. */
+export type WindowPolicy = { handle: string; sub: string; sid: string; policy: PolicyGrant | undefined }
+
+// The issuer's authoritative refusals of one selection. Anything else (an unavailable context or policy, a transport
+// failure, an abort, a rejected credential) is transient or fatal and fails closed instead of picking another org.
+const REFUSALS: Partial<Record<ManagedDetail, true>> = {
+  organization_locked: true,
+  personal_account_disabled: true,
+  organization_unknown: true,
+  locked_organization_access_blocked: true,
+  organization_access_blocked: true,
+}
+
+/** The organization needs interactive authorization (SSO); startup never opens a browser. */
+class InteractionRequired extends ManagedAccountError {
+  constructor() {
+    super("unavailable")
+  }
+}
+
+function refused(error: unknown) {
+  if (error instanceof InteractionRequired || error instanceof OrganizationAccessBlockedError) return true
+  return error instanceof ManagedAccountError && error.detail !== undefined && REFUSALS[error.detail] === true
+}
+
+/** A window organization value: `personal`, or an organization UUID (lowercased); anything else is `undefined`. */
+function windowOrganization(raw: string) {
+  if (raw === "personal") return raw
+  return UUID.test(raw) ? raw.toLowerCase() : undefined
+}
+
+/**
+ * Scopes this server process to `serve --org`. An explicit invalid value throws instead of silently running under
+ * the shared selection, which would bill another scope than the one the caller named.
+ */
+export function scopeServeOrganization(
+  raw: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+) {
+  if (raw === undefined) return
+  const org = windowOrganization(raw)
+  if (org === undefined) throw new Error("Invalid --org value: expected an organization UUID or 'personal'")
+  env.KILO_ORGANIZATION_SCOPE = "window"
+  env.KILO_ORGANIZATION_ID = org
+}
+
+export interface WindowDeps {
+  snapshot(signal: AbortSignal): Promise<OrganizationSnapshot>
+  cachedPolicy(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
+}
+
+export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string, string | undefined>> = process.env) {
+  const enabled = env.KILO_ORGANIZATION_SCOPE === "window"
+  const raw = env.KILO_ORGANIZATION_ID
+  const startup = enabled && raw !== undefined ? windowOrganization(raw) : undefined
+  // The window's desired organization: the startup override, then each confirmed in-window switch. `sub` binds it
+  // to the account it was chosen for, so a later account never inherits it; the startup value binds on first use.
+  let desired: { org: string | null; sub?: string } | undefined =
+    startup === undefined ? undefined : { org: startup === "personal" ? null : startup }
+  let scoped: WindowPolicy | undefined
+  let pending: Promise<WindowPolicy | undefined> | undefined
+  let client: AccountClient | undefined
+  let epoch = 0
+  let switches = 0
+
+  function version(handle: string, policy: PolicyGrant | undefined) {
+    return enabled ? accountVersionFor(handle + "|window|" + (policy?.org ?? "personal")) : accountVersionFor(handle)
+  }
+
+  /** Forgets the window policy (and any resolution in flight) so the next read re-resolves it. */
+  function drop() {
+    const old = scoped
+    scoped = undefined
+    pending = undefined
+    epoch++
+    // An interactive grant has its own refresh: drop its in-memory mints. A silent one shares the primary's.
+    if (old?.policy && old.policy.sid !== old.sid) client?.forget(old.policy.refresh)
+  }
+
+  /** The window policy bound to exactly this account (handle, subject and session); any other account gets none. */
+  function bound(handle: string, grant?: Pick<Grant, "sub" | "sid">) {
+    if (!scoped || scoped.handle !== handle) return undefined
+    if (grant && (scoped.sub !== grant.sub || scoped.sid !== grant.sid)) return undefined
+    // Hard backstop: a policy of another subject never applies, whatever bound it.
+    if (scoped.policy && scoped.policy.sub !== scoped.sub) return undefined
+    return scoped
+  }
+
+  async function lockedOrganization(oauth: AccountClient, grant: Grant, sig: AbortSignal) {
+    const resolve = oauth.organizations ?? oauth.clientContext
+    if (!resolve) return undefined
+    const { state } = await resolve(grant, sig, true)
+    return state.status === "available" && state.lockedOrganizationId ? state.lockedOrganizationId : undefined
+  }
+
+  // One selection, silently: the enterprise verification, then the cached policy grant, then the silent mint.
+  async function resolveOrg(oauth: AccountClient, grant: Grant, org: string | null, sig: AbortSignal) {
+    const enrollment = await verifySelection(oauth, grant, org, sig, true)
+    if (org === null) return undefined
+    const cached = await deps.cachedPolicy(org, grant, sig)
+    if (cached && cached.sub === grant.sub) {
+      try {
+        await verifyPolicy(oauth, grant, cached, enrollment, sig, true)
+        return cached
+      } catch (error) {
+        if (sig.aborted || classify(error) !== "inactive") throw error
+      }
+    }
+    const silent = await silentOrganizationPolicy(oauth, grant, org, sig)
+    if (!silent) throw new InteractionRequired()
+    await verifyPolicy(oauth, grant, silent, enrollment, sig)
+    return silent
+  }
+
+  // The desired selection, or — only after the issuer refused it outright or it needs SSO — the enterprise lock or
+  // the verified shared selection. A lock is never left: an unresolvable lock fails closed, never runs unlocked.
+  async function settle(
+    oauth: AccountClient,
+    grant: Grant,
+    want: string | null,
+    shared: PolicyGrant | undefined,
+    sig: AbortSignal,
+  ) {
+    try {
+      return await resolveOrg(oauth, grant, want, sig)
+    } catch (error) {
+      if (sig.aborted || !refused(error)) throw error
+      const locked = await lockedOrganization(oauth, grant, sig)
+      if (locked === want) throw error
+      if (locked) return resolveOrg(oauth, grant, locked, sig)
+      await verifySelection(oauth, grant, shared?.org ?? null, sig, true)
+      return shared
+    }
+  }
+
+  async function resolve(sig: AbortSignal): Promise<WindowPolicy | undefined> {
+    const { oauth, record, meta } = await deps.snapshot(sig)
+    if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
+    client = oauth
+    const grant = record.grant
+    const shared = record.policy
+    if (shared && shared.sub !== grant.sub) throw new ManagedAccountError("account_busy")
+    const want = desired && (desired.sub === undefined || desired.sub === grant.sub) ? desired.org : undefined
+    const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
+    if (desired && desired.sub === undefined) desired = { org: desired.org, sub: grant.sub }
+    return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
+  }
+
+  /** Resolves the window policy for this handle once; failures propagate unmemoized so the next read retries. */
+  function ensure(sig: AbortSignal, handle: string): Promise<WindowPolicy | undefined> {
+    if (!enabled) return Promise.resolve(undefined)
+    const live = bound(handle)
+    if (live) return Promise.resolve(live)
+    // The live account moved on (another process signed out, or signed in to another account): re-resolve for it.
+    if (scoped) drop()
+    const start = epoch
+    pending ??= resolve(sig).then(
+      (value) => {
+        // A switch, logout or account change landed while resolving: never overwrite it with this older result.
+        if (start !== epoch) {
+          if (scoped) return scoped
+          throw new ManagedAccountError("account_busy")
+        }
+        pending = undefined
+        scoped = value
+        return value
+      },
+      (error: unknown) => {
+        if (start === epoch) pending = undefined
+        throw error
+      },
+    )
+    return pending
+  }
+
+  /** The policy of the window bound to this handle, resolving it first; an unbound window fails closed. */
+  async function policyFor(sig: AbortSignal, handle: string) {
+    const value = await ensure(sig, handle)
+    if (!value || value.handle !== handle) throw new ManagedAccountError("account_busy")
+    return value.policy
+  }
+
+  /** Starts one in-window switch; only the newest switch may apply its result. */
+  function begin() {
+    return ++switches
+  }
+
+  /** Applies a confirmed in-window selection, fenced by the switch ticket and bound to this exact account. */
+  function apply(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
+    if (ticket !== switches || (policy && policy.sub !== grant.sub)) throw new ManagedAccountError("account_busy")
+    scoped = { handle, sub: grant.sub, sid: grant.sid, policy }
+    desired = { org: policy?.org ?? null, sub: grant.sub }
+    pending = undefined
+    epoch++
+  }
+
+  /** Sign-out: forget the window policy, its desired selection and every switch in flight. */
+  function reset() {
+    drop()
+    desired = undefined
+    switches++
+  }
+
+  return { enabled, version, bound, ensure, policyFor, begin, apply, drop, reset }
+}

@@ -9,6 +9,7 @@ import {
 } from "../src/account/managed"
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
 import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import { scopeServeOrganization } from "../src/account/managed-window"
 import type { LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
@@ -105,6 +106,68 @@ test("silent org mint exchanges the primary grant at /token and caches access to
   expect(mints).toBe(2)
 })
 
+test("a fresh silent policy read re-mints at /token instead of resending the rejected bearer", async () => {
+  const org = randomUUID()
+  const bodies: URLSearchParams[] = []
+  const issuing = transport(async (request) => {
+    const fields = new URLSearchParams(await request.text())
+    bodies.push(fields)
+    const jti = "m" + bodies.length
+    return scopedToken({ scope: policyScope, org: fields.get("org")!, sid: primary.sid, sub: primary.sub, jti })
+  })
+  const oauth = client("development", issuing)
+  const grant = await oauth.silentPolicy(org, primaryGrant, signal)
+  const cachedToken = await oauth.policy(grant!, signal)
+  expect(bodies.length).toBe(1)
+  const fresh = await oauth.policy(grant!, signal, { fresh: true })
+  expect(bodies.length).toBe(2)
+  expect(fresh.access).not.toBe(cachedToken.access)
+  expect(bodies[1]!.get("org")).toBe(org)
+  expect(bodies[1]!.get("refresh_token")).toBe(primaryGrant.refresh)
+
+  // A restarted process has no silent mint cached: a named silent grant still mints with `org`, never org-less.
+  const restarted = client("development", issuing)
+  await restarted.policy({ ...primaryGrant, org }, signal, { silent: true })
+  expect(bodies.length).toBe(3)
+  expect(bodies[2]!.get("org")).toBe(org)
+})
+
+test("a silent mint that settles after forget() never writes its bearer back", async () => {
+  const org = randomUUID()
+  const arrived = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  let mints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      const fields = new URLSearchParams(await request.text())
+      mints++
+      if (mints === 1) {
+        arrived.resolve()
+        await gate.promise
+      }
+      const jti = "m" + mints
+      return scopedToken({ scope: policyScope, org: fields.get("org")!, sid: primary.sid, sub: primary.sub, jti })
+    }),
+  )
+  const inFlight = oauth.silentPolicy(org, primaryGrant, signal)
+  await arrived.promise
+  oauth.forget()
+  gate.resolve()
+  await expect(inFlight).rejects.toThrow("inactive")
+  await oauth.policy({ ...primaryGrant, org }, signal, { silent: true })
+  expect(mints).toBe(2)
+})
+
+test("a silent mint of a dead primary grant reports inactive instead of an org-less token", async () => {
+  const org = randomUUID()
+  const oauth = client(
+    "development",
+    transport(() => Response.json({ error: "invalid_grant", error_description: "revoked" }, { status: 400 })),
+  )
+  await expect(oauth.policy({ ...primaryGrant, org }, signal, { silent: true })).rejects.toThrow("inactive")
+})
+
 test("silent org mint reports SSO and older-server refusals as undefined, and non-member as blocked", async () => {
   const org = randomUUID()
   const withError = (error: string, description: string) =>
@@ -142,6 +205,8 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
       expect(request.url).toBe(issuer + "/token")
       const fields = new URLSearchParams(await request.text())
       expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      // The device fallback of an organization selection redeems for the policy scope, never the profile scope.
+      expect(fields.get("scope")).toBe(policyScope)
       return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
     }),
     async () => {},
@@ -318,6 +383,7 @@ function setup() {
     context: ClientContextResult
     silent: "member" | "required" | "denied"
     members: Set<string>
+    contextError?: Error
   } = { context: issuerContext(), silent: "member", members: new Set() }
   const oauth: AccountClient = {
     async acquire() {
@@ -343,7 +409,10 @@ function setup() {
       revoked.push(refresh)
     },
     forget() {},
-    organizations: async () => state.context,
+    organizations: async () => {
+      if (state.contextError) throw state.contextError
+      return state.context
+    },
     async silentPolicy(org, grant) {
       silentCalls.push(org)
       if (state.silent === "denied" || !state.members.has(org)) throw new OrganizationAccessBlockedError()
@@ -580,4 +649,171 @@ test("startup resolution never opens a browser and falls back to the shared orga
   expect(fixture.silentCalls).toContain(ssoOrg)
   expect(fixture.acquireCalls).toEqual([])
   expect(fixture.revoked).toEqual([])
+})
+
+test("a transient startup failure fails closed and retries on the next read, never pinning another org", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  const sharedOrg = randomUUID()
+  const windowOrg = randomUUID()
+  fixture.store.seed({ phase: "active", grant, policy: { ...grantFor(grant.sub), key: grant.key, org: sharedOrg } })
+  fixture.state.members.add(windowOrg)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: sharedOrg, managed: false },
+      { id: windowOrg, managed: false },
+    ],
+  })
+  fixture.state.contextError = new Error("issuer context fetch timed out")
+  windowEnv(windowOrg)
+  const account = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  await expect(account.organization()).rejects.toMatchObject({ reason: "unavailable" })
+  const failed = await account.statusSnapshot(signal)
+  expect(failed.state).toBe("failed")
+  expect(failed.organizationID).toBeNull()
+
+  fixture.state.contextError = undefined
+  expect(await account.organization()).toBe(windowOrg)
+  expect(fixture.acquireCalls).toEqual([])
+})
+
+test("an enterprise lock that cannot resolve silently fails closed, never running on a refused org", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  const locked = randomUUID()
+  const sharedOrg = randomUUID()
+  fixture.store.seed({ phase: "active", grant, policy: { ...grantFor(grant.sub), key: grant.key, org: sharedOrg } })
+  fixture.state.members.add(locked)
+  fixture.state.silent = "required"
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: locked, managed: true },
+      { id: sharedOrg, managed: false },
+    ],
+    locked,
+  })
+  windowEnv("personal")
+  const personalWindow = createManagedAccount(fixture.local)
+  windowEnv(locked)
+  const lockedWindow = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  await expect(personalWindow.organization()).rejects.toMatchObject({ reason: "unavailable" })
+  await expect(lockedWindow.organization()).rejects.toMatchObject({ reason: "unavailable" })
+  const status = await personalWindow.statusSnapshot(signal)
+  expect(status.state).toBe("failed")
+  await expect(personalWindow.policyToken(signal)).rejects.toMatchObject({ reason: "unavailable" })
+  expect(fixture.acquireCalls).toEqual([])
+})
+
+test("another process signing out and into account B drops account A's window organization", async () => {
+  const fixture = setup()
+  const grantA = grantFor("subject-a")
+  fixture.store.seed({ phase: "active", grant: grantA })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  windowEnv(org)
+  const account = createManagedAccount(fixture.local)
+  clearWindowEnv()
+  expect(await account.organization()).toBe(org)
+  const before = await account.statusSnapshot(signal)
+
+  // Another VS Code window or the CLI signs out, then signs in to account B (also a member of the organization).
+  await fixture.store.clear()
+  const grantB = grantFor("subject-b")
+  fixture.store.seed({ phase: "active", grant: grantB })
+
+  expect(await account.organization()).toBeNull()
+  const after = await account.statusSnapshot(signal)
+  expect(after.state).toBe("signed_in")
+  expect(after.organizationID).toBeNull()
+  if (before.state === "signed_in" && after.state === "signed_in") expect(after.version).not.toBe(before.version)
+  await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
+})
+
+test("a window's interactive grant is journaled, restored from the cache, and revoked on sign-out", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.silent = "required"
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  windowEnv("personal")
+  const account = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  const pointer = fixture.store.pointer
+  const switched = await account.setOrganization(org, signal)
+  expect(switched.organization).toBe(org)
+  expect(fixture.acquireCalls).toEqual([org])
+  const issued = fixture.store.cache.get(org)
+  expect(issued?.refresh).not.toBe(grant.refresh)
+  expect(fixture.store.policies.has(issued!.sid)).toBe(true)
+  // The shared selection is untouched: the grant applies to this window only.
+  expect(fixture.store.pointer).toBe(pointer)
+
+  // A restarted window saved on the SSO organization restores the cached grant without a browser.
+  windowEnv(org)
+  const restarted = createManagedAccount(fixture.local)
+  clearWindowEnv()
+  expect(await restarted.organization()).toBe(org)
+  expect(fixture.acquireCalls).toEqual([org])
+
+  await account.logout(signal)
+  expect(fixture.revoked).toContain(issued!.refresh)
+  expect(fixture.revoked).toContain(grant.refresh)
+  expect(fixture.store.policies.has(issued!.sid)).toBe(false)
+})
+
+test("a sign-out in this window forgets its organization; re-signing in starts from the shared selection", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  windowEnv(org)
+  const account = createManagedAccount(fixture.local)
+  clearWindowEnv()
+  expect(await account.organization()).toBe(org)
+
+  await account.logout(signal)
+  fixture.store.seed({ phase: "active", grant })
+  expect(await account.organization()).toBeNull()
+})
+
+test("journaled rows sharing the primary refresh are acknowledged, never revoked", async () => {
+  clearWindowEnv()
+  const fixture = setup()
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  // An older build journaled its silent grant (the primary refresh under another row id).
+  fixture.store.policies.set(randomUUID(), { refresh: grant.refresh })
+  const account = createManagedAccount(fixture.local)
+  await account.setOrganization(org, signal)
+  await account.setOrganization(null, signal)
+  expect(fixture.revoked).not.toContain(grant.refresh)
+  expect([...fixture.store.policies.values()].some((entry) => entry.refresh === grant.refresh)).toBe(false)
+})
+
+test("serve --org refuses an invalid value instead of running under another billing scope", () => {
+  const env: Record<string, string | undefined> = {}
+  expect(() => scopeServeOrganization("acme-team", env)).toThrow(
+    "Invalid --org value: expected an organization UUID or 'personal'",
+  )
+  expect(env).toEqual({})
+  scopeServeOrganization(undefined, env)
+  expect(env).toEqual({})
+  const org = randomUUID().toUpperCase()
+  scopeServeOrganization(org, env)
+  expect(env).toEqual({ KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: org.toLowerCase() })
+  scopeServeOrganization("personal", env)
+  expect(env.KILO_ORGANIZATION_ID).toBe("personal")
 })

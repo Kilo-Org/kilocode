@@ -11,7 +11,6 @@ import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
 import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
-import { getVSCodeAPI } from "../context/vscode"
 
 export type { ProfileData, ProfileStatus }
 
@@ -104,7 +103,10 @@ export type DeviceAuthStatus = Extract<
   { status: "initiating" | "success" | "cancelled" | "error" | "pending" }
 >["status"]
 
-export function createProfile(v2: V2 = useV2()): Profile {
+/** Persists a committed organization switch for this workspace in the host; the panel supplies the host bridge. */
+export type PersistWorkspaceOrganization = (organizationID: string | null, organizationName?: string) => void
+
+export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWorkspaceOrganization): Profile {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -737,20 +739,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     // A committed switch persists this workspace's organization in the host, so the next server start in this
     // window resumes on it. A refusal never reaches here.
     persist: (organizationID) => {
-      const shown = data()?.profile
+      // Only the target's own listed name: the shown profile's `organizationName` still names the previous org.
       const name =
         organizationID === null
           ? undefined
-          : (shown?.organizations.find((org) => org.id === organizationID)?.name ?? shown?.organizationName)
-      try {
-        getVSCodeAPI().postMessage({
-          type: "persistWorkspaceOrganization",
-          organizationID,
-          ...(name ? { organizationName: name } : {}),
-        } as never)
-      } catch {
-        return
-      }
+          : data()?.profile.organizations.find((org) => org.id === organizationID)?.name
+      persistOrganization?.(organizationID, name)
     },
     sync: async ({ committed, beforeVersion, target }) => {
       if (committed && statusRefreshEpoch > switchEpoch) {

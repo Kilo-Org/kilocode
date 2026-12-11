@@ -283,15 +283,20 @@ export interface AccountClient {
    * needs interaction (SSO) or predates silent minting; a non-member throws `OrganizationAccessBlockedError`.
    */
   silentPolicy?(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
+  /**
+   * `silent` names a grant that shares the primary refresh (a silent org mint): its access token is always minted
+   * at `/token` with `org`, never by a plain refresh that would issue an org-less token. `fresh` skips any cached
+   * bearer.
+   */
   policy?(
     grant: PolicyGrant,
     signal: AbortSignal,
-    options?: { fresh?: boolean },
+    options?: { fresh?: boolean; silent?: boolean },
   ): Promise<{ access: string; expiresAt: number; origin: string }>
   policyToken?(
     grant: PolicyGrant,
     signal: AbortSignal,
-    options?: { fresh?: boolean },
+    options?: { fresh?: boolean; silent?: boolean },
   ): Promise<{ access: string; expiresAt: number; origin: string }>
   clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
@@ -443,17 +448,24 @@ export async function discardEnrollment(
   if (held.enrolling) await store.clear(undefined, "enrollment_abandoned").catch(() => undefined)
 }
 
+/**
+ * Revokes journaled policy grants. A row whose refresh is the primary account grant's (an older build journaled a
+ * silent mint) is only acknowledged: revoking it would sign the account out.
+ */
 export async function revokePolicyGrants(
   pending: PolicyRevocations,
   oauth: AccountClient,
   signal: AbortSignal,
   acknowledge: (sid: string) => Promise<void>,
+  primary?: string,
 ) {
   let failed = pending.failed
   for (const { refresh, sid } of pending.grants) {
     try {
-      await oauth.revoke(refresh, signal)
-      oauth.forget(refresh)
+      if (refresh !== primary) {
+        await oauth.revoke(refresh, signal)
+        oauth.forget(refresh)
+      }
       await acknowledge(sid)
     } catch {
       failed = true
@@ -468,6 +480,7 @@ export async function revokeStoredPolicies(
   oauth: AccountClient,
   signal: AbortSignal,
   fallback?: PolicyGrant,
+  primary?: string,
 ) {
   const pending: PolicyRevocations = store.policyRevocations
     ? await store.policyRevocations(signal, { fallback })
@@ -476,7 +489,13 @@ export async function revokeStoredPolicies(
         recovery: "complete",
         failed: false,
       }
-  return revokePolicyGrants(pending, oauth, signal, async (sid) => {
-    await store.acknowledgePolicy?.(sid)
-  })
+  return revokePolicyGrants(
+    pending,
+    oauth,
+    signal,
+    async (sid) => {
+      await store.acknowledgePolicy?.(sid)
+    },
+    primary,
+  )
 }

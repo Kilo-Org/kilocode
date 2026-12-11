@@ -107,12 +107,11 @@ export async function verifyPolicy(
 ) {
   const mint = oauth.policyToken ?? oauth.policy
   if (!mint) return
-  // A silent grant shares the primary refresh: prime its org-scoped access token before minting, so policy reads
-  // never degrade to a personal refresh of the same token.
-  if (policy.refresh === grant.refresh && oauth.silentPolicy) await oauth.silentPolicy(policy.org, grant, sig)
   // Bypass any cached bearer without aborting concurrent mints so a cached switch validates the refresh
-  // grant live against UTS /token and cannot hit a near-expiry bearer false-positive 401.
-  const token = await mint(policy, sig, fromCache ? { fresh: true } : undefined)
+  // grant live against UTS /token and cannot hit a near-expiry bearer false-positive 401. A silent grant shares
+  // the primary refresh, so the client mints its org-scoped token at /token with `org`, never a personal one.
+  const silent = policy.refresh === grant.refresh
+  const token = await mint(policy, sig, fromCache ? { fresh: true, silent } : { silent })
   const result = await policyClient.get({
     origin: token.origin,
     token: token.access,
@@ -244,13 +243,30 @@ export interface OrganizationDeps {
     pending: PolicyRevocations,
     oauth: AccountClient,
     signal: AbortSignal,
+    primary?: string,
   ): Promise<PolicyRevocations["recovery"]>
   /** Window scope: this process's organization lives only in memory; the shared store record is never rewritten. */
   readonly windowScope: boolean
-  applyWindowPolicy(policy: PolicyGrant | undefined): void
+  /** Starts one window switch; only the newest switch's ticket may apply. */
+  beginWindowSwitch(): number
+  /** Applies a confirmed window selection bound to this account; a stale ticket throws `account_busy`. */
+  applyWindowPolicy(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined): void
   windowVersion(handle: string, policy: PolicyGrant | undefined): string
-  /** The resolved in-memory window policy, resolving the startup selection on first use. */
-  windowPolicy(sig: AbortSignal): Promise<PolicyGrant | undefined>
+  /** The in-memory window policy bound to this handle, resolving the startup selection on first use. */
+  windowPolicy(sig: AbortSignal, handle: string): Promise<PolicyGrant | undefined>
+}
+
+type WindowSwitch = {
+  org: string
+  grant: Grant
+  oauth: AccountClient
+  handleVersion: string
+  enrollment: Enrollment | undefined
+  interaction?: ManagedOrganizationInteraction
+  owner: Attempt
+  version: number
+  ticket: number
+  sig: AbortSignal
 }
 
 export function createOrganizationActions(deps: OrganizationDeps) {
@@ -415,40 +431,53 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     }
   }
 
+  // Applies a verified window selection only while this switch still owns the same live account and is the newest
+  // switch: a slower stale switch, a logout or a sign-in in between never overwrites a newer selection or brings an
+  // old account's organization back. Synchronous after the fence, so nothing interleaves.
+  async function applyWindow(
+    input: Pick<WindowSwitch, "grant" | "handleVersion" | "owner" | "version" | "ticket" | "sig">,
+    policy: PolicyGrant | undefined,
+  ): Promise<ManagedSetOrganizationResult> {
+    input.sig.throwIfAborted()
+    await deps.durableFence(input.handleVersion, input.owner, input.version)
+    deps.applyWindowPolicy(input.ticket, input.handleVersion, input.grant, policy)
+    return { organization: policy?.org ?? null, accountVersion: deps.windowVersion(input.handleVersion, policy) }
+  }
+
   /** Window-scope cached reuse: verifies the cached grant, then applies it to this process only. */
-  async function selectWindowCached(input: {
-    org: string
-    cached: PolicyGrant
-    grant: Grant
-    oauth: AccountClient
-    handleVersion: string
-    enrollment: Enrollment | undefined
-    sig: AbortSignal
-  }): Promise<ManagedSetOrganizationResult | undefined> {
+  async function selectWindowCached(
+    input: WindowSwitch & { cached: PolicyGrant },
+  ): Promise<ManagedSetOrganizationResult | undefined> {
     try {
       await verifyPolicy(input.oauth, input.grant, input.cached, input.enrollment, input.sig, true)
-      input.sig.throwIfAborted()
-      deps.applyWindowPolicy(input.cached)
-      return { organization: input.org, accountVersion: deps.windowVersion(input.handleVersion, input.cached) }
     } catch (error) {
       if (input.sig.aborted || classify(error) !== "inactive") throw error
       await evictCached(input.cached, input.handleVersion, input.oauth, input.sig)
       return undefined
     }
+    return applyWindow(input, input.cached)
   }
 
-  /** Window-scope interactive acquisition: the browser (or device) grant stays in this process's memory only. */
-  async function acquireWindowSelection(input: {
-    org: string
-    grant: Grant
-    oauth: AccountClient
-    handleVersion: string
-    enrollment: { readonly managed: boolean } | undefined
-    interaction?: ManagedOrganizationInteraction
-    sig: AbortSignal
-  }): Promise<ManagedSetOrganizationResult> {
+  // Caches a window's interactive grant (already journaled) so a restarted window restores it without a browser and
+  // sign-out revokes it. Best effort, as for a shared publish: an uncached grant stays journaled, never leaked.
+  async function cacheWindowPolicy(handleVersion: string, policy: PolicyGrant) {
+    await deps
+      .queued(() =>
+        deps.local.run(async (store) => {
+          const meta = await store.metadata()
+          if (meta.revoking || meta.handle !== handleVersion) return
+          await store.cachePolicy?.(policy)
+        }),
+      )
+      .catch(() => undefined)
+  }
+
+  /** Window-scope interactive acquisition: journaled and cached like a shared publish, applied to this process only. */
+  async function acquireWindowSelection(input: WindowSwitch): Promise<ManagedSetOrganizationResult> {
     if (!input.oauth.acquirePolicy) throw new ManagedAccountError("not_available_in_this_mode")
-    let issued: PolicyGrant | undefined
+    const issued: { grant?: PolicyGrant; journaled: boolean; result?: ManagedSetOrganizationResult } = {
+      journaled: false,
+    }
     try {
       await input.oauth.acquirePolicy(
         input.org,
@@ -457,24 +486,52 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         input.interaction?.open ?? openAccountBrowser,
         input.sig,
         async (policyGrant, authorized) => {
-          issued = policyGrant
+          // Journal before honoring cancellation, exactly as a shared publish: the grant can never leak.
+          issued.grant = policyGrant
+          await journalPolicy(policyGrant, input.sig.aborted ? undefined : input.handleVersion)
+          issued.journaled = true
+          input.sig.throwIfAborted()
           if (!authorized) return
           const fresh = await reverifySelection(input.oauth, input.grant, input.org, input.sig)
           await verifyPolicy(input.oauth, input.grant, policyGrant, fresh ?? input.enrollment, input.sig)
-          input.sig.throwIfAborted()
-          deps.applyWindowPolicy(policyGrant)
+          issued.result = await applyWindow(input, policyGrant)
+          await cacheWindowPolicy(input.handleVersion, policyGrant)
         },
       )
     } catch (error) {
-      // The grant never became this window's organization, so revoke that exact browser grant at the issuer.
-      if (issued && issued.refresh !== input.grant.refresh) {
-        await input.oauth.revoke(issued.refresh, AbortSignal.timeout(10_000)).catch(() => undefined)
-        input.oauth.forget(issued.refresh)
-      }
+      // The grant never became this window's organization: revoke that exact grant and retire its journal row.
+      if (issued.grant && issued.grant.refresh !== input.grant.refresh && issued.result === undefined)
+        await revokeIssued(input.oauth, issued.grant, issued.journaled)
       throw error
     }
-    if (!issued) throw new ManagedAccountError("unavailable")
-    return { organization: input.org, accountVersion: deps.windowVersion(input.handleVersion, issued) }
+    if (!issued.result) throw new ManagedAccountError("unavailable")
+    return issued.result
+  }
+
+  // The window path of `setOrganization`: the cached grant, then the silent mint, then (explicit actions only) the
+  // browser; every result applies to this process only and only through the fenced `applyWindow`.
+  async function setWindowOrganization(
+    input: Omit<WindowSwitch, "org" | "enrollment"> & { org: string | null },
+  ): Promise<ManagedSetOrganizationResult> {
+    const { org, grant, oauth, sig } = input
+    const enrollment = await verifySelection(oauth, grant, org, sig, true)
+    deps.assertOwner(input.owner, input.version)
+    if (org === null) return applyWindow(input, undefined)
+    const selection: WindowSwitch = { ...input, org, enrollment }
+    const cached = await deps.queued(() => deps.local.run(async (store) => store.cachedPolicy?.(org, grant, sig)))
+    if (cached) {
+      const reused = await selectWindowCached({ ...selection, cached })
+      if (reused) return reused
+      deps.assertOwner(input.owner, input.version)
+    }
+    const silent = await silentOrganizationPolicy(oauth, grant, org, sig)
+    deps.assertOwner(input.owner, input.version)
+    if (silent) {
+      await verifyPolicy(oauth, grant, silent, enrollment, sig)
+      return applyWindow(selection, silent)
+    }
+    if (input.interaction?.interactive === false) throw new ManagedAccountError("unavailable")
+    return acquireWindowSelection(selection)
   }
 
   /** Evicts a rejected cached grant from the separate cache without touching the live account selection or version. */
@@ -490,7 +547,10 @@ export function createOrganizationActions(deps: OrganizationDeps) {
         // retireOrphans revokes the replaced grant.
         if (live.policy?.sid === stale.sid) return false
         await store.evictPolicy?.(stale.org, stale.sid)
-        return true
+        // A row an older build cached for a silent grant shares the primary refresh: drop it, never revoke it.
+        if (stale.refresh !== live.grant.refresh) return true
+        await store.acknowledgePolicy?.(stale.sid)
+        return false
       }),
     )
     if (!shouldRevoke) {
@@ -552,15 +612,19 @@ export function createOrganizationActions(deps: OrganizationDeps) {
   async function retireOrphans(oauth: AccountClient): Promise<boolean> {
     const cleanupSignal = AbortSignal.timeout(10_000)
     try {
-      const pending = await deps.queued(() =>
+      const { pending, primary } = await deps.queued(() =>
         deps.local.run(async (store) => {
           const live = await store.read(cleanupSignal)
           const except = live?.phase === "active" || live?.phase === "revoking" ? live.policy?.sid : undefined
-          if (!store.policyRevocations) return { grants: [], recovery: "complete" as const, failed: false }
-          return store.policyRevocations(cleanupSignal, { except, retiring: true })
+          // An older build sharing this store may have journaled a silent grant: never revoke the primary refresh.
+          const refresh =
+            live?.phase === "active" ? live.grant.refresh : live?.phase === "revoking" ? live.refresh : undefined
+          if (!store.policyRevocations)
+            return { pending: { grants: [], recovery: "complete" as const, failed: false }, primary: refresh }
+          return { pending: await store.policyRevocations(cleanupSignal, { except, retiring: true }), primary: refresh }
         }),
       )
-      const recovery = await deps.revokePendingPolicies(pending, oauth, cleanupSignal)
+      const recovery = await deps.revokePendingPolicies(pending, oauth, cleanupSignal, primary)
       return recovery !== "complete"
     } catch {
       return true
@@ -573,7 +637,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
   async function assertExpectedVersion(input: { handleVersion: string; expectedVersion?: string; sig: AbortSignal }) {
     if (input.expectedVersion === undefined) return
     const current = deps.windowScope
-      ? deps.windowVersion(input.handleVersion, await deps.windowPolicy(input.sig))
+      ? deps.windowVersion(input.handleVersion, await deps.windowPolicy(input.sig, input.handleVersion))
       : accountVersionFor(input.handleVersion)
     if (current !== input.expectedVersion) throw new ManagedAccountError("account_mismatch")
   }
@@ -585,10 +649,6 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     previousPolicy: PolicyGrant | undefined
     sig: AbortSignal
   }): Promise<ManagedSetOrganizationResult> {
-    if (deps.windowScope) {
-      deps.applyWindowPolicy(undefined)
-      return { organization: null, accountVersion: deps.windowVersion(input.handleVersion, undefined) }
-    }
     if (!input.previousPolicy)
       return {
         organization: null,
@@ -620,10 +680,6 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     if (!silent) return undefined
     await verifyPolicy(input.oauth, input.grant, silent, input.enrollment, input.sig)
     input.sig.throwIfAborted()
-    if (deps.windowScope) {
-      deps.applyWindowPolicy(silent)
-      return { organization: input.org, accountVersion: deps.windowVersion(input.handleVersion, silent) }
-    }
     const account = await publishSelection(input.grant, input.handleVersion, silent, input.sig)
     const revocationPending = await retireOrphans(input.oauth)
     return {
@@ -643,6 +699,7 @@ export function createOrganizationActions(deps: OrganizationDeps) {
     try {
       const owner = deps.activeOwner(sig)
       const version = deps.generation()
+      const ticket = deps.beginWindowSwitch()
       const snap = await deps.snapshot(sig)
       deps.assertOwner(owner, version)
       if (snap.meta.revoking) throw new ManagedAccountError("revocation_pending")
@@ -652,14 +709,24 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       const oauth = snap.oauth
       await assertExpectedVersion({ handleVersion, expectedVersion, sig })
       if (!(await oauth.status(grant, sig))) throw new ManagedAccountError("inactive")
+      if (deps.windowScope)
+        return await setWindowOrganization({
+          org,
+          grant,
+          oauth,
+          handleVersion,
+          interaction,
+          owner,
+          version,
+          ticket,
+          sig,
+        })
       const enrollment = await verifySelection(oauth, grant, org, sig, true)
       deps.assertOwner(owner, version)
-      if (org === null) return selectPersonal({ grant, oauth, handleVersion, previousPolicy, sig })
+      if (org === null) return await selectPersonal({ grant, oauth, handleVersion, previousPolicy, sig })
       const cached = await deps.queued(() => deps.local.run(async (store) => store.cachedPolicy?.(org, grant, sig)))
       if (cached) {
-        const reused = deps.windowScope
-          ? await selectWindowCached({ org, cached, grant, oauth, handleVersion, enrollment, sig })
-          : await selectCached({ org, cached, grant, oauth, handleVersion, enrollment, sig })
+        const reused = await selectCached({ org, cached, grant, oauth, handleVersion, enrollment, sig })
         if (reused) return reused
         deps.assertOwner(owner, version)
       }
@@ -668,8 +735,6 @@ export function createOrganizationActions(deps: OrganizationDeps) {
       // The issuer needs interaction (SSO) or predates silent minting: only an explicit user action may open
       // a browser or device flow; startup and background callers fail cleanly instead.
       if (interaction?.interactive === false) throw new ManagedAccountError("unavailable")
-      if (deps.windowScope)
-        return acquireWindowSelection({ org, grant, oauth, handleVersion, enrollment, interaction, sig })
       const issued: { grant?: PolicyGrant; journaled: boolean } = { journaled: false }
       let accountVersion: string
       try {

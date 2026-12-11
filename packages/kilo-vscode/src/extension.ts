@@ -45,6 +45,7 @@ import {
   migrateIntegratedBrowserUseSystemChrome,
 } from "./services/browser-automation/chrome-setting"
 import { createSpeechAuthWatcher } from "./speech-to-text/host"
+import { callSpeechRpc } from "./speech-to-text/rpc"
 import {
   createChatTarget,
   KiloCodeActionProvider,
@@ -65,11 +66,10 @@ import { gitChanges } from "./git-changes"
 import { disposeGitChangesTarget } from "./kilo-provider/git-changes-target"
 import { tabShortcutTarget } from "./tab-shortcuts"
 import {
-  showWorkspaceOrganization,
-  validWorkspaceOrganization,
+  disposeWorkspaceOrganization,
+  watchWorkspaceOrganization,
   workspaceOrganizationEnv,
   WORKSPACE_ORGANIZATION_KEY,
-  WORKSPACE_ORGANIZATION_NAME_KEY,
 } from "./workspace-organization"
 
 let shutdownExtension: (() => Promise<void>) | undefined
@@ -202,12 +202,6 @@ export function activate(context: ExtensionContext) {
       ...workspaceOrganizationEnv(context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_KEY)),
     }
   }
-  const savedOrganization = context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_KEY)
-  if (validWorkspaceOrganization(savedOrganization))
-    showWorkspaceOrganization(
-      savedOrganization === "personal" ? null : savedOrganization,
-      context.workspaceState.get<string>(WORKSPACE_ORGANIZATION_NAME_KEY),
-    )
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })
   const serverCommand = () => command({ extension: context.extensionPath, storage, env: process.env })
   // Plan mode writes plans outside a version-controlled project to the server's data directory, so plan links resolve there too.
@@ -305,6 +299,15 @@ export function activate(context: ExtensionContext) {
   const connection = createAgentManagerConnection({ server })
   const speechAuth = createSpeechAuthWatcher(connection)
   context.subscriptions.push({ dispose: speechAuth.dispose })
+  // The organization badge follows the server's reported account, not the saved choice alone.
+  const organizationBadge = watchWorkspaceOrganization({
+    state: context.workspaceState,
+    connection,
+    status: async () =>
+      callSpeechRpc({ server: await server.get(), directory, method: "authStatus", body: {} }),
+    log: (message) => output.appendLine(message),
+  })
+  context.subscriptions.push({ dispose: organizationBadge.dispose }, { dispose: disposeWorkspaceOrganization })
   context.subscriptions.push({ dispose: disposeGitChangesTarget })
   // The Changes editor tab diffs the workspace, the staged and unstaged tree, a session, or one turn. Its catalog
   // reads server session diffs through the same connection as the Agent Manager.

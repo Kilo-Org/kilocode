@@ -63,11 +63,10 @@ export function createGatewayActions(deps: GatewayDeps) {
       if (!policy) throw new ManagedAccountError("not_available_in_this_mode")
       const mint = account.oauth.policyToken ?? account.oauth.policy
       if (!mint) throw new ManagedAccountError("not_available_in_this_mode")
-      // A silent grant shares the primary refresh: prime its org-scoped access token (a no-op when already
-      // minted in this process) so a restart never refreshes it into a personal token.
-      if (policy.refresh === account.grant.refresh && account.oauth.silentPolicy)
-        await account.oauth.silentPolicy(policy.org, account.grant, sig)
-      const token = await mint(policy, sig, options).catch(async (error: unknown) => {
+      // A silent grant shares the primary refresh: the client mints its org-scoped token at /token with `org` (and
+      // re-mints on `fresh`), and a dead primary grant surfaces here as `inactive` so the eviction below runs.
+      const silent = policy.refresh === account.grant.refresh
+      const token = await mint(policy, sig, { ...options, silent }).catch(async (error: unknown) => {
         await deps.evictInactive(error, account.oauth, policy.refresh, account.handle)
         throw error
       })
