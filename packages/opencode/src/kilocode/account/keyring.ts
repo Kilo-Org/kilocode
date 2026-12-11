@@ -1,10 +1,9 @@
-import { Database } from "bun:sqlite"
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
-import { setTimeout as sleep } from "node:timers/promises"
 import { systemNative, type NativeCredentials } from "./native"
 import { fileCredentials, privateDirectory } from "./file"
+import { withVaultKeyLock } from "./store"
 import { AccountError, type Environment } from "./uts"
 
 export type Keyring = NativeCredentials
@@ -197,7 +196,6 @@ const MAX_SEALED_BYTES = 8 * 1024
 const vaultKeys = new WeakMap<KeyringFactory, Map<Environment, Buffer>>()
 // Lookups in flight per native store, so concurrent callers in one process share one native read and one lock.
 const loadingKeys = new WeakMap<KeyringFactory, Map<Environment, Promise<Buffer | undefined>>>()
-const LOCK_WAIT_MS = 10_000
 
 // A record no key can open is as unusable as a missing one, so logout recovers the account instead of failing.
 function vaultError() {
@@ -205,42 +203,6 @@ function vaultError() {
     "The saved Kilo credential cannot be opened; run account logout to recover the account, then sign in again",
     "store_inconsistent",
   )
-}
-
-/**
- * Serializes first-time vault-key creation across processes with an OS-enforced SQLite immediate transaction lock.
- * The kernel releases the lock automatically if a holder exits or crashes, so there are no stale-lock races.
- */
-async function withKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
-  await privateDirectory(vault)
-  const db = new Database(join(vault, ".key.lock.sqlite"))
-  const deadline = Date.now() + LOCK_WAIT_MS
-  try {
-    db.run("PRAGMA journal_mode = DELETE")
-    for (;;) {
-      try {
-        db.run("BEGIN IMMEDIATE")
-        break
-      } catch (error) {
-        if (Date.now() > deadline)
-          throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
-        const message = error instanceof Error ? error.message : String(error)
-        if (!message.includes("SQLITE_BUSY") && !message.includes("database is locked")) throw error
-        await sleep(25)
-      }
-    }
-    try {
-      return await run()
-    } finally {
-      try {
-        db.run("COMMIT")
-      } catch {
-        db.run("ROLLBACK")
-      }
-    }
-  } finally {
-    db.close()
-  }
 }
 
 function seal(value: string, key: Buffer, aad: Buffer) {
@@ -267,8 +229,8 @@ function unseal(sealed: string, key: Buffer, aad: Buffer) {
  * Envelope custody over a native credential store. One fixed AES-256-GCM key per environment rests in the native
  * store under the `vault-key` handle and is never replaced; each record rests sealed in `<dir>/vault/<env>-<handle>.enc`.
  * Handle rotation, sign-in, and organization changes then write only owner-only files, so the OS approves one item
- * once. A record written before the vault existed is read from its native item once and sealed beside it; clearing
- * a handle removes both.
+ * once. A record written before the vault existed is read from its native item until the next write seals into the
+ * vault; clearing a handle removes both.
  */
 export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFactory {
   const vault = join(dir, "vault")
@@ -280,7 +242,7 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
 
   async function createKey(env: Environment) {
     const item = native(env, VAULT_KEY)
-    return withKeyLock(vault, async () => {
+    return withVaultKeyLock(vault, async () => {
       // Another process may have created the key while this one waited for the lock.
       const stored = await item.read()
       if (stored !== undefined) return stored

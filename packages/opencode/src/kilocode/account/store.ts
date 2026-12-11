@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto"
 import { constants, lstatSync } from "node:fs"
 import { lstat, mkdir, open, rename } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
+import { privateDirectory } from "./file"
 import { keyring, type AccountBackend, type KeyringFactory } from "./keyring"
 import { windowsAccountDirectory, windowsAccountFile } from "./windows-path"
 
@@ -55,8 +57,50 @@ function hasForeignV2Schema(db: Database): boolean {
   return isForeignV2Row(db.query("SELECT * FROM account WHERE id = 1").get())
 }
 
+function openDb(path: string, options?: ConstructorParameters<typeof Database>[1]) {
+  return new Database(path, options)
+}
+
 function openReadonly(path: string) {
-  return new Database(path, { readonly: true })
+  return openDb(path, { readonly: true })
+}
+
+const VAULT_LOCK_WAIT_MS = 10_000
+
+/**
+ * Serializes first-time vault-key creation across processes with an OS-enforced SQLite immediate transaction lock.
+ * The kernel releases the lock automatically if a holder exits or crashes, so there are no stale-lock races.
+ */
+export async function withVaultKeyLock<T>(vault: string, run: () => Promise<T>): Promise<T> {
+  await privateDirectory(vault)
+  const db = openDb(join(vault, ".key.lock.sqlite"))
+  const deadline = Date.now() + VAULT_LOCK_WAIT_MS
+  try {
+    db.run("PRAGMA journal_mode = DELETE")
+    for (;;) {
+      try {
+        db.run("BEGIN IMMEDIATE")
+        break
+      } catch (error) {
+        if (Date.now() > deadline)
+          throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
+        const message = error instanceof Error ? error.message : String(error)
+        if (!message.includes("SQLITE_BUSY") && !message.includes("database is locked")) throw error
+        await sleep(25)
+      }
+    }
+    try {
+      return await run()
+    } finally {
+      try {
+        db.run("COMMIT")
+      } catch {
+        db.run("ROLLBACK")
+      }
+    }
+  } finally {
+    db.close()
+  }
 }
 
 function accountVersion(row: unknown): string | null {
@@ -199,7 +243,7 @@ export async function withAccountStore<T>(
   }
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
-  using lock = new Database(lockPath)
+  using lock = openDb(lockPath)
   try {
     lock.run("BEGIN IMMEDIATE")
   } catch (error) {
@@ -214,7 +258,7 @@ export async function withAccountStore<T>(
     await privateMetadata(metadataPath)
     await quarantineForeignMetadata(metadataPath)
     await protect(metadataPath)
-    using metadata = new Database(metadataPath)
+    using metadata = openDb(metadataPath)
     metadata.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
     metadata.exec(
       "CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), handle TEXT, revoking INTEGER NOT NULL DEFAULT 0, verified_sub TEXT, backend TEXT) STRICT;" +
@@ -352,7 +396,7 @@ function credentialStore(
   async function rememberPolicy({ sid, refresh }: PolicyGrant, publicationVersion?: string) {
     // The credential journal uses short metadata writes, independent of the lifetime account lock.
     await privateMetadata(metadataPath)
-    using journal = new Database(metadataPath, { readwrite: true, create: false })
+    using journal = openDb(metadataPath, { readwrite: true, create: false })
     journal.exec("PRAGMA busy_timeout = 1000; PRAGMA synchronous = EXTRA")
     const inserted = journal.run(
       "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
