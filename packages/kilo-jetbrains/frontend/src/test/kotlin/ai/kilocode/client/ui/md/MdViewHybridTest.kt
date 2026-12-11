@@ -1,6 +1,7 @@
 package ai.kilocode.client.ui.md
 
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
+import ai.kilocode.client.session.ui.selection.SessionLinkTarget
 import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.test.CopyProviderSink
@@ -1235,6 +1236,100 @@ class MdViewHybridTest : BasePlatformTestCase() {
         } finally {
             selection.dispose()
         }
+    }
+
+    fun `test link at copies encoded web destination verbatim`() {
+        val href = "https://example.com/docs?q=a%20b&lang=en#usage"
+        view.set("Read [the docs]($href) now")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        assertEquals(href, pane.linkTarget().linkAt(linkCenter(pane, href)))
+    }
+
+    fun `test link at copies local destination instead of label`() {
+        view.set("Changed [Open config](src/config.ts:42) today")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        assertEquals("src/config.ts:42", pane.linkTarget().linkAt(linkCenter(pane, "src/config.ts:42")))
+    }
+
+    fun `test link at ignores text beside a link`() {
+        view.set("Changed [Open config](src/config.ts:42) today")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        val anchor = anchor(pane, "src/config.ts:42")
+        val start = pane.ui.modelToView2D(pane, anchor.startOffset, Position.Bias.Forward).bounds
+        val end = pane.ui.modelToView2D(pane, anchor.endOffset, Position.Bias.Backward).bounds
+        val y = start.y + start.height / 2
+        val target = pane.linkTarget()
+        assertNull("before the link", target.linkAt(Point(start.x - 1, y)))
+        assertNull("after the link", target.linkAt(Point(end.x + 1, y)))
+        assertNull("trailing whitespace", target.linkAt(Point(pane.width - 1, y)))
+        assertNull("outside the pane", target.linkAt(Point(start.x, pane.height)))
+    }
+
+    fun `test link at resolves the current document after an update`() {
+        view.set("First [old](https://old.example.com) link")
+        val pane = htmls().single()
+        render(pane, 480)
+
+        view.set("First [new](https://new.example.com) link")
+        assertSame(pane, htmls().single())
+        render(pane, 480)
+
+        assertEquals("https://new.example.com", pane.linkTarget().linkAt(linkCenter(pane, "https://new.example.com")))
+    }
+
+    fun `test link at covers generated and table links`() {
+        view.set("See https://example.com/auto, `https://example.com/code`, or src/config.ts:42")
+        val pane = htmls().single()
+        render(pane, 600)
+        for (href in listOf("https://example.com/auto", "https://example.com/code", "src/config.ts:42")) {
+            assertEquals(href, pane.linkTarget().linkAt(linkCenter(pane, href)))
+        }
+
+        view.set("| Link |\n|---|\n| [table](https://example.com/table) |\n")
+        val inner = scrolls().single().viewport.view as JBHtmlPane
+        render(inner, 480)
+        assertEquals("https://example.com/table", inner.linkTarget().linkAt(linkCenter(inner, "https://example.com/table")))
+    }
+
+    fun `test wrapped link is active on both visual lines but not in the margin`() {
+        val href = "src/config.ts:42"
+        view.set("[Open the workspace settings and configuration file for this project]($href)")
+        val pane = htmls().single()
+        render(pane, 150)
+        val anchor = anchor(pane, href)
+        val first = pane.modelToView2D(anchor.startOffset)!!.bounds
+        val last = pane.modelToView2D(anchor.endOffset - 1)!!.bounds
+        assertTrue("The link must wrap for this test", last.y > first.y)
+
+        val target = pane.linkTarget()
+        for (rect in listOf(first, last)) {
+            val y = rect.y + rect.height / 2
+            assertEquals(href, target.linkAt(Point(rect.x + 1, y)))
+            assertNull(target.linkAt(Point(pane.width - 1, y)))
+        }
+    }
+
+    private fun JBHtmlPane.linkTarget(): SessionLinkTarget = assertInstanceOf(this, SessionLinkTarget::class.java)
+
+    private fun linkCenter(pane: JBHtmlPane, href: String): Point {
+        val anchor = anchor(pane, href)
+        val start = pane.modelToView2D(anchor.startOffset)!!.bounds
+        val end = pane.modelToView2D(anchor.endOffset - 1)!!.bounds
+        val box = start.union(end)
+        return Point(box.x + box.width / 2, box.y + box.height / 2)
+    }
+
+    private fun anchor(pane: JBHtmlPane, href: String): HTMLDocument.Iterator {
+        val iter = (pane.document as HTMLDocument).getIterator(HTML.Tag.A)
+        while (iter.isValid && iter.attributes.getAttribute(HTML.Attribute.HREF) != href) iter.next()
+        assertTrue("anchor $href missing", iter.isValid)
+        return iter
     }
 
     private fun scrolls(): List<JBScrollPane> = (view.component as JPanel).components.filterIsInstance<JBScrollPane>()

@@ -4,6 +4,8 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.awt.RelativePoint
@@ -42,21 +44,28 @@ internal object SessionContextMenu {
     internal fun target(root: JComponent, src: Component, point: Point): Component? =
         SessionTargetResolver.target(root, src, point)
 
+    /** Snapshot the link at the target-local popup point without replacing the ordinary copy context. */
+    @RequiresEdt
+    internal fun context(target: Component, point: Point): DataContext {
+        val base = DataManager.getInstance().getDataContext(target)
+        val link = (target as? SessionLinkTarget)?.linkAt(point) ?: return base
+        return SimpleDataContext.builder().setParent(base).add(LINK_ADDRESS, link).build()
+    }
+
     @RequiresEdt
     private fun show(root: JComponent, event: MouseEvent) {
         if (!root.isShowing) return
         val src = event.component ?: return
         val target = target(root, src, event.point) ?: return
         val group = ActionManager.getInstance().getAction(ID) as? ActionGroup ?: return
-        val ctx = DataManager.getInstance().getDataContext(target)
+        val point = SwingUtilities.convertPoint(src, event.point, target)
         val popup = JBPopupFactory.getInstance().createActionGroupPopup(
             null,
             group,
-            ctx,
+            context(target, point),
             JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
             true,
         )
-        val point = SwingUtilities.convertPoint(src, event.point, target)
         popup.show(RelativePoint(target, point))
         event.consume()
     }

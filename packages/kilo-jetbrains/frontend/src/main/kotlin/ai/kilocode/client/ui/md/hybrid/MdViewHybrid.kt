@@ -2,6 +2,7 @@ package ai.kilocode.client.ui.md.hybrid
 
 import ai.kilocode.client.session.ui.SessionSurface
 import ai.kilocode.client.session.ui.selection.SessionCopyTarget
+import ai.kilocode.client.session.ui.selection.SessionLinkTarget
 import ai.kilocode.client.session.ui.selection.SessionSelection
 import ai.kilocode.client.session.ui.style.SessionEditorStyle
 import ai.kilocode.client.session.ui.style.SessionUiStyle
@@ -76,10 +77,14 @@ import javax.swing.ScrollPaneConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.ChangeListener
 import javax.swing.event.HyperlinkEvent
+import javax.swing.text.AttributeSet
 import javax.swing.text.Document
 import javax.swing.text.Element
 import javax.swing.text.Highlighter
 import javax.swing.text.JTextComponent
+import javax.swing.text.Position
+import javax.swing.text.html.HTML
+import javax.swing.text.html.HTMLDocument
 import javax.swing.text.html.InlineView
 import javax.swing.text.html.StyleSheet
 import kotlin.reflect.KProperty
@@ -588,7 +593,7 @@ internal open class MdViewHybrid(
                         if (element.name.equals("wbr", ignoreCase = true)) Wrap(element) else null
                 })
             },
-        ), UiDataProvider {
+        ), UiDataProvider, SessionLinkTarget {
             // A stationary pointer over scrolling content must keep this pane's hovered link and
             // cursor fresh, so we replay a synthetic mouse move whenever the enclosing viewport
             // scrolls. Only the pane under the pointer subscribes — otherwise every prose block in a
@@ -628,6 +633,9 @@ internal open class MdViewHybrid(
             override fun uiDataSnapshot(sink: DataSink) {
                 selection?.provideCopy(sink) { document.getText(0, document.length).trim() }
             }
+
+            @RequiresEdt
+            override fun linkAt(point: Point): String? = resolveLink(point)
 
             // Follow the enclosing viewport as this pane is reparented, keeping any live subscription.
             private fun retarget() {
@@ -677,6 +685,31 @@ internal open class MdViewHybrid(
             val bounds = start.union(end)
             Point(bounds.x + bounds.width / 2, bounds.y)
         }.getOrNull()
+    }
+
+    @RequiresEdt
+    private fun JBHtmlPane.resolveLink(point: Point): String? {
+        if (!contains(point)) return null
+        val doc = document as? HTMLDocument ?: return null
+        val text = ui ?: return null
+        val bias = arrayOfNulls<Position.Bias>(1)
+        val pos = text.viewToModel2D(this, point, bias)
+        val offset = if (bias.first() == Position.Bias.Backward) pos - 1 else pos
+        val adjacent = if (offset == pos) pos - 1 else pos
+        // Swing maps even whitespace to the nearest caret. Test the glyph on either side of that
+        // caret, using both biases so a character at a wrap boundary stays on its own visual line.
+        for (index in intArrayOf(offset, adjacent)) {
+            if (index !in 0 until doc.length) continue
+            val anchor = doc.getCharacterElement(index).attributes.getAttribute(HTML.Tag.A) as? AttributeSet ?: continue
+            val href = anchor.getAttribute(HTML.Attribute.HREF) as? String ?: continue
+            if (href.isBlank()) continue
+            val start = text.modelToView2D(this, index, Position.Bias.Forward) ?: continue
+            val end = text.modelToView2D(this, index + 1, Position.Bias.Backward) ?: continue
+            if (point.x >= minOf(start.x, end.x) && point.x < maxOf(start.x, end.x) &&
+                point.y >= start.minY && point.y < start.maxY
+            ) return href
+        }
+        return null
     }
 
     private fun tableBlock(body: String, disposable: Disposable): JBScrollPane {
