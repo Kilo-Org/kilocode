@@ -710,7 +710,7 @@ function OAuthStarting(props: {
           if (disposed) return
           const active = () => !disposed
           return connected(props.integration, props.location, data, dialog, toast, props.onConnected, active).catch(
-            toast.error,
+            (err) => { toast.error(err); if (!disposed) dialog.clear() },
           )
         }
         // kilocode_change end

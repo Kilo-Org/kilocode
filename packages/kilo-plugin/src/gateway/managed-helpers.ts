@@ -228,7 +228,13 @@ export type PersonalBlock = "rejected" | "unreadable" | "organization"
 
 /** The block of one issuer-context snapshot for this account version, or `null` when the personal account is usable. */
 export function personalBlock(found: ManagedOrganizations | undefined, version: string): PersonalBlock | null {
-  if (!found || found.accountVersion !== version) return "unreadable"
+  if (
+    !found ||
+    found.accountVersion !== version ||
+    found.contextStatus === "unavailable" ||
+    found.contextStatus === "conflict"
+  )
+    return "unreadable"
   if (found.contextStatus === "credential_rejected") return "rejected"
   if (found.selectedOrganizationId === null && personalAllowed(found)) return null
   return "organization"

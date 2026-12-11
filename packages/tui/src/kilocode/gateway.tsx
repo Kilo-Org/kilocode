@@ -82,6 +82,7 @@ export function kiloSignedIn(api: OpenCodeClient, location: LocationRef) {
 type Selection =
   | { state: "idle" }
   | { state: "switching"; name: string; abort: AbortController }
+  | { state: "committing"; name: string }
   | { state: "error"; message: string }
 
 // The managed mode publishes the selection before retiring the previous grant or reloading its catalog, so a
@@ -137,6 +138,12 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
           <text fg={theme.text.muted}>Complete sign-in in your browser if prompted, or press Esc to cancel</text>
         </box>
       )
+    if (current.state === "committing")
+      return (
+        <box>
+          <text fg={theme.text.base}>{`Loading ${current.name}…`}</text>
+        </box>
+      )
     if (current.state === "error")
       return (
         <box>
@@ -182,7 +189,8 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
 
   const select = async (organizationID: string | null, name: string) => {
     const shown = profile()
-    if (!shown || disposed || selection().state === "switching") return
+    const current = selection().state
+    if (!shown || disposed || current === "switching" || current === "committing") return
     const abort = new AbortController()
     setSelection({ state: "switching", name, abort })
     const outcome = await rpc["organization.set"](
@@ -196,8 +204,10 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
     if (disposed || abort.signal.aborted) return
     if (!outcome.ok && !committed(outcome.cause)) return refuse(outcome.cause)
     if (!outcome.ok) toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
+    // The selection is durably committed on the server; disable Esc cancellation while reloading models.
+    setSelection({ state: "committing", name })
     const state = await refresh()
-    if (disposed || abort.signal.aborted) return
+    if (disposed) return
     if (state === "sync") {
       toast.show({ variant: "warning", message: "Organization selected, but failed to refresh models" })
       stop()
