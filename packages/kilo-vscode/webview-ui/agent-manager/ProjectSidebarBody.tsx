@@ -1,4 +1,5 @@
 import { For, Show, createMemo, createSignal, onCleanup, type Component } from "solid-js"
+import type { ModelRef } from "@opencode/client"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
 import { CountUp, createCountStart } from "@kilocode/kilo-ui/count-up"
@@ -68,6 +69,7 @@ interface Props {
   selectedProject?: string
   selection?: string
   currentSessionID?: () => string | undefined
+  draftModel?: (sessionID: string) => ModelRef | undefined
   bindings: Record<string, string>
   t: LanguageContextValue["t"]
   onSelectLocal: (projectId: string) => void
@@ -409,6 +411,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                 worktreeId: worktree.id,
                 session: sessionId ? props.sessions?.find((item) => item.id === sessionId) : undefined,
                 managedSessions: store.managedSessions(),
+                draft: sessionId ? props.draftModel?.(sessionId) : undefined,
               }),
             )
           }}

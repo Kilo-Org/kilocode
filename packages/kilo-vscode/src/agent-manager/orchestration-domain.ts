@@ -448,7 +448,8 @@ export async function prompt(input: {
       model: {
         id: input.model.modelID,
         providerID: input.model.providerID,
-        ...(input.variant ? { variant: input.variant } : {}),
+        // Send "default" explicitly so resetting effort overwrites a previous variant in createData.
+        variant: input.variant ?? "default",
       },
     })
   await input.client.session.prompt({

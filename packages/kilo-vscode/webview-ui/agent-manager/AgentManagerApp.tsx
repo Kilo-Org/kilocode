@@ -54,7 +54,7 @@ import { createWorktreeTransfer } from "../src/v2/worktree-transfer"
 import { createComposerQueue } from "../src/v2/composer"
 import { createPlanOpener } from "../src/v2/open-plan"
 import type { ToWebview } from "../../src/protocol"
-import type { ReferenceHandler } from "../src/v2/append-ready"
+import type { ModelHandler, ReferenceHandler, ReviewAppendHandler } from "../src/v2/append-ready"
 import { createAppDirectories } from "./app-directories"
 import { createAppSession } from "./app-session"
 import {
@@ -170,7 +170,6 @@ import {
 } from "../diff-viewer/review-annotations"
 import { ReviewCommentActionsContext, type ReviewCommentActions } from "../src/components/chat/review-actions"
 import { openPRComment } from "../src/utils/pr-review"
-import type { ReviewAppendHandler } from "../src/v2/append-ready"
 import { formatReviewCommentsMarkdown, type ReviewCommentEntry } from "../../src/shared/review-comments"
 import { injectedMetadata } from "../../src/shared/injected-prompt"
 import { createMarkdownRender } from "./review-preferences"
@@ -1919,20 +1918,23 @@ const AgentManagerContent: Component = () => {
       { defer: true },
     ),
   )
-  // The keyboard action updates the selected worktree in the session the user is reading, with its model and agent.
+  // The composer's shown model for the visible session, so host-created sessions with no server model still match it.
+  const [shownModel, setShownModel] = createSignal<ModelHandler>()
+  const selectedModel = (sessionId: string) => sessions.draftModel(sessionId) ?? shownModel()?.(sessionId)
+  // The visible session and its composer model when it belongs to `worktreeId`; otherwise the host picks.
+  const baseTargetFor = (worktreeId: string) => {
+    const sessionId = sessions.currentSessionID()
+    return baseUpdateTarget({
+      worktreeId,
+      session: sessionId ? sessions.get(sessionId) : undefined,
+      managedSessions: managedSessions(),
+      draft: sessionId ? selectedModel(sessionId) : undefined,
+    })
+  }
   const update = () => {
     const worktreeId = selection()
     if (!worktreeId || worktreeId === LOCAL) return updateBase(worktreeId, activeProjectId())
-    const sessionId = sessions.currentSessionID()
-    updateBase(
-      worktreeId,
-      activeProjectId(),
-      baseUpdateTarget({
-        worktreeId,
-        session: sessionId ? sessions.get(sessionId) : undefined,
-        managedSessions: managedSessions(),
-      }),
-    )
+    updateBase(worktreeId, activeProjectId(), baseTargetFor(worktreeId))
   }
 
   onMount(() => {
@@ -2266,17 +2268,9 @@ const AgentManagerContent: Component = () => {
     const directory = directories.root(currentProjectId())
     return directory ? panel.store(directory) : undefined
   })
-  // The PR conflict fix runs in the visible session when it belongs to the PR's worktree, on that session's
-  // model and agent; otherwise the host picks the session and the default model.
   const prBaseTarget = createMemo(() => {
     const worktreeId = activePR()?.selected
-    if (!worktreeId) return undefined
-    const sessionId = sessions.currentSessionID()
-    return baseUpdateTarget({
-      worktreeId,
-      session: sessionId ? sessions.get(sessionId) : undefined,
-      managedSessions: managedSessions(),
-    })
+    return worktreeId ? baseTargetFor(worktreeId) : undefined
   })
 
   const renderSidebar = () => (
@@ -2314,6 +2308,7 @@ const AgentManagerContent: Component = () => {
         selectedProject={activeProjectId()}
         selection={selection() ?? undefined}
         currentSessionID={() => sessions.currentSessionID()}
+        draftModel={selectedModel}
         mode={mode}
         defaultBase={defaultBase}
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
@@ -2430,6 +2425,7 @@ const AgentManagerContent: Component = () => {
             onReviewAppendReady={(append) => (promptReviewAppend = append)}
             onComposerReady={composerQueue.ready}
             onReferenceReady={(add) => (promptReference = add)}
+            onModelReady={(fn) => setShownModel(() => fn)}
             onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
             onViewTurnChanges={openTurnChanges}
             onForkMessage={handleForkSession}
