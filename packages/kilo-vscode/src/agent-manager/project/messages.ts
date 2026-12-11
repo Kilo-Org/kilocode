@@ -6,6 +6,7 @@
  * projects leave state untouched.
  */
 
+import path from "node:path"
 import { GitOps } from "../GitOps"
 import type { Host } from "../host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "../types"
@@ -226,7 +227,7 @@ async function openSession(projectId: string | undefined, sessionId: string, dep
   const directory = await deps.sessionDirectory?.(sessionId)
   if (selections.get(deps) !== token) return
   const ctx =
-    (directory ? deps.contexts.byDirectory(directory) : undefined) ??
+    (directory ? directoryOwner(directory, deps) : undefined) ??
     deps.contexts.byLiveSession(sessionId) ??
     (projectId ? deps.contexts.resolve(projectId) : undefined) ??
     deps.contexts.active()
@@ -255,6 +256,24 @@ async function openSession(projectId: string | undefined, sessionId: string, dep
     return
   }
   finish({ projectId: ctx.id, kind: "session", sessionId }, deps)
+}
+
+/**
+ * The project that owns a session directory. A registered project that has not been expanded in this panel yet has
+ * no context; the deepest registered root containing the directory owns it.
+ */
+function directoryOwner(directory: string, deps: ProjectMessageDeps): ProjectContext | undefined {
+  const known = deps.contexts.byDirectory(directory)
+  if (known) return known
+  const owner = deps.registry
+    .list()
+    .filter((project) => {
+      const relative = path.relative(project.root, directory)
+      return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+    })
+    .sort((a, b) => b.root.length - a.root.length)
+    .at(0)
+  return owner ? deps.contexts.resolve(owner.id) : undefined
 }
 
 /**

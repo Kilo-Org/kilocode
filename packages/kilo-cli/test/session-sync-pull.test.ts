@@ -416,6 +416,11 @@ it.live("cloud-only history filters by tenant and previews without joining until
     const team = Effect.succeed({ ...(yield* access), token: "grant:alice:team", organizationID: "team" })
     const teamPage = yield* s.sync.history.list({ directory: f.directory }, team)
     expect(teamPage.sessions.map((session) => session.sessionID)).toEqual(["ses_history_org"])
+    // Direct access by ID must not cross tenants, even though the creator index lists both.
+    const crossed = yield* s.sync.history
+      .preview({ directory: f.directory, scope: teamPage.scope, sessionID }, team)
+      .pipe(Effect.flip)
+    expect(crossed.code).toBe("source_conflict")
     yield* s.sync.history.continueLocal({ ...selection, scope: teamPage.scope, sessionID: "ses_history_org" }, team)
     expect(yield* Store.consent(s.db, f.directory)).toEqual(pinned)
     expect(f.backend.sessions.get("ses_history_org")?.sources[1]?.sourceID).not.toBe(pinned?.source_id)

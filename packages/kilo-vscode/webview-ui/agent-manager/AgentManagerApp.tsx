@@ -2331,8 +2331,8 @@ const AgentManagerContent: Component = () => {
     <HistoryView
       scope={historyScope()}
       onContinue={(sessionId) => {
-        const projectId = historyProject() ?? currentProjectId()
-        if (projectId) to({ type: "agentManager.openSession", projectId, sessionId })
+        // The host resolves the owning project from the session directory and reports a placement it cannot open.
+        to({ type: "agentManager.openSession", projectId: historyProject() ?? currentProjectId(), sessionId })
         closeHistory()
       }}
       sessions={historyList}

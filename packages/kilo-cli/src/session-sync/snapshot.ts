@@ -6,6 +6,10 @@ import type { Store } from "./store"
 export const sessionUrl = (c: Store.Consent, sessionID: string) =>
   `${c.destination}/v1/sessions/${encodeURIComponent(sessionID)}`
 
+const blobHash = /^[0-9a-f]{64}$/
+// Far above any real session (the service caps a session's entity count); it only stops a looping cursor.
+const maxPages = 10_000
+
 export function snapshotReader(
   authenticated: (c: Store.Consent, url: string, method?: string, body?: string) => Effect.Effect<unknown, Failure>,
   authenticatedBytes: (c: Store.Consent, url: string) => Effect.Effect<Uint8Array, Failure>,
@@ -15,6 +19,15 @@ export function snapshotReader(
       try: () => JSON.parse(new TextDecoder().decode(bytes)) as unknown,
       catch: () => fail("invalid_response", "The sync service returned an invalid response"),
     })
+
+  // The hash comes from the service; it is checked before it becomes part of the authenticated request path.
+  const readBlob = Effect.fn(function* (c: Store.Consent, url: string, blob: { hash: string; bytes: number }) {
+    if (!blobHash.test(blob.hash)) return yield* fail("invalid_response", "The sync service returned an invalid blob")
+    const bytes = yield* authenticatedBytes(c, `${url}/blobs/${blob.hash}`)
+    if (bytes.byteLength !== blob.bytes || digest(bytes) !== blob.hash)
+      return yield* fail("asset_error", "A synced blob did not match its content hash")
+    return bytes
+  })
 
   const readState = Effect.fn("SessionSync.readState")(function* (c: Store.Consent, sessionID: string, join = true) {
     const url = sessionUrl(c, sessionID)
@@ -62,6 +75,7 @@ export function snapshotReader(
     let cursor: string | null = null
     let revision: number | undefined
     let position = state.position
+    const seen = new Set<string>()
     while (true) {
       const query = new URLSearchParams({ limit: "100" })
       if (cursor) query.set("cursor", cursor)
@@ -84,23 +98,22 @@ export function snapshotReader(
           entities.push({ kind: entity.kind, id: entity.id, value: entity.value, sourceID: entity.sourceID })
           continue
         }
-        const bytes = yield* authenticatedBytes(c, `${url}/blobs/${entity.blob.hash}`)
-        if (bytes.byteLength !== entity.blob.bytes || digest(bytes) !== entity.blob.hash)
-          return yield* fail("asset_error", "A synced blob did not match its content hash")
+        const bytes = yield* readBlob(c, url, entity.blob)
         const value = yield* decodeText(bytes)
         const parsed = yield* decode(Schema.Json, value)
         entities.push({ kind: entity.kind, id: entity.id, value: parsed, sourceID: entity.sourceID })
       }
       if (!page.next) break
+      if (seen.has(page.next) || seen.size >= maxPages)
+        return yield* fail("invalid_response", "The sync service repeated an entity cursor")
+      seen.add(page.next)
       cursor = page.next
     }
     for (const entity of entities) {
       if (entity.kind !== "asset") continue
       const mapping = Schema.decodeUnknownOption(AssetMapping)(entity.value)
       if (mapping._tag === "None") continue
-      const data = yield* authenticatedBytes(c, `${url}/blobs/${mapping.value.blob.hash}`)
-      if (data.byteLength !== mapping.value.blob.bytes || digest(data) !== mapping.value.blob.hash)
-        return yield* fail("asset_error", "A synced asset blob did not match its content hash")
+      const data = yield* readBlob(c, url, mapping.value.blob)
       blobs.push({
         hash: mapping.value.blob.hash,
         bytes: mapping.value.blob.bytes,

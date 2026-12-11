@@ -44,6 +44,7 @@ export default function HistoryView(props: {
 
   createEffect(() => {
     if (tab() === "worktree" && !props.worktreeSessionIds?.()) setTab("local")
+    if (tab() === "cloud" && !props.scope) setTab("local")
   })
   // Focus the search field of the shown list, as the sidebar history does.
   createEffect(() => {

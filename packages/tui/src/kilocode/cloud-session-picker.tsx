@@ -72,8 +72,14 @@ function CloudSessions(props: BrowserProps) {
   }))
   onCleanup(props.context.data.on("server.connected", props.back))
 
+  // A changed account invalidates every loaded row; any other failure keeps the rows already shown.
   function failed(cause: unknown) {
     select(undefined)
+    const changed = isRecord(cause) && isRecord(cause.data) && cause.data.code === "account_changed"
+    if (page() && !changed) {
+      props.context.ui.toast.show({ variant: "error", message: errorMessage(cause) })
+      return
+    }
     setPage(undefined)
     setError(errorMessage(cause))
   }

@@ -98,7 +98,11 @@ export const plugin = define<Service | ManagedAccount | Scope.Scope>({
     const access: HistoryAccess = account.sessionSyncAccess
       ? Effect.tryPromise({
           try: account.sessionSyncAccess,
-          catch: (e) => ({ code: failureCode(e), message: failureMessage(e) }),
+          // The host's Session Sync refusal names its own remedy (sign in again, then select the organization).
+          catch: (e) => ({
+            code: failureCode(e),
+            message: failureCode(e) === "reauthorize_required" && e instanceof Error ? e.message : failureMessage(e),
+          }),
         })
       : Effect.fail({ code: "unavailable", message: "Cloud history is unavailable for this account." })
     const models = ctx.model.list().pipe(

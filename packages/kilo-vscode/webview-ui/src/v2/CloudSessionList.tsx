@@ -49,9 +49,12 @@ function CloudHistoryPage(props: Props) {
   onCleanup(() => {
     active = false
   })
-  const fail = (reason: unknown) => {
+  const [retry, setRetry] = createSignal<() => void>(() => load())
+  // A changed account invalidates every loaded row; any other failure keeps the rows already shown.
+  const fail = (reason: unknown, again: () => void = load) => {
     select(undefined)
-    setPage(undefined)
+    if (!page() || accountChanged(reason)) setPage(undefined)
+    setRetry(() => again)
     setError(readableMessage(reason, language.t))
   }
 
@@ -86,38 +89,38 @@ function CloudHistoryPage(props: Props) {
         keyed
         fallback={
           <>
-            <Show
-              when={error()}
-              fallback={
-                <List<Summary>
-                  items={[...(page()?.sessions ?? [])]}
-                  key={(row) => row.sessionID}
-                  filterKeys={["title"]}
-                  onSelect={(row) => row && select(row)}
-                  search={{ placeholder: language.t("session.search.placeholder"), autofocus: true }}
-                  emptyMessage={language.t(loading() ? "common.loading" : "chat.search.noResults")}
-                >
-                  {(row) => (
-                    <>
-                      <span data-slot="list-item-title" dir="auto">
-                        {row.title || language.t("session.untitled")}
-                      </span>
-                      <span data-slot="list-item-description">
-                        {formatRelativeDate(new Date(row.updatedAt).toISOString())}
-                      </span>
-                    </>
-                  )}
-                </List>
-              }
-            >
+            <Show when={error()}>
               {(reason) => (
                 <div class="cloud-session-error" role="alert">
                   <span dir="auto">{reason()}</span>
-                  <Button size="small" variant="secondary" onClick={load}>
+                  <Button size="small" variant="secondary" onClick={() => retry()()}>
                     {language.t("common.retry")}
                   </Button>
                 </div>
               )}
+            </Show>
+            <Show when={!error() || page()}>
+              <List<Summary>
+                items={[...(page()?.sessions ?? [])]}
+                key={(row) => row.sessionID}
+                filterKeys={["title"]}
+                onSelect={(row) => row && select(row)}
+                search={{ placeholder: language.t("session.search.placeholder"), autofocus: true }}
+                emptyMessage={language.t(loading() ? "common.loading" : "chat.search.noResults")}
+              >
+                {(row) => (
+                  <>
+                    <span data-slot="list-item-title" dir="auto">
+                      {row.title || language.t("session.untitled")}
+                    </span>
+                    <span data-slot="list-item-description">
+                      {Number.isFinite(new Date(row.updatedAt).getTime())
+                        ? formatRelativeDate(new Date(row.updatedAt).toISOString())
+                        : ""}
+                    </span>
+                  </>
+                )}
+              </List>
             </Show>
             <Show when={page()?.nextCursor}>
               <Button disabled={loading()} onClick={load}>
@@ -128,7 +131,13 @@ function CloudHistoryPage(props: Props) {
         }
       >
         {(row) => (
-          <CloudPreview {...props} row={row} account={page()!.scope} back={() => select(undefined)} fail={fail} />
+          <CloudPreview
+            {...props}
+            row={row}
+            account={page()!.scope}
+            back={() => select(undefined)}
+            fail={(reason) => fail(reason, () => (accountChanged(reason) ? load() : select(row)))}
+          />
         )}
       </Show>
     </div>
@@ -172,7 +181,7 @@ function CloudPreview(
   return (
     <>
       <div class="history-view-header">
-        <Button size="small" variant="ghost" icon="arrow-left" onClick={props.back}>
+        <Button size="small" variant="ghost" icon="arrow-left" disabled={busy() && !!preview()} onClick={props.back}>
           {language.t("common.goBack")}
         </Button>
         <Button size="small" variant="primary" disabled={!preview() || busy()} onClick={() => run("continue")}>
@@ -193,4 +202,10 @@ function CloudPreview(
       </section>
     </>
   )
+}
+
+function accountChanged(reason: unknown) {
+  if (typeof reason !== "object" || reason === null || !("data" in reason)) return false
+  const data = reason.data
+  return typeof data === "object" && data !== null && "code" in data && data.code === "account_changed"
 }

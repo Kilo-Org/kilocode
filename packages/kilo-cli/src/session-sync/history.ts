@@ -155,9 +155,12 @@ const Assistant = Schema.Struct({
 })
 const message = Schema.decodeUnknownOption(Schema.Union([User, Assistant]))
 
+// A preview is for recognizing a conversation; continuing locally imports the complete transcript.
+const previewLimit = { messages: 200, characters: 4000 }
+
 function previewMessages(snapshot: Pull.Snapshot): typeof KiloSessionHistoryRpc.Preview.Type {
   return {
-    messages: snapshot.messages.flatMap(({ value }) => {
+    messages: snapshot.messages.slice(-previewLimit.messages).flatMap(({ value }) => {
       const decoded = message(value)
       if (decoded._tag === "None") return []
       const entry = decoded.value
@@ -168,7 +171,13 @@ function previewMessages(snapshot: Pull.Snapshot): typeof KiloSessionHistoryRpc.
               .filter((part) => part.type === "text")
               .map((part) => part.text)
               .join("\n")
-      return text ? [{ role: entry.type, text }] : []
+      if (!text) return []
+      return [
+        {
+          role: entry.type,
+          text: text.length > previewLimit.characters ? `${text.slice(0, previewLimit.characters)}…` : text,
+        },
+      ]
     }),
   }
 }

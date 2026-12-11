@@ -225,6 +225,20 @@ describe("Agent Manager opening an existing session", () => {
     expect(calls.error).toEqual([])
   })
 
+  it("continues a preview in a registered project that was never expanded in this panel", async () => {
+    await readyProject()
+    const ownerRoot = fs.mkdtempSync(path.join(os.tmpdir(), "am-open-session-collapsed-"))
+    roots.push(ownerRoot)
+    const ownerId = projectIdFor(canonicalizePath(ownerRoot))
+    projects.push({ id: ownerId, root: ownerRoot, order: 2, addedAt: new Date().toISOString() })
+    deps.sessionDirectory = async () => ownerRoot
+
+    await handleProjectMessage({ type: "agentManager.openSession", projectId, sessionId: "preview" }, deps)
+
+    expect(calls.selected).toEqual([{ projectId: ownerId, kind: "session", sessionId: "preview" }])
+    expect(calls.error).toEqual([])
+  })
+
   it("reports the native directory when a preview's session belongs to an unavailable project", async () => {
     const outside = path.join(root, "other")
     deps.sessionDirectory = async () => outside
