@@ -166,8 +166,9 @@ export function PermissionDock(props: {
                 {language.t("agentManager.editPreview.openInPanel")}
               </Button>
             </Show>
-            {/* v1 showed a shell command once, in its own scroll box; the parsed resources would repeat it as a long list. */}
-            <Show when={!command()}>
+            {/* v1 showed a shell command once, in its own scroll box; the parsed resources would repeat it as a long list.
+                Other command-bearing asks, such as an automation's external_directory request, keep their resources. */}
+            <Show when={!command() || props.request.action !== "shell"}>
               <div data-slot="permission-patterns">
                 <span data-slot="permission-patterns-title">{action()}</span>
                 <For each={props.request.resources}>

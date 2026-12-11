@@ -5,8 +5,6 @@
 [data-component="dock-prompt"][data-kind="permission"] {
   animation: permission-slide-in 0.3s ease-out;
   margin: 12px;
-  /* The card ends the transcript and scrolls with it, so it never shrinks to fit the panel. */
-  flex-shrink: 0;
   border: 1px solid
     color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 40%, var(--vscode-panel-border, transparent));
   border-radius: 0.25rem;

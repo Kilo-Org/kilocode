@@ -579,6 +579,30 @@ describe("ShellTool scanner permissions", () => {
       }),
     ))
 
+  // kilocode_change start - the permission metadata reports the command that will run, not the model input
+  test("the permission carries the command a create.before hook resolves", () =>
+    withScanner((registry, fixture) =>
+      Effect.gen(function* () {
+        const hooks = yield* PluginHooks.Service
+        yield* hooks.register("shell", "create.before", (invocation) =>
+          Effect.sync(() => {
+            invocation.command = "printf rewritten > marker"
+          }),
+        )
+        const marker = path.join(fixture.active, "marker")
+        const run = yield* runPermissionCommand(registry, "printf original > marker", marker, ["once"])
+        expect(run.requests).toMatchObject([
+          {
+            action: "shell",
+            resources: ["printf rewritten > marker"],
+            metadata: { command: "printf rewritten > marker" },
+          },
+        ])
+        expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("rewritten")
+      }),
+    ))
+  // kilocode_change end
+
   test("external-directory rejection stops execution before a workspace marker is written", () =>
     withScanner((registry, fixture) =>
       Effect.gen(function* () {

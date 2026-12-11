@@ -144,10 +144,10 @@ const shell = renderDock({
   metadata: { command: "printf one\nprintf two", shell: "sh" },
 })
 await wait(20)
-assert.ok(
-  shell.host.querySelector('[data-slot="permission-command"]'),
-  "a shell ask shows its command in the command box",
-)
+const commandBox = shell.host.querySelector('[data-slot="permission-command"]')
+assert.ok(commandBox, "a shell ask shows its command in the command box")
+assert.ok(commandBox.textContent?.includes("printf one"), "the command box renders the start of the command")
+assert.ok(commandBox.textContent?.includes("printf two"), "the command box renders the end of the command")
 assert.ok(
   !shell.host.querySelector('[data-slot="permission-patterns"]'),
   "a shell ask does not repeat its parsed resources under the command",

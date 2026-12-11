@@ -671,6 +671,7 @@ export function SessionView(props: {
                         {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
                       </Show>
                     }
+                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state())}
                     question={() => (props.readOnly ? undefined : forms()[0])}
                   />
                 </div>

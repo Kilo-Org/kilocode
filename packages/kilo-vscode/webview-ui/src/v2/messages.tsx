@@ -92,6 +92,8 @@ export function MessageList(props: {
   permission?: JSX.Element
   /** The answer of a /btw side question, appended after the transcript so it scrolls with it like the recap. */
   btw?: JSX.Element
+  /** Whether a permission or /btw slot is present, so the empty layout keeps the readable lane for it. */
+  tail?: () => boolean
   /** The question awaiting an answer, appended to the transcript so it scrolls with it as in v1. */
   question?: () => FormInfo | undefined
 }) {
@@ -830,7 +832,11 @@ export function MessageList(props: {
           data-slot="message-list-content"
           // A pending question keeps the transcript lane: the empty layout centers its children in a row, which
           // would put the dock beside the welcome screen and drop its max-width and centering.
-          class={empty() && !starting() && !props.question?.() ? "message-list-content-empty" : "message-list-content"}
+          class={
+            empty() && !starting() && !props.question?.() && !props.tail?.()
+              ? "message-list-content-empty"
+              : "message-list-content"
+          }
         >
           <TranscriptLoading
             session={starting() ? props.session : undefined}
