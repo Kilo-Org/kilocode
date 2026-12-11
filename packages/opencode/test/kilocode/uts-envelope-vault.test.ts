@@ -72,6 +72,20 @@ test("every handle write reuses one fixed native vault key and seals the record 
   }
 })
 
+test("concurrent lookups in one process share one native read and one key creation", async () => {
+  const dir = await vaultDir()
+  const native = nativeStore()
+  try {
+    const vault = envelopeKeyring(dir, native.factory)
+    const handles = [randomUUID(), randomUUID(), randomUUID()]
+    await Promise.all(handles.map((handle) => vault(env, handle).write(handle)))
+    expect(native.calls).toEqual(["read:vault-key", "read:vault-key", "write:vault-key"])
+    for (const handle of handles) expect(await vault(env, handle).read()).toBe(handle)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("two processes creating the vault key at once agree on one key", async () => {
   const dir = await vaultDir()
   const first = nativeStore()

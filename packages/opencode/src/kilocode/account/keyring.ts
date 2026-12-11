@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
-import { open, stat, unlink } from "node:fs/promises"
+import { link, lstat, open, rename, unlink } from "node:fs/promises"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { systemNative, type NativeCredentials } from "./native"
@@ -195,6 +195,8 @@ const SEALED = "v1."
 const MAX_SEALED_BYTES = 8 * 1024
 // One key per native store and environment, kept for the process so active sessions make no repeat native calls.
 const vaultKeys = new WeakMap<KeyringFactory, Map<Environment, Buffer>>()
+// Lookups in flight per native store, so concurrent callers in one process share one native read and one lock.
+const loadingKeys = new WeakMap<KeyringFactory, Map<string, Promise<Buffer | undefined>>>()
 // A key write takes well under a second; a lock older than this was left by a process that stopped.
 const STALE_LOCK_MS = 30_000
 const LOCK_WAIT_MS = 10_000
@@ -207,24 +209,44 @@ function vaultError() {
   )
 }
 
+const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino
+
+/**
+ * Moves a lock left by a stopped process aside. A rename moves exactly one file, so if another process replaced the
+ * stale lock with a live one in between, that live lock is linked back (link never overwrites) before removal.
+ */
+async function breakStaleLock(path: string, stale: { dev: number; ino: number }) {
+  const aside = path + ".stale." + randomUUID()
+  if (!(await rename(path, aside).then(() => true, () => false))) return
+  const moved = await lstat(aside).catch(() => undefined)
+  if (moved && !same(moved, stale)) await link(aside, path).catch(() => undefined)
+  await unlink(aside).catch(() => undefined)
+}
+
 /** Holds `<vault>/.key.lock` so only one process creates the vault key; native writes may overwrite each other. */
-async function keyLock(vault: string, signal?: AbortSignal) {
+async function keyLock(vault: string) {
   await privateDirectory(vault)
   const path = join(vault, ".key.lock")
   const deadline = Date.now() + LOCK_WAIT_MS
   for (;;) {
-    signal?.throwIfAborted()
+    if (Date.now() > deadline)
+      throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
     try {
       // "wx" is O_CREAT | O_EXCL, which never follows a symlink at the lock path.
-      await (await open(path, "wx", 0o600)).close()
-      return { release: () => unlink(path).catch(() => undefined) }
+      const fd = await open(path, "wx", 0o600)
+      const owned = await fd.stat().finally(() => fd.close())
+      return {
+        // Only this process's own lock file is removed, never one another process created after it.
+        async release() {
+          const current = await lstat(path).catch(() => undefined)
+          if (current && same(current, owned)) await unlink(path).catch(() => undefined)
+        },
+      }
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-      const held = await stat(path).catch(() => undefined)
-      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) await unlink(path).catch(() => undefined)
-      else if (Date.now() > deadline)
-        throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
-      else await sleep(50, undefined, { signal })
+      const held = await lstat(path).catch(() => undefined)
+      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) await breakStaleLock(path, held)
+      else await sleep(50)
     }
   }
 }
@@ -261,30 +283,43 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
   const files = fileCredentials(vault, { name: (env, handle) => `${env}-${handle}.enc`, max: MAX_SEALED_BYTES })
   const cache = vaultKeys.get(native) ?? new Map<Environment, Buffer>()
   vaultKeys.set(native, cache)
+  const loading = loadingKeys.get(native) ?? new Map<string, Promise<Buffer | undefined>>()
+  loadingKeys.set(native, loading)
 
-  async function createKey(env: Environment, signal?: AbortSignal) {
+  async function createKey(env: Environment) {
     const item = native(env, VAULT_KEY)
-    const lock = await keyLock(vault, signal)
+    const lock = await keyLock(vault)
     try {
       // Another process may have created the key while this one waited for the lock.
-      const stored = await item.read(signal)
+      const stored = await item.read()
       if (stored !== undefined) return stored
       const created = randomBytes(32).toString("base64url")
-      await item.write(created, signal)
+      await item.write(created)
       return created
     } finally {
       await lock.release()
     }
   }
 
-  async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
-    const known = cache.get(env)
-    if (known) return known
-    const encoded = (await native(env, VAULT_KEY).read(signal)) ?? (create ? await createKey(env, signal) : undefined)
+  async function loadKey(env: Environment, create: boolean) {
+    const encoded = (await native(env, VAULT_KEY).read()) ?? (create ? await createKey(env) : undefined)
     if (encoded === undefined) return undefined
     const key = Buffer.from(encoded, "base64url")
     if (key.length !== 32) throw new AccountError("Kilo account vault key is invalid", "store_unavailable")
     cache.set(env, key)
+    return key
+  }
+
+  async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const known = cache.get(env)
+    if (known) return known
+    // The shared lookup runs without any one caller's signal, so one caller's cancellation never fails the others.
+    const slot = env + (create ? ":create" : "")
+    const pending = loading.get(slot) ?? loadKey(env, create).finally(() => loading.delete(slot))
+    loading.set(slot, pending)
+    const key = await pending
+    signal?.throwIfAborted()
     return key
   }
 
