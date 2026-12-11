@@ -8,11 +8,11 @@ export interface SwitchProps extends ParentProps<ComponentProps<typeof Root>> {
 }
 
 export function Switch(props: SwitchProps) {
-  const [local, others] = splitProps(props, ["children", "class", "hideLabel", "description"])
+  const [local, others] = splitProps(props, ["children", "class", "hideLabel", "description", "aria-describedby"])
 
   return (
     <Root {...others} class={local.class} data-component="switch">
-      <Input data-slot="switch-input" />
+      <Input data-slot="switch-input" aria-describedby={local["aria-describedby"]} />
       <Show when={local.children}>
         {(label) => (
           <Label data-slot="switch-label" classList={{ "sr-only": local.hideLabel }}>

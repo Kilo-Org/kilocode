@@ -195,16 +195,27 @@ export const ManagedFailureMessage: Record<ManagedFailureReason, string> = {
   unavailable: "The Kilo account operation failed.",
 }
 
+/** Allowlisted, actionable detail a managed failure can carry; its fixed copy replaces the reason's. */
+export const ManagedFailureDetail = Schema.Literals(["grant_limit"])
+export type ManagedFailureDetail = typeof ManagedFailureDetail.Type
+
+export const ManagedFailureDetailMessage: Record<ManagedFailureDetail, string> = {
+  grant_limit:
+    "Too many active Kilo sign-ins for this app. Disconnect an existing sign-in from your Kilo profile and retry.",
+}
+
 /**
- * A managed integration's typed authorization failure. The reason and retry hint are closed and bounded, and the
- * raw cause stays in-process: `message` never echoes provider text.
+ * A managed integration's typed authorization failure. The reason, detail and retry hint are closed and bounded, and
+ * the raw cause stays in-process: `message` never echoes provider text.
  */
 export class ManagedFailure extends Schema.TaggedError<ManagedFailure>()("Integration.ManagedFailure", {
   cause: Schema.Defect(),
   reason: Schema.optionalKey(ManagedFailureReason),
+  detail: Schema.optionalKey(ManagedFailureDetail),
   retryAfterSeconds: Schema.optionalKey(Schema.Int),
 }) {
   override get message() {
+    if (this.detail !== undefined) return ManagedFailureDetailMessage[this.detail]
     return this.reason === undefined ? "Managed integration authorization failed" : ManagedFailureMessage[this.reason]
   }
 }

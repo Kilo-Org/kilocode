@@ -1,6 +1,13 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "Sync sessions with Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.description":
+    "Back up your conversations, view them on your phone, or continue with Cloud Agent. With Remote Control enabled, you can also interact with a running desktop session from your phone or browser.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "New sessions and updates from this device won’t sync to Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "Unavailable",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "For more usage stats, ",
   "provider.connect.kiloGateway.byok.link": "BYOK via Kilo's Gateway",
