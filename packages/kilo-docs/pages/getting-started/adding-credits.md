@@ -58,7 +58,6 @@ At Kilo Code, we believe in complete pricing transparency:
 - Model inference through Kilo Gateway matches the provider's API rates with no markup.
 - We debit your Kilo credits by the amount charged for inference or other metered Kilo services, such as cloud compute.
 - $1 of purchased credits funds $1 of usage.
-- Kilo is not currently charging a payment-processing fee on credit purchases, including automatic top-ups.
 
 For current platform, inference, credit purchase, and cloud compute pricing, see [Kilo Code pricing](https://kilo.ai/pricing).
 
