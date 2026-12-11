@@ -612,11 +612,13 @@ const ProviderConnectDialog: Component<ProviderConnectDialogProps> = (props) => 
 
   const OAuthAutoView: Component = () => {
     const code = createMemo(() => {
-      const instructions = state.authorization?.instructions
+      const instructions = state.authorization?.instructions?.trim()
       if (!instructions) return ""
-      if (!instructions.includes(":")) return instructions
-      return instructions.split(":")[1]?.trim() ?? instructions
+      const matched = instructions.match(/code(?:\s+matches)?:\s*(\S+)/i)?.[1]
+      if (matched) return matched
+      return /\s/.test(instructions) ? "" : instructions
     })
+
 
     onMount(() => {
       if (state.authorization?.url) openExternal(state.authorization.url)

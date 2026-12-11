@@ -11,7 +11,7 @@ await mock.module("../webview-ui/src/v2/client", () => ({
     throw new Error("The profile store is built with an explicit scope in tests.")
   },
 }))
-const { createProfile } = await import("../webview-ui/src/v2/profile")
+const { createProfile, selectKiloOAuthMethod } = await import("../webview-ui/src/v2/profile")
 
 type Scope = {
   v2: V2
@@ -1402,5 +1402,24 @@ describe("profile managed cleanup", () => {
       connects: 0,
       pending: undefined,
     })
+  })
+})
+
+describe("selectKiloOAuthMethod", () => {
+  const kilo = (methods: Array<{ id: string; type: "oauth"; label: string }>) => [{ id: "kilo", methods }]
+
+  it("prefers device even when loopback is listed first", () => {
+    const list = kilo([
+      { id: "loopback", type: "oauth", label: "Kilo Gateway (Browser Sign-In)" },
+      { id: "device", type: "oauth", label: "Kilo Gateway (Device Authorization)" },
+    ])
+    expect(selectKiloOAuthMethod(list, "login")?.id).toBe("device")
+    expect(selectKiloOAuthMethod(list, "reconnect")?.id).toBe("device")
+  })
+
+  it("falls back to the first OAuth method on login only, and fails closed on reconnect when device is absent", () => {
+    const list = kilo([{ id: "custom-oauth", type: "oauth", label: "Custom" }])
+    expect(selectKiloOAuthMethod(list, "login")?.id).toBe("custom-oauth")
+    expect(selectKiloOAuthMethod(list, "reconnect")).toBeUndefined()
   })
 })

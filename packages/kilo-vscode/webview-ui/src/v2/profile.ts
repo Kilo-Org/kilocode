@@ -5,6 +5,7 @@
 // cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
+import type { IntegrationInfo } from "@opencode/client"
 import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
@@ -85,10 +86,11 @@ function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
   return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
-function selectKiloOAuthMethod(
-  integrations: readonly Integration.Info[] | undefined,
+export function selectKiloOAuthMethod(
+  integrations: readonly Pick<IntegrationInfo, "id" | "methods">[] | undefined,
   mode: DeviceMode,
 ) {
+
   const methods = integrations?.find((item) => item.id === KILO)?.methods
   const device = methods?.find((item) => item.type === "oauth" && item.id === "device")
   if (device?.type === "oauth") return device

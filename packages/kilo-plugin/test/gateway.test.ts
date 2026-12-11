@@ -246,11 +246,12 @@ describe("KiloGatewayPlugin", () => {
 
             // Without `user_code` or `?code=`, instructions omit the code rather than falling back to the poll secret.
             backend.state.userCode = null
-            backend.state.verificationUrl = `${backend.url}/device-auth`
             const bare = yield* integrations.oauth.connect({ integrationID, methodID })
             expect(bare.instructions).toBe("Open the link in your browser to authorize.")
             expect(bare.instructions).not.toContain(pollSecret)
+            yield* integrations.oauth.cancel({ integrationID, attemptID: bare.attemptID })
           }),
+
         ),
       (backend) => Effect.sync(() => backend[Symbol.dispose]()),
     )

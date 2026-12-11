@@ -813,7 +813,7 @@ it.live("orders Browser Sign-In before Device Authorization in a local desktop e
   Effect.acquireUseRelease(
     Effect.sync(fixture),
     (site) =>
-      withEnv({ SSH_CONNECTION: undefined, SSH_TTY: undefined, DISPLAY: ":0" }, () =>
+      withEnv({ SSH_CONNECTION: undefined, SSH_CLIENT: undefined, SSH_TTY: undefined, DISPLAY: ":0" }, () =>
         Effect.gen(function* () {
           expect(preferBrowserSignIn("darwin", {})).toBe(true)
           expect(preferBrowserSignIn("win32", {})).toBe(true)
@@ -821,7 +821,9 @@ it.live("orders Browser Sign-In before Device Authorization in a local desktop e
           expect(preferBrowserSignIn("linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe(true)
           expect(preferBrowserSignIn("linux", {})).toBe(false)
           expect(preferBrowserSignIn("darwin", { SSH_CONNECTION: "1.2.3.4 1 5.6.7.8 22" })).toBe(false)
+          expect(preferBrowserSignIn("darwin", { SSH_CLIENT: "1.2.3.4 1 22" })).toBe(false)
           expect(preferBrowserSignIn("darwin", { SSH_TTY: "/dev/pts/0" })).toBe(false)
+          expect(preferBrowserSignIn("linux", { DISPLAY: ":0", SSH_CONNECTION: "1.2.3.4 1 5.6.7.8 22" })).toBe(false)
           expect(orderedManagedMethods("loopback", "device", "darwin", {})).toEqual(["loopback", "device"])
           expect(orderedManagedMethods("loopback", "device", "linux", {})).toEqual(["device", "loopback"])
 
@@ -842,7 +844,8 @@ it.live("orders Device Authorization before Browser Sign-In over SSH", () =>
   Effect.acquireUseRelease(
     Effect.sync(fixture),
     (site) =>
-      withEnv({ SSH_CONNECTION: "1.2.3.4 12345 5.6.7.8 22", SSH_TTY: undefined }, () =>
+      withEnv({ SSH_CONNECTION: "1.2.3.4 12345 5.6.7.8 22", SSH_CLIENT: undefined, SSH_TTY: undefined, DISPLAY: ":0" }, () =>
+
         Effect.gen(function* () {
           yield* site.start
           const integrations = yield* Integration.Service

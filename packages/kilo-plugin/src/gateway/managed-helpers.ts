@@ -607,8 +607,14 @@ export function preferBrowserSignIn(
   platform: NodeJS.Platform = process.platform,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
-  return !env.SSH_CONNECTION && !env.SSH_TTY && (platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+  return (
+    !env.SSH_CONNECTION &&
+    !env.SSH_CLIENT &&
+    !env.SSH_TTY &&
+    (platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+  )
 }
+
 
 export function orderedManagedMethods<T>(
   loopback: T,

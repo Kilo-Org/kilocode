@@ -8,17 +8,17 @@ function deviceAuthCodeResponse(
   },
   request: Request,
 ) {
-  const displayCode = state.userCode === undefined ? state.code : state.userCode
+  const displayCode = state.userCode === undefined ? "ABCD-1234" : state.userCode
+  const defaultPath = displayCode === null ? "/device-auth" : `/device-auth?code=${encodeURIComponent(displayCode)}`
   const body: Record<string, unknown> = {
     code: state.code,
-    verificationUrl:
-      state.verificationUrl ??
-      new URL(`/device-auth?code=${encodeURIComponent(displayCode ?? "ABCD-1234")}`, request.url).href,
+    verificationUrl: state.verificationUrl ?? new URL(defaultPath, request.url).href,
     expiresIn: state.expiresIn,
   }
   if (displayCode !== null) body.user_code = displayCode
   return Response.json(body, { status: state.createStatus })
 }
+
 
 // Local stand-in for the Kilo API. It answers the device auth, profile, models, and defaults routes
 // in the shape of the deployed Gateway and records each request.
