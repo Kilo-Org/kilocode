@@ -7,6 +7,7 @@ import path from "path"
 import type { ConfigDiscovery } from "../../config/discovery.js"
 import { AbsolutePath } from "../../schema.js"
 import { KiloConfigPolicy } from "./policy.js"
+import { projectDefaults } from "./project-defaults.js"
 
 export function systemDirectory(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env) {
   if (platform === "darwin") return AbsolutePath.make("/Library/Application Support/kilo")
@@ -30,6 +31,7 @@ export const layout: ConfigDiscovery.Layout = {
   systemFiles: KiloConfigFiles.managedFiles, // kilo_port(unattributed:config:73db79553730) managed .jsonc before .json
   systemDirectory,
   normalize: KiloConfigPolicy.normalize,
+  projectDefaults: KiloConfigFiles.releaseNames ? projectDefaults : undefined,
   commandDocuments: KiloConfigPolicy.commandDocuments,
   commandMetadata: true,
   parse: KiloConfigPolicy.parse,
