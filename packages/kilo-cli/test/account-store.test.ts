@@ -599,7 +599,7 @@ test.skipIf(process.platform !== "linux")(
 
       delete process.env.DBUS_SESSION_BUS_ADDRESS
       delete process.env.XDG_RUNTIME_DIR
-      await expect(linuxKeyring("development", "fixture").read()).rejects.toThrow(/kilo account logout.*KILO_ACCOUNT_BACKEND=file/)
+      await expect(linuxKeyring("development", "fixture").read()).rejects.toThrow(/kilo2 account logout.*KILO_ACCOUNT_BACKEND=file/)
     } finally {
       if (priorBackend === undefined) delete process.env.KILO_ACCOUNT_BACKEND
       else process.env.KILO_ACCOUNT_BACKEND = priorBackend

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { hasStableCliSignature, loginKeychain, openMacKeychain, type MacPasswords } from "./custody/macos"
+import { KiloBinary } from "../binary"
 import { privateRecord } from "./file-store"
 import { AccountError, type Environment } from "./uts"
 import { windowsAcl } from "./windows-acl"
@@ -49,10 +50,21 @@ async function probeSecretService() {
   if (!service) return false
   const signal = AbortSignal.timeout(1_000)
   for (const method of ["ListNames", "ListActivatableNames"]) {
-    const { code, out } = await command(
-      ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
-        "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
-    )
+    let result: { code: number; out: string }
+    try {
+      result = await command(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+          "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
+      )
+    } catch (error) {
+      if (signal.aborted) {
+        throw new AccountError(
+          "Kilo could not determine if the system credential store is available (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+        )
+      }
+      throw error
+    }
+    const { code, out } = result
     if (code !== 0 || !/^\((?:@as )?\[(?:'[A-Za-z0-9_.:-]+'(?:, '[A-Za-z0-9_.:-]+')*)?\],\)\s*$/.test(out))
       throw new AccountError(
         "Kilo could not determine if the system credential store is available (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
@@ -74,7 +86,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
   const executable = args[0] === "gdbus" ? service?.gdbus : service?.secretTool
   if (!service || !executable)
     throw new AccountError(
-      "Kilo needs gdbus and secret-tool on its session bus; unlock or restore your keyring (to switch to file custody over SSH, run `kilo account logout` from a session with the keyring available, then sign in with KILO_ACCOUNT_BACKEND=file)",
+      `Kilo needs gdbus and secret-tool on its session bus; unlock or restore your keyring (to switch to file custody over SSH, run \`${KiloBinary} account logout\` from a session with the keyring available, then sign in with KILO_ACCOUNT_BACKEND=file)`,
     )
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
@@ -106,7 +118,7 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
     signal?.throwIfAborted()
     if (deadline.aborted)
       throw new AccountError(
-        "Kilo credential store did not answer; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)",
+        `Kilo credential store did not answer; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)`,
       )
     return { code, out: out + decoder.decode() }
   } finally {
@@ -140,12 +152,12 @@ export function keyring(env: Environment, handle: string) {
     const match = code === 0 ? searchReply.exec(out) : null
     if (!match)
       throw new AccountError(
-        "Kilo needs an available system credential store; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is available, then sign in with KILO_ACCOUNT_BACKEND=file)",
+        `Kilo needs an available system credential store; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is available, then sign in with KILO_ACCOUNT_BACKEND=file)`,
       )
     const [, unlocked, locked] = match
     if (locked)
       throw new AccountError(
-        "Kilo credential store is locked; unlock your keyring and retry (to switch to file custody over SSH, run `kilo account logout` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)",
+        `Kilo credential store is locked; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)`,
       )
     if (unlocked?.includes(",")) throw new AccountError("Kilo credential store has multiple matching entries")
     return unlocked !== undefined
