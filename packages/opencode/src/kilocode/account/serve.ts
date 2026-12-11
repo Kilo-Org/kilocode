@@ -66,6 +66,7 @@ type FlowState =
         version?: string | null
         projection?: ReconnectCompletion
         expiredHold?: boolean
+        message?: string
       }
       failure?: { stamp: string | null; result: Failed }
     }
@@ -75,6 +76,7 @@ type FlowState =
       cancel: AbortController
       arm: () => void
       completion: Promise<Completion>
+      refusalMessage: () => string | undefined
       reconnect?: Waiting
     }
   | { phase: "cancelling"; attemptID: string; finished: Promise<void> }
@@ -110,8 +112,12 @@ export function accountFailure(error: unknown): Failed {
   return error instanceof AccountError ? failure(error.reason, error.retryAfterSeconds) : failure("unavailable")
 }
 
-function fail(reason: AccountFailureReason, retryAfterSeconds?: number) {
-  return new AccountError("Kilo managed account operation failed", reason, retryAfterSeconds)
+function fail(
+  reason: AccountFailureReason,
+  retryAfterSeconds?: number,
+  message = "Kilo managed account operation failed",
+) {
+  return new AccountError(message, reason, retryAfterSeconds)
 }
 
 function failure(reason: AccountFailureReason, retryAfterSeconds?: number): Failed {
@@ -235,6 +241,7 @@ export function managedAccount(
     const armed = Promise.withResolvers<void>()
     const until = performance.now() + timeout
     const deadline = AbortSignal.timeout(timeout)
+    let message: string | undefined
     const completion = Promise.resolve().then(async (): Promise<Completion> => {
       let result: Completion
       try {
@@ -330,8 +337,9 @@ export function managedAccount(
         })
       } catch (error) {
         result = error === signal.reason && signal.aborted ? failure("cancelled") : accountFailure(error)
-        reconnect?.report.reject(fail(result.reason, result.retryAfterSeconds))
-        challenge.reject(fail(result.reason, result.retryAfterSeconds))
+        message = result.reason === "denied" && error instanceof AccountError ? error.message : undefined
+        reconnect?.report.reject(fail(result.reason, result.retryAfterSeconds, message))
+        challenge.reject(fail(result.reason, result.retryAfterSeconds, message))
       }
       if (state === owner) {
         state =
@@ -339,7 +347,7 @@ export function managedAccount(
             ? { phase: "cooldown", retryNotBefore: now() + result.retryAfterSeconds * 1000 }
             : {
                 phase: "idle",
-                settled: { attemptID, result, expiredHold: reconnect?.hold && expired(reconnect.hold) },
+                settled: { attemptID, result, message, expiredHold: reconnect?.hold && expired(reconnect.hold) },
               }
       }
       return result
@@ -350,6 +358,7 @@ export function managedAccount(
       cancel,
       arm: armed.resolve,
       completion,
+      refusalMessage: () => message,
       ...(reconnect ? { reconnect } : {}),
     } satisfies FlowState
     cached = undefined
@@ -567,7 +576,11 @@ export function managedAccount(
     }
     if (state !== owner && !(state.phase === "idle" && state.settled?.attemptID === attemptID)) throw fail("cancelled")
     if (result?.state !== "signed_in") {
-      if (result?.state === "failed") throw fail(result.reason, result.retryAfterSeconds)
+      if (result?.state === "failed") {
+        const message =
+          state.phase === "idle" && state.settled?.attemptID === attemptID ? state.settled.message : undefined
+        throw fail(result.reason, result.retryAfterSeconds, message)
+      }
       throw fail("invalid_request")
     }
     if (state.phase !== "idle" || state.settled?.attemptID !== attemptID || state.settled.version !== version())
@@ -599,15 +612,16 @@ export function managedAccount(
     if (current.phase !== "enrolling" || current.attemptID !== attemptID) throw fail("invalid_request")
     const finished = current.completion.then((result) => {
       const cancelled = result.state === "failed" && result.reason !== "cancelled" ? result : failure("cancelled")
+      const message = cancelled.reason === "denied" ? current.refusalMessage() : undefined
       if (state === owner) {
         const stamp = cancelled.reason === "cancelled" ? undefined : availableVersion(version)
         state = {
           phase: "idle",
-          settled: { attemptID, result: cancelled },
+          settled: { attemptID, result: cancelled, ...(message ? { message } : {}) },
           ...(stamp === undefined ? {} : { failure: { stamp, result: cancelled } }),
         }
       }
-      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds)
+      if (cancelled.reason !== "cancelled") throw fail(cancelled.reason, cancelled.retryAfterSeconds, message)
     })
     const owner = { phase: "cancelling", attemptID, finished } satisfies FlowState
     state = owner

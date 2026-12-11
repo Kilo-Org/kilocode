@@ -9,7 +9,9 @@ export const denyUnsupportedKiloOperation = Effect.suspend(
 export function managedAccountOperation<T>(run: (account: typeof ServeAccount, signal: AbortSignal) => Promise<T>) {
   return Effect.gen(function* () {
     // Keep the Linux credential lifecycle out of legacy CLI startup.
-    const { serveAccount, accountFailure } = yield* Effect.promise(() => import("./serve"))
+    const [{ serveAccount, accountFailure }, { AccountError }] = yield* Effect.promise(() =>
+      Promise.all([import("./serve"), import("./uts")]),
+    )
     return yield* Effect.tryPromise({
       try: (signal) => run(serveAccount, signal),
       catch: (error) => {
@@ -17,6 +19,7 @@ export function managedAccountOperation<T>(run: (account: typeof ServeAccount, s
         return new ManagedAccountApiError({
           error: reason,
           ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+          ...(reason === "denied" && error instanceof AccountError ? { message: error.message } : {}),
         })
       },
     })
