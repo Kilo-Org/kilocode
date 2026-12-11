@@ -331,6 +331,8 @@ const ErrorResponse = z.object({
     "slow_down",
     "expired_token",
     "access_denied",
+    "interaction_required",
+    "invalid_request",
     "invalid_grant",
     "invalid_scope",
     "invalid_target",
@@ -357,6 +359,17 @@ class OAuthError extends AccountError {
     )
   }
 }
+
+/** The OAuth error code when the issuer refused a request (a 4xx other than throttling), else undefined. */
+export function issuerRefusal(error: unknown) {
+  return error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429
+    ? error.code
+    : undefined
+}
+
+// Silent organization mints the issuer cannot grant without interaction: organization SSO, or an issuer that predates
+// silent mints and refuses the scope or the organization parameter.
+const consentRequired: readonly string[] = ["interaction_required", "invalid_scope", "invalid_request"]
 
 function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
   if (!description || description === "the user denied the device" || description === "the user denied the request")
@@ -464,6 +477,11 @@ export type AccountClient = {
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
     kind?: "browser" | "device",
   ) => Promise<PolicyGrant>
+  /**
+   * Mints the organization policy credential from the account grant itself, with no browser. Returns undefined when
+   * the issuer needs interaction (organization SSO) or predates silent organization mints.
+   */
+  silentPolicy: (org: string, grant: Grant, signal: AbortSignal) => Promise<PolicyGrant | undefined>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
@@ -554,7 +572,8 @@ export function client(
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
-  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
+  // Entries are per destination; a policy entry is also per organization, since a silent policy shares its session.
+  const scoped = new Map<string, { grant: Grant; entries: Map<string, ScopedEntry> }>()
 
   function forget(sid?: string) {
     if (sid !== undefined) {
@@ -836,7 +855,11 @@ export function client(
                 scope: destination,
                 audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
               }
-    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
+    // The account grant names the organization it mints for; an organization grant repeats its own binding.
+    const params = tokenParams(
+      { grant_type: "refresh_token", refresh_token: grant.refresh, ...(org === undefined ? {} : { org }) },
+      target,
+    )
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
@@ -904,7 +927,8 @@ export function client(
       scoped.set(grant.sid, binding)
     }
     const { entries } = binding
-    const previous = entries.get(destination)
+    const slot = destination === "policy" ? "policy:" + PolicyGrant.parse(grant).org : destination
+    const previous = entries.get(slot)
     if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
@@ -913,17 +937,17 @@ export function client(
       const cancel = new AbortController()
       const result = mintScopedToken(grant, destination, cancel.signal)
       mint = { state: "minting", cancel, result, waiters: 0 }
-      entries.set(destination, mint)
+      entries.set(slot, mint)
       const owner = entries
       void result.then(
         (token) => {
-          if (owner.get(destination) === mint) owner.set(destination, { state: "ready", token })
+          if (owner.get(slot) === mint) owner.set(slot, { state: "ready", token })
         },
         (error: unknown) => {
-          if (owner.get(destination) !== mint) return
+          if (owner.get(slot) !== mint) return
           if (error instanceof SessionIngestReauthorizationRequired) {
-            owner.set(destination, { state: "ingest-consent-required" })
-          } else owner.delete(destination)
+            owner.set(slot, { state: "ingest-consent-required" })
+          } else owner.delete(slot)
         },
       )
     }
@@ -931,8 +955,8 @@ export function client(
     try {
       return await waitForAccount(mint.result, signal)
     } finally {
-      if (--mint.waiters === 0 && entries.get(destination) === mint) {
-        entries.delete(destination)
+      if (--mint.waiters === 0 && entries.get(slot) === mint) {
+        entries.delete(slot)
         mint.cancel.abort()
       }
     }
@@ -1222,9 +1246,24 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
+  async function silentPolicy(org: string, grant: Grant, signal: AbortSignal) {
+    // A silent policy rides the account grant: same session and refresh, bound to the organization per mint.
+    const policy = PolicyGrant.parse({ ...grant, org })
+    try {
+      await scopedToken(policy, "policy", signal)
+      return policy
+    } catch (error) {
+      const code = issuerRefusal(error)
+      if (code === "access_denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
+      if (code !== undefined && consentRequired.includes(code)) return undefined
+      throw error
+    }
+  }
+
   return {
     acquire,
     acquirePolicy,
+    silentPolicy,
     status,
     revoke,
     profile,

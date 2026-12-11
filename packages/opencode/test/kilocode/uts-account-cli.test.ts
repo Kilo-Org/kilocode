@@ -139,6 +139,9 @@ function startIssuer() {
       }
       const grant = grants.get(form.get("refresh_token") ?? "")
       expect(grant).toBeDefined()
+      // This issuer predates silent organization mints, so the account grant cannot mint a policy credential.
+      if (!grant?.org && form.get("scope") === POLICY_SCOPE)
+        return Response.json({ error: "invalid_scope" }, { status: 400 })
       expect(form.get("scope")).toBe(grant?.org ? POLICY_SCOPE : PROFILE_SCOPE)
       return Response.json(access(grant!.sub, grant!.sid, grant!.org))
     },

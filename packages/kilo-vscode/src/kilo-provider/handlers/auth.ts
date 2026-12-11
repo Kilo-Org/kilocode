@@ -78,6 +78,8 @@ export interface AuthContext {
   claimFrom?(basis: AccountPhaseSnapshot): number | undefined
   /** Publish a profile message to every surface, not only the panel that asked. */
   broadcastProfile?(msg: unknown): void
+  /** Remember this workspace's organization, so its window's CLI restores it on the next start. */
+  rememberWorkspaceOrganization?(id: string | null): PromiseLike<void> | undefined
 }
 
 /** The account state an enrollment starts from, captured before authorize can race another surface. */
@@ -926,6 +928,18 @@ export async function handleSetOrganization(
   })
 
   if (!write.ok || !current()) return
+  await finishOrganizationSwitch(ctx, organizationId, read.ok)
+}
+
+async function finishOrganizationSwitch(ctx: AuthContext, organizationId: string | null, confirmed: boolean) {
+  if (confirmed) {
+    // A failure to remember, synchronous or not, must not skip the refresh below.
+    try {
+      await ctx.rememberWorkspaceOrganization?.(organizationId)
+    } catch (error) {
+      console.error("[Kilo New] KiloProvider: Failed to remember the workspace organization:", error)
+    }
+  }
   const refreshed = await Promise.allSettled([
     ctx.fetchAndSendProviders(),
     ctx.fetchAndSendAgents(),
