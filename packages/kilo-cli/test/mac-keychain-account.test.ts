@@ -1,194 +1,162 @@
 import { expect, test } from "bun:test"
-import { dlopen, ptr, toArrayBuffer } from "bun:ffi"
 import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { envelope } from "../src/account/keyring"
 import { createManagedAccount, type LocalAccount, type StoredAccountRecord } from "../src/account/managed"
-import { accountMetadata, withAccountStore } from "../src/account/store"
+import { accountMetadata, drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import { client } from "../src/account/uts"
 
-function keychainFixture(dir: string, handle: string, record: StoredAccountRecord) {
-  const api = dlopen("/System/Library/Frameworks/Security.framework/Versions/A/Security", {
-    SecKeychainCreate: { args: ["ptr", "u32", "ptr", "bool", "ptr", "ptr"], returns: "i32" },
-    SecKeychainAddGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
-    SecKeychainFindGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-    SecKeychainItemCreatePersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
-  })
-  const cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", {
-    CFDataGetLength: { args: ["ptr"], returns: "i64" },
-    CFDataGetBytePtr: { args: ["ptr"], returns: "ptr" },
-    CFRelease: { args: ["ptr"], returns: "void" },
-  })
-  const result = Buffer.alloc(8)
-  const path = Buffer.from(join(dir, handle + ".keychain") + "\0")
-  const password = Buffer.from(randomBytes(32).toString("hex"))
-  const service = Buffer.from("ai.kilo.cli.v2.uts")
-  const account = Buffer.from("development:" + handle)
-  const data = Buffer.from(JSON.stringify(record))
-  const check = (status: number) => expect(status).toBe(0)
-  check(api.symbols.SecKeychainCreate(ptr(path), password.length, ptr(password), false, null, ptr(result)))
-  const chain = result.readBigUInt64LE()
-  try {
-    check(
-      api.symbols.SecKeychainAddGenericPassword(
-        chain,
-        service.length,
-        ptr(service),
-        account.length,
-        ptr(account),
-        data.length,
-        ptr(data),
-        ptr(result),
-      ),
-    )
-    const item = result.readBigUInt64LE()
-    try {
-      check(api.symbols.SecKeychainItemCreatePersistentReference(item, ptr(result)))
-      const reference = result.readBigUInt64LE()
-      try {
-        const bytes = cf.symbols.CFDataGetBytePtr(reference)
-        if (!bytes) throw new Error("Keychain returned an empty fixture reference")
-        using db = new Database(join(dir, "development.keyring.sqlite"))
-        db.run("CREATE TABLE IF NOT EXISTS mac_keychain_items (handle TEXT PRIMARY KEY, reference BLOB) STRICT")
-        db.run("UPDATE account SET handle = ?, backend = 'mac-keychain' WHERE id = 1", [handle])
-        db.run("INSERT INTO mac_keychain_items VALUES (?, ?)", [
-          handle,
-          new Uint8Array(toArrayBuffer(bytes, 0, Number(cf.symbols.CFDataGetLength(reference)))),
-        ])
-      } finally {
-        cf.symbols.CFRelease(reference)
-      }
-      return {
-        lookup: () =>
-          api.symbols.SecKeychainFindGenericPassword(
-            chain,
-            service.length,
-            ptr(service),
-            account.length,
-            ptr(account),
-            null,
-            null,
-            null,
-          ),
-        remove: () => check(api.symbols.SecKeychainItemDelete(item)),
-        [Symbol.dispose]() {
-          cf.symbols.CFRelease(item)
-          cf.symbols.CFRelease(chain)
-          api.close()
-          cf.close()
-        },
-      }
-    } catch (error) {
-      cf.symbols.CFRelease(item)
-      throw error
-    }
-  } catch (error) {
-    cf.symbols.CFRelease(chain)
-    api.close()
-    cf.close()
-    throw error
+// `bun test` runs under Bun's signature, so these cases are the unsigned build: it reads and deletes what earlier
+// builds left in Keychain through `/usr/bin/security`, and never writes Keychain itself.
+const service = "ai.kilo.cli.v2.uts"
+
+/** A disposable keychain first in the user search list, so `security` finds its items before any other keychain's. */
+function searchKeychain(dir: string) {
+  const path = join(dir, "fixture.keychain-db")
+  const password = randomBytes(16).toString("hex")
+  const run = (...args: string[]) => {
+    const result = Bun.spawnSync(["/usr/bin/security", ...args])
+    if (result.exitCode !== 0) throw new Error(`security ${args[0]} exited with ${result.exitCode}`)
+    return result.stdout.toString()
+  }
+  const original = run("list-keychains", "-d", "user")
+    .split("\n")
+    .map((line) => line.trim().replace(/^"|"$/g, ""))
+    .filter((line) => line !== "")
+  run("create-keychain", "-p", password, path)
+  run("set-keychain-settings", path)
+  run("unlock-keychain", "-p", password, path)
+  run("list-keychains", "-d", "user", "-s", path, ...original)
+  return {
+    // `-A` lets any program read the item: nobody can answer an access prompt in CI.
+    add: (account: string, value: string) => run("add-generic-password", "-A", "-s", service, "-a", account, "-w", value, path),
+    has: (account: string) =>
+      Bun.spawnSync(["/usr/bin/security", "find-generic-password", "-s", service, "-a", account, path]).exitCode === 0,
+    [Symbol.dispose]() {
+      run("list-keychains", "-d", "user", "-s", ...original)
+      run("delete-keychain", path)
+    },
   }
 }
 
-for (const [scenario, title] of Object.entries({
-  "non-default": "revokes and deletes the grant even when its Keychain is not the default",
-  missing: "retains the account pointer when its original Keychain item cannot be read",
-  "interrupted live delete": "resumes logout after the live Keychain item was deleted without revoking again",
-  "interrupted enrollment delete": "clears an interrupted enrolling Keychain record on restart without contacting the issuer",
-  "interrupted retired delete": "resumes logout after a retired Keychain item was deleted without revoking again",
-})) {
-  test.skipIf(process.platform !== "darwin")(
-    title,
-    async () => {
-      const dir = await mkdtemp(join(tmpdir(), "kilo-keychain-"))
-      const abandoned = scenario === "interrupted enrollment delete"
-      const handle = randomUUID()
-      const refresh = "kilo_rt_" + randomBytes(16).toString("base64url") + randomBytes(32).toString("base64url")
-      const signal = AbortSignal.timeout(10_000)
-      let permitted = false
-      let revoked = 0
-      let issuerRequests = 0
-      using issuer = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        async fetch(request) {
-          issuerRequests++
-          if (request.method !== "POST" || new URL(request.url).pathname !== "/revoke")
-            return new Response(null, { status: 404 })
-          const body = new URLSearchParams(await request.text())
-          if (body.get("token") !== refresh || body.get("token_type_hint") !== "refresh_token")
-            return new Response(null, { status: 400 })
-          revoked++
-          return new Response(null, { status: permitted ? 200 : 400 })
-        },
-      })
-      const oauth = client("development", (url, init) => fetch(new URL(new URL(url).pathname, issuer.url), init))
-      try {
-        await withAccountStore(dir, "development", (store) => store.metadata())
-        const dbPath = join(dir, "development.keyring.sqlite")
-        const retiredHandle = randomUUID()
-        const revoking = { phase: "revoking", refresh } as const
-        using retired = scenario === "interrupted retired delete" ? keychainFixture(dir, retiredHandle, revoking) : null
-        using keychain = keychainFixture(dir, handle, abandoned ? { phase: "enrolling", key: "fixture-key" } : revoking)
-        expect(keychain.lookup()).toBe(0)
-        const local: LocalAccount = {
-          run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
-          handle: () => accountMetadata(dir, "development"),
-        }
-        if (scenario === "missing") keychain.remove()
-        if (scenario === "missing" || scenario === "non-default") {
-          await expect(createManagedAccount(local).logout(signal)).rejects.toThrow()
-          expect((await accountMetadata(dir, "development")).handle).toBe(handle)
-          expect(revoked).toBe(scenario === "missing" ? 0 : 1)
-          if (scenario === "missing") return
-          expect(keychain.lookup()).toBe(0)
-        } else {
-          using db = new Database(dbPath)
-          if (retired) db.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 1, 'mac-keychain')", [retiredHandle])
-          const interrupted = retired ? retiredHandle : handle
-          db.run(`CREATE TRIGGER interrupt_delete BEFORE INSERT ON mac_keychain_items
-            WHEN NEW.handle = '${interrupted}' AND NEW.reference IS NULL
-            BEGIN SELECT RAISE(ABORT, 'Interrupted after native deletion'); END`)
-          permitted = true
-          await expect(createManagedAccount(local).logout(signal)).rejects.toThrow()
-          expect((retired ?? keychain).lookup()).toBe(-25300)
-          expect(await accountMetadata(dir, "development")).toMatchObject({ handle, revoking: true })
-          expect(revoked).toBe(abandoned ? 0 : 1)
-          db.run("DROP TRIGGER interrupt_delete")
-          permitted = false
-          const child = Bun.spawn([
-            process.execPath,
-            "-e",
-            `import { createManagedAccount } from ${JSON.stringify(import.meta.resolve("../src/account/managed.ts"))};
-            import { accountMetadata, withAccountStore } from ${JSON.stringify(import.meta.resolve("../src/account/store.ts"))};
-            import { client } from ${JSON.stringify(import.meta.resolve("../src/account/uts.ts"))};
-            const [dir, endpoint] = process.argv.slice(-2);
-            const oauth = client("development", (url, init) => fetch(new URL(new URL(url).pathname, endpoint), init));
-            await createManagedAccount({
-              run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
-              handle: () => accountMetadata(dir, "development"),
-            }).logout(AbortSignal.timeout(5000));`,
-            "--", dir, issuer.url.origin,
-          ], { stdout: "ignore", stderr: "inherit", signal })
-          expect(await child.exited).toBe(0)
-          expect(revoked).toBe(abandoned ? 0 : 1)
-          if (abandoned) expect(issuerRequests).toBe(0)
-          expect((await accountMetadata(dir, "development")).handle).toBeNull()
-          expect(keychain.lookup()).toBe(-25300)
-          return
-        }
-        permitted = true
-        await createManagedAccount(local).logout(signal)
-        expect(revoked).toBe(2)
-        expect((await accountMetadata(dir, "development")).handle).toBeNull()
-        expect(keychain.lookup()).toBe(-25300)
-      } finally {
-        await rm(dir, { recursive: true, force: true })
-      }
+async function fixture(run: (input: {
+  dir: string
+  handle: string
+  refresh: string
+  keychain: ReturnType<typeof searchKeychain>
+  logout(): Promise<void>
+  revoked(): number
+}) => Promise<void>) {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-keychain-"))
+  const handle = randomUUID()
+  const refresh = "kilo_rt_" + randomBytes(16).toString("base64url") + randomBytes(32).toString("base64url")
+  const revocations: string[] = []
+  using issuer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method !== "POST" || new URL(request.url).pathname !== "/revoke") return new Response(null, { status: 404 })
+      const body = new URLSearchParams(await request.text())
+      if (body.get("token") !== refresh || body.get("token_type_hint") !== "refresh_token")
+        return new Response(null, { status: 400 })
+      revocations.push(refresh)
+      return new Response(null, { status: 200 })
     },
-    15_000,
-  )
+  })
+  const oauth = client("development", (url, init) => fetch(new URL(new URL(url).pathname, issuer.url), init))
+  const local: LocalAccount = {
+    run: (work) => withAccountStore(dir, "development", (store) => work(store, oauth)),
+    handle: () => accountMetadata(dir, "development"),
+  }
+  try {
+    await withAccountStore(dir, "development", (store) => store.metadata())
+    {
+      // The account an earlier build published in Keychain custody.
+      using db = new Database(join(dir, "development.keyring.sqlite"))
+      db.run("UPDATE account SET handle = ?, backend = 'mac-keychain' WHERE id = 1", [handle])
+    }
+    using keychain = searchKeychain(dir)
+    await run({
+      dir,
+      handle,
+      refresh,
+      keychain,
+      logout: () => createManagedAccount(local).logout(AbortSignal.timeout(10_000)),
+      revoked: () => revocations.length,
+    })
+  } finally {
+    await drainAccountMaintenance()
+    await rm(dir, { recursive: true, force: true })
+  }
 }
+
+const revoking = (refresh: string): StoredAccountRecord => ({ phase: "revoking", refresh })
+
+test.skipIf(process.platform !== "darwin")(
+  "an unsigned build revokes and deletes a grant a pre-vault build kept in Keychain",
+  () =>
+    fixture(async ({ dir, handle, refresh, keychain, logout, revoked }) => {
+      keychain.add("development:" + handle, JSON.stringify(revoking(refresh)))
+      await logout()
+      expect(revoked()).toBe(1)
+      expect((await accountMetadata(dir, "development")).handle).toBeNull()
+      expect(keychain.has("development:" + handle)).toBe(false)
+      // The unsigned build created no vault key and sealed nothing for a later build to find.
+      expect(keychain.has("development:vault-key")).toBe(false)
+      expect(await readdir(join(dir, "vault")).catch(() => [])).toEqual([])
+    }),
+  15_000,
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "an unsigned build reads and clears a vault record a signed build sealed",
+  () =>
+    fixture(async ({ dir, handle, refresh, keychain, logout, revoked }) => {
+      const key = randomBytes(32).toString("base64url")
+      keychain.add("development:vault-key", key)
+      // What a signed build wrote: the vault key in Keychain, the sealed record beside the account store.
+      const signed = envelope((account) => ({
+        read: async () => (account === "development:vault-key" ? key : undefined),
+        write: async () => {
+          throw new Error("The fixture vault key already exists")
+        },
+        clear: async () => false,
+      }))
+      await signed(dir, "development", handle).write(JSON.stringify(revoking(refresh)))
+      await logout()
+      expect(revoked()).toBe(1)
+      expect((await accountMetadata(dir, "development")).handle).toBeNull()
+      expect(await readdir(join(dir, "vault"))).toEqual([])
+      // The vault key belongs to the environment, not to one record.
+      expect(keychain.has("development:vault-key")).toBe(true)
+    }),
+  15_000,
+)
+
+test.skipIf(process.platform !== "darwin")(
+  "an unsigned build moves a Keychain policy grant to the file store when it rewrites it",
+  () =>
+    fixture(async ({ dir, keychain }) => {
+      const sid = randomUUID()
+      const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+      const path = join(dir, "development.keyring.sqlite")
+      {
+        using db = new Database(path)
+        db.run("INSERT INTO policy_revocations (handle, backend, stored) VALUES (?, 'mac-keychain', 1)", [sid])
+      }
+      keychain.add("development:" + sid, "kilo_rt_" + "A".repeat(65))
+      const policy = { org: randomUUID(), sub: "fixture-subject", sid, refresh, key: "fixture-device-key" }
+      await withAccountStore(dir, "development", (store) => store.rememberPolicy(policy))
+      using db = new Database(path, { readonly: true })
+      expect(db.query("SELECT backend, stored FROM policy_revocations WHERE handle = ?").get(sid)).toEqual({
+        backend: "file",
+        stored: 1,
+      })
+      expect(await readFile(join(dir, "development.secrets", sid + ".json"), "utf8")).toBe(refresh)
+      expect(keychain.has("development:" + sid)).toBe(false)
+    }),
+  15_000,
+)

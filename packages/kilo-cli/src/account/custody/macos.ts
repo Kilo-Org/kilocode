@@ -80,7 +80,9 @@ function status(operation: string, code: number) {
 }
 
 export function removeMatches(remove: () => number, action: string) {
-  for (let code = remove(); code !== missing; code = remove()) status(action, code)
+  const first = remove()
+  for (let code = first; code !== missing; code = remove()) status(action, code)
+  return first !== missing
 }
 
 export function verifyGenerated<Key>(keys: readonly Key[], verify: () => void, remove: (key: Key) => void) {
@@ -133,6 +135,9 @@ function load() {
     CFEqual: { args: ["ptr", "ptr"], returns: "u8" },
   }).symbols
   const os = dlopen(security, {
+    SecCodeCopySelf: { args: ["u32", "ptr"], returns: "i32" },
+    SecRequirementCreateWithString: { args: ["ptr", "u32", "ptr"], returns: "i32" },
+    SecCodeCheckValidity: { args: ["u64", "u32", "u64"], returns: "i32" },
     SecKeychainOpen: { args: ["cstring", "ptr"], returns: "i32" },
     SecKeychainGetStatus: { args: ["ptr", "ptr"], returns: "i32" },
     SecKeychainGetUserInteractionAllowed: { args: ["ptr"], returns: "i32" },
@@ -169,7 +174,44 @@ function load() {
 
 let library: ReturnType<typeof load> | undefined
 
-export function openMacKeychain(path: string): MacKeychain<Ref> {
+// Keychain ACLs trust a designated requirement. Only the Developer ID release keeps the same requirement across
+// updates; ad-hoc and unsigned builds get a new one per build, so every Keychain read would prompt again.
+const designated =
+  'identifier "ai.kilo.cli.v2" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "Z5788K4JT7"'
+
+export function hasStableCliSignature(): boolean {
+  const { cf, os } = (library ??= load())
+  using stack = new DisposableStack()
+  const keep = (ref: Ref | null, description: string) => {
+    if (!ref) throw new Error("Kilo macOS could not inspect " + description)
+    stack.defer(() => cf.CFRelease(ref))
+    return ref
+  }
+  const check = (code: number) => {
+    if (code === -67062 || code === -67050) return false // errSecCSUnsigned or errSecCSReqFailed
+    if (code !== 0) throw new Error("Kilo macOS code signature verification failed (OSStatus " + code + ")")
+    return true
+  }
+  const code = new BigUint64Array(1)
+  if (!check(os.SecCodeCopySelf(0, code))) return false
+  const self = BigInt(keep(code[0] ?? 0n, "the running CLI"))
+  const source = keep(
+    cf.CFStringCreateWithCString(null, Buffer.from(designated + "\0"), utf8),
+    "the signature requirement",
+  )
+  const requirement = new BigUint64Array(1)
+  status("compile the code signature requirement", os.SecRequirementCreateWithString(source, 0, requirement))
+  const compiled = BigInt(keep(requirement[0] ?? 0n, "the compiled signature requirement"))
+  return check(os.SecCodeCheckValidity(self, 1 << 29, compiled)) // kSecCSNoNetworkAccess
+}
+
+export type MacPasswords = {
+  read(name: string, min: number, max?: number): string | undefined
+  add(name: string, value: string): void
+  delete(name: string): boolean
+}
+
+export function openMacKeychain(path: string): MacKeychain<Ref> & { passwords(service: string): MacPasswords } {
   if (!isAbsolute(path)) throw new Error("Kilo macOS Keychain path must be absolute")
   const uid = userInfo().uid
   const { sys, cf, os, yes, no, dictKeys, dictValues, array, attr } = (library ??= load())
@@ -264,10 +306,44 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
     if (!key) throw new Error("Kilo macOS Keychain returned an invalid device key reference")
     return key
   }
-  function credential(stack: DisposableStack, name: string): [Ref, Ref][] {
-    return [[attr.class, attr.password], [attr.service, string(stack, "ai.kilo.cli.v2.uts.refresh")], [attr.account, string(stack, name)]]
+  // Generic passwords go through SecItem with prompts disabled: a missing ACL grant fails with
+  // errSecInteractionNotAllowed instead of a modal that blocks the calling thread.
+  function passwords(service: string): MacPasswords {
+    function item(stack: DisposableStack, name: string): [Ref, Ref][] {
+      return [[attr.class, attr.password], [attr.service, string(stack, service)], [attr.account, string(stack, name)]]
+    }
+    return {
+      read(name, min, max = min) {
+        return noninteractive(() => {
+          using stack = new DisposableStack()
+          const found = lookup(stack, dict(stack, [...item(stack, name), search(stack), [attr.data, yes]]), "read a credential")
+          return found ? new TextDecoder("utf-8", { fatal: true }).decode(view(found, min, max)) : undefined
+        })
+      },
+      add(name, value) {
+        noninteractive(() => {
+          using stack = new DisposableStack()
+          const bytes = Buffer.from(value)
+          try {
+            const query = dict(stack, [...item(stack, name), [attr.addTo, keychain(stack)], [attr.value, data(stack, bytes)]])
+            status("store a credential", os.SecItemAdd(query, null))
+          } finally {
+            bytes.fill(0)
+          }
+        })
+      },
+      delete(name) {
+        return noninteractive(() => {
+          using stack = new DisposableStack()
+          const query = dict(stack, [...item(stack, name), search(stack), [attr.limit, attr.all]])
+          return removeMatches(() => os.SecItemDelete(query), "delete a credential")
+        })
+      },
+    }
   }
+  const refresh = passwords("ai.kilo.cli.v2.uts.refresh")
   return {
+    passwords,
     create(name, extractable, verify) {
       mutate(() => {
         using stack = new DisposableStack()
@@ -349,37 +425,19 @@ export function openMacKeychain(path: string): MacKeychain<Ref> {
         }
       })
     },
-    readRefresh(name) {
-      return noninteractive(() => {
-        using stack = new DisposableStack()
-        const query = dict(stack, [...credential(stack, name), search(stack), [attr.data, yes]])
-        const token = lookup(stack, query, "read the refresh token")
-        return token ? new TextDecoder("utf-8", { fatal: true }).decode(view(token, 73)) : undefined
-      })
-    },
-    writeRefresh(name, token) {
-      noninteractive(() => {
-        using stack = new DisposableStack()
-        const bytes = Buffer.from(token)
-        try {
-          const query = dict(stack, [...credential(stack, name), [attr.addTo, keychain(stack)], [attr.value, data(stack, bytes)]])
-          status("store the refresh token", os.SecItemAdd(query, null))
-        } finally {
-          bytes.fill(0)
-        }
-      })
-    },
+    readRefresh: (name) => refresh.read(name, 73),
+    writeRefresh: (name, token) => refresh.add(name, token),
     deleteRefresh(name) {
-      noninteractive(() => {
-        using stack = new DisposableStack()
-        const query = dict(stack, [...credential(stack, name), search(stack), [attr.limit, attr.all]])
-        removeMatches(() => os.SecItemDelete(query), "delete the refresh token")
-      })
+      refresh.delete(name)
     },
   }
 }
 
 // The default Keychain can change. All production lookups target the same user login file.
-export function macBackend(path = join(userInfo().homedir, "Library", "Keychains", "login.keychain-db")): NativeBackend {
+export function loginKeychain() {
+  return join(userInfo().homedir, "Library", "Keychains", "login.keychain-db")
+}
+
+export function macBackend(path = loginKeychain()): NativeBackend {
   return macKeychain(openMacKeychain(path))
 }

@@ -1248,6 +1248,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Behold økter i (dager)",
   "settings.autoCleanup.defaultRetention.description":
     "Hvor lenge økthistorikk beholdes før automatisk opprydding sletter den.",
+  "settings.autoCleanup.defaultRetention.invalid": "Skriv inn et helt antall dager fra 1 til {{max}}.",
   "settings.autoCleanup.lastRun.title": "Siste opprydding",
   "settings.autoCleanup.lastRun.never": "Aldri kjørt",
   "settings.autoCleanup.result":

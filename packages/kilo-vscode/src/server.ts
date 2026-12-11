@@ -17,6 +17,8 @@ const TIMEOUT = 60_000
 const OUTPUT_LIMIT = 4096
 const RETRY = 10_000
 const IDENTITY = 5_000
+/** A started server is probed this often; `failures` unanswered probes in a row mean it is blocked. */
+const HEALTH = { interval: 15_000, timeout: 5_000, failures: 3 }
 /** Attempts per printed URL: a transient failure must not discard the line the server just printed. */
 const VERIFY_ATTEMPTS = 2
 const VERIFY_RETRY = 500
@@ -356,7 +358,10 @@ export function manager(input: {
   onError?: (error: Error) => void
   onStart?: (server: Server) => void
   onStop?: () => void
+  /** Called before a server that stopped answering its health probes is replaced. */
+  onUnresponsive?: () => void
   retry?: number
+  health?: { interval: number; timeout: number; failures: number }
 }) {
   const state: { current?: Promise<Server>; status: ServerStatus; failed: boolean } = {
     status: "idle",
@@ -397,6 +402,7 @@ export function manager(input: {
         if (state.current !== promise) return
         setStatus("ready")
         input.onStart?.(server)
+        watch(server, promise)
       },
       (error: Error) => {
         if (!state.failed) input.onError?.(error)
@@ -413,7 +419,36 @@ export function manager(input: {
     )
     return promise
   }
-  return {
+  // A server whose event loop is blocked keeps its process and port but answers nothing, so every webview request
+  // would hang until its own timeout. Probe the server and replace it after a few unanswered probes in a row.
+  const watch = (server: Server, promise: Promise<Server>) => {
+    const health = input.health ?? HEALTH
+    const schedule = (missed: number) => {
+      const timer = setTimeout(async () => {
+        if (state.current !== promise) return
+        const alive = await answers(server, health.timeout)
+        if (state.current !== promise) return
+        const next = alive ? 0 : missed + 1
+        if (next < health.failures) return schedule(next)
+        try {
+          input.onUnresponsive?.()
+        } catch (error) {
+          // The notification is advisory; the replacement must happen regardless.
+          try {
+            input.log?.(`Kilo server unresponsive callback failed: ${error instanceof Error ? error.message : String(error)}\n`)
+          } catch (logError) {
+            console.error("[Kilo] Failed to log unresponsive server callback error:", logError)
+          }
+        } finally {
+          void api.stop()
+          void api.get().catch(() => undefined)
+        }
+      }, health.interval)
+      timer.unref()
+    }
+    schedule(0)
+  }
+  const api = {
     get() {
       state.current ??= boot()
       return state.current
@@ -442,9 +477,20 @@ export function manager(input: {
       )
     },
   }
+  return api
 }
 
 export type Manager = ReturnType<typeof manager>
+
+/** Whether the server answers `/api/info` at all within `timeout`; any status counts as alive. */
+async function answers(server: Server, timeout: number) {
+  const response = await local(new URL("/api/info", server.url), {
+    headers: { authorization: server.authorization },
+    signal: AbortSignal.timeout(timeout),
+  }).catch(() => undefined)
+  await response?.body?.cancel().catch(() => undefined)
+  return response !== undefined
+}
 
 function url(line: string) {
   const value = json(line)

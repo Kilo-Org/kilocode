@@ -1218,6 +1218,7 @@ export const dict = {
     "حذف سجل الجلسات القديم تلقائيًا بعد عدد ثابت من الأيام، عبر جميع المشاريع وكل عميل Kilo على هذا الجهاز، وليس هذه النافذة فقط. لا يتم حذف الجلسات قيد التشغيل حاليًا، ولا الجلسات ذات التفرعات الحديثة أبدًا. الحذف نهائي.",
   "settings.autoCleanup.defaultRetention.title": "الاحتفاظ بالجلسات (أيام)",
   "settings.autoCleanup.defaultRetention.description": "مدة الاحتفاظ بسجل الجلسات قبل أن يحذفه التنظيف التلقائي.",
+  "settings.autoCleanup.defaultRetention.invalid": "أدخل عددًا صحيحًا من الأيام من 1 إلى {{max}}.",
   "settings.autoCleanup.lastRun.title": "التنظيف الأخير",
   "settings.autoCleanup.lastRun.never": "لم يُشغّل أبدًا",
   "settings.autoCleanup.result":

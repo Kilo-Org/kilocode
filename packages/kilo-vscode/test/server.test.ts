@@ -247,6 +247,72 @@ test("manager reports every started and stopped server", async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }, 10_000)
 
+test("manager replaces a server that stops answering its health probes", async () => {
+  // Answers `requests` requests (the two identity probes of `start`, then health probes), then never again, like a
+  // server whose event loop is blocked.
+  const script = (requests: number) => `
+    const http = require("node:http")
+    ${CREDENTIAL}
+    let answered = 0
+    const server = http.createServer((request, response) => {
+      if (answered >= ${requests}) return
+      answered++
+      if (request.headers.authorization !== authorization) {
+        response.writeHead(401, { "content-type": "application/json" })
+        return response.end(JSON.stringify({ _tag: "UnauthorizedError" }))
+      }
+      response.setHeader("content-type", "application/json")
+      response.end(JSON.stringify({ version: "test", pid: process.pid }))
+    })
+    server.listen(0, "127.0.0.1", () => {
+      console.log(JSON.stringify({ url: "http://127.0.0.1:" + server.address().port }))
+    })
+    process.stdin.resume()
+    process.stdin.on("end", () => process.exit(0))
+  `
+  // The first server blocks; its replacement keeps answering.
+  const scripts = [script(2)]
+  const urls: string[] = []
+  const replaced = Promise.withResolvers<void>()
+  const unresponsive: number[] = []
+  const logs: string[] = []
+  const server = manager({
+    command: () => ({ cmd: process.execPath, args: ["-e", scripts.shift() ?? script(Number.MAX_SAFE_INTEGER)], env: {} }),
+    // Not a directory this test removes: Windows cannot remove the working directory of a process still exiting.
+    cwd: tmpdir(),
+    env: process.env,
+    health: { interval: 20, timeout: 100, failures: 3 },
+    log: (text) => logs.push(text),
+    onUnresponsive: () => {
+      unresponsive.push(urls.length)
+      throw new Error("fixture notification failure")
+    },
+    onStart: (value) => {
+      urls.push(value.url)
+      if (urls.length === 2) replaced.resolve()
+    },
+  })
+  const first = await server.get()
+  const exited = Promise.withResolvers<void>()
+  first.process.once("exit", () => exited.resolve())
+  await replaced.promise
+  const second = await server.get()
+  const closed = Promise.withResolvers<void>()
+  second.process.once("exit", () => closed.resolve())
+  try {
+    // A throwing notification is logged and does not stop the replacement.
+    expect(unresponsive).toEqual([1])
+    expect(logs.some((line) => line.includes("fixture notification failure"))).toBe(true)
+    expect(second).not.toBe(first)
+    expect(second.url).not.toBe(first.url)
+    // The blocked server is stopped, not left running beside its replacement.
+    await exited.promise
+  } finally {
+    await server.stop()
+    await closed.promise
+  }
+}, 15_000)
+
 test("start gives the child only the operator token issuer selector", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "kilo-vscode-env-selector-"))
   const marker = path.join(root, "child-selector")

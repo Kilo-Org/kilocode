@@ -5,7 +5,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { Session } from "@opencode/schema/session"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Context, Effect, Option, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
@@ -18,6 +18,10 @@ import { GatewayIdentity } from "./identity.js"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 import {
+  ACCOUNT_CHANGED,
+  CATALOG_FRESHNESS_MS,
+  CATALOG_RETRY_MS,
+  UPSTREAM_REQUEST_HEADERS,
   authStatus,
   beginManagedAuthorization,
   claimCatalogPublication,
@@ -30,6 +34,7 @@ import {
   mintManagedGateway,
   personalAllowed,
   snapshotStatus,
+  transient,
   type ManagedAccountController,
 } from "./managed-helpers"
 
@@ -55,16 +60,6 @@ const providerID = Provider.ID.make("kilo")
 // method, so a client that knows only the device method keeps working.
 const deviceMethodID = IntegrationMethodID.make("device")
 const loopbackMethodID = IntegrationMethodID.make("loopback")
-// Upstream OpenCode request identity. The Gateway attributes through the X-KILOCODE-* headers, so these are removed at
-// the last boundary and replaced by the Kilo request identity.
-const UPSTREAM_REQUEST_HEADERS = [
-  "x-opencode-session-id",
-  "x-opencode-parent-session-id",
-  "x-opencode-project",
-  "x-opencode-session",
-  "x-opencode-client",
-]
-
 export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccountController>()(
   "@kilocode/kilo-plugin/ManagedAccount",
 ) {}
@@ -79,6 +74,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
   effect: Effect.fn(function* (ctx) {
     const account = yield* ManagedAccount
     const global = yield* Global.Service
+    const scope = yield* Scope.Scope
     const legacyPresent = account.legacyAccountPresent ?? Effect.succeed(false)
 
     const readStatus = Effect.tryPromise({
@@ -123,19 +119,26 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           ),
         )
       : undefined
+    // `identity` is who inference bills. A driver without a snapshot identity (a test fake) falls back to the
+    // version, which fences on every store write as before.
     const readStatusWithOrg = Effect.gen(function* () {
       if (readSnapshot) {
         const snap = yield* readSnapshot
-        return { status: snapshotStatus(snap), organizationID: snap.organizationID }
+        return {
+          status: snapshotStatus(snap),
+          organizationID: snap.organizationID,
+          identity: snap.state === "signed_in" ? (snap.identity ?? snap.version) : undefined,
+        }
       }
       const status = yield* readStatus
       if (status.state !== "signed_in" || status.version === undefined)
-        return { status, organizationID: null as string | null }
+        return { status, organizationID: null as string | null, identity: undefined }
       const organizationID = yield* readOrganization
       const again = yield* readStatus
-      if (again.state === "signed_in" && again.version === status.version) return { status, organizationID }
-      if (again.state !== "signed_in") return { status: again, organizationID: null as string | null }
-      return { status: again, organizationID: yield* readOrganization }
+      if (again.state === "signed_in" && again.version === status.version)
+        return { status, organizationID, identity: status.version }
+      if (again.state !== "signed_in") return { status: again, organizationID: null as string | null, identity: undefined }
+      return { status: again, organizationID: yield* readOrganization, identity: again.version }
     })
 
     // A signed-in personal selection (`organizationID === null`) is usable only while the issuer context
@@ -174,6 +177,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     type Catalog =
       | {
           version: string
+          identity: string
           organizationID: string | null
           models: readonly KiloModels.Model[]
           images: readonly KiloModels.Model[]
@@ -181,7 +185,8 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         }
       | { failure: KiloGatewayRpc.CatalogFailure; remedy?: string }
     let catalog: Catalog | undefined
-    let pending: { version: string; organizationID: string | null; result: Promise<Catalog> } | undefined
+    let pending: { identity: string; result: Promise<Catalog> } | undefined
+    let retryAt = 0
     // The last signed-in generation this owner settled on; synchronous consumers (custom routers) read it
     // instead of minting or hitting the store on the request path.
     let snapshot: { version: string; organizationID: string | null } | undefined
@@ -203,13 +208,18 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           : undefined,
       )
 
-    // A successful catalog is re-read after this long even for the same account version, so a receiver that was
-    // briefly unreachable or returned an empty payload can recover without a sign-out.
-    const CATALOG_FRESHNESS_MS = 5 * 60_000
-
-    const loadCatalog = async (version: string, organizationID: string | null): Promise<Catalog> => {
-      const loaded = await loadManagedCatalog(account, baseURL, headers, version)
-      return "failure" in loaded ? loaded : { version, organizationID, ...loaded, fetchedAt: Date.now() }
+    const loadCatalog = async (version: string, identity: string, organizationID: string | null): Promise<Catalog> => {
+      const first = await loadManagedCatalog(account, baseURL, headers, version)
+      if (!("failure" in first) || !transient(first.failure))
+        return "failure" in first ? first : { version, identity, organizationID, ...first, fetchedAt: Date.now() }
+      // Mint the retry under the live version: the store may have rewritten the same account meanwhile. Another
+      // identity (even one that switched back since) keeps the first failure, so its models never land under this one.
+      const live = await Effect.runPromise(readStatusWithOrg)
+      if (live.identity !== identity || live.status.state !== "signed_in" || live.status.version === undefined)
+        return first
+      const next = live.status.version
+      const loaded = await loadManagedCatalog(account, baseURL, headers, next)
+      return "failure" in loaded ? loaded : { version: next, identity, organizationID, ...loaded, fetchedAt: Date.now() }
     }
 
     // The settled-empty paths of the catalog owner, kept out of `refreshCatalog` so its decision shape stays
@@ -254,51 +264,85 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
         return found
       })
 
+    // One shared load per identity. The result settles only if the same identity is still signed in; a failed
+    // refresh never replaces a catalog that identity already has.
+    const loadFor = Effect.fnUntraced(function* (version: string, identity: string, organizationID: string | null) {
+      const wanted =
+        pending?.identity === identity
+          ? pending
+          : {
+              identity,
+              result: loadCatalog(version, identity, organizationID).catch(
+                (): Catalog => ({ failure: { kind: "network" } }),
+              ),
+            }
+      pending = wanted
+      // A load that fails here must not stay pending, or the warm catalog would never revalidate again. An interrupted
+      // caller (a foreground timeout) leaves it pending, so the next caller joins the same request.
+      const settle = Effect.gen(function* () {
+        const result = yield* Effect.promise(() => wanted.result)
+        if (pending !== wanted) return catalog
+        const current = yield* readStatusWithOrg
+        const flags = yield* readFlags
+        if (pending !== wanted) return catalog
+        pending = undefined
+        if (
+          current.status.state !== "signed_in" ||
+          current.status.version === undefined ||
+          current.identity !== identity ||
+          !(yield* usablePersonal(current.status.version, organizationID))
+        ) {
+          catalog = undefined
+          publish(undefined)
+          yield* ctx.provider.reload()
+          return undefined
+        }
+        // A transient refresh failure keeps the warm catalog; a refusal or a malformed answer replaces it.
+        if (
+          "failure" in result &&
+          transient(result.failure) &&
+          catalog &&
+          "identity" in catalog &&
+          catalog.identity === identity
+        ) {
+          retryAt = Date.now() + CATALOG_RETRY_MS
+          return catalog
+        }
+        hideTraining = flags.hide
+        imageGeneration = flags.images
+        catalog = "failure" in result ? result : { ...result, version: current.status.version }
+        publish(catalog)
+        yield* ctx.provider.reload()
+        return catalog
+      })
+      return yield* settle.pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (pending === wanted && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) pending = undefined
+          }),
+        ),
+      )
+    })
+
     const refreshCatalog = Effect.fnUntraced(function* () {
-      const { status, organizationID } = yield* readStatusWithOrg
-      if (status.state !== "signed_in" || status.version === undefined) return yield* dropCatalog
+      const { status, organizationID, identity } = yield* readStatusWithOrg
+      if (status.state !== "signed_in" || status.version === undefined || identity === undefined)
+        return yield* dropCatalog
       const version = status.version
       // Locked or org-only personal: no catalog, no inference snapshot, until the required organization is
       // selected. The failure carries the remedy so `models` and `catalog.status` can say what to do.
       if (!(yield* usablePersonal(version, organizationID))) return yield* blockCatalog
       snapshot = { version, organizationID }
-      if (
-        catalog &&
-        "version" in catalog &&
-        catalog.version === version &&
-        catalog.organizationID === organizationID &&
-        Date.now() - catalog.fetchedAt < CATALOG_FRESHNESS_MS
-      ) {
-        return yield* reuseFresh(catalog)
-      }
-      const wanted =
-        pending?.version === version && pending.organizationID === organizationID
-          ? pending
-          : { version, organizationID, result: loadCatalog(version, organizationID) }
-      pending = wanted
-      const result = yield* Effect.promise(() => wanted.result)
-      if (pending !== wanted) return catalog
-      const current = yield* readStatusWithOrg
-      const flags = yield* readFlags
-      if (pending !== wanted) return catalog
-      pending = undefined
-      if (
-        current.status.state !== "signed_in" ||
-        current.status.version !== version ||
-        current.organizationID !== organizationID ||
-        !(yield* usablePersonal(version, organizationID))
-      ) {
-        catalog = undefined
-        publish(undefined)
-        yield* ctx.provider.reload()
-        return undefined
-      }
-      hideTraining = flags.hide
-      imageGeneration = flags.images
-      catalog = result
-      publish(result)
-      yield* ctx.provider.reload()
-      return result
+      if (!catalog || !("identity" in catalog) || catalog.identity !== identity)
+        return yield* loadFor(version, identity, organizationID)
+      // A store rewrite of the same identity (token refresh, policy cache, another window) moves only the version
+      // the next mint must name; the models and their identity stamps stay.
+      if (catalog.version !== version) catalog = { ...catalog, version }
+      const now = Date.now()
+      // Stale: answer from the warm catalog now and revalidate behind it.
+      if (now - catalog.fetchedAt >= CATALOG_FRESHNESS_MS && now >= retryAt && !pending)
+        yield* Effect.forkIn(loadFor(version, identity, organizationID), scope)
+      return yield* reuseFresh(catalog)
     })
 
     const discover = yield* Effect.cachedWithTTL(
@@ -352,8 +396,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           headers,
         },
         models: [
-          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.version)),
-          ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.version)),
+          // The send boundary compares this stamp with the live identity, never with the store version.
+          ...models.map((model) => toModelInfo(model, baseURL, headers, true, current.identity)),
+          ...images.map((model) => toImageModelInfo(model, baseURL, headers, current.identity)),
         ],
       })
     })
@@ -375,10 +420,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           const current = yield* refreshCatalog()
           const rules = yield* privacy
           if (!current || "failure" in current) throw new Error("The Kilo Gateway catalog is unavailable.")
-          // The turn was prepared under one account version; a replacement account must never receive it.
-          const accountVersion = input.accountVersion
-          if (accountVersion === undefined || current.version !== accountVersion)
-            throw new Error("The Kilo account changed before inference.")
+          // The model carries the identity it was published for (the `accountVersion` setting). A store rewrite of
+          // the same account and organization keeps that identity; another account or organization never gets the turn.
+          const prepared = input.accountVersion
+          if (prepared === undefined || current.identity !== prepared) throw new Error(ACCOUNT_CHANGED)
           // Validate the model that will actually receive the prompt: config can override the provider model id, and an
           // alias resolves to its catalog model before this point.
           if (
@@ -422,10 +467,23 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
           ))
             authorization.headers.set(name, value)
           if (session) authorization.headers.set("x-kilo-session", session)
-          const refusal = yield* Effect.tryPromise((signal) =>
-            account.authorizeGateway(accountVersion, authorization, signal),
-          ).pipe(Effect.orDie)
-          if (catalog !== current) throw new Error("The Kilo account catalog changed before inference.")
+          const authorize = (version: string) =>
+            Effect.tryPromise((signal) => account.authorizeGateway(version, authorization, signal))
+          const refusal = yield* authorize(current.version).pipe(
+            // The store can rewrite the same identity between the catalog read and the mint: mint once more under
+            // the live version. Any other refusal stands.
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                const next = yield* refreshCatalog()
+                if (!next || !("identity" in next) || next.identity !== prepared) throw new Error(ACCOUNT_CHANGED)
+                if (next.version === current.version) return yield* Effect.fail(error)
+                return yield* authorize(next.version)
+              }),
+            ),
+            Effect.orDie,
+          )
+          const settled = catalog
+          if (!settled || !("identity" in settled) || settled.identity !== prepared) throw new Error(ACCOUNT_CHANGED)
           return {
             request,
             headers: authorization.headers,

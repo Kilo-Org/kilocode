@@ -217,8 +217,9 @@ describe("Agent Manager orchestration domain", () => {
     state.addSession("ses_target", managed.id)
     const get = mock(async () => info("ses_target", fs.realpathSync(worktree), "Target"))
     const delivered = mock(async () => undefined)
+    const switchModel = mock(async () => undefined)
     const client = {
-      session: { get, prompt: delivered },
+      session: { get, prompt: delivered, switchModel },
       permission: { request: { list: mock(async ({ location }: { location: { directory: string } }) => empty(location.directory)) } },
       form: { list: mock(async ({ location }: { location: { directory: string } }) => empty(location.directory)) },
     } as unknown as OpenCodeClient
@@ -226,7 +227,80 @@ describe("Agent Manager orchestration domain", () => {
     await prompt({ client, root, state, sessionID: "ses_target", text: "Continue" })
 
     expect(get).toHaveBeenCalledWith({ sessionID: "ses_target" })
+    expect(switchModel).not.toHaveBeenCalled()
     expect(delivered).toHaveBeenCalledWith({ sessionID: "ses_target", text: "Continue" })
+  })
+
+  it("awaits switchModel with explicit default or custom variant before prompting", async () => {
+    const managed = state.addWorktree({ branch: "fix/model", path: worktree, parentBranch: "main" })
+    state.addSession("ses_model", managed.id)
+    const calls: string[] = []
+    let started = Promise.withResolvers<void>()
+    let gate = Promise.withResolvers<void>()
+    const switchModel = mock(async () => {
+      calls.push("switchModel:start")
+      started.resolve()
+      await gate.promise
+      calls.push("switchModel:done")
+    })
+    const delivered = mock(async () => {
+      calls.push("prompt")
+    })
+    const client = {
+      session: {
+        get: mock(async () => info("ses_model", fs.realpathSync(worktree), "Model")),
+        switchModel,
+        prompt: delivered,
+      },
+      permission: { request: { list: mock(async ({ location }: { location: { directory: string } }) => empty(location.directory)) } },
+      form: { list: mock(async ({ location }: { location: { directory: string } }) => empty(location.directory)) },
+    } as unknown as OpenCodeClient
+
+    const first = prompt({
+      client,
+      root,
+      state,
+      sessionID: "ses_model",
+      text: "Update from base",
+      model: { providerID: "kilo", modelID: "claude-sonnet" },
+    })
+    await started.promise
+    await Promise.resolve()
+    expect(delivered).not.toHaveBeenCalled()
+    gate.resolve()
+    await first
+
+    expect(calls).toEqual(["switchModel:start", "switchModel:done", "prompt"])
+    expect(switchModel).toHaveBeenCalledWith({
+      sessionID: "ses_model",
+      model: { id: "claude-sonnet", providerID: "kilo", variant: "default" },
+    })
+    expect(delivered).toHaveBeenCalledWith({ sessionID: "ses_model", text: "Update from base" })
+
+    calls.length = 0
+    started = Promise.withResolvers<void>()
+    gate = Promise.withResolvers<void>()
+    const second = prompt({
+      client,
+      root,
+      state,
+      sessionID: "ses_model",
+      text: "Update with effort",
+      model: { providerID: "kilo", modelID: "claude-sonnet" },
+      variant: "high",
+    })
+    await started.promise
+    await Promise.resolve()
+    expect(delivered).toHaveBeenCalledTimes(1)
+    gate.resolve()
+    await second
+
+    expect(calls).toEqual(["switchModel:start", "switchModel:done", "prompt"])
+    expect(switchModel).toHaveBeenLastCalledWith({
+      sessionID: "ses_model",
+      model: { id: "claude-sonnet", providerID: "kilo", variant: "high" },
+    })
+    expect(delivered).toHaveBeenLastCalledWith({ sessionID: "ses_model", text: "Update with effort" })
   })
 
   it("lets the backend assign a message ID so peer prompts are never scoped out", async () => {

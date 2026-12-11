@@ -34,6 +34,7 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.terminal-activity",
     "kilocode.background-jobs",
     "kilocode.session-drain",
+    "kilocode.retention",
     "kilocode.session-sync",
     "kilocode.recall",
     "kilocode.indexing",

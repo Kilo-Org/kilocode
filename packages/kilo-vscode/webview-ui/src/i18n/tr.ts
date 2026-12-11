@@ -1204,6 +1204,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Oturumları saklama süresi (gün)",
   "settings.autoCleanup.defaultRetention.description":
     "Otomatik temizlik, oturum geçmişini silmeden önce ne kadar süreyle saklanır.",
+  "settings.autoCleanup.defaultRetention.invalid": "1 ile {{max}} arasında tam sayı olarak gün sayısı girin.",
   "settings.autoCleanup.lastRun.title": "Son temizlik",
   "settings.autoCleanup.lastRun.never": "Hiç çalıştırılmadı",
   "settings.autoCleanup.result":

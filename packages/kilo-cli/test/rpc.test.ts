@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode } from "@opencode/client"
+import { Database } from "@opencode/core/database/database"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { KiloRetentionRpc } from "@opencode/schema/kilocode/retention"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
 import { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
 import { createEmbeddedRoutes } from "@opencode/server/routes"
+import { sql } from "drizzle-orm"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
@@ -23,6 +26,7 @@ const boot =
       backend: ReturnType<typeof fixture>,
       activate: (directory: string) => Promise<void>,
     ) => Promise<void>,
+    retention?: KiloRetentionRpc.Status["policy"],
   ) =>
   async () => {
     using backend = fixture()
@@ -43,6 +47,7 @@ const boot =
     const previous = Object.fromEntries(Object.keys(variables).map((key) => [key, process.env[key]]))
     apply(variables)
     try {
+      if (retention) await Bun.write(path.join(directory, "kilo2.json"), JSON.stringify({ retention }))
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -69,9 +74,8 @@ const boot =
               ),
             })
             yield* loadPlugins(context, directory)
-            yield* Effect.promise(() =>
-              body(gateway(client, directory), backend, (dir) => Effect.runPromise(loadPlugins(context, dir))),
-            )
+            const rpc = gateway(client, directory, Context.get(context, Database.Service).db)
+            yield* Effect.promise(() => body(rpc, backend, (dir) => Effect.runPromise(loadPlugins(context, dir))))
           }),
         ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
       )
@@ -88,15 +92,115 @@ function apply(variables: Record<string, string | undefined>) {
   })
 }
 
-function gateway(client: ReturnType<typeof OpenCode.make>, directory: string) {
+function gateway(client: ReturnType<typeof OpenCode.make>, directory: string, db: Database.Interface["db"]) {
   return {
     client,
+    db,
     rpc: client.rpc(KiloGatewayRpc.Definition),
     sync: client.rpc(KiloSessionSyncRpc.Definition),
     options: { location: { directory } },
     usage: client.rpc(ProviderUsage.Definition),
   }
 }
+
+test(
+  "forcing cleanup cannot enable retention on a fresh store",
+  boot(async ({ client, options }) => {
+    const rpc = client.rpc(KiloRetentionRpc.Definition)
+    expect(await rpc.run({ force: true }, options)).toEqual({ policy: { enabled: false, maxAgeDays: 30 } })
+    expect(await rpc.cancel({}, options)).toEqual({ requested: false })
+  }),
+  30_000,
+)
+
+test(
+  "a project's config cannot enable cleanup in its own Location",
+  boot(async ({ client, db, options }, _backend, activate) => {
+    const directory = path.join(options.location.directory, "project")
+    await mkdir(directory)
+    const policy = JSON.stringify({ retention: { enabled: true, maxAgeDays: 1 } })
+    await Bun.write(path.join(directory, "kilo2.json"), policy)
+    await Bun.write(path.join(directory, "kilo2.jsonc"), policy)
+    await activate(directory)
+    const location = { location: { directory } }
+    const session = await client.session.create(location)
+    const old = Date.now() - 90 * 86_400_000
+    await Effect.runPromise(
+      db.run(sql`UPDATE session_v2 SET time_created = ${old}, time_updated = ${old} WHERE id = ${session.id}`),
+    )
+    const rpc = client.rpc(KiloRetentionRpc.Definition)
+    expect(await rpc.run({ force: true }, location)).toEqual({ policy: { enabled: false, maxAgeDays: 30 } })
+    expect((await client.session.list()).data.map((row) => row.id)).toEqual([session.id])
+  }),
+  30_000,
+)
+
+test(
+  "global opt-out and longer retention take effect with the file watcher disabled",
+  boot(
+    async ({ client, db, options }) => {
+      const rpc = client.rpc(KiloRetentionRpc.Definition)
+      const session = await client.session.create(options)
+      const old = Date.now() - 3 * 86_400_000
+      await Effect.runPromise(
+        db.run(sql`UPDATE session_v2 SET time_created = ${old}, time_updated = ${old}
+        WHERE id = ${session.id}`),
+      )
+      expect((await rpc.status({}, options)).policy).toEqual({ enabled: true, maxAgeDays: 2 })
+
+      const file = path.join(options.location.directory, "kilo2.jsonc")
+      await Bun.write(file, '{ // keep longer\n"retention": {"maxAgeDays": 90,}, }')
+      const extended = await rpc.run({ force: true }, options)
+      expect(extended.policy).toEqual({ enabled: true, maxAgeDays: 90 })
+      expect(extended.last?.deleted).toBe(0)
+
+      for (const text of [
+        '{"retention": {"enabled": false}}',
+        '{"retention": {"enabled": false, "maxAgeDays": "90"}}',
+        '{"retention": {"enabled": false',
+      ]) {
+        await Bun.write(file, text)
+        const status = await rpc.run({ force: true }, options)
+        expect(status.policy.enabled).toBe(false)
+        expect(status.last).toEqual(extended.last)
+      }
+      expect((await client.session.list()).data.map((row) => row.id)).toEqual([session.id])
+    },
+    { enabled: true, maxAgeDays: 2 },
+  ),
+  30_000,
+)
+
+test(
+  "retention deletes expired sessions, protects claimed and recent sessions, and spaces unforced runs",
+  boot(
+    async ({ client, db, options }) => {
+      const rpc = client.rpc(KiloRetentionRpc.Definition)
+      const expired = await client.session.create(options)
+      const claimed = await client.session.create(options)
+      const recent = await client.session.create(options)
+      const remaining = async () => (await client.session.list()).data.map((session) => session.id).sort()
+      // Backdate two sessions and give one a durable execution claim in the host's private database.
+      const old = Date.now() - 3 * 86_400_000
+      await Effect.runPromise(
+        db.run(sql`UPDATE session_v2 SET time_created = ${old}, time_updated = ${old},
+      time_suspended = CASE WHEN id = ${claimed.id} THEN ${old} END WHERE id IN (${expired.id}, ${claimed.id})`),
+      )
+
+      const first = await rpc.run({}, options)
+      expect(first.last).toMatchObject({ scanned: 3, deleted: 1, skippedActive: 1, failed: 0 })
+      expect(await remaining()).toEqual([claimed.id, recent.id].sort())
+
+      await Effect.runPromise(db.run(sql`UPDATE session_v2 SET time_suspended = NULL WHERE id = ${claimed.id}`))
+      expect(await rpc.run({}, options)).toEqual(first)
+      expect(await remaining()).toEqual([claimed.id, recent.id].sort())
+      expect((await rpc.run({ force: true }, options)).last).toMatchObject({ scanned: 2, deleted: 1, skippedActive: 0 })
+      expect(await remaining()).toEqual([recent.id])
+    },
+    { enabled: true, maxAgeDays: 2 },
+  ),
+  30_000,
+)
 
 test(
   "terminal agent activity uses the PTY's owning location and does not need a display socket",

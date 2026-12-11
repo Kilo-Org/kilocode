@@ -22,7 +22,14 @@ import { movePromptHistory } from "../hooks/usePromptHistory"
 import { kiloSettings } from "./kilo-settings"
 import { TaskHeader } from "../components/chat/TaskHeader"
 import { SessionDock } from "../components/chat/SessionDockWorking"
-import type { AppendHandler, ReferenceHandler, ReplyHandler, ReviewAppendHandler } from "./append-ready"
+import {
+  registerAppend,
+  type AppendHandler,
+  type ModelHandler,
+  type ReferenceHandler,
+  type ReplyHandler,
+  type ReviewAppendHandler,
+} from "./append-ready"
 import type { ComposerHandle } from "./composer"
 import { promptFiles } from "./prompt-attachments"
 import { transcriptChildren } from "../components/chat/background-agents"
@@ -103,6 +110,8 @@ export function SessionView(props: {
   onReferenceReady?: (add: ReferenceHandler | undefined) => void
   /** Receives the composer for editor and terminal context actions, and undefined when that composer unmounts. */
   onComposerReady?: (composer: ComposerHandle | undefined) => void
+  /** Receives a reader for the model the composer shows for the active session, and undefined on unmount. */
+  onModelReady?: (model: ModelHandler | undefined) => void
   /** Receives each prompt the server admitted, with the model it runs on. */
   onPrompted?: (sessionID: string, text: string, model: ModelRef | undefined) => void
   /** Forks the session before a user message; each message shows the action when set. */
@@ -270,6 +279,7 @@ export function SessionView(props: {
   // Only a pending permission changes the Send label. A pending question leaves Send in place instead of Stop.
   const questioning = () => !blocked() && forms().length > 0
   const selection = createSelection(session, draftKey)
+  registerAppend(props.onModelReady, (id) => (!props.readOnly && session() === id ? selection.model() : undefined))
   // Emit one-shot startup marks when the composer becomes connected and its agent catalog lands
   // so performance profiles capture exact time-to-interactive without polling jitter.
   let markedInteractive = false
@@ -669,6 +679,17 @@ export function SessionView(props: {
                       </Show>
                     }
                     reply={props.readOnly ? undefined : reply()}
+                    permission={
+                      <Show when={props.readOnly ? undefined : visiblePermission()} keyed>
+                        {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
+                      </Show>
+                    }
+                    btw={
+                      <Show when={!props.readOnly && !visiblePermission() ? btw.state() : undefined}>
+                        {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
+                      </Show>
+                    }
+                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state())}
                     question={() => (props.readOnly ? undefined : forms()[0])}
                   />
                 </div>
@@ -681,12 +702,6 @@ export function SessionView(props: {
                 {(item) => (
                   <ErrorBanner failure={item().failure} action={item().action} onDismiss={item().onDismiss} />
                 )}
-              </Show>
-              <Show when={visiblePermission()} keyed>
-                {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
-              </Show>
-              <Show when={!visiblePermission() ? btw.state() : undefined}>
-                {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
               </Show>
               <SessionDock
                 session={session()}

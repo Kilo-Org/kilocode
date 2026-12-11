@@ -2,20 +2,9 @@
    Permission Dock (VS Code overrides)
    ============================================ */
 
-[data-component="permission-shortcuts"] {
-  /* Title row + Allow/Deny row + tray. The card never shrinks below this, and
-     the composer column reserves the same space (see chat-layout.css) so a
-     shrinking card can never overlap the prompt input below. */
-  --permission-card-min-height: 11em;
-}
-
 [data-component="dock-prompt"][data-kind="permission"] {
   animation: permission-slide-in 0.3s ease-out;
   margin: 12px;
-  /* The card shrinks with the chat view, but never below its minimum: the
-     scroll area collapses first, so the buttons stay reachable even in a very
-     short panel. */
-  min-height: var(--permission-card-min-height, 11em);
   border: 1px solid
     color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 40%, var(--vscode-panel-border, transparent));
   border-radius: 0.25rem;
@@ -172,10 +161,9 @@
     word-break: break-all;
   }
 
-  /* The only scroll region of the card. It shrinks before anything else, so the
-     description, command and diffs stay reachable by scrolling while the header
-     and the Allow/Deny row keep their space no matter how tall the diff is or
-     how little room the chat view has left. */
+  /* Caps a very tall diff so the Allow/Deny row stays close to it. The card itself
+     scrolls with the transcript, so scrolling chains on to the transcript at
+     either end of this region instead of stopping inside the card. */
   [data-slot="permission-scroll"] {
     display: flex;
     flex-direction: column;
@@ -183,7 +171,6 @@
     min-height: 0;
     max-height: 420px;
     overflow-y: auto;
-    overscroll-behavior: contain;
   }
 
   /* Pierre's virtualizer treats the scroll root's first child as its content

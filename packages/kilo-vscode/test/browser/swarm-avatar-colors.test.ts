@@ -73,13 +73,16 @@ test.skipIf(!executable)(
         }))
       // The board portals mount before the avatar's color rule applies, so wait for the
       // computed color instead of racing the first paint on a loaded runner.
+      // Re-resolve the locator on each read: opening the full board can remount the avatar, and a
+      // detached element reports an empty computed color.
       const settled = async (avatar: Locator) => {
         await avatar.waitFor({ state: "visible" })
-        const element = await avatar.elementHandle()
-        if (!element) throw new Error("avatar is not attached")
-        await page.waitForFunction((node) => getComputedStyle(node as Element).color !== "", element)
-        await element.dispose()
-        return appearance(avatar)
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const result = await appearance(avatar)
+          if (result.color !== "" || Date.now() > deadline) return result
+          await page.waitForTimeout(50)
+        }
       }
 
       const first = await settled(transcript.nth(0))

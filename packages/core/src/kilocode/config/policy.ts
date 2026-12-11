@@ -7,7 +7,7 @@ import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import { KiloReviewRpc } from "@opencode/schema/kilocode/review"
-import { optional } from "@opencode/schema/schema"
+import { optional, PositiveInt } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import type { Interface } from "../../config.js"
 import type { ConfigDiscovery } from "../../config/discovery.js"
@@ -33,7 +33,7 @@ const Retention = Schema.Struct({
   enabled: Schema.Boolean.pipe(optional).annotate({
     description: "Delete old sessions across all projects and every Kilo client on this machine",
   }),
-  maxAgeDays: Schema.Number.pipe(optional).annotate({ description: "Days a session is kept before deletion" }),
+  maxAgeDays: PositiveInt.pipe(optional).annotate({ description: "Days a session is kept before deletion" }),
 })
 
 const ReasoningDisplay = Schema.Literals(["expanded", "preview", "headline"])

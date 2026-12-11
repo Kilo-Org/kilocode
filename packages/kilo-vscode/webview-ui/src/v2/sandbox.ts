@@ -12,6 +12,7 @@ import { sandboxControls } from "../components/settings/sandboxing"
 import { useV2 } from "./client"
 import { readListed } from "../../../src/shared/plugin-inventory"
 import { failureHandling, mergeStatus, type SandboxStatus } from "./sandbox-status"
+import { readableMessage } from "./error"
 
 export type SandboxSupport = KiloSandboxRpc.Support
 
@@ -35,12 +36,6 @@ type Remembered = {
 const MAX_DIRECTORIES = 20
 const MAX_STATUSES = 50
 const remembered = new Map<string, Remembered>()
-
-function reason(error: unknown): string {
-  if (error && typeof error === "object" && "message" in error && typeof error.message === "string")
-    return error.message
-  return String(error)
-}
 
 export function createSandbox(input: {
   session: Accessor<string | undefined>
@@ -153,8 +148,12 @@ export function createSandbox(input: {
       })
   }
 
-  const toast = (message: string) =>
-    showToast({ variant: "error", title: language.t("common.requestFailed"), description: message })
+  const toast = (error: unknown) =>
+    showToast({
+      variant: "error",
+      title: language.t("common.requestFailed"),
+      description: readableMessage(error, language.t),
+    })
 
   const read = async (sessionID: string) => {
     const token = ++reads
@@ -181,7 +180,7 @@ export function createSandbox(input: {
         }, RETRY)
         return
       }
-      toast(reason(error))
+      toast(error)
     }
   }
 
@@ -258,7 +257,7 @@ export function createSandbox(input: {
         const value = await rpc.toggle({ sessionID: id }, { location })
         storeStatus(id, value)
       } catch (error: unknown) {
-        toast(reason(error))
+        toast(error)
       } finally {
         setPending(false)
       }
