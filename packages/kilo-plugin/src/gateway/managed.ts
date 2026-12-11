@@ -18,6 +18,10 @@ import { GatewayIdentity } from "./identity.js"
 import { GatewayRouters } from "./routers.js"
 import { imageGenerationEnabled, toImageModelInfo, toModelInfo } from "./index"
 import {
+  ACCOUNT_CHANGED,
+  CATALOG_FRESHNESS_MS,
+  CATALOG_RETRY_MS,
+  UPSTREAM_REQUEST_HEADERS,
   authStatus,
   beginManagedAuthorization,
   claimCatalogPublication,
@@ -30,6 +34,7 @@ import {
   mintManagedGateway,
   personalAllowed,
   snapshotStatus,
+  transient,
   type ManagedAccountController,
 } from "./managed-helpers"
 
@@ -55,38 +60,9 @@ const providerID = Provider.ID.make("kilo")
 // method, so a client that knows only the device method keeps working.
 const deviceMethodID = IntegrationMethodID.make("device")
 const loopbackMethodID = IntegrationMethodID.make("loopback")
-// Upstream OpenCode request identity. The Gateway attributes through the X-KILOCODE-* headers, so these are removed at
-// the last boundary and replaced by the Kilo request identity.
-const UPSTREAM_REQUEST_HEADERS = [
-  "x-opencode-session-id",
-  "x-opencode-parent-session-id",
-  "x-opencode-project",
-  "x-opencode-session",
-  "x-opencode-client",
-]
-
 export class ManagedAccount extends Context.Service<ManagedAccount, ManagedAccountController>()(
   "@kilocode/kilo-plugin/ManagedAccount",
 ) {}
-
-// A turn is prepared for one billing identity (account and organization). Sending it under another would bill and
-// expose the prompt to the wrong account, so the send stops and asks for a resend instead.
-const ACCOUNT_CHANGED =
-  "Your active Kilo account or organization changed while this message was being sent. Send it again to continue with the current account."
-// A successful catalog is re-read after this long even for the same identity, so a receiver that was briefly
-// unreachable or returned an empty payload recovers without a sign-out. Until then, and while a refresh is failing,
-// the warm catalog keeps serving.
-const CATALOG_FRESHNESS_MS = 5 * 60_000
-// After a failed background refresh, the warm catalog serves this long before the next refresh attempt.
-const CATALOG_RETRY_MS = 30_000
-
-// A failure worth one immediate retry: the network blipped, the Gateway answered 5xx, or a refused bearer was just
-// evicted (401) and the next mint is fresh.
-function transient(failure: KiloGatewayRpc.CatalogFailure) {
-  if (failure.kind === "network") return true
-  if (failure.kind === "http") return (failure.status ?? 0) >= 500
-  return failure.kind === "unauthorized" && failure.status === 401
-}
 
 const decodeTranscriptions = Schema.decodeUnknownOption(
   Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })) }),
