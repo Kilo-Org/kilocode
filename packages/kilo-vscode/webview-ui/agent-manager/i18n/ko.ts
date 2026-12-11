@@ -142,6 +142,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "종료 코드로 설정 스크립트 실패",
   "agentManager.terminal.stopSetup": "설정 스크립트 중지",
   "agentManager.terminal.connectionError": "터미널 연결 오류",
+  "agentManager.terminal.loadError": "터미널을 불러올 수 없습니다. VS Code 창을 다시 로드한 후 다시 시도하세요.",
   "agentManager.terminal.add": "새 터미널",
   "agentManager.terminal.empty": "아직 여기에 터미널이 없습니다",
   "agentManager.terminal.start": "터미널 시작",

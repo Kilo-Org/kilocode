@@ -145,6 +145,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "skrypt konfiguracji nie powiódł się z kodem wyjścia",
   "agentManager.terminal.stopSetup": "Zatrzymaj skrypt konfiguracji",
   "agentManager.terminal.connectionError": "błąd połączenia terminala",
+  "agentManager.terminal.loadError": "Nie udało się wczytać terminala. Załaduj ponownie okno VS Code, aby spróbować jeszcze raz.",
   "agentManager.terminal.add": "Nowy terminal",
   "agentManager.terminal.empty": "Nie ma tu jeszcze terminala",
   "agentManager.terminal.start": "Uruchom terminal",

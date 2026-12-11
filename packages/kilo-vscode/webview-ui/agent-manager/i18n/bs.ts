@@ -142,6 +142,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "skripta za postavljanje nije uspjela s izlaznim kodom",
   "agentManager.terminal.stopSetup": "Zaustavi skriptu za postavljanje",
   "agentManager.terminal.connectionError": "greška u vezi terminala",
+  "agentManager.terminal.loadError": "Terminal se nije mogao učitati. Ponovo učitajte prozor VS Codea da pokušate ponovo.",
   "agentManager.terminal.add": "Novi terminal",
   "agentManager.terminal.empty": "Ovdje još nema terminala",
   "agentManager.terminal.start": "Pokreni terminal",

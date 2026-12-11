@@ -141,6 +141,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "فشل البرنامج النصي للإعداد برمز الخروج",
   "agentManager.terminal.stopSetup": "إيقاف البرنامج النصي للإعداد",
   "agentManager.terminal.connectionError": "خطأ في اتصال المحطة الطرفية",
+  "agentManager.terminal.loadError": "تعذّر تحميل المحطة الطرفية. أعد تحميل نافذة VS Code للمحاولة مرة أخرى.",
   "agentManager.terminal.add": "محطة طرفية جديدة",
   "agentManager.terminal.empty": "لا توجد محطة طرفية هنا بعد",
   "agentManager.terminal.start": "بدء المحطة الطرفية",

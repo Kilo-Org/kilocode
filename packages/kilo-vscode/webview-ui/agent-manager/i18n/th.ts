@@ -142,6 +142,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "สคริปต์ติดตั้งล้มเหลวด้วยรหัสออก",
   "agentManager.terminal.stopSetup": "หยุดสคริปต์ติดตั้ง",
   "agentManager.terminal.connectionError": "ข้อผิดพลาดการเชื่อมต่อเทอร์มินัล",
+  "agentManager.terminal.loadError": "โหลดเทอร์มินัลไม่ได้ โปรดโหลดหน้าต่าง VS Code ใหม่เพื่อลองอีกครั้ง",
   "agentManager.terminal.add": "เทอร์มินัลใหม่",
   "agentManager.terminal.empty": "ยังไม่มีเทอร์มินัลที่นี่",
   "agentManager.terminal.start": "เริ่มเทอร์มินัล",

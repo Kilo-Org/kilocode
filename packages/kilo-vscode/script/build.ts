@@ -264,14 +264,14 @@ async function buildWebviews(production: boolean, previous: TargetState | undefi
       ),
     ),
   ]
-  const outputs = production
-    ? stampOutputs(dist, outputRelPaths)
-    : await syncOutputFiles(dist, previous?.outputs, [...outputMap.values()])
+  const files = production
+    ? { outputs: stampOutputs(dist, outputRelPaths) }
+    : await syncOutputFiles(dist, previous, [...outputMap.values()])
   return {
     state: {
       version: 1 as const,
       inputs: stampFiles(inputs),
-      outputs,
+      ...files,
     },
     inputs,
   }
