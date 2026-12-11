@@ -12,6 +12,7 @@ export const GatewayNav: NavSection[] = [
     title: "Configuration",
     links: [
       { href: "/gateway/authentication", children: "Authentication" },
+      { href: "/gateway/oauth", children: "OAuth 2.1" },
       { href: "/gateway/models-and-providers", children: "Models & Providers" },
     ],
   },
