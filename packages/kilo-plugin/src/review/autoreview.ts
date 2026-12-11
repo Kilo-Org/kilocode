@@ -213,6 +213,15 @@ export function createAutoReviewTracker(maxCycles = MAX_AUTOREVIEW_CYCLES) {
       state.aborted = true
       state.pendingRerun = false
     },
+    /** Re-arms the same turn for a stale-delivery re-evaluation while keeping cycle and batch budgets intact. */
+    resetForReevaluation: (sessionID: string) => {
+      const state = sessions.get(sessionID)
+      if (!state) return
+      state.inFlight = false
+      state.aborted = false
+      state.lastReviewedHash = undefined
+      state.pendingRerun = false
+    },
     forget: (sessionID: string) => {
       sessions.delete(sessionID)
     },
@@ -297,7 +306,8 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
     // before scheduling re-evaluation so our own interrupt never cancels the follow-up review.
     onStaleDelivery: ctx.event
       ? undefined
-      : (sessionID) => Effect.sync(() => tracker.forget(sessionID)).pipe(Effect.andThen(scheduleTrigger(sessionID))),
+      : (sessionID) =>
+          Effect.sync(() => tracker.resetForReevaluation(sessionID)).pipe(Effect.andThen(scheduleTrigger(sessionID))),
   })
 
   yield* ctx.command.transform((editor) =>
@@ -343,10 +353,10 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
               fixGuard.onInboxCancelled(event.data.sessionID, event.data.inboxID)
               return
             case "session.execution.interrupted": {
-              fixGuard.onExecutionSettled(event.data.sessionID)
-              const selfInterrupt = fixGuard.consumeSelfInterrupt(event.data.sessionID)
+              fixGuard.onExecutionSettled(event.data.sessionID, "interrupted")
+              const selfInterrupt = fixGuard.consumeSelfInterrupt(event.data.sessionID, event.data.reason)
               if (selfInterrupt === "reevaluate") {
-                tracker.forget(event.data.sessionID)
+                tracker.resetForReevaluation(event.data.sessionID)
                 yield* scheduleTrigger(event.data.sessionID)
                 return
               }
@@ -359,11 +369,11 @@ export const registerAutoReview = Effect.fn("KiloReview.registerAutoReview")(fun
               return
             }
             case "session.execution.failed":
-              fixGuard.onExecutionSettled(event.data.sessionID)
+              fixGuard.onExecutionSettled(event.data.sessionID, "failed")
               tracker.abortTurn(event.data.sessionID)
               return
             case "session.execution.succeeded":
-              fixGuard.onExecutionSettled(event.data.sessionID)
+              fixGuard.onExecutionSettled(event.data.sessionID, "succeeded")
               // Fork into the plugin scope so the watcher stream stays responsive to user interrupts, session
               // deletions, and other sessions' events while an auto-review fan-out is running.
               yield* scheduleTrigger(event.data.sessionID)

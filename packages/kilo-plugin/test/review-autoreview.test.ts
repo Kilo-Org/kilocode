@@ -11,9 +11,10 @@ import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Option, Queue, type Schema, Stream } from "effect"
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { removeTempDir } from "./review-test-fs"
 import {
   createAutoReviewTracker,
   generateAutoReviewPrompt,
@@ -347,7 +348,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -459,7 +460,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -711,7 +712,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -1127,7 +1128,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -1246,7 +1247,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -1418,7 +1419,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -1562,7 +1563,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -1689,7 +1690,7 @@ describe("review /autoreview (Track 2 opt-in agent-in-the-loop)", () => {
         ),
       )
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 

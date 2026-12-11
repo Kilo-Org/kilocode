@@ -12,9 +12,10 @@ import { SessionID } from "@opencode/schema/session-id"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { removeTempDir } from "./review-test-fs"
 import { KiloSubagentSpawn } from "../src/subagent-spawn"
 import {
   loadCurrentTurnMessages,
@@ -327,7 +328,7 @@ describe("PR #16829 review hardening", () => {
       expect(listCalls).toBe(0)
       expect(Object.values(g2.externalCallers)).toHaveLength(0)
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -347,7 +348,7 @@ describe("PR #16829 review hardening", () => {
       expect(await readRepoFileText(repo, "escaped-dir/outside-secret.ts")).toBeUndefined()
       expect(await readRepoFileText(repo, "../outside-secret.ts")).toBeUndefined()
     } finally {
-      await rm(outer, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(outer)
     }
   })
 
@@ -565,7 +566,7 @@ describe("PR #16829 review hardening", () => {
       expect(Object.values(graph.hunks).some((hunk) => hunk.file === "src/split.ts")).toBe(false)
       expect(graph.edges.some((edge) => edge.kind === "rename")).toBe(true)
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 

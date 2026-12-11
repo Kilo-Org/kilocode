@@ -8,9 +8,10 @@ import type { FileDiff } from "@opencode/schema/file-diff"
 import { loadRequiredLanguageParsers } from "@kilocode/kilo-indexing/tree-sitter"
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { removeTempDir } from "./review-test-fs"
 import {
   buildChangeGraph,
   buildDeterministicGraph,
@@ -269,7 +270,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(legacyCallers.length).toBeGreaterThanOrEqual(1)
       expect(tokenComponent.externalCallerIds.length).toBeGreaterThanOrEqual(1)
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -353,7 +354,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(externalSymbols).toContain("deprecatedVerify")
       expect(externalSymbols).toContain("formatLegacyHeader")
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -528,7 +529,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(graph.components).toHaveLength(2)
       expect(graph.components.map((c) => c.symbols).sort()).toEqual([["calculateTax"], ["formatReceipt"]])
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
@@ -683,7 +684,7 @@ describe("review ChangeGraph (Layer 1 deterministic core)", () => {
       expect(checks).toHaveLength(2)
       expect(listCalls).toBe(1)
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 

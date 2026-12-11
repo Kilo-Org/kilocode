@@ -205,26 +205,39 @@ export function loadScopedUncommittedPatches(
       "--src-prefix=a/", "--dst-prefix=b/", "--numstat", "-z", "--patch", "--unified=3",
       "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
     ]
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener("abort", abort, { once: true })
     const command = (args: string[]) =>
       exec("git", ["--literal-pathspecs", "-c", "core.quotePath=false", ...args, "--", ...selected], {
         cwd: directory,
         timeout: SCOPED_GIT_TIMEOUT_MS,
         maxBuffer: SCOPED_GIT_MAX_BYTES,
-        signal,
+        signal: controller.signal,
         env: { ...process.env, PATH: path, GIT_TERMINAL_PROMPT: "0" },
       }).then(
         (value) => value.stdout,
         (error: NodeJS.ErrnoException & { killed?: boolean }) => {
+          controller.abort()
           const reason = error.killed ? "timed out" : `exit ${error.code ?? "unknown"}`
           const operation = args.includes("--cached") ? "diff --cached" : args[0]
           throw new Error(`Scoped Git ${operation} failed (${reason})`)
         },
       )
-    const [indexRaw, workingRaw, untrackedRaw] = await Promise.all([
+    // Wait for all sibling git processes to settle before returning or throwing so none keep `directory` busy on Windows.
+    const [indexRes, workingRes, untrackedRes] = await Promise.allSettled([
       command([...args, "--cached"]),
       command(args),
       command(["ls-files", "--others", "--exclude-standard", "-z"]),
     ])
+    signal.removeEventListener("abort", abort)
+    if (indexRes.status === "rejected") throw indexRes.reason
+    if (workingRes.status === "rejected") throw workingRes.reason
+    if (untrackedRes.status === "rejected") throw untrackedRes.reason
+    const indexRaw = indexRes.value
+    const workingRaw = workingRes.value
+    const untrackedRaw = untrackedRes.value
     const index = parseScopedDiff(indexRaw, files)
     const working = parseScopedDiff(workingRaw, files)
     const untracked = untrackedRaw.split("\0").filter((file) => file && files.has(file))

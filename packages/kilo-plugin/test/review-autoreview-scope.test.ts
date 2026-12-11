@@ -18,6 +18,7 @@ import { loadCurrentTurnMessages, resolveScopedAutoReview } from "../src/review/
 import type { Env } from "../src/review/env"
 import { buildDeterministicGraph } from "../src/review/graph"
 import { unindexedFiles } from "../src/review/graph-format"
+import { removeTempDir } from "./review-test-fs"
 import { deriveSessionProvenance, extractCurrentTurnTouchedFiles } from "../src/review/graph-provenance"
 import { loadRenames, loadScopedUncommittedPatches } from "../src/review/snapshot"
 
@@ -34,7 +35,7 @@ async function withRepo(run: (directory: string, git: (...args: string[]) => str
     git("config", "commit.gpgsign", "false")
     await run(directory, git)
   } finally {
-    await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+    await removeTempDir(directory)
   }
 }
 

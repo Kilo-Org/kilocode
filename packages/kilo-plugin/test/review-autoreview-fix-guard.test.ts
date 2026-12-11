@@ -8,9 +8,10 @@ import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Option } from "effect"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { createAutoReviewTracker } from "../src/review/autoreview"
 import {
   AUTOREVIEW_FIX_SOURCE,
   createAutoReviewFixGuard,
@@ -18,6 +19,7 @@ import {
 } from "../src/review/autoreview-fix-guard"
 import { computePatchesHash } from "../src/review/graph"
 import { formatBlockingFixDirective } from "../src/review/graph-runner"
+import { removeTempDir } from "./review-test-fs"
 
 const makePatch = (file: string, patch: string): FileDiff.Info => ({
   file,
@@ -303,8 +305,9 @@ describe("AutoReviewFixGuard runtime enforcement", () => {
       expect(notices.at(-1)).toContain("changed before delivery")
       expect(staleTriggers).toEqual([sessionID])
       expect(interrupts).toEqual([sessionID])
-      expect(guard.consumeSelfInterrupt(sessionID)).toBe("reevaluate")
-      expect(guard.consumeSelfInterrupt(sessionID)).toBeUndefined()
+      expect(guard.get(sessionID)).toBeUndefined()
+      expect(guard.consumeSelfInterrupt(sessionID, "user")).toBe("reevaluate")
+      expect(guard.consumeSelfInterrupt(sessionID, "user")).toBeUndefined()
 
       // Case 2: Matching snapshot and opt-in -> transitions to active and allows delivery.
       const freshHash = computePatchesHash([patch])
@@ -332,65 +335,106 @@ describe("AutoReviewFixGuard runtime enforcement", () => {
       expect(freshDraft.messages).toHaveLength(2)
       expect(guard.get(sessionID)?.state).toBe("active")
 
-      // Case 3: Mid-turn opt-out (retracted) interrupts next step before another model call runs.
+      // Case 3: Mid-turn opt-out (retracted) interrupts next step of the fix turn and removes the retracted record.
       enabled = false
       guard.get(sessionID)!.state = "retracted"
-      const midTurnExit = await Effect.runPromiseExit(guard.onContext(freshDraft, { ctx, bus, env }))
+      const midTurnDraft = {
+        sessionID,
+        messages: [
+          ...freshDraft.messages,
+          { role: "assistant", content: "Reading src/auth.ts" },
+        ],
+      } as unknown as SessionContext
+      const midTurnExit = await Effect.runPromiseExit(guard.onContext(midTurnDraft, { ctx, bus, env }))
       expect(Exit.isFailure(midTurnExit)).toBe(true)
-      expect(freshDraft.messages).toHaveLength(1)
+      expect(midTurnDraft.messages).toHaveLength(2)
+      expect(guard.get(sessionID)).toBeUndefined()
       expect(interrupts).toEqual([sessionID, sessionID])
-      expect(guard.consumeSelfInterrupt(sessionID)).toBe("retracted")
+      expect(guard.consumeSelfInterrupt(sessionID, "user")).toBe("retracted")
+
+      // Case 4: A successor human prompt arriving before `onExecutionSettled` clears a stale retracted record without aborting.
+      const retractedForSuccessor = guard.register({
+        fixId: "arfix_old",
+        sessionID,
+        messageID: SessionMessage.ID.make("msg_fix_old"),
+        directory: dir,
+        sessionDirectory: dir,
+        allowedFiles: ["src/auth.ts"],
+        touchedFiles: new Set(["src/auth.ts"]),
+        contentHash: freshHash,
+        latestUserPromptId: "msg_u1",
+      })
+      retractedForSuccessor.verifiedAtDelivery = true
+      retractedForSuccessor.state = "retracted"
+      const successorDraft = {
+        sessionID,
+        messages: [
+          { role: "user", content: "Fix auth" },
+          { role: "user", content: "AUTONOMOUS FIX", metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId: "arfix_old" } },
+          { role: "assistant", content: "Partial" },
+          { role: "user", content: "New human instruction" },
+        ],
+      } as unknown as SessionContext
+      const successorExit = await Effect.runPromiseExit(guard.onContext(successorDraft, { ctx, bus, env }))
+      expect(Exit.isSuccess(successorExit)).toBe(true)
+      expect(successorDraft.messages).toHaveLength(3)
+      expect(guard.get(sessionID)).toBeUndefined()
     } finally {
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      await removeTempDir(dir)
     }
   })
 
-  test("read verification uses canonical target.resource from permission.evaluate and ignores failed reads", () => {
+  test("cd updates activeCwd on the next step so relative FileAccess resources cannot bypass fix scope", async () => {
     const guard = createAutoReviewFixGuard()
-    const sessionID = SessionID.make("ses_cd_read")
+    const sessionID = SessionID.make("ses_cd_scope")
     const record = guard.register({
       fixId: "arfix_cd",
       sessionID,
       messageID: SessionMessage.ID.make("msg_fix_cd"),
       directory: "/repo",
       sessionDirectory: "/repo",
-      allowedFiles: ["src/auth.ts"],
-      touchedFiles: new Set(["src/auth.ts"]),
+      allowedFiles: ["auth.ts", "src/allowed.ts"],
+      touchedFiles: new Set(["auth.ts", "src/allowed.ts"]),
       contentHash: "hash_cd",
       latestUserPromptId: "msg_u1",
     })
     record.state = "active"
     record.verifiedAtDelivery = true
+    const dummyCtx = { storage: { get: () => Effect.succeed({ enabled: true }) }, session: {} } as unknown as Context
+    const dummyBus = { publish: () => Effect.void } as unknown as Bus.Interface
+    const dummyEnv = { directory: "/repo", location: { directory: "/repo", project: { directory: "/repo" } } } as never
 
-    // Failed read after `cd src` does NOT verify `src/auth.ts`.
-    guard.onPermissionEvaluate({
-      sessionID,
-      action: "read",
-      resources: ["src/auth.ts"],
-      source: { type: "tool", messageID: "msg_a1", id: "call_err" },
-      effect: "allow",
-    })
+    // 1. Model runs `cd sub` during step 1; takes effect on step 2 (`onContext`).
     guard.onToolExecuteAfter({
-      tool: "read",
-      status: "error",
+      tool: "cd",
+      status: "completed",
       codemode: false,
       sessionID,
       agent: "code" as never,
       messageID: SessionMessage.ID.make("msg_a1"),
-      id: "call_err" as never,
-      input: { path: "auth.ts" },
-      error: new Error("ENOENT") as never,
+      id: "call_cd_sub" as never,
+      input: { path: "sub" },
+      result: { output: { cwd: "/repo/sub", environment: "local" } } as never,
     })
-    const editAfterFailedRead = makePermissionEvent(sessionID, "edit", ["src/auth.ts"], "allow")
-    guard.onPermissionEvaluate(editAfterFailedRead)
-    expect(editAfterFailedRead.effect).toBe("ask")
+    // Still step 1 before `onContext`: `activeCwd` remains `/repo`.
+    expect(record.activeCwd).toBe("/repo")
+    const step2Draft = {
+      sessionID,
+      messages: [
+        { role: "user", content: "AUTONOMOUS FIX", metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId: "arfix_cd" } },
+        { role: "assistant", content: "cd sub" },
+      ],
+    } as unknown as SessionContext
+    await Effect.runPromise(guard.onContext(step2Draft, { ctx: dummyCtx, bus: dummyBus, env: dummyEnv }))
+    expect(record.activeCwd).toBe("/repo/sub")
 
-    // Completed read after `cd src` verifies `src/auth.ts` via canonical `target.resource` captured in `permission.evaluate`.
+    // 2. After `cd sub`, FileAccess emits `resource = "auth.ts"` for `/repo/sub/auth.ts`.
+    // Must NOT verify root `auth.ts`, and editing `auth.ts` (really `sub/auth.ts`) must be clamped to "ask".
     guard.onPermissionEvaluate({
       sessionID,
       action: "read",
-      resources: ["src/auth.ts"],
-      source: { type: "tool", messageID: "msg_a1", id: "call_ok" },
+      resources: ["auth.ts"],
+      source: { type: "tool", messageID: "msg_a2", id: "call_read_sub" },
       effect: "allow",
     })
     guard.onToolExecuteAfter({
@@ -399,14 +443,222 @@ describe("AutoReviewFixGuard runtime enforcement", () => {
       codemode: false,
       sessionID,
       agent: "code" as never,
-      messageID: SessionMessage.ID.make("msg_a1"),
-      id: "call_ok" as never,
+      messageID: SessionMessage.ID.make("msg_a2"),
+      id: "call_read_sub" as never,
       input: { path: "auth.ts" },
+      result: { output: "sub content" } as never,
+    })
+    expect(record.verifiedFiles.has("auth.ts")).toBe(false)
+    const editSubAuth = makePermissionEvent(sessionID, "edit", ["auth.ts"], "allow")
+    guard.onPermissionEvaluate(editSubAuth)
+    expect(editSubAuth.effect).toBe("ask")
+    expect(editSubAuth.message).toContain("outside the captured reviewed scope")
+
+    // 3. Intended `cd src` followed by next step: FileAccess emits `resource = "allowed.ts"` -> resolves to `src/allowed.ts`.
+    guard.onToolExecuteAfter({
+      tool: "cd",
+      status: "completed",
+      codemode: false,
+      sessionID,
+      agent: "code" as never,
+      messageID: SessionMessage.ID.make("msg_a2"),
+      id: "call_cd_src" as never,
+      input: { path: "/repo/src" },
+      result: { output: { cwd: "/repo/src", environment: "local" } } as never,
+    })
+    await Effect.runPromise(guard.onContext(step2Draft, { ctx: dummyCtx, bus: dummyBus, env: dummyEnv }))
+    expect(record.activeCwd).toBe("/repo/src")
+
+    // Failed read does NOT verify `src/allowed.ts`.
+    guard.onPermissionEvaluate({
+      sessionID,
+      action: "read",
+      resources: ["allowed.ts"],
+      source: { type: "tool", messageID: "msg_a3", id: "call_err" },
+      effect: "allow",
+    })
+    guard.onToolExecuteAfter({
+      tool: "read",
+      status: "error",
+      codemode: false,
+      sessionID,
+      agent: "code" as never,
+      messageID: SessionMessage.ID.make("msg_a3"),
+      id: "call_err" as never,
+      input: { path: "allowed.ts" },
+      error: new Error("ENOENT") as never,
+    })
+    const editAfterFailedRead = makePermissionEvent(sessionID, "edit", ["allowed.ts"], "allow")
+    guard.onPermissionEvaluate(editAfterFailedRead)
+    expect(editAfterFailedRead.effect).toBe("ask")
+
+    // Completed read verifies `src/allowed.ts`, and edit with cwd-relative `allowed.ts` is allowed.
+    guard.onPermissionEvaluate({
+      sessionID,
+      action: "read",
+      resources: ["allowed.ts"],
+      source: { type: "tool", messageID: "msg_a3", id: "call_ok" },
+      effect: "allow",
+    })
+    guard.onToolExecuteAfter({
+      tool: "read",
+      status: "completed",
+      codemode: false,
+      sessionID,
+      agent: "code" as never,
+      messageID: SessionMessage.ID.make("msg_a3"),
+      id: "call_ok" as never,
+      input: { path: "allowed.ts" },
       result: { output: "content" } as never,
     })
-    const editAfterCompletedRead = makePermissionEvent(sessionID, "edit", ["src/auth.ts"], "allow")
+    const editAfterCompletedRead = makePermissionEvent(sessionID, "edit", ["allowed.ts"], "allow")
     guard.onPermissionEvaluate(editAfterCompletedRead)
     expect(editAfterCompletedRead.effect).toBe("allow")
+
+    // 4. Remote `cd` causes bare relative resources to fail closed.
+    guard.onToolExecuteAfter({
+      tool: "cd",
+      status: "completed",
+      codemode: false,
+      sessionID,
+      agent: "code" as never,
+      messageID: SessionMessage.ID.make("msg_a3"),
+      id: "call_cd_remote" as never,
+      input: { path: "gpu:/work" },
+      result: { output: { cwd: "gpu:/work", environment: "gpu" } } as never,
+    })
+    await Effect.runPromise(guard.onContext(step2Draft, { ctx: dummyCtx, bus: dummyBus, env: dummyEnv }))
+    const editRemote = makePermissionEvent(sessionID, "edit", ["allowed.ts"], "allow")
+    guard.onPermissionEvaluate(editRemote)
+    expect(editRemote.effect).toBe("ask")
+  })
+
+  test("pendingReads prunes on non-read execute.after and stays bounded when reads never settle", () => {
+    const guard = createAutoReviewFixGuard()
+    const sessionID = SessionID.make("ses_pending_reads")
+    const record = guard.register({
+      fixId: "arfix_reads",
+      sessionID,
+      messageID: SessionMessage.ID.make("msg_fix_reads"),
+      directory: "/repo",
+      sessionDirectory: "/repo",
+      allowedFiles: ["src/auth.ts"],
+      touchedFiles: new Set(["src/auth.ts"]),
+      contentHash: "hash_reads",
+      latestUserPromptId: "msg_u1",
+    })
+    record.state = "active"
+    record.verifiedAtDelivery = true
+
+    // Edit tool internal read check shares the edit call ID -> pruned when edit completes.
+    guard.onPermissionEvaluate({
+      sessionID,
+      action: "read",
+      resources: ["src/auth.ts"],
+      source: { type: "tool", messageID: "msg_a1", id: "call_edit_internal" },
+      effect: "allow",
+    })
+    expect(record.pendingReads.has("call_edit_internal")).toBe(true)
+    guard.onToolExecuteAfter({
+      tool: "edit",
+      status: "completed",
+      codemode: false,
+      sessionID,
+      agent: "code" as never,
+      messageID: SessionMessage.ID.make("msg_a1"),
+      id: "call_edit_internal" as never,
+      input: { path: "src/auth.ts" },
+      result: { output: "ok" } as never,
+    })
+    expect(record.pendingReads.has("call_edit_internal")).toBe(false)
+    expect(record.verifiedFiles.has("src/auth.ts")).toBe(false)
+
+    // Declined/abandoned read evaluations are capped at 64 entries.
+    for (let i = 0; i < 100; i++) {
+      guard.onPermissionEvaluate({
+        sessionID,
+        action: "read",
+        resources: ["src/auth.ts"],
+        source: { type: "tool", messageID: "msg_a1", id: `call_declined_${i}` },
+        effect: "allow",
+      })
+    }
+    expect(record.pendingReads.size).toBe(64)
+  })
+
+  test("selfInterrupt marker is set only when interrupt succeeds and cleared on shutdown or non-interrupt settlement", async () => {
+    const guard = createAutoReviewFixGuard()
+    const sessionID = SessionID.make("ses_self_interrupt")
+    const bus = { publish: () => Effect.void } as unknown as Bus.Interface
+    const env = { directory: "/repo", location: { directory: "/repo", project: { directory: "/repo" } } } as never
+    let interruptResult = false
+    const ctx = {
+      storage: { get: () => Effect.succeed({ enabled: true }) },
+      session: {
+        interrupt: () => Effect.succeed({ interrupted: interruptResult }),
+      },
+    } as unknown as Context
+
+    const draft = {
+      sessionID,
+      messages: [
+        { role: "user", content: "AUTONOMOUS FIX", metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId: "arfix_unknown" } },
+      ],
+    } as unknown as SessionContext
+
+    // When interrupt returns interrupted=false (already stopping), no stale marker is stored.
+    await Effect.runPromiseExit(guard.onContext(draft, { ctx, bus, env }))
+    expect(guard.consumeSelfInterrupt(sessionID, "user")).toBeUndefined()
+
+    // When interrupt returns interrupted=true, shutdown does not consume it as user and clears it.
+    interruptResult = true
+    const draft2 = {
+      sessionID,
+      messages: [
+        { role: "user", content: "AUTONOMOUS FIX", metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId: "arfix_unknown_2" } },
+      ],
+    } as unknown as SessionContext
+    await Effect.runPromiseExit(guard.onContext(draft2, { ctx, bus, env }))
+    expect(guard.consumeSelfInterrupt(sessionID, "shutdown")).toBeUndefined()
+    expect(guard.consumeSelfInterrupt(sessionID, "user")).toBeUndefined()
+
+    // Succeeded settlement also clears any leftover marker.
+    const draft3 = {
+      sessionID,
+      messages: [
+        { role: "user", content: "AUTONOMOUS FIX", metadata: { source: AUTOREVIEW_FIX_SOURCE, fixId: "arfix_unknown_3" } },
+      ],
+    } as unknown as SessionContext
+    await Effect.runPromiseExit(guard.onContext(draft3, { ctx, bus, env }))
+    guard.onExecutionSettled(sessionID, "succeeded")
+    expect(guard.consumeSelfInterrupt(sessionID, "user")).toBeUndefined()
+  })
+
+  test("tracker.resetForReevaluation re-arms the same turn while preserving cycle and batch budgets", () => {
+    const tracker = createAutoReviewTracker(2)
+    const sessionID = "ses_budget"
+    expect(tracker.evaluate({ sessionID, contentHash: "h1", latestUserPromptId: "msg_u1" })).toEqual({
+      kind: "run",
+      cycle: 1,
+    })
+    tracker.beginCycle(sessionID, "h1", 5)
+    tracker.finishCycle(sessionID)
+    tracker.abortTurn(sessionID)
+
+    tracker.resetForReevaluation(sessionID)
+    expect(tracker.remainingBatches(sessionID)).toBe(7)
+    expect(tracker.evaluate({ sessionID, contentHash: "h2", latestUserPromptId: "msg_u1" })).toEqual({
+      kind: "run",
+      cycle: 2,
+    })
+    tracker.beginCycle(sessionID, "h2", 4)
+    tracker.finishCycle(sessionID)
+    tracker.resetForReevaluation(sessionID)
+    expect(tracker.remainingBatches(sessionID)).toBe(3)
+    expect(tracker.evaluate({ sessionID, contentHash: "h3", latestUserPromptId: "msg_u1" })).toEqual({
+      kind: "limit-reached",
+      cycles: 2,
+    })
   })
 
   test("pre-registration attachMessageID and discardIfMatches handle concurrent retraction and admission errors", () => {
