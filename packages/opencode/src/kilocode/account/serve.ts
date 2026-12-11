@@ -571,7 +571,7 @@ export function managedAccount(
           published = { version: loaded.lease.version, organization: loaded.lease.organization }
         } else snapshot = hit
         if (!includeBalance) return snapshot.projection
-        const { grant, oauth, version: leaseVersion } = snapshot.lease
+        const { grant, oauth, organization, version: leaseVersion } = snapshot.lease
         const { expiresAt } = snapshot
         const generation = flightGeneration
         const expected = snapshot
@@ -585,7 +585,8 @@ export function managedAccount(
           )
             throw staleRead
         }
-        const balance = await oauth.balance(grant, AbortSignal.timeout(25_000), check)
+        // The selected organization's balance, not the personal one, when this account runs an organization.
+        const balance = await oauth.balance(grant, AbortSignal.timeout(25_000), check, organization ?? null)
         check()
         return { ...snapshot.projection, balance: balance.balance }
       } catch (error) {

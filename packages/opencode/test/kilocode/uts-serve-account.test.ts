@@ -570,6 +570,26 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
 })
 
+test("reads the selected organization's balance, never the personal one", async () => {
+  const { account, issued, issuer, storeState } = fixture()
+  const challenge = await account.start("device")
+  issued.resolve(grant)
+  await account.complete(challenge.attemptID)
+  const asked: (string | null | undefined)[] = []
+  issuer.balance = async (_grant, _signal, _check, org) => {
+    asked.push(org)
+    return { balance: org ? 42 : 0, isDepleted: false }
+  }
+  expect(await account.read(true)).toEqual({ state: signedIn, profile, balance: 0 })
+  const active = storeState.record
+  if (active?.phase !== "active") throw new Error("expected an active fixture account")
+  const org = randomUUID()
+  storeState.record = { ...active, policy: { ...grant, org } }
+  storeState.version = randomUUID()
+  expect(await account.read(true)).toEqual({ state: signedIn, profile, balance: 42, organization: org })
+  expect(asked).toEqual([null, org])
+})
+
 const grantLimitRefusal = "Kilo device sign-in was refused: too many grants; disconnect an existing sign-in and retry"
 
 test("a denied enrollment reports the issuer's refusal text to every callback for that attempt", async () => {
