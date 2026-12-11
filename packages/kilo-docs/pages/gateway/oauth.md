@@ -56,7 +56,7 @@ The authorization server metadata reports:
 `private_key_jwt` belongs to Kilo's own web client. Your app is a public client and uses `none`.
 
 {% callout type="warning" %}
-The authorization server metadata does not advertise `dpop_signing_alg_values_supported`. Third-party clients must not send a `DPoP` header or a `dpop_jkt` parameter. A request that carries either is refused.
+The authorization server metadata does not advertise `dpop_signing_alg_values_supported`. Third-party clients must not send a `DPoP` header or a `dpop_jkt` parameter. `/authorize` rejects `dpop_jkt` with `400 invalid_request`, and `/token` and `/introspect` reject a `DPoP` header with `400 invalid_request`. `/revoke` does not check either.
 {% /callout %}
 
 The AI Gateway metadata names the resource and its authorization server:
@@ -70,7 +70,7 @@ The AI Gateway metadata names the resource and its authorization server:
 }
 ```
 
-Each supported endpoint also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request reaches the gateway without an `Authorization` header, the `401` response carries `WWW-Authenticate: Bearer resource_metadata="<that URL>"`, so a client can discover the flow from a refused call alone.
+Each supported endpoint also has its own metadata document at the same path with the endpoint path appended. For example, `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/chat/completions` advertises only `kilo-gateway:inference`, and `https://ai-gateway.kilo.ai/.well-known/oauth-protected-resource/api/v1/profile` advertises only `kilo-gateway:profile.read`. When an inference request reaches the gateway with no `Authorization` header and a canonical, query-free URL, the `401` response carries `WWW-Authenticate: Bearer resource_metadata="<requested endpoint's metadata URL>"`, so a client can discover the flow from a refused call alone.
 
 ## Scopes and resource
 
@@ -92,15 +92,23 @@ The `kilo-gateway:inference` scope covers these endpoints:
 | `/api/v1/systemone` | System One decisions |
 | `GET /api/v1/models` | List models available to the consented account or organization |
 
-Send the resource indicator `https://ai-gateway.kilo.ai` as the `resource` parameter. The exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions`, is also accepted. Any other value, or a scope the resource does not belong to, is refused with `invalid_target`.
+Send one of these resource indicators as the `resource` parameter:
+
+- The origin: `https://ai-gateway.kilo.ai`
+- An exact endpoint URL, such as `https://ai-gateway.kilo.ai/api/v1/chat/completions` for `kilo-gateway:inference` or `https://ai-gateway.kilo.ai/api/v1/profile` for `kilo-gateway:profile.read`
+- The service URN: `urn:kilo:service:kilo-gateway`
+
+UTS checks scope validity first: an unknown, malformed, or disallowed scope is refused with `invalid_scope`. UTS checks `resource` next: an unknown resource, or a resource that does not admit a requested scope, such as `/api/v1/profile` with `kilo-gateway:inference`, is refused with `invalid_target`.
 
 ### Multiple scopes and issued tokens
 
-UTS mints one JWT per scope. The token response lists every token in `issued_tokens[]`, sorted alphabetically by scope.
+UTS mints one JWT per scope. The token response lists every token in `issued_tokens[]`.
 
-When you request `scope=kilo-gateway:inference kilo-gateway:profile.read`, the top-level `access_token` is the `kilo-gateway:inference` token, and `issued_tokens` contains both tokens. Match the entry by its `scope` value when you call an endpoint that needs a specific scope, such as `/api/v1/profile`.
+When `/authorize` receives `scope=kilo-gateway:inference kilo-gateway:profile.read` and `/token` omits `scope`, UTS sorts the scopes alphabetically by default. The top-level `access_token` is then the `kilo-gateway:inference` token, and `issued_tokens` contains both tokens. When a refresh request supplies an explicit `scope` list, UTS preserves the supplied order, so `issued_tokens[0]` and the top-level `access_token` are the first listed scope.
 
-## Publish a Client ID Metadata Document
+Match the entry by its `scope` value for every endpoint. Do not assume the top-level token carries the scope a given endpoint needs.
+
+## Publish a client ID metadata document
 
 Host a JSON document at a stable HTTPS URL and use that exact URL as your `client_id`. For example, host at `https://app.example.com/oauth/client.json` and send that URL as `client_id`.
 
@@ -122,11 +130,13 @@ Kilo reads these members:
 | `client_id` | Yes | The exact URL of this document. A mismatch refuses the client. |
 | `client_name` | Yes | 1 to 200 characters of plain text. Shown on the consent screen. |
 | `redirect_uris` | Required for the authorization code flow | Up to 32 exact canonical URIs, each at most 2048 characters. |
-| `grant_types` | No | `authorization_code`, `refresh_token`, or `urn:ietf:params:oauth:grant-type:device_code`. When omitted, `authorization_code` is assumed. |
+| `grant_types` | No | `authorization_code`, `refresh_token`, or `urn:ietf:params:oauth:grant-type:device_code`. When present, it must include an interactive grant (`authorization_code` or the device-code URN); declaring only `["refresh_token"]` is refused. When omitted, `authorization_code` is assumed and refresh stays eligible. |
 | `response_types` | No | If present, exactly `["code"]`. |
 | `token_endpoint_auth_method` | No | If present, exactly `"none"`. |
 
 A document that carries `client_secret` or `client_secret_expires_at` is refused. This server does not issue shared secrets.
+
+Refresh stays eligible when the document omits `grant_types`, lists `refresh_token`, or lists the device-code URN. When the document lists only `["authorization_code"]`, UTS issues access tokens only, with no `refresh_token` or `refresh_token_expires_in`. Updating an existing document to remove refresh eligibility stops refreshes for existing grants once the updated document is reloaded: for an authorization-code-only client, removing `refresh_token` from `grant_types` ends refresh for grants already issued.
 
 ### Redirect URI rules
 
@@ -150,7 +160,7 @@ Kilo validates the URL before any fetch:
 | Port | None. A URL naming a port is refused. |
 | Path | Required and non-root. No query and no fragment. |
 | User info | None. |
-| Host | A public DNS name with at least two labels. No IP address, no `localhost`, and no `.local`, `.internal`, `.localhost`, or `.home.arpa` name. |
+| Host | A public DNS name with at least two labels. No IP address, no `localhost`, no `.local`, `.internal`, `.localhost`, or `.home.arpa` name, and no Kilo-owned domain (`kiloapps.io`, `kilo.ai`, or `kilocode.ai`). |
 | Canonical form | The URL must serialize to exactly the string you use as `client_id`. |
 | Length | At most 2048 characters. |
 
@@ -162,6 +172,8 @@ The response must also satisfy these rules:
 | Content type | `application/json` or any `application/*+json` type. |
 | Size | At most 8 KiB of body. |
 | Time | The whole request must finish within 5 seconds. |
+| Encoding | Valid UTF-8. A leading byte order mark is stripped. |
+| Revalidation | A `304 Not Modified` is accepted only on a conditional `If-None-Match` revalidation. An unsolicited `304` is refused. |
 
 ### Caching and failure behavior
 
@@ -174,8 +186,11 @@ Kilo fetches the document on the user's authorization request, so a broken docum
 | Situation | Result |
 |---|---|
 | Document missing, not JSON, too large, invalid, or naming another `client_id` | `401 invalid_client` with an actionable `error_description`. |
-| Document host answers `5xx`, `429`, `408`, times out, or the connection fails | `503 temporarily_unavailable` with `Retry-After`, plus an `error_description`. |
+| Document host answers `5xx`, `429`, `408`, times out, or the connection fails | `503 temporarily_unavailable` with `Retry-After` and no `error_description`. |
 | Document host redirects | `401 invalid_client`. Redirects are never followed. |
+| Too many new clients from one network, or the metadata fetch budget is spent | `429 temporarily_unavailable` with `Retry-After`. |
+
+On a browser navigation to `/authorize`, Kilo renders an HTML error or retry page instead of JSON. For a non-blocked metadata validation failure, that page carries safe detail text naming the problem. Machine calls, such as `/device_authorization` and non-HTML `/authorize` requests, receive the JSON errors above.
 
 Failed fetches are cached negatively for 60 seconds, doubling up to 1 hour after consecutive failures. The remembered refusal is served for the whole window, including on `/authorize` and `/device_authorization` responses. Plan for a retry right after you fix a document to see the remembered refusal briefly.
 
@@ -192,7 +207,7 @@ GET https://uts.kiloapps.io/authorize
 | `response_type` | Yes | `code` |
 | `client_id` | Yes | Your Client ID Metadata Document URL, exactly as published. |
 | `redirect_uri` | Yes | One of the URIs in your document, exactly. |
-| `scope` | Yes | `kilo-gateway:inference`, optionally plus `kilo-gateway:profile.read`. |
+| `scope` | Yes | `kilo-gateway:inference`, `kilo-gateway:profile.read`, or both (`kilo-gateway:inference kilo-gateway:profile.read`). A profile-only app does not need to request inference. |
 | `resource` | Recommended | `https://ai-gateway.kilo.ai` |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
 | `code_challenge_method` | Yes | `S256` |
@@ -262,7 +277,9 @@ A successful exchange answers `200` with `Cache-Control: no-store`:
 }
 ```
 
-The top-level members describe the first token in `issued_tokens`. With both scopes requested, `issued_tokens` holds the inference token and the profile token, sorted alphabetically by scope. `refresh_token` and `refresh_token_expires_in` are always present on a code exchange.
+The top-level members describe the first token in `issued_tokens`. With both scopes requested and no explicit `scope` on `/token`, `issued_tokens` holds the inference token and the profile token, sorted alphabetically by scope.
+
+`refresh_token` and `refresh_token_expires_in` are present when refresh stays eligible for your document: `grant_types` is omitted, or lists `refresh_token`, or lists the device-code URN. A document that lists only `["authorization_code"]` receives access tokens only, with no refresh fields.
 
 {% callout type="danger" %}
 The authorization code is strictly single use. Redeeming it twice, even with the same verifier after a lost response, revokes the whole grant family. Do not retry a code exchange. When you never received the response, send the user through authorization again.
@@ -275,7 +292,7 @@ POST https://uts.kiloapps.io/token
 Content-Type: application/x-www-form-urlencoded
 ```
 
-Send `grant_type=refresh_token`, your `client_id`, and the current `refresh_token`. You can send a `scope` that is a subset of the granted scopes to narrow a grant. You can never widen it.
+Send `grant_type=refresh_token`, your `client_id`, and the current `refresh_token`. You can send a `scope` that is a subset of the granted scopes. That selection chooses which access tokens this response mints only. It does not permanently narrow the grant family's stored scopes, so a later refresh that omits `scope` mints the full granted set again. `issued_tokens[]` contains only the selected scopes, in the order sent, so the top-level `access_token` is the first selected scope. You can never widen the grant with `scope`.
 
 | Credential | Lifetime |
 |---|---|
@@ -285,6 +302,10 @@ Send `grant_type=refresh_token`, your `client_id`, and the current `refresh_toke
 | Grant family hard maximum | 90 days from the first authorization |
 
 Refresh early enough on a timer, or refresh once on the first `401`. Never do both at once without the lock described below.
+
+On a refresh response, `refresh_token_expires_in` is the smaller of the 30-day idle lifetime and the time remaining until the grant family's 90-day hard maximum. Near the maximum, a rotated refresh token can therefore carry far less than 30 days.
+
+Rotating within 30 seconds of the previous rotation answers `429 temporarily_unavailable` with `Retry-After`. UTS leaves the current refresh token valid and unrotated in that case, so waiting for `Retry-After` and retrying with the same current refresh token is safe. That retry rule applies only to this `429` cooldown. Do not retry after a `503` or a lost response.
 
 ### Rotation rules your backend must implement
 
@@ -352,11 +373,11 @@ The response is strictly scoped to the consented account and organization:
 {
   "account": { "id": "...", "name": "...", "email": "..." },
   "organization": { "id": "...", "name": "..." },
-  "balance": { "credits": 0, "isDepleted": false }
+  "balance": { "credits": 14.25, "isDepleted": false }
 }
 ```
 
-`organization` is `null` for a personal approval. The response carries `Cache-Control: private, no-store`.
+`organization` is `null` for a personal approval. `account.name` and `account.email` are nullable (`string | null`). `balance.isDepleted` is `true` when `credits` is less than or equal to 0. The response carries `Cache-Control: private, no-store`.
 
 ### Gateway error handling
 
@@ -365,13 +386,13 @@ Branch on the HTTP status, then read `error_type` and, where present, `error.cod
 | Status | Meaning | Client action |
 |---|---|---|
 | `401` | The token is missing, malformed, expired, or revoked. | Refresh once under your per-user lock, then retry the gateway call. A `401` with no `Authorization` header on a paid model only occurs when no credential was sent. |
-| `403` | Organization mismatch, SSO required, or a blocked account. | Stop. Do not retry with a different organization header unless it exactly matches the token binding. |
+| `403` | Organization mismatch, SSO required, a blocked account, or `insufficient_scope`. Calling `/api/v1/profile` with an inference token returns `insufficient_scope`. | For `insufficient_scope`, pick the matching scope token from `issued_tokens[]`, or re-authorize with the required scope. For the other `403` cases, stop. Do not retry with a different organization header unless it exactly matches the token binding. |
 | `429` | Rate limit. | Honor `x-should-retry`: back off and retry when it allows retry, and do not retry when `x-should-retry: false`. Honor `Retry-After` when present. |
 | `503` | Account check or upstream service temporarily unavailable. | Honor `Retry-After` when present, otherwise back off. This applies to gateway calls, not to `/token` grant retries. |
 
 ## Minimal working reference script
 
-This zero-dependency Node example uses only built-in `crypto`, `http`, and `fetch`. Register `http://127.0.0.1:8787/callback` in your Client ID Metadata Document before you run it. Replace `CLIENT_ID` with your document URL.
+This zero-dependency Node example uses only built-in `crypto`, `http`, and `fetch`. Register `http://127.0.0.1:8787/callback` in your Client ID Metadata Document before you run it. Set `CLIENT_ID` to your document URL and set `MODEL`, through `KILO_MODEL` or by editing the constant. The default model is `kilo-auto/free`.
 
 ```typescript
 import { createHash, randomBytes } from "node:crypto"
@@ -381,6 +402,7 @@ const CLIENT_ID = "https://app.example.com/oauth/client.json"
 const REDIRECT_URI = "http://127.0.0.1:8787/callback"
 const ISSUER = "https://uts.kiloapps.io"
 const GATEWAY = "https://ai-gateway.kilo.ai"
+const MODEL = process.env.KILO_MODEL ?? "kilo-auto/free"
 
 const verifier = randomBytes(48).toString("base64url")
 const challenge = createHash("sha256").update(verifier).digest("base64url")
@@ -392,42 +414,63 @@ async function tokenRequest(fields: Record<string, string>) {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(fields).toString(),
   })
-  const body = await response.json()
-  if (!response.ok) throw new Error(`token ${response.status}: ${JSON.stringify(body)}`)
+  const text = await response.text()
+  let body = null
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Non-JSON error bodies reach the throw below with their raw text.
+  }
+  if (!response.ok) throw new Error(`token ${response.status}: ${text}`)
   return body
 }
 
+let timeout: ReturnType<typeof setTimeout>
 const { code } = await new Promise<{ code: string }>((resolve, reject) => {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1:8787")
     if (url.pathname !== "/callback") return res.writeHead(404).end()
+    if (url.searchParams.get("state") !== state) {
+      return res
+        .writeHead(400, { "Content-Type": "text/plain" })
+        .end("Unexpected callback. Sign-in is still waiting in the app.")
+    }
+    clearTimeout(timeout)
+    server.close()
     const error = url.searchParams.get("error")
-    const code = url.searchParams.get("code")
-    if (url.searchParams.get("state") !== state || url.searchParams.get("iss") !== ISSUER) {
-      reject(new Error("callback state/iss mismatch"))
-    } else if (error) {
-      reject(new Error(`authorization failed: ${error}`))
-    } else if (!code) {
-      reject(new Error("callback missing code"))
-    } else {
-      resolve({ code })
+    const codeValue = url.searchParams.get("code")
+    if (url.searchParams.get("iss") !== ISSUER || error !== null || codeValue === null) {
+      res
+        .writeHead(400, { "Content-Type": "text/plain" })
+        .end("Sign-in failed. Return to the app and try again.")
+      reject(new Error(`authorization failed: ${error ?? "invalid callback"}`))
+      return
     }
     res.writeHead(200, { "Content-Type": "text/plain" }).end("You can close this tab.")
+    resolve({ code: codeValue })
+  })
+  timeout = setTimeout(() => {
     server.close()
+    reject(new Error("authorization timed out"))
+  }, 5 * 60 * 1000)
+  server.once("error", (error) => {
+    clearTimeout(timeout)
+    reject(error)
+  })
+  server.once("listening", () => {
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      scope: "kilo-gateway:inference kilo-gateway:profile.read",
+      resource: GATEWAY,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state,
+    })
+    console.log(`Open in browser:\n${ISSUER}/authorize?${params}`)
   })
   server.listen(8787, "127.0.0.1")
-
-  const params = new URLSearchParams({
-    response_type: "code",
-    client_id: CLIENT_ID,
-    redirect_uri: REDIRECT_URI,
-    scope: "kilo-gateway:inference kilo-gateway:profile.read",
-    resource: GATEWAY,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    state,
-  })
-  console.log(`Open in browser:\n${ISSUER}/authorize?${params}`)
 })
 
 let tokens = await tokenRequest({
@@ -442,16 +485,21 @@ console.log("expires_in", tokens.expires_in, "scope", tokens.scope)
 const inferenceToken = tokens.access_token
 const profileToken = tokens.issued_tokens.find((t: { scope: string }) => t.scope === "kilo-gateway:profile.read")?.access_token
 
-const profile = await (await fetch(`${GATEWAY}/api/v1/profile`, {
+if (!profileToken) throw new Error("token response has no kilo-gateway:profile.read token")
+const profileResponse = await fetch(`${GATEWAY}/api/v1/profile`, {
   headers: { Authorization: `Bearer ${profileToken}` },
-})).json()
+})
+if (!profileResponse.ok) throw new Error(`profile ${profileResponse.status}: ${await profileResponse.text()}`)
+const profile = await profileResponse.json()
 console.log("profile", profile)
 
-const completion = await (await fetch(`${GATEWAY}/api/v1/chat/completions`, {
+const completionResponse = await fetch(`${GATEWAY}/api/v1/chat/completions`, {
   method: "POST",
   headers: { Authorization: `Bearer ${inferenceToken}`, "Content-Type": "application/json" },
-  body: JSON.stringify({ model: "<model-id>", messages: [{ role: "user", content: "Hello" }] }),
-})).json()
+  body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "Hello" }] }),
+})
+if (!completionResponse.ok) throw new Error(`completion ${completionResponse.status}: ${await completionResponse.text()}`)
+const completion = await completionResponse.json()
 console.log("completion", completion)
 
 // Refresh: serialize per user, persist tokens.refresh_token atomically before use.
@@ -463,11 +511,12 @@ tokens = await tokenRequest({
 console.log("refreshed scope", tokens.scope)
 
 // Revoke with the current refresh token, never the JWT access token.
-await fetch(`${ISSUER}/revoke`, {
+const revokeResponse = await fetch(`${ISSUER}/revoke`, {
   method: "POST",
   headers: { "Content-Type": "application/x-www-form-urlencoded" },
   body: new URLSearchParams({ client_id: CLIENT_ID, token: tokens.refresh_token }).toString(),
 })
+if (!revokeResponse.ok) throw new Error(`revoke ${revokeResponse.status}: ${await revokeResponse.text()}`)
 console.log("revoked")
 ```
 
@@ -481,12 +530,12 @@ Declare the grant in your metadata document:
 {
   "client_id": "https://app.example.com/oauth/client.json",
   "client_name": "Example CLI",
-  "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
+  "grant_types": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
   "token_endpoint_auth_method": "none"
 }
 ```
 
-When the document declares only the device-code URN, `redirect_uris` is not required. To support both flows, declare both grants and include your `redirect_uris`.
+When the document declares only the device-code URN, `redirect_uris` is not required. Declare `refresh_token` explicitly in the form above. UTS also treats a declared device-code URN as refresh-eligible, so omitting `refresh_token` while declaring the device grant still returns a refresh token. Omitting refresh eligibility entirely is different: a document that lists only `["authorization_code"]` receives access tokens only, with no `refresh_token` or `refresh_token_expires_in`. To support both flows, declare both interactive grants and include your `redirect_uris`.
 
 ### Request a device code
 
@@ -495,7 +544,9 @@ POST https://uts.kiloapps.io/device_authorization
 Content-Type: application/x-www-form-urlencoded
 ```
 
-Send `client_id` and `scope`. The response contains `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in` (600 seconds), and `interval` (5 seconds).
+Send `client_id` and `scope`. The response contains `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval` (5 seconds). `expires_in` is an upper bound of up to 600 seconds. Use the returned value.
+
+`POST /device_authorization` can answer `429 slow_down` with `Retry-After` when one address has too many pending device codes. Wait for `Retry-After` and request a new device authorization. That `429` is different from the `400 slow_down` polling error below, which asks you to add 5 seconds to your poll interval.
 
 {% callout type="warning" %}
 Show `user_code` and `verification_uri` prominently. A code that arrives through `verification_uri_complete` always requires a passkey step-up, even right after a fresh sign-in, and an account without a passkey cannot approve a link. Offer the complete link only as an optional shortcut. Direct the user to type the code at `verification_uri` when a link cannot be approved.
@@ -511,6 +562,8 @@ Content-Type: application/x-www-form-urlencoded
 ```
 
 Send `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `device_code`, and `client_id`. Poll no faster than `interval` seconds.
+
+A successful poll returns the same JSON shape as the authorization code exchange: `access_token`, `token_type`, `expires_in`, `scope`, and `issued_tokens[]`, plus `refresh_token` and `refresh_token_expires_in` when refresh stays eligible. When you request both scopes, `issued_tokens[]` contains one token per scope.
 
 | Error | Meaning |
 |---|---|
