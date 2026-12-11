@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, type Component } from "solid-js"
+import type { ModelRef } from "@opencode/client"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import type {
@@ -46,6 +47,7 @@ interface Props {
   selectedProject?: string
   selection?: string
   currentSessionID?: () => string | undefined
+  draftModel?: (sessionID: string) => ModelRef | undefined
   mode: ModeRouter
   /** Open the New Worktree dialog for a project; the app owns the catalogs it needs. */
   onNewWorktree?: (projectId: string) => void
@@ -345,6 +347,7 @@ export const ProjectList: Component<Props> = (props) => {
           selectedProject={props.selectedProject}
           selection={props.selection}
           currentSessionID={props.currentSessionID}
+          draftModel={props.draftModel}
           bindings={props.bindings}
           t={props.t}
           onSelectLocal={(projectId) => select({ projectId, kind: "local" })}

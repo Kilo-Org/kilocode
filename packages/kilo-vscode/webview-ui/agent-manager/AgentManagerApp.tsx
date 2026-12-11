@@ -1919,20 +1919,20 @@ const AgentManagerContent: Component = () => {
       { defer: true },
     ),
   )
-  // The keyboard action updates the selected worktree in the session the user is reading, with its model and agent.
+  // The visible session and its composer model draft when it belongs to `worktreeId`; otherwise the host picks.
+  const baseTargetFor = (worktreeId: string) => {
+    const sessionId = sessions.currentSessionID()
+    return baseUpdateTarget({
+      worktreeId,
+      session: sessionId ? sessions.get(sessionId) : undefined,
+      managedSessions: managedSessions(),
+      draft: sessionId ? sessions.draftModel(sessionId) : undefined,
+    })
+  }
   const update = () => {
     const worktreeId = selection()
     if (!worktreeId || worktreeId === LOCAL) return updateBase(worktreeId, activeProjectId())
-    const sessionId = sessions.currentSessionID()
-    updateBase(
-      worktreeId,
-      activeProjectId(),
-      baseUpdateTarget({
-        worktreeId,
-        session: sessionId ? sessions.get(sessionId) : undefined,
-        managedSessions: managedSessions(),
-      }),
-    )
+    updateBase(worktreeId, activeProjectId(), baseTargetFor(worktreeId))
   }
 
   onMount(() => {
@@ -2266,17 +2266,9 @@ const AgentManagerContent: Component = () => {
     const directory = directories.root(currentProjectId())
     return directory ? panel.store(directory) : undefined
   })
-  // The PR conflict fix runs in the visible session when it belongs to the PR's worktree, on that session's
-  // model and agent; otherwise the host picks the session and the default model.
   const prBaseTarget = createMemo(() => {
     const worktreeId = activePR()?.selected
-    if (!worktreeId) return undefined
-    const sessionId = sessions.currentSessionID()
-    return baseUpdateTarget({
-      worktreeId,
-      session: sessionId ? sessions.get(sessionId) : undefined,
-      managedSessions: managedSessions(),
-    })
+    return worktreeId ? baseTargetFor(worktreeId) : undefined
   })
 
   const renderSidebar = () => (
@@ -2314,6 +2306,7 @@ const AgentManagerContent: Component = () => {
         selectedProject={activeProjectId()}
         selection={selection() ?? undefined}
         currentSessionID={() => sessions.currentSessionID()}
+        draftModel={sessions.draftModel}
         mode={mode}
         defaultBase={defaultBase}
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
