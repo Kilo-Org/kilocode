@@ -824,6 +824,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
             return {
               balance: balance.balance,
               isDepleted: balance.isDepleted,
+              ...(balance.scope === undefined ? {} : { scope: balance.scope }),
               ...(balance.accountVersion === undefined ? {} : { accountVersion: balance.accountVersion }),
             }
           }),

@@ -64,6 +64,7 @@ export interface ManagedProfile {
 export interface ManagedBalance {
   readonly balance: number | null
   readonly isDepleted: boolean
+  readonly scope?: "personal" | "organization"
   readonly accountVersion?: string
 }
 
