@@ -1,5 +1,5 @@
 diff --git a/lib/solid/Virtualizer.d.ts b/lib/solid/Virtualizer.d.ts
-index 144dd7fba894d440069a8dc0415f4b778a98793d..819aab92c5727d3bca4ef51da08ab05ec1af452f 100644
+index 144dd7f..819aab9 100644
 --- a/lib/solid/Virtualizer.d.ts
 +++ b/lib/solid/Virtualizer.d.ts
 @@ -38,6 +38,10 @@ export interface VirtualizerHandle {
@@ -14,10 +14,69 @@ index 144dd7fba894d440069a8dc0415f4b778a98793d..819aab92c5727d3bca4ef51da08ab05e
       * Scroll to the item specified by index.
       * @param index index of item
 diff --git a/lib/solid/index.js b/lib/solid/index.js
-index dbf44b0231abaf594c026488dd0261a3fa3fafc7..2fb3544c283a2f241a65be574ad01d0f21db4e3a 100644
+index dbf44b0..335296d 100644
 --- a/lib/solid/index.js
 +++ b/lib/solid/index.js
-@@ -306,7 +306,7 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+@@ -62,6 +62,10 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+         return t ? M() - r - H(e) : r;
+     }, H = e => R($, e), L = (e, t = -1) => $.o[e] === t, j = e => {
+         e && (W() && 0 !== g || p && 1 === h ? a += e : f += e);
++    }, shiftRange = e => {
++        if (!e) return;
++        const t = $.u - 1;
++        v[1] >= 0 && (v = [ w(0, v[0] + e), w(-1, z(t, v[1] + e)) ]), p && (p = [ w(0, p[0] + e), w(-1, z(t, p[1] + e)) ]);
+     };
+     return {
+         p: () => {
+@@ -89,7 +93,11 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+         R: () => c,
+         J: () => l,
+         P: M,
+-        B: () => (d = f, f = 0, [ d, 2 === h ]),
++        B: () => {
++            if (!f) return [ b, 2 === h, 0 ];
++            const e = f;
++            return d += e, f = 0, [ d, 2 === h, e ];
++        },
+         C: (e, t) => {
+             const r = [ e, t ];
+             return y.add(r), () => {
+@@ -101,7 +109,7 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+             switch (e) {
+               case 1:
+                 {
+-                    if (t === u && 0 === h) break;
++                    if (t === u && 0 === h && !d) break;
+                     const e = d;
+                     d = 0;
+                     const r = t - u, o = x(r);
+@@ -148,7 +156,10 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+                 break;
+ 
+               case 5:
+-                t[1] ? (j(C($, t[0], !0)), h = 2, v = 1) : (C($, t[0]), v = 1);
++                if (t[1]) {
++                    const e = t[0] - $.u;
++                    j(C($, t[0], !0)), shiftRange(e), h = 2, v = 1;
++                } else C($, t[0]), v = 1;
+                 break;
+ 
+               case 6:
+@@ -206,8 +217,11 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+             t.removeEventListener("touchend", v), d.L();
+         },
+         j: () => {
+-            const [t, r] = e.B();
+-            t && (o(t, r, a), a = !1, r && e.R() > e.P() && e.H(1, n()));
++            const [t, r, i] = e.B();
++            if (t != b) {
++                const s = n();
++                o(t, r, a, i), a = !1, (n() === s || r && e.R() > e.P()) && e.H(1, n());
++            }
+         }
+     };
+ }, Y = (e, t, r) => {
+@@ -306,7 +320,7 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
      }, r);
      const c = q(r.data.length, o, void 0, i, !o), l = ((e, t) => {
          let r;
@@ -26,7 +85,7 @@ index dbf44b0231abaf594c026488dd0261a3fa3fafc7..2fb3544c283a2f241a65be574ad01d0f
              const s = [];
              for (const {target: i, contentRect: c} of t) if (i.offsetParent) if (i === r) e.H(4, c[n]); else {
                  const e = o.get(i);
-@@ -318,9 +318,15 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+@@ -318,9 +332,15 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
              G(e) {
                  s.q(r = e);
              },
@@ -44,7 +103,7 @@ index dbf44b0231abaf594c026488dd0261a3fa3fafc7..2fb3544c283a2f241a65be574ad01d0f
              p: s.W
          };
      })(c, s), $ = ((e, t) => {
-@@ -397,6 +403,7 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
+@@ -397,6 +417,7 @@ const b = null, {min: z, max: w, abs: x, floor: y} = Math, _ = (e, t, r) => z(r,
              findItemIndex: c.$,
              getItemOffset: c.I,
              getItemSize: c.k,
@@ -52,11 +111,122 @@ index dbf44b0231abaf594c026488dd0261a3fa3fafc7..2fb3544c283a2f241a65be574ad01d0f
              scrollToIndex: $.ne,
              scrollTo: $.te,
              scrollBy: $.re
+@@ -587,11 +608,11 @@ const Z = t => {
+             Z(c) {
+                 r = c;
+                 const u = t ? "scrollX" : "scrollY", f = H(c), a = L(f);
+-                t && (s = "rtl" === getComputedStyle(E(f)).direction), n = X(e, a, t, () => V(a[u], s), (t, r) => {
++                t && (s = "rtl" === getComputedStyle(E(f)).direction), n = X(e, a, t, () => V(a[u], s), (t, r, _n, o) => {
+                     r ? a.scroll({
+                         [i]: V(e.M() + t, s)
+                     }) : a.scrollBy({
+-                        [i]: V(t, s)
++                        [i]: V(o, s)
+                     });
+                 }, () => l(c, f.body, a, t)), o[1](!0);
+             },
 diff --git a/lib/solid/index.jsx b/lib/solid/index.jsx
-index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb7c091e83 100644
+index 029201a..c8d8f68 100644
 --- a/lib/solid/index.jsx
 +++ b/lib/solid/index.jsx
-@@ -1085,6 +1085,7 @@ const createResizer = (store, isHorizontal) => {
+@@ -338,6 +338,23 @@ const createVirtualStore = (elementsCount, itemSize = 40, ssrCount = 0, cacheSna
+             }
+         }
+     };
++    const shiftRange = (diff) => {
++        if (!diff)
++            return;
++        const last = cache._length - 1;
++        if (_prevRange[1] >= 0) {
++            _prevRange = [
++                max(0, _prevRange[0] + diff),
++                max(-1, min(last, _prevRange[1] + diff)),
++            ];
++        }
++        if (_frozenRange) {
++            _frozenRange = [
++                max(0, _frozenRange[0] + diff),
++                max(-1, min(last, _frozenRange[1] + diff)),
++            ];
++        }
++    };
+     return {
+         $dispose: () => {
+             subscribers.clear();
+@@ -392,9 +409,12 @@ const createVirtualStore = (elementsCount, itemSize = 40, ssrCount = 0, cacheSna
+         $getStartSpacerSize: () => startSpacerSize,
+         $getTotalSize: getTotalSize,
+         _flushJump: () => {
+-            _flushedJump = jump;
++            if (!jump)
++                return [NULL, _scrollMode === SCROLL_BY_SHIFT, 0];
++            const delta = jump;
++            _flushedJump += delta;
+             jump = 0;
+-            return [_flushedJump, _scrollMode === SCROLL_BY_SHIFT];
++            return [_flushedJump, _scrollMode === SCROLL_BY_SHIFT, delta];
+         },
+         $subscribe: (target, cb) => {
+             const sub = [target, cb];
+@@ -409,7 +429,7 @@ const createVirtualStore = (elementsCount, itemSize = 40, ssrCount = 0, cacheSna
+             let mutated = 0;
+             switch (type) {
+                 case ACTION_SCROLL: {
+-                    if (payload === scrollOffset && _scrollMode === SCROLL_BY_NATIVE) {
++                    if (payload === scrollOffset && _scrollMode === SCROLL_BY_NATIVE && !_flushedJump) {
+                         // Ignore scroll events from different direction
+                         break;
+                     }
+@@ -545,7 +565,9 @@ const createVirtualStore = (elementsCount, itemSize = 40, ssrCount = 0, cacheSna
+                 }
+                 case ACTION_ITEMS_LENGTH_CHANGE: {
+                     if (payload[1]) {
++                        const diff = payload[0] - cache._length;
+                         applyJump(updateCacheLength(cache, payload[0], true));
++                        shiftRange(diff);
+                         _scrollMode = SCROLL_BY_SHIFT;
+                         mutated = UPDATE_VIRTUAL_STATE;
+                     }
+@@ -696,14 +718,14 @@ const createScrollObserver = (store, viewport, isHorizontal, getScrollOffset, up
+             onScrollEnd._cancel();
+         },
+         _fixScrollJump: () => {
+-            const [jump, shift] = store._flushJump();
+-            if (!jump)
++            const [jump, shift, delta] = store._flushJump();
++            if (jump == NULL)
+                 return;
+-            updateScrollOffset(jump, shift, stillMomentumScrolling);
++            const prev = getScrollOffset();
++            updateScrollOffset(jump, shift, stillMomentumScrolling, delta);
+             stillMomentumScrolling = false;
+-            if (shift && store.$getViewportSize() > store.$getTotalSize()) {
+-                // In this case applying jump may not cause scroll.
+-                // Current logic expects scroll event occurs after applying jump so we dispatch it manually.
++            if (getScrollOffset() === prev || (shift && store.$getViewportSize() > store.$getTotalSize())) {
++                // Applying jump was clamped or did not move scrollTop, so no scroll event will fire.
+                 store.$update(ACTION_SCROLL, getScrollOffset());
+             }
+         },
+@@ -944,7 +966,7 @@ const createWindowScroller = (store, isHorizontal) => {
+                 isNegative =
+                     getComputedStyle(getDocumentElement(document)).direction === "rtl";
+             }
+-            scrollObserver = createScrollObserver(store, window, isHorizontal, () => normalizeScrollOffset(window[scrollOffsetKey], isNegative), (jump, shift) => {
++            scrollObserver = createScrollObserver(store, window, isHorizontal, () => normalizeScrollOffset(window[scrollOffsetKey], isNegative), (jump, shift, _momentum, delta) => {
+                 // TODO support case two window scrollers exist in the same view
+                 if (shift) {
+                     // Use absolute position not to exceed scrollable bounds
+@@ -955,7 +977,7 @@ const createWindowScroller = (store, isHorizontal) => {
+                 else {
+                     // Use window.scrollBy here, which causes less layout shift for some reason.
+                     window.scrollBy({
+-                        [scrollToKey]: normalizeScrollOffset(jump, isNegative),
++                        [scrollToKey]: normalizeScrollOffset(delta, isNegative),
+                     });
+                 }
+             }, () => calcOffsetToViewport(container, document.body, window, isHorizontal));
+@@ -1085,6 +1107,7 @@ const createResizer = (store, isHorizontal) => {
      let viewportElement;
      const sizeKey = isHorizontal ? "width" : "height";
      const mountedIndexes = new WeakMap();
@@ -64,7 +234,7 @@ index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb
      const resizeObserver = createResizeObserver((entries) => {
          const resizes = [];
          for (const { target, contentRect } of entries) {
-@@ -1111,12 +1112,27 @@ const createResizer = (store, isHorizontal) => {
+@@ -1111,12 +1134,27 @@ const createResizer = (store, isHorizontal) => {
          },
          $observeItem: (el, i) => {
              mountedIndexes.set(el, i);
@@ -92,7 +262,7 @@ index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb
          $dispose: resizeObserver._dispose,
      };
  };
-@@ -1354,6 +1370,8 @@ const Virtualizer = (props) => {
+@@ -1354,6 +1392,8 @@ const Virtualizer = (props) => {
      const range = createMemo((prev) => {
          stateVersion();
          const next = store.$getRange(props.bufferSize);
@@ -101,7 +271,7 @@ index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb
          if (prev && isSameRange(prev, next)) {
              return prev;
          }
-@@ -1380,6 +1398,7 @@ const Virtualizer = (props) => {
+@@ -1380,6 +1420,7 @@ const Virtualizer = (props) => {
                  findItemIndex: store.$findItemIndex,
                  getItemOffset: store.$getItemOffset,
                  getItemSize: store.$getItemSize,
@@ -109,7 +279,7 @@ index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb
                  scrollToIndex: scroller.$scrollToIndex,
                  scrollTo: scroller.$scrollTo,
                  scrollBy: scroller.$scrollBy,
-@@ -1417,6 +1436,11 @@ const Virtualizer = (props) => {
+@@ -1417,6 +1458,11 @@ const Virtualizer = (props) => {
          const indexes = [];
          if (props.keepMounted) {
              const mounted = new Set(props.keepMounted);
@@ -121,7 +291,7 @@ index 029201a2c88fe71645242b3f6f11493a7f91fa86..3949cd43438aae3edc5f8c9cdd6c75fb
              for (let [i, j] = range(); i <= j; i++) {
                  mounted.add(i);
              }
-@@ -1528,6 +1552,8 @@ const WindowVirtualizer = (props) => {
+@@ -1528,6 +1574,8 @@ const WindowVirtualizer = (props) => {
      const range = createMemo((prev) => {
          stateVersion();
          const next = store.$getRange(props.bufferSize);
