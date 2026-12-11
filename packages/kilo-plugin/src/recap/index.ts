@@ -323,23 +323,20 @@ export const Plugin = define({
         Stream.runForEach((event) => {
           const sessionID = event.data.sessionID
           if (event.type === "session.deleted") {
-            return FiberMap.remove(jobs, sessionID).pipe(
-              // Each removal is isolated so one failure cannot skip the other key.
-              Effect.andThen(
-                Effect.all(
-                  [PREFIX, SEEN].map((prefix) =>
-                    ctx.storage.remove(prefix + sessionID).pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("failed to clear a deleted session recap", { sessionID, prefix, cause }),
-                      ),
-                    ),
+            // Each cleanup runs on its own, so a failed fiber removal or a failed key removal cannot skip the rest.
+            return Effect.all(
+              [
+                FiberMap.remove(jobs, sessionID),
+                ctx.storage.remove(PREFIX + sessionID),
+                ctx.storage.remove(SEEN + sessionID),
+              ].map((cleanup) =>
+                cleanup.pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause }),
                   ),
-                  { discard: true },
                 ),
               ),
-              Effect.catchCause((cause) =>
-                Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause }),
-              ),
+              { discard: true },
             )
           }
           return FiberMap.remove(jobs, sessionID).pipe(

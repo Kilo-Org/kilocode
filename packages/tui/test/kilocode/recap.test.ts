@@ -158,6 +158,31 @@ describe("TUI recap tracker and store", () => {
     expect(store.get("ses_1")).toBeUndefined()
   })
 
+  test("a stale check cannot clear a newer check's marker", async () => {
+    const releases: Array<(value: KiloRecapRpc.State | null) => void> = []
+    const store = createRecapStore({
+      stored: () => "/repo",
+      get: async () => null,
+      check: () =>
+        new Promise((resolve) => {
+          releases.push(resolve)
+        }),
+      dismiss: async () => undefined,
+    })
+
+    const stale = store.check("ses_1")
+    store.forget("ses_1")
+    const current = store.check("ses_1")
+    releases[0]?.(null)
+    await stale
+
+    // The newer check is still running, so an SSE recap for it is still adopted.
+    store.set("ses_1", ready("ses_1", "During the newer check"))
+    expect(store.get("ses_1")?.text).toBe("During the newer check")
+    releases[1]?.(null)
+    await current
+  })
+
   test("guards stale loads against newer SSE updates and optimistically dismisses", async () => {
     let resolveLoad: ((value: KiloRecapRpc.State | null) => void) | undefined
     const dismissed: string[] = []

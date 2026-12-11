@@ -111,11 +111,12 @@ export function createRecap(input: {
     // Leaving the session ends its return: drop an automatic recap and invalidate checks still in flight.
     onLeave: (sessionID) => {
       seen(sessionID)
-      // A session switch bumps the old session's version and clears state itself; only a leave of the session still on
-      // screen may drop its automatic recap.
+      // A switch back must not inherit the previous return's check, so its marker always goes.
+      checking.delete(sessionID)
+      // The session switch bumps the old session's version and clears state itself; only a leave of the session still
+      // on screen may drop its automatic recap.
       if (sessionID !== input.session() || state()?.source === "manual") return
       bump(sessionID)
-      checking.delete(sessionID)
       setState(undefined)
     },
   })
