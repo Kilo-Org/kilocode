@@ -84,6 +84,7 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  scope: Schema.optional(Schema.Literals(["personal", "organization"])),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })

@@ -80,7 +80,7 @@ export type ManagedAuthorization = {
 }
 
 export type ManagedProfile = { email: string; name: string | null }
-export type ManagedBalance = { balance: number; isDepleted: boolean }
+export type ManagedBalance = { balance: number; isDepleted: boolean; scope?: "personal" | "organization" }
 export type ManagedOrganization = { id: string; name: string; role?: string; managed?: boolean }
 
 export type ManagedOrganizations = {
@@ -258,7 +258,12 @@ export interface AccountClient {
   status(grant: Grant, signal: AbortSignal): Promise<boolean>
   profile(grant: Grant, signal: AbortSignal): Promise<ManagedProfile>
   profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ProfileSession>
-  balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
+  balance(
+    grant: Grant,
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+    policy?: PolicyGrant & { silent?: boolean },
+  ): Promise<ManagedBalance>
   authorizeGateway(
     grant: Grant,
     request: Request,

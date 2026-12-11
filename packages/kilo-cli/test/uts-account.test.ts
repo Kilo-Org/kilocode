@@ -607,7 +607,7 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
     }),
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 12.5, isDepleted: false })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 12.5, isDepleted: false, scope: "personal" })
   expect(receivers).toEqual([])
   expect(await oauth.status(grant, signal)).toBe(false)
 })
@@ -634,7 +634,7 @@ test("single-flights per grant and destination while a sibling destination mints
   gate.resolve()
   expect(await first).toEqual({ email: "fixture@example.invalid", name: null })
   expect(await second).toEqual({ email: "fixture@example.invalid", name: null })
-  expect(await sibling).toEqual({ balance: 9, isDepleted: false })
+  expect(await sibling).toEqual({ balance: 9, isDepleted: false, scope: "personal" })
   expect(mints).toBe(2)
 })
 
@@ -729,8 +729,8 @@ test("reuses the destination token for fresh balances and forget mints again", a
   )
   expect(await oauth.profile(grant, signal)).toEqual({ email: "fixture@example.invalid", name: null })
   expect(mints).toBe(1)
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false })
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 0, isDepleted: true })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 4, isDepleted: false, scope: "personal" })
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 0, isDepleted: true, scope: "personal" })
   expect(balanceTokens[0]).toMatch(/^Bearer eyJ/)
   expect(balanceTokens[1]).toBe(balanceTokens[0])
   expect(mints).toBe(2)
@@ -1318,7 +1318,7 @@ test("acquirePolicy authorizes the org over loopback PKCE and journals through r
   )
   const authorize = await auth.promise
   expect(authorize.searchParams.get("org")).toBe(orgId)
-  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read")
+  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read kilo-api:profile.read")
   const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
   callback.searchParams.set("code", "policy_code")
   callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
@@ -1429,6 +1429,204 @@ test("acquirePolicy lets an already-dispatched /token exchange finish on cancel 
   finishToken.resolve()
   await expect(session).rejects.toThrow()
   expect(received).toEqual([policyGrant])
+})
+
+test("balance with a silent org policy mints an org-scoped profile token and reads the org balance", async () => {
+  const silent: PolicyGrant = { ...grant, org: orgId }
+  let mints = 0
+  const receivers: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        mints++
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("grant_type")).toBe("refresh_token")
+        expect(fields.get("scope")).toBe(scope)
+        expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+        proof(request)
+        if (fields.get("org")) {
+          expect(fields.get("refresh_token")).toBe(grant.refresh)
+          expect(fields.get("org")).toBe(orgId)
+          return scopedTokens({ scope, audience: "kilo-api", org: orgId })
+        }
+        expect(fields.get("refresh_token")).toBe(grant.refresh)
+        return tokens()
+      }
+      receivers.push(request.url)
+      expect(request.headers.get("X-KILOCODE-ORGANIZATIONID")).toBeNull()
+      expect(request.headers.get("Authorization")?.startsWith("Bearer eyJ9.")).toBe(true)
+      return Response.json(
+        request.url.includes("organizationId=")
+          ? { balance: 42, isDepleted: false }
+          : { balance: 7, isDepleted: false },
+      )
+    }),
+  )
+  const orgURL = "http://localhost:3000/api/profile/balance?organizationId=" + encodeURIComponent(orgId)
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 42,
+    isDepleted: false,
+    scope: "organization",
+  })
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 42,
+    isDepleted: false,
+    scope: "organization",
+  })
+  expect(mints).toBe(1)
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 7, isDepleted: false, scope: "personal" })
+  expect(mints).toBe(2)
+  expect(receivers).toEqual([orgURL, orgURL, "http://localhost:3000/api/profile/balance"])
+})
+
+test("balance with an interactive org policy mints profile.read from the policy refresh without org", async () => {
+  const receivers: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        expect(fields.get("refresh_token")).toBe(policyGrant.refresh)
+        expect(fields.get("org")).toBeNull()
+        expect(fields.get("scope")).toBe(scope)
+        proof(request)
+        return scopedTokens({ scope, audience: "kilo-api", sid: policySid, org: orgId })
+      }
+      receivers.push(request.url)
+      expect(request.headers.get("X-KILOCODE-ORGANIZATIONID")).toBeNull()
+      return Response.json({ balance: 3, isDepleted: false })
+    }),
+  )
+  expect(await oauth.balance(grant, signal, undefined, policyGrant)).toEqual({
+    balance: 3,
+    isDepleted: false,
+    scope: "organization",
+  })
+  expect(receivers).toEqual([
+    "http://localhost:3000/api/profile/balance?organizationId=" + encodeURIComponent(orgId),
+  ])
+})
+
+test("balance falls back to the personal read when the org mint is refused invalid_scope", async () => {
+  const silent: PolicyGrant = { ...grant, org: orgId }
+  let orgMints = 0
+  let personalMints = 0
+  const receivers: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("org")) {
+          orgMints++
+          return failure("invalid_scope", 400)
+        }
+        personalMints++
+        proof(request)
+        return tokens()
+      }
+      receivers.push(request.url)
+      expect(request.url).toBe("http://localhost:3000/api/profile/balance")
+      return Response.json({ balance: 5, isDepleted: false })
+    }),
+  )
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 5,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 5,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(orgMints).toBe(2)
+  expect(personalMints).toBe(1)
+  expect(receivers).toHaveLength(2)
+})
+
+test("balance falls back to the personal read when the org receiver refuses org_mismatch and evicts the org token", async () => {
+  const silent: PolicyGrant = { ...grant, org: orgId }
+  let orgMints = 0
+  const receivers: string[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        proof(request)
+        if (fields.get("org")) {
+          orgMints++
+          return scopedTokens({ scope, audience: "kilo-api", org: orgId })
+        }
+        return tokens()
+      }
+      receivers.push(request.url)
+      if (request.url.includes("organizationId="))
+        return Response.json({ error: "org_mismatch" }, { status: 403 })
+      return Response.json({ balance: 11, isDepleted: false })
+    }),
+  )
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 11,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 11,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(orgMints).toBe(2)
+  expect(receivers).toEqual([
+    "http://localhost:3000/api/profile/balance?organizationId=" + encodeURIComponent(orgId),
+    "http://localhost:3000/api/profile/balance",
+    "http://localhost:3000/api/profile/balance?organizationId=" + encodeURIComponent(orgId),
+    "http://localhost:3000/api/profile/balance",
+  ])
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 11, isDepleted: false, scope: "personal" })
+})
+
+test("org-balance invalid_grant preserves the warm primary mint cache and org 500 does not substitute personal", async () => {
+  const silent: PolicyGrant = { ...grant, org: orgId }
+  let personalMints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        if (fields.get("org")) return failure("invalid_grant", 400)
+        personalMints++
+        return tokens()
+      }
+      return Response.json({ balance: 9, isDepleted: false })
+    }),
+  )
+  // Warm the personal balance token first.
+  expect(await oauth.balance(grant, signal)).toEqual({ balance: 9, isDepleted: false, scope: "personal" })
+  expect(personalMints).toBe(1)
+  // An org-scoped invalid_grant falls back and reuses the warm primary token instead of flushing it.
+  expect(await oauth.balance(grant, signal, undefined, silent)).toEqual({
+    balance: 9,
+    isDepleted: false,
+    scope: "personal",
+  })
+  expect(personalMints).toBe(1)
+
+  // HTTP 500 from the org balance endpoint fails instead of substituting personal balance.
+  const failing = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/token") {
+        const fields = new URLSearchParams(await request.text())
+        return fields.get("org") ? scopedTokens({ scope, audience: "kilo-api", org: orgId }) : tokens()
+      }
+      if (request.url.includes("organizationId=")) return new Response("boom", { status: 500 })
+      return Response.json({ balance: 9, isDepleted: false })
+    }),
+  )
+  await expect(failing.balance(grant, signal, undefined, silent)).rejects.toThrow(/HTTP 500/)
 })
 
 test("policy({ fresh: true }) bypasses the cached bearer without aborting an in-flight mint", async () => {
