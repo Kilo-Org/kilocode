@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { AccountError } from "./uts-endpoints"
+import { OAuthDescription, signInRefusal } from "./uts-transport"
 
 const LOOPBACK = "127.0.0.1"
 const CALLBACK = "/callback"
@@ -24,7 +25,9 @@ export type Display = (
   challenge: { kind: "browser"; url: string } | { kind: "device"; url: string; code: string },
 ) => void
 
-type Callback = { kind: "code"; code: string; receivedAt: number } | { kind: "error"; error: string; blocked: boolean }
+type Callback =
+  | { kind: "code"; code: string; receivedAt: number }
+  | { kind: "error"; error: string; blocked: boolean; description?: string }
 export type AuthorizationCode = { code: string; receivedAt: number; redirect: string; verifier: string }
 
 function digest(value: string) {
@@ -73,7 +76,8 @@ function callbackFrom(input: {
   if (error) {
     const blocked =
       input.org !== undefined && error === "access_denied" && one(params, "error_description") === "the account cannot authorize"
-    return { kind: "error", error, blocked }
+    const description = OAuthDescription.safeParse(one(params, "error_description")).data
+    return { kind: "error", error, blocked, description }
   }
   return code ? { kind: "code", code, receivedAt: Date.now() } : undefined
 }
@@ -91,7 +95,7 @@ function resultError(result: Extract<Callback, { kind: "error" }>) {
   if (result.blocked) return new OrganizationAccessBlockedError()
   if (result.error === "temporarily_unavailable")
     return new AccountError("Kilo browser sign-in is temporarily unavailable; start again later")
-  if (result.error === "access_denied") return new AccountError("Kilo browser sign-in was denied")
+  if (result.error === "access_denied") return signInRefusal("browser", result.description)
   return new AccountError("Kilo browser sign-in was refused")
 }
 

@@ -22,7 +22,10 @@ import {
 } from "./uts-auto-routing"
 import { loopback, type AuthorizationCode, type Display } from "./uts-loopback"
 import {
+  OAuthDescription,
   OAuthError,
+  SignInRefusedError,
+  TransportError,
   boundedRetry,
   checked,
   devicePollInterval,
@@ -30,11 +33,13 @@ import {
   retryAfter,
   retryUnavailable,
   signer,
+  signInRefusal,
   type Wait,
 } from "./uts-transport"
 
 export {
   AccountError,
+  SignInRefusedError,
   environment,
   gatewayBaseURL,
   managedApiBase,
@@ -157,7 +162,14 @@ const TokenResponse = Access.extend({
   refresh_token: RefreshToken.optional(),
   refresh_token_expires_in: z.number().int().positive().optional(),
 })
-type Issued = { answer: z.infer<typeof TokenResponse>; sub: string; sid: string; org?: string; expiresAt: number }
+type Issued = {
+  answer: z.infer<typeof TokenResponse>
+  sub: string
+  sid: string
+  org?: string
+  expiresAt: number
+  requestedAt: number
+}
 const Claims = Identity.extend({
   iss: z.string(),
   env: Environment,
@@ -206,6 +218,7 @@ const ErrorResponse = z.object({
     "invalid_dpop_proof",
     "temporarily_unavailable",
   ]),
+  error_description: OAuthDescription.optional().catch(undefined),
 })
 
 function tokenParams(fields: Record<string, string>, target = profileTarget) {
@@ -229,13 +242,17 @@ export function client(
       ...secureFetch,
       signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
       headers: device ? { DPoP: device.proof(url) } : undefined,
-    } satisfies BunFetchRequestInit)
+    } satisfies BunFetchRequestInit).catch((error: unknown) => {
+      if (signal.aborted) throw error
+      throw new TransportError(error instanceof Error ? error.message : "Kilo sign-in transport failed")
+    })
     if (!response.ok) {
       const parsed = ErrorResponse.safeParse(await json(response).catch(() => undefined))
       throw new OAuthError(
         response.status,
         parsed.success ? parsed.data.error : "request_failed",
         retryAfter(response.headers.get("Retry-After")),
+        parsed.success ? parsed.data.error_description : undefined,
       )
     }
     return response
@@ -279,6 +296,7 @@ export function client(
       sid: claims.sid,
       org: claims.org,
       expiresAt: Math.min(claims.exp * 1000, requestedAt + answer.expires_in * 1000),
+      requestedAt,
     }
   }
 
@@ -303,7 +321,13 @@ export function client(
     const retrySignal = AbortSignal.any([signal, timeout])
     const requestSignal = finishDispatched ? timeout : retrySignal
     // Only the explicit issuer 503 is replayed with a fresh proof; a transport failure is ambiguous.
-    return retryUnavailable(() => tokens(params, device, requestSignal, target), deadline, retrySignal, wait)
+    return retryUnavailable(() => tokens(params, device, requestSignal, target), deadline, retrySignal, wait).catch(
+      (error: unknown) => {
+        if (error instanceof OAuthError && error.status === 400 && error.code === "access_denied")
+          throw signInRefusal("browser", error.description)
+        throw error
+      },
+    )
   }
 
   async function acquirePolicy(
@@ -405,7 +429,11 @@ export function client(
           interval = devicePollInterval(error, interval)
           delay = Math.max(interval, error.retryAfter)
           if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+        } else if (
+          error instanceof TransportError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.name === "TimeoutError")
+        ) {
           delay *= 2
         } else throw error
       }
@@ -447,7 +475,9 @@ export function client(
     evalCase: true,
     evalResult: true,
   }
-  type Mint = GatewayMint
+  // `refreshAt` reuses a mint only until its safety margin: a quarter of its TTL, clamped to 1–30s, so a
+  // 600s policy JWT re-mints 30s before expiry (well above the 10s HTTP timeout) instead of at the cliff.
+  type Mint = GatewayMint & { readonly refreshAt: number }
   type Flight = { promise: Promise<Mint>; controller: AbortController; waiters: Set<object>; invalidated: boolean }
   const minted = new Map<string, Mint>()
   const minting = new Map<string, Flight>()
@@ -493,6 +523,13 @@ export function client(
         evictGrant(grant.refresh)
         throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
       }
+      if (
+        path === "policy" &&
+        error instanceof OAuthError &&
+        (error.status === 401 || error.status === 403 || error.code === "invalid_scope" || error.code === "invalid_target")
+      ) {
+        throw new AccountError("Kilo denied organization policy access for this account")
+      }
       throw error
     })
     if (
@@ -504,19 +541,24 @@ export function client(
     ) {
       throw new AccountError("Unexpected Kilo grant binding")
     }
+    const margin =
+      path === "policy"
+        ? Math.min(30_000, Math.max(1_000, Math.floor((token.expiresAt - token.requestedAt) / 4)))
+        : 1_000
     return {
       refresh: grant.refresh,
       sub: token.sub,
       sid: token.sid,
       access: token.answer.access_token,
       expiresAt: token.expiresAt,
+      refreshAt: token.expiresAt - margin,
     }
   }
 
   async function accessToken(grant: Grant, path: Destination, signal: AbortSignal, fresh = false): Promise<Mint> {
     const id = key(grant, path)
     const cached = fresh ? undefined : minted.get(id)
-    if (cached && Date.now() < cached.expiresAt - 1_000) return cached
+    if (cached && Date.now() < cached.refreshAt) return cached
     let flight = minting.get(id)
     if (!flight) {
       const start = epoch
