@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { InstanceRef } from "@/effect/instance-ref"
-import { accountLocation, accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
+import { accountLocation, localAccount, localAccountVersion } from "@/kilocode/account/local"
 import { serveAccount } from "@/kilocode/account/serve"
 import type { AccountRecord } from "@/kilocode/account/store"
 import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
@@ -215,8 +215,9 @@ async function managedSelection(override?: string): Promise<Selection> {
     if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
     const { record, oauth } = snapshot
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
-    // A window-scoped serve process runs its own organization; the stored selection governs every other process.
-    const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant.sub) : undefined
+    // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
+    // unresolved window organization throws, so the selection fails closed instead of using the stored one.
+    const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
     const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
     if (!override && record?.phase === "active" && !policy) {
       return attributed(
@@ -603,7 +604,8 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     stamp,
     unrestricted: !entry || unrestricted(entry.policy),
     expiresAt,
-    ...(managed ? { managedVersion: accountVersionStamp(managed.version) } : { binding }),
+    // The same organization-bound version the managed catalog and Gateway dispatch carry.
+    ...(managed ? { managedVersion: serveAccount.projectedVersion(managed.version, managed.organization) } : { binding }),
     matchesBearer: state.matchesBearer,
     locked,
   }

@@ -14,7 +14,7 @@ import {
   type OrganizationScope,
 } from "../../src/kilocode/account/serve"
 import { accountStoreVersion, withAccountStore } from "../../src/kilocode/account/store"
-import { client, type AccountClient, type PolicyGrant } from "../../src/kilocode/account/uts"
+import { AccountError, client, type AccountClient, type PolicyGrant } from "../../src/kilocode/account/uts"
 
 const env = "development"
 const sub = "window-subject"
@@ -43,6 +43,8 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
   const root = await mkdtemp(join(tmpdir(), "kilo-window-org-"))
   const dir = join(root, "store")
   const routed: (string | null)[] = []
+  // Account-context reads that fail as an unreachable issuer would, before answering normally.
+  const faults = { transient: 0 }
   const policyServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -72,6 +74,10 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
       return { profile: { email: "window@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
     },
     async organizations() {
+      if (faults.transient > 0) {
+        faults.transient--
+        throw new AccountError("Kilo token service could not complete the request", "unavailable")
+      }
       const organizations = [{ id: org, managed: true }]
       return {
         state: locked
@@ -112,6 +118,7 @@ async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant)
     window,
     version,
     routed,
+    faults,
     storedPolicy,
     async [Symbol.asyncDispose]() {
       policyServer.stop(true)
@@ -148,7 +155,9 @@ test("two windows on one sign-in run Personal and an organization at once withou
   await personal.gateway(versionOf(first), "https://gateway.invalid/api/v1/models", {})
   await team.gateway(versionOf(second), "https://gateway.invalid/api/v1/models", {})
   expect(account.routed).toEqual([null, org])
-  expect(await team.windowSelection(sub)).toEqual({ org, policy: { ...grant, org } })
+  expect(await team.windowSelection(grant)).toEqual({ org, policy: { ...grant, org } })
+  // The public version names the organization, so the two windows never share one.
+  expect(versionOf(first)).not.toBe(versionOf(second))
 
   // Each window switches only itself; the shared selection and its version never move.
   expect(await personal.organization(org, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
@@ -157,6 +166,29 @@ test("two windows on one sign-in run Personal and an organization at once withou
   expect(organizationOf(await team.read())).toBeNull()
   expect(account.version()).toBe(initial)
   expect(await account.storedPolicy()).toBeUndefined()
+
+  // Work evaluated under the window's earlier organization cannot dispatch under the new one.
+  await rejects(personal.gateway(versionOf(first), "https://gateway.invalid/api/v1/models", {}), {
+    reason: "inactive",
+  })
+  expect(account.routed).toEqual([null, org])
+})
+
+test("a transient account-context failure keeps the window's organization and fails closed until it resolves", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, false)
+  const team = account.window({ window: true, org })
+  // One failed read for each of the three calls below.
+  account.faults.transient = 3
+
+  expect((await team.read()).state).toEqual({ state: "failed", reason: "unavailable" })
+  // Managed policy never falls back to the stored Personal selection while the window's organization is unresolved.
+  await rejects(team.windowSelection(grant), { reason: "unavailable" })
+  await rejects(team.selectedOrganization(), { reason: "unavailable" })
+
+  expect(organizationOf(await team.read())).toBe(org)
+  expect(await team.windowSelection(grant)).toEqual({ org, policy: { ...grant, org } })
+  expect(await team.selectedOrganization()).toBe(org)
 })
 
 test("a locked account stays in its organization in every window, whatever the window remembered", async () => {

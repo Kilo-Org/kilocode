@@ -53,6 +53,8 @@ async function account(silent: Silent) {
   const dir = join(root, "store")
   const counts = { silent: 0, consent: 0, revoke: 0 }
   const issued = new Map<string, PolicyGrant>()
+  // Dedicated grants the issuer now refuses, as when organization SSO must be completed again.
+  const refused = new Set<string>()
   const real = client(env, async (url, init) => {
     const request = new Request(url, init)
     const form = new URLSearchParams(await request.text())
@@ -79,6 +81,8 @@ async function account(silent: Silent) {
     if (scope === profileScope) return tokens({ scope })
     expect(scope).toBe(policyScope)
     const dedicated = [...issued.values()].find((policy) => policy.refresh === form.get("refresh_token"))
+    if (dedicated && refused.has(dedicated.sid))
+      return Response.json({ error: "interaction_required" }, { status: 400 })
     if (dedicated) return tokens({ scope, sid: dedicated.sid, org: dedicated.org })
     expect(form.get("refresh_token")).toBe(grant.refresh)
     counts.silent++
@@ -117,7 +121,15 @@ async function account(silent: Silent) {
       if (record?.phase !== "active") throw new Error("The fixture account is not active")
       return record
     })
-  return { root, counts, issued, select, active, [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }) }
+  return {
+    root,
+    counts,
+    issued,
+    refused,
+    select,
+    active,
+    [Symbol.asyncDispose]: () => rm(root, { recursive: true, force: true }),
+  }
 }
 
 test("a silent organization mint selects the organization with no browser and no extra grant", async () => {
@@ -167,4 +179,21 @@ test("returning to an organization reuses its cached grant instead of asking for
   await fixture.select(first)
   expect((await fixture.active()).policy).toEqual(grantA)
   expect(fixture.counts).toEqual({ silent: 2, consent: 2, revoke: 0 })
+})
+
+test("a cached grant the issuer refuses is evicted and the switch falls back to consent", async () => {
+  await using fixture = await account("interaction_required")
+  const org = randomUUID()
+  await fixture.select(org)
+  const stale = fixture.issued.get(org)
+  if (!stale) throw new Error("Missing the first organization grant")
+  await fixture.select(null)
+
+  fixture.refused.add(stale.sid)
+  await fixture.select(org)
+  const renewed = fixture.issued.get(org)
+  expect(renewed?.sid).not.toBe(stale.sid)
+  expect((await fixture.active()).policy).toEqual(renewed)
+  // The evicted grant is no longer kept for a return, so the selection sweep revokes it.
+  expect(fixture.counts).toEqual({ silent: 2, consent: 2, revoke: 1 })
 })

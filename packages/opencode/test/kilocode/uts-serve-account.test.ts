@@ -1586,7 +1586,8 @@ test("the organization picker verifies account context and policy before replaci
           : scope === policyScope && (code || refresh === candidate.refresh)
             ? policyToken
             : undefined
-      if (!access || typeof scope !== "string") return new Response(null, { status: 400 })
+      // The account grant cannot mint a policy credential here: this issuer predates silent organization mints.
+      if (!access || typeof scope !== "string") return Response.json({ error: "invalid_scope" }, { status: 400 })
       const standard = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
       return Response.json({
         ...standard,

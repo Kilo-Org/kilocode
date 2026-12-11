@@ -9,6 +9,7 @@ import {
   AccountError,
   client,
   environment,
+  issuerRefusal,
   managedFetch,
   type AccountClient,
   type Display,
@@ -229,16 +230,21 @@ export async function silentOrganizationPolicy(
   // A custody outage only skips reuse; it never evicts a grant that may still be valid.
   const cached = await withPolicyStore(run, (store) => store.cachedPolicy(org, grant, signal)).catch(() => undefined)
   if (cached) {
-    const live = await oauth.policy(cached, signal).then(
-      () => true,
+    // An issuer refusal retires the cached grant; a transient failure keeps it and fails this attempt.
+    const outcome = await oauth.policy(cached, signal).then(
+      () => "live" as const,
       (error: unknown) => {
-        if (error instanceof AccountError && error.reason === "inactive") return false
+        const code = issuerRefusal(error)
+        if (code === "access_denied") return "denied" as const
+        if (code !== undefined || (error instanceof AccountError && error.reason === "inactive")) return "stale" as const
         throw error
       },
     )
-    if (live) return cached
+    if (outcome === "live") return cached
     oauth.forget(cached.sid)
-    await withPolicyStore(run, async (store) => store.evictPolicy(org, cached.sid))
+    // Eviction only stops reuse; failing to record it must not stop the fallback below.
+    await withPolicyStore(run, async (store) => store.evictPolicy(org, cached.sid)).catch(() => undefined)
+    if (outcome === "denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
   }
   return oauth.silentPolicy(org, grant, signal)
 }
@@ -276,7 +282,8 @@ export async function selectPolicyOrganization(
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
       }
       if (scope === "window") {
-        if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy)
+        // The grant is already journaled, so logout revokes it; a failed cache write only costs a later consent.
+        if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
         return
       }
       // The organization being left stays cached instead of revoked, so switching back needs no consent.

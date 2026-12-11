@@ -360,6 +360,17 @@ class OAuthError extends AccountError {
   }
 }
 
+/** The OAuth error code when the issuer refused a request (a 4xx other than throttling), else undefined. */
+export function issuerRefusal(error: unknown) {
+  return error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429
+    ? error.code
+    : undefined
+}
+
+// Silent organization mints the issuer cannot grant without interaction: organization SSO, or an issuer that predates
+// silent mints and refuses the scope or the organization parameter.
+const consentRequired: readonly string[] = ["interaction_required", "invalid_scope", "invalid_request"]
+
 function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
   if (!description || description === "the user denied the device" || description === "the user denied the request")
     return new AccountError(`Kilo ${flow} sign-in was denied`, "denied")
@@ -1242,11 +1253,9 @@ export function client(
       await scopedToken(policy, "policy", signal)
       return policy
     } catch (error) {
-      if (!(error instanceof OAuthError)) throw error
-      if (error.code === "access_denied")
-        throw new AccountError("Kilo denied access to the selected organization", "denied")
-      // interaction_required means organization SSO needs the browser; an older issuer refuses the scope instead.
-      if (error.status >= 400 && error.status < 500) return undefined
+      const code = issuerRefusal(error)
+      if (code === "access_denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
+      if (code !== undefined && consentRequired.includes(code)) return undefined
       throw error
     }
   }
