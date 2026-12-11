@@ -114,6 +114,28 @@ test(
 )
 
 test(
+  "a project's config cannot enable cleanup in its own Location",
+  boot(async ({ client, db, options }, _backend, activate) => {
+    const directory = path.join(options.location.directory, "project")
+    await mkdir(directory)
+    const policy = JSON.stringify({ retention: { enabled: true, maxAgeDays: 1 } })
+    await Bun.write(path.join(directory, "kilo2.json"), policy)
+    await Bun.write(path.join(directory, "kilo2.jsonc"), policy)
+    await activate(directory)
+    const location = { location: { directory } }
+    const session = await client.session.create(location)
+    const old = Date.now() - 90 * 86_400_000
+    await Effect.runPromise(
+      db.run(sql`UPDATE session_v2 SET time_created = ${old}, time_updated = ${old} WHERE id = ${session.id}`),
+    )
+    const rpc = client.rpc(KiloRetentionRpc.Definition)
+    expect(await rpc.run({ force: true }, location)).toEqual({ policy: { enabled: false, maxAgeDays: 30 } })
+    expect((await client.session.list()).data.map((row) => row.id)).toEqual([session.id])
+  }),
+  30_000,
+)
+
+test(
   "global opt-out and longer retention take effect with the file watcher disabled",
   boot(
     async ({ client, db, options }) => {

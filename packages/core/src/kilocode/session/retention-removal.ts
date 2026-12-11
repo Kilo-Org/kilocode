@@ -90,6 +90,7 @@ const layer = Layer.effect(
         )
       if (!removed) return false
       // Session IDs can be supplied by callers. Preserve an ID recreated after notification.
+      // The deletion has committed; a cleanup failure must not report it as a failed removal.
       yield* db
         .transaction(
           () =>
@@ -101,7 +102,7 @@ const layer = Layer.effect(
             }),
           { behavior: "immediate" },
         )
-        .pipe(Effect.orDie)
+        .pipe(Effect.catchCause((cause) => Effect.logWarning("Session retention cleanup failed", { sessionID, cause })))
       return true
     }, Effect.uninterruptible)
     return Service.of({ removeLeaf })

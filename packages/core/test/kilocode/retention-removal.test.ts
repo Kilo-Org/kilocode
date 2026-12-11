@@ -11,6 +11,7 @@ import { SessionEnvironment } from "@opencode/core/session/environment"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { sql } from "drizzle-orm"
 import { testEffect } from "../lib/effect"
 import { globalProjectNode } from "../lib/project"
 import { offlineModels } from "../fixture/models"
@@ -66,6 +67,39 @@ testEffect(
     expect(yield* Bus.latestSequence(db, first.id)).toBe(-1)
     expect((yield* sessions.list()).data.map((info) => info.id).sort()).toEqual([sibling.id, root.id].sort())
     expect(yield* sessions.inbox(sibling.id)).toMatchObject([{ type: "user", payload: { text: "keep me" } }])
+  }),
+)
+
+testEffect(
+  AppNodeBuilder.build(graph, [
+    ...overrides,
+    SessionProjector.node.replace(SessionProjector.node.mapLayer(RetentionRemoval.guardLayer)),
+  ]),
+).live("a fork, a pending job row or an execution claim keeps the session regardless of eligibility", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const removal = yield* RetentionRemoval.Service
+    const { db } = yield* Database.Service
+    const directory = AbsolutePath.make((yield* tmpdirScoped()).path)
+    const source = yield* sessions.create({ location: { directory } })
+    // A native fork is projected as an independent root that links back through fork_session_id.
+    const fork = yield* sessions.create({ location: { directory } })
+    yield* db.run(sql`UPDATE session_v2 SET fork_session_id = ${source.id} WHERE id = ${fork.id}`)
+    const owner = yield* sessions.create({ location: { directory } })
+    const claimed = yield* sessions.create({ location: { directory } })
+    yield* db.run(sql`INSERT INTO job (notification_id, id, session_id, kind, status, recovery, time_created, time_updated)
+      VALUES ('msg_job', 'job', ${owner.id}, 'shell', 'completed', '{}', 1, 1)`)
+    yield* db.run(sql`UPDATE session_v2 SET time_suspended = 1 WHERE id = ${claimed.id}`)
+    const always = Effect.succeed(true)
+
+    expect(yield* removal.removeLeaf(source.id, always)).toBe(false)
+    expect(yield* removal.removeLeaf(owner.id, always)).toBe(false)
+    expect(yield* removal.removeLeaf(claimed.id, always)).toBe(false)
+    expect((yield* sessions.list()).data.map((info) => info.id).sort()).toEqual(
+      [source.id, fork.id, owner.id, claimed.id].sort(),
+    )
+    expect(yield* removal.removeLeaf(fork.id, always)).toBe(true)
+    expect(yield* removal.removeLeaf(source.id, always)).toBe(true)
   }),
 )
 

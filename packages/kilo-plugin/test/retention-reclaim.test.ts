@@ -7,6 +7,18 @@ import os from "node:os"
 import path from "node:path"
 import { reclaim } from "../src/retention-reclaim"
 
+test("an in-memory database is never vacuumed", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      yield* db.run("CREATE TABLE fixture (payload BLOB)")
+      yield* db.run("INSERT INTO fixture VALUES (zeroblob(18 * 1024 * 1024))")
+      yield* db.run("DELETE FROM fixture")
+      expect(yield* reclaim(db)).toBeUndefined()
+    }).pipe(Effect.provide(Database.layer().pipe(Layer.provide(Global.layerWith({}))))),
+  )
+})
+
 test("reclaims a file only after free pages clear both thresholds", async () => {
   const data = await mkdtemp(path.join(os.tmpdir(), "retention-reclaim-"))
   try {
@@ -22,6 +34,14 @@ test("reclaims a file only after free pages clear both thresholds", async () => 
         yield* db.run("DELETE FROM fixture")
         expect(yield* reclaim(db)).toBeGreaterThanOrEqual(16 * 1024 * 1024)
         expect(yield* reclaim(db)).toBeUndefined()
+        // 18 MiB free beside 80 MiB of live data clears the size floor but not the 20% ratio.
+        yield* db.run("CREATE TABLE live (payload BLOB)")
+        yield* db.run("INSERT INTO live VALUES (zeroblob(80 * 1024 * 1024))")
+        yield* db.run("INSERT INTO fixture VALUES (zeroblob(18 * 1024 * 1024))")
+        yield* db.run("DELETE FROM fixture")
+        expect(yield* reclaim(db)).toBeUndefined()
+        yield* db.run("DELETE FROM live")
+        expect(yield* reclaim(db)).toBeGreaterThanOrEqual(80 * 1024 * 1024)
       }).pipe(Effect.provide(Database.layer({ path: "test.db" }).pipe(Layer.provide(Global.layerWith({ data }))))),
     )
   } finally {

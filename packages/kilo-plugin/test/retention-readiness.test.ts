@@ -72,3 +72,50 @@ test("reads current transcript, instruction and pending work for just the candid
     }).pipe(Effect.provide(Database.layer().pipe(Layer.provide(Global.layerWith({}))))),
   )
 })
+
+test("each activity signal protects on its own, and malformed JSON never aborts the probe", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      const sql = db.$client
+      const id = SessionID.create()
+      const family = new Set([id])
+      const protectedIDs = protectedSessions(db, 100, family)
+      yield* sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+        VALUES ('test', '/', 1, 1, '[]')`
+      yield* sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+        VALUES (${id}, 'test', 'test', '/', '0', 1, 1)`
+      expect(yield* protectedIDs).toEqual(new Set())
+
+      yield* sql`UPDATE session_v2 SET time_updated = 101`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`UPDATE session_v2 SET time_updated = 1, time_suspended = 1`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`UPDATE session_v2 SET time_suspended = NULL`
+
+      yield* sql`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+        VALUES ('created', ${id}, 'user', 1, 101, 1, '{}')`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`DELETE FROM session_message`
+
+      yield* sql`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+        VALUES ('compaction', ${id}, 'compaction', 1, 1, 1, '{"status":"running"}')`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`UPDATE session_message SET data = '{"status":"completed"}'`
+      expect(yield* protectedIDs).toEqual(new Set())
+      // A running-state row that cannot be read is treated as running.
+      yield* sql`UPDATE session_message SET type = 'shell', data = '{"status":'`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`DELETE FROM session_message`
+
+      yield* sql`INSERT INTO automation
+        (id, project_id, directory, name, trigger, tz, action, status, time_created, time_updated)
+        VALUES ('target', 'test', '/', 'test', '{}', 'UTC', ${JSON.stringify({ to: { session: id } })}, 'paused', 1, 1)`
+      expect(yield* protectedIDs).toEqual(new Set())
+      yield* sql`UPDATE automation SET status = 'active'`
+      expect(yield* protectedIDs).toEqual(family)
+      yield* sql`UPDATE automation SET action = '{"to":'`
+      expect(yield* protectedIDs).toEqual(new Set())
+    }).pipe(Effect.provide(Database.layer().pipe(Layer.provide(Global.layerWith({}))))),
+  )
+})

@@ -161,7 +161,11 @@ export const KiloRetentionPlugin = define<
       .pipe(Effect.orDie)
     // Each Location's timer dies with its plugin; overlapping Locations join one pass and share the persistent gate.
     yield* run(false).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Scheduled session retention failed", { cause })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Scheduled session retention failed", { cause }),
+      ),
       Effect.repeat(Schedule.spaced("1 day")),
       Effect.delay("2 minutes"),
       Effect.forkScoped,
