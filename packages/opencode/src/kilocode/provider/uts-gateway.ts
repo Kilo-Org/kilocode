@@ -1,19 +1,34 @@
+import { createHash } from "node:crypto"
+import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { createManagedKilo, fetchKiloModels } from "@kilocode/kilo-gateway"
+import { Provider as CatalogProvider } from "@opencode-ai/core/models-dev"
 import { APICallError } from "ai"
+import { Option, Schema } from "effect"
 import type { Model } from "@/provider/provider"
 import type { Provider } from "@/provider/models"
-import { environment, GatewayReauthorizationRequired, managedGatewayBase } from "../account/uts"
+import { AccountError, environment, GatewayReauthorizationRequired, managedGatewayBase } from "../account/uts"
+import { fileCredentials, privateDirectory } from "../account/file"
+import { accountLocation } from "../account/local"
 import { serveAccount } from "../account/serve"
+import { retryable } from "./catalog-recovery"
 import { buildTimeoutSignal, requestTimeout, wrapFirstByte } from "./provider"
 
 const CATALOG_TTL_MS = 60_000
+// While the Gateway is failing, the last valid catalog keeps serving and a refresh retries on this interval.
+const STALE_RETRY_MS = 30_000
+const MAX_CATALOG_BYTES = 4 * 1024 * 1024
 export type ManagedCatalog = { status: "managed"; stamp: string; models: Provider["models"] }
 
 type CatalogResult = ManagedCatalog | { status: "unavailable"; message: string }
-let catalog: { stamp: string; expires: number; pending: Promise<CatalogResult | undefined> } | undefined
-let previous: ManagedCatalog | undefined
+type Identity = { subject: string; organization: string | null }
+let catalog: { key: string; expires: number; pending: Promise<CatalogResult | undefined> } | undefined
+// The last valid catalog and the account and organization it belongs to.
+let previous: { scope: string; catalog: ManagedCatalog } | undefined
+const stale = new WeakSet<ManagedCatalog>()
 const versions = new WeakMap<Model, string>()
+const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
 
 export function gatewayBase() {
   return managedGatewayBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT))
@@ -24,6 +39,46 @@ export function invalidateCatalog() {
   previous = undefined
 }
 
+/** The owner-only snapshot of the last valid catalog for one environment, account, and organization. */
+function snapshot(identity: Identity) {
+  const { dir, env } = accountLocation()
+  const root = join(dir, "catalog")
+  const key = createHash("sha256")
+    .update(JSON.stringify([env, identity.subject, identity.organization]))
+    .digest("base64url")
+  return { root, file: fileCredentials(root, { name: (_env, name) => name + ".json", max: MAX_CATALOG_BYTES })(env, key) }
+}
+
+async function saveSnapshot(identity: Identity, models: Provider["models"]) {
+  const { root, file } = snapshot(identity)
+  await privateDirectory(root)
+  await file.write(JSON.stringify({ models }))
+}
+
+async function loadSnapshot(identity: Identity) {
+  const raw = await snapshot(identity).file.read()
+  if (raw === undefined) return undefined
+  return Option.getOrUndefined(Option.flatMap(parseJson(raw), decodeSnapshot))?.models
+}
+
+// A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx.
+function transient(error: unknown) {
+  if (error instanceof GatewayReauthorizationRequired) return false
+  if (error instanceof AccountError) return ["unavailable", "rate_limited", "account_busy"].includes(error.reason)
+  return error instanceof TypeError
+}
+
+async function lastValid(stamp: string, scope: string, identity: Identity | undefined) {
+  const models =
+    previous?.scope === scope
+      ? previous.catalog.models
+      : identity && (await loadSnapshot(identity).catch(() => undefined))
+  if (!models) return undefined
+  const result: ManagedCatalog = { status: "managed", stamp, models }
+  stale.add(result)
+  return result
+}
+
 export async function readCatalog(): Promise<CatalogResult | undefined> {
   const { state } = await serveAccount.read()
   if (state.state !== "signed_in" || state.version === undefined) {
@@ -31,30 +86,45 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
     return undefined
   }
   const stamp = state.version
-  if (catalog?.stamp === stamp && catalog.expires > Date.now()) return catalog.pending
+  const identity = serveAccount.identity(stamp)
+  // A catalog belongs to the account and organization it was fetched for; the stamp also moves with store writes.
+  const scope = identity ? JSON.stringify([identity.subject, identity.organization]) : stamp
+  const key = stamp + "\n" + scope
+  if (catalog?.key === key && catalog.expires > Date.now()) return catalog.pending
+  const unavailable = (error?: unknown): CatalogResult => ({
+    status: "unavailable",
+    message:
+      error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
+  })
   const pending = fetchKiloModels({
     managed: { baseURL: gatewayBase(), fetch: (url, init) => serveAccount.gateway(stamp, url, init) },
   }).then(
-    async ({ models, error }): Promise<CatalogResult | undefined> => {
+    async (result): Promise<CatalogResult | undefined> => {
       const { state: current } = await serveAccount.read()
       if (current.state !== "signed_in" || current.version !== stamp || catalog?.pending !== pending) return undefined
-      if (error) return { status: "unavailable", message: "The managed Kilo model catalog is unavailable." }
-      if (previous?.stamp === stamp && isDeepStrictEqual(previous.models, models)) return previous
-      return (previous = { status: "managed", stamp, models })
+      if (result.error) return (retryable(result) && (await lastValid(stamp, scope, identity))) || unavailable()
+      const known = previous?.scope === scope ? previous.catalog : undefined
+      if (known?.stamp === stamp && isDeepStrictEqual(known.models, result.models)) return known
+      const next: ManagedCatalog = { status: "managed", stamp, models: result.models }
+      previous = { scope, catalog: next }
+      if (identity && !isDeepStrictEqual(known?.models, result.models))
+        await saveSnapshot(identity, result.models).catch(() => undefined)
+      return next
     },
-    (error: unknown): CatalogResult => ({
-      status: "unavailable",
-      message:
-        error instanceof GatewayReauthorizationRequired
-          ? error.message
-          : "The managed Kilo model catalog is unavailable.",
-    }),
+    async (error: unknown): Promise<CatalogResult> =>
+      (transient(error) && (await lastValid(stamp, scope, identity))) || unavailable(error),
   )
-  const entry = { stamp, expires: Date.now() + CATALOG_TTL_MS, pending }
+  const entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending }
   catalog = entry
   void pending.then(
     (value) => {
-      if (value?.status !== "managed" && catalog === entry) entry.expires = Date.now() + 1_000
+      if (catalog !== entry) return
+      if (value?.status !== "managed") entry.expires = Date.now() + 1_000
+      else if (stale.has(value)) {
+        // Keep the user's models while the Gateway recovers, and refresh again in the background.
+        entry.expires = Date.now() + STALE_RETRY_MS
+        setTimeout(() => void readCatalog().catch(() => undefined), STALE_RETRY_MS).unref()
+      }
     },
     () => {
       if (catalog === entry) catalog = undefined
