@@ -3,6 +3,7 @@ import { Config } from "@opencode/core/config"
 import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Document, Info } from "@opencode/schema/config"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import { it } from "../../lib/effect"
 
@@ -270,12 +271,15 @@ test("session_recap accepts a boolean or config object and merges across documen
   expect(second).toBeDefined()
   expect(third).toBeDefined()
 
-  const merged = KiloConfigPolicy.sessionRecapConfig([
-    new Document({ type: "document", info: first! }),
+  const file = AbsolutePath.make("/project/kilo2.json")
+  const entries = [
+    new Document({ type: "document", info: first!, path: file }),
     new Document({ type: "document", info: second! }),
-    new Document({ type: "document", info: third! }),
-  ])
-  expect(merged).toEqual({ enabled: true, away_minutes: 5, min_turns: 2 })
+  ]
+  expect(KiloConfigPolicy.sessionRecapConfig(entries)).toMatchObject({ enabled: false, source: "managed" })
+  entries.push(new Document({ type: "document", info: third!, path: file }))
+  entries.push(new Document({ type: "document", info: KiloConfigPolicy.Info.make({ session_recap: { min_turns: 1 } }) }))
+  expect(KiloConfigPolicy.sessionRecapConfig(entries)).toEqual({ enabled: true, source: file, away_minutes: 5, min_turns: 1 })
 })
 
 test("review.parallelism validates integer bounds (1-64), merges across documents, and reports invalid values", () => {

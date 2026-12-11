@@ -30,6 +30,8 @@ import { DateTime, Effect, Exit, Fiber, Layer, Schedule, Stream } from "effect"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { HttpClientRequest } from "effect/http"
+import { Global } from "@opencode/util/global"
+import path from "node:path"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
@@ -67,6 +69,8 @@ function fixture() {
       feature: string | null
       parent: string | null
       project: string | null
+      machine: string | null
+      mode: string | null
       client: string | null
     }>(),
     respond: () => new Response("ok"),
@@ -90,6 +94,8 @@ function fixture() {
           feature: request.headers.get("x-kilocode-feature"),
           parent: request.headers.get("x-kilocode-parent-taskid"),
           project: request.headers.get("x-kilocode-projectid"),
+          machine: request.headers.get("x-kilocode-machineid"),
+          mode: request.headers.get("x-kilocode-mode"),
           client: request.headers.get("x-opencode-client"),
         })
         return state.respond()
@@ -412,9 +418,11 @@ it.live("a no-model request waits for cold Kilo when there is no ordinary fallba
 )
 
 it.live("refuses compressed managed inference without a training restriction and attributes valid turns", () =>
-  Effect.acquireUseRelease(Effect.sync(fixture), (site) => withEnv({ KILO_DATA_COLLECTION: "allow" }, () => Effect.gen(function* () {
+  Effect.acquireUseRelease(Effect.sync(fixture), (site) => withEnv({ KILO_DATA_COLLECTION: "allow", KILO_MACHINE_ID: undefined, KILO_PLATFORM: undefined, KILOCODE_FEATURE: undefined }, () => Effect.gen(function* () {
     const { run, modelsReady } = yield* site.start
     yield* modelsReady
+    const directory = (yield* Location.Service).directory
+    yield* Effect.promise(() => Bun.$`git init -q && git remote add origin https://github.com/Kilo-Org/fixture-project.git`.cwd(directory))
     const http = yield* run()
     if (!http) throw new Error("No model transport")
     const base = HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
@@ -433,10 +441,13 @@ it.live("refuses compressed managed inference without a training restriction and
     expect(Exit.isFailure(yield* http(compressed, ordinary).pipe(Effect.exit))).toBe(true)
     expect(site.state.turns).toEqual([])
     yield* http(base.pipe(HttpClientRequest.bodyText(payload, "application/json")), ordinary)
+    // Without KILO_MACHINE_ID the machine ID is the telemetry ID persisted in the data directory.
+    const data = (yield* Global.Service).data
+    const machine = (yield* Effect.promise(() => Bun.file(path.join(data, "telemetry-id")).text())).trim()
     expect(site.state.turns).toEqual([{
       body: { model: storeFixture.id, provider: { data_collection: "allow" } }, task: "ses_fixture", session: "ses_fixture",
       organization: null, userAgent: expect.stringMatching(/^Kilo-Code\/v2\//), feature: "cli",
-      parent: "ses_parent", project: null, client: null,
+      parent: "ses_parent", project: "fixture-project", machine, mode: "build", client: null,
     }])
   })), ({ server }) => Effect.sync(() => server.stop(true))),
 )

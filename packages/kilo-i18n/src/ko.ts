@@ -1,4 +1,11 @@
 export const dict = {
+  "settings.aboutKiloCode.sessionSync.title": "Kilo Cloud와 세션 동기화",
+  "settings.aboutKiloCode.sessionSync.description":
+    "대화를 백업하고 휴대폰에서 확인하거나 Cloud Agent로 이어서 작업하세요. Remote 제어를 켜면 휴대폰이나 브라우저에서 실행 중인 데스크톱 세션을 조작할 수도 있습니다.",
+  "settings.aboutKiloCode.sessionSync.off":
+    "이 기기의 새 세션과 변경 사항은 Kilo Cloud에 동기화되지 않습니다.",
+  "settings.aboutKiloCode.sessionSync.unavailable": "사용할 수 없음",
+
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "더 많은 사용 통계를 보려면 ",
   "provider.connect.kiloGateway.byok.link": "Kilo's Gateway를 통해 BYOK",

@@ -42,6 +42,7 @@ import {
 import { createOrganizationActions } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
+import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
 
 export { ManagedAccountError } from "./managed-shared"
 export type {
@@ -99,10 +100,16 @@ export function createManagedAccount(
     if (signal.aborted) return new ManagedAccountError("cancelled")
     if (error instanceof OrganizationAccessBlockedError)
       return organizationRefusal("denied", "organization_access_blocked")
+    if (error instanceof SignInRefusedError && error.detail)
+      return new ManagedAccountError("denied", undefined, undefined, error.detail)
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
       return new ManagedAccountError("reauthorize_required", undefined, error.message)
-    return new ManagedAccountError(classify(error))
+    if (error instanceof TransportError)
+      return new ManagedAccountError("unavailable", undefined, undefined, undefined, true)
+    const transient =
+      error instanceof OAuthError && (error.status >= 500 || error.code === "temporarily_unavailable")
+    return new ManagedAccountError(classify(error), undefined, undefined, undefined, transient || undefined)
   }
 
   function detail(error: ManagedAccountError): Failure {
@@ -681,12 +688,36 @@ export function createManagedAccount(
     })
   }
 
+  async function readOrganization(signal: AbortSignal): Promise<{ done: true; org: string | null } | { done: false }> {
+    const owner = current()
+    const version = generation
+    const observed = cached
+    const live = await local.handle()
+    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
+    if (live.revoking || live.handle === null) {
+      cachedFor(live)
+      return { done: true, org: null }
+    }
+    const warm = cachedFor(live)
+    if (warm) return { done: true, org: warm.policy?.org ?? null }
+    const afterLookup = cached
+    const { oauth, record, meta } = await snapshot(signal)
+    if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
+    if (meta.revoking || record?.phase !== "active") return { done: true, org: null }
+    if (meta.handle === live.handle && cached === undefined)
+      cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
+    return { done: true, org: record.policy?.org ?? null }
+  }
+
   async function organization(): Promise<string | null> {
     const signal = AbortSignal.timeout(10_000)
     try {
+      for (let tries = 0; tries < 3; tries++) {
+        const found = await readOrganization(signal)
+        if (found.done) return found.org
+      }
       const { record, meta } = await snapshot(signal)
-      if (meta.revoking || record?.phase !== "active") return null
-      return record.policy?.org ?? null
+      return meta.revoking || record?.phase !== "active" ? null : (record.policy?.org ?? null)
     } catch (error) {
       throw normalize(error, signal)
     }

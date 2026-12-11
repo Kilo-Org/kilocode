@@ -4,7 +4,7 @@
 // entries, then reads and writes them with `jsonc-parser` so comments survive.
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { commands, workspace, Uri, window, type ExtensionContext } from "vscode"
+import { commands, RelativePattern, workspace, Uri, window, type ExtensionContext } from "vscode"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import type { SettingsHandler } from "./agent-manager/project/settings"
 import { browserSettingsService, type Service as BrowserSettings } from "./browser-settings"
@@ -14,7 +14,14 @@ import { fetchCustomProviderModels } from "./custom-provider-models"
 import { local } from "./local"
 import { candidateConfigFiles, chooseConfigFile, configDirectories } from "./open-config"
 import { configTargets, type ConfigEntry } from "./config-targets"
-import { resolveKiloProfile, canonicalPath, resolveDataDir, resolveStateDir } from "./settings-paths"
+import {
+  resolveKiloProfile,
+  canonicalPath,
+  resolveDataDir,
+  resolveGlobalConfigDir,
+  resolveStateDir,
+} from "./settings-paths"
+import { sessionSyncConfig, sessionSyncEdit, writeSessionSyncConfig } from "./session-sync-config"
 import { command, type Manager } from "./server"
 import type {
   AgentManagerSettings,
@@ -105,6 +112,8 @@ export function settingsHost(input: {
   // The dev entry (`script/dev-isolated.ts`) keeps everything under `KILO_V2_PROFILE`, and `server.ts` defaults that
   // to the extension storage. A bundled server inherits the host environment and uses XDG paths directly.
   const profile = resolveKiloProfile(input.context)
+  // The dev entry drops inherited config-directory overrides when it starts the server in its own profile.
+  const sessionSyncDirectory = resolveGlobalConfigDir(profile ? {} : process.env, profile)
   const browser =
     input.browserSettings ??
     browserSettingsService({
@@ -126,6 +135,18 @@ export function settingsHost(input: {
     if (KILO_SETTING_KEYS.some((key) => event.affectsConfiguration(`${NAMESPACE}.${key}`)))
       input.post({ type: "vscodeSettingsLoaded", values: readKiloSettings() })
   })
+
+  // Watch the files themselves: an edit to a Kilo-only field need not change the decoded server config.
+  const pattern = new RelativePattern(Uri.file(sessionSyncDirectory), `{${KiloConfigFiles.names.join(",")}}`)
+  const watcher = workspace.createFileSystemWatcher(pattern)
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
+  const refresh = () => {
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(refreshConfig, 100)
+  }
+  watcher.onDidCreate(refresh)
+  watcher.onDidChange(refresh)
+  watcher.onDidDelete(refresh)
 
   const entries = async () => {
     const server = await input.server.get()
@@ -202,7 +223,11 @@ export function settingsHost(input: {
     try {
       const list = await entries()
       const files = await targets(list)
-      const [global, project] = await Promise.all([read(files.global), read(files.project)])
+      const [global, project, preference] = await Promise.all([
+        read(files.global),
+        read(files.project),
+        sessionSyncConfig(sessionSyncDirectory).catch(() => undefined),
+      ])
       const texts = new Map([
         [files.global, global],
         [files.project, project],
@@ -210,6 +235,7 @@ export function settingsHost(input: {
       input.post({
         type: "configLoaded",
         global: { path: files.global, text: global },
+        sessionSync: preference?.enabled,
         project: { path: files.project, text: project },
         policy: configPolicy(await policyDocuments(list, texts), files),
       })
@@ -223,13 +249,28 @@ export function settingsHost(input: {
     }
   }
 
+  // Post snapshots in the same order as writes, even when a watcher refresh is still resolving its documents.
+  const refreshConfig = () => void configWriteQueue(readConfig)
+
   // Immediate writes can overlap, and two overlapping read-modify-write passes over the same file would drop one
   // edit. Every writer in the host shares one chain so each reads the text the previous one wrote.
   const writeConfig = (id: number, scope: ConfigScope, edits: ConfigEdit[]) => {
     void configWriteQueue(async () => {
       try {
         const files = await targets()
+        const sessionSync = sessionSyncEdit(scope, edits)
         const file = await canonicalPath(files[scope])
+        if (sessionSync !== undefined) {
+          const updated = await writeSessionSyncConfig(sessionSyncDirectory, file, edits)
+          input.post({
+            type: "configWritten",
+            id,
+            ok: true,
+            sessionSync,
+            file: updated.file === file ? { scope, path: files[scope], text: updated.text } : undefined,
+          })
+          return
+        }
         if (!isKiloConfigFile(file)) throw new Error(`Refused a config write outside a Kilo config file: ${file}`)
         const existing = await read(file)
         if (existing.trim().length === 0 && edits.every((edit) => edit.value === undefined)) {
@@ -239,7 +280,12 @@ export function settingsHost(input: {
         const text = applyConfigEdits(existing, edits)
         await mkdir(path.dirname(file), { recursive: true })
         await writeFile(file, text)
-        input.post({ type: "configWritten", id, ok: true, file: { scope, path: files[scope], text } })
+        input.post({
+          type: "configWritten",
+          id,
+          ok: true,
+          file: { scope, path: files[scope], text },
+        })
       } catch (error) {
         input.post({
           type: "configWritten",
@@ -371,7 +417,7 @@ export function settingsHost(input: {
 
   const handle = (message: ToHost) => {
     if (message.type === "configRead") {
-      void readConfig()
+      refreshConfig()
       return true
     }
     if (
@@ -438,6 +484,8 @@ export function settingsHost(input: {
     handle,
     dispose() {
       listener.dispose()
+      clearTimeout(refreshTimer)
+      watcher.dispose()
     },
   }
 }

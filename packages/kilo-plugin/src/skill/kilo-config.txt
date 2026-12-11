@@ -57,7 +57,7 @@ A command file's body is its template. Frontmatter: `description`, `agent`, `mod
 
 The same fields work inline: `"commands": { "test": { "template": "Run the tests in $ARGUMENTS" } }`. An entry with only `model` changes the model of an existing file command without replacing it. Built-in commands are `/init` and Kilo's `/review` (`uncommitted`, `staged`, `unpushed`, `branch`, `commit` or `pr`); a config command with the same name replaces a built-in.
 
-There is no `workflows/` directory in v2. A v1 workflow becomes a command: move it to `.kilo2/command/<name>.md`.
+Use `.kilo2/command/<name>.md` for new commands. With release config names enabled, committed `.kilo/workflows/<name>.md` files also provide commands; an explicit command of the same name takes precedence.
 
 ## Agents
 
@@ -105,6 +105,8 @@ Other upstream keys: `share` (`manual`, `auto`, `disabled`), `update` (`disable`
 
 ## Permissions
 
+With project config enabled, a local repository's `.kilocodeignore` restricts `read` and `edit` (including write and patch), even with a matching allow rule. Patterns use permission wildcards: `fixtures/*.txt` also matches deeper paths, and `!fixtures/keep.txt` exempts that path from the ignore restriction. Shell commands and search results are not filtered by this permission check.
+
 `permissions` is an ordered array of `{ action, resource, effect }`; `effect` is `allow`, `ask` or `deny`, and the last matching rule wins, so put broad rules first. Unmatched actions ask. A `deny` on `resource: "*"` also hides the tool from the model. Top-level rules apply to every agent; an agent's own rules come after them and win.
 
 Actions are tool names: `read`, `edit` (covers write and patch), `shell`, `grep`, `glob`, `webfetch`, `websearch`, `skill`, `subagent`, `question`, `todowrite`, `external_directory`, `execute`, and Kilo's `semantic_search`, `browser_open`, `recall`, `board_read`, `board_post`, `agent_manager`, `sandbox_escalation`, `flow` (unattended Flow approval; always asks unless denied), `flow_create`, `flow_list`, `flow_update`, `flow_delete`, `flow_run`, `schedule_wakeup`, `cancel_wakeup`, `cron_create`, `cron_list`, `cron_delete`. MCP tools use `<server>_<tool>` (`github_*` matches a whole server). v1's `bash` is `shell`, `task` is `subagent`. When converting a v1 `permission` map, move the catch-all `"*"` rule first. `~` expands in `read`, `edit` and `external_directory` resources only.
@@ -142,7 +144,7 @@ kilo2 mcp add <name> --global --url <remote-url>
 kilo2 mcp list
 ```
 
-Servers live under `mcp.servers.<name>`. A local server has `type: "local"`, `command` (array) and optional `cwd` and `environment`; a remote server has `type: "remote"`, `url` and optional `headers` and `oauth` (snake_case `client_id`, `scope`, `redirect_uri`…, or `false`). Both accept `disabled`, `timeout` (`{ startup, catalog, execution }` in ms; a number sets all three) and `codemode`. To turn off an inherited server, re-declare it in the nearer config with `"disabled": true`; v1's `"enabled": false` is ignored.
+Servers live under `mcp.servers.<name>`. A local server has `type: "local"`, `command` (array) and optional `cwd` and `environment`; a remote server has `type: "remote"`, `url` and optional `headers` and `oauth` (snake_case `client_id`, `scope`, `redirect_uri`…, or `false`). Both accept `disabled`, `timeout` (`{ startup, catalog, execution }` in ms; a number sets all three) and `codemode`. To turn off an inherited server, re-declare it in the nearer config with `"disabled": true`. For servers supplied by a release-name project's `.kilo/mcp.json`, v1 `mcp.<name>.enabled` overrides are also honored.
 
 Remote servers use OAuth by default. When `mcp list` reports that a server needs authentication, tell the user to run `/mcps`, select the server and sign in. Do not run `kilo2 mcp auth` through the shell tool: its authorization link can be hidden in background output. Report the server as awaiting sign-in until its status shows it connected. Do not ask for an API key when OAuth works; when a header credential is unavoidable, use `{env:NAME}` instead of writing the secret into config.
 

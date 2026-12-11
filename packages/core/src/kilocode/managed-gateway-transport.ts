@@ -26,6 +26,8 @@ export interface PrepareInput {
   readonly media?: "image" | "decision" | "video"
   /** The exact account version the model was published under, when the selection carried it. */
   readonly accountVersion?: string
+  /** The agent of a session request; the Gateway routes per-mode models by it. Stateless generation has none. */
+  readonly agent?: string
 }
 
 export type Outbound = {
