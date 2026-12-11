@@ -175,6 +175,7 @@ describe("KiloRequests", () => {
     for (const path of [
       "/models/opencode-go/gemini-4-argon:streamGenerateContent?alt=sse",
       "/models/opencode-go/gemini-4-argon:generateContent",
+      "/models/opencode-go%2Fgemini-4-argon:generateContent",
     ]) {
       const outbound = await KiloRequests.rewriteRequestBytes(post(path, { contents }), options)
       expect(outbound.headers.get("x-goog-api-key")).toBeNull()
@@ -193,6 +194,11 @@ describe("KiloRequests", () => {
         options,
       ),
     ).rejects.toThrow(/does not match/)
+    // Without the `models/` prefix the Gateway still routes by the path, so neither may a body model vouch for it.
+    for (const path of ["/opencode-go/gemini-4-argon:generateContent", "/models/%E0%A4%A:generateContent"])
+      await expect(
+        KiloRequests.rewriteRequestBytes(post(path, { model: "opencode-go/gemini-4-argon", contents }), options),
+      ).rejects.toThrow(/does not match/)
     await expect(
       KiloRequests.rewriteRequestBytes(post("/chat/completions", { messages: [] }), options),
     ).rejects.toThrow(/does not match/)

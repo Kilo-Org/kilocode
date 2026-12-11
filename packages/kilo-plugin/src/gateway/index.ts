@@ -1107,9 +1107,10 @@ export function toModelInfo(
     ...(pkg === "@opencode/ai/providers/openai-compatible" ? { provider: id } : {}),
     ...(source.aiSDKProvider === "openai" ? { store: false } : {}),
     // kilo_port(gateway:e19fc2acea57) Native OpenRouter includes usage; Gateway Gemini 3 defaults to high reasoning.
+    // Native generateContent already defaults to it, and a preset level would conflict with a variant's zero budget.
     ...GatewayOptions.lower(
       source.aiSDKProvider,
-      source.id.includes("gemini-3") ? { reasoning: { effort: "high" } } : {},
+      source.id.includes("gemini-3") && source.aiSDKProvider !== "google" ? { reasoning: { effort: "high" } } : {},
     ),
   }
   const base: Model.Info = {

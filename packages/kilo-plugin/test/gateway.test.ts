@@ -1425,6 +1425,7 @@ describe("KiloGatewayPlugin", () => {
           Effect.gen(function* () {
             const gemini = Model.ID.make("opencode-go/gemini-4-argon")
             const unknown = Model.ID.make("opencode-go/gemini-unknown-dialect")
+            const gemini3 = Model.ID.make("opencode-go/gemini-3.5-flash")
             backend.state.models = {
               data: [
                 {
@@ -1436,6 +1437,14 @@ describe("KiloGatewayPlugin", () => {
                     ai_sdk_provider: "google",
                     reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high", "xhigh", "max"] }],
                   },
+                },
+                {
+                  // The Gemini 3 default level of the other dialects must not meet a variant's zero budget.
+                  id: gemini3,
+                  name: "Gemini 3",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { ai_sdk_provider: "google", reasoning_options: [{ type: "toggle" }] },
                 },
                 {
                   id: unknown,
@@ -1516,6 +1525,19 @@ describe("KiloGatewayPlugin", () => {
                 expect(sent.echo.body).not.toHaveProperty("cachedContent")
                 expect(sent.echo.body.contents).toEqual([{ role: "user", parts: [{ text: "Hello" }] }])
                 expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(variant.thinkingConfig)
+              }
+              expect((yield* models.get(kilo, gemini3))?.settings).not.toHaveProperty("thinkingConfig")
+              for (const [variant, thinkingConfig] of [
+                [undefined, undefined],
+                ["none", off],
+                ["thinking", { includeThoughts: true }],
+              ] as const) {
+                const sent = yield* send({
+                  providerID: kilo,
+                  id: gemini3,
+                  ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+                })
+                expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(thinkingConfig)
               }
               // A dialect the client does not know keeps Chat Completions.
               const fallback = yield* send({ providerID: kilo, id: unknown })

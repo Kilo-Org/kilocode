@@ -72,22 +72,28 @@ function decodeBody(urlOrPath: string | URL, body: string | undefined, options?:
       throw new Error("Kilo Gateway request body cannot be verified for the data policy")
     return undefined
   }
-  // Gemini's generateContent names the model in the path and the Gateway routes by it, so the path is what is checked.
-  const generateContent = generateContentModel(urlOrPath)
-  const model = generateContent ?? (own(decoded, "model") ? decoded.model : undefined)
+  // Gemini's generateContent names the model in the path and the Gateway routes by it and ignores a body model, so
+  // only the path can vouch for it.
+  const path = pathname(urlOrPath)
+  const model = GENERATE_CONTENT.test(path) ? generateContentModel(path) : own(decoded, "model") ? decoded.model : undefined
   if (options?.expectedModel !== undefined && (model === undefined || model !== options.expectedModel))
     throw new Error("The requested Gateway model does not match the resolved model")
   return { raw: body, data: decoded }
 }
+
+const GENERATE_CONTENT = /:(?:generateContent|streamGenerateContent)$/
 
 function pathname(urlOrPath: string | URL) {
   const raw = urlOrPath instanceof URL ? urlOrPath.pathname : urlOrPath
   return URL.canParse(raw) ? new URL(raw).pathname : (raw.split(/[?#]/, 1)[0] ?? "")
 }
 
-// `/models/<model>:generateContent` or `:streamGenerateContent`; the model id itself may contain `/` and `:`.
-function generateContentModel(urlOrPath: string | URL) {
-  return /\/models\/(.+):(?:generateContent|streamGenerateContent)$/.exec(pathname(urlOrPath))?.[1]
+// The Gemini dialect sends `<base>/models/<model>:generateContent`, where the model id may contain `/` and `:`. The
+// Gateway decodes the id, so a percent-encoded one names the same model.
+function generateContentModel(path: string) {
+  const encoded = /\/models\/(.+):(?:generateContent|streamGenerateContent)$/.exec(path)?.[1]
+  if (encoded === undefined) return undefined
+  return Option.getOrUndefined(Option.liftThrowable(decodeURIComponent)(encoded))?.trim()
 }
 
 export function transformBody(

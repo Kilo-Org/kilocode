@@ -51,7 +51,7 @@ const decode = Schema.decodeUnknownOption(
       Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
         effort: Schema.optionalKey(Schema.String),
-        max_tokens: Schema.optionalKey(Schema.Number),
+        max_tokens: Schema.optionalKey(Schema.Unknown),
       }),
     ),
     verbosity: Schema.optionalKey(Schema.String),
@@ -87,14 +87,14 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
 }
 
 // The Gateway's own Gemini mapping: off is a zero budget, and Gemini's highest thinking level serves xhigh and max.
-function geminiThinking(reasoning: { enabled?: boolean; effort?: string; max_tokens?: number }) {
+function geminiThinking(reasoning: { enabled?: boolean; effort?: string; max_tokens?: unknown }) {
   if (reasoning.enabled === false || reasoning.effort === "none") return { includeThoughts: false, thinkingBudget: 0 }
   if (reasoning.effort !== undefined)
     return {
       includeThoughts: true,
       thinkingLevel: reasoning.effort === "xhigh" || reasoning.effort === "max" ? "HIGH" : reasoning.effort.toUpperCase(),
     }
-  if (reasoning.max_tokens !== undefined) return { includeThoughts: true, thinkingBudget: reasoning.max_tokens }
+  if (typeof reasoning.max_tokens === "number") return { includeThoughts: true, thinkingBudget: reasoning.max_tokens }
   if (reasoning.enabled) return { includeThoughts: true }
   return undefined
 }
