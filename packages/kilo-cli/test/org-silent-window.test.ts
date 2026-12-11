@@ -1,0 +1,583 @@
+import { afterEach, expect, test } from "bun:test"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
+import {
+  createManagedAccount,
+  type AccountClient,
+  type AccountStore,
+  type LocalAccount,
+  type StoredAccountRecord,
+} from "../src/account/managed"
+import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
+import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
+import type { LegacyCleanup } from "../src/account/store"
+
+const signal = new AbortController().signal
+const issuer = "http://localhost:8800"
+const policyScope = "kilo-api:permission-policy.read"
+const refreshOf = (id: string) =>
+  "kilo_rt_" + Buffer.from(id.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+
+function grantFor(sub = "fixture-subject"): Grant {
+  const sid = randomUUID()
+  return { sub, sid, key: "fixture-device-key", refresh: refreshOf(sid) }
+}
+
+const deviceKey = () =>
+  generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" }).toString("base64url")
+
+// ---- UTS client level: a fake issuer over the injected transport (no implementation mocks) ----
+
+function scopedToken(input: { scope: string; org?: string; sid: string; sub: string; jti?: string; refresh?: string }) {
+  const claims = {
+    iss: issuer,
+    env: "development",
+    client_id: "kilo-cli",
+    sub: input.sub,
+    sid: input.sid,
+    aud: "kilo-api",
+    scope: input.scope,
+    exp: Math.floor(Date.now() / 1000) + 600,
+    ...(input.jti ? { jti: input.jti } : {}),
+    ...(input.org ? { org: input.org } : {}),
+  }
+  const access_token = "eyJ9." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".c2ln"
+  const standard = { access_token, expires_in: 600, token_type: "Bearer", scope: input.scope }
+  return Response.json({
+    ...standard,
+    issued_tokens: [{ ...standard, audience: "kilo-api" }],
+    ...(input.refresh ? { refresh_token: input.refresh, refresh_token_expires_in: 30 * 86400 } : {}),
+  })
+}
+
+function transport(fn: (request: Request) => Response | Promise<Response>) {
+  return async (url: string, init: RequestInit) => fn(new Request(url, init))
+}
+
+const primary = { sid: randomUUID(), sub: "synthetic-subject", key: deviceKey() }
+const primaryGrant: Grant = { ...primary, refresh: refreshOf(primary.sid) }
+
+test("silent org mint exchanges the primary grant at /token and caches access tokens per organization", async () => {
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  const bodies: URLSearchParams[] = []
+  const proofs: (string | null)[] = []
+  let mints = 0
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      expect(request.url).toBe(issuer + "/token")
+      proofs.push(request.headers.get("dpop"))
+      const fields = new URLSearchParams(await request.text())
+      bodies.push(fields)
+      mints++
+      return scopedToken({
+        scope: policyScope,
+        org: fields.get("org")!,
+        sid: primary.sid,
+        sub: primary.sub,
+        jti: "mint-" + mints,
+      })
+    }),
+  )
+  const grantA = await oauth.silentPolicy(orgA, primaryGrant, signal)
+  expect(grantA).toEqual({ ...primaryGrant, org: orgA })
+  expect(PolicyGrant.safeParse(grantA).success).toBe(true)
+  expect(bodies[0]!.get("grant_type")).toBe("refresh_token")
+  expect(bodies[0]!.get("refresh_token")).toBe(primaryGrant.refresh)
+  expect(bodies[0]!.get("org")).toBe(orgA)
+  expect(bodies[0]!.get("scope")).toBe(policyScope)
+  expect(bodies[0]!.get("resource")).toBe("urn:kilo:service:kilo-api")
+  expect(bodies[0]!.get("client_id")).toBe("kilo-cli")
+  expect(proofs[0]).toStartWith("eyJ")
+
+  const first = await oauth.policy(grantA!, signal)
+  const again = await oauth.policy(grantA!, signal)
+  expect(again.access).toBe(first.access)
+  expect(mints).toBe(1)
+
+  const grantB = await oauth.silentPolicy(orgB, primaryGrant, signal)
+  expect(grantB!.org).toBe(orgB)
+  expect(mints).toBe(2)
+  const tokenB = await oauth.policy(grantB!, signal)
+  expect(tokenB.access).not.toBe(first.access)
+  // Organization A's cached token is still served for A after B minted: never cross-served.
+  expect((await oauth.policy(grantA!, signal)).access).toBe(first.access)
+  expect(mints).toBe(2)
+})
+
+test("silent org mint reports SSO and older-server refusals as undefined, and non-member as blocked", async () => {
+  const org = randomUUID()
+  const withError = (error: string, description: string) =>
+    client(
+      "development",
+      transport(() => Response.json({ error, error_description: description }, { status: 400 })),
+    )
+  expect(await withError("interaction_required", "organization_sso_required").silentPolicy(org, primaryGrant, signal)).toBeUndefined()
+  expect(await withError("invalid_scope", "scope not available").silentPolicy(org, primaryGrant, signal)).toBeUndefined()
+  expect(await withError("invalid_request", "org mint unsupported").silentPolicy(org, primaryGrant, signal)).toBeUndefined()
+  await expect(
+    withError("access_denied", "the account is not a member of the selected organization").silentPolicy(org, primaryGrant, signal),
+  ).rejects.toBeInstanceOf(OrganizationAccessBlockedError)
+})
+
+test("acquirePolicy falls back to the device flow when the loopback browser cannot open", async () => {
+  const org = randomUUID()
+  const challenges: { kind: string; code?: string }[] = []
+  const received: { org: string; authorized: boolean }[] = []
+  const oauth = client(
+    "development",
+    transport(async (request) => {
+      if (request.url === issuer + "/device_authorization") {
+        const form = new URLSearchParams(await request.text())
+        expect(form.get("scope")).toBe(policyScope)
+        expect(form.get("org")).toBe(org)
+        return Response.json({
+          device_code: "fixture-device-code",
+          user_code: "BCDF-GHJK",
+          verification_uri: issuer + "/device",
+          expires_in: 600,
+          interval: 1,
+        })
+      }
+      expect(request.url).toBe(issuer + "/token")
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
+      return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
+    }),
+    async () => {},
+  )
+  const policy = await oauth.acquirePolicy(
+    org,
+    primaryGrant,
+    (challenge) => challenges.push(challenge),
+    async () => {
+      throw new Error("no browser available")
+    },
+    signal,
+    async (grant, authorized) => {
+      received.push({ org: grant.org, authorized })
+    },
+  )
+  expect(policy.org).toBe(org)
+  expect(received).toEqual([{ org, authorized: true }])
+  expect(challenges.some((challenge) => challenge.kind === "device" && challenge.code === "BCDF-GHJK")).toBe(true)
+})
+
+// ---- Managed controller level: a fake issuer client and an in-memory shared store ----
+
+class MemoryStore implements AccountStore {
+  record: StoredAccountRecord | undefined
+  pointer: string | null = null
+  revoking = false
+  legacyCleanup: LegacyCleanup | null = null
+  policies = new Map<string, { refresh: string; publicationVersion?: string }>()
+  cache = new Map<string, PolicyGrant>()
+
+  async metadata() {
+    return {
+      handle: this.pointer,
+      revoking: this.revoking,
+      accountId: this.record?.phase === "active" ? this.record.grant.sub : null,
+      legacyCleanup: this.legacyCleanup,
+    }
+  }
+
+  async clearCleanupPending() {}
+
+  async fenceRevocation() {
+    this.revoking = true
+  }
+
+  async read() {
+    if (this.pointer === null) return undefined
+    if (this.revoking && this.record?.phase === "active")
+      return {
+        phase: "revoking" as const,
+        refresh: this.record.grant.refresh,
+        ...(this.record.policy ? { policy: this.record.policy } : {}),
+      }
+    return this.record
+  }
+
+  async write(record: StoredAccountRecord) {
+    this.record = record
+    this.pointer = randomUUID()
+    this.revoking = false
+    return this.pointer
+  }
+
+  async clear() {
+    this.record = undefined
+    this.pointer = null
+    this.revoking = false
+    this.cache.clear()
+  }
+
+  async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
+    if (!this.policies.has(policy.sid)) this.policies.set(policy.sid, { refresh: policy.refresh, publicationVersion })
+  }
+
+  async acknowledgePolicy(sid: string) {
+    this.policies.delete(sid)
+    for (const [org, entry] of this.cache) if (entry.sid === sid) this.cache.delete(org)
+  }
+
+  async cachePolicy(policy: PolicyGrant) {
+    await this.rememberPolicy(policy)
+    this.cache.set(policy.org, policy)
+  }
+
+  async cachedPolicy(org: string, grant: Grant) {
+    const entry = this.cache.get(org)
+    return entry && entry.sub === grant.sub ? { ...entry, key: grant.key } : undefined
+  }
+
+  async evictPolicy(org: string, sid: string) {
+    if (this.cache.get(org)?.sid === sid) this.cache.delete(org)
+    const existing = this.policies.get(sid)
+    if (existing) this.policies.set(sid, { refresh: existing.refresh, publicationVersion: undefined })
+  }
+
+  async policyRevocations(
+    _signal: AbortSignal,
+    options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
+  ) {
+    const grants: { sid: string; refresh: string }[] = []
+    let active = options?.fallback
+    const activeSub = this.record?.phase === "active" ? this.record.grant.sub : null
+    const cachedSids =
+      options?.retiring && activeSub !== null
+        ? new Set([...this.cache.values()].filter((entry) => entry.sub === activeSub).map((entry) => entry.sid))
+        : undefined
+    for (const [sid, entry] of this.policies) {
+      if (cachedSids?.has(sid)) {
+        if (sid === active?.sid) active = undefined
+        continue
+      }
+      if (sid === options?.except) continue
+      if (options?.retiring && entry.publicationVersion !== undefined && entry.publicationVersion === this.pointer)
+        continue
+      if (sid === active?.sid) {
+        grants.push(active)
+        active = undefined
+        continue
+      }
+      grants.push({ sid, refresh: entry.refresh })
+    }
+    if (active) grants.push(active)
+    return { grants, recovery: "complete" as const, failed: false }
+  }
+
+  seed(record: StoredAccountRecord) {
+    this.record = record
+    this.pointer = randomUUID()
+    this.revoking = false
+  }
+}
+
+function issuerContext(input?: {
+  enrolled?: { id: string; managed: boolean }[]
+  profileOrgs?: string[]
+  locked?: string
+  hasPersonal?: boolean
+}): ClientContextResult {
+  const enrolled = input?.enrolled ?? []
+  const hasPersonalAccount = input?.hasPersonal ?? true
+  return {
+    state: input?.locked
+      ? {
+          status: "available",
+          organizations: enrolled,
+          lockedOrganizationId: input.locked,
+          lockedOrganization: { name: "Required Organization", status: "available" },
+          hasPersonalAccount,
+        }
+      : { status: "available", organizations: enrolled, lockedOrganizationId: null, hasPersonalAccount },
+    profile: {
+      email: "fixture@example.invalid",
+      name: "Fixture",
+      organizations: (input?.profileOrgs ?? enrolled.map((item) => item.id)).map((id) => ({
+        id,
+        name: "Organization " + id,
+        role: "member",
+      })),
+      hasPersonalAccount,
+    },
+    account: "fixture-subject",
+    expiresAt: Date.now() + 60_000,
+  }
+}
+
+function setup() {
+  const store = new MemoryStore()
+  const revoked: string[] = []
+  const silentCalls: string[] = []
+  const acquireCalls: string[] = []
+  const gatewayOrgs: (string | undefined)[] = []
+  const state: {
+    context: ClientContextResult
+    silent: "member" | "required" | "denied"
+    members: Set<string>
+  } = { context: issuerContext(), silent: "member", members: new Set() }
+  const oauth: AccountClient = {
+    async acquire() {
+      throw new Error("unused fixture acquire")
+    },
+    async status() {
+      return true
+    },
+    async profile() {
+      return { email: "fixture@example.invalid", name: "Fixture" }
+    },
+    async profileSession() {
+      return { profile: { email: "fixture@example.invalid", name: "Fixture" }, expiresAt: Date.now() + 60_000 }
+    },
+    async balance() {
+      return { balance: 0, isDepleted: false }
+    },
+    async authorizeGateway(grant, _request, _signal, _beforeSend, organization) {
+      gatewayOrgs.push(organization)
+      return { ...grant, access: "fixture-gateway", expiresAt: Date.now() + 60_000 }
+    },
+    async revoke(refresh) {
+      revoked.push(refresh)
+    },
+    forget() {},
+    organizations: async () => state.context,
+    async silentPolicy(org, grant) {
+      silentCalls.push(org)
+      if (state.silent === "denied" || !state.members.has(org)) throw new OrganizationAccessBlockedError()
+      if (state.silent === "required") return undefined
+      return { ...grant, org }
+    },
+    async acquirePolicy(org, grant, _display, _open, acquireSignal, receive) {
+      acquireCalls.push(org)
+      acquireSignal.throwIfAborted()
+      const policy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org }
+      await receive(policy, true)
+      return policy
+    },
+  }
+  const local: LocalAccount = {
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  }
+  return { store, revoked, silentCalls, acquireCalls, gatewayOrgs, state, oauth, local }
+}
+
+const originalEnv = {
+  scope: process.env.KILO_ORGANIZATION_SCOPE,
+  id: process.env.KILO_ORGANIZATION_ID,
+}
+
+function windowEnv(id: string | undefined) {
+  process.env.KILO_ORGANIZATION_SCOPE = "window"
+  if (id === undefined) delete process.env.KILO_ORGANIZATION_ID
+  else process.env.KILO_ORGANIZATION_ID = id
+}
+
+function clearWindowEnv() {
+  delete process.env.KILO_ORGANIZATION_SCOPE
+  delete process.env.KILO_ORGANIZATION_ID
+}
+
+afterEach(() => {
+  if (originalEnv.scope === undefined) delete process.env.KILO_ORGANIZATION_SCOPE
+  else process.env.KILO_ORGANIZATION_SCOPE = originalEnv.scope
+  if (originalEnv.id === undefined) delete process.env.KILO_ORGANIZATION_ID
+  else process.env.KILO_ORGANIZATION_ID = originalEnv.id
+})
+
+test("a silent switch opens no browser and never revokes or journals the primary grant", async () => {
+  clearWindowEnv()
+  const fixture = setup()
+  const account = createManagedAccount(fixture.local)
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  const opens: string[] = []
+  const selected = await account.setOrganization(org, signal, undefined, {
+    open: async (url: string) => {
+      opens.push(url)
+    },
+  })
+  expect(selected.organization).toBe(org)
+  expect(opens).toEqual([])
+  expect(fixture.acquireCalls).toEqual([])
+  expect(fixture.silentCalls).toEqual([org])
+  expect(fixture.revoked).toEqual([])
+  expect(await account.organization()).toBe(org)
+  expect(fixture.store.record).toEqual({ phase: "active", grant, policy: { ...grant, org } })
+  // The silent grant never enters the revocation journal or the per-org cache.
+  expect([...fixture.store.policies.values()].some((entry) => entry.refresh === grant.refresh)).toBe(false)
+  expect(fixture.store.cache.has(org)).toBe(false)
+
+  const personal = await account.setOrganization(null, signal)
+  expect(personal.organization).toBeNull()
+  expect(fixture.revoked).toEqual([])
+  expect(await account.organization()).toBeNull()
+})
+
+test("a silent access_denied aborts cleanly with zero browser opens and zero retries", async () => {
+  clearWindowEnv()
+  const fixture = setup()
+  const account = createManagedAccount(fixture.local)
+  fixture.store.seed({ phase: "active", grant: grantFor() })
+  const org = randomUUID()
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  fixture.state.silent = "denied"
+  const opens: string[] = []
+  await expect(
+    account.setOrganization(org, signal, undefined, {
+      open: async (url: string) => {
+        opens.push(url)
+      },
+    }),
+  ).rejects.toMatchObject({ reason: "denied", detail: "organization_access_blocked" })
+  expect(opens).toEqual([])
+  expect(fixture.acquireCalls).toEqual([])
+  expect(fixture.silentCalls).toEqual([org])
+  expect(await account.organization()).toBeNull()
+})
+
+test("interaction_required falls back to the browser only for an explicit switch", async () => {
+  clearWindowEnv()
+  const fixture = setup()
+  const account = createManagedAccount(fixture.local)
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.silent = "required"
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  const selected = await account.setOrganization(org, signal)
+  expect(selected.organization).toBe(org)
+  expect(fixture.acquireCalls).toEqual([org])
+  expect(await account.organization()).toBe(org)
+})
+
+test("a non-interactive caller never falls back to the browser", async () => {
+  clearWindowEnv()
+  const fixture = setup()
+  const account = createManagedAccount(fixture.local)
+  fixture.store.seed({ phase: "active", grant: grantFor() })
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.silent = "required"
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+  await expect(account.setOrganization(org, signal, undefined, { interactive: false })).rejects.toMatchObject({
+    reason: "unavailable",
+  })
+  expect(fixture.acquireCalls).toEqual([])
+  expect(await account.organization()).toBeNull()
+})
+
+test("two windows on one shared store run Personal and an organization without cross-talk", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const orgB = randomUUID()
+  const orgC = randomUUID()
+  fixture.state.members.add(orgB)
+  fixture.state.members.add(orgC)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: orgB, managed: false },
+      { id: orgC, managed: false },
+    ],
+  })
+  windowEnv("personal")
+  const personalWindow = createManagedAccount(fixture.local)
+  windowEnv(orgB)
+  const orgWindow = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  const pointer = fixture.store.pointer
+  expect(await personalWindow.organization()).toBeNull()
+  expect(await orgWindow.organization()).toBe(orgB)
+  const personalStatus = await personalWindow.statusSnapshot(signal)
+  const orgStatus = await orgWindow.statusSnapshot(signal)
+  expect(personalStatus.state).toBe("signed_in")
+  expect(orgStatus.state).toBe("signed_in")
+  if (personalStatus.state === "signed_in" && orgStatus.state === "signed_in") {
+    expect(personalStatus.organizationID).toBeNull()
+    expect(orgStatus.organizationID).toBe(orgB)
+    expect(personalStatus.identity).not.toBe(orgStatus.identity)
+  }
+  // Resolution wrote nothing to the shared store.
+  expect(fixture.store.pointer).toBe(pointer)
+  const seeded = fixture.store.record
+  expect(seeded?.phase === "active" ? seeded.policy : "none").toBeUndefined()
+  expect(fixture.acquireCalls).toEqual([])
+
+  const switched = await orgWindow.setOrganization(orgC, signal)
+  expect(switched.organization).toBe(orgC)
+  expect(await orgWindow.organization()).toBe(orgC)
+  expect(await personalWindow.organization()).toBeNull()
+  expect(fixture.store.pointer).toBe(pointer)
+  expect(fixture.acquireCalls).toEqual([])
+
+  const currentStatus = await orgWindow.statusSnapshot(signal)
+  expect(currentStatus.state === "signed_in" ? currentStatus.organizationID : undefined).toBe(orgC)
+  if (personalStatus.state === "signed_in")
+    await personalWindow.authorizeGateway(personalStatus.version, new Request("https://gateway.invalid/"), signal)
+  if (currentStatus.state === "signed_in")
+    await orgWindow.authorizeGateway(currentStatus.version, new Request("https://gateway.invalid/"), signal)
+  expect(fixture.gatewayOrgs).toEqual([undefined, orgC])
+})
+
+test("enterprise locks override any window organization at startup, with no browser", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  fixture.store.seed({ phase: "active", grant })
+  const locked = randomUUID()
+  const other = randomUUID()
+  fixture.state.members.add(locked)
+  fixture.state.members.add(other)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: locked, managed: true },
+      { id: other, managed: false },
+    ],
+    locked,
+    hasPersonal: false,
+  })
+  windowEnv("personal")
+  const personalWindow = createManagedAccount(fixture.local)
+  windowEnv(other)
+  const otherWindow = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  expect(await personalWindow.organization()).toBe(locked)
+  expect(await otherWindow.organization()).toBe(locked)
+  expect(fixture.acquireCalls).toEqual([])
+  const status = await personalWindow.statusSnapshot(signal)
+  expect(status.state === "signed_in" ? status.organizationID : undefined).toBe(locked)
+})
+
+test("startup resolution never opens a browser and falls back to the shared organization", async () => {
+  const fixture = setup()
+  const grant = grantFor()
+  const sharedOrg = randomUUID()
+  const ssoOrg = randomUUID()
+  const sharedPolicy: PolicyGrant = { ...grantFor(grant.sub), key: grant.key, org: sharedOrg }
+  fixture.store.seed({ phase: "active", grant, policy: sharedPolicy })
+  fixture.state.members.add(ssoOrg)
+  fixture.state.silent = "required"
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: sharedOrg, managed: false },
+      { id: ssoOrg, managed: false },
+    ],
+  })
+  windowEnv(ssoOrg)
+  const account = createManagedAccount(fixture.local)
+  clearWindowEnv()
+
+  expect(await account.organization()).toBe(sharedOrg)
+  expect(fixture.silentCalls).toContain(ssoOrg)
+  expect(fixture.acquireCalls).toEqual([])
+  expect(fixture.revoked).toEqual([])
+})

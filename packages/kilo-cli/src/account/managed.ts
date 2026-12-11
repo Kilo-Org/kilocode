@@ -40,7 +40,7 @@ import {
   type ProfileSession,
   type StoredAccountRecord,
 } from "./managed-shared"
-import { createOrganizationActions } from "./managed-organization"
+import { createOrganizationActions, silentOrganizationPolicy, verifyPolicy, verifySelection } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
 import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
@@ -82,6 +82,22 @@ export function createManagedAccount(
   let cached: CachedAccount | undefined
   let retryAt = 0
   let tail = Promise.resolve()
+  // Window scope (VS Code spawns one `kilo2 serve` per window): the shared store holds only the signed-in
+  // identity, its primary grant and the per-org policy cache. This process's active organization is the
+  // in-memory `scoped` policy, resolved once at first use from `KILO_ORGANIZATION_ID` without ever opening
+  // a browser; `undefined` desired means no override was passed, so the shared selection stands.
+  const windowScope = process.env.KILO_ORGANIZATION_SCOPE === "window"
+  const rawWindow = process.env.KILO_ORGANIZATION_ID
+  const desiredWindow: string | null | undefined =
+    !windowScope || rawWindow === undefined
+      ? undefined
+      : rawWindow === "personal"
+        ? null
+        : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawWindow)
+          ? rawWindow.toLowerCase()
+          : undefined
+  let scoped: { policy: PolicyGrant | undefined } | undefined
+  let scopedPromise: Promise<PolicyGrant | undefined> | undefined
 
   function queued<T>(work: () => Promise<T>): Promise<T> {
     const next = tail.then(work)
@@ -134,8 +150,24 @@ export function createManagedAccount(
     if (live.revoking || live.handle !== handle) throw new ManagedAccountError("account_busy")
   }
 
+  function windowVersion(handle: string, policy: PolicyGrant | undefined) {
+    return windowScope
+      ? accountVersionFor(handle + "|window|" + (policy?.org ?? "personal"))
+      : accountVersionFor(handle)
+  }
+
+  function overlay(account: CachedAccount): CachedAccount {
+    if (!windowScope || !scoped) return account
+    return { ...account, policy: scoped.policy, accountVersion: windowVersion(account.handle, scoped.policy) }
+  }
+
+  function applyWindowPolicy(policy: PolicyGrant | undefined) {
+    scoped = { policy }
+    if (cached) cached = overlay(cached)
+  }
+
   function cachedFor(live: AccountMetadata) {
-    if (!live.revoking && cached?.handle === live.handle) return cached
+    if (!live.revoking && cached?.handle === live.handle) return overlay(cached)
     cached = undefined
   }
 
@@ -165,6 +197,75 @@ export function createManagedAccount(
         meta: await store.metadata(),
       })),
     )
+  }
+
+  async function lockedOrganization(oauth: AccountClient, grant: Grant, sig: AbortSignal) {
+    const resolve = oauth.organizations ?? oauth.clientContext
+    if (!resolve) return undefined
+    const { state } = await resolve(grant, sig, true)
+    return state.status === "available" && state.lockedOrganizationId ? state.lockedOrganizationId : undefined
+  }
+
+  // Startup resolution for window scope: cached policy grant or silent `/token` mint only — never a browser.
+  // Enterprise locks and a disabled personal account are enforced by `verifySelection` exactly as for a switch;
+  // any failure falls back to the locked organization, then to the shared store selection.
+  async function resolveScoped(sig: AbortSignal): Promise<PolicyGrant | undefined> {
+    const { oauth, record, meta } = await snapshot(sig)
+    if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
+    const grant = record.grant
+    const shared = record.policy
+    if (desiredWindow === undefined) return shared
+    async function resolveOrg(org: string | null): Promise<PolicyGrant | undefined> {
+      await verifySelection(oauth, grant, org, sig, true)
+      if (org === null) return undefined
+      const cachedPolicy = await queued(() => local.run(async (store) => store.cachedPolicy?.(org, grant, sig)))
+      if (cachedPolicy) {
+        try {
+          await verifyPolicy(oauth, grant, cachedPolicy, undefined, sig, true)
+          return cachedPolicy
+        } catch (error) {
+          if (sig.aborted || classify(error) !== "inactive") throw error
+        }
+      }
+      const silent = await silentOrganizationPolicy(oauth, grant, org, sig)
+      if (!silent) throw new ManagedAccountError("unavailable")
+      await verifyPolicy(oauth, grant, silent, undefined, sig)
+      return silent
+    }
+    try {
+      return await resolveOrg(desiredWindow)
+    } catch (error) {
+      if (sig.aborted) throw error
+      const locked = await lockedOrganization(oauth, grant, sig).catch(() => undefined)
+      if (locked && locked !== desiredWindow) {
+        try {
+          return await resolveOrg(locked)
+        } catch {
+          // Fall through to the shared selection below.
+        }
+      }
+      try {
+        await verifySelection(oauth, grant, shared?.org ?? null, sig, true)
+        return shared
+      } catch {
+        return locked ? shared : undefined
+      }
+    }
+  }
+
+  function ensureScoped(sig: AbortSignal): Promise<PolicyGrant | undefined> {
+    if (!windowScope) return Promise.resolve(undefined)
+    if (scoped) return Promise.resolve(scoped.policy)
+    scopedPromise ??= resolveScoped(sig)
+      .then((policy) => {
+        scoped = { policy }
+        return policy
+      })
+      .catch((error: unknown) => {
+        scopedPromise = undefined
+        throw error
+      })
+    return scopedPromise
   }
 
   function cooldown() {
@@ -256,6 +357,8 @@ export function createManagedAccount(
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
+      scoped = undefined
+      scopedPromise = undefined
       cached = { ...activeAccount(oauth, acquired, handle), session }
       return { kind: "published" as const, displayName, accountVersion: accountVersionFor(handle) }
     } catch (error) {
@@ -356,6 +459,8 @@ export function createManagedAccount(
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
           const handle = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
+            scoped = undefined
+            scopedPromise = undefined
             cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
             attempt = { kind: "idle" }
           }
@@ -465,7 +570,9 @@ export function createManagedAccount(
 
   function activeAccount(oauth: AccountClient, grant: Grant, handle: string, policy?: PolicyGrant): ActiveAccount {
     // Every publish (including a policy-only change) writes a new handle, so the version changes with the policy.
-    return { oauth, grant, handle, accountVersion: accountVersionFor(handle), policy }
+    // In window scope the version also names this process's organization, so windows never fence each other out.
+    const effective = windowScope && scoped ? scoped.policy : policy
+    return { oauth, grant, handle, accountVersion: windowVersion(handle, effective), policy: effective }
   }
 
   function signedIn(
@@ -554,8 +661,10 @@ export function createManagedAccount(
       const warm = cachedFor(live)
       if (live.revoking) return { state: "failed", reason: "revocation_pending", organizationID: null }
       if (live.handle === null) return idleStatus(true)
-      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
-        return signedIn(warm.session, warm, live)
+      if (windowScope && !scoped) await ensureScoped(signal).catch(() => undefined)
+      const warmNow = windowScope ? cachedFor(live) : warm
+      if (warmNow?.session && Date.now() < warmNow.session.expiresAt - 1_000)
+        return signedIn(warmNow.session, warmNow, live)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }
@@ -602,6 +711,7 @@ export function createManagedAccount(
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
+    await ensureScoped(signal)
     return activeAccount(read.oauth, read.record.grant, read.meta.handle, read.record.policy)
   }
 
@@ -611,6 +721,7 @@ export function createManagedAccount(
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
+      if (windowScope && !scoped) await ensureScoped(signal).catch(() => undefined)
       const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
@@ -639,6 +750,7 @@ export function createManagedAccount(
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
+      if (windowScope && !scoped) await ensureScoped(signal).catch(() => undefined)
       const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
@@ -704,6 +816,8 @@ export function createManagedAccount(
       cachedFor(live)
       return { done: true, org: null }
     }
+    if (windowScope && live.handle !== null && !scoped)
+      await ensureScoped(signal).catch(() => undefined)
     const warm = cachedFor(live)
     if (warm) return { done: true, org: warm.policy?.org ?? null }
     const afterLookup = cached
@@ -712,7 +826,7 @@ export function createManagedAccount(
     if (meta.revoking || record?.phase !== "active") return { done: true, org: null }
     if (meta.handle === live.handle && cached === undefined)
       cached = activeAccount(oauth, record.grant, meta.handle, record.policy)
-    return { done: true, org: record.policy?.org ?? null }
+    return { done: true, org: (windowScope && scoped ? scoped.policy : record.policy)?.org ?? null }
   }
 
   async function organization(): Promise<string | null> {
@@ -736,6 +850,8 @@ export function createManagedAccount(
     revision++
     generation++
     cached = undefined
+    scoped = undefined
+    scopedPromise = undefined
     if (attempt.kind === "sign_in" || attempt.kind === "confirm") attempt.controller.abort()
     let failure: Failure | undefined
     let promise!: Promise<void>
@@ -746,7 +862,11 @@ export function createManagedAccount(
       await local.run(async (store, oauth) => {
         const record: StoredAccountRecord | undefined = await store.read(signal)
         let refresh: string | undefined
-        const policy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
+        const primary =
+          record?.phase === "active" ? record.grant.refresh : record?.phase === "revoking" ? record.refresh : undefined
+        // A silent live policy shares the primary refresh, which is revoked below; never revoke it twice.
+        const livePolicy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
+        const policy = livePolicy?.refresh !== primary ? livePolicy : undefined
         if (record?.phase === "active" || record?.phase === "verifying") {
           refresh = record.grant.refresh
           // Durable metadata fence before the issuer call and before the native write, so a
@@ -798,7 +918,7 @@ export function createManagedAccount(
     generation: () => generation,
     getCached: () => cached,
     setCached: (value: CachedAccount | undefined) => {
-      cached = value
+      cached = value ? overlay(value) : undefined
     },
   }
   const { organizations, setOrganization } = createOrganizationActions({
@@ -808,6 +928,10 @@ export function createManagedAccount(
     snapshot,
     activeAccount,
     revokePendingPolicies,
+    windowScope,
+    applyWindowPolicy,
+    windowVersion,
+    windowPolicy: (sig) => ensureScoped(sig),
   })
   const { policyToken, autoRoutingToken, autoRoutingFetch, gatewayFetch, authorizeGateway } = createGatewayActions({
     ...sharedDeps,

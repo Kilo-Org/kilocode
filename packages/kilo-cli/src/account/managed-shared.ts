@@ -104,6 +104,12 @@ export type ManagedOrganizations = {
 export type ManagedOrganizationInteraction = {
   display?: Display
   open?: (url: string) => Promise<unknown>
+  /**
+   * `false` marks a caller that must never open a browser or device flow (startup, background sync, catalog
+   * reload): only the cached policy grant and the silent `/token` org mint may resolve the organization.
+   * Omitted means an explicit user action, which may fall back to interactive authorization.
+   */
+  interactive?: boolean
 }
 
 export type ManagedPolicyToken = {
@@ -271,6 +277,12 @@ export interface AccountClient {
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
   ): Promise<PolicyGrant>
+  /**
+   * Mints an organization policy grant at `/token` from the primary grant, without any browser. The result reuses
+   * the primary refresh/sid/key and must never be journaled or revoked separately. `undefined` means the issuer
+   * needs interaction (SSO) or predates silent minting; a non-member throws `OrganizationAccessBlockedError`.
+   */
+  silentPolicy?(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
   policy?(
     grant: PolicyGrant,
     signal: AbortSignal,
