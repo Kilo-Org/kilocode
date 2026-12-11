@@ -419,7 +419,7 @@ test("keeps the picker open when the failure does not carry the committed payloa
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
-    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    await flow.app.waitForFrame((frame) => frame.includes("selection rejected"))
     expect(flow.done()).toBe(0)
     expect(flow.app.captureCharFrame()).toContain("Select Account (fixture@example.test)")
   } finally {
@@ -437,7 +437,7 @@ test("binds the selection to the displayed account version", async () => {
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
-    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    await flow.app.waitForFrame((frame) => frame.includes("selection rejected"))
     expect(flow.done()).toBe(0)
     expect(flow.calls.at(-1)).toEqual({
       path: "/api/rpc/kilocode.gateway/organization.set",
@@ -508,7 +508,8 @@ test("keeps the committed account and warns when finishing the switch fails", as
   }
 })
 
-test("reopens the picker when the organization selection is rejected", async () => {
+// #16995: a refused selection keeps the picker with the reason in it, so the user can retry or pick another account.
+test("keeps the picker with the refusal and retries the selection", async () => {
   const flow = await renderConnect({
     auth: { server: "uts" },
     status: async () => ({ status: "complete" }),
@@ -517,9 +518,11 @@ test("reopens the picker when the organization selection is rejected", async () 
   try {
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
-    await flow.app.waitFor(() => flow.toast()?.variant === "error")
-    expect(flow.toast()?.message).toBe("selection rejected")
+    await flow.app.waitForFrame(
+      (frame) => frame.includes("selection rejected") && frame.includes("Choose an account to try again."),
+    )
     expect(flow.done()).toBe(0)
+    expect(flow.open()).toBe(true)
     expect(flow.app.captureCharFrame()).toContain("Select Account (fixture@example.test)")
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.done() === 1)
@@ -529,7 +532,8 @@ test("reopens the picker when the organization selection is rejected", async () 
   }
 })
 
-test("aborts a pending organization change when the picker closes and ignores a second Enter", async () => {
+// #16995: the switch shows its progress, a second Enter starts nothing, and Esc aborts only the pending change.
+test("shows the pending switch, ignores a second Enter, and Esc cancels back to the picker", async () => {
   const hold = Promise.withResolvers<void>()
   const flow = await renderConnect({
     auth: { server: "uts" },
@@ -540,14 +544,88 @@ test("aborts a pending organization change when the picker closes and ignores a 
     await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
     flow.app.mockInput.pressEnter()
     await flow.app.waitFor(() => flow.attempts() === 1)
+    await flow.app.waitForFrame(
+      (frame) => frame.includes("Authorizing Acme") && frame.includes("Complete sign-in in your browser"),
+    )
     flow.app.mockInput.pressEnter()
     await Bun.sleep(50)
     expect(flow.attempts()).toBe(1)
     flow.app.mockInput.pressEscape()
     await flow.app.waitFor(() => flow.aborted() === 1)
+    await flow.app.waitForFrame(
+      (frame) => frame.includes("Select Account (fixture@example.test)") && !frame.includes("Authorizing"),
+    )
+    expect(flow.open()).toBe(true)
+    expect(flow.done()).toBe(0)
+    // Without a change in flight, Esc closes the picker and stops the connection.
+    flow.app.mockInput.pressEscape()
+    await flow.app.waitFor(() => !flow.open())
     expect(flow.done()).toBe(0)
   } finally {
     hold.resolve()
+    flow.app.renderer.destroy()
+  }
+})
+
+// #16995: Esc during the switch leaves the picker usable, so the next choice goes through.
+test("selects again after cancelling a pending switch", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    set: (attempt) => (attempt === 1 ? "hang" : "ok"),
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.attempts() === 1)
+    flow.app.mockInput.pressEscape()
+    await flow.app.waitFor(() => flow.aborted() === 1)
+    await flow.app.waitForFrame(
+      (frame) => frame.includes("Select Account (fixture@example.test)") && !frame.includes("Authorizing"),
+    )
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.attempts()).toBe(2)
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+// #16995: /connect on a signed-in managed account refuses the sign-in (`already_signed_in`), so it continues with
+// Select Account instead of the dead-end error.
+test("opens Select Account when /connect finds the managed account already signed in", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    connectRefused: true,
+  })
+  try {
+    await flow.app.waitForFrame((frame) => frame.includes("Select Account (fixture@example.test)"))
+    flow.app.mockInput.pressEnter()
+    await flow.app.waitFor(() => flow.done() === 1)
+    expect(flow.calls).toEqual([
+      { path: "/api/rpc/kilocode.gateway/profile", body: undefined },
+      { path: "/api/rpc/kilocode.gateway/organization.set", body: { input: { organizationID: "acme" } } },
+    ])
+  } finally {
+    flow.app.renderer.destroy()
+  }
+})
+
+test("reports the refused /connect when the managed account is not signed in", async () => {
+  const flow = await renderConnect({
+    auth: { server: "uts" },
+    status: async () => ({ status: "complete" }),
+    connectRefused: true,
+    uts: { state: "signed_out" },
+  })
+  try {
+    await flow.app.waitFor(() => flow.toast()?.variant === "error")
+    await flow.app.waitFor(() => !flow.open())
+    expect(flow.app.captureCharFrame()).not.toContain("Select Account")
+    expect(flow.calls).toEqual([])
+    expect(flow.done()).toBe(0)
+  } finally {
     flow.app.renderer.destroy()
   }
 })
@@ -675,8 +753,15 @@ async function renderConnect(input: {
   profileFailures?: number
   profileRejected?: boolean
   profileHold?: Promise<void>
-  set?: (attempt: number, organizationID: string | null) => "ok" | "warning" | "rejected" | "uncommitted" | "stale"
+  set?: (
+    attempt: number,
+    organizationID: string | null,
+  ) => "ok" | "warning" | "rejected" | "uncommitted" | "stale" | "hang"
   hold?: Promise<void>
+  /** The managed sign-in refuses `/connect` because the account is already signed in. */
+  connectRefused?: boolean
+  /** The managed status `authStatus` reports; signed in by default. */
+  uts?: Record<string, unknown>
   catalogHold?: Promise<void>
   catalogEmpty?: boolean
   catalogFail?: boolean
@@ -736,7 +821,7 @@ async function renderConnect(input: {
           authenticated: true,
           organizationID: selected,
           ...input.auth,
-          uts: {
+          uts: input.uts ?? {
             state: "signed_in",
             displayName: "Fixture",
             ...(input.reconnected ? { reconnected: true } : {}),
@@ -768,6 +853,12 @@ async function renderConnect(input: {
       })
       if (input.hold) await input.hold
       const outcome = input.set?.(attempts, body.input.organizationID) ?? "ok"
+      // A switch that never answers until the client aborts it, e.g. a sign-in left open in the browser.
+      if (outcome === "hang") {
+        const aborted = Promise.withResolvers<Response>()
+        request.signal.addEventListener("abort", () => aborted.resolve(new Response(null, { status: 499 })))
+        return aborted.promise
+      }
       if (outcome === "rejected")
         return json({ _tag: "RpcError", type: "failed", message: "selection rejected" }, { status: 400 })
       selected = body.input.organizationID
@@ -803,6 +894,15 @@ async function renderConnect(input: {
         )
       return json({ output: {} })
     }
+    if (request.method === "POST" && url.pathname === "/api/integration/kilo/connect/oauth" && input.connectRefused)
+      return json(
+        {
+          _tag: "InvalidRequestError",
+          kind: "integration_authorization",
+          message: "A Kilo personal account is already signed in.",
+        },
+        { status: 400 },
+      )
     if (request.method === "POST" && url.pathname === "/api/integration/kilo/connect/oauth")
       return json({
         location,
