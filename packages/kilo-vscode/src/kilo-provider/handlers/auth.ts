@@ -932,10 +932,14 @@ export async function handleSetOrganization(
 }
 
 async function finishOrganizationSwitch(ctx: AuthContext, organizationId: string | null, confirmed: boolean) {
-  if (confirmed)
-    await Promise.resolve(ctx.rememberWorkspaceOrganization?.(organizationId)).catch((error: unknown) => {
+  if (confirmed) {
+    // A failure to remember, synchronous or not, must not skip the refresh below.
+    try {
+      await ctx.rememberWorkspaceOrganization?.(organizationId)
+    } catch (error) {
       console.error("[Kilo New] KiloProvider: Failed to remember the workspace organization:", error)
-    })
+    }
+  }
   const refreshed = await Promise.allSettled([
     ctx.fetchAndSendProviders(),
     ctx.fetchAndSendAgents(),
