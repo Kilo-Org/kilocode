@@ -1,3 +1,4 @@
+import type { PermissionRequest } from "@opencode/client"
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 
@@ -50,9 +51,12 @@ const scope = {
 
 /** The dock for one request exactly as the browser plugin asks it. */
 function dock(item: Parameters<typeof BrowserPermission.request>[0]) {
+  return renderDock({ id: "per_1", sessionID: "ses_1", ...BrowserPermission.request(item, false) })
+}
+
+function renderDock(request: PermissionRequest) {
   const host = document.createElement("div")
   document.body.append(host)
-  const request = { id: "per_1", sessionID: "ses_1", ...BrowserPermission.request(item, false) }
   const dispose = render(
     () => (
       <DialogProvider>
@@ -130,5 +134,29 @@ assert.deepEqual(
   "Enter rejects with the trimmed reason",
 )
 rejection.dispose()
+
+const shell = renderDock({
+  id: "per_shell",
+  sessionID: "ses_1",
+  action: "shell",
+  resources: ["printf one", "printf two"],
+  save: ["printf *"],
+  metadata: { command: "printf one\nprintf two", shell: "sh" },
+})
+await wait(20)
+assert.ok(
+  shell.host.querySelector('[data-slot="permission-command"]'),
+  "a shell ask shows its command in the command box",
+)
+assert.ok(
+  !shell.host.querySelector('[data-slot="permission-patterns"]'),
+  "a shell ask does not repeat its parsed resources under the command",
+)
+assert.deepEqual(
+  shell.buttons().filter(Boolean),
+  ["Allow once", "Allow always", "Deny"],
+  "a shell ask offers Allow always when it saves a rule",
+)
+shell.dispose()
 
 await window.happyDOM.close()

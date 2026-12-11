@@ -166,14 +166,17 @@ export function PermissionDock(props: {
                 {language.t("agentManager.editPreview.openInPanel")}
               </Button>
             </Show>
-            <div data-slot="permission-patterns">
-              <span data-slot="permission-patterns-title">{action()}</span>
-              <For each={props.request.resources}>
-                {(resource) => (
-                  <code data-slot="permission-pattern">{displayResource(props.request.action, resource)}</code>
-                )}
-              </For>
-            </div>
+            {/* v1 showed a shell command once, in its own scroll box; the parsed resources would repeat it as a long list. */}
+            <Show when={!command()}>
+              <div data-slot="permission-patterns">
+                <span data-slot="permission-patterns-title">{action()}</span>
+                <For each={props.request.resources}>
+                  {(resource) => (
+                    <code data-slot="permission-pattern">{displayResource(props.request.action, resource)}</code>
+                  )}
+                </For>
+              </div>
+            </Show>
             <Show when={files().length > 0}>
               <PermissionDiff files={files()} />
             </Show>

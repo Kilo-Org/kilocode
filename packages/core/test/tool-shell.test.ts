@@ -512,7 +512,7 @@ describe("ShellTool scanner permissions", () => {
         yield* Effect.promise(() => fs.rm(marker))
         const asked = yield* runPermissionCommand(registry, command, marker, ["always"])
         expect(asked.requests).toMatchObject([
-          { action: "shell", resources: [command], metadata: { reason: "dynamic-execution" } },
+          { action: "shell", resources: [command], metadata: { reason: "dynamic-execution", command } },
         ])
         expect(asked.requests.map((request) => request.save)).toEqual([undefined])
         expect(yield* Effect.promise(() => Bun.file(marker).text())).toBe("hello")
@@ -536,7 +536,12 @@ describe("ShellTool scanner permissions", () => {
         const command = "printf hello | cat > marker"
         const unapprovedRedirect = yield* runPermissionCommand(registry, command, marker, ["reject"])
         expect(unapprovedRedirect.requests).toMatchObject([
-          { action: "shell", resources: ["printf hello", "cat > marker"], save: ["printf *", "cat *"] },
+          {
+            action: "shell",
+            resources: ["printf hello", "cat > marker"],
+            save: ["printf *", "cat *"],
+            metadata: { command },
+          },
         ])
         expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
 

@@ -366,10 +366,16 @@ export const Plugin = {
       })
       yield* Effect.forEach(
         requests,
-        // kilocode_change start - organization shell profile uses the real interpreter
+        // kilocode_change start - organization shell profile uses the real interpreter, and clients can show the command
         (request) => permission.assert({
           ...request,
-          ...(request.action === name && { metadata: { ...("metadata" in request ? request.metadata : {}), shell: invocation.shell } }),
+          ...(request.action === name && {
+            metadata: {
+              ...("metadata" in request ? request.metadata : {}),
+              shell: invocation.shell,
+              command: invocation.command,
+            },
+          }),
           ...Permission.invocation(context),
         }),
         // kilocode_change end
