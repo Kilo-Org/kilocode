@@ -11,7 +11,7 @@ import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
 import { BalanceChip } from "./BalanceChip"
 import type { OrganizationSwitchResultMessage } from "../../types/messages"
-import { allowsPersonal, switchError } from "../profile/organization"
+import { allowsPersonal, needsOrganization, switchError } from "../profile/organization"
 
 /** One request lifecycle: idle, awaiting its correlated result, or failed with its target kept for retry. */
 type Switch =
@@ -41,6 +41,7 @@ export const AccountSwitcher: Component<{ class?: string }> = (props) => {
   const label = createMemo(() => {
     const org = selected()
     if (org) return org.name
+    if (needsOrganization(profile())) return language.t("profile.selectOrganization")
     return language.t(
       active() === null && (!policy() || personal()) ? "profile.personalAccount" : "profile.unavailableAccount",
     )

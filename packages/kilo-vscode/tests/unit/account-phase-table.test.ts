@@ -791,6 +791,26 @@ const rows: Row[] = [
       expect(accountPhase().kind).toBe("signed-out")
     },
   ],
+  [
+    "a confirmed sign-out forgets the workspace organization; a failed one keeps it",
+    async () => {
+      const forgotten: string[] = []
+      const failed = surface()
+      const kept = handleLogout({ ...failed.ctx, forgetWorkspaceOrganization: async () => void forgotten.push("failed") })
+      failed.remove.reject(new Error("offline"))
+      expect(await kept).toBe(false)
+      expect(forgotten).toEqual([])
+
+      const out = surface()
+      const logout = handleLogout({ ...out.ctx, forgetWorkspaceOrganization: async () => void forgotten.push("out") })
+      out.remove.resolve(true)
+      await tick(8)
+      out.dispose.resolve(undefined)
+      expect(await logout).toBe(true)
+      expect(forgotten).toEqual(["out"])
+      expect(accountPhase().kind).toBe("signed-out")
+    },
+  ],
 ]
 
 describe("account phase: state by event", () => {

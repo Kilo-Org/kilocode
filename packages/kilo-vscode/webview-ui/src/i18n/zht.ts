@@ -1238,6 +1238,7 @@ export const dict = {
   "profile.policyOrganization.accountMismatch": "請在瀏覽器中使用與 VS Code 相同的 Kilo 帳戶核准這項變更。",
   "profile.switchingAccount": "正在切換帳戶…",
   "profile.unavailableAccount": "無法使用的帳戶",
+  "profile.selectOrganization": "選擇組織",
   "profile.switchFailed": "無法確認帳戶切換。",
 
   "prompt.action.indexing": "索引設定",
