@@ -1,13 +1,15 @@
 import { Icon } from "@kilocode/kilo-ui/icon"
-import { Markdown } from "@kilocode/kilo-ui/markdown"
+import { Markdown, openMarkdownWebLink } from "@kilocode/kilo-ui/markdown"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
 import { createSignal, onCleanup, Show } from "solid-js"
 import { useLanguage } from "../context/language"
 import type { BtwState } from "./btw"
+import { useV2 } from "./client"
 
 // The answer of a /btw side question, laid out like the session recap above the composer.
 export function BtwBanner(props: { btw: BtwState; onDismiss: () => void }) {
   const language = useLanguage()
+  const v2 = useV2()
   const [copied, setCopied] = createSignal(false)
   const answer = () => (props.btw.status === "answered" ? props.btw.answer : undefined)
   const timer = { id: undefined as ReturnType<typeof setTimeout> | undefined }
@@ -43,7 +45,7 @@ export function BtwBanner(props: { btw: BtwState; onDismiss: () => void }) {
         <Show when={answer()} fallback={<BtwPending status={props.btw.status} />}>
           {(text) => (
             <div class="session-btw-answer">
-              <Markdown text={text()} />
+              <Markdown text={text()} onClick={(event) => openMarkdownWebLink(event, v2.open)} />
             </div>
           )}
         </Show>

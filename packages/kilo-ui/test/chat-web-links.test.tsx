@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { SessionMessageAssistant } from "@opencode/client"
+import { Markdown, openMarkdownWebLink } from "../src/components/markdown"
 import { ContentPart } from "../src/components/message-part"
 import type { ValidateFilesFn } from "../src/file-link-validator"
 import { mountRich, mountTool, waitFor, type Mounted } from "./harness"
@@ -52,6 +53,20 @@ async function windowClicks(click: () => void) {
   }
   return clicks
 }
+
+test("a bare loopback URL in standalone Markdown uses the chat route only", async () => {
+  const opened: string[] = []
+  const card = mountRich(() => (
+    <Markdown
+      text="Open http://127.0.0.1:5173 and select a simulation"
+      onClick={(event) => openMarkdownWebLink(event, (url) => opened.push(url))}
+    />
+  ))
+  mounted.push(card)
+  const link = await waitFor(() => card.host.querySelector<HTMLAnchorElement>("a[href]"))
+  expect(await windowClicks(() => link.click())).toBe(0)
+  expect(opened).toEqual(["http://127.0.0.1:5173"])
+})
 
 test("a web link opens in the Integrated Browser route only", async () => {
   const opened: Array<{ url: string; external?: boolean }> = []
