@@ -4,7 +4,7 @@ import { ai } from "@opencode/ai/effect"
 import { OpenRouter } from "@opencode/ai/providers"
 import { LLMClient, RequestExecutor } from "@opencode/ai/route"
 import * as ManagedGatewaySend from "@opencode/core/kilocode/managed-gateway-send"
-import { Routing } from "@opencode/core/kilocode/managed-gateway-transport"
+import { ACCOUNT_VERSION_SETTING, Routing } from "@opencode/core/kilocode/managed-gateway-transport"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Location } from "@opencode/core/location"
 import { Config } from "@opencode/core/config"
@@ -77,6 +77,8 @@ function fixture() {
     }>(),
     respond: () => new Response("ok"),
     beforeCatalog: undefined as (() => Promise<void>) | undefined,
+    // Runs first in every driver mint, with the account version the plugin asked for.
+    beforeAuthorize: undefined as ((version: string) => void) | undefined,
     reauthorize: false,
     payload: undefined as unknown[] | undefined,
     config: undefined as Document[] | undefined,
@@ -152,6 +154,7 @@ function fixture() {
       balance: unexpected,
       logout: unexpected,
       authorizeGateway: async (version, request) => {
+        state.beforeAuthorize?.(version)
         if (state.reauthorize) throw Object.assign(new Error("Missing scope"), { reason: "reauthorize_required" })
         if (version !== state.version || !request.url.startsWith(`${baseURL}/`))
           throw new Error("Unexpected destination")
@@ -180,6 +183,8 @@ function fixture() {
       location: Location.Ref.make({ directory: AbsolutePath.make(host.location.directory) }),
     })
     const run = Effect.fnUntraced(function* (picker = storeFixture.id, outbound = storeFixture.id) {
+      const models = yield* ModelService.Service
+      const published = yield* models.get(Provider.ID.make("kilo"), Model.ID.make(storeFixture.id))
       const requests = yield* SessionModelRequest.Service.pipe(
         Effect.provide(SessionModelRequest.layer),
         Effect.provideService(SessionModelTransport.Service, transport),
@@ -189,7 +194,8 @@ function fixture() {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         cost: [],
         limit: { context: 10_000, output: 4096 },
-        settings: { kiloManagedAccountVersion: state.identity ?? state.version },
+        // The stamp the plugin published on the catalog model, as the model resolver hands it to the send.
+        settings: { [ACCOUNT_VERSION_SETTING]: published?.settings?.[ACCOUNT_VERSION_SETTING] },
       })
       const prepared = yield* requests.primary({
         session,
@@ -325,12 +331,42 @@ it.live("a store rewrite of the same account and organization keeps the prepared
         site.state.identity = "identity-one"
         const { run, modelsReady } = yield* site.start
         yield* modelsReady
+        const models = yield* ModelService.Service
+        const published = yield* models.get(Provider.ID.make("kilo"), Model.ID.make(storeFixture.id))
+        // The catalog stamps its models with the billing identity, never with the store version.
+        expect(published?.settings?.[ACCOUNT_VERSION_SETTING]).toBe("identity-one")
         const http = yield* run()
         if (!http) throw new Error("No model transport")
         // A token refresh, a policy cache write or another window rewrites the store: a new handle, the same identity.
         site.state.version = "version-two"
         const exit = yield* http(chat(site), () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
         expect(Exit.isSuccess(exit)).toBe(true)
+        expect(site.state.turns).toHaveLength(1)
+        expect(site.state.requests).toBe(1)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("a store rewrite between the catalog read and the mint mints once more under the live version", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.identity = "identity-one"
+        const { run, modelsReady } = yield* site.start
+        yield* modelsReady
+        const http = yield* run()
+        if (!http) throw new Error("No model transport")
+        const minted: string[] = []
+        // The send reads the catalog under version one; the store moves to version two before its mint lands.
+        site.state.beforeAuthorize = (version) => {
+          minted.push(version)
+          if (minted.length === 1) site.state.version = "version-two"
+        }
+        const exit = yield* http(chat(site), () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
+        expect(Exit.isSuccess(exit)).toBe(true)
+        expect(minted).toEqual(["version-one", "version-two"])
         expect(site.state.turns).toHaveLength(1)
         expect(site.state.requests).toBe(1)
       }),

@@ -172,9 +172,10 @@ const TAG_BYTES = 16
  * Keeps one AES-256-GCM key per environment in the native store and every record as ciphertext in
  * `<dir>/vault/<env>-<handle>.enc`. Handles rotate on every account write, so storing records natively would add an
  * item (and, on macOS, a Keychain ACL decision) per write; this layer touches exactly one native item per environment.
- * Callers hold the account store lock, which serializes the first key creation across processes.
+ * Callers hold the account store lock, which serializes the first key creation across processes. `legacy` reads and
+ * deletes the per-handle items of releases before the vault; it defaults to `secrets`.
  */
-export function envelope(secrets: Secrets): Vault {
+export function envelope(secrets: Secrets, legacy: Secrets = secrets): Vault {
   const keys = new Map<Environment, Buffer>()
 
   async function load(env: Environment, signal?: AbortSignal) {
@@ -199,7 +200,7 @@ export function envelope(secrets: Secrets): Vault {
 
   return (dir, env, handle) => {
     const record = privateRecord(join(dir, "vault"), env + "-" + handle, ".enc")
-    const legacy = secrets(env + ":" + handle)
+    const old = legacy(env + ":" + handle)
     const aad = Buffer.from(`kilo:v2:vault:${env}:${handle}`)
 
     async function write(value: string, signal?: AbortSignal) {
@@ -227,16 +228,20 @@ export function envelope(secrets: Secrets): Vault {
       async read(signal) {
         const sealed = await record.read(signal)
         if (sealed !== undefined) return unseal(Buffer.from(sealed, "base64url"), signal)
-        // Records saved before the vault live in one native item per handle. Move one into the vault on first read;
-        // the native item stays until the handle is cleared, so a failed move only repeats on the next read.
-        const old = await legacy.read(signal)
-        if (old !== undefined) await write(old, signal).catch(() => undefined)
-        return old
+        // Records saved before the vault live in one native item per handle. Move one into the vault on first read and
+        // delete the item once the sealed copy exists. A failed move keeps the item, so the next read repeats it, and
+        // clearing the handle deletes it either way.
+        const value = await old.read(signal)
+        if (value !== undefined)
+          await write(value, signal)
+            .then(() => old.clear(signal))
+            .catch(() => undefined)
+        return value
       },
       write,
       async clear(signal) {
         const removed = await record.clear(signal)
-        return (await legacy.clear(signal)) || removed
+        return (await old.clear(signal)) || removed
       },
     }
   }
@@ -309,9 +314,9 @@ function macSecrets(): Secrets {
 }
 
 /**
- * A pre-vault Keychain record read and deleted by the system `security` tool in a child process. The item's ACL trusts
- * the build that wrote it, so macOS can ask once per item; the prompt belongs to the child, and the server keeps
- * answering while it is open. Nothing new is written to Keychain this way.
+ * A Keychain item read and deleted by the system `security` tool in a child process. The item's ACL trusts the build
+ * that wrote it, so macOS can ask once per item; the prompt belongs to the child, and the server keeps answering while
+ * it is open. Nothing new is written to Keychain this way.
  */
 function securityTool(account: string): Secret {
   return {
@@ -379,11 +384,11 @@ async function macUsable(env: Environment) {
 export function nativeKeyring(
   backend: "mac-keychain" | "windows-credential-manager", dir: string, env: Environment, handle: string,
 ) {
-  // An unsigned build only drains records an earlier build left in Keychain (see `retainsCustody`).
-  if (backend === "mac-keychain" && process.platform === "darwin" && !stableSignature())
-    return securityTool(env + ":" + handle)
   if (backend === "mac-keychain" && process.platform === "darwin") {
-    const vault = vaults.get(backend) ?? envelope(macSecrets())
+    // Pre-vault items were written by unsigned builds, whose Keychain ACL a signed build fails without a prompt, so
+    // they are drained through `security`. An unsigned build reads the vault key that way too; it never writes to
+    // Keychain, because `retainsCustody` sends its new records to the file store.
+    const vault = vaults.get(backend) ?? envelope(stableSignature() ? macSecrets() : securityTool, securityTool)
     vaults.set(backend, vault)
     return vault(dir, env, handle)
   }

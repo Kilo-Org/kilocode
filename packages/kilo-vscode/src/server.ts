@@ -437,7 +437,12 @@ export function manager(input: {
         if (state.current !== promise) return
         const next = alive ? 0 : missed + 1
         if (next < health.failures) return schedule(next)
-        input.onUnresponsive?.()
+        try {
+          input.onUnresponsive?.()
+        } catch (error) {
+          // The notification is advisory; the replacement must happen regardless.
+          input.log?.(`Kilo server unresponsive callback failed: ${error instanceof Error ? error.message : String(error)}\n`)
+        }
         void api.stop()
         void api.get().catch(() => undefined)
       }, health.interval)

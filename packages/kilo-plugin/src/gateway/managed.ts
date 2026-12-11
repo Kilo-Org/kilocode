@@ -5,7 +5,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Integration } from "@opencode/schema/integration"
 import { Session } from "@opencode/schema/session"
 import { IntegrationID, IntegrationMethodID } from "@opencode/schema/integration-id"
-import { Context, Effect, Option, Schema, Scope, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Option, Schema, Scope, Stream } from "effect"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import * as Transport from "@opencode/core/kilocode/managed-gateway-transport"
@@ -236,9 +236,12 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       const first = await loadManagedCatalog(account, baseURL, headers, version)
       if (!("failure" in first) || !transient(first.failure))
         return "failure" in first ? first : { version, identity, organizationID, ...first, fetchedAt: Date.now() }
-      // Mint the retry under the live version: the store may have rewritten the same account meanwhile.
+      // Mint the retry under the live version: the store may have rewritten the same account meanwhile. Another
+      // identity (even one that switched back since) keeps the first failure, so its models never land under this one.
       const live = await Effect.runPromise(readStatusWithOrg)
-      const next = live.status.state === "signed_in" && live.status.version ? live.status.version : version
+      if (live.identity !== identity || live.status.state !== "signed_in" || live.status.version === undefined)
+        return first
+      const next = live.status.version
       const loaded = await loadManagedCatalog(account, baseURL, headers, next)
       return "failure" in loaded ? loaded : { version: next, identity, organizationID, ...loaded, fetchedAt: Date.now() }
     }
@@ -289,35 +292,60 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     // refresh never replaces a catalog that identity already has.
     const loadFor = Effect.fnUntraced(function* (version: string, identity: string, organizationID: string | null) {
       const wanted =
-        pending?.identity === identity ? pending : { identity, result: loadCatalog(version, identity, organizationID) }
+        pending?.identity === identity
+          ? pending
+          : {
+              identity,
+              result: loadCatalog(version, identity, organizationID).catch(
+                (): Catalog => ({ failure: { kind: "network" } }),
+              ),
+            }
       pending = wanted
-      const result = yield* Effect.promise(() => wanted.result)
-      if (pending !== wanted) return catalog
-      const current = yield* readStatusWithOrg
-      const flags = yield* readFlags
-      if (pending !== wanted) return catalog
-      pending = undefined
-      if (
-        current.status.state !== "signed_in" ||
-        current.status.version === undefined ||
-        current.identity !== identity ||
-        !(yield* usablePersonal(current.status.version, organizationID))
-      ) {
-        catalog = undefined
-        publish(undefined)
+      // A load that fails here must not stay pending, or the warm catalog would never revalidate again. An interrupted
+      // caller (a foreground timeout) leaves it pending, so the next caller joins the same request.
+      const settle = Effect.gen(function* () {
+        const result = yield* Effect.promise(() => wanted.result)
+        if (pending !== wanted) return catalog
+        const current = yield* readStatusWithOrg
+        const flags = yield* readFlags
+        if (pending !== wanted) return catalog
+        pending = undefined
+        if (
+          current.status.state !== "signed_in" ||
+          current.status.version === undefined ||
+          current.identity !== identity ||
+          !(yield* usablePersonal(current.status.version, organizationID))
+        ) {
+          catalog = undefined
+          publish(undefined)
+          yield* ctx.provider.reload()
+          return undefined
+        }
+        // A transient refresh failure keeps the warm catalog; a refusal or a malformed answer replaces it.
+        if (
+          "failure" in result &&
+          transient(result.failure) &&
+          catalog &&
+          "identity" in catalog &&
+          catalog.identity === identity
+        ) {
+          retryAt = Date.now() + CATALOG_RETRY_MS
+          return catalog
+        }
+        hideTraining = flags.hide
+        imageGeneration = flags.images
+        catalog = "failure" in result ? result : { ...result, version: current.status.version }
+        publish(catalog)
         yield* ctx.provider.reload()
-        return undefined
-      }
-      if ("failure" in result && catalog && "identity" in catalog && catalog.identity === identity) {
-        retryAt = Date.now() + CATALOG_RETRY_MS
         return catalog
-      }
-      hideTraining = flags.hide
-      imageGeneration = flags.images
-      catalog = "failure" in result ? result : { ...result, version: current.status.version }
-      publish(catalog)
-      yield* ctx.provider.reload()
-      return catalog
+      })
+      return yield* settle.pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (pending === wanted && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) pending = undefined
+          }),
+        ),
+      )
     })
 
     const refreshCatalog = Effect.fnUntraced(function* () {
