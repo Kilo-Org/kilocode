@@ -48,6 +48,29 @@ export function observeViewerScheme(getHost: () => HTMLElement | undefined) {
   return () => monitor.disconnect()
 }
 
+export function sameAnnotations<A extends { lineNumber: number; side?: string; metadata?: unknown }>(
+  prev: readonly A[],
+  next: readonly A[],
+) {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]!
+    const b = next[i]!
+    if (a !== b && (a.side !== b.side || a.lineNumber !== b.lineNumber || a.metadata !== b.metadata)) return false
+  }
+  return true
+}
+
+export function scrollParent(el: HTMLElement): HTMLElement | undefined {
+  let parent = el.parentElement
+  while (parent) {
+    const style = getComputedStyle(parent)
+    if (style.overflowY === "auto" || style.overflowY === "scroll") return parent
+    parent = parent.parentElement
+  }
+}
+
 export function notifyShadowReady(opts: {
   state: ReadyWatcher
   container: HTMLElement

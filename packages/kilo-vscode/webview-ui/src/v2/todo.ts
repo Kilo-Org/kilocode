@@ -1,50 +1,75 @@
 // v2 bindings for the session dock todo chip: read the latest todowrite output from the session message store.
-import { createEffect, createMemo, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import type { TodoDockSource } from "../components/chat/todo/todo-dock"
 import { useV2 } from "./client"
-import { hasTodoWrite, todoState } from "./todo-state"
-
-/** How many older message pages the chip reads before it treats the list as absent. */
-const PAGE_LIMIT = 25
+import { hasTodoWrite, mergeTodoState, scanTodoHistory, todoState, type TodoState } from "./todo-state"
 
 /** The chip reads this source; the store updates it as messages stream in. */
 export function useTodoSource(id: Accessor<string | undefined>): TodoDockSource {
   const v2 = useV2()
+  const [scanned, setScanned] = createSignal<{ key: string; state: TodoState }>()
 
-  const state = createMemo(() => {
+  const revertOf = (session: string | undefined) => (session ? v2.data.session.get(session)?.revert : undefined)
+  const keyOf = (session: string | undefined) => {
+    if (!session) return undefined
+    return `${session}:${revertOf(session)?.messageID ?? ""}`
+  }
+
+  const live = createMemo(() => {
     const session = id()
     const messages = session ? v2.data.session.message.list(session) : []
-    return todoState(messages, session ? v2.data.session.get(session)?.revert : undefined)
+    const revert = revertOf(session)
+    return { state: todoState(messages, revert), hasWrite: hasTodoWrite(messages, revert) }
+  })
+
+  const state = createMemo(() => {
+    const current = live()
+    const key = keyOf(id())
+    const fallback = scanned()
+    return mergeTodoState(current.state, current.hasWrite, fallback && fallback.key === key ? fallback.state : undefined)
   })
 
   // The initial sync loads a short window of recent messages. If no write is in
-  // that window, walk older pages until a write appears. The set keeps a failed
-  // load from retrying on every streamed message. A revert can hide the only loaded
-  // write, so each revert boundary gets its own walk.
-  const paged = new Set<string>()
-  createEffect(() => {
+  // that window, scan older pages through the API without mutating the live
+  // transcript store so PromptRail and Virtua never shift on session open.
+  // Memoizing the scan key keeps streaming updates from restarting an active scan.
+  const scanKey = createMemo(() => {
     const session = id()
-    const revert = session ? v2.data.session.get(session)?.revert : undefined
-    const key = `${session}:${revert?.messageID ?? ""}`
-    if (!session || paged.has(key)) return
+    if (!session) return undefined
     const messages = v2.data.session.message.list(session)
-    // Nothing is loaded yet. The sync that follows will run this effect again.
-    if (messages.length === 0) return
-    paged.add(key)
-    if (hasTodoWrite(messages, revert) || !v2.data.session.message.more(session)) return
-    void page(session, revert).catch(v2.report)
+    if (messages.length === 0) return undefined
+    const revert = revertOf(session)
+    if (hasTodoWrite(messages, revert) || !v2.data.session.message.more(session)) return undefined
+    return `${session}:${revert?.messageID ?? ""}`
   })
 
-  async function page(session: string, revert: { messageID: string; partID?: string } | undefined) {
-    let pages = 0
-    // A list older than this many pages is stale. Without the bound, a session
-    // that never wrote one would load its whole transcript on the first open.
-    while (pages < PAGE_LIMIT && v2.data.session.message.more(session)) {
-      if (hasTodoWrite(v2.data.session.message.list(session), revert)) return
-      await v2.data.session.message.loadMore(session)
-      pages += 1
-    }
-  }
+  const started = new Set<string>()
+  createEffect(() => {
+    const key = scanKey()
+    if (!key || started.has(key)) return
+    const session = untrack(id)
+    if (!session) return
+    const revert = untrack(() => revertOf(session))
+    started.add(key)
+    let done = false
+    const controller = new AbortController()
+    onCleanup(() => {
+      controller.abort()
+      if (!done) started.delete(key)
+    })
+    void scanTodoHistory(v2.api, session, revert, controller.signal).then(
+      (result) => {
+        done = true
+        if (controller.signal.aborted || !result) return
+        setScanned({ key, state: result })
+      },
+      (error: unknown) => {
+        done = true
+        if (controller.signal.aborted) return
+        v2.report(error)
+      },
+    )
+  })
 
   return {
     id,

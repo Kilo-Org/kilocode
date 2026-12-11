@@ -2,6 +2,31 @@
 import type { SessionMessageInfo } from "@opencode/client"
 import type { TodoItem } from "../components/chat/todo/todo-dock"
 
+/** Maximum pages read when scanning older history for a todowrite call. */
+export const TODO_SCAN_PAGES = 3
+/** Page size for background todo history scans (3 x 200 = 600 messages). */
+export const TODO_SCAN_LIMIT = 200
+
+export interface TodoState {
+  items: TodoItem[]
+  last: string | undefined
+  user: string | undefined
+}
+
+export interface TodoRevert {
+  messageID: string
+  partID?: string
+}
+
+export interface TodoMessageClient {
+  message: {
+    list: (
+      input: { sessionID: string; limit?: number; order?: "asc" | "desc"; cursor?: string },
+      options?: { signal?: AbortSignal },
+    ) => Promise<{ data: SessionMessageInfo[]; cursor: { next?: string | null } }>
+  }
+}
+
 const STATUS = new Set<TodoItem["status"]>(["pending", "in_progress", "completed", "cancelled"])
 
 function items(value: unknown): TodoItem[] | undefined {
@@ -53,7 +78,7 @@ export function todoState(
 /** Whether the visible messages already hold a write, so paging older history cannot change the list. */
 export function hasTodoWrite(
   messages: ReadonlyArray<SessionMessageInfo>,
-  revert?: { messageID: string; partID?: string },
+  revert?: TodoRevert,
 ) {
   const cut = boundary(messages, revert)
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -63,6 +88,47 @@ export function hasTodoWrite(
     if (parts.some((part) => part.type === "tool" && part.name === "todowrite")) return true
   }
   return false
+}
+
+/**
+ * Combine live store state with a background history scan when the loaded
+ * transcript window has no todowrite call. Any newer user message in the live
+ * window still updates the visibility boundary for a finished list.
+ */
+export function mergeTodoState(live: TodoState, liveHasWrite: boolean, scanned: TodoState | undefined): TodoState {
+  if (liveHasWrite || !scanned) return live
+  return { items: scanned.items, last: scanned.last, user: live.user ?? scanned.user }
+}
+
+/**
+ * Scan older message pages directly through the API instead of calling
+ * `session.message.loadMore`, so discovering a todo list never mutates the live
+ * transcript store, PromptRail, or Virtua range on session open.
+ */
+export async function scanTodoHistory(
+  client: TodoMessageClient,
+  sessionID: string,
+  revert: TodoRevert | undefined,
+  signal?: AbortSignal,
+  maxPages = TODO_SCAN_PAGES,
+): Promise<TodoState | undefined> {
+  const newestFirst: SessionMessageInfo[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < maxPages && !signal?.aborted; page++) {
+    const response = await client.message.list(
+      cursor ? { sessionID, limit: TODO_SCAN_LIMIT, cursor } : { sessionID, limit: TODO_SCAN_LIMIT, order: "desc" },
+      signal ? { signal } : undefined,
+    )
+    if (signal?.aborted) return undefined
+    newestFirst.push(...response.data)
+    const chronological = newestFirst.toReversed()
+    if (hasTodoWrite(chronological, revert)) return todoState(chronological, revert)
+    const next = response.cursor.next ?? undefined
+    if (!next || response.data.length < TODO_SCAN_LIMIT) return todoState(chronological, revert)
+    cursor = next
+  }
+  if (signal?.aborted) return undefined
+  return todoState(newestFirst.toReversed(), revert)
 }
 
 // Message IDs are minted at admission, so a queued prompt delivered after later steps sorts before them. Transcript

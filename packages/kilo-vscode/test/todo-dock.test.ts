@@ -9,7 +9,14 @@ import {
   todoVisible,
   type TodoItem,
 } from "../webview-ui/src/components/chat/todo/todo-dock"
-import { hasTodoWrite, todoState } from "../webview-ui/src/v2/todo-state"
+import {
+  hasTodoWrite,
+  mergeTodoState,
+  scanTodoHistory,
+  TODO_SCAN_LIMIT,
+  todoState,
+  type TodoMessageClient,
+} from "../webview-ui/src/v2/todo-state"
 
 // Same shape as the backend sends: no ID, the text is the identity.
 const item = (name: string, status: TodoItem["status"]): TodoItem => ({ content: `Item ${name}`, status })
@@ -270,5 +277,109 @@ describe("todoState", () => {
     const messages = [write("msg_1", [item("1", "pending")])]
     expect(hasTodoWrite(messages)).toBe(true)
     expect(hasTodoWrite(messages, { messageID: "msg_1" })).toBe(false)
+  })
+})
+
+describe("mergeTodoState", () => {
+  it("prefers live state whenever the loaded window already has a todowrite", () => {
+    const live = { items: [item("live", "pending")], last: "msg_20", user: "msg_19" }
+    const scanned = { items: [item("old", "completed")], last: "msg_5", user: "msg_4" }
+    expect(mergeTodoState(live, true, scanned)).toEqual(live)
+  })
+
+  it("uses scanned items and last while preserving a newer live user boundary", () => {
+    const live = { items: [], last: undefined, user: "msg_30" }
+    const scanned = { items: [item("old", "completed")], last: "msg_5", user: "msg_4" }
+    expect(mergeTodoState(live, false, scanned)).toEqual({
+      items: scanned.items,
+      last: "msg_5",
+      user: "msg_30",
+    })
+  })
+
+  it("falls back to scanned user when the live window has no user message", () => {
+    const live = { items: [], last: undefined, user: undefined }
+    const scanned = { items: [item("old", "pending")], last: "msg_5", user: "msg_4" }
+    expect(mergeTodoState(live, false, scanned)).toEqual(scanned)
+  })
+})
+
+describe("scanTodoHistory", () => {
+  const user = (id: string): SessionMessageInfo => ({ id, type: "user", text: id, time: { created: 1 } })
+  const write = (id: string, todos: unknown) =>
+    ({
+      id,
+      type: "assistant",
+      time: { created: 1 },
+      content: [
+        {
+          type: "tool",
+          id: `${id}-part`,
+          name: "todowrite",
+          time: { created: 1 },
+          state: { status: "completed", input: {}, content: [], metadata: { todos } },
+        },
+      ],
+    }) as unknown as SessionMessageInfo
+
+  function mockClient(pages: Array<{ data: SessionMessageInfo[]; next?: string | null }>) {
+    const calls: Array<{ sessionID: string; limit?: number; order?: "asc" | "desc"; cursor?: string }> = []
+    const client: TodoMessageClient = {
+      message: {
+        list: async (input) => {
+          calls.push(input)
+          const index = input.cursor ? Number(input.cursor) : 0
+          const page = pages[index] ?? { data: [], next: null }
+          return { data: page.data, cursor: { next: page.next ?? null } }
+        },
+      },
+    }
+    return { client, calls }
+  }
+
+  it("stops paging as soon as a todowrite appears and queries newest-first in large pages", async () => {
+    const { client, calls } = mockClient([
+      { data: Array.from({ length: TODO_SCAN_LIMIT }, (_, i) => user(`u_${300 - i}`)), next: "1" },
+      { data: [user("u_99"), write("msg_50", [item("a", "in_progress")]), user("u_40")], next: "2" },
+      { data: [write("msg_1", [item("stale", "pending")])], next: null },
+    ])
+
+    const state = await scanTodoHistory(client, "ses_1", undefined)
+    expect(calls).toEqual([
+      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, order: "desc" },
+      { sessionID: "ses_1", limit: TODO_SCAN_LIMIT, cursor: "1" },
+    ])
+    expect(state?.items).toEqual([item("a", "in_progress")])
+    expect(state?.last).toBe("msg_50")
+    expect(state?.user).toBe("u_300")
+  })
+
+  it("skips a reverted todowrite and finds the earlier active one", async () => {
+    const { client } = mockClient([
+      { data: [write("msg_90", [item("reverted", "pending")]), user("msg_80"), write("msg_50", [item("kept", "pending")]), user("msg_40")], next: null },
+    ])
+
+    const state = await scanTodoHistory(client, "ses_1", { messageID: "msg_80" })
+    expect(state?.items).toEqual([item("kept", "pending")])
+    expect(state?.last).toBe("msg_50")
+    expect(state?.user).toBe("msg_40")
+  })
+
+  it("bounds pages scanned and returns undefined when aborted", async () => {
+    const full = Array.from({ length: TODO_SCAN_LIMIT }, (_, i) => user(`u_${i}`))
+    const { client, calls } = mockClient([
+      { data: full, next: "1" },
+      { data: full, next: "2" },
+      { data: full, next: "3" },
+      { data: [write("msg_1", [item("too-old", "pending")])], next: null },
+    ])
+
+    const result = await scanTodoHistory(client, "ses_1", undefined, undefined, 2)
+    expect(calls).toHaveLength(2)
+    expect(result?.items).toEqual([])
+
+    const controller = new AbortController()
+    controller.abort()
+    expect(await scanTodoHistory(client, "ses_1", undefined, controller.signal)).toBeUndefined()
   })
 })

@@ -20,7 +20,7 @@ import {
 import { type PreloadFileDiffResult, type PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import { createMediaQuery } from "@solid-primitives/media"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { ComponentProps, createEffect, createMemo, createSignal, onCleanup, onMount, Show, splitProps } from "solid-js"
+import { ComponentProps, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, splitProps, untrack } from "solid-js"
 import { createDefaultOptions, styleVariables } from "../pierre"
 import { markCommentedDiffLines, markCommentedFileLines } from "../pierre/commented-lines"
 import { fixDiffSelection, findDiffSide, type DiffSelectionSide } from "../pierre/diff-selection"
@@ -33,6 +33,8 @@ import {
   getViewerRoot,
   notifyShadowReady,
   observeViewerScheme,
+  sameAnnotations,
+  scrollParent,
 } from "../pierre/file-runtime"
 import {
   findCodeSelectionSide,
@@ -451,19 +453,25 @@ function createLineCallbacks(opts: {
   }
 }
 
-function useAnnotationRerender<A>(opts: {
+function useAnnotationRerender<A extends { lineNumber: number; side?: string; metadata?: unknown }>(opts: {
   viewer: Viewer
   current: () => AnnotationTarget<A> | undefined
   annotations: () => A[]
 }) {
-  createEffect(() => {
-    opts.viewer.rendered()
-    const active = opts.current()
-    if (!active) return
-    active.setLineAnnotations(opts.annotations())
-    active.rerender()
-    requestAnimationFrame(() => opts.viewer.find.refresh({ reset: true }))
-  })
+  const list = createMemo(opts.annotations, undefined, { equals: sameAnnotations })
+  createEffect(
+    on(
+      list,
+      (annotations) => {
+        const active = opts.current()
+        if (!active) return
+        active.setLineAnnotations(annotations)
+        active.rerender()
+        requestAnimationFrame(() => opts.viewer.find.refresh({ reset: true }))
+      },
+      { defer: true },
+    ),
+  )
 }
 
 function notifyRendered(opts: {
@@ -530,15 +538,6 @@ function preserve(viewer: Viewer) {
     const next = viewer.wrapper.getBoundingClientRect().top - root.getBoundingClientRect().top
     const delta = next - top
     if (delta) root.scrollTop += delta
-  }
-}
-
-function scrollParent(el: HTMLElement): HTMLElement | undefined {
-  let parent = el.parentElement
-  while (parent) {
-    const style = getComputedStyle(parent)
-    if (style.overflowY === "auto" || style.overflowY === "scroll") return parent
-    parent = parent.parentElement
   }
 }
 
@@ -889,7 +888,7 @@ function TextViewer<T>(props: TextFileProps<T>) {
         const contents = text()
         value.render({
           file: typeof local.file.contents === "string" ? local.file : { ...local.file, contents },
-          lineAnnotations: [],
+          lineAnnotations: untrack(() => (local.annotations as LineAnnotation<T>[] | undefined) ?? []),
           containerWrapper: viewer.container,
         })
       },
@@ -1133,11 +1132,12 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceAfter = after
       },
       draw: (value) => {
+        const lineAnnotations = untrack(() => (local.annotations as DiffLineAnnotation<T>[] | undefined) ?? [])
         if (local.fileDiff) {
           value.render({
             fileDiff: local.fileDiff,
             forceRender,
-            lineAnnotations: [],
+            lineAnnotations,
             containerWrapper: viewer.container,
           })
           return
@@ -1149,7 +1149,7 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
           oldFile: before,
           newFile: after,
           forceRender,
-          lineAnnotations: [],
+          lineAnnotations,
           containerWrapper: viewer.container,
         })
       },
