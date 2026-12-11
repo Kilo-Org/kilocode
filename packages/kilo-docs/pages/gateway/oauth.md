@@ -104,7 +104,7 @@ UTS checks scope validity first: an unknown, malformed, or disallowed scope is r
 
 UTS mints one JWT per scope. The token response lists every token in `issued_tokens[]`.
 
-When `/authorize` receives `scope=kilo-gateway:inference kilo-gateway:profile.read` and `/token` omits `scope`, UTS sorts the scopes alphabetically by default. The top-level `access_token` is then the `kilo-gateway:inference` token, and `issued_tokens` contains both tokens. When a refresh request supplies an explicit `scope` list, UTS preserves the supplied order, so `issued_tokens[0]` and the top-level `access_token` are the first listed scope.
+When `/authorize` receives `scope=kilo-gateway:inference kilo-gateway:profile.read` and `/token` omits both `scope` and endpoint-specific `resource` filters, UTS sorts the scopes alphabetically by default. The top-level `access_token` is then the `kilo-gateway:inference` token, and `issued_tokens` contains both tokens. When a token request supplies an explicit `scope` list—or supplies only endpoint-specific `resource` values without `scope`—UTS mints only the matching scopes in the supplied order, so `issued_tokens[0]` and the top-level `access_token` are the first selected scope. (Mixing an endpoint-specific `resource` with another audience-wide `resource` while omitting `scope` returns `invalid_target`; pass `scope` explicitly when combining them.)
 
 Match the entry by its `scope` value for every endpoint. Do not assume the top-level token carries the scope a given endpoint needs.
 
@@ -179,7 +179,7 @@ The response must also satisfy these rules:
 
 Kilo caches the document according to your `Cache-Control` header. `max-age` is clamped to 300 seconds (5 minutes) minimum and 86400 seconds (24 hours) maximum. `no-store` and `no-cache` cache for 300 seconds. When you send no header, Kilo caches for 3600 seconds (1 hour) by default. Send `Cache-Control: max-age=300` while you change redirect URIs, and a longer value in steady state. A strong `ETag` lets Kilo revalidate with a conditional request.
 
-A document change never breaks existing grants. A new redirect URI takes effect only after the cached copy expires or revalidates.
+Adding or changing a redirect URI does not break existing grants, and a new redirect URI takes effect only after the cached copy expires or revalidates. However, as noted under `grant_types` above, updating your document so that it no longer permits `refresh_token` stops refreshes for existing grants once the updated document is reloaded.
 
 Kilo fetches the document on the user's authorization request, so a broken document shows up as a failed sign-in attempt:
 
@@ -292,7 +292,7 @@ POST https://uts.kiloapps.io/token
 Content-Type: application/x-www-form-urlencoded
 ```
 
-Send `grant_type=refresh_token`, your `client_id`, and the current `refresh_token`. You can send a `scope` that is a subset of the granted scopes. That selection chooses which access tokens this response mints only. It does not permanently narrow the grant family's stored scopes, so a later refresh that omits `scope` mints the full granted set again. `issued_tokens[]` contains only the selected scopes, in the order sent, so the top-level `access_token` is the first selected scope. You can never widen the grant with `scope`.
+Send `grant_type=refresh_token`, your `client_id`, and the current `refresh_token`. You can send a `scope` that is a subset of the granted scopes (or endpoint-specific `resource` values when `scope` is omitted). That selection chooses which access tokens this response mints only. It does not permanently narrow the grant family's stored scopes, so a later refresh that omits both `scope` and endpoint-specific `resource` filters mints the full granted set again. `issued_tokens[]` contains only the selected scopes, in the order sent, so the top-level `access_token` is the first selected scope. You can never widen the grant with `scope`.
 
 | Credential | Lifetime |
 |---|---|
@@ -377,11 +377,11 @@ The response is strictly scoped to the consented account and organization:
 }
 ```
 
-`organization` is `null` for a personal approval. `account.name` and `account.email` are nullable (`string | null`). `balance.isDepleted` is `true` when `credits` is less than or equal to 0. The response carries `Cache-Control: private, no-store`.
+`organization` is `null` for a personal approval. `account.name` and `account.email` are nullable (`string | null`). `balance.credits` reflects the current read-only ledger balance (without triggering credit-expiration writes, so credits due to expire settle on the next inference or billing operation), and `balance.isDepleted` is `true` when `credits` is less than or equal to 0. The response carries `Cache-Control: private, no-store`.
 
 ### Gateway error handling
 
-Branch on the HTTP status, then read `error_type` and, where present, `error.code`. The gateway has no single error envelope.
+Branch on the HTTP status, then inspect the top-level string `error`, `error_type`, `error.code` (when `error` is an object), and the `WWW-Authenticate` header (which carries `error="insufficient_scope"` on scope mismatches). The gateway has no single error envelope.
 
 | Status | Meaning | Client action |
 |---|---|---|
@@ -482,42 +482,59 @@ let tokens = await tokenRequest({
 })
 console.log("expires_in", tokens.expires_in, "scope", tokens.scope)
 
-const inferenceToken = tokens.access_token
-const profileToken = tokens.issued_tokens.find((t: { scope: string }) => t.scope === "kilo-gateway:profile.read")?.access_token
+let latestRefreshToken: string | undefined = tokens.refresh_token
+let revoked = false
+try {
+  const inferenceToken = tokens.issued_tokens.find(
+    (t: { scope: string }) => t.scope === "kilo-gateway:inference",
+  )?.access_token
+  const profileToken = tokens.issued_tokens.find(
+    (t: { scope: string }) => t.scope === "kilo-gateway:profile.read",
+  )?.access_token
 
-if (!profileToken) throw new Error("token response has no kilo-gateway:profile.read token")
-const profileResponse = await fetch(`${GATEWAY}/api/v1/profile`, {
-  headers: { Authorization: `Bearer ${profileToken}` },
-})
-if (!profileResponse.ok) throw new Error(`profile ${profileResponse.status}: ${await profileResponse.text()}`)
-const profile = await profileResponse.json()
-console.log("profile", profile)
+  if (!inferenceToken || !profileToken) throw new Error("token response missing requested gateway scopes")
+  const profileResponse = await fetch(`${GATEWAY}/api/v1/profile`, {
+    headers: { Authorization: `Bearer ${profileToken}` },
+  })
+  if (!profileResponse.ok) throw new Error(`profile ${profileResponse.status}: ${await profileResponse.text()}`)
+  console.log("profile", await profileResponse.json())
 
-const completionResponse = await fetch(`${GATEWAY}/api/v1/chat/completions`, {
-  method: "POST",
-  headers: { Authorization: `Bearer ${inferenceToken}`, "Content-Type": "application/json" },
-  body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "Hello" }] }),
-})
-if (!completionResponse.ok) throw new Error(`completion ${completionResponse.status}: ${await completionResponse.text()}`)
-const completion = await completionResponse.json()
-console.log("completion", completion)
+  const completionResponse = await fetch(`${GATEWAY}/api/v1/chat/completions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${inferenceToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "Hello" }] }),
+  })
+  if (!completionResponse.ok) throw new Error(`completion ${completionResponse.status}: ${await completionResponse.text()}`)
+  console.log("completion", await completionResponse.json())
 
-// Refresh: serialize per user, persist tokens.refresh_token atomically before use.
-tokens = await tokenRequest({
-  grant_type: "refresh_token",
-  client_id: CLIENT_ID,
-  refresh_token: tokens.refresh_token,
-})
-console.log("refreshed scope", tokens.scope)
+  // Refresh: serialize per user, persist tokens.refresh_token atomically before use.
+  tokens = await tokenRequest({
+    grant_type: "refresh_token",
+    client_id: CLIENT_ID,
+    refresh_token: tokens.refresh_token,
+  })
+  latestRefreshToken = tokens.refresh_token
+  console.log("refreshed scope", tokens.scope)
 
-// Revoke with the current refresh token, never the JWT access token.
-const revokeResponse = await fetch(`${ISSUER}/revoke`, {
-  method: "POST",
-  headers: { "Content-Type": "application/x-www-form-urlencoded" },
-  body: new URLSearchParams({ client_id: CLIENT_ID, token: tokens.refresh_token }).toString(),
-})
-if (!revokeResponse.ok) throw new Error(`revoke ${revokeResponse.status}: ${await revokeResponse.text()}`)
-console.log("revoked")
+  // Revoke with the current refresh token, never the JWT access token.
+  const revokeResponse = await fetch(`${ISSUER}/revoke`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: CLIENT_ID, token: tokens.refresh_token }).toString(),
+  })
+  if (!revokeResponse.ok) throw new Error(`revoke ${revokeResponse.status}: ${await revokeResponse.text()}`)
+  revoked = true
+  console.log("revoked")
+} finally {
+  // Best-effort cleanup if a gateway or refresh step throws so the demo grant is not left active.
+  if (!revoked && latestRefreshToken) {
+    await fetch(`${ISSUER}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: CLIENT_ID, token: latestRefreshToken }).toString(),
+    }).catch(() => undefined)
+  }
+}
 ```
 
 ## Device code flow for CLIs and headless apps
