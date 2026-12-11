@@ -191,6 +191,7 @@ describe("Ask agent bash permissions", () => {
       "git ls-remote --upl='touch marker' .",
       "git ls-remote --u='touch marker' .",
       "git ls-remote --exec='touch marker' .",
+      "git ls-remote --exe='touch marker' .",
       "git remote -v add evil https://example.com/repo.git",
       "git remote -v set-url origin https://example.com/repo.git",
       "git remote -v remove upstream",

@@ -167,6 +167,10 @@ export const readOnlyBash: Record<string, "allow" | "ask" | "deny"> = {
   // `--u*` option); the prefix forms need their own rule.
   "git ls-remote *--u*": "deny",
   "git *--exec*": "deny",
+  // `--exe` is ls-remote's shortest unambiguous abbreviation of --exec
+  // (--ex is ambiguous with --exit-code and git rejects it), and it
+  // matches neither rule above, so it needs its own.
+  "git ls-remote *--exe*": "deny",
   // The `-v` allow on `git remote` is meant for listing, so a write subcommand
   // after it has to be denied explicitly.
   "git remote * add *": "deny",
