@@ -65,13 +65,21 @@ function RetentionSettings() {
   const days = () => Number(config.optimistic(["retention", "maxAgeDays"])?.value ?? status()?.policy.maxAgeDays ?? 30)
   // Don't delete against the old age while a config change is still reaching the server.
   const ready = () => enabled() && status()?.policy.enabled && status()?.policy.maxAgeDays === days()
-  // A status read that started before a run or stop settled must not resurrect older progress.
+  // A status read that started before a run or stop settled must not resurrect older progress or errors.
   let generation = 0
+  // When the last run or stop was requested; a pass that finished since then resolves its failure message.
+  let attempt = 0
   const refresh = async (signal?: AbortSignal) => {
     const started = generation
     const timeout = AbortSignal.timeout(10_000)
-    const next = await rpc.status({}, { location, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
-    if (started === generation) setStatus(next)
+    const next = await rpc
+      .status({}, { location, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+      .catch(() => undefined)
+    if (started !== generation) return "stale"
+    if (!next) return "failed"
+    setStatus(next)
+    if (failed() && !next.progress && next.last && next.last.at + next.last.durationMs >= attempt) setFailed(false)
+    return "applied"
   }
 
   // Only poll while the tab is mounted: every second during a pass, slower when idle, backing off while unavailable.
@@ -83,12 +91,11 @@ function RetentionSettings() {
     const poll = async () => {
       const visible = document.visibilityState !== "hidden"
       if (visible || progress() || running()) {
-        const ok = await refresh(controller.signal).then(
-          () => true,
-          () => false,
-        )
-        setUnavailable(!ok)
-        backoff = ok ? IDLE_POLL_MS : Math.min(backoff * 2, MAX_POLL_MS)
+        const result = await refresh(controller.signal)
+        if (result !== "stale") {
+          setUnavailable(result === "failed")
+          backoff = result === "applied" ? IDLE_POLL_MS : Math.min(backoff * 2, MAX_POLL_MS)
+        }
       }
       if (controller.signal.aborted) return
       timer = setTimeout(poll, progress() || running() ? ACTIVE_POLL_MS : unavailable() ? backoff : IDLE_POLL_MS)
@@ -116,6 +123,7 @@ function RetentionSettings() {
   const run = async () => {
     dialog.close()
     if (running()) return
+    attempt = Date.now()
     setFailed(false)
     setRunning(true)
     try {
@@ -126,12 +134,13 @@ function RetentionSettings() {
       generation++
       setFailed(true)
       // The pass may have finished on the server; show its recorded result.
-      await refresh().catch(() => undefined)
+      await refresh()
     } finally {
       setRunning(false)
     }
   }
-  const stop = () =>
+  const stop = () => {
+    attempt = Date.now()
     void rpc
       .cancel({}, { location })
       .then(() => {
@@ -139,6 +148,7 @@ function RetentionSettings() {
         return refresh()
       })
       .catch(() => setFailed(true))
+  }
   const confirm = () =>
     dialog.show(() => (
       <Dialog title={t("settings.autoCleanup.runNow")} fit>
