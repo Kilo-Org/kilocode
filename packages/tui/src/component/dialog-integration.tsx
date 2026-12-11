@@ -38,7 +38,7 @@ import { DialogSelect } from "../ui/dialog-select"
 import { Link } from "../ui/link"
 import { useToast } from "../ui/toast"
 import { errorMessage } from "../util/error"
-import { chooseKiloAccount, DialogKiloLegacyCleanup, KILO_INTEGRATION_PRIORITY } from "../kilocode/gateway" // kilocode_change
+import { chooseKiloAccount, DialogKiloLegacyCleanup, KILO_INTEGRATION_PRIORITY, kiloSignedIn } from "../kilocode/gateway" // kilocode_change
 import { apiKey, apiKeyPlaceholder, KeyDescription, kiloRow, useKiloFailure } from "../kilocode/dialog-provider" // kilocode_change(cli:66a6b3781917)
 import {
   formInitialValues,
@@ -650,6 +650,7 @@ function OAuthStarting(props: {
   const client = useClient()
   const toast = useToast()
   // kilocode_change start
+  const data = useData()
   let disposed = false
   onCleanup(() => {
     disposed = true
@@ -701,8 +702,18 @@ function OAuthStarting(props: {
           />
         ))
       })
-      .catch((cause) => {
+      .catch(async (cause) => { // kilocode_change - async
         if (disposed) return // kilocode_change
+        // kilocode_change start - a signed-in managed Kilo account refuses a new sign-in (`already_signed_in`), so
+        // `/connect` continues with Select Account instead of a dead end
+        if (!props.reconnect && props.integration.id === "kilo" && (await kiloSignedIn(client.api, props.location))) {
+          if (disposed) return
+          const active = () => !disposed
+          return connected(props.integration, props.location, data, dialog, toast, props.onConnected, active).catch(
+            (err) => { toast.error(err); if (!disposed) dialog.clear() },
+          )
+        }
+        // kilocode_change end
         toast.show({ variant: "error", message: errorMessage(cause) })
         dialog.clear()
       })

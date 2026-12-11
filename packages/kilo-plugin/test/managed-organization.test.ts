@@ -85,6 +85,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     version: "v-personal",
     org: null as string | null,
     locked: false,
+    rejected: false,
     signedIn: true,
     purposes: [] as string[],
     gatewayPaths: [] as string[],
@@ -163,9 +164,11 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
         { id: orgB, name: "Beta" },
       ],
       selectedOrganizationId: state.org,
-      hasPersonalAccount: !state.locked,
+      // The CLI driver reports no personal account for an unavailable (here: rejected) issuer context.
+      hasPersonalAccount: !state.locked && !state.rejected,
       lockedOrganizationId: state.locked ? orgA : null,
       ...(state.locked ? { lockedOrganization: { name: "Acme", status: "available" as const } } : {}),
+      ...(state.rejected ? { contextStatus: "credential_rejected" as const } : {}),
     }),
     setOrganization: async (org, signal, expectedVersion) => {
       state.expected = expectedVersion
@@ -536,6 +539,44 @@ describe("managed organizations", () => {
           account: { organizationID: orgA },
         })
         expect(yield* rpc.models({})).not.toEqual([])
+      }),
+    ),
+  )
+
+  // #16995: a signed-in account that must select its organization is not a rejected credential.
+  it.live("a signed-in locked account without a selection asks for an organization, not a new sign-in", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.locked = true
+        const { rpc } = yield* site.start
+        const status = yield* rpc["catalog.status"]({})
+        expect(status).toEqual({ failure: { kind: "personal_unavailable" } })
+        expect(status.failure && KiloGatewayRpc.catalogFailureMessage(status.failure)).toBe(
+          "Select an organization to continue - use /teams",
+        )
+        expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
+          type: "failed",
+          message: "Select your organization to use Kilo Gateway.",
+          data: { kind: "personal_unavailable" },
+        })
+      }),
+    ),
+  )
+
+  it.live("a rejected issuer credential still asks for a new sign-in", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.rejected = true
+        const { rpc } = yield* site.start
+        const status = yield* rpc["catalog.status"]({})
+        expect(status).toEqual({ failure: { kind: "unauthorized" } })
+        expect(status.failure && KiloGatewayRpc.catalogFailureMessage(status.failure)).toBe(
+          "Credentials rejected - sign in again",
+        )
+        expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
+          type: "failed",
+          message: "Kilo rejected your sign-in. Sign out of Kilo and sign in again.",
+        })
       }),
     ),
   )

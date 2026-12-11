@@ -1,9 +1,9 @@
 // Kilo account choice in the TUI: the personal account or a team, as in v1. The `kilocode.gateway` Kilo
 // plugin stores the choice and sends it as the team header.
-import type { LocationRef } from "@opencode/client"
+import type { LocationRef, OpenCodeClient } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { DialogIntegration } from "../component/dialog-integration"
 import { useClient } from "../context/client"
 import { useData } from "../context/data"
@@ -62,6 +62,35 @@ export function chooseKiloAccount(dialog: ReturnType<typeof useDialog>, location
   })
 }
 
+/**
+ * `/connect` on a signed-in managed Kilo account: the managed sign-in refuses with `already_signed_in`, so the
+ * connection continues with Select Account instead of a dead end. A pending legacy cleanup keeps its own Retry
+ * dialog, and a failed status read keeps the original refusal.
+ */
+export function kiloSignedIn(api: OpenCodeClient, location: LocationRef) {
+  return api
+    .rpc(KiloGatewayRpc.Definition)
+    .authStatus({}, { location: { directory: location.directory } })
+    .then(
+      (status) => status.uts?.state === "signed_in" && status.uts.cleanupPending !== true,
+      () => false,
+    )
+}
+
+// The Select Account choice: nothing in flight, one organization change in flight (Esc aborts it and keeps the
+// picker), or a refused change the user can retry or replace with another account.
+type Selection =
+  | { state: "idle" }
+  | { state: "switching"; name: string; abort: AbortController }
+  | { state: "committing"; name: string }
+  | { state: "error"; message: string }
+
+// The managed mode publishes the selection before retiring the previous grant or reloading its catalog, so a
+// post-commit refusal is a warning. Only that explicit payload proves the commit.
+function committed(cause: unknown) {
+  return isRecord(cause) && cause.type === "failed" && isRecord(cause.data) && cause.data.committed === true
+}
+
 function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boolean) => void }) {
   const client = useClient()
   const data = useData()
@@ -75,12 +104,54 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
   const [loadError, setLoadError] = createSignal(false)
   // Fail closed: mask until privacyMode() resolves, matching pii.ts where a failed read counts as on.
   const [privacy, setPrivacy] = createSignal(true)
+  const [selection, setSelection] = createSignal<Selection>({ state: "idle" })
   let disposed = false
-  let selecting = false
 
   onCleanup(() => {
     disposed = true
     controller.abort()
+  })
+
+  // Esc while switching aborts only the change in flight; the picker stays, so the user can retry or pick another
+  // account. A cancel can race a durable commit, so the picker reloads the current selection.
+  const cancel = () => {
+    const current = selection()
+    if (current.state !== "switching") return
+    current.abort.abort()
+    setSelection({ state: "idle" })
+    load()
+  }
+
+  Keymap.createLayer(() => ({
+    mode: "modal",
+    enabled: selection().state === "switching" || selection().state === "committing",
+    commands: [{ bind: "escape", title: "Cancel account switch", group: "Dialog", run: cancel }],
+  }))
+
+  // The live status below the accounts; a memo, so the footer keeps one element per state.
+  const status = createMemo(() => {
+    const current = selection()
+    if (current.state === "switching")
+      return (
+        <box>
+          <text fg={theme.text.base}>{`Authorizing ${current.name}…`}</text>
+          <text fg={theme.text.muted}>Complete sign-in in your browser if prompted, or press Esc to cancel</text>
+        </box>
+      )
+    if (current.state === "committing")
+      return (
+        <box>
+          <text fg={theme.text.base}>{`Loading ${current.name}…`}</text>
+        </box>
+      )
+    if (current.state === "error")
+      return (
+        <box>
+          <text fg={theme.text.feedback.error.base}>{current.message}</text>
+          <text fg={theme.text.muted}>Choose an account to try again.</text>
+        </box>
+      )
+    return undefined
   })
 
   // The connection stops without a usable choice, so the picker must not stay in front of the user.
@@ -104,39 +175,37 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
     return "ok"
   }
 
-  const select = async (organizationID: string | null) => {
+  // A refused change keeps the picker: the reason shows in the dialog so the user can retry or choose another
+  // account. An account that changed while the picker was open reloads the fresh profile and version instead of
+  // retrying the same stale choice.
+  const refuse = (cause: unknown) => {
+    if (isRecord(cause) && isRecord(cause.data) && cause.data.reason === "account_mismatch") {
+      setSelection({ state: "idle" })
+      load()
+      return
+    }
+    setSelection({ state: "error", message: errorMessage(cause) })
+  }
+
+  const select = async (organizationID: string | null, name: string) => {
     const shown = profile()
-    if (!shown || selecting || disposed) return
-    selecting = true
+    const current = selection().state
+    if (!shown || disposed || current === "switching" || current === "committing") return
+    const abort = new AbortController()
+    setSelection({ state: "switching", name, abort })
     const outcome = await rpc["organization.set"](
       { organizationID, ...(shown.accountVersion ? { accountVersion: shown.accountVersion } : {}) },
-      options,
+      { ...options, signal: AbortSignal.any([controller.signal, abort.signal]) },
     ).then(
       () => ({ ok: true as const }),
       (cause: unknown) => ({ ok: false as const, cause }),
     )
-    if (disposed) return
-    if (!outcome.ok) {
-      // The managed mode publishes the selection before retiring the previous grant or reloading its catalog,
-      // so a post-commit refusal is a warning. Only that explicit payload proves the commit.
-      const committed =
-        isRecord(outcome.cause) &&
-        outcome.cause.type === "failed" &&
-        isRecord(outcome.cause.data) &&
-        outcome.cause.data.committed === true
-      if (!committed) {
-        selecting = false
-        if (isRecord(outcome.cause) && isRecord(outcome.cause.data) && outcome.cause.data.reason === "account_mismatch") {
-          // The account changed while the picker was open: load the fresh profile and version instead of
-          // retrying the same stale choice.
-          load()
-          return
-        }
-        toast.show({ variant: "error", message: errorMessage(outcome.cause) })
-        return
-      }
-      toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
-    }
+    // Closing the picker or Esc already settled this change.
+    if (disposed || abort.signal.aborted) return
+    if (!outcome.ok && !committed(outcome.cause)) return refuse(outcome.cause)
+    if (!outcome.ok) toast.show({ variant: "warning", message: errorMessage(outcome.cause) })
+    // The selection is durably committed on the server; disable Esc cancellation while reloading models.
+    setSelection({ state: "committing", name })
     const state = await refresh()
     if (disposed) return
     if (state === "sync") {
@@ -251,7 +320,9 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
               title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
               options={accountOptions(profile(), profile().organizationID)}
               current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
-              onSelect={(option) => void select(option.value)}
+              locked={selection().state === "switching" || selection().state === "committing"}
+              footer={status()}
+              onSelect={(option) => void select(option.value, option.title)}
             />
           )}
         </Show>
