@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -118,23 +119,56 @@ test("vault ciphertext is bound to its handle and rejects tampering", () =>
     await expect(vault(dir, "development", first).read()).rejects.toThrow("could not decrypt")
   }))
 
-test("a legacy per-handle native record moves into the vault on read and is removed on clear", () =>
+test("a legacy per-handle native record moves into the vault on read and its native item is deleted", () =>
   inDirectory(async (dir) => {
     const native = nativeStore()
+    const legacy = nativeStore()
     const handle = randomUUID()
-    native.items.set("development:" + handle, "legacy-record")
-    expect(await envelope(native.secrets)(dir, "development", handle).read()).toBe("legacy-record")
+    legacy.items.set("development:" + handle, "legacy-record")
+    const vault = envelope(native.secrets, legacy.secrets)
+    expect(await vault(dir, "development", handle).read()).toBe("legacy-record")
     expect(await readdir(join(dir, "vault"))).toEqual(["development-" + handle + ".enc"])
+    // The sealed copy exists, so the per-handle item holding a live refresh token is gone.
+    expect(legacy.items.size).toBe(0)
 
-    // A restarted server reads the vault copy, not the native item.
-    native.items.set("development:" + handle, "stale-native-record")
-    const restarted = envelope(native.secrets)
+    // A restarted server reads the vault copy, never a native item that appears under the handle later.
+    legacy.items.set("development:" + handle, "stale-native-record")
+    const restarted = envelope(native.secrets, legacy.secrets)
     expect(await restarted(dir, "development", handle).read()).toBe("legacy-record")
 
     expect(await restarted(dir, "development", handle).clear()).toBe(true)
+    expect(legacy.items.size).toBe(0)
     expect([...native.items.keys()]).toEqual(["development:vault-key"])
     expect(await readdir(join(dir, "vault"))).toEqual([])
     expect(await restarted(dir, "development", handle).read()).toBeUndefined()
+  }))
+
+test("a build that cannot write the native store still reads and clears what a signed build left", () =>
+  inDirectory(async (dir) => {
+    const native = nativeStore()
+    const legacy = nativeStore()
+    const sealed = randomUUID()
+    await envelope(native.secrets)(dir, "development", sealed).write("sealed-record")
+    // An unsigned build reaches the vault key and pre-vault items read-only, through `security`.
+    const readOnly: Secrets = (account) => ({
+      ...native.secrets(account),
+      async write() {
+        throw new Error("This build stores new credentials in its private file store")
+      },
+    })
+    const unsigned = envelope(readOnly, legacy.secrets)
+    expect(await unsigned(dir, "development", sealed).read()).toBe("sealed-record")
+    expect(await unsigned(dir, "development", sealed).clear()).toBe(true)
+    expect(await readdir(join(dir, "vault"))).toEqual([])
+    // The vault key stays for the other records of the environment.
+    expect([...native.items.keys()]).toEqual(["development:vault-key"])
+
+    // A pre-vault item moves into the vault under the existing key and leaves the native store.
+    const old = randomUUID()
+    legacy.items.set("development:" + old, "legacy-record")
+    expect(await unsigned(dir, "development", old).read()).toBe("legacy-record")
+    expect(legacy.items.size).toBe(0)
+    expect(await unsigned(dir, "development", old).read()).toBe("legacy-record")
   }))
 
 // `bun test` runs under Bun's own signature, never the Kilo Developer ID requirement.
@@ -144,3 +178,22 @@ test.if(process.platform === "darwin")("a build without the Kilo Developer ID si
   expect(retainsCustody("mac-keychain")).toBe(false)
   expect(retainsCustody("keyring")).toBe(true)
 })
+
+test.if(process.platform === "darwin")("an unsigned build journals a Keychain account's policy grant in the file store", () =>
+  inDirectory(async (dir) => {
+    await withAccountStore(dir, "development", (store) => store.metadata())
+    const path = join(dir, "development.keyring.sqlite")
+    {
+      using db = new Database(path)
+      db.run("UPDATE account SET backend = 'mac-keychain' WHERE id = 1")
+    }
+    const policy = { ...grantFor(), org: randomUUID() }
+    await withAccountStore(dir, "development", (store) => store.rememberPolicy(policy))
+    using db = new Database(path, { readonly: true })
+    expect(db.query("SELECT backend, stored FROM policy_revocations WHERE handle = ?").get(policy.sid)).toEqual({
+      backend: "file",
+      stored: 1,
+    })
+    expect(await readFile(join(dir, "development.secrets", policy.sid + ".json"), "utf8")).toBe(policy.refresh)
+  }),
+)

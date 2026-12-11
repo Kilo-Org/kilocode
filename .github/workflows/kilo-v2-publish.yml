@@ -176,8 +176,8 @@ jobs:
   smoke:
     name: smoke (${{ matrix.target }})
     needs: [build, sign-macos]
-    # `sign-macos` runs only on a v2 dispatch; a pull request smoke-tests the unsigned build.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign-macos.result != 'failure' }}
+    # `sign-macos` runs only on a v2 dispatch (skipped on a pull request, which smoke-tests the unsigned build).
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -235,7 +235,7 @@ jobs:
   smoke-windows:
     name: smoke (windows-x64)
     needs: [build, sign-macos]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign-macos.result != 'failure' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 15
     steps:
@@ -468,7 +468,8 @@ jobs:
     # The darwin VSIXs bundle the signed executables on a v2 dispatch.
     needs: [build, sign-macos]
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && needs.sign-macos.result != 'failure' &&
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') &&
       (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2')) }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 45
@@ -547,7 +548,9 @@ jobs:
   # `sign-macos` signed; Windows binary signing and SBOM evidence are deferred.
   publish-vscode:
     name: publish VS Code extension
+    # Listing `sign-macos` keeps an unsigned darwin VSIX from publishing when signing failed or was cancelled.
     needs:
+      - sign-macos
       - package-vscode
       - smoke
       - smoke-windows

@@ -35,6 +35,17 @@ describe("chat error text", () => {
     expect(readableMessage("connect ETIMEDOUT 203.0.113.9:443")).toBe("connect ETIMEDOUT 203.0.113.9:443")
   })
 
+  test("keeps a local provider's loopback error in its own words", () => {
+    // A session error the server recorded for a local model server (Ollama, LM Studio) carries its type.
+    expect(readableMessage({ type: "provider.api", message: "connect ECONNREFUSED 127.0.0.1:11434" })).toBe(
+      "connect ECONNREFUSED 127.0.0.1:11434",
+    )
+    // Context beyond the bare socket error names the provider.
+    expect(readableMessage("connect ECONNREFUSED 127.0.0.1:1234 (LM Studio is not running)")).toBe(
+      "connect ECONNREFUSED 127.0.0.1:1234 (LM Studio is not running)",
+    )
+  })
+
   test("explains a malformed stream response", () => {
     expect(readableMessage(new ClientError("MalformedResponse"))).toBe(
       "The Kilo server sent a response this client couldn't read.",

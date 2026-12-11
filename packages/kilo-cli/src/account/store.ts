@@ -378,9 +378,10 @@ function credentialStore(
     const existing = journal
       .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
       .get(sid)
-    const existingBackend = existing?.backend ? Backend.parse(existing.backend) : undefined
-    const current = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
-    const backend = existingBackend ?? (current === "file" || retainsCustody(current) ? current : "file")
+    const recorded = existing?.backend ? Backend.parse(existing.backend) : undefined
+    const preferred = recorded ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    // An unsigned macOS build cannot write Keychain (`retainsCustody`), so its grants go to the custody it selects now.
+    const backend = preferred === "file" || retainsCustody(preferred) ? preferred : await selectCustody(env)
     const inserted = existing
       ? 0
       : journal.run(
@@ -389,6 +390,14 @@ function credentialStore(
         ).changes
     const item = factory(backend)(env, sid)
     if (inserted || (await item.read()) !== refresh) await item.write(refresh)
+    if (recorded !== undefined && recorded !== backend) {
+      // The journal follows the copy just written. Removing the old copy is best effort: it holds the same grant, which
+      // sign-out revokes through the new copy.
+      journal.run("UPDATE policy_revocations SET backend = ? WHERE handle = ?", [backend, sid])
+      await factory(recorded)(env, sid)
+        .clear()
+        .catch(() => undefined)
+    }
     journal.run("UPDATE policy_revocations SET stored = 1, backend = COALESCE(backend, ?) WHERE handle = ?", [
       backend,
       sid,
