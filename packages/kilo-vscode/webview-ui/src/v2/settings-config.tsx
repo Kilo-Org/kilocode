@@ -158,12 +158,15 @@ export function createSettingsConfig() {
     }),
   )
   const recapRpc = v2.api.rpc(KiloRecapRpc.Definition)
+  // Bumped by every toggle so a read that started before it cannot install the pre-toggle value.
+  let recapWrites = 0
   createEffect(
     on([v2.connection.status, recapRevision], ([status]) => {
       if (status !== "connected") {
         setRecapSettings(undefined)
         return
       }
+      const generation = recapWrites
       let active = true
       onCleanup(() => {
         active = false
@@ -175,7 +178,7 @@ export function createSettingsConfig() {
         read: () => recapRpc.settings({}, { location: { directory: v2.directory } }),
       }).then(
         (settings) => {
-          if (!active) return
+          if (!active || generation !== recapWrites) return
           // The server's effective value replaces a toggle that was only waiting for this read.
           setRecapWritten(undefined)
           setRecapSettings(settings)
@@ -295,10 +298,15 @@ export function createSettingsConfig() {
     // An unknown or read-only effective source still falls back to the file the key lives in, or the global file.
     const scope = recapScope() ?? source(recapPath) ?? "global"
     const previous = recapWritten()
+    const generation = ++recapWrites
     setRecapWritten(enabled)
     const result = await write(scope, [{ path: recapPath, value: enabled }])
-    if (result.ok) return
-    setRecapWritten(previous)
+    if (result.ok) {
+      // Re-read once the file is written, so the switch settles on the effective value.
+      setRecapRevision((revision) => revision + 1)
+      return
+    }
+    if (generation === recapWrites) setRecapWritten(previous)
     toastError(result.error ?? language.t("settings.saveBar.saveFailed"))
   }
 
