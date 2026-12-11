@@ -12,6 +12,7 @@ import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { Integration } from "@opencode/core/integration"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Model as ModelService } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -36,6 +37,7 @@ import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { KiloManagedGatewayPlugin, ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
+import { orderedManagedMethods, preferBrowserSignIn } from "../src/gateway/managed-helpers"
 import { KiloGatewayPolicyPlugin } from "../src/gateway/policy"
 
 const it = testEffect(PluginTestLayer)
@@ -801,6 +803,54 @@ it.live("does not poll a failing catalog from the privacy policy while idle", ()
           yield* Effect.sleep("250 millis")
           expect(idle - settled).toBe(0)
           expect(site.state.requests - idle).toBe(0)
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("orders Browser Sign-In before Device Authorization in a local desktop environment", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ SSH_CONNECTION: undefined, SSH_TTY: undefined, DISPLAY: ":0" }, () =>
+        Effect.gen(function* () {
+          expect(preferBrowserSignIn("darwin", {})).toBe(true)
+          expect(preferBrowserSignIn("win32", {})).toBe(true)
+          expect(preferBrowserSignIn("linux", { DISPLAY: ":0" })).toBe(true)
+          expect(preferBrowserSignIn("linux", { WAYLAND_DISPLAY: "wayland-0" })).toBe(true)
+          expect(preferBrowserSignIn("linux", {})).toBe(false)
+          expect(preferBrowserSignIn("darwin", { SSH_CONNECTION: "1.2.3.4 1 5.6.7.8 22" })).toBe(false)
+          expect(preferBrowserSignIn("darwin", { SSH_TTY: "/dev/pts/0" })).toBe(false)
+          expect(orderedManagedMethods("loopback", "device", "darwin", {})).toEqual(["loopback", "device"])
+          expect(orderedManagedMethods("loopback", "device", "linux", {})).toEqual(["device", "loopback"])
+
+          yield* site.start
+          const integrations = yield* Integration.Service
+          expect(
+            (yield* integrations.get(Integration.ID.make("kilo")))?.methods.flatMap((method) =>
+              method.type === "oauth" ? [method.id] : [],
+            ),
+          ).toEqual([Integration.MethodID.make("loopback"), Integration.MethodID.make("device")])
+        }),
+      ),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("orders Device Authorization before Browser Sign-In over SSH", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      withEnv({ SSH_CONNECTION: "1.2.3.4 12345 5.6.7.8 22", SSH_TTY: undefined }, () =>
+        Effect.gen(function* () {
+          yield* site.start
+          const integrations = yield* Integration.Service
+          expect(
+            (yield* integrations.get(Integration.ID.make("kilo")))?.methods.flatMap((method) =>
+              method.type === "oauth" ? [method.id] : [],
+            ),
+          ).toEqual([Integration.MethodID.make("device"), Integration.MethodID.make("loopback")])
         }),
       ),
     ({ server }) => Effect.sync(() => server.stop(true)),

@@ -601,3 +601,20 @@ export function transient(failure: KiloGatewayRpc.CatalogFailure) {
   if (failure.kind === "http") return (failure.status ?? 0) >= 500
   return failure.kind === "unauthorized" && failure.status === 401
 }
+
+/** True when a local browser can reach a localhost OAuth callback (not SSH or headless Linux). */
+export function preferBrowserSignIn(
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return !env.SSH_CONNECTION && !env.SSH_TTY && (platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+}
+
+export function orderedManagedMethods<T>(
+  loopback: T,
+  device: T,
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): readonly [T, T] {
+  return preferBrowserSignIn(platform, env) ? [loopback, device] : [device, loopback]
+}

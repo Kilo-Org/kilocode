@@ -23,6 +23,39 @@ test("logs in with the device protocol and selects the backend team", async () =
   ])
 })
 
+test("extracts the display user code without falling back to the poll secret", async () => {
+  const pollSecret = "WSed8HozsCHf4qWuOTd18rq-yIZ9Mo72yPa9sWJ5hEg"
+  using backend = fixture()
+  backend.state.code = pollSecret
+  backend.state.userCode = "NZYC-4FHF"
+  const started = await Effect.runPromise(KiloDevice.start(backend.url))
+  expect(started.code).toBe(pollSecret)
+  expect(started.user_code).toBe("NZYC-4FHF")
+  expect(KiloDevice.userCode(started)).toBe("NZYC-4FHF")
+  expect(await Effect.runPromise(KiloDevice.login(backend.url, started, { intervalMs: 1 }))).toEqual({
+    token: "fixture-token",
+    email: "device@example.test",
+    organizationID: "selected",
+  })
+  expect(backend.requests.filter((item) => item.path === `/api/device-auth/codes/${pollSecret}`)).toHaveLength(2)
+
+  // Falls back to `?code=` in verificationUrl when `user_code` is omitted.
+  expect(
+    KiloDevice.userCode({
+      verificationUrl: "https://app.kilo.ai/device-auth?code=WXYZ-5678",
+    }),
+  ).toBe("WXYZ-5678")
+
+  // Never falls back to the poll secret when neither `user_code` nor `?code=` is present.
+  expect(
+    KiloDevice.userCode({
+      user_code: "   ",
+      verificationUrl: "https://app.kilo.ai/device-auth?code=",
+    }),
+  ).toBeUndefined()
+})
+
+
 test("keeps a preferred team or Personal that the profile allows, and the backend team otherwise", async () => {
   using backend = fixture()
   expect((await login(backend.url, "first")).organizationID).toBe("first")
