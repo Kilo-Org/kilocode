@@ -320,7 +320,7 @@ function DialogKiloAccount(props: { location: LocationRef; onDone: (proceed: boo
               title={privacy() ? "Select Account" : `Select Account (${profile().email})`}
               options={accountOptions(profile(), profile().organizationID)}
               current={profile().organizationID ?? profile().organizations[0]?.id ?? null}
-              locked={selection().state === "switching"}
+              locked={selection().state === "switching" || selection().state === "committing"}
               footer={status()}
               onSelect={(option) => void select(option.value, option.title)}
             />
