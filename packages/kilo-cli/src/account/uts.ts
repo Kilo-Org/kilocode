@@ -21,6 +21,7 @@ import {
   type AutoRoutingPurpose,
 } from "./uts-auto-routing"
 import { OrganizationAccessBlockedError, loopback, type AuthorizationCode, type Display } from "./uts-loopback"
+import { createProfileReads } from "./uts-profile"
 import {
   OAuthDescription,
   OAuthError,
@@ -191,10 +192,6 @@ const Device = z.object({
   expires_in: z.number().int().min(1).max(600),
   interval: z.number().int().min(1).max(600).default(5),
 })
-const Profile = z.object({
-  user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
-})
-const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
 const Catalog = z.object({ data: z.array(z.object({ id: z.string() })) })
 const Status = z.discriminatedUnion("active", [
   z.object({ active: z.literal(false) }),
@@ -717,100 +714,13 @@ export function client(
     }
   }
 
-  async function receive(
-    grant: Grant,
-    path: "" | "/balance",
-    signal: AbortSignal,
-    beforeSend?: () => void | Promise<void>,
-  ) {
-    const token = await accessToken(grant, path, signal)
-    if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
-      throw new AccountError("Unexpected Kilo grant binding")
-    await beforeSend?.()
-    const response = await request(where.profile + path, {
-      headers: { Authorization: "Bearer " + token.access },
-      redirect: "error",
-      ...secureFetch,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-    } satisfies BunFetchRequestInit)
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403 || response.status === 404)
-        throw new AccountError("Kilo personal receiver does not accept UTS")
-      throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
-    }
-    return { body: await json(response), expiresAt: token.expiresAt }
-  }
-
-  async function profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>) {
-    const { body, expiresAt } = await receive(grant, "", signal, beforeSend)
-    const { id, email, name } = checked(Profile, body).user
-    if (id !== grant.sub) throw new AccountError("Unexpected Kilo profile identity")
-    return { profile: { email, name }, expiresAt }
-  }
-
-  async function profile(grant: Grant, signal: AbortSignal) {
-    return (await profileSession(grant, signal)).profile
-  }
-
-  async function balance(
-    grant: Grant,
-    signal: AbortSignal,
-    beforeSend?: () => void | Promise<void>,
-    policy?: PolicyGrant & { silent?: boolean },
-  ) {
-    if (policy) {
-      const value = await orgBalance(grant, policy, signal, beforeSend).catch((error: unknown) => {
-        if (signal.aborted) throw error
-        if (error instanceof OAuthError) {
-          if (
-            error.status === 401 ||
-            error.status === 403 ||
-            error.code === "invalid_scope" ||
-            error.code === "interaction_required" ||
-            error.code === "invalid_request" ||
-            error.code === "invalid_target" ||
-            error.code === "access_denied" ||
-            error.code === "invalid_grant"
-          )
-            return undefined
-          throw error
-        }
-        if (error instanceof AccountError) return undefined
-        throw error
-      })
-      if (value) return value
-    }
-    const { body } = await receive(grant, "/balance", signal, beforeSend)
-    return checked(Balance, body)
-  }
-
-  async function orgBalance(
-    grant: Grant,
-    policy: PolicyGrant & { silent?: boolean },
-    signal: AbortSignal,
-    beforeSend?: () => void | Promise<void>,
-  ) {
-    const shared = policy.silent ?? policy.refresh === grant.refresh
-    const source = shared ? grant : policy
-    const org = { id: policy.org, param: shared }
-    const token = await accessToken(source, "org-balance", signal, false, org)
-    if (token.refresh !== source.refresh || token.sub !== source.sub || token.sid !== source.sid)
-      throw new AccountError("Unexpected Kilo grant binding")
-    await beforeSend?.()
-    const response = await request(where.profile + "/balance?organizationId=" + encodeURIComponent(policy.org), {
-      headers: { Authorization: "Bearer " + token.access },
-      redirect: "error",
-      ...secureFetch,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
-    } satisfies BunFetchRequestInit)
-    if (response.status === 401 || response.status === 403) {
-      minted.delete(key(source, "org-balance", policy.org))
-      void response.body?.cancel().catch(() => undefined)
-      return undefined
-    }
-    if (!response.ok) throw new AccountError("Kilo profile request failed (HTTP " + response.status + ")")
-    return checked(Balance, await json(response))
-  }
+  const { profile, profileSession, balance } = createProfileReads({
+    profile: where.profile,
+    timeout: HTTP_TIMEOUT,
+    send: (url, init) => request(url, { ...init, ...secureFetch } satisfies BunFetchRequestInit),
+    token: (grant, path, signal, org) => accessToken(grant, path, signal, false, org),
+    evict: (grant, org) => minted.delete(key(grant, "org-balance", org)),
+  })
 
   async function clientContext(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult> {
     const token = await accessToken(grant, "", signal)
