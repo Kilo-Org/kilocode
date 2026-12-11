@@ -75,7 +75,14 @@ async function loadSnapshot(identity: Identity) {
 function transient(error: unknown) {
   if (error instanceof GatewayReauthorizationRequired || issuerRefusal(error) !== undefined) return false
   if (error instanceof AccountError) return ["unavailable", "rate_limited", "account_busy"].includes(error.reason)
-  return error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name))
+  if (error instanceof TypeError) return true
+  // A DOMException from another realm can fail `instanceof Error`, so the timeout is recognized by its name.
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  )
 }
 
 async function lastValid(stamp: string, scope: string, identity: Identity | undefined) {
@@ -106,12 +113,16 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
     message:
       error instanceof GatewayReauthorizationRequired ? error.message : "The managed Kilo model catalog is unavailable.",
   })
+  // A fetch superseded by an account, organization, or reload change publishes nothing, not even a fallback.
+  const superseded = async () => {
+    const { state: current } = await serveAccount.read()
+    return current.state !== "signed_in" || current.version !== stamp || catalog?.pending !== pending
+  }
   const pending = fetchKiloModels({
     managed: { baseURL: gatewayBase(), fetch: (url, init) => serveAccount.gateway(stamp, url, init) },
   }).then(
     async (result): Promise<CatalogResult | undefined> => {
-      const { state: current } = await serveAccount.read()
-      if (current.state !== "signed_in" || current.version !== stamp || catalog?.pending !== pending) return undefined
+      if (await superseded()) return undefined
       if (result.error) return (retryable(result) && (await lastValid(stamp, scope, identity))) || unavailable()
       const known = previous?.scope === scope ? previous.catalog : undefined
       if (known?.stamp === stamp && isDeepStrictEqual(known.models, result.models)) return known
@@ -121,8 +132,10 @@ export async function readCatalog(): Promise<CatalogResult | undefined> {
         await saveSnapshot(identity, result.models).catch(() => undefined)
       return next
     },
-    async (error: unknown): Promise<CatalogResult> =>
-      (transient(error) && (await lastValid(stamp, scope, identity))) || unavailable(error),
+    async (error: unknown): Promise<CatalogResult | undefined> => {
+      if (await superseded()) return undefined
+      return (transient(error) && (await lastValid(stamp, scope, identity))) || unavailable(error)
+    },
   )
   const entry = { key, expires: Date.now() + CATALOG_TTL_MS, pending }
   catalog = entry
