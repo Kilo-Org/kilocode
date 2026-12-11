@@ -245,7 +245,12 @@ export async function withAccountStore<T>(
   // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
   lock.run("PRAGMA busy_timeout = 0")
   const deadline = performance.now() + lockTimeoutMs
+  let attempts = 0
   while (true) {
+    if (attempts > 0 && performance.now() >= deadline) {
+      throw new AccountError("Another Kilo account operation is running", "account_busy")
+    }
+    attempts++
     try {
       lock.run("BEGIN IMMEDIATE")
       break

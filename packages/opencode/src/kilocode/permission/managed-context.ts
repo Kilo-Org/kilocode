@@ -193,7 +193,8 @@ function header(headers: unknown) {
 
 type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
 const policyReads = new Map<string, Promise<PolicyRead>>()
-let cachedPolicyRead: { key: string; snapshot: NonNullable<PolicyRead> } | undefined
+const POLICY_READ_CACHE_MS = 30_000
+let cachedPolicyRead: { key: string; snapshot: NonNullable<PolicyRead>; expiresAt: number } | undefined
 
 function policyReadKey(version: string) {
   const { dir, env } = accountLocation()
@@ -202,7 +203,9 @@ function policyReadKey(version: string) {
 
 function readManagedPolicy(version: string) {
   const key = policyReadKey(version)
-  if (cachedPolicyRead?.key === key) return Promise.resolve(cachedPolicyRead.snapshot)
+  if (cachedPolicyRead?.key === key && Date.now() < cachedPolicyRead.expiresAt) {
+    return Promise.resolve(cachedPolicyRead.snapshot)
+  }
   const pending = policyReads.get(key)
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
@@ -211,7 +214,7 @@ function readManagedPolicy(version: string) {
   })
     .then((snapshot) => {
       if (snapshot && localAccountVersion() === version) {
-        cachedPolicyRead = { key, snapshot }
+        cachedPolicyRead = { key, snapshot, expiresAt: Date.now() + POLICY_READ_CACHE_MS }
       }
       return snapshot
     })
@@ -225,7 +228,10 @@ async function managedSelection(override?: string): Promise<Selection> {
   try {
     const noSelection = override ? unavailable(override, "unauthorized") : ({ status: "personal" } as const)
     const version = localAccountVersion()
-    if (!version) return noSelection
+    if (!version) {
+      cachedPolicyRead = undefined
+      return noSelection
+    }
     const snapshot = await readManagedPolicy(version)
     if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
     const { record, oauth } = snapshot

@@ -620,7 +620,10 @@ const LOGIN_FAILURE_MESSAGES: Record<string, string> = {
 
 function loginFailureMessage(error: unknown): string {
   const body = errorBody(error)
-  if (body?.name === "BadRequest" && record(body.data)) {
+  if (
+    (body?.name === "BadRequest" || body?.name === "ProviderAuthOauthCallbackFailed") &&
+    record(body.data)
+  ) {
     if (typeof body.data.message === "string" && body.data.message.trim()) return body.data.message.trim()
     if (typeof body.data.reason === "string" && body.data.reason.trim()) {
       const reason = body.data.reason.trim()

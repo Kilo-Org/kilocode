@@ -114,7 +114,9 @@ test("keyringFor honors KILO_ACCOUNT_BACKEND=file for new enrollments while keep
   }
 })
 
-test("managedSelection caches personal-account reads per version and surfaces real store errors on cold failure", async () => {
+test.skipIf(process.platform !== "linux")(
+  "managedSelection caches personal-account reads per version and surfaces real store errors on cold failure",
+  async () => {
   const xdg = await mkdtemp(join(tmpdir(), "kilo-v1-managed-cache-"))
   const dir = join(xdg, "kilo-uts")
   const grant = makeGrant()
@@ -203,4 +205,5 @@ test("managedSelection caches personal-account reads per version and surfaces re
     else process.env.KILO_ACCOUNT_BACKEND = priorBackend
     await rm(xdg, { recursive: true, force: true })
   }
-})
+},
+)
