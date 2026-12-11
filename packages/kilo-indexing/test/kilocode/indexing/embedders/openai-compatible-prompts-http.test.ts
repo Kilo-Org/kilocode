@@ -5,7 +5,8 @@ import { join } from "node:path"
 
 for (const endpoint of ["/v1", "/v1/embeddings"]) {
   for (const mode of ["configured", "unset", "empty", "invalid", "fallback"]) {
-    test(`${endpoint}: uses ${mode} document and query prompts through the indexing services`, async () => {
+    const guarded = mode === "configured"
+    test(`${endpoint}: uses ${mode} document and query prompts${guarded ? " with beforeEmbedding" : ""}`, async () => {
       const root = await mkdtemp(join(tmpdir(), "kilo-prompts-"))
       const requests: Array<{ input: string[]; dimensions?: number; prompt_name?: string }> = []
       const server = Bun.serve({
@@ -62,7 +63,9 @@ for (const endpoint of ["/v1", "/v1/embeddings"]) {
             },
           }))
           const cfg = new CodeIndexConfigManager(input)
-          const factory = new CodeIndexServiceFactory(cfg, root, new CacheManager(root, root), root)
+          let calls = 0
+          const transport = ${guarded} ? { async beforeEmbedding() { calls++ } } : undefined
+          const factory = new CodeIndexServiceFactory(cfg, root, new CacheManager(root, root), root, undefined, transport)
           const embedder = factory.createEmbedder()
           const validation = await factory.validateEmbedder(embedder)
           if (mode === "invalid") {
@@ -93,6 +96,7 @@ for (const endpoint of ["/v1", "/v1/embeddings"]) {
             const search = new CodeIndexSearchService(cfg, state, embedder, store)
             const results = await search.searchIndex("find hello")
             assert.equal(results.at(0)?.payload?.filePath, "fixture.ts")
+            if (transport) assert.equal(calls, 5)
           } finally {
             await store.close?.()
           }

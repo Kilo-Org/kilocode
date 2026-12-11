@@ -95,9 +95,9 @@ export class CodeIndexServiceFactory {
       get embedderInfo() {
         return embedder.embedderInfo
       },
-      async createEmbeddings(texts, model) {
+      async createEmbeddings(...args) {
         await transport.beforeEmbedding()
-        return embedder.createEmbeddings(texts, model)
+        return embedder.createEmbeddings(...args)
       },
       async validateConfiguration() {
         await transport.beforeEmbedding()
