@@ -50,6 +50,7 @@ export class ManagedAccountApiError extends Schema.ErrorClass<ManagedAccountApiE
   {
     error: Schema.Union([AccountFailureReason, Schema.Literal("pending")]),
     retryAfterSeconds: Schema.optional(RetryAfterSeconds),
+    message: Schema.optional(Schema.String),
   },
   { httpApiStatus: 409 },
 ) {}

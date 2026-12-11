@@ -33267,6 +33267,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 600
+          },
+          "message": {
+            "type": "string"
           }
         },
         "required": ["error"],
