@@ -1,6 +1,7 @@
 // Message handlers split out of AgentManagerProvider so each function stays small. The webview owns session data and
 // talks to the server directly; handlers here own worktree state, host actions, and panel lifecycle.
 import * as vscode from "vscode"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { AgentManagerConnection } from "./connection"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
@@ -27,6 +28,7 @@ import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { ProjectContexts } from "./project/contexts"
 import { fileSessionLocally } from "./route-session"
+import { setWorktreeLaunch } from "./worktree-launch"
 
 const OPEN_LOCALLY_FAILED = "Could not move the conversation to Local. It still runs in its worktree."
 const OPEN_LOCALLY_QUEUED = "The conversation will move to Local when its current step finishes."
@@ -53,7 +55,7 @@ export interface MessageHost {
   pushState: (ctx?: ProjectContext) => void
   waitForStateReady: (where: string) => Promise<void>
   openPanel: (preserveFocus?: boolean) => void
-  onCreateWorktree: (baseBranch?: string, branchName?: string, requestId?: string) => Promise<null>
+  onCreateWorktree: (opts: WorktreeLaunchOptions) => Promise<void>
   onDeleteWorktree: (worktreeId: string) => Promise<null>
   onRemoveStaleWorktree: (worktreeId: string, keepSessions: boolean) => Promise<null>
   recover: (message: RecoveryMessage) => Promise<null>
@@ -93,6 +95,15 @@ export interface MessageHost {
 }
 
 export async function handleMessage(m: AgentManagerInMessage, host: MessageHost): Promise<void> {
+  // One panel snapshot spans projects. The terminal owner supplies each PTY's directory.
+  if (m.type === "agentManager.terminal.activity.request") {
+    if (Array.isArray(m.ids)) await host.terminals.activity(m.ids.filter((id) => typeof id === "string"))
+    return
+  }
+  if (m.type === "agentManager.setWorktreeLaunch") {
+    await setWorktreeLaunch(host, m.launch, m.seq)
+    return
+  }
   if (await handleProjectMessage(m, host.projects)) return
   const ctx = host.projectFor(m)
   if (!ctx) {
@@ -123,7 +134,7 @@ async function shouldWaitForState(m: AgentManagerInMessage, ctx: ProjectContext,
 
 async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, host: MessageHost): Promise<boolean> {
   if (m.type === "agentManager.createWorktree") {
-    await host.onCreateWorktree(m.baseBranch, m.branchName, m.requestId)
+    await host.onCreateWorktree(m)
     return true
   }
   if (m.type === "agentManager.deleteWorktree") {
@@ -373,6 +384,7 @@ async function handleDiff(m: AgentManagerInMessage, host: MessageHost): Promise<
       .setBase(composeDiffId(m.sessionId, normalizeScope(m.scope)), m.branch)
       .catch((err: unknown) => host.log("Failed to set diff base:", err instanceof Error ? err.message : String(err)))
       .then(() => host.sendDiffBranches(m.sessionId, m.scope, projectId))
+    if (m.sessionId !== "local") host.pushState()
     return true
   }
   if (m.type === "agentManager.openFile") {

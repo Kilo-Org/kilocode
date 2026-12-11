@@ -934,6 +934,11 @@ export const dict = {
   "settings.experimental.batch.description": "Aktiver batchbehandling av verktøykall",
   "settings.experimental.imageGeneration.title": "Bildegenerering",
   "settings.experimental.imageGeneration.description": "Aktiver AI-bildegenerering",
+  "settings.agentBehaviour.delegation.title": "Delegering til underagenter",
+  "settings.agentBehaviour.delegation.description": "Når Kilo bruker bakgrunnsunderagenter. Automatisk er standard og gir ikke tillatelser eller setter en grense for antall agenter.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Bare på forespørsel",
+  "settings.agentBehaviour.delegation.auto": "Automatisk",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Foretrekk parallelt arbeid",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Del en tavle mellom en hovedøkt og underagentene som utfører oppgavene dens, inkludert nestede underagenter. Bruk den til parallelle løsningsforsøk eller arbeidsoppgaver som utfyller hverandre, ikke til alle oppgaver.",
@@ -1243,6 +1248,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Behold økter i (dager)",
   "settings.autoCleanup.defaultRetention.description":
     "Hvor lenge økthistorikk beholdes før automatisk opprydding sletter den.",
+  "settings.autoCleanup.defaultRetention.invalid": "Skriv inn et helt antall dager fra 1 til {{max}}.",
   "settings.autoCleanup.lastRun.title": "Siste opprydding",
   "settings.autoCleanup.lastRun.never": "Aldri kjørt",
   "settings.autoCleanup.result":
@@ -1368,6 +1374,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Vis genereringshastighet",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatiske sesjonsoppsummeringer",
+  "settings.display.sessionRecap.description": "Vis en oppsummering når du kommer tilbake til en sesjon etter en pause.",
   "settings.display.autoApprovalReason.title": "Vis årsak til automatisk godkjenning",
   "settings.display.autoApprovalReason.description":
     "Viser hvorfor et verktøykall ble automatisk godkjent, for eksempel en samsvarende tillatelsesregel eller en agentstandard.",

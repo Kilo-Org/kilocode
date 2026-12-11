@@ -10,6 +10,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
+import { projectDefaults } from "@opencode/core/kilocode/config/project-defaults"
 import { Location } from "@opencode/core/location"
 import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -84,6 +85,79 @@ const directories = (root: string) =>
   })
 
 describe("Kilo config discovery", () => {
+  it.live("loads repository MCP servers below native config only from eligible release directories", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const directory = path.join(tmp.path, "repo")
+      const global = path.join(tmp.path, "global")
+      const file = path.join(directory, ".kilo", "mcp.json")
+      yield* write(file, {
+        mcpServers: {
+          local: { command: "fixture", args: ["--stdio"], env: { KEY: "value" }, disabled: true },
+          remote: { type: "sse", url: "https://example.invalid", headers: { KEY: "{env:SECRET}" }, disabled: true },
+          invalid: null,
+        },
+      })
+      const native = {
+        local: { type: "local" as const, command: ["canonical"], disabled: true, environment: { LOCAL_ONLY: "fixture" } },
+      }
+      yield* write(path.join(global, "kilo.json"), { mcp: { servers: native } })
+      const layout = {
+        ...KiloConfigDiscovery.layout,
+        names: ["kilo.json"],
+        directories: [".kilo"],
+        directoryFiles: ["kilo.json"],
+        projectDefaults,
+      }
+      const read = (project: boolean) =>
+        Effect.gen(function* () {
+          const config = yield* Config.Service
+          return (yield* config.entries()).flatMap((entry) =>
+            entry.type === "document" && entry.info.mcp ? [entry.info.mcp.servers] : [],
+          )
+        }).pipe(
+          Effect.provide(
+            configLayer({
+              directory,
+              global,
+              git: true,
+              options: { project },
+              overrides: [ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, layout))],
+            }),
+          ),
+        )
+      expect(yield* read(true)).toEqual([
+        {
+          local: { type: "local", command: ["fixture", "--stdio"], environment: { KEY: "value" }, disabled: true },
+          remote: { type: "remote", url: "https://example.invalid", headers: { KEY: "{env:SECRET}" }, disabled: true },
+        },
+        native,
+      ])
+      expect(yield* read(false)).toEqual([native])
+      yield* write(path.join(directory, "kilo.json"), { mcp: { local: { enabled: false }, remote: { enabled: true } } })
+      expect((yield* read(true)).at(-1)).toEqual({
+        ...native,
+        remote: { type: "remote", url: "https://example.invalid", headers: { KEY: "{env:SECRET}" }, disabled: false },
+      })
+      yield* write(path.join(directory, "kilo.json"), {
+        mcp: {
+          local: { type: "local", command: ["new-command"] },
+          remote: { type: "remote", url: "https://other.invalid" },
+        },
+      })
+      const merged = (yield* read(true)).at(-1)
+      expect(merged?.local).toMatchObject({ command: ["new-command"], disabled: true })
+      expect(merged?.local).not.toHaveProperty("environment")
+      expect(merged?.remote).toMatchObject({ url: "https://other.invalid", disabled: true })
+      expect(merged?.remote).not.toHaveProperty("headers")
+      yield* Effect.promise(() => fs.unlink(path.join(directory, "kilo.json")))
+      const outside = path.join(tmp.path, "outside.json")
+      yield* Effect.promise(() => fs.rename(file, outside))
+      yield* Effect.promise(() => fs.symlink(outside, file))
+      expect(yield* read(true)).toEqual([native])
+    }),
+  )
+
   test("uses Kilo's managed directory on each platform", () => {
     const system = KiloConfigDiscovery.layout.systemDirectory!
     expect(system("darwin", {})).toBe(AbsolutePath.make("/Library/Application Support/kilo"))

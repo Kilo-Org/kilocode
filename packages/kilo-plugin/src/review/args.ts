@@ -38,6 +38,7 @@ export type Effort = typeof Effort.Type
 export const Args = Schema.Struct({
   target: Schema.optional(Target),
   effort: Effort,
+  localPolicy: Schema.optional(Schema.Boolean),
   guidance: Schema.String.annotate({
     description:
       'Everything else the user asked for, such as a focus area, in their words, without target words or effort flags. "" when there is none.',
@@ -69,6 +70,12 @@ Effort:
   -d, --deep           thorough review
   --effort <1-10>      1-3 quick, 4-7 normal, 8-10 deep (default: normal)
 
+Policy:
+  REVIEW.md is read from the base revision. PRs named by number or URL
+  use the built-in policy by default.
+  --local-policy       use REVIEW.md from the live working tree when available.
+                       Only use this flag in a checkout you trust.
+
 Guidance:
   Any other text is passed to the reviewer as focus instructions.
 
@@ -90,19 +97,22 @@ export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): 
   const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
   const claims: Claim[] = []
   const efforts: { effort: Effort; tokens: readonly number[] }[] = []
+  const policyTokens: number[] = []
   for (let index = 0; index < tokens.length; index++) {
     const read = readToken(tokens, index, refs)
     if ("reason" in read) return read
     if (read.kind === "effort") efforts.push({ effort: read.effort, tokens: read.tokens })
     if (read.kind === "claim") claims.push(read.claim)
+    if (read.kind === "local-policy") policyTokens.push(...read.tokens)
     index = Math.max(index, ...(read.kind === "guidance" ? [] : read.tokens))
   }
   // The first effort flag wins; later ones stay guidance.
   const selected = selectTarget(claims, tokens)
-  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? [])])
+  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? []), ...policyTokens])
   return {
     target: selected.target,
     effort: efforts[0]?.effort ?? "normal",
+    ...(policyTokens.length > 0 ? { localPolicy: true } : {}),
     guidance: tokens.filter((_, index) => !used.has(index)).join(" "),
   }
 }
@@ -130,6 +140,7 @@ type Token =
   | { readonly kind: "guidance" }
   | { readonly kind: "effort"; readonly effort: Effort; readonly tokens: readonly number[] }
   | { readonly kind: "claim"; readonly claim: Claim; readonly tokens: readonly number[] }
+  | { readonly kind: "local-policy"; readonly tokens: readonly number[] }
 
 function readToken(
   tokens: readonly string[],
@@ -138,6 +149,7 @@ function readToken(
 ): Token | { readonly reason: string } {
   const token = tokens[index]
   const word = token.toLowerCase()
+  if (word === "--local-policy") return { kind: "local-policy", tokens: [index] }
   if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
   if (QUICK.has(word)) return { kind: "effort", effort: "quick", tokens: [index] }
   if (DEEP.has(word)) return { kind: "effort", effort: "deep", tokens: [index] }

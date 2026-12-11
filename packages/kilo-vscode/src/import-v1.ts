@@ -2,10 +2,10 @@
 // `kilo import v1` with the same command and environment as the server, so it writes the store and config directory
 // that server reads, also from a repository checkout with its isolated profile.
 import { existsSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
-import { environment, type Command } from "./server"
+import { ensureServerCwd, environment, type Command } from "./server"
 import { collected, launch } from "./process"
+import { cleanEnvPath, cleanHome } from "./util/env-paths"
 
 export function importV1(input: {
   command: Command
@@ -15,6 +15,7 @@ export function importV1(input: {
   log: (text: string) => void
   signal?: AbortSignal
 }): Promise<{ ok: boolean; output: string }> {
+  ensureServerCwd(input.cwd)
   const prefix = input.command.args.slice(0, input.command.args.indexOf("serve"))
   const args = [...prefix, "import", "v1", "--since", `${input.days}d`, "--config"]
   const child = launch(input.command.cmd, args, {
@@ -42,9 +43,9 @@ export function importV1(input: {
  * The Kilo v1 session store, when this machine has one: `kilo/kilo.db` in the XDG data directory, as v1 places it, or
  * in the default one under the home directory, where the CLI looks too when the XDG directory has none.
  */
-export function v1Store(env: NodeJS.ProcessEnv, home = homedir()) {
+export function v1Store(env: NodeJS.ProcessEnv, home = cleanHome(env)) {
   const fallback = path.join(home, ".local", "share")
-  return [env.XDG_DATA_HOME || fallback, fallback]
+  return [cleanEnvPath(env.XDG_DATA_HOME) ?? fallback, fallback]
     .map((dir) => path.join(dir, "kilo", "kilo.db"))
     .find((file) => existsSync(file))
 }

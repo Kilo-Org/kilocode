@@ -25,6 +25,21 @@ describe("WorktreeStateManager", () => {
   })
 
   describe("worktree CRUD", () => {
+    it("remembers a comparison branch for one worktree and can restore its creation base", async () => {
+      const wt = manager.addWorktree({ branch: "topic", path: "/wt", parentBranch: "main", remote: "origin" })
+      const sibling = manager.addWorktree({ branch: "other", path: "/other", parentBranch: "main" })
+      manager.setDiffBase(wt.id, "upstream/release")
+      await manager.flush()
+      const reopened = new WorktreeStateManager(root, () => {})
+      await reopened.load()
+      expect(reopened.getWorktree(wt.id)).toMatchObject({ diffBase: "upstream/release", parentBranch: "main", remote: "origin" })
+      expect(reopened.getWorktree(sibling.id)?.diffBase).toBeUndefined()
+      reopened.setDiffBase(wt.id, undefined)
+      await reopened.flush()
+      await manager.load()
+      expect(manager.getWorktree(wt.id)?.diffBase).toBeUndefined()
+    })
+
     it("adds and retrieves worktrees", () => {
       const wt = manager.addWorktree({ branch: "fix-123", path: "/tmp/wt", parentBranch: "main" })
       expect(wt.id).toMatch(/^wt-/)

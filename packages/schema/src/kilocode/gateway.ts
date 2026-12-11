@@ -27,6 +27,12 @@ export const Profile = Schema.Struct({
   hasPersonalAccount: Schema.Boolean,
   /** The team that requests use now. `null` is the personal account. */
   organizationID: OrganizationID,
+  /** The team's name even when it is not in `organizations`, e.g. a selection the issuer no longer offers. */
+  organizationName: optional(Schema.String),
+  /** The issuer context the snapshot was read from; a rejected credential needs a new sign-in. */
+  contextStatus: optional(
+    Schema.Literals(["available", "unavailable", "conflict", "locked_elsewhere", "credential_rejected"]),
+  ),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -48,6 +54,8 @@ export const ManagedAuthStatus = Schema.Union([
     version: optional(Schema.String),
     /** A verified managed publish still owes the exact legacy Kilo row removal; retry without enrolling. */
     cleanupPending: optional(Schema.Boolean),
+    /** This generation was published by a legacy Reconnect, so the client keeps the signed-in account. */
+    reconnected: optional(Schema.Boolean),
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),
@@ -76,6 +84,7 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  scope: Schema.optional(Schema.Literals(["personal", "organization"])),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -269,8 +278,9 @@ export type ModelEntry = typeof ModelEntry.Type
 // Why the Kilo model catalog of the current scope failed to load. `unauthorized` and `http` carry the HTTP status when
 // the Kilo API answered. `unauthenticated`: a team is selected but no Kilo credential is available.
 // `organization_missing`: the account is no longer a member of the selected team. `scope_conflict`: the token is
-// scoped to another team than the selected one. `personal_unavailable`: the account has no personal account and no
-// team is selected.
+// scoped to another team than the selected one. `personal_unavailable`: the account is signed in, but has no usable
+// personal account (none, disabled, or locked to an organization) and no team is selected; it needs an organization
+// selection, not a new sign-in, so it never reads as `unauthorized`.
 export const CatalogFailure = Schema.Struct({
   kind: Schema.Literals([
     "unauthorized",
@@ -305,7 +315,7 @@ export function catalogFailureMessage(failure: CatalogFailure) {
     case "scope_conflict":
       return "Selected team conflicts with the Kilo token - use /teams"
     case "personal_unavailable":
-      return "No personal account - select a team with /teams"
+      return "Select an organization to continue - use /teams"
   }
 }
 
@@ -410,9 +420,20 @@ export const Definition = Rpc.define({
       errors: Failure,
     },
     "organization.set": {
-      input: portable(Schema.Struct({ organizationID: OrganizationID })),
+      // `accountVersion` is the generation the picker showed: a concurrent switch rejects the stale choice.
+      // `failed` carries `committed` when the selection was published but finishing the switch failed.
+      input: portable(Schema.Struct({ organizationID: OrganizationID, accountVersion: optional(Schema.String) })),
       output: portable(Schema.Struct({})),
-      errors: Failure,
+      errors: {
+        ...Failure,
+        failed: portable(
+          Schema.Union([
+            Schema.Undefined,
+            Schema.Struct({ committed: Schema.Literal(true), accountVersion: optional(Schema.String) }),
+            Schema.Struct({ reason: Schema.Literal("account_mismatch") }),
+          ]),
+        ),
+      },
     },
     modes: {
       input: portable(Schema.Struct({})),

@@ -11,6 +11,7 @@ export const KNOWN_KEYS: ReadonlyArray<string> = [
   "default_agent",
   "update",
   "share",
+  "session_sync",
   "enterprise",
   "username",
   "permissions",
@@ -62,11 +63,13 @@ interface ExportMeta {
 }
 
 /** Build a JSON-serialisable export payload from a parsed config document, keeping only importable keys. */
-export function buildExport(cfg: Record<string, unknown>): Record<string, unknown> {
+export function buildExport(cfg: Record<string, unknown>, sessionSync: boolean | undefined): Record<string, unknown> {
   const meta: ExportMeta = { version: META_VERSION, exportedAt: new Date().toISOString() }
   const out: Record<string, unknown> = { _meta: meta }
   for (const key of KNOWN_KEYS) {
-    const value = cfg[key]
+    // The global sync preference can be inherited from a different file than the other exported settings.
+    const value = key === "session_sync" ? sessionSync ?? cfg[key] : cfg[key]
+    if (key === "session_sync" && typeof value !== "boolean") continue
     if (value === undefined || value === null) continue
     out[key] = value
   }
@@ -87,6 +90,7 @@ export function parseImport(json: string): ImportResult {
 
   if (typeof data !== "object" || data === null || Array.isArray(data)) return { ok: false, error: "invalidJson" }
   const obj = data as Record<string, unknown>
+  if ("session_sync" in obj && typeof obj.session_sync !== "boolean") return { ok: false, error: "invalidConfig" }
 
   let warning: ImportWarning | undefined
   const meta = obj._meta

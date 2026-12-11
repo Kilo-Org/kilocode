@@ -3754,5 +3754,53 @@
     "state": "dropped",
     "note": "Autocomplete (Codestral FIM, inline completions, chat autocomplete, settings and status bar) is removed from v2: Mistral retires Codestral on 31 Dec 2026, so the feature has no backend.",
     "by": "drop-autocomplete"
+  },
+  "module:packages/opencode/src/kilocode/session/title.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-cli/src/session-title.ts",
+    "note": "Ported as a Rung 2 host wrapper (`KiloSessionTitle.node` replacing `SessionTitle.node` in `packages/kilo-cli/src/host.ts`). Keeps upstream v2's immediate first-turn title generation and adds a one-time contextual refinement pass on `SessionEvent.Execution.Succeeded` once `shouldRefine` sees >= 3 real user turns or a short (< 200 char) first user message with a completed tool call. Delegates Pass 2 to upstream `SessionTitle.generate` (which builds the bounded Original request + Recent conversation prompt and CAS-renames), tracks the exact auto-generated title in KV so manual renames, explicit titles, child sessions, and manual regenerations are never overwritten, and cleans up KV state on `SessionEvent.Deleted`.",
+    "by": "session-title-refinement"
+  },
+  "module:packages/opencode/test/kilocode/session/title.test.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-cli/test/session-title.test.ts",
+    "note": "Ported to `packages/kilo-cli/test/session-title.test.ts`, covering `shouldRefine` (empty/synthetic turns, 1-2 short turns waiting, 3-turn threshold, short prompt + completed tool trigger, running/errored tool exclusion, substantial first prompt waiting for 3 turns) and end-to-end `KiloSessionTitle.node` behavior (initial -> single refinement pass, turn-1 tool refinement including late Pass 1 race, manual rename protection, explicit title and manual regeneration exclusion, child/foreign-location guards, and KV cleanup on delete).",
+    "by": "session-title-refinement"
+  },
+  "api:GET /kilocode/retention": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.status returns the effective policy, last result and active pass progress.",
+    "by": "session-retention"
+  },
+  "api:POST /kilocode/retention/run": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.run joins an ongoing pass; force bypasses spacing only.",
+    "by": "session-retention"
+  },
+  "api:POST /kilocode/retention/cancel": {
+    "state": "ported",
+    "v2": "packages/schema/src/kilocode/retention.ts",
+    "note": "kilocode.retention.cancel stops the pass between removals, preserving completed deletions.",
+    "by": "session-retention"
+  },
+  "module:packages/opencode/src/kilocode/session/retention.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/src/retention.ts",
+    "note": "The plugin owns tree selection, active protection, the persisted 23-hour gate, progress, cancellation and thresholded SQLite reclamation.",
+    "by": "session-retention"
+  },
+  "module:packages/kilo-vscode/src/services/task-cleanup/retention.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/src/retention.ts",
+    "note": "The backend owns the two-minute initial delay and daily timer. Clients share one last result in plugin storage.",
+    "by": "session-retention"
+  },
+  "module:packages/kilo-vscode/webview-ui/src/components/settings/cleanup.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-vscode/webview-ui/src/components/settings/CheckpointsTab.tsx",
+    "note": "The mounted settings tab polls the typed RPC directly and confirms, runs and stops cleanup without a host message relay.",
+    "by": "session-retention"
   }
 }

@@ -1,40 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createMarkdownStream, renderBlocksToHtml } from "../src/index"
 
-// kilocode_change start
-// These bounds compare one shape at two sizes instead of timing a fixed input: quadratic parsing needs about 16x the
-// work for a 4x input, linear parsing about 4x, and how loaded the host is does not change how much CPU the parser
-// burns. Each side is the fastest of several samples taken from a fresh heap: a busy host inflates the middle of the
-// distribution, so the minimum is the sample that still reflects the work, and a quadratic pass cannot hide behind it.
-const ratioLimit = 8
-
-/**
- * Fastest CPU time at the `to` size divided by the fastest CPU time at the `from` size.
- *
- * CPU time, not wall time: a loaded runner has this process off the CPU for most of a sample, which would make a
- * longer sample look worse than it is.
- *
- * Compare tables of the same shape so the input size grows without changing the nesting depth.
- */
-function growth(work: (scale: number) => void, from = 1, to = 4, samples = 5) {
-  const clock = () => {
-    const usage = process.cpuUsage()
-    return (usage.user + usage.system) / 1_000 // microseconds to milliseconds
-  }
-  const fastest = (scale: number) =>
-    Math.min(
-      ...Array.from({ length: samples }, () => {
-        Bun.gc(true) // without it a collection from the previous sample lands inside this one
-        const started = clock()
-        work(scale)
-        return clock() - started
-      }),
-    )
-  work(from) // warm the JIT and the module caches for both sizes before measuring
-  work(to)
-  return fastest(to) / Math.max(fastest(from), 1)
-}
-
+// kilocode_change start - patchmark: bound parsing work independently of runner timing
 /**
  * Characters a full parse reads through `charCodeAt`, which is how the block and inline parsers peek at the source.
  *
@@ -121,7 +88,7 @@ describe("slow-input linear-time bounds", () => {
     60_000,
   )
 
-  test("deeply nested blockquotes and lists stay linear", () => {
+  test("renders deeply nested blockquotes and scans only the active line as a list grows", () => {
     // Every block keeps the 200-deep nesting of the original case and the size grows by how many of them arrive, so
     // the bound measures the document size. Nesting 4x deeper is superlinear by nature: each nested container walks
     // the markers that remain, which measured 12x to 14x for a 4x depth.
@@ -148,41 +115,57 @@ describe("slow-input linear-time bounds", () => {
     // for 1,000 items and 5.2 s for 16,000, which no load-independent bound would separate from a scheduler stall.)
     const listStream = createMarkdownStream({ renderHtml: false })
     let scanned = 0
+    let length = 0
     for (let i = 0; i < 1_000; i++) {
-      scanned += listStream.append(`- item ${i} with **bold** and \`code\`\n`).charsScanned
+      const line = `- item ${i} with **bold** and \`code\`\n`
+      length += line.length
+      scanned += listStream.append(line).charsScanned
     }
     const done = listStream.finalize()
     scanned += done.charsScanned
     expect(done.blocks).toHaveLength(1)
-    // Measured 36.9 characters per 36-character item; the ceiling leaves room for the block marker and the scans a
-    // settled line re-reads, and still fails by orders of magnitude if appending rescans the whole list.
-    expect(scanned / 1_000).toBeLessThan(36 * 6)
+  
+    expect(scanned).toBeLessThanOrEqual(length * 2)
   })
 
-  test("huge GFM table stays linear", () => {
-    // 250 and 1,000 rows: 4x the table, while both fit under the heap size at which garbage collection starts to
-    // dominate the measurement (2,000 rows already cost 5-7x for 4x the input, which is the collector, not the parser).
-    const tableParse = (rows: number) => {
+  test("full GFM table bounds source scans and array slicing", () => {
+    for (const rows of [1_000, 4_000]) {
       const body = Array.from(
         { length: rows },
         (_, i) => `| cell ${i} | **bold ${i}** | \`code ${i}\` | [link](https://example.com/${i}) |\n`,
       ).join("")
-      const done = createMarkdownStream({ renderHtml: false }).update(
-        "| Col A | Col B | Col C | Col D |\n|---|---|---|---|\n" + body,
-        { streaming: false },
-      )
-      expect(done.blocks).toHaveLength(1)
-      expect(done.blocks[0]!.kind.type).toBe("table")
-      if (done.blocks[0]!.kind.type === "table") expect(done.blocks[0]!.kind.rows).toHaveLength(rows)
+      const source = "| Col A | Col B | Col C | Col D |\n|---|---|---|---|\n" + body
+      // Re-splitting earlier rows reads their characters again. Cloning the row array with slice()
+      // reads no characters, so charge the number of array slots copied as well.
+      let copied = 0
+      const reads = charsRead(() => {
+        const slice = Array.prototype.slice
+        Array.prototype.slice = function (...args) {
+          const result = slice.apply(this, args)
+          copied += result.length
+          return result
+        }
+        try {
+          const done = createMarkdownStream({ renderHtml: false }).update(source, { streaming: false })
+          expect(done.blocks).toHaveLength(1)
+          const kind = done.blocks[0]!.kind
+          expect(kind.type).toBe("table")
+          if (kind.type === "table") expect(kind.rows).toHaveLength(rows)
+        } finally {
+          Array.prototype.slice = slice
+        }
+      })
+      // At both sizes the parser reads about 1.8 characters per input character and slices one slot per row.
+      expect(reads).toBeLessThan(4 * source.length)
+      expect(copied).toBeLessThan(4 * rows)
     }
-    expect(growth(tableParse, 250, 1_000)).toBeLessThan(ratioLimit)
-  })
+  }, 60_000)
 
   test("a streamed table row scans only the active row", () => {
     // Work, not time. What must not grow is the text each append re-reads, so this bounds characters scanned per row;
     // the ready time of the same appends is superlinear today (33 ms for 1,000 rows and 5.2 s for 16,000), which no
     // load-independent bound would separate from a scheduler stall. It catches a rebuild that re-reads the rows; a
-    // rebuild that only copies state without re-reading text is not bounded by any assertion in this file.
+    // rebuild that only copies state without re-reading text is not bounded by this streaming assertion.
     const scannedPerRow = (rows: number) => {
       const stream = createMarkdownStream({ renderHtml: false })
       stream.append("| Col A | Col B | Col C | Col D |\n|---|---|---|---|\n")

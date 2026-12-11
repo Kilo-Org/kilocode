@@ -991,6 +991,11 @@ export const dict = {
   "settings.experimental.batch.description": "Enable batching of multiple tool calls",
   "settings.experimental.imageGeneration.title": "Image Generation",
   "settings.experimental.imageGeneration.description": "Enable AI image generation",
+  "settings.agentBehaviour.delegation.title": "Subagent delegation",
+  "settings.agentBehaviour.delegation.description": "When Kilo uses background agents. Auto is the default, and it never grants permissions or sets a worker limit.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Only when asked",
+  "settings.agentBehaviour.delegation.auto": "Auto",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Prefer parallel",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Share a board between a main session and its task subagents, including nested subagents. Use it for parallel solution attempts or complementary work, not every task.",
@@ -1282,6 +1287,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Keep sessions for (days)",
   "settings.autoCleanup.defaultRetention.description":
     "How long session history is kept before automatic cleanup deletes it.",
+  "settings.autoCleanup.defaultRetention.invalid": "Enter a whole number of days from 1 to {{max}}.",
   "settings.autoCleanup.lastRun.title": "Last cleanup",
   "settings.autoCleanup.lastRun.never": "Never run",
   "settings.autoCleanup.result":
@@ -1402,6 +1408,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Show Token Throughput",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatic session recaps",
+  "settings.display.sessionRecap.description": "Show a recap when you return to a session after being away.",
   "settings.display.autoApprovalReason.title": "Show Auto-Approval Reason",
   "settings.display.autoApprovalReason.description":
     "Show why a tool call was auto-approved, such as a matching permission rule or an agent default.",
@@ -1436,6 +1444,9 @@ export const dict = {
 
   "profile.personalAccount": "Personal Account",
   "profile.switchingAccount": "Switching account…",
+  "profile.account.unselected": "Select an account",
+  "profile.organization.failed": "Couldn't switch your Kilo account.",
+  "profile.organization.waiting": "Waiting for browser approval…",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { getErrorMessage } from "./errors"
 import type { ProjectContext } from "./project/context"
 import type { AgentManagerInMessage } from "./types"
 import { sanitizeBranchName, versionedName } from "./branch-name"
@@ -28,7 +30,7 @@ export async function createMultiVersion(
   ctx: ProjectContext,
   host: MultiVersionHost,
   msg: Extract<AgentManagerInMessage, { type: "agentManager.createMultiVersion" }>,
-): Promise<null> {
+): Promise<void> {
   const text = msg.text?.trim() || undefined
 
   const worktreeName = msg.name?.trim() || undefined
@@ -36,69 +38,102 @@ export async function createMultiVersion(
   const files = msg.files
   const baseBranch = msg.baseBranch
   const branchName = msg.branchName || undefined
+  const requestId = msg.requestId
 
   const fallback = msg.providerID && msg.modelID ? { providerID: msg.providerID, modelID: msg.modelID } : undefined
   const resolved = resolveVersionModels(msg.modelAllocations, fallback, Number(msg.versions) || 1)
   const { models, versions, providerID, modelID } = resolved
 
   // Generate a shared group ID for multi-version worktrees
-  const groupId = versions > 1 ? `grp-${Date.now()}` : undefined
+  const groupId = versions > 1 ? `grp-${randomUUID()}` : undefined
 
   host.log(
     `Creating ${versions} worktrees${models.length > 0 ? " (model comparison)" : ""}${text ? ` for: ${text.slice(0, 60)}` : ""}${groupId ? ` (group=${groupId})` : ""}`,
   )
-
-  // Notify webview that multi-version creation has started
-  host.post({
-    type: "agentManager.multiVersionProgress",
-    projectId: ctx.id,
-    status: "creating",
-    total: versions,
-    completed: 0,
-    groupId,
-  })
 
   // Phase 1: finish every shared-repository Git mutation before setup scripts
   // or agents can run their own Git commands in the new worktrees.
   const created: CreatedVersion[] = []
   const failures: WorktreeCreationFailure[] = []
 
-  const specs = Array.from({ length: versions }, (_, index) => ({
-    index,
-    versions,
+  const specs = Array.from({ length: versions }, (_, index) => {
+    const version = versionedName(branchName || worktreeName, index, versions)
+    // Display names retain automatic slugging; explicit Git branches stay literal.
+    const branch = branchName ? version.branch : sanitizeBranchName(version.branch ?? "") || undefined
+    return {
+      checkoutId: randomUUID(),
+      index,
+      versions,
+      groupId,
+      baseBranch,
+      branchName,
+      worktreeName,
+      branch,
+      name: version.branch,
+      label: version.label,
+      requestId,
+      models,
+      providerID,
+      modelID,
+    }
+  })
+
+  // Notify webview that multi-version creation has started and reserve every slot in one message.
+  host.post({
+    type: "agentManager.multiVersionProgress",
+    projectId: ctx.id,
+    requestId,
+    status: "creating",
+    total: versions,
+    completed: 0,
     groupId,
-    baseBranch,
-    branchName,
-    worktreeName,
-    models,
-    providerID,
-    modelID,
-  }))
-  const prepared: PreparedVersion[] = []
-  for (const spec of specs) {
-    const version = await prepareVersion(host, spec, failures)
-    if (version) prepared.push(version)
+    pending: specs.map((spec) => ({
+      checkoutId: spec.checkoutId,
+      branch: spec.branch,
+      label: spec.label ?? spec.name,
+    })),
+  })
+  const failed = (spec: VersionSpec, error: unknown, worktreeId?: string) => {
+    const message = getErrorMessage(error)
+    host.log(`Version ${spec.index + 1} failed:`, error)
+    host.post({
+      type: "agentManager.worktreeSetup", status: "error", projectId: ctx.id,
+      requestId, groupId, checkoutId: spec.checkoutId, worktreeId, message,
+    })
   }
+
+  // Only the first worktree that becomes ready in a multi-version run is eligible to take focus;
+  // versions 2..N stay in the background so the view never bounces across them.
+  let foregroundClaimed = false
 
   // Phase 2: Git creation is complete, so independent setup/session pipelines
   // can overlap without racing the shared worktree metadata mutation.
   const provision = async (version: PreparedVersion) => {
-    const ready = await provisionVersion(ctx, host, version, (session) =>
-      sendInitialPrompt(
-        host,
-        ctx.id,
-        session,
-        models,
-        { providerID, modelID },
-        {
-          text,
-          command: msg.command,
-          arguments: msg.arguments,
-          agent,
-          variant: msg.variant,
-          files,
-        },
-      ),
+    const ready = await provisionVersion(
+      ctx,
+      host,
+      version,
+      () => {
+        if (foregroundClaimed) return true
+        foregroundClaimed = true
+        return false
+      },
+      (session) =>
+        sendInitialPrompt(
+          host,
+          ctx.id,
+          session,
+          models,
+          { providerID, modelID },
+          {
+            text,
+            command: msg.command,
+            arguments: msg.arguments,
+            agent,
+            variant: msg.variant,
+            files,
+          },
+        ),
     )
     if (!ready) return
     created.push(ready)
@@ -113,18 +148,27 @@ export async function createMultiVersion(
     })
   }
 
-  const gate = new Semaphore(PROVISION_CONCURRENCY)
-  await Promise.all(prepared.map((version) => gate.run(() => provision(version))))
-
-  // Notify completion
-  host.post({
-    type: "agentManager.multiVersionProgress",
-    projectId: ctx.id,
-    status: "done",
-    total: versions,
-    completed: created.length,
-    groupId,
-  })
+  try {
+    const prepared = await prepareVersions(host, specs, failures, failed)
+    const gate = new Semaphore(PROVISION_CONCURRENCY)
+    const results = await Promise.allSettled(prepared.map((version) => gate.run(() => provision(version))))
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        const version = prepared[index]!
+        failed(version.spec, result.reason, version.wt.worktree.id)
+      }
+    })
+  } finally {
+    host.post({
+      type: "agentManager.multiVersionProgress",
+      projectId: ctx.id,
+      requestId,
+      status: "done",
+      total: versions,
+      completed: created.length,
+      groupId,
+    })
+  }
 
   if (created.length === 0) {
     const failure = failures.find((item) => item.code === "no_commits")
@@ -132,16 +176,20 @@ export async function createMultiVersion(
   }
 
   host.log(`Multi-version creation complete: ${created.length}/${versions} versions`)
-  return null
 }
 
 interface VersionSpec {
+  checkoutId: string
   index: number
   versions: number
   groupId: string | undefined
   baseBranch: string | undefined
   branchName: string | undefined
   worktreeName: string | undefined
+  branch: string | undefined
+  name: string | undefined
+  label: string | undefined
+  requestId: string | undefined
   models: ReturnType<typeof resolveVersionModels>["models"]
   providerID: string | undefined
   modelID: string | undefined
@@ -152,6 +200,25 @@ interface PreparedVersion {
   wt: NonNullable<Awaited<ReturnType<MultiVersionHost["createOnDisk"]>>>
 }
 
+/** Prepare Git checkouts serially; one failed checkout must not discard the others. */
+async function prepareVersions(
+  host: MultiVersionHost,
+  specs: VersionSpec[],
+  failures: WorktreeCreationFailure[],
+  failed: (spec: VersionSpec, error: unknown) => void,
+) {
+  const prepared: PreparedVersion[] = []
+  for (const spec of specs) {
+    try {
+      const version = await prepareVersion(host, spec, failures)
+      if (version) prepared.push(version)
+    } catch (error) {
+      failed(spec, error)
+    }
+  }
+  return prepared
+}
+
 /** Create one version's worktree while the shared-repository Git barrier is active. */
 async function prepareVersion(
   host: MultiVersionHost,
@@ -160,15 +227,14 @@ async function prepareVersion(
 ): Promise<PreparedVersion | null> {
   host.log(`Creating worktree ${spec.index + 1}/${spec.versions}`)
 
-  const version = versionedName(spec.branchName || spec.worktreeName, spec.index, spec.versions)
-  // Display names retain automatic slugging; explicit Git branches stay literal.
-  const branch = spec.branchName ? version.branch : sanitizeBranchName(version.branch ?? "") || undefined
   const wt = await host.createOnDisk({
+    checkoutId: spec.checkoutId,
+    requestId: spec.requestId,
     groupId: spec.groupId,
     baseBranch: spec.baseBranch,
-    branchName: branch,
-    name: version.branch,
-    label: version.label,
+    branchName: spec.branch,
+    name: spec.name,
+    label: spec.label,
     onError: (failure) => failures.push(failure),
   })
   if (!wt) {
@@ -183,6 +249,7 @@ async function provisionVersion(
   ctx: ProjectContext,
   host: MultiVersionHost,
   prepared: PreparedVersion,
+  isBackground: () => boolean,
   initial: (created: CreatedVersion) => void,
 ): Promise<CreatedVersion | null> {
   const { spec, wt } = prepared
@@ -201,7 +268,7 @@ async function provisionVersion(
       await host.runSetup(wt.result.path, wt.result.branch, wt.worktree.id, early)
       timing.mark("setup")
     },
-    () => host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model),
+    () => host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model, spec.requestId, spec.groupId),
   )
   const { session, ready, done } = provisioned
   if (!session) {
@@ -239,7 +306,7 @@ async function provisionVersion(
   timing.mark("state")
 
   host.register(session.id, wt.result.path)
-  host.notifyReady(session.id, wt.result, wt.worktree.id)
+  host.notifyReady(session.id, wt.result, wt.worktree.id, isBackground(), spec.requestId)
   timing.mark("ready")
 
   // Set the per-version model immediately so the UI selector reflects

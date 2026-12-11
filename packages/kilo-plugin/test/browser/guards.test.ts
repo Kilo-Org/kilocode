@@ -237,6 +237,7 @@ async function boot(options: { permission?: unknown; events?: unknown } = {}) {
             agent: "code" as never,
             messageID: "msg_guards" as never,
             id: "call_guards" as never,
+            tool: { call: () => Effect.die("Unexpected nested tool call") },
             progress: () => Effect.void,
           }),
       ),

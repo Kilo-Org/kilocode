@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { keyring as linuxKeyring, selectCustody } from "../src/account/keyring"
 import { Database } from "bun:sqlite"
 import { execFileSync } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -533,3 +534,79 @@ test("does not leave an unpublished file when the credential write fails after o
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention and fails cleanly at the deadline", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "kilo-account-lock-retry-"))
+  const dir = join(parent, "account")
+  const keys = memoryKeyring()
+  try {
+    const grant = grantFor()
+    await withAccountStore(dir, "development", (store) => store.write({ phase: "active", grant }), keys.factory)
+    const blocker = new Database(join(dir, "development.lock.sqlite"))
+    try {
+      let released = false
+      blocker.run("BEGIN IMMEDIATE")
+      // Real SQLite BEGIN IMMEDIATE contention across two connections requires real elapsed time for the async retry loop.
+      const timer = setTimeout(() => {
+        released = true
+        blocker.run("COMMIT")
+      }, 120)
+      try {
+        const read = await withAccountStore(
+          dir,
+          "development",
+          (store) => {
+            expect(released).toBe(true)
+            return store.read()
+          },
+          keys.factory,
+        )
+        expect(read).toEqual({ phase: "active", grant })
+      } finally {
+        clearTimeout(timer)
+      }
+      blocker.run("BEGIN IMMEDIATE")
+      await expect(
+        withAccountStore(dir, "development", (store) => store.read(), keys.factory, undefined, undefined, 60),
+      ).rejects.toThrow("Another Kilo account operation is running")
+    } finally {
+      try {
+        blocker.run("ROLLBACK")
+      } catch {
+        // Already committed or rolled back above.
+      }
+      blocker.close()
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "linux")(
+  "selectCustody honors KILO_ACCOUNT_BACKEND=file on Linux even with an unreachable session bus",
+  async () => {
+    const priorBackend = process.env.KILO_ACCOUNT_BACKEND
+    const priorDbus = process.env.DBUS_SESSION_BUS_ADDRESS
+    const priorRuntime = process.env.XDG_RUNTIME_DIR
+    try {
+      // An unreachable unix bus makes unpatched selectCustody() fail during D-Bus probing, proving the override runs.
+      process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/nonexistent/kilo-test-bus"
+      delete process.env.KILO_ACCOUNT_BACKEND
+      await expect(selectCustody("development")).rejects.toThrow(/KILO_ACCOUNT_BACKEND=file/)
+
+      process.env.KILO_ACCOUNT_BACKEND = "file"
+      expect(await selectCustody("development")).toBe("file")
+
+      delete process.env.DBUS_SESSION_BUS_ADDRESS
+      delete process.env.XDG_RUNTIME_DIR
+      await expect(linuxKeyring("development", "fixture").read()).rejects.toThrow(/kilo2 account logout.*KILO_ACCOUNT_BACKEND=file/)
+    } finally {
+      if (priorBackend === undefined) delete process.env.KILO_ACCOUNT_BACKEND
+      else process.env.KILO_ACCOUNT_BACKEND = priorBackend
+      if (priorDbus === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS
+      else process.env.DBUS_SESSION_BUS_ADDRESS = priorDbus
+      if (priorRuntime === undefined) delete process.env.XDG_RUNTIME_DIR
+      else process.env.XDG_RUNTIME_DIR = priorRuntime
+    }
+  },
+)

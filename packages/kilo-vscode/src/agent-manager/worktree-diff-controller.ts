@@ -7,9 +7,11 @@ import type { DiffSource } from "../diff/sources/types"
 import type { DiffSourceCatalog } from "../diff/sources/catalog"
 import type { ApplyConflict, GitOps } from "./GitOps"
 import { shouldStopDiffPolling } from "./delete-worktree"
-import { remoteRef, type ManagedSession, type WorktreeStateManager } from "./WorktreeStateManager"
+import type { ManagedSession, WorktreeStateManager } from "./WorktreeStateManager"
+import { comparisonBase, remoteRef } from "./worktree-base"
 import { parseDiffId, scopeToSourceId } from "./diff-scope"
 import type { AgentManagerOutMessage, WorktreeDiffEntry } from "./types"
+import { watchWorktreeDiff } from "./worktree-diff-watch"
 
 const LOCAL_DIFF_ID = "local" as const
 
@@ -36,12 +38,13 @@ export class WorktreeDiffController {
   private readonly controller: SourceController
   private target: Target | undefined
   private applying: string | undefined
-  /** Intended watch mode for the active context; isPolling lags the initial fetch. */
+  /** Intended watch mode, including while resolving or hidden. */
   private poll = false
+  private id: string | undefined
   private owner: string | undefined
   private generation = 0
-  /** Ephemeral per-context base override, keyed by context id. */
-  private baseOverrides = new Map<string, string>()
+  private watcher: AbortController | undefined
+  private localBase: string | undefined
 
   /** Directory of the active diff source: its session's worktree, or the context worktree. */
   public activeDirectory(): string | undefined {
@@ -57,7 +60,10 @@ export class WorktreeDiffController {
     return (ctx === LOCAL_DIFF_ID ? undefined : state?.getWorktree(ctx)?.path) ?? this.ctx.getRoot()
   }
 
-  constructor(private readonly ctx: WorktreeDiffControllerContext) {
+  constructor(
+    private readonly ctx: WorktreeDiffControllerContext,
+    private readonly watch = watchWorktreeDiff,
+  ) {
     this.controller = new SourceController(
       (id, ctx) => this.source(id, ctx),
       () => [],
@@ -153,7 +159,7 @@ export class WorktreeDiffController {
 
     try {
       this.postApplyResult(worktreeId, "checking", "Checking for conflicts...")
-      const patch = await this.ctx.git.buildWorktreePatch(worktree.path, remoteRef(worktree), files)
+      const patch = await this.ctx.git.buildWorktreePatch(worktree.path, comparisonBase(worktree), files)
 
       if (!patch.trim()) {
         this.postApplyResult(worktreeId, "success", "No changes to apply")
@@ -200,17 +206,16 @@ export class WorktreeDiffController {
       await this.activate(id, false, true)
       return
     }
-    this.target = undefined
     await this.controller.refresh()
   }
 
   public async requestFile(id: string, file: string): Promise<void> {
-    if (!file || this.controller.currentId !== id) return
+    if (!file || this.controller.currentId !== id || this.owner !== this.ctx.projectId?.()) return
     await this.controller.requestFile(file)
   }
 
   public start(id: string): void {
-    if (this.controller.isPolling && this.controller.currentId === id && this.owner === this.ctx.projectId?.()) return
+    if (this.controller.isPolling && this.id === id && this.owner === this.ctx.projectId?.()) return
     this.ctx.log(`Starting diff polling for ${id}`)
     void this.activate(id, true, true)
   }
@@ -222,23 +227,26 @@ export class WorktreeDiffController {
   public stop(): void {
     this.generation++
     this.controller.stop()
+    this.watcher?.abort()
+    this.watcher = undefined
     this.target = undefined
     this.poll = false
+    this.id = undefined
     this.owner = undefined
   }
 
   /**
-   * Set or clear an ephemeral base override for a context (worktree or local),
+   * Set or clear the comparison base for a context (worktree or local),
    * then re-activate the current source so it refetches against the new base.
    * Passing undefined clears the override and falls back to the recorded parent.
    */
   public async setBase(id: string, branch: string | undefined): Promise<void> {
     const { ctx } = parseDiffId(id)
-    if (branch) this.baseOverrides.set(ctx, branch)
-    else this.baseOverrides.delete(ctx)
+    if (ctx === LOCAL_DIFF_ID) this.localBase = branch
+    else this.ctx.getState()?.setDiffBase(ctx, branch)
     // Nothing to rebuild when the context isn't active; the override is
     // picked up the next time start()/request() resolves it.
-    if (this.controller.currentId !== id) return
+    if (this.id !== id || this.owner !== this.ctx.projectId?.()) return
     // Route through activate() so the base is re-resolved and pushed via
     // setContext() — SourceController.reactivate() alone would rebuild the
     // source against the stale context captured by the last activate(). The
@@ -251,23 +259,29 @@ export class WorktreeDiffController {
   public async branches(id: string) {
     await this.ready("stateReady rejected, continuing diff branches resolve:")
     const { ctx } = parseDiffId(id)
-    const target = await this.resolve(ctx)
-    if (!target) return undefined
-    return await this.ctx.catalog.listWorkspaceBranches(this.baseOverrides.get(ctx), target.directory)
+    if (ctx === LOCAL_DIFF_ID) return this.ctx.catalog.listWorkspaceBranches(this.localBase, this.ctx.getRoot())
+    const wt = this.ctx.getState()?.getWorktree(ctx)
+    if (wt) return this.ctx.catalog.listWorkspaceBranches(wt.diffBase, wt.path, remoteRef(wt))
   }
 
   private async activate(id: string, poll: boolean, fetch: boolean): Promise<void> {
-    const generation = ++this.generation
-    this.target = undefined
+    this.stop()
+    const generation = this.generation
     this.poll = poll
+    this.id = id
     const owner = this.ctx.projectId?.()
     this.owner = owner
+    const current = () => this.generation === generation && this.ctx.projectId?.() === owner
     await this.ready("stateReady rejected, continuing diff activate:")
-    if (this.generation !== generation || this.owner !== owner || this.ctx.projectId?.() !== owner) return
-    const { ctx } = parseDiffId(id)
+    if (!current()) return
+    const { ctx, scope } = parseDiffId(id)
     const resolved = await this.resolve(ctx)
-    if (this.generation !== generation || this.owner !== owner || this.ctx.projectId?.() !== owner) return
+    if (!current()) return
     this.target = resolved ? { sessionId: id, ...resolved } : undefined
+    // Index scopes do not need a comparison branch (e.g. on detached HEAD).
+    const dir =
+      resolved?.directory ??
+      (ctx === LOCAL_DIFF_ID && (scope === "staged" || scope === "unstaged") ? this.ctx.getRoot() : undefined)
     // Clear any stale source notice up front; sources only push a notice when
     // one is active, so a swap away from a noticing source must reset it.
     this.ctx.post({
@@ -278,8 +292,8 @@ export class WorktreeDiffController {
     })
     this.controller.setContext({
       workspaceRoot: this.ctx.getRoot(),
-      dir: resolved?.directory,
-      // The resolved base already bakes in any ephemeral override (see
+      dir,
+      // The resolved base already bakes in any comparison override (see
       // resolve()), so pass it as the explicit base and leave
       // baseBranchOverride unset to avoid double resolution.
       baseBranch: resolved?.baseBranch,
@@ -290,7 +304,20 @@ export class WorktreeDiffController {
       git: this.ctx.git,
       log: (...args) => this.ctx.log(...args),
     })
-    await this.controller.activate(id, { poll, fetch })
+    const active = this.controller.activate(id, { poll, fetch })
+    if (poll && dir && scope !== "session" && scope !== "turn") {
+      this.watcher = new AbortController()
+      void this.watch(
+        this.ctx.git,
+        dir,
+        this.watcher.signal,
+        () => {
+          if (current()) void this.controller.invalidate()
+        },
+        this.ctx.log,
+      ).catch((error) => this.ctx.log("Unable to watch diff; using polling", error))
+    }
+    await active
   }
 
   private async resolve(ctxId: string): Promise<{ directory: string; baseBranch: string } | undefined> {
@@ -308,14 +335,13 @@ export class WorktreeDiffController {
       this.ctx.log(`resolveDiffTarget: worktree ${ctxId} not found`)
       return undefined
     }
-    const base = this.baseOverrides.get(ctxId) ?? remoteRef(worktree)
-    return { directory: worktree.path, baseBranch: base }
+    return { directory: worktree.path, baseBranch: comparisonBase(worktree) }
   }
 
   private async resolveLocal(): Promise<{ directory: string; baseBranch: string } | undefined> {
     const root = this.ctx.getRoot()
     if (!root) return undefined
-    const override = this.baseOverrides.get(LOCAL_DIFF_ID)
+    const override = this.localBase
     if (override) {
       return { directory: root, baseBranch: override }
     }

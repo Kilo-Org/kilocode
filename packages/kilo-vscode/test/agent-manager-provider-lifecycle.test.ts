@@ -19,8 +19,12 @@ import {
 } from "../src/agent-manager/provider-lifecycle"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 import { WorktreeManager } from "../src/agent-manager/WorktreeManager"
+import { createMultiVersion } from "../src/agent-manager/provider-multi-version"
+import type { AgentManagerOutMessage } from "../src/agent-manager/types"
 import { fileSessionLocally } from "../src/agent-manager/route-session"
 import { restoreWorktrees } from "../src/agent-manager/state-recovery"
+import { launchWorktree, setWorktreeLaunch } from "../src/agent-manager/worktree-launch"
+import type { WorktreeLaunch } from "../src/shared/worktree-launch"
 import { command, start, stop } from "../src/server"
 
 describe("Agent Manager worktree lifecycle", () => {
@@ -122,6 +126,62 @@ describe("Agent Manager worktree lifecycle", () => {
   })
 
   const deleteWorktree = async () => deleteLifecycleWorktree(ctx, host, state.getWorktrees()[0]!.id)
+  const checkout = () => {
+    const worktree = state.getWorktrees()[0]!
+    return {
+      worktree,
+      result: { branch: worktree.branch, path: worktree.path, parentBranch: worktree.parentBranch, startPointSource: "local-branch" as const },
+    }
+  }
+
+  it("reserves all checkouts before touching Git and completes only after surviving versions settle", async () => {
+    const requestId = "am:wave"
+    const messages: AgentManagerOutMessage[] = []
+    const checkouts: string[] = []
+    const sessions: Array<[string, string | undefined, string | undefined]> = []
+    const ready: Array<[string, boolean | undefined, string | undefined]> = []
+    const firstReady = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    host.post = (message) => messages.push(message)
+    host.createOnDisk = async (opts) => {
+      expect(messages[0]).toMatchObject({ status: "creating", total: 4, completed: 0, requestId })
+      expect(opts?.requestId).toBe(requestId)
+      checkouts.push(opts!.checkoutId!)
+      const branch = opts!.branchName!
+      if (branch === "run") throw new Error("checkout failed")
+      const result = { branch, path: path.join(root, branch), parentBranch: "main", startPointSource: "local-branch" as const }
+      return { result, worktree: state.addWorktree({ ...result, groupId: opts!.groupId }) }
+    }
+    host.createSession = async (_dir, branch, _id, _timing, _model, request, group) => {
+      sessions.push([branch, request, group])
+      if (branch === "run_v2") throw new Error("session failed")
+      if (branch === "run_v3") await release.promise
+      return { id: branch } as never
+    }
+    host.notifyReady = (id, _result, _wt, background, request) => {
+      ready.push([id, background, request])
+      firstReady.resolve()
+    }
+    const run = createMultiVersion(ctx, { ...host, promptName: () => {}, error: () => {} },
+      { type: "agentManager.createMultiVersion", branchName: "run", requestId, versions: 4 })
+    try {
+      await firstReady.promise
+      expect(messages.some((msg) => msg.type === "agentManager.multiVersionProgress" && msg.status === "done")).toBe(false)
+    } finally {
+      release.resolve()
+      await run
+    }
+    const start = messages[0]!
+    if (start.type !== "agentManager.multiVersionProgress") throw new Error("missing reservations")
+    expect(new Set(checkouts).size).toBe(4)
+    expect(start.pending?.map((row) => row.checkoutId)).toEqual(checkouts)
+    expect(start.groupId).toBeDefined()
+    expect(sessions).toEqual(["run_v2", "run_v3", "run_v4"].map((branch) => [branch, requestId, start.groupId]))
+    expect(ready).toEqual([["run_v4", false, requestId], ["run_v3", true, requestId]])
+    const errors = messages.filter((msg) => msg.type === "agentManager.worktreeSetup" && msg.status === "error")
+    expect(errors).toMatchObject(checkouts.slice(0, 2).map((checkoutId) => ({ checkoutId, requestId, groupId: start.groupId })))
+    expect(messages.at(-1)).toMatchObject({ status: "done", completed: 2, total: 4, requestId, groupId: start.groupId })
+  })
 
   it("does not create the session until the setup script finishes", async () => {
     await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
@@ -146,6 +206,122 @@ describe("Agent Manager worktree lifecycle", () => {
     const result = await pending
     expect(calls).toEqual(["setup:start", "setup:end", "session"])
     expect(result?.session.id).toBe("created")
+  })
+
+  it("sets up the checkout before opening one main shell and uses the saved toggle for Quick Create", async () => {
+    const wt = state.getWorktrees()[0]!
+    const gate = Promise.withResolvers<string | undefined>()
+    const opening = Promise.withResolvers<void>()
+    let launch: WorktreeLaunch = "agent"
+    const posted: unknown[] = []
+    const storage = {
+      getWorktreeLaunch: () => launch,
+      saveWorktreeLaunch: mock(async (value: WorktreeLaunch) => {
+        launch = value
+      }),
+    }
+    await setWorktreeLaunch({ host: storage, post: (msg) => posted.push(msg), log: host.log }, "terminal", 1)
+    expect(storage.getWorktreeLaunch()).toBe("terminal")
+    expect(posted).toEqual([{ type: "agentManager.worktreeLaunch", launch: "terminal", seq: 1 }])
+
+    host.createOnDisk = async (options) => {
+      expect(options).toMatchObject({ branchName: "feature", baseBranch: "main", label: "Feature" })
+      return checkout()
+    }
+    host.runSetup = async (dir, branch, id) => {
+      expect([dir, branch, id]).toEqual([wt.path, wt.branch, wt.id])
+      calls.push("setup")
+    }
+    host.createSession = async () => {
+      throw new Error("Terminal launch must not create chat")
+    }
+    const create = mock(async (id, placement, worktreeId) => {
+      expect([placement, worktreeId]).toEqual(["tab", wt.id])
+      expect(id).toStartWith("terminal:")
+      calls.push("shell")
+      opening.resolve()
+      return gate.promise
+    })
+    const pending = launchWorktree(
+      ctx,
+      host,
+      storage,
+      { create },
+      { launch: "terminal", name: "Feature", baseBranch: "main" },
+    )
+    await opening.promise
+    expect(calls).toEqual(["setup", "shell"])
+    gate.resolve("terminal:one")
+    await pending
+    expect(calls.at(-1)).toBe("post:agentManager.worktreeSetup")
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(state.getSessions()).toEqual([])
+
+    // Quick Create (no explicit launch) reads the current saved toggle.
+    host.createOnDisk = async () => checkout()
+    await launchWorktree(ctx, host, storage, { create }, {})
+    expect(create).toHaveBeenCalledTimes(2)
+
+    // Toggling back to Agent session persists immediately and switches Quick Create back to chat.
+    await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
+    await setWorktreeLaunch({ host: storage, post: (msg) => posted.push(msg), log: host.log }, "agent", 2)
+    expect(storage.getWorktreeLaunch()).toBe("agent")
+    expect(posted.at(-1)).toEqual({ type: "agentManager.worktreeLaunch", launch: "agent", seq: 2 })
+    host.createSession = async () => ({ id: "ses_quick" }) as never
+    await launchWorktree(ctx, host, storage, { create }, {})
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(state.getSessions().map((session) => session.id)).toEqual(["ses_quick"])
+  })
+
+  it("does not overwrite a newer toggle when an in-flight terminal launch finishes", async () => {
+    host.createOnDisk = async () => checkout()
+    const opening = Promise.withResolvers<void>()
+    const terminal = Promise.withResolvers<string>()
+    let launch: WorktreeLaunch = "terminal"
+    const storage = {
+      getWorktreeLaunch: () => launch,
+      saveWorktreeLaunch: mock(async (value: WorktreeLaunch) => {
+        launch = value
+      }),
+    }
+    const pending = launchWorktree(
+      ctx,
+      host,
+      storage,
+      {
+        create: () => {
+          opening.resolve()
+          return terminal.promise
+        },
+      },
+      { launch: "terminal" },
+    )
+    await opening.promise
+    await setWorktreeLaunch({ host: storage, post: () => {}, log: host.log }, "agent", 1)
+    terminal.resolve("terminal:late")
+    await pending
+    expect(storage.getWorktreeLaunch()).toBe("agent")
+    expect(storage.saveWorktreeLaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the saved mode alone on Git, setup, and shell failure", async () => {
+    const saveWorktreeLaunch = mock(async () => {})
+    const create = mock(async () => undefined)
+    const storage = { saveWorktreeLaunch }
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).not.toHaveBeenCalled()
+
+    host.createOnDisk = async () => checkout()
+    host.runSetup = async () => {
+      throw new Error("setup failed")
+    }
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).not.toHaveBeenCalled()
+
+    host.runSetup = async () => undefined
+    await launchWorktree(ctx, host, storage, { create }, { launch: "terminal" })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(saveWorktreeLaunch).not.toHaveBeenCalled()
   })
 
   it("removes and persists a missing stale entry even when backend terminal cleanup fails", async () => {
@@ -767,7 +943,10 @@ describe("Agent Manager worktree lifecycle", () => {
 
   it("keeps the requested worktree for a session in a directory outside the project", async () => {
     const id = state.getWorktrees()[0]!.id
-    client.session.get.mockResolvedValue({ id: "outside", location: { directory: path.join(os.tmpdir(), "elsewhere") } })
+    client.session.get.mockResolvedValue({
+      id: "outside",
+      location: { directory: path.join(os.tmpdir(), "elsewhere") },
+    })
 
     await addSessionToLifecycleWorktree(ctx, host, id, "outside")
 

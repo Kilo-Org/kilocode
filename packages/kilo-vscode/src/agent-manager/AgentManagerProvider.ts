@@ -4,11 +4,14 @@ import type { OpenCodeClient, OpenCodeEvent, SessionInfo } from "@opencode/clien
 import type { WebviewPanel } from "vscode"
 import type { AgentManagerConnection } from "./connection"
 import { located } from "./connection"
+import { isRestrictedRoot } from "./home-workspace"
 import { createHostAutoApprove, onHostAutoApproveChange } from "./provider-auto-approve"
 import { WorktreeManager } from "./WorktreeManager"
 import { WorktreeStateManager, type Worktree } from "./WorktreeStateManager"
 import { GitOps } from "./GitOps"
 import type { GitExecutable } from "../util/git-executable"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import { launchWorktree } from "./worktree-launch"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { AgentManagerOutMessage, AgentManagerInMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -25,10 +28,10 @@ import {
   type CreateWorktreeOnDiskOptions,
   type CreateWorktreeOnDiskResult,
 } from "./worktree-create"
+import { worktreeReady } from "../shared/worktree-setup"
 import {
   addSessionToLifecycleWorktree,
   closeLifecycleSession,
-  createLifecycleWorktree,
   deleteLifecycleWorktree,
   promoteLifecycleSession,
   removeStaleLifecycleWorktree,
@@ -64,7 +67,7 @@ import { sendDiffBranches as postDiffBranches } from "./project/diff-branches"
 import { pruneSubagents, sessionMissing } from "./prune-subagents"
 import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
-import { buildKeybindingMap } from "./format-keybinding"
+import { keybindingsMessage } from "./format-keybinding"
 import { documentExists, readDocument } from "../documents/document-reader"
 import { resolveImageDirectory } from "./save-image-directory"
 import {
@@ -182,6 +185,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       post: (message) => this.postToWebview(message),
       closed: (terminalId) => this.relay.closeTerminal(terminalId),
       getTerminalFont: () => readTerminalFont(),
+      storage: host.terminals,
     })
     this.relay = new PtyRelay({
       connection: this.connection,
@@ -526,7 +530,6 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       this.visibleSession = null
       this.connection.view([])
       this.panel = undefined
-      void this.terminalRouter.dispose()
       this.relay.reset()
     })
     this.postCaffeination()
@@ -547,10 +550,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
 
   public async initializeState(): Promise<void> {
     const ctx = this.contexts.active()
-    if (!ctx) {
-      this.pushEmptyState()
-      return
-    }
+    if (!ctx || isRestrictedRoot(ctx.root)) return this.pushEmptyState()
     const state = ctx.stateManager()
     const init = await initContextState(ctx, (...args) => this.log(...args), { onLoaded: () => this.contexts.active()?.id === ctx.id && pushState(this.stateHost(), ctx, { early: true }) })
     if (!init.ok) {
@@ -577,6 +577,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   }
 
   public initExpanded(ctx: ProjectContext): void {
+    if (isRestrictedRoot(ctx.root)) return
     void initContextState(ctx, (...args) => this.log(...args))
       .then((result) => {
         if (!result.current) return
@@ -719,6 +720,8 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     model?: { providerID: string; modelID: string; variant?: string },
     agent?: string,
     boot?: CreationBoot,
+    requestId?: string,
+    groupId?: string,
   ): Promise<SessionInfo | null> {
     return createSessionInWorktree(
       this as unknown as ProviderSessionHost,
@@ -729,28 +732,24 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       model,
       agent,
       boot,
+      requestId,
+      groupId,
     )
   }
 
   public async acquirePtyCleanup(directory: string): Promise<() => void> {
-    return acquirePtyCleanup(directory, {
-      terminals: this.terminalRouter,
-      scripts: this.scripts.manager,
-      connection: this.connection,
-    })
+    return acquirePtyCleanup(directory, { terminals: this.terminalRouter, scripts: this.scripts.manager, connection: this.connection })
   }
 
-  public notifyWorktreeReady(sessionId: string, result: CreateWorktreeResult, worktreeId?: string): void {
+  public notifyWorktreeReady(
+    sessionId: string,
+    result: CreateWorktreeResult,
+    worktreeId?: string,
+    background?: boolean,
+    requestId?: string,
+  ): void {
     this.pushState()
-    this.postToWebview({
-      type: "agentManager.worktreeSetup",
-      projectId: this.context?.id,
-      status: "ready",
-      message: "Worktree ready",
-      sessionId,
-      branch: result.branch,
-      worktreeId,
-    })
+    this.postToWebview(worktreeReady(this.context?.id, sessionId, result.branch, worktreeId, background, requestId))
   }
 
   public async waitForStateReady(where: string): Promise<void> {
@@ -814,7 +813,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
           this.createSessionInWorktree(dir, branch, id, timing, model, agent, boot),
         sessionMetadata: async () => PLATFORM_METADATA,
         registerWorktreeSession: (sid, dir) => this.registerWorktreeSession(sid, dir),
-        notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid),
+        notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid, true),
         push: () => this.pushState(),
         post: (message) => this.postToWebview(message as AgentManagerOutMessage),
         log: (...args) => this.log(...args),
@@ -832,11 +831,9 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     return true
   }
 
-  public async onCreateWorktree(baseBranch?: string, branchName?: string, requestId?: string): Promise<null> {
+  public async onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void> {
     const ctx = this.context
-    if (!ctx) return null
-    await createLifecycleWorktree(ctx, this.lifecycleHost, { baseBranch, branchName, requestId })
-    return null
+    if (ctx) await launchWorktree(ctx, this.lifecycleHost, this.host, this.terminalRouter, opts)
   }
 
   public async onDeleteWorktree(worktreeId: string): Promise<null> {
@@ -936,13 +933,12 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   ): Promise<null> {
     await this.waitForStateReady("onCreateMultiVersion")
     const ctx = this.context
-    if (!ctx) return null
-    return createMultiVersion(ctx, this.multiVersionHost, msg)
+    if (ctx) await createMultiVersion(ctx, this.multiVersionHost, msg)
+    return null
   }
 
   public sendKeybindings(): void {
-    const bindings = buildKeybindingMap(this.host.extensionKeybindings(), process.platform === "darwin")
-    this.postToWebview({ type: "agentManager.keybindings", bindings })
+    this.postToWebview(keybindingsMessage(this.host.extensionKeybindings(), process.platform === "darwin"))
   }
 
   public async configureSetupScript(): Promise<void> {
@@ -985,7 +981,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
 
   public async sendRepoInfo(): Promise<void> {
     const ctx = this.context
-    const manager = this.getWorktreeManager()
+    const manager = ctx && !isRestrictedRoot(ctx.root) ? this.getWorktreeManager() : undefined
     if (!manager) return
     try {
       const branch = await manager.currentBranch()

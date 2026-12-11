@@ -1,8 +1,5 @@
 import { expect, test } from "bun:test"
-import { Flag } from "@opencode/core/flag"
 import { Permission } from "@opencode/core/permission"
-import { Document, Info } from "@opencode/schema/config"
-import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { createRoutes } from "@opencode/server/routes"
 import { Context, Effect, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
@@ -196,6 +193,8 @@ test("the server gives MCP servers the Kilo client identity", async () => {
       }
       // Every initialize is recorded, including the OAuth challenge that asks the server for its metadata.
       const message = JSON.parse(text)
+      if (message.method === "server/discover")
+        return Response.json({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } })
       if (message.method === "initialize") initializes.push(message.params?.clientInfo ?? {})
       // A 401 sends the connect attempt to OAuth.
       return new Response("Unauthorized", { status: 401 })
@@ -238,9 +237,10 @@ test("the server gives MCP servers the Kilo client identity", async () => {
               return { status: response.status, body: response.status === 204 ? undefined : await response.json() }
             })
 
-          yield* call("PUT", "/api/experimental/mcp/hosted", {
+          const added = yield* call("PUT", "/api/experimental/mcp/hosted", {
             config: { type: "remote", url: remote.url.href },
           })
+          expect(added.status).toBe(204)
           yield* eventually(
             Effect.sync(() => initializes.length),
             (count) => count > 0,
@@ -441,31 +441,14 @@ function eventually<A>(effect: Effect.Effect<A>, predicate: (value: A) => boolea
 }
 
 test("keeps scheduling on unless OPENCODE_FLAGS opts out explicitly", () => {
-  expect(KiloHost.schedulingOverrides(undefined)).toBe("automations")
-  expect(KiloHost.schedulingOverrides("")).toBe("automations")
-  expect(KiloHost.schedulingOverrides("media_blob")).toBe("media_blob,automations")
-  expect(KiloHost.schedulingOverrides("-media_blob")).toBe("-media_blob,automations")
-  expect(KiloHost.schedulingOverrides("all")).toBe("all,automations")
+  expect(KiloHost.schedulingEnabled(undefined)).toBeTrue()
+  expect(KiloHost.schedulingEnabled("")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("media_blob")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("-media_blob")).toBeTrue()
+  expect(KiloHost.schedulingEnabled("all")).toBeTrue()
   // An explicit opt-out stays an escape hatch: it wins over the always-on default.
-  expect(KiloHost.schedulingOverrides("-automations")).toBe("-automations")
-  expect(KiloHost.schedulingOverrides("-schedules")).toBe("-schedules")
-  expect(KiloHost.schedulingOverrides("all,-schedules")).toBe("all,-schedules")
-  expect(KiloHost.schedulingOverrides("-media_blob, -schedules")).toBe("-media_blob, -schedules")
-})
-
-test("turns scheduling on in release channels, even against a config that turns it off", () => {
-  const off = new Document({
-    type: "document",
-    info: new Info({ experimental: new ConfigExperimental.Info({ automations: false }) }),
-  })
-  for (const channel of ["latest", "beta"]) {
-    expect(Flag.resolve({ entries: [], channel }).automations.enabled).toBeFalse()
-    expect(Flag.resolve({ entries: [off], channel, overrides: KiloHost.schedulingOverrides(undefined) }).automations).toEqual({
-      enabled: true,
-      source: "env",
-    })
-    expect(
-      Flag.resolve({ entries: [off], channel, overrides: KiloHost.schedulingOverrides("-automations") }).automations.enabled,
-    ).toBeFalse()
-  }
+  expect(KiloHost.schedulingEnabled("-automations")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("-schedules")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("all,-schedules")).toBeFalse()
+  expect(KiloHost.schedulingEnabled("-media_blob, -schedules")).toBeFalse()
 })

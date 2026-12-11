@@ -7,6 +7,7 @@
  * `readyState`, `send`, `close` and the `on*` handlers. Binary frames are always delivered as array buffers.
  */
 
+import { PTY_GONE } from "../../../src/agent-manager/pty-close"
 import type { InMessage, VSCodeContext } from "../v2/bridge"
 
 /** The Agent Manager channel of `useBridge`, narrowed to what the socket needs. */
@@ -40,9 +41,10 @@ export class TerminalSocket {
   constructor(
     private readonly channel: TerminalSocketChannel,
     terminalId: string,
+    cursor?: number,
   ) {
     this.unsubscribe = channel.onMessage((message) => this.receive(message))
-    channel.postMessage({ type: "agentManager.terminal.socket.open", socketId: this.socketId, terminalId })
+    channel.postMessage({ type: "agentManager.terminal.socket.open", socketId: this.socketId, terminalId, cursor })
   }
 
   send(data: string | Uint8Array): void {
@@ -55,6 +57,13 @@ export class TerminalSocket {
     this.readyState = TerminalSocket.CLOSING
     this.requested = true
     this.channel.postMessage({ type: "agentManager.terminal.socket.close", socketId: this.socketId, code, reason })
+  }
+
+  /** Release the bridge listener without waiting for a stalled ticket or socket close. */
+  detach(code?: number, reason?: string): void {
+    this.close(code, reason)
+    this.onclose = null
+    this.finish(1000, "detached")
   }
 
   private receive(message: InMessage) {
@@ -87,9 +96,6 @@ export class TerminalSocket {
     this.onclose?.({ code, reason })
   }
 }
-
-/** Close codes that mean the stream ended on purpose rather than because the connection failed. */
-const PTY_GONE = 4404
 
 function abnormal(code: number) {
   return code !== 1000 && code !== 1005 && code !== PTY_GONE

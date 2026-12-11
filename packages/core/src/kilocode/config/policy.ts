@@ -6,12 +6,13 @@ import { ConfigModel } from "@opencode/schema/config/model"
 import { KiloIndexingRpc } from "@opencode/schema/kilocode/indexing"
 import { KiloPagesRpc } from "@opencode/schema/kilocode/pages"
 import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
-import { optional } from "@opencode/schema/schema"
+import { optional, PositiveInt } from "@opencode/schema/schema"
 import { Effect, Option, Schema } from "effect"
 import type { Interface } from "../../config.js"
 import type { ConfigDiscovery } from "../../config/discovery.js"
 import type { ConfigNormalize } from "../../config/normalize.js"
 import { KiloConfigExcess } from "./excess.js"
+import { withMcpOverrides } from "./project-mcp.js"
 
 // Allowed hosts are checked by the sandbox plugin, which owns the destination parser.
 const Sandbox = Schema.Struct({
@@ -31,10 +32,11 @@ const Retention = Schema.Struct({
   enabled: Schema.Boolean.pipe(optional).annotate({
     description: "Delete old sessions across all projects and every Kilo client on this machine",
   }),
-  maxAgeDays: Schema.Number.pipe(optional).annotate({ description: "Days a session is kept before deletion" }),
+  maxAgeDays: PositiveInt.pipe(optional).annotate({ description: "Days a session is kept before deletion" }),
 })
 
 const ReasoningDisplay = Schema.Literals(["expanded", "preview", "headline"])
+const Delegation = Schema.Literals(["only_when_asked", "auto", "prefer_parallel"])
 
 // The browser bridge (SPEC: `browser.backend` / `observation` / `allow_sensitive` / `headless` / `target`). The
 // defaults live in the browser tool plugin, not here: an absent key means "use the documented default", which depends
@@ -103,6 +105,9 @@ export class Info extends Config.Info.extend<Info>("KiloConfigPolicy.Info")({
   shared_agent_board: Schema.Boolean.pipe(optional).annotate({
     description: "Share a board between a main session and its task subagents, including nested subagents",
   }),
+  subagent_delegation: Delegation.pipe(optional).annotate({
+    description: "When to delegate work to background agents (default: auto)",
+  }),
   sandbox: Sandbox.pipe(optional).annotate({ description: "Sandbox configuration for agent tools" }),
   browser: Browser.pipe(optional).annotate({
     description: "Browser tools: where the browser runs, how much page state a call reports, and the headless choice",
@@ -168,6 +173,7 @@ const settings = {
   auto_collapse_reasoning: { schema: Schema.Boolean, expected: "a boolean" },
   reasoning_display: { schema: ReasoningDisplay, expected: 'one of "expanded", "preview", "headline"' },
   shared_agent_board: { schema: Schema.Boolean, expected: "a boolean" },
+  subagent_delegation: { schema: Delegation, expected: 'one of "only_when_asked", "auto", "prefer_parallel"' },
   sandbox: { schema: Sandbox, expected: "an object with optional enabled, network, writable_paths and allowed_hosts" },
   browser: {
     schema: Browser,
@@ -323,7 +329,7 @@ export function parse(
         "ignored invalid sandbox; expected an object with optional enabled, network, writable_paths and allowed_hosts",
     })
   // Managed policy splitting clears optional fields with undefined; the encoded schema requires omitted keys.
-  return Option.getOrUndefined(
+  const document = Option.getOrUndefined(
     decode(
       Object.fromEntries(
         Object.entries({
@@ -343,6 +349,7 @@ export function parse(
       ),
     ),
   )
+  return withMcpOverrides(input, document)
 }
 
 /**
@@ -493,13 +500,14 @@ export function pagesConfig(entries: readonly Config.Entry[]) {
 
 /** The `session_recap` key of the effective entries: later documents win per field. */
 export function sessionRecapConfig(entries: readonly Config.Entry[]) {
-  return entries.reduce<{ enabled?: boolean; away_minutes?: number; min_turns?: number }>((value, entry) => {
+  return entries.reduce<KiloRecapRpc.ConfigObject & { source?: KiloRecapRpc.Settings["source"] }>((value, entry) => {
     if (entry.type !== "document" || !(entry.info instanceof Info) || entry.info.session_recap === undefined)
       return value
-    const next = entry.info.session_recap
-    if (typeof next === "boolean") return { ...value, enabled: next }
+    const recap = entry.info.session_recap
+    const next = typeof recap === "boolean" ? { enabled: recap } : recap
     return {
-      enabled: next.enabled ?? value.enabled,
+      ...value,
+      ...(next.enabled !== undefined && { enabled: next.enabled, source: entry.path ?? "managed" }),
       away_minutes: next.away_minutes ?? value.away_minutes,
       min_turns: next.min_turns ?? value.min_turns,
     }
@@ -529,3 +537,10 @@ export function browserConfig(entries: readonly Config.Entry[]): BrowserConfig {
 }
 
 export const get = (config: Interface) => config.entries().pipe(Effect.map(fromEntries))
+
+export function subagentDelegation(entries: readonly Config.Entry[]) {
+  return entries.reduce<typeof Delegation.Type>(
+    (mode, entry) => entry.type === "document" && entry.info instanceof Info ? entry.info.subagent_delegation ?? mode : mode,
+    "auto",
+  )
+}

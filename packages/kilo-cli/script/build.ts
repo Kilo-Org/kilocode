@@ -218,6 +218,21 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       }))
     },
   }
+  // The machine link's Iroh binding: this target's native package is embedded, and a target with none (Intel Macs)
+  // gets `undefined`, which the server takes as Iroh being unavailable.
+  const irohPackage =
+    item.os === "darwin" && item.arch === "x64"
+      ? undefined
+      : `@number0/iroh-${item.os}-${item.arch}${item.os === "linux" ? `-${item.abi === "musl" ? "musl" : "gnu"}` : item.os === "win32" ? "-msvc" : ""}`
+  const irohBindingPlugin: BunPlugin = {
+    name: "iroh-binding",
+    setup(build) {
+      build.onLoad({ filter: /machine[/\\]iroh-binding\.ts$/ }, () => ({
+        contents: `export default async () => ${irohPackage ? `require(${JSON.stringify(irohPackage)})` : "undefined"}`,
+        loader: "js",
+      }))
+    },
+  }
   const target = targetName(item)
   const name = target.replace(upstreamBinary, "cli")
   const executablePath = await compileExecutable(item)
@@ -253,9 +268,9 @@ export default packagedRenderer(${bytes.byteLength}, ${JSON.stringify(createHash
   const result = await Bun.build({
     // Kilo: the host entry instead of the upstream CLI entry. It imports the upstream commands and handlers.
     // Upstream's second entrypoint lands next to index.js, where Image.Photon resolves "./photon-worker.js".
-    // Kilo: the codebase indexing worker is the third, resolved the same way as "./indexing-worker.js".
+    // The Claude folder worker is resolved alongside it; Kilo adds the indexing worker, resolved the same way as "./indexing-worker.js".
     // kilo_port(indexing:d76a31906cd4)
-    entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/indexing-worker.ts"],
+    entrypoints: ["./src/index.ts", "./src/photon-worker.ts", "./src/claude-folder-worker.ts", "./src/indexing-worker.ts"],
     tsconfig: "./tsconfig.json",
     plugins: [
       hostMirrorsPlugin,
@@ -265,6 +280,7 @@ export default packagedRenderer(${bytes.byteLength}, ${JSON.stringify(createHash
       solidPlugin,
       parcelWatcherPlugin,
       parcelWatcherIndexingPlugin,
+      irohBindingPlugin,
       opencodePtyPlugin,
       pluginRuntimePlugin,
       wsReexportPlugin,

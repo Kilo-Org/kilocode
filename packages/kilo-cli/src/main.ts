@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 // kilo_mirror: packages/cli/src/index.ts
-// The Kilo host entry (U-E0-01, #15172). Mirror of packages/cli/src/index.ts (v2.2.6): the same layers and the
+// The Kilo host entry (U-E0-01, #15172). Mirror of packages/cli/src/index.ts (v2.4.0): the same layers and the
 // upstream command handlers, with Kilo's composition added: KILO_* environment translation and the `kilo` app
 // directory (./env, imported first), Kilo's app name, and a serve handler (./serve) that gives the server the Kilo
 // plugins and service overrides (./host). Every server the CLI starts (background service, standalone, stdio) runs this entry with `serve`.
@@ -76,6 +76,7 @@ const Handlers = Runtime.handlers(KiloCommands, {
     import: () => import("@opencode/cli/commands/handlers/auth/import"),
     switch: () => import("@opencode/cli/commands/handlers/auth/switch"),
   },
+  login: () => import("@opencode/cli/commands/handlers/auth/login"),
   debug: {
     agents: () => import("@opencode/cli/commands/handlers/debug/agents"),
     config: () => import("@opencode/cli/commands/handlers/debug/config"),
@@ -99,6 +100,11 @@ const Handlers = Runtime.handlers(KiloCommands, {
   stats: () => import("@opencode/cli/commands/handlers/stats"),
   mini: () => import("@opencode/cli/commands/handlers/mini"),
   run: () => import("@opencode/cli/commands/handlers/run"),
+  machine: {
+    add: () => import("@opencode/cli/commands/handlers/machine/add"),
+    list: () => import("@opencode/cli/commands/handlers/machine/list"),
+    remove: () => import("@opencode/cli/commands/handlers/machine/remove"),
+  },
   pair: () => import("@opencode/cli/commands/handlers/pair"),
   reload: () => import("@opencode/cli/commands/handlers/reload"),
   session: {

@@ -230,6 +230,10 @@ const REJECTED_BODY = JSON.stringify({
     cancel: () => undefined,
     logout: () => undefined,
     setOrganization: () => undefined,
+    cancelOrganization: () => undefined,
+    orgSwitch: () => ({ kind: "idle" as const }),
+    retryOrganization: () => undefined,
+    signingOut: () => false,
   }
 
   const root = document.createElement("div")
@@ -309,6 +313,10 @@ const REJECTED_BODY = JSON.stringify({
     cancel: () => undefined,
     logout: () => undefined,
     setOrganization: () => undefined,
+    cancelOrganization: () => undefined,
+    orgSwitch: () => ({ kind: "idle" as const }),
+    retryOrganization: () => undefined,
+    signingOut: () => false,
   }
 
   const root = document.createElement("div")
@@ -444,6 +452,10 @@ const REJECTED_BODY = JSON.stringify({
     cancel: () => undefined,
     logout: () => undefined,
     setOrganization: () => undefined,
+    cancelOrganization: () => undefined,
+    orgSwitch: () => ({ kind: "idle" as const }),
+    retryOrganization: () => undefined,
+    signingOut: () => false,
   }
   const root = document.createElement("div")
   document.body.append(root)

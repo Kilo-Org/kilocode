@@ -131,9 +131,7 @@ export const baseTranscript = (input: {
     messages: input.messages.flatMap((message) =>
       toLLMMessages([message], input.model.ref, providerMetadataKey).map(
         (item): SessionRequestMessage =>
-          message.metadata === undefined || item.id !== message.id
-            ? item
-            : { ...item, metadata: message.metadata },
+          message.metadata === undefined || item.id !== message.id ? item : { ...item, metadata: message.metadata },
       ),
     ),
   }
@@ -358,11 +356,7 @@ export const layer = Layer.effect(
             model.model.provider,
           ),
         ),
-        tools: Array.from(hooked, ([name, t]) => ({
-          ...t,
-          name,
-          freeform: t.freeform && model.capabilities.freeform?.includes(t.freeform.type) ? t.freeform : undefined,
-        })),
+        tools: Array.from(hooked, ([name, t]) => ({ ...t, name })),
         toolChoice: input.toolChoice,
         ...generation,
         providerOptions: Object.keys(providerOptions).length === 0 ? undefined : providerOptions,
@@ -393,7 +387,7 @@ export const layer = Layer.effect(
         ref: model.ref,
         // Config may override the provider model id after the picker selection; validate what will receive the prompt.
         outboundModelID: model.model.id,
-        accountVersion: ManagedGatewayTransport.accountVersion(model.settings),
+        accountVersion: ManagedGatewayTransport.accountVersion(model.settings), agent: input.agent,
       }
       // kilocode_change end
       const hasHttpHooks =

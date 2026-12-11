@@ -15,6 +15,7 @@ import { Cause, Clock, DateTime, Deferred, Effect, FiberMap, Option, Schema, Str
 import { RecapGenerate } from "./generate"
 
 const PREFIX = "recap:"
+const SEEN = "seen:"
 const MINIMAL = ["none", "minimal", "low"]
 const decodeState = Schema.decodeUnknownOption(KiloRecapRpc.State)
 
@@ -34,7 +35,18 @@ export const Plugin = define({
       const state = Option.getOrUndefined(decodeState(yield* ctx.storage.get(PREFIX + sessionID)))
       // Drop stale generating markers left behind by a previous process crash/restart.
       if (state?.status === "generating" && !inFlight.has(sessionID)) return undefined
+      // Drop a recap an earlier generator budget clipped, so the next check regenerates it at the same cursor.
+      if (state?.status === "ready" && KiloRecapRpc.isClipped(state.text)) return undefined
       return state
+    })
+
+    const readSeen = Effect.fn("KiloRecapPlugin.readSeen")(function* (sessionID: string) {
+      const value = yield* ctx.storage.get(SEEN + sessionID)
+      return typeof value === "number" ? value : undefined
+    })
+
+    const markSeen = Effect.fn("KiloRecapPlugin.markSeen")(function* (sessionID: string) {
+      yield* ctx.storage.set(SEEN + sessionID, yield* Clock.currentTimeMillis)
     })
 
     const publish = {
@@ -84,7 +96,6 @@ export const Plugin = define({
           return generateService.value.text({
             prompt: input.prompt,
             system: input.system,
-            generation: { temperature: input.temperature },
             ...(input.model ? { model: input.model } : {}),
           })
         }
@@ -144,7 +155,7 @@ export const Plugin = define({
         )
         const current = yield* read(input.sessionID)
         const unchanged = current?.status === "generating" && current.cursorMessageID === cursorMessageID
-        const busy = input.source === "auto" ? yield* isBusy(input.sessionID) : false
+        const busy = input.source === "auto" && (!(yield* readSettings()).enabled || (yield* isBusy(input.sessionID)))
         if (!unchanged || busy) {
           if (unchanged && busy) yield* write(input.sessionID, undefined)
           return null
@@ -215,22 +226,29 @@ export const Plugin = define({
       })
     })
 
+    /** A recap belongs to a root session that exists and is not archived or rewound. */
+    const eligible = Effect.fn("KiloRecapPlugin.eligible")(function* (sessionID: Session.ID) {
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
+      if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
+        return undefined
+      return session
+    })
+
     const checkAuto = Effect.fn("KiloRecapPlugin.checkAuto")(function* (input: KiloRecapRpc.CheckInput) {
       const settings = yield* readSettings()
       if (!settings.enabled) return null
 
-      const session = yield* ctx.session.get({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => undefined))
-      if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
-        return null
+      const session = yield* eligible(input.sessionID)
+      if (!session) return null
 
-      // The away threshold is the cheapest guard and the one most returns fail, so it runs before the busy check and
-      // the transcript load. A short return must not pay for isBusy or session.context, which the TUI fallback can
-      // otherwise hit on every keypress in terminals without focus reporting.
+      // Away time counts from when any client last had the session on screen. Sessions never viewed since this was
+      // tracked fall back to idle time. The away threshold is the cheapest guard and the one most returns fail, so it
+      // runs before the busy check and the transcript load.
       const now = yield* Clock.currentTimeMillis
-      const idleMs =
-        session.time.idle !== undefined ? Math.max(0, now - DateTime.toEpochMillis(session.time.idle)) : undefined
-      const elapsed = input.awayMs !== undefined ? input.awayMs : idleMs
-      if (elapsed === undefined || elapsed < settings.awayMs) return null
+      const lastSeen = yield* readSeen(input.sessionID)
+      yield* markSeen(input.sessionID)
+      const since = lastSeen ?? (session.time.idle !== undefined ? DateTime.toEpochMillis(session.time.idle) : undefined)
+      if (since === undefined || now - since < settings.awayMs) return null
 
       if (yield* isBusy(input.sessionID)) return null
 
@@ -257,8 +275,23 @@ export const Plugin = define({
 
     const registration = yield* ctx.rpc
       .register(KiloRecapRpc.Definition, {
-        get: (input) => read(input.sessionID).pipe(Effect.map((state) => (state?.status === "dismissed" ? null : state ?? null))),
+        settings: () => readSettings().pipe(Effect.map(({ enabled, source }) => ({ enabled, source }))),
+        get: Effect.fn(function* (input) {
+          const state = yield* read(input.sessionID)
+          if (!state || state.status === "dismissed") return null
+          if (state.source !== "manual" && !(yield* readSettings()).enabled) return null
+          return state
+        }),
         check: (input) => checkAuto(input),
+        seen: (input) =>
+          Effect.gen(function* () {
+            // Only a session that could earn a recap may record a last-seen time, so a stale, foreign or ineligible ID
+            // cannot write a key that later suppresses a recap.
+            if (!(yield* readSettings()).enabled) return {}
+            if (!(yield* eligible(input.sessionID))) return {}
+            yield* markSeen(input.sessionID)
+            return {}
+          }),
         generate: (input) => generateManual(input.sessionID),
         dismiss: (input) => dismiss(input.sessionID).pipe(Effect.as({})),
       })
@@ -290,7 +323,21 @@ export const Plugin = define({
         Stream.runForEach((event) => {
           const sessionID = event.data.sessionID
           if (event.type === "session.deleted") {
-            return FiberMap.remove(jobs, sessionID).pipe(Effect.andThen(ctx.storage.remove(PREFIX + sessionID)))
+            // Each cleanup runs on its own, so a failed fiber removal or a failed key removal cannot skip the rest.
+            return Effect.all(
+              [
+                FiberMap.remove(jobs, sessionID),
+                ctx.storage.remove(PREFIX + sessionID),
+                ctx.storage.remove(SEEN + sessionID),
+              ].map((cleanup) =>
+                cleanup.pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause }),
+                  ),
+                ),
+              ),
+              { discard: true },
+            )
           }
           return FiberMap.remove(jobs, sessionID).pipe(
             Effect.andThen(

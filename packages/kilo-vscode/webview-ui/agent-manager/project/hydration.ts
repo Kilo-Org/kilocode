@@ -29,6 +29,8 @@ export function createProjectHydration(opts: {
   pending: (id: string) => boolean
   setTabs: (ids: string[]) => void
   terminals: () => { id: string }[]
+  restoreTerminals?: (state: AgentManagerStateMessage) => void
+  restoreActiveTerminal?: (state: AgentManagerStateMessage) => void
   draft: () => void
   restore: RestoreDeps
   selection: () => string | null
@@ -38,6 +40,7 @@ export function createProjectHydration(opts: {
   // A cold webview receives the state before the host catalog lists the project. Remember the target so the restore
   // can finish when the catalog arrives, unless the user navigates away first.
   let waiting: { projectId: string; state: AgentManagerStateMessage; sessionId: string; selection: string } | undefined
+  let first = true
   const directoryOf = (sessionId: string): string | undefined =>
     opts.catalog?.()?.find((item) => item.id === sessionId)?.location?.directory ??
     opts.sessions().find((item) => item.id === sessionId)?.location?.directory
@@ -70,6 +73,7 @@ export function createProjectHydration(opts: {
   const hydrate = ((state: AgentManagerStateMessage) => {
     let switched: "first" | "switched" | "same" = "same"
     batch(() => {
+      opts.restoreTerminals?.(state)
       switched = opts.switch(state)
       opts.restricted(state.restricted === true)
       if (state.isGitRepo !== undefined) opts.repo(state.isGitRepo)
@@ -92,9 +96,11 @@ export function createProjectHydration(opts: {
         opts.closed(),
       )
       if (restored) opts.setTabs(restored)
-      if (switched === "switched" && needsLocalDraft(opts.tabs(), opts.terminals())) opts.draft()
-      if (switched !== "same") {
+      if (first || switched !== "same") {
+        first = false
+        if (needsLocalDraft(opts.tabs(), opts.terminals())) opts.draft()
         restoreProjectTarget(state, { ...opts.restore, rootOf: opts.root, directoryOf })
+        opts.restoreActiveTerminal?.(state)
         opts.focus()
         waiting = pendingRestore(state, directoryOf)
       }

@@ -19,6 +19,33 @@ if (process.argv[2] === "account") {
 const { KiloDatabase } = await import("./database")
 await KiloDatabase.select(process.env)
 
+if (process.argv[2] === "serve") {
+  const { scopeServeOrganization } = await import("./account/managed-window")
+  const kept: string[] = []
+  let org: string | undefined
+  for (let i = 3; i < process.argv.length; i++) {
+    const arg = process.argv[i]
+    if (arg === "--org") {
+      org = process.argv[++i] ?? ""
+      continue
+    }
+    if (arg?.startsWith("--org=")) {
+      org = arg.slice("--org=".length)
+      continue
+    }
+    if (arg !== undefined) kept.push(arg)
+  }
+  if (org !== undefined) {
+    try {
+      scopeServeOrganization(org)
+    } catch (error) {
+      process.stderr.write((error instanceof Error ? error.message : String(error)) + "\n")
+      process.exit(1)
+    }
+    process.argv = [...process.argv.slice(0, 3), ...kept]
+  }
+}
+
 let handled = false
 if (process.argv[2] === "serve" && !process.env.OPENCODE_SSH_ASKPASS_PORT) {
   const { parseStdioServeArgs, runStdioServe } = await import("./stdio-serve")

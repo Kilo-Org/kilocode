@@ -98,7 +98,13 @@ export function makeService(ctx: Ctx, schedules: Automation.Interface, emit: () 
   const write = (record: WakeupRecord) => ctx.storage.set(KEY + record.id, record).pipe(Effect.orDie)
 
   const removeSchedule = (id: string) =>
-    schedules.remove(automationID(id)).pipe(Effect.catchTag("Automation.NotFoundError", () => Effect.void))
+    schedules.remove(automationID(id)).pipe(
+      Effect.as(true),
+      Effect.catchTags({
+        "Automation.NotFoundError": () => Effect.succeed(true),
+        "Automation.DisabledError": () => Effect.succeed(false),
+      }),
+    )
 
   const drop = (record: WakeupRecord) =>
     ctx.storage.remove(KEY + record.id).pipe(Effect.ignore, Effect.andThen(removeSchedule(record.scheduleID)))
@@ -108,18 +114,31 @@ export function makeService(ctx: Ctx, schedules: Automation.Interface, emit: () 
     Effect.gen(function* () {
       const sessions = [...new Set(records.map((record) => record.sessionID))]
       const infos = new Map<string, Automation.Info>()
+      const hidden = new Set<string>()
       for (const sessionID of sessions) {
-        const list = yield* schedules.list({ sessionID: SessionID.make(sessionID) })
+        const list = yield* schedules.list({ sessionID: SessionID.make(sessionID) }).pipe(
+          Effect.catchTags({
+            "Session.NotFoundError": () => Effect.succeed([]),
+            "Automation.DisabledError": () => Effect.succeed(undefined),
+          }),
+          Effect.orDie, // InvalidError applies to relative directory filters; this query only takes a session ID.
+        )
+        if (!list) {
+          hidden.add(sessionID)
+          continue
+        }
         for (const info of list) infos.set(info.id, info)
       }
       const live: { record: WakeupRecord; info: Automation.Info }[] = []
       for (const record of records) {
+        if (hidden.has(record.sessionID)) continue
         const info = infos.get(automationID(record.scheduleID))
         // Only an active row can fire. A paused row keeps its due time, so counting it would leave the session
         // `scheduled` and hold Keep Awake until the horizon although nothing can fire. The row is removed with the
         // record: the native schedule tools are not registered in the host, so nothing else could reach it again.
         if (info === undefined || info.status !== "active") {
-          yield* drop(record)
+          // A filtered-out row may still exist in a disabled directory. It keeps its owner when re-enabled.
+          if (yield* removeSchedule(record.scheduleID)) yield* ctx.storage.remove(KEY + record.id).pipe(Effect.ignore)
           continue
         }
         // The row's next window only moves forward; a fire announces before the native loop advances it.
@@ -308,7 +327,7 @@ export function makeService(ctx: Ctx, schedules: Automation.Interface, emit: () 
       const record = yield* read(id)
       if (record === undefined || record.sessionID !== sessionID) return undefined
       if (kind !== undefined && record.kind !== kind) return undefined
-      yield* removeSchedule(record.scheduleID)
+      if (!(yield* removeSchedule(record.scheduleID))) return undefined
       yield* ctx.storage.remove(KEY + record.id).pipe(Effect.ignore)
       yield* announce(record.sessionID, record.directory)
       return record

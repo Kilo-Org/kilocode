@@ -972,6 +972,11 @@ export const dict = {
   "settings.experimental.batch.description": "Aktiver batchbehandling af flere værktøjskald",
   "settings.experimental.imageGeneration.title": "Billedgenerering",
   "settings.experimental.imageGeneration.description": "Aktiver AI-billedgenerering",
+  "settings.agentBehaviour.delegation.title": "Delegering til underagenter",
+  "settings.agentBehaviour.delegation.description": "Hvornår Kilo bruger baggrundsunderagenter. Automatisk er standard og giver ikke tilladelser eller sætter en grænse for antal agenter.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Kun efter anmodning",
+  "settings.agentBehaviour.delegation.auto": "Automatisk",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Foretræk parallelt arbejde",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Del et board mellem en hovedsession og dens underagenter til opgaveløsning, herunder indlejrede underagenter. Brug det til parallelle løsningsforsøg eller arbejdsopgaver, der supplerer hinanden, ikke til alle opgaver.",
@@ -1242,6 +1247,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Behold sessioner i (dage)",
   "settings.autoCleanup.defaultRetention.description":
     "Hvor længe sessionshistorik bevares, før automatisk oprydning sletter den.",
+  "settings.autoCleanup.defaultRetention.invalid": "Angiv et helt antal dage fra 1 til {{max}}.",
   "settings.autoCleanup.lastRun.title": "Sidste oprydning",
   "settings.autoCleanup.lastRun.never": "Aldrig kørt",
   "settings.autoCleanup.result":
@@ -1366,6 +1372,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Vis genereringshastighed",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatiske sessionsopsummeringer",
+  "settings.display.sessionRecap.description": "Vis en opsummering, når du vender tilbage til en session efter en pause.",
   "settings.display.autoApprovalReason.title": "Vis grund til automatisk godkendelse",
   "settings.display.autoApprovalReason.description":
     "Viser, hvorfor et værktøjskald blev automatisk godkendt, f.eks. en matchende tilladelsesregel eller en agentstandard.",

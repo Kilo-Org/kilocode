@@ -32,6 +32,7 @@ import { KiloPrivacyPlugin } from "./privacy"
 import { KiloFlowPlugin } from "./flow"
 import { KiloSettingsPlugin } from "./settings"
 import { KiloSkillPlugin } from "./skill"
+import { KiloProjectRules } from "./project-rules"
 import { KiloSkillConfigPlugin } from "./skill/config"
 import { KiloTodoPlugin } from "./todo"
 import { KiloBrowserToolPlugin } from "./browser"
@@ -46,8 +47,10 @@ import { KiloQuestionPlugin } from "./question"
 import { KiloWakeupPlugin } from "./wakeup"
 // kilo_port(agent-manager:648a508ad347) the protection guard now lives in the Agent Manager plugin.
 import { KiloAgentManagerPlugin } from "./agent-manager"
+import { KiloTerminalActivityPlugin } from "./terminal-activity"
 import { KiloBackgroundJobs } from "./background-jobs"
 import { KiloSessionDrain } from "./session-drain"
+import { KiloRetentionPlugin } from "./retention"
 import { KiloSubagentDelegationPlugin } from "./subagent-delegation"
 import { KiloRecallPlugin } from "./recall"
 import { KiloIndexingPlugin } from "./indexing"
@@ -55,6 +58,7 @@ import { KiloSandbox } from "./sandbox"
 import { KiloBoard } from "./board"
 import { KiloSoulPlugin } from "./soul"
 import { KiloRecap } from "./recap"
+import { ProjectIgnorePlugin } from "./project-ignore"
 
 export { KiloSandbox }
 
@@ -72,6 +76,7 @@ export { KiloSandbox }
 // the RPC of a plugin in this list.
 export const KiloPlugins = [
   KiloHandshakePlugin,
+  KiloProjectRules,
   // Global saved auto-approve: runs before Flow, Browser, Agent Manager, managed Policy and Sandbox hardening hooks.
   KiloAutoApprovePlugin,
   // v1 imported the Kilo agent module into agent.ts. kilo_port(agent:2e5632e7bfc6)
@@ -111,10 +116,12 @@ export const KiloPlugins = [
   KiloSettingsPlugin,
   KiloBranchNamePlugin,
   KiloAgentManagerPlugin,
+  KiloTerminalActivityPlugin,
   // Per-job list and stop for the background subagents of one session.
   KiloBackgroundJobs.Plugin,
   // Waits until a session and the work it started have gone quiet. kilo_port(goals:b983b6af7e4b)
   KiloSessionDrain.Plugin,
+  KiloRetentionPlugin,
   KiloSessionSync.plugin,
   KiloRecallPlugin,
   // Codebase indexing: its engine and `semantic_search`; the `kilo` embedder demand-mints through the Gateway
@@ -151,4 +158,5 @@ export const KiloPostPlugins = [
   KiloSubagentDelegationPlugin,
   // Leads the system prompt with the Kilo persona, after every plugin that replaces the first system part.
   KiloSoulPlugin,
+  ProjectIgnorePlugin,
 ] as const

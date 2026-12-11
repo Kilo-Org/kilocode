@@ -968,6 +968,11 @@ export const dict = {
   "settings.experimental.batch.description": "複数のツール呼び出しのバッチ処理を有効にする",
   "settings.experimental.imageGeneration.title": "画像生成",
   "settings.experimental.imageGeneration.description": "AI画像生成を有効にする",
+  "settings.agentBehaviour.delegation.title": "サブエージェントへの委任",
+  "settings.agentBehaviour.delegation.description": "Kilo がバックグラウンドのサブエージェントをいつ使うか。自動が既定で、権限を付与したりエージェント数の上限を設定したりはしません。",
+  "settings.agentBehaviour.delegation.only_when_asked": "依頼された場合のみ",
+  "settings.agentBehaviour.delegation.auto": "自動",
+  "settings.agentBehaviour.delegation.prefer_parallel": "並列処理を優先",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "メインセッションと、そのタスクを担当するサブエージェント（ネストされたサブエージェントを含む）の間でボードを共有します。すべてのタスクで使うのではなく、並行して解決策を試す場合や、互いに補完し合う作業に使用してください。",
@@ -1238,6 +1243,7 @@ export const dict = {
     "決まった日数が経過すると古いセッション履歴を自動削除します。対象はこのマシン上のすべてのプロジェクトとすべての Kilo クライアントで、このウィンドウだけではありません。実行中のセッションや最近フォークを持つセッションは決して削除されません。削除は元に戻せません。",
   "settings.autoCleanup.defaultRetention.title": "セッションを保持する期間（日数）",
   "settings.autoCleanup.defaultRetention.description": "自動クリーンアップがセッション履歴を削除するまでの保持期間。",
+  "settings.autoCleanup.defaultRetention.invalid": "1～{{max}} の整数の日数を入力してください。",
   "settings.autoCleanup.lastRun.title": "前回のクリーンアップ",
   "settings.autoCleanup.lastRun.never": "未実行",
   "settings.autoCleanup.result":
@@ -1362,6 +1368,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "トークンスループットを表示",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "セッションの自動要約",
+  "settings.display.sessionRecap.description": "しばらく離れていたセッションに戻ったときに、それまでの内容の要約を表示します。",
   "settings.display.autoApprovalReason.title": "自動承認の理由を表示",
   "settings.display.autoApprovalReason.description":
     "ツール呼び出しが自動承認された理由（一致する権限ルールやエージェントのデフォルトなど）を表示します。",

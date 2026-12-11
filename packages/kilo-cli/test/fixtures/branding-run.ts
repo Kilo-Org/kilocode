@@ -92,10 +92,13 @@ export async function bundle(text: ReadonlyArray<readonly [file: string, ...stri
  * Runs `use` against the Kilo host's server, started from source as `bun dev` starts it. Requests authenticate with
  * the basic-auth user `opencode` and the password `secret`.
  */
-export async function host(env: Record<string, string>, use: (url: string) => Promise<void>) {
+export async function host(env: Record<string, string>, use: (url: string, configDir: string) => Promise<void>) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-branding-server-")))
   using backend = fixture()
   await mkdir(path.join(root, "tmp"))
+  // The global config directory of a boot without XDG variables: `<HOME>/.config/kilo`.
+  const configDir = path.join(root, ".config", "kilo")
+  await mkdir(configDir, { recursive: true })
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../../src/index.ts"), "serve", "--stdio"], {
     // The package directory, so its bunfig.toml preload installs the branding loader.
     cwd: path.resolve(import.meta.dir, "../.."),
@@ -138,7 +141,7 @@ export async function host(env: Record<string, string>, use: (url: string) => Pr
     }
     const url = (JSON.parse(await line()) as { url: string }).url
     reader.releaseLock()
-    await use(url)
+    await use(url, configDir)
   } finally {
     // The server treats EOF on stdin as the end of its lease.
     child.stdin.end()

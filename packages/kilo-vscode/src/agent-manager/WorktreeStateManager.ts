@@ -13,6 +13,7 @@ import * as path from "path"
 import * as fs from "fs"
 import { pathKey } from "./project/paths"
 import type { SidebarTarget } from "./project/route"
+import type { WorktreeBase } from "./worktree-base"
 
 /** Accept a persisted sidebar target only when its shape matches a known kind. */
 function validTarget(value: unknown): SidebarTarget | undefined {
@@ -29,14 +30,10 @@ function validTarget(value: unknown): SidebarTarget | undefined {
   return undefined
 }
 
-export interface Worktree {
+export interface Worktree extends WorktreeBase {
   id: string
   branch: string
   path: string
-  /** Bare branch name (e.g. "main"), without remote prefix. */
-  parentBranch: string
-  /** Remote name (e.g. "origin"). When set, diffs compare against `${remote}/${parentBranch}`. */
-  remote?: string
   createdAt: string
   /** Shared identifier for worktrees created together via multi-version mode. */
   groupId?: string
@@ -70,15 +67,6 @@ export interface Section {
   /** Position among sections. Ungrouped worktrees are always rendered above sections. */
   order: number
   collapsed: boolean
-}
-
-/**
- * Construct the remote-prefixed ref for diff comparisons.
- * Returns `${remote}/${branch}` when a remote is known, otherwise the bare branch.
- * This mirrors Superset's pattern of always diffing against the remote tracking ref.
- */
-export function remoteRef(wt: Pick<Worktree, "parentBranch" | "remote">): string {
-  return wt.remote ? `${wt.remote}/${wt.parentBranch}` : wt.parentBranch
 }
 
 export interface ManagedSession {
@@ -234,7 +222,13 @@ export class WorktreeStateManager {
       createdAt: new Date().toISOString(),
     }
     if (params.remote) wt.remote = params.remote
-    if (params.groupId) wt.groupId = params.groupId
+    if (params.groupId) {
+      wt.groupId = params.groupId
+      // Earlier siblings may already have been moved while this checkout was in progress.
+      const sibling = this.getWorktrees().find((item) => item.groupId === params.groupId)
+      if (sibling?.pinned) wt.pinned = true
+      if (sibling?.sectionId) wt.sectionId = sibling.sectionId
+    }
     if (params.label) wt.label = params.label
     if (params.branchOwned !== undefined) wt.branchOwned = params.branchOwned
     this.worktrees.set(id, wt)
@@ -326,6 +320,13 @@ export class WorktreeStateManager {
     if (!wt) return
     wt.label = label || undefined
     this.log(`Updated worktree ${id} label to "${label}"`)
+    void this.save()
+  }
+
+  setDiffBase(id: string, branch?: string): void {
+    const wt = this.worktrees.get(id)
+    if (!wt || wt.diffBase === branch) return
+    wt.diffBase = branch
     void this.save()
   }
 
@@ -611,12 +612,7 @@ export class WorktreeStateManager {
     const sec: Section = { id, name, color, order, collapsed: false }
     this.sections.set(id, sec)
     this.worktreeOrder.push(id)
-    if (worktreeIds) {
-      for (const wtId of worktreeIds) {
-        const wt = this.worktrees.get(wtId)
-        if (wt) wt.sectionId = id
-      }
-    }
+    if (worktreeIds) this.assignSection(worktreeIds, id)
     this.setNormalizedWorktreeOrder(this.worktreeOrder)
     this.log(`Added section ${id}: "${name}"`)
     void this.save()
@@ -684,22 +680,17 @@ export class WorktreeStateManager {
   }
 
   moveToSection(worktreeIds: string[], sectionId: string | null): void {
-    // Expand to include all multi-version siblings (same groupId)
-    const expanded = new Set(worktreeIds)
-    for (const wtId of worktreeIds) {
-      const wt = this.worktrees.get(wtId)
-      if (!wt?.groupId) continue
-      for (const sibling of this.worktrees.values()) {
-        if (sibling.groupId === wt.groupId) expanded.add(sibling.id)
-      }
-    }
-    for (const wtId of expanded) {
-      const wt = this.worktrees.get(wtId)
-      if (!wt) continue
-      wt.sectionId = sectionId ?? undefined
-    }
+    this.assignSection(worktreeIds, sectionId ?? undefined)
     this.setNormalizedWorktreeOrder(this.worktreeOrder)
     void this.save()
+  }
+
+  private assignSection(ids: string[], sectionId: string | undefined) {
+    const groups = new Set(ids.map((id) => this.worktrees.get(id)?.groupId))
+    const selected = new Set(ids)
+    for (const wt of this.worktrees.values()) {
+      if (selected.has(wt.id) || (wt.groupId && groups.has(wt.groupId))) wt.sectionId = sectionId
+    }
   }
 
   // ---------------------------------------------------------------------------

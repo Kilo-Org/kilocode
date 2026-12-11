@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, type Component } from "solid-js"
+import type { ModelRef } from "@opencode/client"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import type {
@@ -46,6 +47,7 @@ interface Props {
   selectedProject?: string
   selection?: string
   currentSessionID?: () => string | undefined
+  draftModel?: (sessionID: string) => ModelRef | undefined
   mode: ModeRouter
   /** Open the New Worktree dialog for a project; the app owns the catalogs it needs. */
   onNewWorktree?: (projectId: string) => void
@@ -53,6 +55,7 @@ interface Props {
   onCreate?: (projectId: string) => void
   onSelect?: (target: AgentManagerSidebarTarget, restore?: boolean) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
+  resetReview: (worktreeId: string, projectId: string) => void
   onOpenPR?: (projectId: string, worktreeId: string) => void
   busy: (projectId: string, id: string) => boolean
   blocked: (projectId: string, id: string) => boolean
@@ -324,8 +327,9 @@ export const ProjectList: Component<Props> = (props) => {
       }
       onReorder={(order) => vscode.postMessage({ type: "agentManager.setProjectOrder", order })}
       count={(projectId) => {
-        const state = props.states[projectId]
-        return state ? state.worktrees.length + 1 : undefined
+        const current = store(projectId)
+        if (!props.states[projectId] || !current) return undefined
+        return current.worktrees().length + current.pending().length + 1
       }}
       body={(project) => (
         <ProjectSidebarBody
@@ -343,11 +347,13 @@ export const ProjectList: Component<Props> = (props) => {
           selectedProject={props.selectedProject}
           selection={props.selection}
           currentSessionID={props.currentSessionID}
+          draftModel={props.draftModel}
           bindings={props.bindings}
           t={props.t}
           onSelectLocal={(projectId) => select({ projectId, kind: "local" })}
           onSelectWorktree={(projectId, worktreeId) => select({ projectId, kind: "worktree", worktreeId })}
           onOpenComments={props.onOpenComments}
+          resetReview={props.resetReview}
           onOpenPR={props.onOpenPR}
           onCreateSection={(worktreeIds) => newSection(project.id, worktreeIds)}
           renamingSection={renamingSection}

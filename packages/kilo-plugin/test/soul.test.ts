@@ -1,6 +1,8 @@
 import { describe, expect } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { SystemPart } from "@opencode/ai/effect"
+import { Config } from "@opencode/core/config"
+import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Integration } from "@opencode/core/integration"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
@@ -14,6 +16,7 @@ import { KiloPlugin } from "@opencode/core/plugin/provider/kilo"
 import { Provider } from "@opencode/core/provider"
 import type { SessionContext } from "@opencode/plugin/effect/session"
 import { Agent } from "@opencode/schema/agent"
+import { Document } from "@opencode/schema/config"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
@@ -160,7 +163,50 @@ describe("Kilo persona", () => {
 })
 
 describe("Kilo delegation", () => {
+  it.live("uses the current configured preference on each request", () =>
+    gateway(
+      Effect.gen(function* () {
+        const host = yield* start()
+        const config = yield* Config.Test
+        const hooks = yield* PluginHooks.Service
+        const session = yield* host.session.create({ title: "Delegation preference" })
+        for (const [mode, expected] of [
+          ["only_when_asked", "unless the user explicitly requests agents"],
+          ["prefer_parallel", "Start useful independent work early"],
+          ["auto", "Handle routine work yourself"],
+        ] as const) {
+          yield* config.setEntries([new Document({ type: "document", info: new KiloConfigPolicy.Info({ subagent_delegation: mode }) })])
+          const request = yield* hooks.trigger("session", "context", {
+            sessionID: session.id, agent: code, model, messages: [], system: [], options: {}, tools: { subagent: tool },
+          })
+          expect(request.system.at(-1)?.text).toContain(expected)
+        }
+      }),
+    ),
+  )
   const tool = { description: "Tool", input: { type: "object" } } as const
+
+  it.live("keeps project guidance and points Code Mode callers to the workflow skill", () =>
+    gateway(Effect.gen(function* () {
+      const host = yield* start()
+      const session = yield* host.session.create({ title: "Discovery" })
+      const hooks = yield* PluginHooks.Service
+      const instructions = [
+        { key: "core/codemode-agents", text: "Detailed workflow examples" },
+        { key: "project", text: "Ask before parallel work" },
+      ]
+      const request = yield* hooks.trigger("session", "context", {
+        sessionID: session.id, agent: code, model, tools: { execute: tool }, messages: [], options: {},
+        system: [SystemPart.make("BASE"), {
+          ...SystemPart.make(instructions.map((item) => item.text).join("\n\n")), metadata: { experimental: { instructions } },
+        }],
+      })
+      const text = request.system.map((part) => part.text).join("\n")
+      expect(text).toContain("codemode-agents skill")
+      expect(text).toContain("Ask before parallel work")
+      expect(text).not.toContain("Detailed workflow examples")
+    })),
+  )
 
   it.live("prefers background delegation across model templates without carrying the upstream opt-in rule", () =>
     gateway(

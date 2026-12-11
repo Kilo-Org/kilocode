@@ -313,6 +313,8 @@ export type Ui =
   | { type: "exportSessionTranscript"; sessionID: string }
   | { type: "previewImage"; dataUrl: string; filename: string }
   | { type: "openProfile"; login?: boolean }
+  /** The webview confirms a successful organization switch; the host persists it for this workspace only. */
+  | { type: "persistWorkspaceOrganization"; organizationID: string | null; organizationName?: string }
   | { type: "openMarketplace" }
   | { type: "openToolFile"; filePath: string; line?: number; column?: number; sessionID?: string }
   | { type: "openDiffVirtual"; diff: ToolActionDiff; initialDiffStyle?: "unified" | "split" }
@@ -584,6 +586,8 @@ export type ToWebview =
   | {
       type: "configLoaded"
       global: ConfigFileContent
+      /** Effective global preference, unavailable if either global file could not be read or validated. */
+      sessionSync?: boolean
       project: ConfigFileContent
       policy?: ConfigPolicy
       error?: string
@@ -593,7 +597,9 @@ export type ToWebview =
       id: number
       ok: boolean
       error?: string
-      /** The written document, so the panel updates its raw file without a second read of every config file. */
+      /** Effective preference after a successful session_sync write. */
+      sessionSync?: boolean
+      /** The written document when it is the scope's raw target. */
       file?: ConfigFileContent & { scope: ConfigScope }
     }
   | { type: "vscodeSettingsLoaded"; values: Record<string, unknown> }

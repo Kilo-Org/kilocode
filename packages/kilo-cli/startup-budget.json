@@ -16,6 +16,7 @@
     "kilocode.remote": 10,
     "kilocode.skill": 10,
     "kilocode.skill-config": 10,
+    "kilocode.project-rules": 10,
     "kilocode.agent": 10,
     "kilocode.tool-todo": 10,
     "kilocode.tool-write": 10,
@@ -28,8 +29,10 @@
     "kilocode.settings": 10,
     "kilocode.branch-name": 10,
     "kilocode.agent-manager": 10,
+    "kilocode.terminal-activity": 10,
     "kilocode.background-jobs": 10,
     "kilocode.session-drain": 10,
+    "kilocode.retention": 10,
     "kilocode.recall": 10,
     "kilocode.indexing": 30,
     "kilocode.review": 10,
@@ -50,7 +53,8 @@
     "kilocode.request-identity.referer": 10,
     "kilocode.sandbox": 10,
     "kilocode.subagent-delegation": 10,
-    "kilocode.soul": 10
+    "kilocode.soul": 10,
+    "kilocode.project-ignore": 10
   },
   "overhead": 75,
   "modules": 180

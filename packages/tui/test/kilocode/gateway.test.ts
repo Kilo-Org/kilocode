@@ -21,12 +21,10 @@ test("lists the personal account and the teams like v1, and marks the current ac
   ).toMatchObject({ title: "Personal Account", description: "→ (current)" })
 })
 
-test("hides the personal account for team-only accounts, unless there are no teams", () => {
+test("hides the personal account when the profile has none", () => {
   const profile = { email: "a@example.test", organizations, hasPersonalAccount: false, organizationID: "beta" }
   expect(accountOptions(profile, "beta").map((option) => option.title)).toEqual(["Acme", "Beta"])
-  expect(accountOptions({ ...profile, organizations: [] }, null).map((option) => option.title)).toEqual([
-    "Personal Account",
-  ])
+  expect(accountOptions({ ...profile, organizations: [] }, null)).toEqual([])
 })
 
 test("builds the team usage details URL and falls back to the personal URL", () => {
@@ -59,7 +57,73 @@ function failingGateway(type: "unauthorized" | "failed" | "forbidden") {
 
 const normalized = (frame: string) => frame.replace(/[┃\s]+/g, " ")
 
+function profileGateway(profile: Record<string, unknown>) {
+  return (url: URL) => {
+    if (url.pathname === "/api/integration")
+      return json({ location, data: [{ id: "kilo", name: "Kilo Gateway", methods: [], connections: [] }] })
+    if (url.pathname === "/api/rpc/kilocode.privacy/get") return json({ output: { enabled: false } })
+    if (url.pathname === "/api/rpc/kilocode.gateway/authStatus")
+      return json({
+        output: { authenticated: true, organizationID: profile.organizationID ?? null, server: "https://api.kilo.ai" },
+      })
+    if (url.pathname === "/api/rpc/kilocode.gateway/profile") return json({ output: profile })
+    if (url.pathname === "/api/rpc/kilocode.gateway/organization.set") return json({ output: {} })
+    if (url.pathname === "/api/rpc/kilocode.gateway/balance") return json({ output: { balance: null } })
+    if (url.pathname === "/api/rpc/kilocode.gateway/kiloPass") return json({ output: null })
+    if (url.pathname === "/api/rpc/kilocode.gateway/modes") return json({ output: [] })
+  }
+}
+
 describe("TUI /profile and /teams error handling", () => {
+  test("/profile names an active team that is not in the selectable list", async () => {
+    for (const [profile, team] of [
+      [
+        {
+          email: "a@example.test",
+          organizations: [],
+          hasPersonalAccount: false,
+          organizationID: "org_hidden",
+          organizationName: "Hidden Team",
+        },
+        "Hidden Team",
+      ],
+      [
+        { email: "a@example.test", organizations: [], hasPersonalAccount: false, organizationID: "org_hidden" },
+        "org_hidden",
+      ],
+    ] as const) {
+      await using app = await createAppFixture({ fetch: profileGateway(profile) })
+      await app.ready
+      await app.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+      await app.mockInput.typeText("/profile")
+      await app.waitForFrame((frame) => frame.includes("View your Kilo Gateway profile"))
+      app.mockInput.pressEnter()
+      await app.waitForFrame((frame) => normalized(frame).includes(`Team: ${team}`))
+      expect(normalized(app.captureCharFrame())).not.toContain("Team: Personal")
+    }
+  })
+
+  test("/teams still reaches Personal when the active team is not selectable", async () => {
+    await using app = await createAppFixture({
+      fetch: profileGateway({
+        email: "a@example.test",
+        organizations: [],
+        hasPersonalAccount: true,
+        organizationID: "org-old",
+        organizationName: "Old Team",
+      }),
+    })
+    await app.ready
+    await app.waitForFrame((frame) => frame.includes("ctrl+p commands"))
+    await app.mockInput.typeText("/teams")
+    await app.waitForFrame((frame) => frame.includes("Switch between Kilo Gateway teams"))
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => normalized(frame).includes("Personal Account"))
+    expect(normalized(app.captureCharFrame())).not.toContain("No Teams Available")
+    app.mockInput.pressEnter()
+    await app.waitForFrame((frame) => normalized(frame).includes("Switched to: Personal"))
+  })
+
   test("/profile distinguishes a rejected login from an outage", async () => {
     await using rejected = await createAppFixture({ fetch: failingGateway("unauthorized") })
     await rejected.ready

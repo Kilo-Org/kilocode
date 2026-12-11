@@ -14,11 +14,13 @@ import {
 import type { AccountMetadata, LegacyCleanup, PolicyRevocations } from "./store"
 import {
   ManagedAccountError,
+  accountIdentityFor,
   accountVersionFor,
   classify,
   createLocalAccount,
   deviceKey,
   discardEnrollment,
+  organizationRefusal,
   revokePolicyGrants,
   revokeStoredPolicies,
   type AccountClient,
@@ -40,6 +42,9 @@ import {
 } from "./managed-shared"
 import { createOrganizationActions } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
+import { createWindowScope } from "./managed-window"
+import { OrganizationAccessBlockedError } from "./uts-loopback"
+import { OAuthError, SignInRefusedError, TransportError } from "./uts-transport"
 
 export { ManagedAccountError } from "./managed-shared"
 export type {
@@ -78,6 +83,13 @@ export function createManagedAccount(
   let cached: CachedAccount | undefined
   let retryAt = 0
   let tail = Promise.resolve()
+  // Window scope: this process's organization is the in-memory window policy (see managed-window.ts), bound to the
+  // exact signed-in account; the shared store record is never rewritten by a window switch.
+  const scope = createWindowScope({
+    snapshot,
+    cachedPolicy: (org, grant, sig) => queued(() => local.run(async (store) => store.cachedPolicy?.(org, grant, sig))),
+  })
+  const windowScope = scope.enabled
 
   function queued<T>(work: () => Promise<T>): Promise<T> {
     const next = tail.then(work)
@@ -95,10 +107,18 @@ export function createManagedAccount(
   function normalize(error: unknown, signal: AbortSignal) {
     if (error instanceof ManagedAccountError) return error
     if (signal.aborted) return new ManagedAccountError("cancelled")
+    if (error instanceof OrganizationAccessBlockedError)
+      return organizationRefusal("denied", "organization_access_blocked")
+    if (error instanceof SignInRefusedError && error.detail)
+      return new ManagedAccountError("denied", undefined, undefined, error.detail)
     if (error instanceof RateLimitError) return new ManagedAccountError("rate_limited", error.retryAfterSeconds)
     if (error instanceof AutoRoutingReauthorizationRequired || error instanceof GatewayReauthorizationRequired)
       return new ManagedAccountError("reauthorize_required", undefined, error.message)
-    return new ManagedAccountError(classify(error))
+    if (error instanceof TransportError)
+      return new ManagedAccountError("unavailable", undefined, undefined, undefined, true)
+    const transient =
+      error instanceof OAuthError && (error.status >= 500 || error.code === "temporarily_unavailable")
+    return new ManagedAccountError(classify(error), undefined, undefined, undefined, transient || undefined)
   }
 
   function detail(error: ManagedAccountError): Failure {
@@ -122,9 +142,28 @@ export function createManagedAccount(
     if (live.revoking || live.handle !== handle) throw new ManagedAccountError("account_busy")
   }
 
+  // Window scope: the cached account applies only under the window policy bound to exactly that account.
+  function overlay(account: CachedAccount): CachedAccount | undefined {
+    if (!windowScope) return account
+    const bound = scope.bound(account.handle, account.grant)
+    if (!bound) return undefined
+    if (account.policy === bound.policy) return account
+    return { ...account, policy: bound.policy, accountVersion: scope.version(account.handle, bound.policy) }
+  }
+
+  function applyWindowPolicy(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
+    scope.apply(ticket, handle, grant, policy)
+    if (cached) cached = overlay(cached) ?? cached
+  }
+
   function cachedFor(live: AccountMetadata) {
-    if (!live.revoking && cached?.handle === live.handle) return cached
-    cached = undefined
+    if (live.revoking || cached?.handle !== live.handle) {
+      cached = undefined
+      return undefined
+    }
+    const view = overlay(cached)
+    if (view) cached = view
+    return view
   }
 
   // The issuer just told us this exact grant is dead (`invalid_grant` on a mint). The warm profile session of
@@ -173,13 +212,26 @@ export function createManagedAccount(
         url: value.url,
         instructions:
           value.kind === "device"
-            ? "Open " + value.url + " and enter code: " + value.code
-            : "Open " + value.url + " to sign in to your Kilo account.",
+            ? "Enter code: " + value.code
+            : "Complete sign-in in your browser.",
       })
+
     }
   }
 
   const discard = discardEnrollment
+
+  // The version a completed sign-in reports is the one status and the cache report: in window scope it names the
+  // window organization resolved for the new account. Never throws, since the account is already published: an
+  // unresolved window keeps the provisional version, and status reports that failure and retries.
+  async function signedInVersion(handle: string, signal?: AbortSignal) {
+    if (!windowScope) return accountVersionFor(handle)
+    if (signal?.aborted || cached?.handle !== handle) return scope.version(handle, undefined)
+    const bound = await scope
+      .ensure(signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), handle)
+      .catch(() => undefined)
+    return scope.version(handle, cached?.handle === handle && bound?.handle === handle ? bound.policy : undefined)
+  }
 
   // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
   async function enroll(
@@ -201,7 +253,7 @@ export function createManagedAccount(
         account: ManagedAccountIdentity
         legacyCleanup: LegacyCleanup | undefined
       }
-    | { kind: "published"; displayName: string }
+    | { kind: "published"; displayName: string; handle: string }
   > {
     const key = deviceKey()
     let enrolling = false
@@ -244,8 +296,10 @@ export function createManagedAccount(
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      cached = { ...activeAccount(oauth, acquired, handle), session }
-      return { kind: "published" as const, displayName }
+      // A new sign-in starts unscoped: in window scope its organization resolves on the next read, gated by overlay.
+      scope.drop()
+      cached = { oauth, grant: acquired, handle, accountVersion: scope.version(handle, undefined), session }
+      return { kind: "published" as const, displayName, handle }
     } catch (error) {
       await discard(store, oauth, { grant, durable, enrolling })
       cached = undefined
@@ -282,7 +336,9 @@ export function createManagedAccount(
         }),
       )
       retryAt = 0
-      return result
+      if (result.kind === "confirm") return result
+      const accountVersion = await signedInVersion(result.handle, signal)
+      return { kind: result.kind, displayName: result.displayName, accountVersion }
     } catch (error) {
       const failed = normalize(error, signal)
       if (failed.reason === "rate_limited" && failed.retryAfterSeconds !== undefined)
@@ -325,13 +381,16 @@ export function createManagedAccount(
     ).catch(() => undefined)
   }
 
-  async function confirmHeld(revisionToConfirm: number, signal: AbortSignal): Promise<{ displayName: string }> {
+  async function confirmHeld(
+    revisionToConfirm: number,
+    signal: AbortSignal,
+  ): Promise<{ displayName: string; accountVersion: string }> {
     const awarded = attempt
     if (awarded.kind !== "confirm" || awarded.revision !== revisionToConfirm || awarded.publishing)
       throw new ManagedAccountError("account_busy")
     awarded.publishing = true
     try {
-      await queued(() =>
+      const handle = await queued(() =>
         local.run(async (store, oauth) => {
           signal.throwIfAborted()
           const record = await store.read(signal)
@@ -339,14 +398,17 @@ export function createManagedAccount(
           if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
-          const handle = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
+          const published = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
-            cached = { ...activeAccount(oauth, awarded.grant, handle), session: awarded.session }
+            scope.drop()
+            const accountVersion = scope.version(published, undefined)
+            cached = { oauth, grant: awarded.grant, handle: published, accountVersion, session: awarded.session }
             attempt = { kind: "idle" }
           }
+          return published
         }),
       )
-      return { displayName: awarded.displayName }
+      return { displayName: awarded.displayName, accountVersion: await signedInVersion(handle, signal) }
     } catch (error) {
       const failed = normalize(error, signal)
       await revokeHeld(awarded.grant)
@@ -382,7 +444,8 @@ export function createManagedAccount(
     )
     const completion = start(rev, flow, attemptSignal, pending, reconnect)
       .then((outcome): ManagedCompletion => {
-        if (outcome.kind !== "confirm") return { displayName: outcome.displayName }
+        if (outcome.kind !== "confirm")
+          return { displayName: outcome.displayName, accountVersion: outcome.accountVersion }
         if (attempt.kind !== "sign_in" || attempt.revision !== rev || attemptSignal.aborted) {
           void revokeHeld(outcome.grant)
           throw new ManagedAccountError("cancelled")
@@ -448,20 +511,30 @@ export function createManagedAccount(
 
   function activeAccount(oauth: AccountClient, grant: Grant, handle: string, policy?: PolicyGrant): ActiveAccount {
     // Every publish (including a policy-only change) writes a new handle, so the version changes with the policy.
-    return { oauth, grant, handle, accountVersion: accountVersionFor(handle), policy }
+    if (!windowScope) return { oauth, grant, handle, accountVersion: accountVersionFor(handle), policy }
+    // Window scope: only the policy bound to exactly this account applies, never the shared selection. The version
+    // also names this process's organization, so windows never fence each other out.
+    const bound = scope.bound(handle, grant)
+    if (!bound) throw new ManagedAccountError("account_busy")
+    return { oauth, grant, handle, accountVersion: scope.version(handle, bound.policy), policy: bound.policy }
   }
 
   function signedIn(
     session: ProfileSession,
-    version: string,
+    account: ActiveAccount,
     meta: AccountMetadata,
-    organizationID: string | null,
   ): ManagedStatusSnapshot {
+    const organizationID = account.policy?.org ?? null
     return {
       state: "signed_in",
       displayName: session.profile.name ?? session.profile.email,
-      version,
+      version: account.accountVersion,
       organizationID,
+      identity: accountIdentityFor({
+        environment: environment(process.env.KILO_CLI_UTS_ENVIRONMENT),
+        sub: account.grant.sub,
+        organizationID,
+      }),
       ...(meta.legacyCleanup && meta.legacyCleanup.database === legacy?.database
         ? { cleanupPending: true as const }
         : {}),
@@ -506,7 +579,7 @@ export function createManagedAccount(
       await check()
       if (!ownsRead(owner, version)) return undefined
       cached = { ...activeAccount(oauth, grant, handle, record.policy), session }
-      return signedIn(session, cached.accountVersion, meta, record.policy?.org ?? null)
+      return signedIn(session, cached, meta)
     } catch (error) {
       if (!ownsRead(owner, version)) return undefined
       return failedSnapshot(error, signal)
@@ -529,11 +602,24 @@ export function createManagedAccount(
         return failedSnapshot(error, signal)
       }
       if (!ownsRead(owner, version) || observed !== cached) continue
+      if (live.revoking) {
+        cachedFor(live)
+        return { state: "failed", reason: "revocation_pending", organizationID: null }
+      }
+      if (live.handle === null) {
+        cachedFor(live)
+        return idleStatus(true)
+      }
+      // Window scope fails closed: an unresolved window organization reports failure and retries on the next read.
+      if (windowScope) {
+        try {
+          await scope.ensure(signal, live.handle)
+        } catch (error) {
+          return failedSnapshot(error, signal)
+        }
+      }
       const warm = cachedFor(live)
-      if (live.revoking) return { state: "failed", reason: "revocation_pending", organizationID: null }
-      if (live.handle === null) return idleStatus(true)
-      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000)
-        return signedIn(warm.session, warm.accountVersion, live, warm.policy?.org ?? null)
+      if (warm?.session && Date.now() < warm.session.expiresAt - 1_000) return signedIn(warm.session, warm, live)
       const cold = await coldStatus(signal, owner, version)
       if (cold && ownsRead(owner, version)) return cold
     }
@@ -580,6 +666,10 @@ export function createManagedAccount(
       throw new ManagedAccountError("inactive")
     if (read.record.phase === "verifying" || read.record.phase === "revoking")
       throw new ManagedAccountError("revocation_pending")
+    if (windowScope) {
+      await scope.ensure(signal, read.meta.handle)
+      assertOwner(owner, version)
+    }
     return activeAccount(read.oauth, read.record.grant, read.meta.handle, read.record.policy)
   }
 
@@ -589,6 +679,7 @@ export function createManagedAccount(
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
+      if (windowScope && live.handle !== null && !live.revoking) await scope.ensure(signal, live.handle)
       const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
@@ -617,6 +708,7 @@ export function createManagedAccount(
       const version = generation
       const live = await local.handle()
       assertOwner(owner, version)
+      if (windowScope && live.handle !== null && !live.revoking) await scope.ensure(signal, live.handle)
       const warm = cachedFor(live)
       if (live.revoking) throw new ManagedAccountError("revocation_pending")
       if (live.handle === null) throw new ManagedAccountError("inactive")
@@ -624,7 +716,7 @@ export function createManagedAccount(
       assertOwner(owner, version)
       const { oauth, grant, handle } = account
       const check = () => durableFence(handle, owner, version)
-      const value = await oauth.balance(grant, signal, check).catch(async (error: unknown) => {
+      const value = await oauth.balance(grant, signal, check, account.policy).catch(async (error: unknown) => {
         await evictInactive(error, oauth, grant.refresh, handle)
         throw error
       })
@@ -666,18 +758,59 @@ export function createManagedAccount(
     }
   }
 
-  async function revokePendingPolicies(pending: PolicyRevocations, oauth: AccountClient, signal: AbortSignal) {
-    return revokePolicyGrants(pending, oauth, signal, async (sid) => {
+  async function revokePendingPolicies(
+    pending: PolicyRevocations,
+    oauth: AccountClient,
+    signal: AbortSignal,
+    primary?: string,
+  ) {
+    const acknowledge = async (sid: string) => {
       await queued(() => local.run(async (store) => store.acknowledgePolicy?.(sid)))
-    })
+    }
+    return revokePolicyGrants(pending, oauth, signal, acknowledge, primary)
+  }
+
+  async function readOrganization(signal: AbortSignal): Promise<{ done: true; org: string | null } | { done: false }> {
+    const owner = current()
+    const version = generation
+    const observed = cached
+    const live = await local.handle()
+    if (!ownsRead(owner, version) || observed !== cached) return { done: false }
+    if (live.revoking || live.handle === null) {
+      cachedFor(live)
+      return { done: true, org: null }
+    }
+    if (windowScope) await scope.ensure(signal, live.handle)
+    const warm = cachedFor(live)
+    if (warm) return { done: true, org: warm.policy?.org ?? null }
+    return snapshotOrganization(signal, owner, version, cached, live.handle)
+  }
+
+  async function snapshotOrganization(
+    signal: AbortSignal,
+    owner: Attempt,
+    version: number,
+    afterLookup: CachedAccount | undefined,
+    liveHandle: string,
+  ): Promise<{ done: true; org: string | null } | { done: false }> {
+    const { oauth, record, meta } = await snapshot(signal)
+    if (!ownsRead(owner, version) || afterLookup !== cached) return { done: false }
+    if (meta.revoking || record?.phase !== "active" || meta.handle === null) return { done: true, org: null }
+    const account = activeAccount(oauth, record.grant, meta.handle, record.policy)
+    if (meta.handle === liveHandle && cached === undefined) cached = account
+    return { done: true, org: account.policy?.org ?? null }
   }
 
   async function organization(): Promise<string | null> {
     const signal = AbortSignal.timeout(10_000)
     try {
-      const { record, meta } = await snapshot(signal)
-      if (meta.revoking || record?.phase !== "active") return null
-      return record.policy?.org ?? null
+      for (let tries = 0; tries < 3; tries++) {
+        const found = await readOrganization(signal)
+        if (found.done) return found.org
+      }
+      const { oauth, record, meta } = await snapshot(signal)
+      if (meta.revoking || record?.phase !== "active" || meta.handle === null) return null
+      return activeAccount(oauth, record.grant, meta.handle, record.policy).policy?.org ?? null
     } catch (error) {
       throw normalize(error, signal)
     }
@@ -685,11 +818,51 @@ export function createManagedAccount(
 
 
 
+  function revocationTargets(record: StoredAccountRecord | undefined) {
+    if (!record || record.phase === "enrolling") return { refresh: undefined, policy: undefined, fence: false }
+    if (record.phase === "verifying") return { refresh: record.grant.refresh, policy: undefined, fence: true }
+    const refresh = record.phase === "active" ? record.grant.refresh : record.refresh
+    const policy = record.policy?.refresh !== refresh ? record.policy : undefined
+    return { refresh, policy, fence: record.phase === "active" }
+  }
+
+  // The durable half of sign-out, run under the store lock: fence, revoke the primary grant (and any non-silent
+  // policy grant) at the issuer, then clear. A silent live policy shares the primary refresh, revoked here once.
+  async function signOut(store: AccountStore, oauth: AccountClient, signal: AbortSignal) {
+    const record: StoredAccountRecord | undefined = await store.read(signal)
+    const { refresh, policy, fence } = revocationTargets(record)
+    if (fence && refresh) {
+      // Durable metadata fence before the issuer call and before the native write, so a
+      // failed native write still leaves another process reading this grant as revoking.
+      await store.fenceRevocation()
+      try {
+        await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
+      } catch {
+        // The fence is durable; continue to the issuer revocation.
+      }
+    }
+    oauth.forget()
+    if (refresh) {
+      try {
+        await oauth.revoke(refresh, signal)
+      } catch {
+        throw new ManagedAccountError("revocation_pending")
+      }
+    }
+    const recovery = await revokeStoredPolicies(store, oauth, signal, policy, refresh)
+    if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
+    const completed =
+      record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
+    await store.clear(signal, completed)
+  }
+
   function logout(signal: AbortSignal): Promise<void> {
     if (attempt.kind === "sign_out") return attempt.promise
     revision++
     generation++
     cached = undefined
+    // Re-signing in this window starts from the shared selection, never a stale startup or in-window choice.
+    scope.reset()
     if (attempt.kind === "sign_in" || attempt.kind === "confirm") attempt.controller.abort()
     let failure: Failure | undefined
     let promise!: Promise<void>
@@ -697,37 +870,7 @@ export function createManagedAccount(
       if (signal.aborted) throw new ManagedAccountError("cancelled")
       // Hold the cross-process store lock through issuer revocation and clear. A process that
       // starts a new sign-in cannot acquire the same store until this logout has finished.
-      await local.run(async (store, oauth) => {
-        const record: StoredAccountRecord | undefined = await store.read(signal)
-        let refresh: string | undefined
-        const policy = record?.phase === "active" || record?.phase === "revoking" ? record.policy : undefined
-        if (record?.phase === "active" || record?.phase === "verifying") {
-          refresh = record.grant.refresh
-          // Durable metadata fence before the issuer call and before the native write, so a
-          // failed native write still leaves another process reading this grant as revoking.
-          await store.fenceRevocation()
-          try {
-            await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
-          } catch {
-            // The fence is durable; continue to the issuer revocation.
-          }
-        } else if (record?.phase === "revoking") {
-          refresh = record.refresh
-        }
-        oauth.forget()
-        if (refresh) {
-          try {
-            await oauth.revoke(refresh, signal)
-          } catch {
-            throw new ManagedAccountError("revocation_pending")
-          }
-        }
-        const recovery = await revokeStoredPolicies(store, oauth, signal, policy)
-        if (recovery !== "complete") throw new ManagedAccountError("revocation_pending")
-        const completed =
-          record?.phase === "enrolling" ? "enrollment_abandoned" : refresh ? "issuer_revoked" : undefined
-        await store.clear(signal, completed)
-      })
+      await local.run((store, oauth) => signOut(store, oauth, signal))
     })
     promise = work
       .catch((error: unknown) => {
@@ -750,9 +893,10 @@ export function createManagedAccount(
     evictInactive,
     normalize,
     generation: () => generation,
-    getCached: () => cached,
+    // Window scope: a cached account under another (or no) bound window policy is not this window's account.
+    getCached: () => (cached !== undefined && overlay(cached) === cached ? cached : undefined),
     setCached: (value: CachedAccount | undefined) => {
-      cached = value
+      cached = value ? overlay(value) : undefined
     },
   }
   const { organizations, setOrganization } = createOrganizationActions({
@@ -762,6 +906,12 @@ export function createManagedAccount(
     snapshot,
     activeAccount,
     revokePendingPolicies,
+    windowScope,
+    applyWindowPolicy,
+    beginWindowSwitch: () => scope.begin(),
+    windowEvictable: (ticket, sid) => scope.evictable(ticket, sid),
+    windowVersion: (handle, policy) => scope.version(handle, policy),
+    windowPolicy: (sig, handle) => scope.policyFor(sig, handle),
   })
   const { policyToken, autoRoutingToken, autoRoutingFetch, gatewayFetch, authorizeGateway } = createGatewayActions({
     ...sharedDeps,

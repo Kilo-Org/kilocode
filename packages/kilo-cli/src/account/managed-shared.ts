@@ -9,6 +9,7 @@ import {
   type GatewayMint,
   type Grant,
   type PolicyGrant,
+  SignInRefusedError,
 } from "./uts"
 import { accountLocation } from "./location"
 import {
@@ -48,17 +49,22 @@ export type ManagedStatus =
 export type ManagedStatusSnapshot =
   | { state: "signed_out"; version?: null; organizationID: null }
   | { state: "pending"; organizationID: null }
-  | { state: "signed_in"; displayName: string; version: string; organizationID: string | null; cleanupPending?: true }
+  | {
+      state: "signed_in"
+      displayName: string
+      version: string
+      organizationID: string | null
+      /** Who inference bills (`accountIdentityFor`); stable across store rewrites of the same account. */
+      identity: string
+      cleanupPending?: true
+    }
   | { state: "failed"; reason: ManagedFailure; organizationID: null; retryAfterSeconds?: number }
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
 
-export type ManagedCompletion = {
-  displayName: string
-  /** The issuer-verified account the user recognizes; its subject is compared privately, never exposed. */
-  account?: ManagedAccountIdentity
-  confirmationRequired?: true
-}
+export type ManagedCompletion =
+  | { displayName: string; accountVersion: string; confirmationRequired?: false }
+  | { displayName: string; confirmationRequired: true; account: ManagedAccountIdentity }
 
 export type ManagedAuthorization = {
   url: string
@@ -69,12 +75,12 @@ export type ManagedAuthorization = {
    * Present for a reconnect whose prior identity is unknown: publishes the held, profile-verified grant of this
    * exact attempt. A stale attempt, cancel or mismatch rejects and publishes nothing.
    */
-  confirm?: () => Promise<{ displayName: string }>
+  confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   cancel: () => void
 }
 
 export type ManagedProfile = { email: string; name: string | null }
-export type ManagedBalance = { balance: number; isDepleted: boolean }
+export type ManagedBalance = { balance: number; isDepleted: boolean; scope?: "personal" | "organization" }
 export type ManagedOrganization = { id: string; name: string; role?: string; managed?: boolean }
 
 export type ManagedOrganizations = {
@@ -85,6 +91,10 @@ export type ManagedOrganizations = {
   selectedOrganizationId: string | null
   /** Alias of `selectedOrganizationId`, from the same snapshot as `accountVersion` and `profile`. */
   organizationID: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   hasPersonalAccount: boolean
   lockedOrganizationId: string | null
   lockedOrganization?: { name: string; status: "available" | "access_blocked" }
@@ -94,6 +104,12 @@ export type ManagedOrganizations = {
 export type ManagedOrganizationInteraction = {
   display?: Display
   open?: (url: string) => Promise<unknown>
+  /**
+   * `false` marks a caller that must never open a browser or device flow (startup, background sync, catalog
+   * reload): only the cached policy grant and the silent `/token` org mint may resolve the organization.
+   * Omitted means an explicit user action, which may fall back to interactive authorization.
+   */
+  interactive?: boolean
 }
 
 export type ManagedPolicyToken = {
@@ -146,15 +162,16 @@ export type ManagedAccount = {
   organizations(refresh?: boolean, signal?: AbortSignal): Promise<ManagedOrganizations>
   /**
    * Selects an organization by acquiring (loopback PKCE), journaling, and publishing its policy grant, or clears
-   * the selection for `null` and revokes the prior policy grant. Returns the new account version; when the new
-   * selection committed but retiring a previous grant is pending, `revocationPending` is set instead of throwing.
+   * the selection for `null` without revoking any cached per-org policy grant. Returns the new account version;
+   * when the new selection committed but retiring an orphaned grant is pending, `revocationPending` is set.
    */
   setOrganization(
     org: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ): Promise<ManagedSetOrganizationResult>
-  policyToken(signal?: AbortSignal): Promise<ManagedPolicyToken>
+  policyToken(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<ManagedPolicyToken>
   autoRoutingToken(
     accountVersion: string,
     purpose: AutoRoutingPurpose,
@@ -175,10 +192,33 @@ export class ManagedAccountError extends Error {
     readonly reason: ManagedFailure,
     readonly retryAfterSeconds?: number,
     message?: string,
+    /** Why this refusal happened, for the client's fixed copy; never a provider's text. */
+    readonly detail?: ManagedDetail,
+    /** Positively identified transient issuer/transport failure (never set on auth refusals or unknown errors). */
+    readonly transient?: boolean,
   ) {
     super(message ?? "Kilo managed account operation failed")
     this.name = "ManagedAccountError"
   }
+}
+
+/**
+ * The allowlisted details a refusal can carry: an organization selection's, or `grant_limit` when the issuer refused
+ * sign-in because the account holds too many active grants. Each maps to fixed user-facing copy in the plugin, so a
+ * driver or issuer string never reaches the UI; `reason` stays the closed failure code every caller already handles.
+ */
+export type ManagedDetail =
+  | "locked_organization_access_blocked"
+  | "organization_locked"
+  | "personal_account_disabled"
+  | "organization_unknown"
+  | "policy_unavailable"
+  | "organization_access_blocked"
+  | "grant_limit"
+
+/** A refusal that also names its detail, for the user-facing copy of one organization selection. */
+export function organizationRefusal(reason: ManagedFailure, detail: ManagedDetail) {
+  return new ManagedAccountError(reason, undefined, undefined, detail)
 }
 
 export type StoredAccountRecord =
@@ -196,6 +236,9 @@ export interface AccountStore {
   clearCleanupPending(): Promise<void>
   rememberPolicy?(policy: PolicyGrant, publicationVersion?: string): Promise<void>
   acknowledgePolicy?(sid: string): Promise<void>
+  cachePolicy?(policy: PolicyGrant): Promise<void>
+  cachedPolicy?(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined>
+  evictPolicy?(org: string, sid: string): Promise<void>
   policyRevocations?(
     signal: AbortSignal,
     options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },
@@ -215,7 +258,12 @@ export interface AccountClient {
   status(grant: Grant, signal: AbortSignal): Promise<boolean>
   profile(grant: Grant, signal: AbortSignal): Promise<ManagedProfile>
   profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ProfileSession>
-  balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
+  balance(
+    grant: Grant,
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+    policy?: PolicyGrant & { silent?: boolean },
+  ): Promise<ManagedBalance>
   authorizeGateway(
     grant: Grant,
     request: Request,
@@ -233,9 +281,29 @@ export interface AccountClient {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    deviceFallback?: boolean,
   ): Promise<PolicyGrant>
-  policy?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
-  policyToken?(grant: PolicyGrant, signal: AbortSignal): Promise<{ access: string; expiresAt: number; origin: string }>
+  /**
+   * Mints an organization policy grant at `/token` from the primary grant, without any browser. The result reuses
+   * the primary refresh/sid/key and must never be journaled or revoked separately. `undefined` means the issuer
+   * needs interaction (SSO) or predates silent minting; a non-member throws `OrganizationAccessBlockedError`.
+   */
+  silentPolicy?(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
+  /**
+   * `silent` names a grant that shares the primary refresh (a silent org mint): its access token is always minted
+   * at `/token` with `org`, never by a plain refresh that would issue an org-less token. `fresh` skips any cached
+   * bearer.
+   */
+  policy?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean; silent?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
+  policyToken?(
+    grant: PolicyGrant,
+    signal: AbortSignal,
+    options?: { fresh?: boolean; silent?: boolean },
+  ): Promise<{ access: string; expiresAt: number; origin: string }>
   clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   gateway?(
@@ -282,6 +350,7 @@ export function createLocalAccount(): LocalAccount {
 
 export function classify(error: unknown): ManagedFailure {
   if (error instanceof ManagedAccountError) return error.reason
+  if (error instanceof SignInRefusedError) return "denied"
   if (typeof error === "object" && error !== null && "reason" in error && error.reason === "reauthorize_required")
     return "reauthorize_required"
   if (error instanceof Error && error.name === "AbortError") return "cancelled"
@@ -310,6 +379,18 @@ export function deviceKey() {
 export function accountVersionFor(handle: string) {
   // Hash only the random record pointer, never the grant. The result is for equality, not lookup or ordering.
   return createHash("sha256").update("kilo:v2:managed-account:").update(handle).digest("base64url")
+}
+
+/**
+ * The billing identity of a signed-in account: environment, issuer subject and selected organization. Every store
+ * write changes the handle (and `accountVersionFor`), but only a sign-in to another account or an organization switch
+ * changes this. For equality only; the subject never leaves the digest.
+ */
+export function accountIdentityFor(input: { environment: string; sub: string; organizationID: string | null }) {
+  return createHash("sha256")
+    .update("kilo:v2:managed-identity:")
+    .update(JSON.stringify([input.environment, input.sub, input.organizationID ?? "personal"]))
+    .digest("base64url")
 }
 
 export type Failure = { reason: ManagedFailure; retryAfterSeconds?: number }
@@ -373,17 +454,24 @@ export async function discardEnrollment(
   if (held.enrolling) await store.clear(undefined, "enrollment_abandoned").catch(() => undefined)
 }
 
+/**
+ * Revokes journaled policy grants. A row whose refresh is the primary account grant's (an older build journaled a
+ * silent mint) is only acknowledged: revoking it would sign the account out.
+ */
 export async function revokePolicyGrants(
   pending: PolicyRevocations,
   oauth: AccountClient,
   signal: AbortSignal,
   acknowledge: (sid: string) => Promise<void>,
+  primary?: string,
 ) {
   let failed = pending.failed
   for (const { refresh, sid } of pending.grants) {
     try {
-      await oauth.revoke(refresh, signal)
-      oauth.forget(refresh)
+      if (refresh !== primary) {
+        await oauth.revoke(refresh, signal)
+        oauth.forget(refresh)
+      }
       await acknowledge(sid)
     } catch {
       failed = true
@@ -398,6 +486,7 @@ export async function revokeStoredPolicies(
   oauth: AccountClient,
   signal: AbortSignal,
   fallback?: PolicyGrant,
+  primary?: string,
 ) {
   const pending: PolicyRevocations = store.policyRevocations
     ? await store.policyRevocations(signal, { fallback })
@@ -406,7 +495,13 @@ export async function revokeStoredPolicies(
         recovery: "complete",
         failed: false,
       }
-  return revokePolicyGrants(pending, oauth, signal, async (sid) => {
-    await store.acknowledgePolicy?.(sid)
-  })
+  return revokePolicyGrants(
+    pending,
+    oauth,
+    signal,
+    async (sid) => {
+      await store.acknowledgePolicy?.(sid)
+    },
+    primary,
+  )
 }

@@ -990,6 +990,11 @@ export const dict = {
   "settings.experimental.batch.description": "Activer le traitement par lot d'appels d'outils",
   "settings.experimental.imageGeneration.title": "Génération d'images",
   "settings.experimental.imageGeneration.description": "Activer la génération d'images par IA",
+  "settings.agentBehaviour.delegation.title": "Délégation aux sous-agents",
+  "settings.agentBehaviour.delegation.description": "Quand Kilo utilise des sous-agents en arrière-plan. Automatique est la valeur par défaut et n'accorde aucune autorisation ni limite du nombre d'agents.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Uniquement sur demande",
+  "settings.agentBehaviour.delegation.auto": "Automatique",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Privilégier le travail en parallèle",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Partagez un tableau entre une session principale et ses sous-agents chargés de tâches, y compris les sous-agents imbriqués. Utilisez-le pour des tentatives de résolution en parallèle ou des travaux complémentaires, pas pour toutes les tâches.",
@@ -1272,6 +1277,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Conserver les sessions (jours)",
   "settings.autoCleanup.defaultRetention.description":
     "Durée de conservation de l'historique des sessions avant sa suppression par le nettoyage automatique.",
+  "settings.autoCleanup.defaultRetention.invalid": "Saisissez un nombre entier de jours compris entre 1 et {{max}}.",
   "settings.autoCleanup.lastRun.title": "Dernier nettoyage",
   "settings.autoCleanup.lastRun.never": "Jamais exécuté",
   "settings.autoCleanup.result":
@@ -1402,6 +1408,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Afficher le débit de tokens",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Récapitulatifs automatiques des sessions",
+  "settings.display.sessionRecap.description": "Affiche un récapitulatif lorsque vous reprenez une session après une pause.",
   "settings.display.autoApprovalReason.title": "Afficher la raison de l'approbation automatique",
   "settings.display.autoApprovalReason.description":
     "Indique pourquoi un appel d'outil a été approuvé automatiquement, par exemple une règle d'autorisation correspondante ou une valeur par défaut d'agent.",

@@ -16,7 +16,7 @@ import { OpenCode } from "@opencode/client"
 import { createRoutes } from "@opencode/server/routes"
 import { KiloSessionSyncRpc } from "@opencode/schema/kilocode/session-sync"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { testEffect } from "../../core/test/lib/effect"
@@ -91,6 +91,12 @@ it.live("an upgraded opted-in database stops capturing new sessions and can pers
       const { db, sync } = yield* boot(root)
       yield* create(db, "ses_after_upgrade")
       expect(yield* db.all("SELECT DISTINCT session_id FROM _kilo_sync_dirty")).toEqual([{ session_id: "ses_before_upgrade" }])
+      const child = path.join(root, "subfolder")
+      yield* Effect.promise(() => mkdir(child))
+      const parent = yield* sync.status({ directory: root })
+      expect(parent).toMatchObject({ directory: root, enabled: false, sessions: 1 })
+      expect(parent.pending).toBeGreaterThan(0)
+      expect(yield* sync.status({ directory: child })).toEqual(parent)
       expect(yield* sync.disable({ directory: root })).toMatchObject({ enabled: false })
       expect(JSON.parse(yield* Effect.promise(() => readFile(path.join(root, "config", "kilo.jsonc"), "utf8")))).toMatchObject({ session_sync: false })
     }))

@@ -962,6 +962,11 @@ export const dict = {
   "settings.experimental.batch.description": "Birden fazla araç çağrısının toplu işlenmesini etkinleştir",
   "settings.experimental.imageGeneration.title": "Görüntü oluşturma",
   "settings.experimental.imageGeneration.description": "AI görüntü oluşturmayı etkinleştir",
+  "settings.agentBehaviour.delegation.title": "Alt aracılara görev devri",
+  "settings.agentBehaviour.delegation.description": "Kilo'nun arka plan alt aracılarını ne zaman kullanacağı. Otomatik varsayılandır ve izin vermez veya aracı sayısı sınırı koymaz.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Yalnızca istendiğinde",
+  "settings.agentBehaviour.delegation.auto": "Otomatik",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Paralel çalışmayı tercih et",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Bir ana oturum ile görevlerini yürüten alt ajanları arasında, iç içe geçmiş alt ajanlar da dahil olmak üzere bir pano paylaşın. Her görev için değil, paralel çözüm denemeleri veya birbirini tamamlayan çalışmalar için kullanın.",
@@ -1199,6 +1204,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Oturumları saklama süresi (gün)",
   "settings.autoCleanup.defaultRetention.description":
     "Otomatik temizlik, oturum geçmişini silmeden önce ne kadar süreyle saklanır.",
+  "settings.autoCleanup.defaultRetention.invalid": "1 ile {{max}} arasında tam sayı olarak gün sayısı girin.",
   "settings.autoCleanup.lastRun.title": "Son temizlik",
   "settings.autoCleanup.lastRun.never": "Hiç çalıştırılmadı",
   "settings.autoCleanup.result":
@@ -1326,6 +1332,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Token İşleme Hızını Göster",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Otomatik oturum özetleri",
+  "settings.display.sessionRecap.description": "Bir aradan sonra oturuma döndüğünüzde özet gösterir.",
   "settings.display.autoApprovalReason.title": "Otomatik Onay Nedenini Göster",
   "settings.display.autoApprovalReason.description":
     "Bir araç çağrısının neden otomatik olarak onaylandığını gösterir; örneğin eşleşen bir izin kuralı veya aracı varsayılanı.",

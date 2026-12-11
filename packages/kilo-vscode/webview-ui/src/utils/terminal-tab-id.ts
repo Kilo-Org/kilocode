@@ -5,8 +5,8 @@
  * session or review tab without importing Agent Manager terminal state.
  */
 
-/** Prefix used for terminal tab IDs in the webview (mirrors terminal-manager.ts). */
-export const TERMINAL_PREFIX = "terminal:"
+import { TERMINAL_PREFIX } from "../../../src/shared/terminal-tab-id"
+export { TERMINAL_PREFIX }
 export const SCRIPT_TERMINAL_PREFIX = "script:"
 
 export const isTerminalTabId = (id: string): boolean =>

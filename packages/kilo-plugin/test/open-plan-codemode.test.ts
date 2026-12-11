@@ -5,6 +5,7 @@ import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -70,7 +71,7 @@ test("Code Mode gives the Code agent open_plan and attaches its resolved path wi
               },
             }),
           )
-          const snapshot = yield* registry.snapshot([{ action: "*", resource: "*", effect: "allow" }])
+          const snapshot = yield* registry.snapshot(PermissionPolicy.fromRules([{ action: "*", resource: "*", effect: "allow" }]))
           expect(snapshot.definitions.map((tool) => tool.name)).toContain("execute")
           expect(snapshot.definitions.map((tool) => tool.name)).not.toContain("open_plan")
           expect(

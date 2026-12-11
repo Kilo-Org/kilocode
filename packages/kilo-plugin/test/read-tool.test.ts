@@ -17,7 +17,6 @@ import { SessionInstructions } from "@opencode/core/session/instructions"
 import { Skill } from "@opencode/core/skill"
 import { Tool } from "@opencode/core/tool"
 import { ReadTool } from "@opencode/core/tool/plugin/read"
-import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -41,7 +40,6 @@ const node = makeLocationNode({
   ),
   deps: [
     Tool.node,
-    ReadToolFileSystem.node,
     FileAccess.node,
     Image.node,
     Permission.node,
@@ -75,7 +73,6 @@ const withTool = <A, E, R>(directory: string, body: (registry: Tool.Interface) =
     Effect.provide(
       AppNodeBuilder.build(LayerNode.group([Tool.node, node]), [
         Config.node.replace(Config.testLayer()),
-        ReadToolFileSystem.node.replace(KiloRead.node),
         Environment.node.replace(hostEnvironmentLayer),
         Location.node.replace(activeLocation),
         Permission.node.replace(permissionLayer({ assert: () => Effect.void })),

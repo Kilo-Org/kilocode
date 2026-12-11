@@ -113,6 +113,7 @@ const AGENT_BEHAVIOUR_SUBTABS: Record<string, string> = {
   "settings.agentBehaviour.defaultAgent.title": "agents",
   "settings.agentBehaviour.sendWhileRunning.title": "agents",
   "settings.agentBehaviour.sharedAgentBoard.title": "agents",
+  "settings.agentBehaviour.delegation.title": "agents",
   "settings.agentBehaviour.claudeCompat.title": "rules",
   "settings.agentBehaviour.mcp.timeout.startup.title": "mcpServers",
   "settings.agentBehaviour.mcp.timeout.catalog.title": "mcpServers",
@@ -122,9 +123,6 @@ const AGENT_BEHAVIOUR_SUBTABS: Record<string, string> = {
 /** i18n `*.title` keys under a mapped group that are not rendered rows. */
 const EXCLUDED_KEYS = new Set([
   "settings.permissions.toast.updateFailed.title",
-  "settings.autoCleanup.defaultRetention.title",
-  "settings.autoCleanup.enable.title",
-  "settings.autoCleanup.lastRun.title",
   "settings.autoApprove.maxCost.title",
   "settings.webTools.webSearch.title",
   "settings.experimental.batch.title",
@@ -164,6 +162,11 @@ const EXTRA_ENTRIES: SettingsEntry[] = [
   { tab: "agentBehaviour", subtab: "skills", titleKey: "settings.agentBehaviour.skillUrls" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.versionInfo" },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.community" },
+  {
+    tab: "aboutKiloCode",
+    titleKey: "settings.aboutKiloCode.sessionSync.title",
+    keywords: ["privacy", "sync", "ingest", "session_sync", "upload"],
+  },
   { tab: "aboutKiloCode", titleKey: "settings.aboutKiloCode.cliServer", keywords: ["status", "connection"] },
   {
     tab: "autoApprove",

@@ -5,11 +5,13 @@
 // cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
+import type { IntegrationInfo } from "@opencode/client"
 import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
 import { throttleCause } from "./oauth"
 import { accountAction, readProfile, type ProfileData, type ProfileRead, type ProfileStatus } from "./profile-account"
+import { createOrganizationSwitch, selectionOf, type OrgSwitchState } from "./profile-organization"
 
 export type { ProfileData, ProfileStatus }
 
@@ -84,6 +86,19 @@ function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
   return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
+export function selectKiloOAuthMethod(
+  integrations: readonly Pick<IntegrationInfo, "id" | "methods">[] | undefined,
+  mode: DeviceMode,
+) {
+
+  const methods = integrations?.find((item) => item.id === KILO)?.methods
+  const device = methods?.find((item) => item.type === "oauth" && item.id === "device")
+  if (device?.type === "oauth") return device
+  if (mode !== "login") return undefined
+  const fallback = methods?.find((item) => item.type === "oauth")
+  return fallback?.type === "oauth" ? fallback : undefined
+}
+
 function isMissingAttempt(error: unknown, attemptID: string) {
   return (
     typeof error === "object" &&
@@ -102,7 +117,10 @@ export type DeviceAuthStatus = Extract<
   { status: "initiating" | "success" | "cancelled" | "error" | "pending" }
 >["status"]
 
-export function createProfile(v2: V2 = useV2()): Profile {
+/** Persists a committed organization switch for this workspace in the host; the panel supplies the host bridge. */
+export type PersistWorkspaceOrganization = (organizationID: string | null, organizationName?: string) => void
+
+export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWorkspaceOrganization): Profile {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -116,6 +134,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
   const [usageError, setUsageError] = createSignal<string>()
   const [cleanupRetrying, setCleanupRetrying] = createSignal(false)
   const [offer, setOffer] = createSignal<number>()
+  const [leaving, setLeaving] = createSignal(false)
   let generation = 0
   let readGeneration = 0
   // Owner tokens for account observations: probes publish in dispatch order, and only while no later refresh
@@ -126,6 +145,10 @@ export function createProfile(v2: V2 = useV2()): Profile {
   let invalidated = 0
   let issuer: "legacy" | "managed" | undefined
   let refreshing: number | undefined
+  let activeRefresh: Promise<void> | undefined
+  let statusRefreshEpoch = 0
+  let postSwitchRefresh: number | undefined
+  let pendingStatus: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
   let visibility = 0
   let visible = false
   let watchingOffer = false
@@ -185,17 +208,19 @@ export function createProfile(v2: V2 = useV2()): Profile {
 
   const showSnapshot = (next: ProfileRead, current: KiloGatewayRpc.AuthStatus | undefined, phase: DeviceAuthState) => {
     if (next.kind === "ok") {
-      setData(next.data)
+      publish(next.data)
       setProfileStatus(undefined)
       if ((phase.status === "cancelled" || phase.status === "error") && phase.mode === "login")
         setAuth({ status: "idle" })
     } else if (next.kind === "unavailable") {
       const shown = data()
       const version = current?.uts?.state === "signed_in" ? current.uts.version : undefined
-      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) setData(null)
+      if (shown === undefined || (version !== undefined && shown?.profile.accountVersion !== version)) publish(null)
       setProfileStatus("unavailable")
     } else {
-      setData(null)
+      publish(null)
+      // A confirmed signed-out, expired or legacy account cannot finish a switch: drop its attempt with its state.
+      org.reset()
       setProfileStatus(next.kind === "expired" ? "expired" : next.kind === "reconnect" ? "reconnect" : undefined)
     }
     if (phase.status === "success") setAuth({ status: "idle" })
@@ -227,17 +252,46 @@ export function createProfile(v2: V2 = useV2()): Profile {
     const epoch = invalidated
     // An explicit refresh owns publication over every probe dispatched before it.
     if (manual) applied = ++observation
-    try {
-      const { next, current } = await readSnapshot()
-      if (disposed || read !== readGeneration || epoch !== invalidated || auth() !== phase || signingOut) return
-      published = read
-      showSnapshot(next, current, phase)
-    } finally {
-      if (refreshing === read) refreshing = undefined
-    }
+    const priorPublished = published
+    const run = (async () => {
+      let deferred: { status: KiloGatewayRpc.AuthStatus; read: number; token: number } | undefined
+      try {
+        const { next, current } = await readSnapshot()
+        if (!disposed && read === readGeneration && epoch === invalidated && auth() === phase && !signingOut) {
+          published = read
+          showSnapshot(next, current, phase)
+        }
+      } finally {
+        if (refreshing === read) {
+          refreshing = undefined
+          activeRefresh = undefined
+        }
+        if (postSwitchRefresh === read) {
+          postSwitchRefresh = undefined
+          deferred = pendingStatus
+          pendingStatus = undefined
+        }
+      }
+      if (
+        deferred &&
+        !disposed &&
+        !signingOut &&
+        auth() === phase &&
+        published <= read &&
+        deferred.read >= priorPublished &&
+        deferred.token === applied
+      ) {
+        // Apply the retained fenced observation directly with no redundant authStatus RPC: same-switch
+        // readings become a no-op, while a newer external change triggers one clean follow-up refresh.
+        noteIssuer(deferred.status)
+        await applyAccountStatus(deferred.status)
+      }
+    })()
+    activeRefresh = run
+    return run
   }
 
-  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus) => {
+  const applyAccountStatus = (current: KiloGatewayRpc.AuthStatus, observed?: { read: number; token: number }) => {
     const action = accountAction(data(), current, held, profileStatus())
     held = action === "hold"
     updateOffer(current)
@@ -248,11 +302,15 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (refreshing === readGeneration && (signedOut || inactive || managedBusy(current))) ++invalidated
       return
     }
-    if (current.uts) setData(null)
+    if (action === "clear") publish(null)
+    if (action === "refresh" && postSwitchRefresh !== undefined && refreshing === postSwitchRefresh) {
+      if (observed) pendingStatus = { status: current, read: observed.read, token: observed.token }
+      return
+    }
+    ++statusRefreshEpoch
     loadUsage(true)
     return refresh()
   }
-
   onCleanup(
     v2.data.on("provider.updated", (event) => {
       if (event.location?.directory !== v2.directory) return
@@ -270,7 +328,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
           if (disposed || read < published || token <= applied || auth() !== phase || signingOut) return
           applied = token
           noteIssuer(current)
-          return applyAccountStatus(current)
+          return applyAccountStatus(current, { read, token })
         })
         .catch(v2.report)
     }),
@@ -297,7 +355,7 @@ export function createProfile(v2: V2 = useV2()): Profile {
       if (disposed || showing !== visibility || read < published || token <= applied) return
       applied = token
       noteIssuer(current)
-      await applyAccountStatus(current)
+      await applyAccountStatus(current, { read, token })
     } catch (error) {
       if (!disposed && showing === visibility && read >= published && token > applied) v2.report(error)
     } finally {
@@ -616,7 +674,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
     cancelCurrent()
     clearOffer()
     ++readGeneration
-    setData(null)
+    publish(null)
+    org.reset()
     setProfileStatus(undefined)
     const phase = { status: "initiating", flow: ++generation, mode } as const
     setAuth(phase)
@@ -640,11 +699,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
         else await refresh()
         return
       }
-      const method = v2.data.location.integration
-        .list()
-        ?.find((item) => item.id === KILO)
-        ?.methods.find((item) => item.type === "oauth" && (mode === "login" || item.id === "device"))
-      if (method?.type !== "oauth") throw new Error("Kilo Gateway sign-in is not available on this server.")
+      const method = selectKiloOAuthMethod(v2.data.location.integration.list(), mode)
+      if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
       const request = oauth.connect({
         integrationID: KILO,
         location,
@@ -677,8 +733,48 @@ export function createProfile(v2: V2 = useV2()): Profile {
     })
   }
 
+  // The organization switch owns its own attempt state; the profile supplies the account reads it settles against.
+  let switchEpoch = 0
+  const org = createOrganizationSwitch({
+    data,
+    signingOut: leaving,
+    disposed: () => disposed,
+    report: v2.report,
+    set: (input) => {
+      switchEpoch = statusRefreshEpoch
+      return rpc["organization.set"](
+        { organizationID: input.organizationID, accountVersion: input.accountVersion },
+        { location, signal: input.signal },
+      )
+    },
+    // A committed switch persists this workspace's organization in the host, so the next server start in this
+    // window resumes on it. A refusal never reaches here.
+    persist: persistOrganization,
+    sync: async ({ committed, beforeVersion, target }) => {
+      if (committed && statusRefreshEpoch > switchEpoch) {
+        await activeRefresh
+        const shown = data()
+        const afterVersion = shown?.profile.accountVersion
+        const moved =
+          beforeVersion !== undefined
+            ? afterVersion !== undefined && afterVersion !== beforeVersion
+            : shown !== null && shown !== undefined && selectionOf(shown.profile) === target
+        if (moved) return
+      }
+      if (committed) loadUsage(true)
+      const run = refresh()
+      postSwitchRefresh = refreshing
+      await run
+    },
+  })
+  const publish = (next: ProfileData | null) => {
+    setData(next)
+    org.reconcile(next)
+  }
+
   onCleanup(() => {
     disposed = true
+    org.reset()
     clearOffer()
     clearTimeout(timer)
     const phase = auth()
@@ -776,9 +872,12 @@ export function createProfile(v2: V2 = useV2()): Profile {
     },
     cancel,
     logout() {
-      if (signingOut) return
+      // The whole sign-out owns the state through its refresh: a second click never starts a parallel logout.
+      if (leaving()) return
       clearOffer()
       cancelCurrent()
+      org.reset()
+      setLeaving(true)
       setAuth({ status: "idle" })
       ++readGeneration
       // Environment connections are not credentials and stay signed in. A managed grant must use auth.logout.
@@ -808,17 +907,22 @@ export function createProfile(v2: V2 = useV2()): Profile {
         .catch((error: unknown) => {
           v2.report(error)
         })
+        .finally(() => {
+          signingOut = undefined
+          setLeaving(false)
+        })
     },
     setOrganization(organizationID: string | null) {
-      // A failure still refreshes, so the selector shows the account that requests use.
-      void rpc["organization.set"]({ organizationID }, { location })
-        .catch(v2.report)
-        .then(() => {
-          loadUsage(true)
-          return refresh()
-        })
-        .catch(v2.report)
+      void org.switchTo(organizationID).catch(v2.report)
     },
+    cancelOrganization() {
+      org.cancel()
+    },
+    orgSwitch: org.state,
+    retryOrganization() {
+      void org.retry()?.catch(v2.report)
+    },
+    signingOut: leaving,
   }
 }
 
@@ -846,6 +950,14 @@ export type Profile = {
   cancel: (flow: number, attemptID?: string) => void
   logout: () => void
   setOrganization: (organizationID: string | null) => void
+  /** The one organization switch in flight, its refusal, or idle. */
+  orgSwitch: () => OrgSwitchState
+  /** Retries the failed switch's target while that choice still applies. */
+  retryOrganization: () => void
+  /** Cancels the in-flight organization switch, restoring the current account. */
+  cancelOrganization: () => void
+  /** True while a sign-out is in flight; the account picker stays closed to new switches. */
+  signingOut: () => boolean
 }
 
 // The generated Promise client does not validate response fields. Keep only the user-facing challenge.

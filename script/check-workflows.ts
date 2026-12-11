@@ -43,9 +43,11 @@ const active = new Set([
 // Upstream workflows that Kilo removed: they act outside Kilo CI, or they never trigger on Kilo branches.
 // Sort alphabetically.
 const removed = new Set([
+  "backfill-blockmaps.yml",
   "bot-docs-locale.yml",
   "bot-nix-hashes.yml",
   "check-bot-scope.yml",
+  "check-cli-rs.yml",
   "check-docs.yml",
   "check-nix.yml",
   "check-process-daemon.yml",
@@ -74,6 +76,7 @@ const removed = new Set([
   "publish-github-action.yml",
   "publish-vscode.yml",
   "publish.yml",
+  "release-cli-rs.yml",
   "release-dry-run.yml",
   "release-github-action.yml",
   "release-process-daemon.yml",
@@ -82,10 +85,12 @@ const removed = new Set([
   "stats.yml",
   "storybook.yml",
   "triage-close-issues.yml",
+  "triage-close-linked.yml",
   "triage-close-prs.yml",
   "triage-compliance-close.yml",
   "triage-contributor.yml",
   "triage-pr-standards.yml",
+  "triage-slop.yml",
   "triage.yml",
 ])
 

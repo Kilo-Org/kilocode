@@ -13,12 +13,15 @@ export interface ManagedAuthorization {
   readonly url: string
   readonly instructions: string
   readonly expiresAt?: number
-  readonly complete: () => Promise<{
-    readonly displayName: string
-    readonly confirmationRequired?: true
-    readonly account?: { readonly email: string; readonly name: string | null }
-  }>
-  readonly confirm?: () => Promise<{ displayName: string }>
+  readonly complete: () => Promise<
+    | { readonly displayName: string; readonly accountVersion: string; readonly confirmationRequired?: false }
+    | {
+        readonly displayName: string
+        readonly confirmationRequired: true
+        readonly account: { readonly email: string; readonly name: string | null }
+      }
+  >
+  readonly confirm?: () => Promise<{ displayName: string; accountVersion: string }>
   readonly cancel: () => void
 }
 
@@ -43,6 +46,11 @@ export type ManagedStatusSnapshot =
       readonly displayName: string
       readonly version: string
       readonly organizationID: string | null
+      /**
+       * Who inference bills: a stable digest of the environment, subject and organization. Unlike `version`, it does
+       * not change when the store rewrites the same account (token refresh, policy cache, another window's write).
+       */
+      readonly identity?: string
       readonly cleanupPending?: boolean
     }
   | { readonly state: "failed"; readonly reason: string; readonly organizationID: null; readonly retryAfterSeconds?: number }
@@ -56,6 +64,7 @@ export interface ManagedProfile {
 export interface ManagedBalance {
   readonly balance: number | null
   readonly isDepleted: boolean
+  readonly scope?: "personal" | "organization"
   readonly accountVersion?: string
 }
 
@@ -82,6 +91,10 @@ export interface ManagedOrganizations {
   readonly profile: ManagedProfile | undefined
   readonly organizations: readonly ManagedOrganization[]
   readonly selectedOrganizationId: string | null
+  /** The selected organization's name even when it is not in `organizations`. */
+  readonly organizationName?: string
+  /** The issuer context the snapshot was read from. */
+  readonly contextStatus?: "available" | "unavailable" | "conflict" | "locked_elsewhere" | "credential_rejected"
   readonly hasPersonalAccount: boolean
   readonly lockedOrganizationId: string | null
   readonly lockedOrganization?: { readonly name: string; readonly status: "available" | "access_blocked" }
@@ -148,8 +161,12 @@ export interface ManagedAccountController {
    * managed policy) for both, so this surface cannot bypass it. A committed selection whose previous grant
    * revocation is still pending reports `revocationPending` instead of throwing.
    */
-  readonly setOrganization?: (org: string | null, signal?: AbortSignal) => Promise<ManagedSetOrganizationResult>
-  readonly policyToken?: (signal?: AbortSignal) => Promise<ManagedPolicyToken>
+  readonly setOrganization?: (
+    org: string | null,
+    signal?: AbortSignal,
+    expectedVersion?: string,
+  ) => Promise<ManagedSetOrganizationResult>
+  readonly policyToken?: (signal?: AbortSignal, options?: { fresh?: boolean }) => Promise<ManagedPolicyToken>
   readonly autoRoutingToken?: (
     accountVersion: string,
     purpose: KiloCustomRouter.Purpose,
@@ -190,7 +207,7 @@ export function snapshotStatus(snapshot: ManagedStatusSnapshot): ManagedAccountS
  * Whether this issuer-context snapshot allows the personal account: the context verified as `available`, no
  * locked organization (in any status), and a personal account exists. Anything unprovable reads as not allowed.
  */
-export function personalAllowed(orgs: ManagedOrganizations): boolean {
+function personalAllowed(orgs: ManagedOrganizations): boolean {
   const state = orgs.context?.state
   if (state !== undefined) {
     if (state.status !== "available") return false
@@ -201,6 +218,38 @@ export function personalAllowed(orgs: ManagedOrganizations): boolean {
   if (orgs.lockedOrganizationId !== null) return false
   if (orgs.lockedOrganization !== undefined) return false
   return orgs.hasPersonalAccount === true
+}
+
+/**
+ * Why a signed-in account with no selected organization cannot use its personal account: the issuer rejected the
+ * credential (a new sign-in), the issuer context could not be read for this account version (a retry), or the
+ * account is locked, organization-only or personal-disabled (an organization selection, not a new sign-in).
+ */
+export type PersonalBlock = "rejected" | "unreadable" | "organization"
+
+/** The block of one issuer-context snapshot for this account version, or `null` when the personal account is usable. */
+export function personalBlock(found: ManagedOrganizations | undefined, version: string): PersonalBlock | null {
+  if (!found || found.accountVersion !== version) return "unreadable"
+  if (found.contextStatus === "credential_rejected") return "rejected"
+  if (found.contextStatus !== undefined && found.contextStatus !== "available") return "unreadable"
+  if (found.selectedOrganizationId === null && personalAllowed(found)) return null
+  return "organization"
+}
+
+/**
+ * The settled catalog failure of a blocked personal account and the remedy `models` reports. Only a rejected
+ * credential reads as `unauthorized` ("Credentials rejected - sign in again"); a signed-in account that must
+ * select an organization reads as `personal_unavailable`.
+ */
+export function blockedCatalog(block: PersonalBlock): { failure: KiloGatewayRpc.CatalogFailure; remedy: string } {
+  if (block === "rejected")
+    return {
+      failure: { kind: "unauthorized" },
+      remedy: "Kilo rejected your sign-in. Sign out of Kilo and sign in again.",
+    }
+  if (block === "unreadable")
+    return { failure: { kind: "network" }, remedy: "Could not verify your Kilo organizations. Try again." }
+  return { failure: { kind: "personal_unavailable" }, remedy: "Select your organization to use Kilo Gateway." }
 }
 
 /**
@@ -290,6 +339,37 @@ export function failureCode(error: unknown): FailureCode {
 
 const MAX_RETRY_AFTER_SECONDS = 600
 
+// One allowlisted detail per organization refusal the user can act on. The wire never carries these codes from a
+// driver as copy: only a key listed here maps to a sentence, so a transport string can never reach the UI.
+const organizationDetails: Record<string, string> = {
+  locked_organization_access_blocked: "Access to the required Kilo organization is blocked.",
+  organization_locked: "This account is restricted to its required organization.",
+  personal_account_disabled: "Personal account access is disabled.",
+  organization_unknown: "The selected organization is no longer available.",
+  policy_unavailable: "Could not verify the selected organization's policy. Try again.",
+  organization_access_blocked:
+    "Kilo could not authorize this account for the selected organization. Use the same Kilo account in your browser and complete organization SSO if required. If it still fails, ask an organization admin to verify your access.",
+}
+
+/** The typed detail a failure carries, only when the schema allowlists it; anything else is ignored. */
+function failureDetail(error: unknown): Integration.ManagedFailureDetail | undefined {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
+  return Schema.is(Integration.ManagedFailureDetail)(detail) ? detail : undefined
+}
+
+/**
+ * The sentence for a managed failure: a refusal's allowlisted detail when it has one, else the closed reason's
+ * fixed message. An unknown detail is ignored rather than shown.
+ */
+export function failureMessage(error: unknown): string {
+  const detail = typeof error === "object" && error !== null && "detail" in error ? error.detail : undefined
+  const listed =
+    typeof detail === "string" && Object.hasOwn(organizationDetails, detail) ? organizationDetails[detail] : undefined
+  if (listed) return listed
+  const typed = failureDetail(error)
+  return typed ? Integration.ManagedFailureDetailMessage[typed] : Integration.ManagedFailureMessage[failureCode(error)]
+}
+
 // The controller bounds a rate-limit hint to 1..600s; clamp again so the wire schema stays bounded whatever a driver
 // reports. Other failures never carry a retry hint.
 export function boundedRetryAfter(value: unknown): number | undefined {
@@ -309,9 +389,11 @@ export function failureRetryAfter(error: unknown): number | undefined {
 export function authorizationFailure(error: unknown) {
   const code = failureCode(error)
   const retry = code === "rate_limited" ? boundedRetryAfter(failureRetryAfter(error)) : undefined
+  const detail = code === "denied" ? failureDetail(error) : undefined
   return new Integration.ManagedFailure({
     cause: error,
     reason: code,
+    ...(detail === undefined ? {} : { detail }),
     ...(retry === undefined ? {} : { retryAfterSeconds: retry }),
   })
 }
@@ -443,7 +525,7 @@ export function beginManagedAuthorization(
   input: {
     readonly account: ManagedAccountController
     readonly legacyPresent: Effect.Effect<boolean>
-    readonly published: (legacy: boolean) => Effect.Effect<void>
+    readonly published: (legacy: boolean, version: string) => Effect.Effect<void>
   },
   flow: "device" | "loopback",
   reconnect: boolean,
@@ -458,7 +540,7 @@ export function beginManagedAuthorization(
         legacy ? input.account.reconnect({ flow }, abort.signal) : input.account.authorize(flow, abort.signal),
       catch: (error) => authorizationFailure(error),
     })
-    const published = input.published(legacy)
+    const published = (version: string) => input.published(legacy, version)
     let closed = false
     const close = () => {
       if (closed) return
@@ -478,7 +560,9 @@ export function beginManagedAuthorization(
       }).pipe(
         Effect.flatMap((result): Effect.Effect<IntegrationManagedCompletion, Integration.ManagedFailure> => {
           if (result.confirmationRequired !== true)
-            return published.pipe(Effect.as({ type: "active" as const, displayName: result.displayName }))
+            return published(result.accountVersion).pipe(
+              Effect.as({ type: "active" as const, displayName: result.displayName }),
+            )
           const { confirm } = attempt
           if (!legacy || !result.account || !confirm)
             return Effect.fail(authorizationFailure({ reason: "invalid_request" }))
@@ -489,7 +573,7 @@ export function beginManagedAuthorization(
             ...(result.account.name === null ? {} : { name: result.account.name }),
             confirm: () =>
               Effect.tryPromise({ try: confirm, catch: (error) => authorizationFailure(error) }).pipe(
-                Effect.tap(() => published),
+                Effect.tap((result) => published(result.accountVersion)),
                 Effect.map(({ displayName }) => ({ type: "active" as const, displayName })),
               ),
           })
@@ -497,4 +581,47 @@ export function beginManagedAuthorization(
       ),
     }
   })
+}
+
+export const UPSTREAM_REQUEST_HEADERS = [
+  "x-opencode-session-id",
+  "x-opencode-parent-session-id",
+  "x-opencode-project",
+  "x-opencode-session",
+  "x-opencode-client",
+]
+
+export const ACCOUNT_CHANGED =
+  "Your active Kilo account or organization changed while this message was being sent. Send it again to continue with the current account."
+
+export const CATALOG_FRESHNESS_MS = 5 * 60_000
+export const CATALOG_RETRY_MS = 30_000
+
+export function transient(failure: KiloGatewayRpc.CatalogFailure) {
+  if (failure.kind === "network") return true
+  if (failure.kind === "http") return (failure.status ?? 0) >= 500
+  return failure.kind === "unauthorized" && failure.status === 401
+}
+
+/** True when a local browser can reach a localhost OAuth callback (not SSH or headless Linux). */
+export function preferBrowserSignIn(
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return (
+    !env.SSH_CONNECTION &&
+    !env.SSH_CLIENT &&
+    !env.SSH_TTY &&
+    (platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+  )
+}
+
+
+export function orderedManagedMethods<T>(
+  loopback: T,
+  device: T,
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): readonly [T, T] {
+  return preferBrowserSignIn(platform, env) ? [loopback, device] : [device, loopback]
 }

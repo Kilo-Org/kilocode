@@ -1,4 +1,6 @@
-import { describe, it, expect, spyOn } from "bun:test"
+import { describe, it, expect, jest, mock, spyOn } from "bun:test"
+import { RelativePattern, Uri, workspace } from "vscode"
+import { fileWatcher } from "./setup/vscode-mock"
 import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
@@ -14,6 +16,9 @@ import { GitOps, type ExecBufferResult, type ExecResult } from "../src/agent-man
 import { GitStatsSnapshot } from "../src/agent-manager/git-stats-snapshot"
 import { WorktreeDiffReverter } from "../src/diff/shared/reverter"
 import { resolveLocalDiffTarget } from "../src/diff/shared/target"
+import { createStagedDiffSource } from "../src/diff/sources/staged"
+import { createUnstagedDiffSource } from "../src/diff/sources/unstaged"
+import { watchWorktreeDiff } from "../src/agent-manager/worktree-diff-watch"
 
 function git(): GitOps {
   return new GitOps({ log: () => undefined })
@@ -72,6 +77,136 @@ async function withRepo(run: (dir: string, base: string) => Promise<void>): Prom
 function turn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
+
+it("invalidates working-file edits but ignores the state manager's atomic save", async () => {
+  await withRepo(async (dir) => {
+    const ops = git()
+    const stop = new AbortController()
+    const files = fileWatcher()
+    const create = spyOn(workspace, "createFileSystemWatcher").mockReturnValue(files)
+    const invalidate = mock(() => {})
+    try {
+      await watchWorktreeDiff(ops, dir, stop.signal, invalidate, () => {})
+      expect(create).toHaveBeenCalledWith(new RelativePattern(dir, "**/*"))
+      jest.useFakeTimers()
+      const tmp = Uri.file(path.join(dir, ".kilo/agent-manager.json.42.1234.tmp"))
+      files.fire("create", tmp)
+      files.fire("delete", tmp)
+      files.fire("change", Uri.file(path.join(dir, ".kilo/agent-manager.json")))
+      jest.runAllTimers()
+      expect(invalidate).not.toHaveBeenCalled()
+
+      files.fire("change", Uri.file(path.join(dir, ".kilo/kilo.json")))
+      jest.runAllTimers()
+      expect(invalidate).toHaveBeenCalledTimes(1)
+    } finally {
+      stop.abort()
+      jest.useRealTimers()
+      create.mockRestore()
+      ops.dispose()
+    }
+  })
+})
+
+it("watches a linked checkout's index replacement and HEAD-only changes", async () => {
+  await withRepo(async (dir) => {
+    const checkout = path.join(dir, "linked")
+    runSync(dir, ["worktree", "add", "-b", "linked-test", checkout])
+    const ops = git()
+    const stop = new AbortController()
+    let update = Promise.withResolvers<void>()
+    let notifications = 0
+    try {
+      await watchWorktreeDiff(
+        ops,
+        checkout,
+        stop.signal,
+        () => {
+          notifications++
+          update.resolve()
+        },
+        () => {},
+      )
+      await fs.writeFile(path.join(checkout, "seed.txt"), "changed\n")
+      runSync(checkout, ["add", "seed.txt"])
+      await update.promise
+      expect(notifications).toBe(1)
+
+      update = Promise.withResolvers<void>()
+      runSync(checkout, ["commit", "-m", "change HEAD"])
+      await update.promise
+      expect(notifications).toBe(2)
+
+      update = Promise.withResolvers<void>()
+      runSync(checkout, ["reset", "--soft", "HEAD^"])
+      await update.promise
+      expect(notifications).toBe(3)
+    } finally {
+      stop.abort()
+      ops.dispose()
+    }
+  })
+}, 5000)
+
+it("updates staged and unstaged stamps and patch details when line counts stay the same", async () => {
+  await withRepo(async (dir) => {
+    const ops = git()
+    const staged = createStagedDiffSource({ dir: () => dir, git: ops, log: () => {} })
+    const unstaged = createUnstagedDiffSource({ dir: () => dir, git: ops, log: () => {} })
+    const write = (value: string) => fs.writeFile(path.join(dir, "seed.txt"), `${value}\n`)
+    const assertDiff = async (source: typeof staged, value: string) => {
+      const { diffs } = await source.fetch()
+      expect(diffs).toHaveLength(1)
+      expect(diffs[0]).toMatchObject({ file: "seed.txt", additions: 1, deletions: 1 })
+      const detail = await source.fetchFile?.("seed.txt")
+      expect(detail?.stamp).toBe(diffs[0]?.stamp)
+      expect(detail?.patch).toContain(`+${value}`)
+      return detail?.stamp
+    }
+    try {
+      await fs.writeFile(path.join(dir, "extra.txt"), "untracked\n")
+      expect((await unstaged.fetch()).diffs).toMatchObject([{ file: "extra.txt", tracked: false }])
+      expect(await unstaged.fetchFile?.("extra.txt")).toMatchObject({ after: "untracked\n" })
+      await fs.unlink(path.join(dir, "extra.txt"))
+      await write("edit")
+      const before = await assertDiff(unstaged, "edit")
+      await write("next")
+      expect(await assertDiff(unstaged, "next")).not.toBe(before)
+      runSync(dir, ["add", "seed.txt"])
+      expect((await unstaged.fetch()).diffs).toEqual([])
+      const indexed = await assertDiff(staged, "next")
+      await write("last")
+      runSync(dir, ["add", "seed.txt"])
+      expect(await assertDiff(staged, "last")).not.toBe(indexed)
+      runSync(dir, ["commit", "-m", "update index"])
+      expect((await staged.fetch()).diffs).toEqual([])
+    } finally {
+      ops.dispose()
+    }
+  })
+})
+
+it("updates the Branch detail stamp when only the merge base changed", async () => {
+  await withRepo(async (dir, base) => {
+    const ops = git()
+    const local = createLocalDiff(ops)
+    try {
+      // Move the base behind HEAD without touching the dirty file again.
+      await fs.writeFile(path.join(dir, "seed.txt"), "head\n")
+      runSync(dir, ["commit", "-am", "change base text"])
+      await fs.writeFile(path.join(dir, "seed.txt"), "disk\n")
+      const old = (await local.summary(dir, base))[0]
+      expect((await local.file(dir, base, "seed.txt"))?.patch).toContain("-seed")
+      runSync(dir, ["branch", "-f", base, "HEAD"])
+      const fresh = (await local.summary(dir, base))[0]
+      expect(fresh).toMatchObject({ additions: 1, deletions: 1 })
+      expect(fresh?.stamp).not.toBe(old?.stamp)
+      expect((await local.file(dir, base, "seed.txt"))?.patch).toContain("-head")
+    } finally {
+      ops.dispose()
+    }
+  })
+})
 
 function inspect(args: string[]): boolean {
   return args[0] === "cat-file" && args[1] === "--batch-check"

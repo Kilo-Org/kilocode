@@ -12,7 +12,16 @@ import {
   type LocalAccount,
   type StoredAccountRecord,
 } from "../src/account/managed"
-import { AccountError, RateLimitError, type Environment, type Grant, type PolicyGrant } from "../src/account/uts"
+import {
+  AccountError,
+  RateLimitError,
+  SignInRefusedError,
+  client as createUtsClient,
+  type Environment,
+  type Grant,
+  type PolicyGrant,
+} from "../src/account/uts"
+import { classify, deviceKey } from "../src/account/managed-shared"
 import { ensurePrivateDirectory } from "../src/account/file-store"
 import { cleanupLegacyDatabase, readLegacyCleanup } from "../src/account/legacy"
 import { accountMetadata, drainAccountMaintenance, withAccountStore, type LegacyCleanup } from "../src/account/store"
@@ -204,6 +213,7 @@ function fakeClient(log: string[] = []) {
     balanceError: undefined as Error | undefined,
     revokeError: undefined as Error | undefined,
     rateLimit: undefined as number | undefined,
+    acquireError: undefined as Error | undefined,
     subject: "fixture-subject",
     policyDenied: false,
     contextOrg: randomUUID(),
@@ -253,6 +263,7 @@ function fakeClient(log: string[] = []) {
       )
       await abortable(gate.promise, acquireSignal)
       acquireSignal.throwIfAborted()
+      if (client.acquireError) throw client.acquireError
       return grant
     },
     async status() {
@@ -409,7 +420,7 @@ test("device authorization persists the acquired grant before the profile wait, 
   const entered = fake.holdProfile()
   const authorization = await account.authorize("device", signal)
   expect(authorization.url).toBe("https://uts.test/device")
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
   expect(await account.status(signal)).toEqual({ state: "pending" })
 
   fake.gates[0]!.resolve()
@@ -419,7 +430,7 @@ test("device authorization persists the acquired grant before the profile wait, 
     fake.grants[0]!.refresh,
   )
   fake.releaseProfile()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
   expect(store.record?.phase).toBe("active")
   const status = await account.status(signal)
@@ -514,11 +525,13 @@ test("loopback authorization exposes only the public listener URL and publishes 
   const { store, fake, account } = setup()
   const authorization = await account.authorize("loopback", signal)
   expect(authorization.url).toBe("https://uts.test/authorize?state=fixture")
+  expect(authorization.instructions).toBe("Complete sign-in in your browser.")
+  expect(authorization.instructions).not.toContain(authorization.url)
   expect(authorization.instructions).not.toContain("code")
   expect(store.record?.phase).toBe("enrolling")
 
   fake.gates[0]!.resolve()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.record?.phase).toBe("active")
 })
 
@@ -618,7 +631,7 @@ test("refuses a second sign-in while the first attempt is still active", async (
   expect(await account.status(signal)).toEqual({ state: "pending" })
 
   fake.gates[0]!.resolve()
-  expect(await first.complete()).toEqual({ displayName: "Fixture" })
+  expect(await first.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
 })
 
 test("reports a bounded rate limit and refuses a new device enrollment before retry", async () => {
@@ -639,6 +652,34 @@ test("reports a bounded rate limit and refuses a new device enrollment before re
   expect((second as ManagedAccountError).reason).toBe("rate_limited")
   expect((second as ManagedAccountError).retryAfterSeconds).toBeGreaterThan(0)
   expect(fake.counts.acquire).toBe(1)
+})
+
+test("classifies an issuer sign-in refusal as denied regardless of its description or detail", () => {
+  expect(classify(new SignInRefusedError("Kilo device sign-in was refused: not available"))).toBe("denied")
+  expect(classify(new SignInRefusedError("Kilo browser sign-in was refused: grant expired"))).toBe("denied")
+  expect(classify(new SignInRefusedError("Kilo device sign-in was refused: limit", "grant_limit"))).toBe("denied")
+})
+
+test("a grant-limit refusal completes as denied with the grant_limit detail", async () => {
+  const { fake, account } = setup()
+  fake.client.acquireError = new SignInRefusedError(
+    "Kilo device sign-in was refused: too many grants; disconnect an existing sign-in and retry",
+    "grant_limit",
+  )
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await expect(authorization.complete()).rejects.toMatchObject({ reason: "denied", detail: "grant_limit" })
+})
+
+test("another refused sign-in completes as denied without a detail", async () => {
+  const { fake, account } = setup()
+  fake.client.acquireError = new SignInRefusedError("Kilo device sign-in was refused: account suspended")
+  const authorization = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  const error = await authorization.complete().catch((value: unknown) => value)
+  expect(error).toBeInstanceOf(ManagedAccountError)
+  expect(error).toMatchObject({ reason: "denied" })
+  expect(error).toHaveProperty("detail", undefined)
 })
 
 test("refuses replacement while an active grant exists", async () => {
@@ -1449,9 +1490,10 @@ test("reconnect publishes only after the fresh profile matches the previously ve
   const { store, fake, account } = setup()
   store.accountId = "fixture-subject"
   const authorization = await account.reconnect({ flow: "device" }, signal)
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
+
   fake.gates[0]!.resolve()
-  expect(await authorization.complete()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
   expect(store.record?.phase).toBe("active")
   expect(store.accountId).toBe("fixture-subject")
@@ -1486,7 +1528,7 @@ test("reconnect holds an unknown identity until confirmation and reuses its veri
   expect(await account.status(signal)).toEqual({ state: "pending" })
   await expect(account.profile(signal)).rejects.toMatchObject({ reason: "sign_in_in_progress" })
 
-  expect(await authorization.confirm!()).toEqual({ displayName: "Fixture" })
+  expect(await authorization.confirm!()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.record?.phase).toBe("active")
   expect(store.accountId).toBe("fixture-subject")
   fake.client.receiverClosed = true
@@ -1729,8 +1771,17 @@ test("organizations merges the client context with the local selection", async (
   expect(await account.organization()).toBeNull()
 })
 
-test("policyToken mints for the selected organization and refuses the personal account", async () => {
-  const { store, account } = setup()
+test("policyToken mints for the selected organization, reuses the warm cache without store reads, and refuses the personal account", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const account = createManagedAccount({
+    run: (work) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  })
   const grant = grantFor()
   store.seed({ phase: "active", grant })
   await expect(account.policyToken(signal)).rejects.toMatchObject({ reason: "not_available_in_this_mode" })
@@ -1740,7 +1791,72 @@ test("policyToken mints for the selected organization and refuses the personal a
   expect(token.access).toBe("fixture-policy-access:" + org)
   expect(token.organization).toBe(org)
   expect(token.origin).toBe("https://profile.test")
+  const warmRuns = runs
+  const warmReads = store.reads
+  const second = await account.policyToken(signal)
+  expect(second.access).toBe(token.access)
+  expect(runs).toBe(warmRuns)
+  expect(store.reads).toBe(warmReads)
   expect(await account.organization()).toBe(org)
+})
+test("organization serves the warm cached handle without the store lock and reloads on a handle change", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  let runs = 0
+  const local: LocalAccount = {
+    run: <T>(work: (store: AccountStore, oauth: AccountClient) => Promise<T>) => {
+      runs++
+      return work(store, fake.oauth)
+    },
+    handle: () => store.metadata(),
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org } })
+  await account.profile(signal)
+  runs = 0
+  store.reads = 0
+  expect(await account.organization()).toBe(org)
+  expect(runs).toBe(0)
+  expect(store.reads).toBe(0)
+  const next = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: next } })
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBe(1)
+  runs = 0
+  expect(await account.organization()).toBe(next)
+  expect(runs).toBe(0)
+})
+
+test("a superseded organization metadata read does not evict a newer warmed session", async () => {
+  const store = new MemoryStore()
+  const fake = fakeClient()
+  const firstHandle = Promise.withResolvers<Awaited<ReturnType<MemoryStore["metadata"]>>>()
+  let handles = 0
+  const local: LocalAccount = {
+    run: (work) => work(store, fake.oauth),
+    handle: () => {
+      handles++
+      if (handles === 1) return firstHandle.promise
+      return store.metadata()
+    },
+  }
+  const account = createManagedAccount(local)
+  const grant = grantFor()
+  const orgA = randomUUID()
+  const orgB = randomUUID()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgA } })
+  const staleMeta = await store.metadata()
+  handles = 0
+  const pending = account.organization()
+  store.seed({ phase: "active", grant, policy: { ...grantFor(), org: orgB } })
+  await account.profile(signal)
+  const sessions = fake.counts.profileSession
+  firstHandle.resolve(staleMeta)
+  expect(await pending).toBe(orgB)
+  await account.profile(signal)
+  expect(fake.counts.profileSession).toBe(sessions)
 })
 
 test("gateway fetch routes to the selected organization and auto routing refuses it", async () => {
@@ -1779,4 +1895,91 @@ test("logout revokes the policy grant beside the personal grant", async () => {
   expect(fake.revoked).toContain(policy.refresh)
   expect(store.record).toBeUndefined()
   expect(await account.organization()).toBeNull()
+})
+
+test("policyToken marks UTS 503 and transport failures transient while keeping 403, invalid_scope, and malformed responses non-transient", async () => {
+  const org = randomUUID()
+  const grant: Grant = { ...grantFor(), key: deviceKey() }
+  const policy: PolicyGrant = { ...grantFor(), key: deviceKey(), org }
+  let mode: "503" | "network" | "body_reset" | "403" | "invalid_scope" | "malformed" = "503"
+  const oauth = createUtsClient(
+    "development",
+    async () => {
+      if (mode === "network") throw new TypeError("fetch failed")
+      if (mode === "body_reset")
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new TypeError("stream reset"))
+            },
+          }),
+          { status: 200 },
+        )
+      if (mode === "503")
+        return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: { "Retry-After": "1" } })
+      if (mode === "403") return new Response("forbidden", { status: 403 })
+      if (mode === "invalid_scope") return Response.json({ error: "invalid_scope" }, { status: 400 })
+      return Response.json({ unexpected: true }, { status: 200 })
+    },
+    async () => {},
+  )
+  const store = new MemoryStore()
+  store.seed({ phase: "active", grant, policy })
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+
+  mode = "503"
+  const err503 = await account.policyToken(signal).catch((e) => e)
+  expect(err503).toBeInstanceOf(ManagedAccountError)
+  expect(err503).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "network"
+  const errNet = await account.policyToken(signal).catch((e) => e)
+  expect(errNet).toBeInstanceOf(ManagedAccountError)
+  expect(errNet).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "body_reset"
+  const errBody = await account.policyToken(signal).catch((e) => e)
+  expect(errBody).toBeInstanceOf(ManagedAccountError)
+  expect(errBody).toMatchObject({ reason: "unavailable", transient: true })
+
+  mode = "403"
+  const err403 = await account.policyToken(signal).catch((e) => e)
+  expect(err403).toBeInstanceOf(ManagedAccountError)
+  expect(err403.reason).toBe("denied")
+  expect(err403.transient).toBeUndefined()
+
+  mode = "invalid_scope"
+  const errScope = await account.policyToken(signal).catch((e) => e)
+  expect(errScope).toBeInstanceOf(ManagedAccountError)
+  expect(errScope.reason).toBe("denied")
+  expect(errScope.transient).toBeUndefined()
+
+  mode = "malformed"
+  const errBad = await account.policyToken(signal).catch((e) => e)
+  expect(errBad).toBeInstanceOf(ManagedAccountError)
+  expect(errBad.reason).toBe("unavailable")
+  expect(errBad.transient).toBeUndefined()
+})
+
+test("policyToken forwards { fresh: true } to bypass the cached bearer", async () => {
+  const store = new MemoryStore()
+  const org = randomUUID()
+  store.seed({ phase: "active", grant: grantFor(), policy: { ...grantFor(), org } })
+  const seen: (boolean | undefined)[] = []
+  const oauth = {
+    policyToken: async (_policy: PolicyGrant, _sig: AbortSignal, opts?: { fresh?: boolean }) => {
+      seen.push(opts?.fresh)
+      return { access: opts?.fresh ? "fresh-token" : "cached-token", expiresAt: Date.now() + 60_000, origin: "https://api.test" }
+    },
+  } as unknown as AccountClient
+  const account = createManagedAccount({
+    run: (work) => work(store, oauth),
+    handle: () => store.metadata(),
+  })
+  expect((await account.policyToken(signal)).access).toBe("cached-token")
+  expect((await account.policyToken(signal, { fresh: true })).access).toBe("fresh-token")
+  expect(seen).toEqual([undefined, true])
 })

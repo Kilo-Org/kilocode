@@ -971,6 +971,11 @@ export const dict = {
   "settings.experimental.batch.description": "Omogući batch obradu poziva alata",
   "settings.experimental.imageGeneration.title": "Generisanje slika",
   "settings.experimental.imageGeneration.description": "Omogući AI generisanje slika",
+  "settings.agentBehaviour.delegation.title": "Delegiranje podagentima",
+  "settings.agentBehaviour.delegation.description": "Kada Kilo koristi pozadinske podagente. Automatski je zadano i ne dodjeljuje dozvole niti postavlja ograničenje broja agenata.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Samo na zahtjev",
+  "settings.agentBehaviour.delegation.auto": "Automatski",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Daj prednost paralelnom radu",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Dijelite ploču između glavne sesije i njenih podagenata za zadatke, uključujući ugniježđene podagente. Koristite je za paralelne pokušaje rješavanja problema ili rad na zadacima koji se međusobno nadopunjuju, a ne za svaki zadatak.",
@@ -1246,6 +1251,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Zadrži sesije (dana)",
   "settings.autoCleanup.defaultRetention.description":
     "Koliko dugo se historija sesija čuva prije automatskog brisanja.",
+  "settings.autoCleanup.defaultRetention.invalid": "Unesite cijeli broj dana od 1 do {{max}}.",
   "settings.autoCleanup.lastRun.title": "Posljednje čišćenje",
   "settings.autoCleanup.lastRun.never": "Nikad pokrenuto",
   "settings.autoCleanup.result":
@@ -1372,6 +1378,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Prikaži protok tokena",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatski sažeci sesija",
+  "settings.display.sessionRecap.description": "Prikaži sažetak kada se nakon pauze vratite u sesiju.",
   "settings.display.autoApprovalReason.title": "Prikaži razlog automatskog odobravanja",
   "settings.display.autoApprovalReason.description":
     "Prikazuje zašto je poziv alata automatski odobren, kao što je odgovarajuće pravilo dozvole ili zadana vrijednost agenta.",

@@ -5,12 +5,10 @@ import {
   KiloDevice,
   KiloErrors,
   KiloHeaders,
-  KiloMachine,
   KiloModels,
   KiloModes,
   KiloNotifications,
   KiloProfile,
-  KiloProject,
   KiloServer,
   KiloStream,
   KiloTranscription,
@@ -44,7 +42,9 @@ import { GatewayAccountSelection } from "./account-selection.js"
 import { GatewayAuthRecovery } from "./auth-recovery.js"
 import { GatewayCatalog } from "./catalog.js"
 import { GatewayCoalesce } from "./coalesce.js"
+import { GatewayIdentity } from "./identity.js"
 import { GatewayOptions } from "./options.js"
+import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
 import * as GatewayPrivacy from "./privacy"
@@ -125,8 +125,6 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
     const snapshots = GatewayCatalog.createSnapshots(ctx.storage)
     const sessionMetadata = new Map<string, KiloGatewayRpc.SessionMetadata>()
     let retryFiber: Fiber.Fiber<void, never> | undefined
-    let cachedProjectID: string | null | undefined
-    let cachedMachineID: string | null | undefined
     let organizationModes: readonly KiloModes.OrganizationMode[] = []
     // The `catalog` event publishes only a changed reason, so a retry that fails the same way stays quiet. Clients
     // read the current reason with `catalog.status`. The emitter exists once the RPC is registered, and the first
@@ -158,20 +156,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.andThen(Effect.sync(() => KiloGatewayAccounts.changed(ctx.location.directory))),
     )
 
-    const getProjectID = Effect.gen(function* () {
-      if (cachedProjectID !== undefined) return cachedProjectID ?? undefined
-      const resolved = yield* KiloProject.resolve(ctx.location.directory)
-      cachedProjectID = resolved ?? null
-      return resolved
-    })
-
-    const getMachineID = Effect.gen(function* () {
-      if (process.env.KILO_MACHINE_ID?.trim()) return process.env.KILO_MACHINE_ID.trim()
-      if (cachedMachineID !== undefined) return cachedMachineID ?? undefined
-      const resolved = yield* KiloMachine.get(global.data)
-      cachedMachineID = resolved ?? null
-      return resolved
-    })
+    const identity = GatewayIdentity.make(ctx.location.directory, global.data)
 
     const cancelRetry = Effect.gen(function* () {
       if (!retryFiber) return
@@ -504,7 +489,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       )
     })
 
-    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server)))
 
     // The first start (no stored catalog) and team scope, which fails closed, wait for the catalog, but only for
     // FIRST_CATALOG_WAIT: the server answers 503 when the plugins of a Location take longer than 5 seconds to
@@ -746,8 +731,8 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
           const [session, projectID, machineID] = yield* Effect.all(
             [
               ctx.session.get({ sessionID: event.sessionID }).pipe(Effect.option),
-              getProjectID,
-              getMachineID,
+              identity.projectID,
+              identity.machineID,
             ],
             { concurrency: 3 },
           )
@@ -854,26 +839,11 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       Effect.map((result) => result.data.filter((model) => (model.type ?? "chat") === "chat")),
       Effect.orElseSucceed(() => []),
     )
-    const clientRoutes = new Map<string, { provider: string; model: string }>()
-    // The response stamp runs only for providers that served a client pick, so other providers keep the plain
-    // request path (a session HTTP hook makes the request builder copy every request body). The hooks live in
-    // the activation scope, so a reload disposes them with the rest of the plugin.
-    const stampProvider = GatewayRouters.stampOnce(clientRoutes, (providerID, handler) =>
-      ctx.session
-        .hook("http.response", handler, { providerID })
-        .pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid),
-    )
-    // No provider filter: every request clears the session's previous client route, so a later direct request to
-    // the same provider is never stamped. `route` itself only routes `kilo` custom routers.
-    yield* ctx.session.hook("route", (event) =>
-      GatewayRouters.route(event, {
-        account: routerAccount(),
-        routes: clientRoutes,
-        models: catalogModels,
-        machineID: getMachineID,
-        onClient: stampProvider,
-      }),
-    )
+    yield* GatewayRouters.hook(ctx.session, {
+      account: routerAccount,
+      models: catalogModels,
+      machineID: identity.machineID,
+    })
 
     const registration = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
@@ -909,9 +879,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
             if (!account?.token || !KiloAccount.compatible(account))
               return yield* Effect.fail(context.error("unauthorized", "Not signed in to Kilo Gateway"))
             const profile = yield* KiloProfile.get(account.server, account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => profileFailure(context, error)),
             )
             return {
               email: profile.email,
@@ -980,9 +948,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               return yield* Effect.fail(context.error("failed", "Organization conflicts with the Kilo token scope"))
             }
             const profile = yield* KiloProfile.get(resolved.account.server, resolved.account.token).pipe(
-              Effect.mapError((error) =>
-                context.error(error.reason.kind === "unauthorized" ? "unauthorized" : "failed", error.message),
-              ),
+              Effect.mapError((error) => selectionFailure(context, error)),
             )
             if (input.organizationID === null && profile.hasPersonalAccount === false)
               return yield* Effect.fail(context.error("failed", "This Kilo account has no personal account"))
@@ -997,7 +963,9 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               { global: true },
             )
             if (catalog.failed)
-              return yield* Effect.fail(context.error("failed", "Organization selected, but its model catalog is unavailable"))
+              return yield* Effect.fail(
+                context.error("failed", "Organization selected, but its model catalog is unavailable", { committed: true }),
+              )
             return {}
           }),
         modes: (_input, context) =>
@@ -1240,7 +1208,7 @@ export function toImageModelInfo(source: KiloModels.Model, baseURL: string, head
   }
 }
 
-function device(server: () => string, data: string) {
+function device(server: () => string) {
   return {
     integrationID: id,
     method: { id: methodID, type: "oauth", label: "Kilo Gateway (Device Authorization)" },
@@ -1251,13 +1219,13 @@ function device(server: () => string, data: string) {
         return {
           mode: "auto" as const,
           url: code.verificationUrl,
-          instructions: `Enter code: ${code.code}`,
+          instructions: KiloDevice.instructions(code),
           expiresAt: (yield* Clock.currentTimeMillis) + code.expiresIn * 1000,
           callback: Effect.gen(function* () {
-            // A new login starts on the team of the Kilo v1 login on this machine when its profile allows it: the team
-            // selected on the backend can be an older one.
-            const preferred = yield* KiloAccount.v1Organization(data)
-            const login = yield* KiloDevice.login(base, code, { preferred })
+            // A new login keeps the team selected on the backend. It never inherits an organization from the v1
+            // login's `auth.json` on this machine: under managed UTS (or an explicit Personal selection) that
+            // file's team is another client's state, not this login's choice.
+            const login = yield* KiloDevice.login(base, code, {})
             // v1 reuses the token as the refresh token and has no refresh endpoint.
             return Credential.OAuth.make({
               type: "oauth",

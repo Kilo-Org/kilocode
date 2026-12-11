@@ -4,7 +4,6 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { requiresLocalAccountPeer, trustedAccountPeer } from "../kilocode/account-local-peer" // kilocode_change
-import { awaitPlugins } from "../location" // kilocode_change(location-boot)
 
 export const RpcHandler = HttpApiBuilder.group(Api, "server.rpc", (handlers) =>
   handlers.handle("rpc.call", ({ params, payload, request }) => // kilocode_change(managed-account)
@@ -13,7 +12,6 @@ export const RpcHandler = HttpApiBuilder.group(Api, "server.rpc", (handlers) =>
       if (requiresLocalAccountPeer(params.rpcID, params.method) && !(yield* trustedAccountPeer(request)))
         return yield* new ForbiddenError({ message: "Managed account changes require a local request" })
       // kilocode_change end
-      yield* awaitPlugins // kilocode_change(location-boot) - a cold Location has no RPCs registered yet
       const rpc = yield* Rpc.Service
       const output = yield* rpc.call(params.rpcID, params.method, payload.input)
       return output === undefined ? {} : { output }

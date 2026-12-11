@@ -4,6 +4,7 @@ import { KiloPostPlugins, KiloPlugins } from "../src/index"
 test("Gateway modes override built-in agents before config, and post-config steps keep policy, the ceiling, options and the free-tier filter", () => {
   expect(KiloPlugins.map((plugin) => plugin.id)).toEqual([
     "kilocode.handshake",
+    "kilocode.project-rules",
     "kilocode.auto-approve",
     "kilo.agent",
     "kilocode.plan",
@@ -30,8 +31,10 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.settings",
     "kilocode.branch-name",
     "kilocode.agent-manager",
+    "kilocode.terminal-activity",
     "kilocode.background-jobs",
     "kilocode.session-drain",
+    "kilocode.retention",
     "kilocode.session-sync",
     "kilocode.recall",
     "kilocode.indexing",
@@ -51,6 +54,7 @@ test("Gateway modes override built-in agents before config, and post-config step
     "kilocode.sandbox",
     "kilocode.subagent-delegation",
     "kilocode.soul",
+    "kilocode.project-ignore",
   ])
   expect([...KiloPlugins, ...KiloPostPlugins].every((plugin) => typeof plugin.effect === "function")).toBe(true)
 })

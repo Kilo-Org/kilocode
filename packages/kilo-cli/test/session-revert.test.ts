@@ -38,6 +38,7 @@ const it = testEffect(
       Database.node,
       Bus.node,
       SessionProjector.node,
+      SessionInbox.node,
       Session.node,
       SessionStore.node,
       LocationServiceMap.node,
@@ -162,7 +163,8 @@ describe("KiloSessionRevert workspace outcomes", () => {
         yield* Effect.promise(async () => {
           await Bun.write(path.join(directory, "kilo.json"), JSON.stringify({ snapshots: false }))
         })
-        yield* LocationServiceMap.reload()
+        const locations = yield* LocationServiceMap.Service
+        yield* locations.reload
 
         const reverted = yield* sessions.revert.stage({ sessionID: created.id, messageID: first.prompt.id })
         expect(reverted.workspace).toBe("snapshots-disabled")

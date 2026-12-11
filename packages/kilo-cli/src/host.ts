@@ -12,21 +12,23 @@ import {
 import { BrowserHub } from "@kilocode/kilo-plugin/browser/hub"
 import { PagesAuth } from "@kilocode/kilo-plugin/pages/auth"
 import { PluginGitSource } from "@kilocode/kilo-plugin/plugin/git-source"
+import { terminalActivityPty } from "@kilocode/kilo-plugin/terminal-activity"
 import { networkHttpLayer } from "@kilocode/sandbox"
 import { Environment } from "@opencode/core/environment/index"
 import { LayerNodePlatform as UtilPlatform } from "@opencode/util/effect/app-node-platform"
-import { KiloRead } from "@kilocode/kilo-plugin/read"
 import { App } from "@opencode/core/app"
 import { Bus } from "@opencode/core/bus"
 import { ConfigDiscovery } from "@opencode/core/config/discovery"
 import { Credential } from "@opencode/core/credential"
 import { ConfigPluginSource } from "@opencode/core/config/plugin/source"
 import { Database } from "@opencode/core/database/database"
+import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Flag } from "@opencode/core/flag"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
+import { RetentionRemoval } from "@opencode/core/kilocode/session/retention-removal"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { KiloSseProbe } from "@opencode/core/kilocode/mcp/sse-probe"
@@ -44,7 +46,8 @@ import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
-import { ReadToolFileSystem } from "@opencode/core/tool/read-filesystem"
+import { SessionTitle } from "@opencode/core/session/title"
+import { Shell } from "@opencode/core/shell"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { IntegrationID } from "@opencode/schema/integration-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -57,10 +60,12 @@ import { Context, Duration, Effect, Layer, type Scope } from "effect"
 import { KiloApp } from "./app"
 import { canonicalLegacyDatabase, LEGACY_INTEGRATION_ID } from "./account/legacy"
 import { BrowserHub as KiloBrowserHub } from "./browser-hub"
+import { KiloFileSystemSearch } from "./filesystem-search"
 import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloGatewayModel } from "./gateway-model"
 import { KiloPluginNpm } from "./plugin-npm"
 import { KiloSessionRevert } from "./session-revert"
+import { KiloSessionTitle } from "./session-title"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
 import { Remote } from "./remote"
@@ -83,6 +88,8 @@ export const managed = true
 // account mode the CLI also provides the account controller, only to the plugin that needs it.
 type HostServices =
   | Bus.Service
+  | Database.Service
+  | RetentionRemoval.Service
   | FSUtil.Service
   | Global.Service
   | Npm.Service
@@ -101,6 +108,8 @@ const pluginLayer = Layer.unwrap(
         const sdk = yield* SdkPlugins.Service
         const services = Context.pick(
           Bus.Service,
+          Database.Service,
+          RetentionRemoval.Service,
           FSUtil.Service,
           Global.Service,
           Npm.Service,
@@ -171,6 +180,7 @@ const plugins = makeGlobalNode({
     Npm.node,
     Credential.node,
     Database.node,
+    RetentionRemoval.node,
     Automation.node,
     SessionSync.node,
     Remote.node,
@@ -184,10 +194,9 @@ const plugins = makeGlobalNode({
  * `-automations` (or legacy `-schedules`) entry stays an escape hatch so a release can stop unattended automations
  * without a new build.
  */
-export function schedulingOverrides(overrides: string | undefined) {
+export function schedulingEnabled(overrides: string | undefined) {
   const entries = overrides?.split(",").map((flag) => flag.trim()) ?? []
-  if (entries.some((flag) => flag === "-automations" || flag === "-schedules")) return overrides
-  return [overrides, "automations"].filter(Boolean).join(",")
+  return !entries.some((flag) => flag === "-automations" || flag === "-schedules")
 }
 
 /**
@@ -196,6 +205,7 @@ export function schedulingOverrides(overrides: string | undefined) {
  * `.kilo`, worktree boundary).
  */
 export const overrides: LayerNode.Replacements = [
+  terminalActivityPty,
   KiloWorkflowDelivery.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   ModelResolver.node.replace(KiloGatewayModel.resolverNode),
@@ -206,10 +216,14 @@ export const overrides: LayerNode.Replacements = [
       layer.pipe(Layer.provide(Layer.succeed(SessionStep.StreamToolInput, true))),
     ),
   ),
-  SessionProjector.node.replace(SessionProjector.node.mapLayer(SessionSync.captureLayer)),
-  // Read Office documents and notebooks as text through the native read tool (rung 2, service
-  // replacement): upstream keeps ownership of the tool, its description, pages and instructions.
-  ReadToolFileSystem.node.replace(KiloRead.node),
+  SessionProjector.node.replace(
+    KiloSessionTitle.cleanupNode(
+      SessionProjector.node.mapLayer(SessionSync.captureLayer).mapLayer(RetentionRemoval.guardLayer),
+    ),
+  ),
+  // Never run broad FFF or Ripgrep file enumeration in home or filesystem root directories,
+  // while preserving KILO_DISABLE_FFF / OPENCODE_DISABLE_FFF.
+  FileSystemSearch.node.replace(KiloFileSystemSearch.configured({ fff: KiloFileSystemSearch.fffEnabled() })),
   SdkPlugins.node.replace(plugins),
   // `git:` plugin specs clone into a cache directory and load from there; npm and local path targets keep the
   // upstream loader. kilo_port(plugin:25cfde80052f)
@@ -254,23 +268,11 @@ export const overrides: LayerNode.Replacements = [
       layer.pipe(Layer.provideMerge(Layer.succeed(ManagedGatewayTransport.Routing, true))),
     ),
   ),
-  // Automations are always on: the wakeup and Flow plugins own Kilo's timed work, so the scheduler reads
-  // `experimental.automations` as on whatever a config says. Only an explicit `-automations` (or legacy `-schedules`)
-  // in OPENCODE_FLAGS turns it off (see schedulingOverrides).
-  // The scheduler resolves flags through each Location's Flag service, which reads the overrides when it is built.
-  Flag.node.replace(
-    Flag.node.mapLayer((layer) =>
-      layer.pipe(
-        Layer.provide(
-          Layer.effect(
-            Flag.Overrides,
-            Effect.gen(function* () {
-              return schedulingOverrides(yield* Flag.Overrides)
-            }),
-          ),
-        ),
-      ),
-    ),
+  // The host keeps timed Flows and wakeups enabled unless the operator set the kill switch.
+  Automation.node.replace(
+    Automation.node.mapLayer((layer) => layer.pipe(Layer.provide(
+      Layer.effect(Automation.EnabledOverride, Effect.map(Flag.Overrides, schedulingEnabled)),
+    ))),
   ),
   // MCP servers see the Kilo client identity, the hosted Kilo client document and its issuer binding, and a
   // non-SSE body on the optional GET stream probe is normalized so it cannot start a reconnect loop. The Pages wrapper
@@ -301,11 +303,13 @@ export const overrides: LayerNode.Replacements = [
     ),
   ),
   Session.node.replace(KiloSessionRevert.node),
+  SessionTitle.node.replace(KiloSessionTitle.node),
   // kilo_port(unattributed:config:546539fc1643) kilo_port(unattributed:config:8cdbdec70393)
   ConfigDiscovery.node.replace(Layer.succeed(ConfigDiscovery.LayoutService, KiloConfigDiscovery.layout)),
   // A sandboxed tool call spawns, writes and sends HTTP requests inside its sandbox profile.
   // kilo_port(sandbox:b09868b61af4)
   Environment.node.replace(Environment.node.mapLayer(KiloSandbox.environment)),
+  Shell.daemonNode.replace(Shell.daemonNode.mapLayer(KiloSandbox.shellDaemon)),
   UtilPlatform.httpClient.replace(
     UtilPlatform.httpClient.mapLayer((layer) => networkHttpLayer.pipe(Layer.provide(layer))),
   ),

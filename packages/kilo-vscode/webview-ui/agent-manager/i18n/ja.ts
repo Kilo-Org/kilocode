@@ -217,6 +217,8 @@ export const dict = {
   "agentManager.dialog.compareModels.effortDefault": "デフォルト",
   "agentManager.dialog.creating": "作成中...",
   "agentManager.dialog.createWorktree": "ワークツリーを作成",
+  "agentManager.dialog.startIn": "起動先:",
+  "agentManager.dialog.agentSession": "エージェントセッション",
   "agentManager.dialog.removeImage": "画像を削除",
 
   "agentManager.diff.toggle": "差分を切り替え",

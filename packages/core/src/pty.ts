@@ -79,10 +79,15 @@ export class ExitedError extends Schema.TaggedError<ExitedError>()("Pty.ExitedEr
   ptyID: ID,
 }) {}
 
+/** The runtime cannot host pseudo-terminals, which need a local host process. */
+export class UnavailableError extends Schema.TaggedError<UnavailableError>()("Pty.UnavailableError", {
+  message: Schema.String,
+}) {}
+
 export interface Interface {
   readonly list: () => Effect.Effect<Info[]>
   readonly get: (id: ID) => Effect.Effect<Info, NotFoundError>
-  readonly create: (input: CreateInput) => Effect.Effect<Info>
+  readonly create: (input: CreateInput) => Effect.Effect<Info, UnavailableError>
   readonly update: (id: ID, input: UpdateInput) => Effect.Effect<Info, NotFoundError>
   readonly remove: (id: ID) => Effect.Effect<void, NotFoundError>
   readonly write: (id: ID, data: string) => Effect.Effect<void, NotFoundError>
@@ -91,7 +96,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Pty") {}
 
-const layer = Layer.effect(
+export const layer = Layer.effect( // kilocode_change(terminal-activity) seam - let hosts compose the default PTY service with extra dependencies
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
@@ -308,6 +313,20 @@ const layer = Layer.effect(
     })
 
     return Service.of({ list, get, create, update, remove, write, attach })
+  }),
+)
+
+/** Pseudo-terminals need a local host process, which runtimes like workerd don't have. */
+export const unsupportedLayer = Layer.succeed(
+  Service,
+  Service.of({
+    list: () => Effect.succeed([]),
+    get: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
+    create: () => Effect.fail(new UnavailableError({ message: "PTY sessions are not available in this runtime" })),
+    update: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
+    remove: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
+    write: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
+    attach: (ptyID) => Effect.fail(new NotFoundError({ ptyID })),
   }),
 )
 

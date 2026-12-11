@@ -991,6 +991,11 @@ export const dict = {
   "settings.experimental.batch.description": "Bündelung mehrerer Werkzeugaufrufe aktivieren",
   "settings.experimental.imageGeneration.title": "Bildgenerierung",
   "settings.experimental.imageGeneration.description": "KI-Bildgenerierung aktivieren",
+  "settings.agentBehaviour.delegation.title": "Delegation an Unteragenten",
+  "settings.agentBehaviour.delegation.description": "Wann Kilo Hintergrund-Unteragenten verwendet. Automatisch ist die Voreinstellung und erteilt keine Berechtigungen und legt keine Agentenobergrenze fest.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Nur auf Anfrage",
+  "settings.agentBehaviour.delegation.auto": "Automatisch",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Paralleles Arbeiten bevorzugen",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Teilen Sie ein Board zwischen einer Hauptsitzung und ihren mit Aufgaben betrauten Unteragenten, einschließlich verschachtelter Unteragenten. Nutzen Sie es für parallele Lösungsversuche oder sich ergänzende Arbeiten, nicht für jede Aufgabe.",
@@ -1269,6 +1274,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Sitzungen aufbewahren (Tage)",
   "settings.autoCleanup.defaultRetention.description":
     "Wie lange der Sitzungsverlauf aufbewahrt wird, bevor die automatische Bereinigung ihn löscht.",
+  "settings.autoCleanup.defaultRetention.invalid": "Gib eine ganze Zahl von Tagen zwischen 1 und {{max}} ein.",
   "settings.autoCleanup.lastRun.title": "Letzte Bereinigung",
   "settings.autoCleanup.lastRun.never": "Nie ausgeführt",
   "settings.autoCleanup.result":
@@ -1397,6 +1403,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Token-Durchsatz anzeigen",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatische Sitzungszusammenfassungen",
+  "settings.display.sessionRecap.description": "Zeigt eine Zusammenfassung an, wenn du nach einer Pause zu einer Sitzung zurückkehrst.",
   "settings.display.autoApprovalReason.title": "Grund für automatische Genehmigung anzeigen",
   "settings.display.autoApprovalReason.description":
     "Zeigt, warum ein Tool-Aufruf automatisch genehmigt wurde, z. B. durch eine passende Berechtigungsregel oder einen Agent-Standard.",

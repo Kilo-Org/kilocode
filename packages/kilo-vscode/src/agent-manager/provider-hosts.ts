@@ -1,6 +1,7 @@
 // Host adapters passed to the lifecycle, multi-version, and message handlers. Split out of
 // AgentManagerProvider so the class file stays readable; the provider supplies itself as the source.
 import type { AgentManagerConnection } from "./connection"
+import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -56,8 +57,16 @@ export interface ProviderHostsSource {
     model?: { providerID: string; modelID: string; variant?: string },
     agent?: string,
     boot?: CreationBoot,
+    requestId?: string,
+    groupId?: string,
   ): Promise<SessionInfo | null>
-  notifyWorktreeReady(sessionId: string, result: CreateWorktreeResult, worktreeId?: string): void
+  notifyWorktreeReady(
+    sessionId: string,
+    result: CreateWorktreeResult,
+    worktreeId?: string,
+    background?: boolean,
+    requestId?: string,
+  ): void
   interrupt(ids: readonly string[]): Promise<void>
   pushState(ctx?: ProjectContext): void
   registerWorktreeSession(sessionId: string, directory: string): void
@@ -66,7 +75,7 @@ export interface ProviderHostsSource {
   log(...args: unknown[]): void
   openPanel(preserveFocus?: boolean): void
   waitForStateReady(where: string): Promise<void>
-  onCreateWorktree(baseBranch?: string, branchName?: string, requestId?: string): Promise<null>
+  onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
   onDeleteWorktree(id: string): Promise<null>
   onRemoveStaleWorktree(id: string, keepSessions: boolean): Promise<null>
   recover(message: RecoveryMessage): Promise<null>
@@ -128,7 +137,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     pushState: (ctx) => p.pushState(ctx),
     waitForStateReady: (where) => p.waitForStateReady(where),
     openPanel: (preserve) => p.openPanel(preserve),
-    onCreateWorktree: (baseBranch, branchName, requestId) => p.onCreateWorktree(baseBranch, branchName, requestId),
+    onCreateWorktree: (opts) => p.onCreateWorktree(opts),
     onDeleteWorktree: (id) => p.onDeleteWorktree(id),
     onRemoveStaleWorktree: (id, keep) => p.onRemoveStaleWorktree(id, keep),
     recover: (message) => p.recover(message),
@@ -165,8 +174,9 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     createOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     hasScript: () => p.getSetupScriptService()?.hasScript() ?? false,
     runSetup: (dir, branch, id, early) => p.runSetupScriptForWorktree(dir, branch, id, early),
-    createSession: (dir, branch, id, timing, model) => p.createSessionInWorktree(dir, branch, id, timing, model),
-    notifyReady: (sid, result, id) => p.notifyWorktreeReady(sid, result, id),
+    createSession: (dir, branch, id, timing, model, requestId, groupId) =>
+      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
+    notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),

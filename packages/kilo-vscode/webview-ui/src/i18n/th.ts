@@ -958,6 +958,11 @@ export const dict = {
   "settings.experimental.batch.description": "เปิดใช้งานการประมวลผลแบทช์ของการเรียกเครื่องมือ",
   "settings.experimental.imageGeneration.title": "การสร้างภาพ",
   "settings.experimental.imageGeneration.description": "เปิดใช้งานการสร้างภาพด้วย AI",
+  "settings.agentBehaviour.delegation.title": "การมอบหมายงานให้เอเจนต์ย่อย",
+  "settings.agentBehaviour.delegation.description": "เวลาที่ Kilo ใช้เอเจนต์ย่อยเบื้องหลัง อัตโนมัติเป็นค่าเริ่มต้น และไม่ให้สิทธิ์หรือกำหนดจำนวนเอเจนต์",
+  "settings.agentBehaviour.delegation.only_when_asked": "เมื่อร้องขอเท่านั้น",
+  "settings.agentBehaviour.delegation.auto": "อัตโนมัติ",
+  "settings.agentBehaviour.delegation.prefer_parallel": "เน้นการทำงานแบบขนาน",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "แชร์กระดานระหว่างเซสชันหลักกับเอเจนต์ย่อยที่รับมอบหมายงานจากเซสชันนั้น รวมถึงเอเจนต์ย่อยที่ซ้อนกัน ใช้สำหรับการลองแก้ปัญหาแบบขนานหรืองานที่เสริมกัน ไม่ใช่สำหรับทุกงาน",
@@ -1222,6 +1227,7 @@ export const dict = {
     "ล้างประวัติเซสชันเก่าโดยอัตโนมัติหลังจากผ่านไปตามจำนวนวันที่กำหนด ครอบคลุมทุกโปรเจกต์และไคลเอนต์ Kilo ทุกตัวบนเครื่องนี้ ไม่ใช่แค่หน้าต่างนี้ เซสชันที่กำลังทำงานและเซสชันที่มี fork ล่าสุดจะไม่ถูกลบเด็ดขาด การลบเป็นการถาวร",
   "settings.autoCleanup.defaultRetention.title": "เก็บเซสชันไว้ (วัน)",
   "settings.autoCleanup.defaultRetention.description": "ระยะเวลาที่เก็บประวัติเซสชันก่อนการล้างอัตโนมัติจะลบ",
+  "settings.autoCleanup.defaultRetention.invalid": "ป้อนจำนวนวันเป็นจำนวนเต็มตั้งแต่ 1 ถึง {{max}}",
   "settings.autoCleanup.lastRun.title": "การล้างล่าสุด",
   "settings.autoCleanup.lastRun.never": "ยังไม่เคยรัน",
   "settings.autoCleanup.result":
@@ -1343,6 +1349,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "แสดงอัตราการประมวลผลโทเคน",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "สรุปเซสชันอัตโนมัติ",
+  "settings.display.sessionRecap.description": "แสดงสรุปเมื่อคุณกลับมาที่เซสชันหลังจากพักไปสักระยะ",
   "settings.display.autoApprovalReason.title": "แสดงเหตุผลการอนุมัติอัตโนมัติ",
   "settings.display.autoApprovalReason.description":
     "แสดงสาเหตุที่การเรียกเครื่องมือได้รับการอนุมัติอัตโนมัติ เช่น กฎสิทธิ์ที่ตรงกันหรือค่าเริ่มต้นของเอเจนต์",

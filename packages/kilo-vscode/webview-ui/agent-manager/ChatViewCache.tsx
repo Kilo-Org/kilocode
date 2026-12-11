@@ -16,7 +16,7 @@ import type { FileDiffInfo, ModelRef } from "@opencode/client"
 import type { ToolActions } from "@kilocode/kilo-ui/message-part"
 import type { GitChangesTarget } from "../src/hooks/useGitChangesContext"
 import type { WorktreeReference } from "../src/utils/prompt-mention-drop"
-import type { AppendHandler, ReferenceHandler, ReviewAppendHandler } from "../src/v2/append-ready"
+import type { AppendHandler, ModelHandler, ReferenceHandler, ReviewAppendHandler } from "../src/v2/append-ready"
 import type { ComposerHandle } from "../src/v2/composer"
 import { V2Scope } from "../src/v2/client"
 import type { V2 } from "../src/v2/scope"
@@ -55,6 +55,7 @@ interface SlotHandles {
   reviewAppend?: ReviewAppendHandler
   composer?: ComposerHandle
   reference?: ReferenceHandler
+  model?: ModelHandler
 }
 
 export interface ChatViewCacheProps {
@@ -83,6 +84,7 @@ export interface ChatViewCacheProps {
   onReviewAppendReady: (append: ReviewAppendHandler | undefined) => void
   onComposerReady: (composer: ComposerHandle | undefined) => void
   onReferenceReady: (add: ReferenceHandler | undefined) => void
+  onModelReady?: (model: ModelHandler | undefined) => void
   onPreviewEdit: (files: FileDiffInfo[], sessionID: string) => void
   onViewTurnChanges: (sessionID: string, turnID: string) => void
   onForkMessage: (sessionID: string, messageID: string) => void
@@ -211,6 +213,7 @@ export const ChatViewCache: Component<ChatViewCacheProps> = (props) => {
     props.onReviewAppendReady(record?.reviewAppend)
     props.onComposerReady(record?.composer)
     props.onReferenceReady(record?.reference)
+    props.onModelReady?.(record?.model)
   })
 
   onCleanup(() => {
@@ -218,6 +221,7 @@ export const ChatViewCache: Component<ChatViewCacheProps> = (props) => {
     props.onReviewAppendReady(undefined)
     props.onComposerReady(undefined)
     props.onReferenceReady(undefined)
+    props.onModelReady?.(undefined)
   })
 
   const updateHandle = <K extends keyof SlotHandles>(id: number, field: K, value: SlotHandles[K]) => {
@@ -322,6 +326,7 @@ export const ChatViewCache: Component<ChatViewCacheProps> = (props) => {
                       onReviewAppendReady={(fn) => updateHandle(entry.id, "reviewAppend", fn)}
                       onComposerReady={(fn) => updateHandle(entry.id, "composer", fn)}
                       onReferenceReady={(fn) => updateHandle(entry.id, "reference", fn)}
+                      onModelReady={(fn) => updateHandle(entry.id, "model", fn)}
                       onPreviewEdit={props.onPreviewEdit}
                       onViewTurnChanges={props.onViewTurnChanges}
                       onForkMessage={props.onForkMessage}

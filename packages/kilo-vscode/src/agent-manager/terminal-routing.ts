@@ -17,6 +17,8 @@ import type { AgentManagerConnection } from "./connection"
 import { getErrorMessage } from "./errors"
 import type { AgentManagerInMessage, AgentManagerOutMessage, TerminalFont, TerminalPlacement } from "./types"
 import { TerminalManager } from "./terminal-manager"
+import { terminalActivity } from "./terminal-activity"
+import { terminalContext, type SavedTerminals, type TerminalLayout, type TerminalSnapshot } from "./terminal-layout"
 
 export interface TerminalRoutingDeps {
   /** The Agent Manager connection; every PTY call carries its own directory. */
@@ -37,6 +39,7 @@ export interface TerminalRoutingDeps {
   closed(terminalId: string): void
   /** Return the current terminal font settings. */
   getTerminalFont(): TerminalFont
+  storage?: { read(): SavedTerminals | undefined; write(value: SavedTerminals): Promise<void> }
 }
 
 type RoutedTerminalMessage =
@@ -56,6 +59,7 @@ function isTerminalMessage(m: AgentManagerInMessage): m is RoutedTerminalMessage
 }
 
 export class TerminalRouter {
+  readonly activity: ReturnType<typeof terminalActivity>
   private manager: TerminalManager
   /** Keep failed cleanup reachable after a panel replaces its manager. */
   private readonly retired = new Set<TerminalManager>()
@@ -67,16 +71,57 @@ export class TerminalRouter {
   private generation = 0
   /** Bumped when a project is removed, so a create that was in flight for it closes its PTY instead of posting a tab. */
   private readonly removals = new Map<string, number>()
+  private readonly layouts: Record<string, TerminalLayout>
+  private readonly cancelled = new Set<string>()
+  private readonly creating = new Set<string>()
 
   constructor(private readonly deps: TerminalRoutingDeps) {
-    this.manager = this.createManager()
+    const saved = deps.storage?.read?.()
+    this.layouts = saved?.layouts ?? {}
+    this.manager = this.createManager(saved?.tabs)
+    this.activity = terminalActivity({
+      connection: deps.connection,
+      ptyFor: (id) => this.manager.ptyFor(id),
+      post: (states) => deps.post({ type: "agentManager.terminal.activity", states }),
+      log: deps.log,
+    })
   }
 
-  private createManager(): TerminalManager {
+  private createManager(saved?: SavedTerminals["tabs"]): TerminalManager {
     return new TerminalManager({
       connection: this.deps.connection,
       log: this.deps.log,
+      saved,
+      changed: () => this.persist(),
     })
+  }
+
+  private persist(): void {
+    void this.deps.storage
+      ?.write?.({ tabs: this.manager.snapshot(), layouts: { ...this.layouts } })
+      ?.catch((error) => {
+        this.deps.log(`Could not save terminal tabs: ${getErrorMessage(error)}`)
+      })
+  }
+
+  snapshot(projectId: string | undefined): TerminalSnapshot {
+    const prefix = terminalContext(projectId, "")
+    return {
+      tabs: this.manager.snapshot()
+        .filter((tab) => tab.projectId === projectId)
+        .map((tab) => ({
+          terminalId: tab.terminalId,
+          worktreeId: tab.worktreeId,
+          projectId: tab.projectId,
+          title: tab.title,
+          placement: tab.placement,
+        })),
+      layouts: Object.fromEntries(Object.entries(this.layouts).filter(([key]) => key.startsWith(prefix))),
+    }
+  }
+
+  retryDismissed(): void {
+    this.manager.retryDismissed()
   }
 
   /**
@@ -85,18 +130,23 @@ export class TerminalRouter {
    * provider's main `onMessage` switch can fall through.
    */
   handle(m: AgentManagerInMessage): boolean {
+    if (m.type === "agentManager.terminal.layout") {
+      this.layouts[terminalContext(this.deps.getProjectId(), m.context)] = m.layout
+      this.persist()
+      return true
+    }
     if (!isTerminalMessage(m)) return false
     if (m.type === "agentManager.terminal.create") {
-      void this.handleCreate(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
+      void this.create(m.createId, m.placement, m.worktreeId, m.cols, m.rows)
       return true
     }
     if (m.type === "agentManager.terminal.close") {
-      void this.manager.close(m.terminalId).then((closed) => {
+      if (this.creating.has(m.terminalId)) this.cancelled.add(m.terminalId)
+      void this.manager.dismiss(m.terminalId).then((closed) => {
         if (closed) return this.closed(m.terminalId)
         this.deps.post({
           type: "agentManager.terminal.error",
           terminalId: m.terminalId,
-          message: "Failed to close terminal; it remains available for retry",
         })
       })
       return true
@@ -170,11 +220,23 @@ export class TerminalRouter {
       [this.manager, ...this.retired].map((manager) => manager.closeProject(projectId, (id) => this.closed(id))),
     )
     this.prune()
+    for (const key of Object.keys(this.layouts)) if (key.startsWith(`${projectId}:`)) delete this.layouts[key]
+    this.persist()
     if (results.some((ok) => !ok)) this.deps.log(`Some terminals of removed project ${projectId} could not be closed`)
   }
 
   /** A terminal closed on the host: its relay sockets end and the webview drops its tab. */
   private closed(terminalId: string): void {
+    for (const [key, layout] of Object.entries(this.layouts)) {
+      if (layout.main !== terminalId && layout.side !== terminalId && !layout.order.includes(terminalId)) continue
+      this.layouts[key] = {
+        ...layout,
+        main: layout.main === terminalId ? undefined : layout.main,
+        side: layout.side === terminalId ? undefined : layout.side,
+        order: layout.order.filter((id) => id !== terminalId),
+      }
+    }
+    this.persist()
     this.deps.closed(terminalId)
     this.deps.post({ type: "agentManager.terminal.closed", terminalId })
   }
@@ -185,13 +247,13 @@ export class TerminalRouter {
     }
   }
 
-  private async handleCreate(
+  async create(
     createId: string,
     placement: TerminalPlacement,
     worktreeId: string | null,
     cols?: number,
     rows?: number,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const generation = this.generation
     const manager = this.manager
     const cwd = this.resolveCwd(worktreeId)
@@ -211,13 +273,16 @@ export class TerminalRouter {
     }
     const ordinal = this.reserveOrdinal(worktreeId)
     const title = `Terminal ${ordinal}`
+    this.creating.add(createId)
     this.creates.set(manager, (this.creates.get(manager) ?? 0) + 1)
     try {
       // Join the shared server connection instead of racing its synchronous
       // client accessor when this is the first Kilo action in the window.
       await this.deps.connection.client()
-      const created = await manager.create({ terminalId: createId, worktreeId, projectId: pid, cwd, title, cols, rows })
-      if (generation !== this.generation || (pid && this.removals.get(pid) !== removal)) {
+      const created = await manager.create({
+        terminalId: createId, worktreeId, projectId: pid, cwd, title, placement, cols, rows,
+      })
+      if (this.cancelled.has(createId) || generation !== this.generation || (pid && this.removals.get(pid) !== removal)) {
         await manager.close(created.terminalId)
         // The webview already shows an optimistic tab for a side create; settle it without an error the user cannot act on.
         if (generation === this.generation) this.deps.post({ type: "agentManager.terminal.cancelled", createId })
@@ -233,12 +298,15 @@ export class TerminalRouter {
         title: created.title,
         font: this.deps.getTerminalFont(),
       })
+      return created.terminalId
     } catch (error) {
       if (generation !== this.generation) return
       const message = getErrorMessage(error)
       this.deps.log(`Terminal create failed: ${message}`)
       this.deps.post({ type: "agentManager.terminal.error", createId, message })
     } finally {
+      this.creating.delete(createId)
+      this.cancelled.delete(createId)
       // Only a current-generation create may release: dispose() already
       // cleared this create's reservation, and releasing here would
       // delete a *new* panel's reservation for the same number.
@@ -269,8 +337,7 @@ export class TerminalRouter {
    * an in-flight create in this context, and reserve it until the
    * create settles. Gap-filling keeps numbering consistent: closing
    * "Terminal 1" of three frees 1 for the next terminal, instead of
-   * drifting to ever-higher numbers. Not persisted; a webview reload
-   * resets the live set.
+   * drifting to ever-higher numbers. Restored tabs retain their ordinals.
    */
   private reserveOrdinal(worktreeId: string | null): number {
     const key = worktreeId ?? "__local__"

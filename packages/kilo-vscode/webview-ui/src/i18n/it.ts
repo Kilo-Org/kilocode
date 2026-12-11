@@ -825,6 +825,11 @@ export const dict = {
     "Abilita l'indicizzazione semantica del codebase e il tool semantic_search. Richiede configurazione indicizzazione.",
   "settings.experimental.imageGeneration.title": "Generazione di immagini",
   "settings.experimental.imageGeneration.description": "Abilita la generazione di immagini con AI",
+  "settings.agentBehaviour.delegation.title": "Delega ai sottoagenti",
+  "settings.agentBehaviour.delegation.description": "Quando Kilo usa sottoagenti in background. Automatico è il valore predefinito e non concede autorizzazioni né imposta un limite di agenti.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Solo su richiesta",
+  "settings.agentBehaviour.delegation.auto": "Automatico",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferisci il lavoro in parallelo",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Condividi una board tra una sessione principale e i suoi sotto-agenti incaricati dei task, inclusi quelli annidati. Usala per tentativi di soluzione in parallelo o attività complementari, non per ogni task.",
@@ -1097,6 +1102,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Conserva sessioni per (giorni)",
   "settings.autoCleanup.defaultRetention.description":
     "Per quanto tempo viene conservata la cronologia delle sessioni prima che la pulizia automatica la elimini.",
+  "settings.autoCleanup.defaultRetention.invalid": "Inserisci un numero intero di giorni da 1 a {{max}}.",
   "settings.autoCleanup.lastRun.title": "Ultima pulizia",
   "settings.autoCleanup.lastRun.never": "Mai eseguita",
   "settings.autoCleanup.result":
@@ -1220,6 +1226,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Mostra velocità di generazione dei token",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Riepiloghi automatici delle sessioni",
+  "settings.display.sessionRecap.description": "Mostra un riepilogo quando torni a una sessione dopo una pausa.",
   "settings.display.autoApprovalReason.title": "Mostra motivo dell'approvazione automatica",
   "settings.display.autoApprovalReason.description":
     "Mostra perché una chiamata a uno strumento è stata approvata automaticamente, ad esempio una regola di autorizzazione corrispondente o un valore predefinito dell'agente.",

@@ -1,16 +1,22 @@
 /**
  * The Agent Manager message contract between the panel webview and the extension host.
  *
- * The panel posts and receives only these messages. Session data itself does not travel through this channel:
- * the webview reads sessions from the v2 server through the relay.
  */
 
+import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { BrowserElement } from "../../../../src/services/browser-automation"
+import type {
+  AgentManagerMultiVersionProgressMessage,
+  AgentManagerWorktreeSetupMessage,
+  PendingCheckoutReservation,
+} from "../../../../src/shared/worktree-setup"
+import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
+import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
   BrowserFrame,
   BrowserInteraction,
-  BrowserStateFields,
+  BrowserStateMessage,
   BrowserViewIdentity,
   BrowserViewport,
 } from "../../../../src/shared/browser-stream"
@@ -22,6 +28,8 @@ import type {
   PRReviewResult,
 } from "../../../../src/shared/pr-comment-actions"
 import type { PRReactionContent, PRStatus } from "../../../agent-manager/pr/pr-types"
+import type { AgentManagerKeybindingsMessage } from "../../../agent-manager/chords"
+export type { AgentManagerKeybindingsMessage }
 
 export type {
   PRState,
@@ -96,17 +104,13 @@ export interface TerminalFont {
 }
 
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
-export type TerminalPlacement = "tab" | "side"
+export type { TerminalPlacement }
 
 /** Worktree state as the host persists it. */
-export interface WorktreeState {
+export interface WorktreeState extends WorktreeBase {
   id: string
   branch: string
   path: string
-  /** Bare branch name (e.g. "main"), without remote prefix. */
-  parentBranch: string
-  /** Remote name (e.g. "origin"). */
-  remote?: string
   createdAt: string
   /** Shared identifier for worktrees created together via multi-version mode. */
   groupId?: string
@@ -260,20 +264,7 @@ export interface AgentManagerRepoInfoMessage {
   projectId?: string
 }
 
-/** Worktree setup progress. */
-export interface AgentManagerWorktreeSetupMessage {
-  type: "agentManager.worktreeSetup"
-  /** Owning project; absent in single-project mode. */
-  projectId?: string
-  /** Quick-create request this message belongs to, when it reports one. */
-  requestId?: string
-  status: "creating" | "starting" | "ready" | "error"
-  message: string
-  sessionId?: string
-  branch?: string
-  worktreeId?: string
-  errorCode?: WorktreeErrorCode
-}
+export type { AgentManagerWorktreeSetupMessage }
 
 /** Session added to an existing worktree, which needs no setup overlay. */
 export interface AgentManagerSessionAddedMessage {
@@ -311,8 +302,11 @@ export interface AgentManagerWorktreeDeletedMessage {
 }
 
 /** Full state push from the host. */
+import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "../../../../src/agent-manager/terminal-layout"
+
 export interface AgentManagerStateMessage {
   type: "agentManager.state"
+  terminals?: TerminalSnapshot
   worktrees: WorktreeState[]
   sessions: ManagedSessionState[]
   sections?: SectionState[]
@@ -336,6 +330,7 @@ export interface AgentManagerStateMessage {
   sidebarCollapsed?: boolean
   reviewDiffStyle?: "unified" | "split"
   reviewMarkdownRender?: boolean
+  worktreeLaunch?: WorktreeLaunch
   isGitRepo?: boolean
   defaultBaseBranch?: string
   runStatuses?: RunStatus[]
@@ -431,7 +426,7 @@ export interface AgentManagerTerminalErrorMessage {
   terminalId?: string
   /** Set when the error answers a specific create request. */
   createId?: string
-  message: string
+  message?: string
 }
 
 /** A create request whose PTY was closed before it could become a tab, for example because its project was removed. */
@@ -484,22 +479,8 @@ export interface AgentManagerRunStatusMessage extends RunStatus {
   type: "agentManager.runStatus"
 }
 
-/** Resolved keybindings for agent manager actions. */
-export interface AgentManagerKeybindingsMessage {
-  type: "agentManager.keybindings"
-  bindings: Record<string, string>
-}
-
 /** Multi-version creation progress. */
-export interface AgentManagerMultiVersionProgressMessage {
-  type: "agentManager.multiVersionProgress"
-  /** Owning project; absent in single-project mode. */
-  projectId?: string
-  status: "creating" | "done"
-  total: number
-  completed: number
-  groupId?: string
-}
+export type { AgentManagerMultiVersionProgressMessage, PendingCheckoutReservation }
 
 export interface AgentManagerBranchesMessage {
   type: "agentManager.branches"
@@ -568,9 +549,7 @@ export interface AgentManagerWorktreeDiffLoadingMessage {
 /** Source-level diff notice. */
 export type DiffViewerNotice = "snapshots-disabled"
 
-export interface BrowserStateMessage extends BrowserStateFields {
-  type: "agentManager.browserState"
-}
+export type { BrowserStateMessage }
 
 export interface BrowserInspectionMessage {
   type: "agentManager.browserInspection"
@@ -770,6 +749,7 @@ export type AgentManagerExtensionMessage =
   | BrowserDevtoolsMessage
   | AgentManagerRepoInfoMessage
   | AgentManagerWorktreeSetupMessage
+  | WorktreeLaunchMessage
   | AgentManagerSessionAddedMessage
   | AgentManagerSessionForkedMessage
   | AgentManagerWorktreeActivityMessage
@@ -789,6 +769,7 @@ export type AgentManagerExtensionMessage =
   | AgentManagerTerminalCancelledMessage
   | AgentManagerScriptTerminalsMessage
   | AgentManagerTerminalSocketOpenedMessage
+  | { type: "agentManager.terminal.activity"; states: Record<string, KiloTerminalActivityRpc.State> }
   | AgentManagerTerminalSocketMessage
   | AgentManagerTerminalSocketClosedMessage
   | AgentManagerRunStatusMessage
@@ -835,15 +816,10 @@ export interface ContinueInWorktreeRequest {
   sessionId: string
 }
 
-/** Create a new worktree with an auto-created first session. */
-export interface CreateWorktreeRequest {
+/** Create a worktree, using the last successful launch choice if not specified. */
+export interface CreateWorktreeRequest extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
   projectId?: string
-  baseBranch?: string
-  branchName?: string
-  variant?: string
-  /** Quick-create marker echoed on setup messages so a blocker can replace the transient overlay. */
-  requestId?: string
 }
 
 /** Delete a worktree and dissociate its sessions. */
@@ -1104,25 +1080,6 @@ export interface AgentManagerTerminalRestartRequest {
   rows?: number
 }
 
-export interface AgentManagerTerminalSocketOpenRequest {
-  type: "agentManager.terminal.socket.open"
-  socketId: string
-  terminalId: string
-}
-
-export interface AgentManagerTerminalSocketSendRequest {
-  type: "agentManager.terminal.socket.send"
-  socketId: string
-  data: string | Uint8Array
-}
-
-export interface AgentManagerTerminalSocketCloseRequest {
-  type: "agentManager.terminal.socket.close"
-  socketId: string
-  code?: number
-  reason?: string
-}
-
 /** Open a file in the selected worktree for a specific session. */
 export interface AgentManagerOpenFileRequest {
   type: "agentManager.openFile"
@@ -1180,6 +1137,7 @@ export interface CreateMultiVersionRequest {
   /** Per-version model allocations for multi-model comparison mode. */
   variant?: string
   modelAllocations?: ModelAllocation[]
+  requestId?: string
 }
 
 /** Persist tab order for a context (worktree ID or "local"). */
@@ -1499,9 +1457,7 @@ export type AgentManagerWebviewMessage =
   | AgentManagerTerminalStopRequest
   | AgentManagerTerminalResizeRequest
   | AgentManagerTerminalRestartRequest
-  | AgentManagerTerminalSocketOpenRequest
-  | AgentManagerTerminalSocketSendRequest
-  | AgentManagerTerminalSocketCloseRequest
+  | TerminalRequest
   | AgentManagerOpenFileRequest
   | AgentManagerRequestDocumentRequest
   | AgentManagerValidateFilesRequest
@@ -1517,6 +1473,7 @@ export type AgentManagerWebviewMessage =
   | ToggleCaffeinationRequest
   | SetReviewDiffStyleRequest
   | SetReviewMarkdownRenderRequest
+  | SetWorktreeLaunchMessage
   | RequestBranchesMessage
   | ImportFromBranchRequest
   | ImportFromPRRequest

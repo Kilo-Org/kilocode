@@ -32,6 +32,7 @@ describe("settings search targets", () => {
     ["version information", "settings.aboutKiloCode.versionInfo"],
     ["support", "settings.aboutKiloCode.community"],
     ["telemetry", "settings.aboutKiloCode.telemetry.title"],
+    ["ingest", "settings.aboutKiloCode.sessionSync.title"],
     ["cli server", "settings.aboutKiloCode.cliServer"],
     ["import", "settings.aboutKiloCode.settingsTransfer.title"],
     ["reset settings", "settings.aboutKiloCode.resetSettings.title"],
@@ -60,6 +61,12 @@ describe("settings search targets", () => {
       (item) => item.titleKey === "settings.experimental.conversationPromptHistory.title",
     )
     expect(result).toMatchObject({ tab: "experimental", tabOnly: false })
+  })
+
+  test.each(["enable", "defaultRetention", "lastRun"])("finds the cleanup row %s on Checkpoints", (row) => {
+    const titleKey = `settings.autoCleanup.${row}.title`
+    const result = searchSettings(translate(titleKey), translate).find((item) => item.titleKey === titleKey)
+    expect(result).toMatchObject({ tab: "checkpoints", tabOnly: false })
   })
 
   test("finds the image generation row", () => {

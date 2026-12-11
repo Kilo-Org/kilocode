@@ -13,6 +13,7 @@ const context = {
   agent: Agent.ID.make("build"),
   messageID: SessionMessage.ID.make("msg_test"),
   id: Tool.CallID.make("call_agent_manager_models"),
+  tool: { call: () => Effect.die("Unexpected nested tool call") },
   progress: () => Effect.void,
 }
 

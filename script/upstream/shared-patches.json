@@ -1,12 +1,28 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 207,
-    "markedLines": 5296,
-    "unmarkedLines": 889,
+    "files": 210,
+    "markedLines": 5372,
+    "unmarkedLines": 900,
     "deletedFiles": 0
   },
   "files": {
+    "packages/core/src/config/plugin/skill.ts": {
+      "rung": 3,
+      "seam": "Allow a host to invalidate this location's cached manifest scan before its next config update. The public skill editor only reloads registered transforms; neither it nor the host controls the config plugin's cached source list. The Kilo removal RPC invalidates only after deleting the manifest, including when file watching is disabled. Other updates retain upstream's unchanged-source fast path."
+    },
+    "packages/tui/src/util/connected-provider.ts": {
+      "rung": 3,
+      "seam": "The host supplies an additional keyless provider ID for onboarding and model selection. A catalog of anonymous models does not prove a connection; actual integration connections still count first. Neither a server plugin nor the picker alone controls this shared TUI decision. Without a host override the upstream check is unchanged."
+    },
+    "packages/tui/test/util/connected-provider.test.ts": {
+      "rung": 4,
+      "seam": "Regression case for the host keyless-provider seam: a listed Kilo catalog alone is not connected, while a Gateway credential or an additional config-only provider still counts. Upstream cases are unchanged."
+    },
+    "packages/server/test/persistent-pty.test.ts": {
+      "rung": 4,
+      "seam": "Test-only synchronization: the client sees the attached process exit before the daemon removes its terminal. Await the removal event for that terminal before asserting the final list; listing while actor shutdown is in flight can fail in the pinned @opencode/pty 0.6.0 binary. No runtime change or retry."
+    },
     "packages/tui/src/context/prompt.tsx": {
       "rung": 3,
       "seam": "Expose an opt-in reactive accessor for the mounted prompt. The composer-top plugin slot outlives individual prompts, and neither the plugin API nor host composition exposes prompt replacement. Existing current reads stay untracked."
@@ -21,7 +37,7 @@
     },
     "packages/schema/src/integration.ts": {
       "rung": 4,
-      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema. The closed managed-failure set also carries `reauthorize_required` (an expired Gateway grant) with its one fixed message, so every consumer preserves that remedy instead of collapsing it to a generic failure (+2 marked lines)."
+      "seam": "The shared OAuth attempt wire models a held managed confirmation and typed failure. The legacy and opt-in OpenAPI documents derive their statuses from the same schemas; the unselected document does not gain a confirmation state. A plugin cannot extend the shared endpoint result schema. The closed managed-failure set also carries `reauthorize_required` (an expired Gateway grant) and `ManagedFailureDetail` (`grant_limit`) with their fixed messages, so every consumer preserves those remedies instead of collapsing them to generic failures (+9 marked lines for `grant_limit`)."
     },
     "packages/server/src/handlers/integration.ts": {
       "rung": 4,
@@ -66,7 +82,7 @@
     "packages/cli/test/run/process.test.ts": {
       "rung": 4,
       "seam": "The scripted server in the one-shot CLI test now answers `GET /api/model`, optionally holding the catalog until the test releases it, and `POST /api/session/:id/model`, so the test can cover the Kilo catalog wait before a prompt is sent (the product change is the `packages/cli/src/run/run.ts` entry). Upstream has no such wait, so this coverage exists only for Kilo behavior. The added lines are test-only harness code in an upstream test file, so they carry no product seam and no markers.",
-      "unmarked": "Test-only scripted server and spawn options for the Kilo catalog wait; the seam above explains why the harness lines are not marked."
+      "unmarked": "Test-only scripted server and spawn options for the Kilo catalog wait; the seam above explains why the harness lines are not marked. The v2.4.0 reconciliation adds one counted harness line."
     },
     "packages/cli/src/run/noninteractive.ts": {
       "rung": 4,
@@ -186,8 +202,8 @@
     },
     "packages/client/src/promise/generated/types.ts": {
       "rung": 3,
-      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
-      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file."
+      "seam": "Generated client types for schema additions Kilo exposes: the optional command template and model metadata on the command list API, the optional PTY create size, the `hook` action variant of `Automation.Action` that lets a Kilo plugin own an automation row, and the optional `workspace` restoration outcome on `Session.Revert`. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`. Regeneration against v2.4.0 adds four counted lines to the existing delta.",
+      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/protocol/openapi.json": {
       "rung": 3,
@@ -205,11 +221,11 @@
     },
     "packages/core/src/config.ts": {
       "rung": 3,
-      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService`, a global node with upstream defaults (`opencode.json`, `opencode.jsonc`, `.opencode`, no walk bound) that discovery and `Config` read for the root file names, the project directory names, the file order inside those directories, the upward-walk bound and the global write target (the last existing name). Optional systemFiles and parse hooks let a host select managed file order and decode its own config schema from raw and normalized fields; the decoder also preserves host fields when managed policies split from settings. The host decoder can request WARN for its own actionable diagnostics; routine upstream normalization still logs at DEBUG. Optional input normalization and command document composition let the host apply model-only overrides after file discovery. Upstream's integration reloads (v2.2) run discovery with a captured layer context, so that context also carries the layout service. Without the hooks, the default graph and canonical schema behave as upstream. The Kilo host supplies Kilo names, file orders, a worktree boundary and Kilo-owned config policy. Rungs 1 and 2 cannot do it alone: config parsing precedes plugins, the command editor cannot update captured definitions, and replacing Config.node would lose the server's configured options. Codebase indexing (feature `indexing`): an optional `reload` re-reads the config sources after a host write, so a saved `indexing` key applies also when `fs.filewatcher` is false. It runs the same reload as the watcher and publishes `config.updated` when the result changes. Without a caller nothing changes. Rungs 1 and 2 cannot do it: the reload is a closure inside the Config layer."
+      "seam": "An optional projectDefaults loader supplies lowest-priority project entries and a change filter; it receives only discovered project roots. MCP must resolve fallback and native servers together before a local process starts, and a plugin transform cannot supply a lower-priority config document. Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService`, a global node with upstream defaults (`opencode.json`, `opencode.jsonc`, `.opencode`, no walk bound) that discovery and `Config` read for the root file names, the project directory names, the file order inside those directories, the upward-walk bound and the global write target (the last existing name). Optional systemFiles and parse hooks let a host select managed file order and decode its own config schema from raw and normalized fields; the decoder also preserves host fields when managed policies split from settings. The host decoder can request WARN for its own actionable diagnostics; routine upstream normalization still logs at DEBUG. Optional input normalization and command document composition let the host apply model-only overrides after file discovery. Upstream's integration reloads (v2.2) run discovery with a captured layer context, so that context also carries the layout service. Without the hooks, the default graph and canonical schema behave as upstream. Config watches include missing host config candidates so first-time creation triggers reload. The Kilo host supplies Kilo names, file orders, a worktree boundary and Kilo-owned config policy. Rungs 1 and 2 cannot do it alone: config parsing precedes plugins, the command editor cannot update captured definitions, and replacing Config.node would lose the server's configured options. Codebase indexing (feature `indexing`): an optional `reload` re-reads the config sources after a host write, so a saved `indexing` key applies also when `fs.filewatcher` is false. It runs the same reload as the watcher and publishes `config.updated` when the result changes. Without a caller nothing changes. Rungs 1 and 2 cannot do it: the reload is a closure inside the Config layer."
     },
     "packages/core/src/automation.ts": {
       "rung": 3,
-      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the native experimental.automations flag check, which the Kilo host turns on through Flag.Overrides; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior."
+      "seam": "Generic due-automation claim seam for location plugins. Only a hook-owned row is offered to the experimental session hook, after plugin activation has finished (hooks register during activation), so native prompt and code rows keep upstream behavior exactly. Claiming a row suppresses its prompt and advances it through the existing settle path, preserving leader election, advancement and outcome bookkeeping. A hook-owned action stays suppressed when its owner is unavailable. The hook runs after the location config check, which the Kilo host controls through EnabledOverride to retain its scheduling policy and kill switch; a hook defect propagates instead of counting as fired, so the row keeps its due time and uses the existing failed-retry backoff. Kilo managed Flows and the wakeup plugin use the hook, but no Kilo value lives here. Rungs 1 and 2 cannot reach the scheduler between its due-time claim and prompt admission, and a second plugin-owned timing loop would duplicate leader election and advancement behavior."
     },
     "packages/schema/src/automation.ts": {
       "rung": 3,
@@ -217,7 +233,7 @@
     },
     "packages/core/src/config/discovery.ts": {
       "rung": 3,
-      "seam": "Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService` supplies names, discovery, parsing and optional managed directories with upstream defaults. A host decoder's diagnostics can optionally request WARN without changing their kind. Optional input normalization and command document composition let a host validate extensions and apply overrides after command discovery. An optional `watchIgnore` list adds entries the config watch skips inside watched directories (ConfigWatch.plan takes it from config.ts); the Kilo host skips `.kilo/worktrees`, where the Agent Manager keeps whole git worktrees. An optional `extra` list adds config directories that load like project directories, after them, also with project config off; the Kilo host lists `KILO_CONFIG_DIR` there so it adds a layer instead of replacing the global directory, and upstream exposes no other slot for an additional global directory. Without these hooks the upstream behavior is unchanged; a caller that does not provide the layout node (upstream discovery tests) gets the upstream defaults. The Kilo host supplies the kilo paths and Kilo-owned policy. Rungs 1 and 2 cannot reach native normalization or update captured command definitions, and replacing Config.node would lose the server's configured options."
+      "seam": "An optional projectDefaults loader supplies lowest-priority project entries and a change filter; it receives only discovered project roots. MCP must resolve fallback and native servers together before a local process starts, and a plugin transform cannot supply a lower-priority config document. Config discovery layout (feature `config`): `ConfigDiscovery.LayoutService` supplies names, discovery, parsing and optional managed directories with upstream defaults. A host decoder's diagnostics can optionally request WARN without changing their kind. Optional input normalization and command document composition let a host validate extensions and apply overrides after command discovery. An optional `watchIgnore` list adds entries the config watch skips inside watched directories (ConfigWatch.plan takes it from config.ts); the Kilo host skips `.kilo/worktrees`, where the Agent Manager keeps whole git worktrees. An optional `extra` list adds config directories that load like project directories, after them, also with project config off; the Kilo host lists `KILO_CONFIG_DIR` there so it adds a layer instead of replacing the global directory, and upstream exposes no other slot for an additional global directory. Without these hooks the upstream behavior is unchanged; a caller that does not provide the layout node (upstream discovery tests) gets the upstream defaults. The Kilo host supplies the kilo paths and Kilo-owned policy. Rungs 1 and 2 cannot reach native normalization or update captured command definitions, and replacing Config.node would lose the server's configured options."
     },
     "packages/core/src/command.ts": {
       "rung": 3,
@@ -277,7 +293,7 @@
     },
     "packages/core/src/model-resolver.ts": {
       "rung": 4,
-      "seam": "Resolve Kilo models against the live managed catalog and preserve the account-bound endpoint and options. A plugin cannot change the generic resolver's credential lookup or stop a stale resolved Kilo model from being reused."
+      "seam": "Resolve Kilo models against the live managed catalog and preserve the account-bound endpoint and options. A plugin cannot change the generic resolver's credential lookup or stop a stale resolved Kilo model from being reused. The v2.4 media result retains native transport properties alongside the model and the settings used at the managed send boundary."
     },
     "packages/core/src/model.ts": {
       "rung": 4,
@@ -311,7 +327,7 @@
       "rung": 3,
       "seam": "Keep the failing credential fixture compatible with integration-scoped cleanup without performing it."
     },
-    "packages/core/test/mcp-oauth.test.ts": {
+    "packages/core/test/mcp/oauth.test.ts": {
       "rung": 3,
       "seam": "Keep the shared MCP credential fixture compatible with integration-scoped cleanup without performing it."
     },
@@ -345,7 +361,11 @@
     },
     "packages/core/src/tool.ts": {
       "rung": 3,
-      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The registry's list split and its inventory are private to this service, and no plugin hook observes or changes them. Without the option the native and Code Mode sets are exactly upstream's."
+      "seam": "A tool option `direct: true` keeps the tool on the provider's native tool list and in the Code Mode inventory, so a client-rendered tool is also callable from a Code Mode program. The optional `experimental.tool.snapshot` hook applies session-specific visibility and direct placement to the captured registry before the request catalog and executors are materialized. Hiding `execute` suppresses its catalog and runtime without automatically making Code Mode-only tools native. The existing model-request hook can only remove definitions from an assembled snapshot; replacing the registry in the host would mirror the whole service. With neither option nor hook, placement is unchanged. Nested calls use the same offered set when the host hides execute; a tool available only through Code Mode is not offered in that snapshot."
+    },
+    "packages/core/src/session/context.ts": {
+      "rung": 3,
+      "seam": "Pass the session ID into the tool snapshot so the generic snapshot hook can apply that session's policy before the instruction catalog is rendered. The existing request hook runs too late, and the host cannot provide a per-session ID to the location-scoped registry."
     },
     "packages/core/src/codemode/tool.ts": {
       "rung": 3,
@@ -381,7 +401,7 @@
     },
     "packages/core/src/tool/plugin/shell.ts": {
       "rung": 4,
-      "seam": "Three additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default. (3) Pass the resolved shell interpreter as `metadata.shell` on the permission assert: a plugin cannot see the interpreter the tool actually selected, and the organization policy evaluates its shell profile against that interpreter. The field is additive; every upstream permission decision ignores it."
+      "seam": "Four additions for the tool card. (1) Publish the running command's current output and running state while it executes. The shell tool exposes no progress stream for its own execution, and a plugin can wrap the whole execute but cannot read the shell output that execute owns. The marked block pages the shell's file-backed output on a short interval, publishes progress metadata, and stops before the call settles. (2) Ask the model for a 5-10 word summary in `description`, as the first property so it can appear before the command finishes streaming. When present it is copied to `metadata.description` and the background completion notice. The input is optional: the tool card and notices already fall back to the command, so the title must not block execution. The model guidance lives in the same builder used by the shell's contextual description hooks. This corrects the existing patch where the executor and recovery already consume the optional summary, without adding an override or changing any upstream default. (3) Pass the resolved shell interpreter as `metadata.shell` on the permission assert: a plugin cannot see the interpreter the tool actually selected, and the organization policy evaluates its shell profile against that interpreter. (4) Pass the resolved command as `metadata.command`: the permission request carries only the parsed resources, so a client cannot show the raw command the user is approving without it. The field is additive; every upstream permission decision ignores it."
     },
     "packages/core/test/tool-shell.test.ts": {
       "rung": 4,
@@ -444,7 +464,7 @@
     },
     "packages/tui/src/component/dialog-integration.tsx": {
       "rung": 4,
-      "seam": "Prompt for Personal Account vs Team (`chooseKiloAccount`) after a Kilo Gateway login completes, before closing or chaining the integration dialog. `TuiPlugin` has no post-integration-connect hook. The connect dialog also ranks and groups integrations with Kilo's v1 provider priority (`KILO_INTEGRATION_PRIORITY` in tui/src/kilocode/gateway.tsx: Kilo first under Popular, OpenCode Go and OpenCode Console under Services). `integrationOptions` takes the priority map as a parameter with upstream's map as the default (generic seam, so upstream's integration-options tests pass unchanged), and the dialog passes the Kilo map and uses it for the Popular group (rung 4). The map is a constant in the TUI process: no TUI plugin hook ranks integrations, and the host runs in the server process."
+      "seam": "Prompt for Personal Account vs Team (`chooseKiloAccount`) after a Kilo Gateway login completes, before closing or chaining the integration dialog. `TuiPlugin` has no post-integration-connect hook. A genuine legacy Reconnect carries its own flag from `DialogIntegration` through `OAuthAuto`; that flag, the legacy-cleanup retry, and a publish marked `uts.reconnected` skip the picker, while the managed (UTS) server label does not (+2 marked lines). The legacy publish marks its own generation in `authStatus` (`uts.reconnected`), so a plain /connect on a legacy-only home keeps the confirmed account without a client-side preflight. The connect dialog also ranks and groups integrations with Kilo's v1 provider priority (`KILO_INTEGRATION_PRIORITY` in tui/src/kilocode/gateway.tsx: Kilo first under Popular, OpenCode Go and OpenCode Console under Services). `integrationOptions` takes the priority map as a parameter with upstream's map as the default (generic seam, so upstream's integration-options tests pass unchanged), and the dialog passes the Kilo map and uses it for the Popular group (rung 4). The map is a constant in the TUI process: no TUI plugin hook ranks integrations, and the host runs in the server process. A /connect Kilo sign-in that the managed (UTS) account refuses because it is already signed in (`already_signed_in`) continues with `chooseKiloAccount` when the Kilo-owned `kiloSignedIn` (tui/src/kilocode/gateway.tsx) reads a signed-in account, instead of ending on the refusal (#16995). No TUI plugin hook sees a failed connect attempt; the exact 12-line growth raises only the markedLines budget from 5360 to 5372."
     },
     "packages/tui/src/component/dialog-model.tsx": {
       "rung": 4,
@@ -529,7 +549,7 @@
     },
     "packages/core/src/session/title.ts": {
       "rung": 4,
-      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists."
+      "seam": "Title usage calls the static SessionUsage.record function outside primary step settlement. Pass the already selected provider ID to the same Kilo-owned billing policy; no title-spend hook or service override exists. Also adds an optional `GenerateOptions` (`source?: \"auto\" | \"manual\"`, rung 3 seam) to `SessionTitle.Interface.generate` so an embedding host wrapper can distinguish explicit regeneration from automatic turn-1 generation without changing upstream behavior."
     },
     "packages/core/src/session/compaction.ts": {
       "rung": 4,
@@ -581,11 +601,11 @@
     },
     "packages/plugin/src/effect/session.ts": {
       "rung": 3,
-      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. Both are generic type-only hooks with no Kilo values."
+      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values."
     },
     "packages/core/src/session/model-request.ts": {
       "rung": 3,
-      "seam": "Trigger the session `route` hook at the start of `SessionModelRequest.prepare` and resolve its `target` with `ModelResolver.resolveModel` (optional service), so the rest of the request uses the target's settings, credentials and provider hooks. Durable records keep the selected model, because the runner records `loaded.model`. Without a `route` hook the request is unchanged and upstream's tests pass unchanged. Rungs 1 and 2 cannot supply it: the model is resolved before any session hook runs, and replacing SessionModelRequest in the host would mirror the whole request builder."
+      "seam": "Trigger the session `route` hook at the start of `SessionModelRequest.prepare` and resolve its `target` with `ModelResolver.resolveModel` (optional service), so the rest of the request uses the target's settings, credentials and provider hooks. Durable records keep the selected model, because the runner records `loaded.model`. Without a `route` hook the request is unchanged and upstream's tests pass unchanged. The managed Gateway send input also carries the request's agent, so the managed sender can set the Gateway mode header that routes per-mode organization models; a `model.request` hook cannot reach that core-owned input. Rungs 1 and 2 cannot supply either: the model is resolved before any session hook runs, and replacing SessionModelRequest in the host would mirror the whole request builder."
     },
     "packages/core/src/generate.ts": {
       "rung": 3,
@@ -619,9 +639,13 @@
       "rung": 3,
       "seam": "Optional read-only `rules` and `unattended` fields on PermissionEvaluation, the permission evaluate hook event that core fills. Hooks that ignore them see no change."
     },
+    "packages/schema/src/config/flag.ts": {
+      "rung": 4,
+      "seam": "Register the release-off terminal_agent_activity flag. The shared experimental flag registry feeds config and the location Flag service; it has no plugin or host registration API. Existing Kilo OSC reports do not depend on the flag. Its generated config field adds one unmarked promise SDK line and three OpenAPI lines."
+    },
     "packages/core/src/pty.ts": {
       "rung": 3,
-      "seam": "Optional `allowExited` attach input and optional `size` on create. `allowExited` attaches to an exited session to replay its retained output, then delivers the end event with the exit code; the Agent Manager shows the output of a setup or run script that finished before its tab connected. `size` spawns the PTY at the client's dimensions, as `PersistentPty.CreateInput` already does, so the shell's first bytes are not wrapped for 80 columns before the client resizes it. Upstream keeps exited sessions and their output (`pty.list` returns them), but `attach` refuses them, and no plugin hook or layer reaches the create or attach path. Omitted input keeps upstream behavior and node-pty's default size."
+      "seam": "Optional `allowExited` attach input and optional `size` on create. `allowExited` attaches to an exited session to replay its retained output, then delivers the end event with the exit code; the Agent Manager shows the output of a setup or run script that finished before its tab connected. `size` spawns the PTY at the client's dimensions, as `PersistentPty.CreateInput` already does, so the shell's first bytes are not wrapped for 80 columns before the client resizes it. Upstream keeps exited sessions and their output (`pty.list` returns them), but `attach` refuses them, and no plugin hook reaches the create or attach path. Omitted input keeps upstream behavior and node-pty's default size. Export the unchanged PTY layer so a host can decorate the owner with its own dependencies; mapLayer alone cannot add the location Flag dependency."
     },
     "packages/server/src/handlers/pty.ts": {
       "rung": 3,
@@ -669,25 +693,25 @@
     "packages/client/src/effect/api/api.ts": {
       "rung": 3,
       "seam": "Generated Effect client types for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
-      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file."
+      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/effect/generated/client.ts": {
       "rung": 3,
       "seam": "Generated Effect client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
-      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file."
+      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/client/src/promise/generated/client.ts": {
       "rung": 3,
       "seam": "Generated promise client operations for the optional PTY create size exposed by packages/schema/src/pty.ts. The client must be regenerated from the public schema. It also carries the optional `steer` query parameter of `session.interrupt`.",
-      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file."
+      "unmarked": "Generated TypeScript cannot retain manual marker comments; bun run generate owns this file. The merged managed-account contract reorders ForbiddenError in the generated types."
     },
     "packages/core/src/tool/read-filesystem.ts": {
       "rung": 3,
-      "seam": "Generic ReaderError (a resource, a caller-supplied message and that message as .message) in the ReadError union, so a host-provided reader implementation can report why it could not extract a file. The reader service is the rung-2 replacement; this is only the typed failure it needs because the read tool passes known errors through and maps every other error to a bare \"Unable to read <path>\". No Kilo path, identifier, value or default; without a reader that raises it, upstream behavior is identical."
+      "seam": "The Reader reference defaults to native read. Kilo’s read plugin provides a document extractor only around its invocation; the native tool supplies the authorized target filesystem. ReaderError preserves extraction errors."
     },
     "packages/core/src/tool/plugin/read.ts": {
       "rung": 3,
-      "seam": "One condition in the existing typed-message list so the generic ReadToolFileSystem.ReaderError reaches the model instead of the fallback message. The read tool, its schema, codemode setting, bounding and instruction loading are unchanged; no Kilo identifier or value."
+      "seam": "Select the Reader at the authorized target read and preserve its typed error message. The plugin cannot supply a reader between native path authorization and result processing without this seam. Virtual skill reads remain native."
     },
     "packages/core/src/tool/plugin/automation.ts": {
       "rung": 4,
@@ -700,7 +724,7 @@
     },
     "packages/patchmark/test/slow-inputs.test.ts": {
       "rung": 4,
-      "seam": "Kilo CI stability: the 1 MB one-char-at-a-time streaming test keeps its deterministic scan-work assertion, but the wall-clock timeout in the same test is upstream's default, and Windows CI runners crossed it at ~18 s against a 15 s ceiling. The input is reduced to 256 KB, which keeps the identical constant-work-per-character bound, and the timeout is raised to 60 s as a guard for catastrophic regressions only. No seam: bun's per-test timeout and the payload size are inside an upstream test file, and the test suite belongs to the upstream package that Kilo cannot replace (inline patch, option 4). The slow-input linear-time bounds are also Kilo's: they compare one shape at two sizes instead of timing a fixed input, and the blockquote shape counts characters read through `charCodeAt` because a wall-clock ratio there measures the collector. The 58 marked lines this file adds raise only the markedLines budget from 2773 to 2831 (53 for the bounds, 5 for the streamed-table split and the wording fixes that followed review); file, unmarked-line and deletion budgets are unchanged."
+      "seam": "Kilo CI stability: the one-char-at-a-time streaming test uses 256 KB and a 60 s catastrophic timeout but keeps the upstream constant-work-per-character bound. Kilo's other slow-input bounds count parser work directly. The full-table test caps source reads per character and array slots sliced per row at 1,000 and 4,000 rows, independent of CPU timing and garbage collection. These are assertions and inputs in the package's own test harness: no plugin or host seam can set them."
     },
     "packages/server/test/artifact.test.ts": {
       "rung": 4,
@@ -740,7 +764,7 @@
     },
     "packages/server/src/handlers/session.ts": {
       "rung": 3,
-      "seam": "Forward the `steer` query parameter to `Session.interrupt`. The handler owns the endpoint input and no plugin hook sees it; omitted, the call is unchanged."
+      "seam": "Forward the `steer` query parameter to `Session.interrupt` and `{ source: \"manual\" }` to `SessionTitle.Service.generate` on explicit `{ title: \"\" }` regeneration. The handler owns the endpoint input and no plugin hook sees it; omitted, both calls are unchanged."
     },
     "packages/core/src/plugin.ts": {
       "rung": 3,
@@ -752,7 +776,7 @@
     },
     "packages/server/src/location.ts": {
       "rung": 4,
-      "seam": "Location boot fix (feature `location-boot`). Two changes in the location middleware module: (1) `awaitPlugins` waits for plugin activation without the 5-second deadline that turned a slow cold start into a 503 `Location plugins did not finish activating` on `agent.list`, `model.list` and `provider.list`; the catalog is complete a moment later, and `rpc.call` already waits the same way. Upstream removes the wait entirely in bcaf561d949, which the next sync brings; until Kilo clients refresh on `*.updated` and handle `rpc.unavailable` on a cold Location, waiting without a deadline is the reliable behavior. (2) `permission.request.list` and `form.list` answer an empty list for an existing directory whose Location isn't loaded instead of booting it (a missing directory still boots and fails with `LocationNotFoundError`), the rule upstream already applies to `session.form.list` in `middleware/form-location.ts`: pending permissions and forms live in memory, so an unloaded Location has none. Clients poll every worktree they show, and each poll booted a whole Location with all plugins, which starved the root's activation. No hook or host replacement reaches the server's location middleware (`routes.ts` provides `layer` directly), so this needs lines in the upstream file. Rung 4 because the first change alters the deadline behavior; the second is generic and a candidate for upstream."
+      "seam": "The pending permission and form list endpoints return an empty list for an existing, unloaded location without booting it. Only the server middleware sees both the endpoint and the location cache. Upstream now handles asynchronous plugin activation natively."
     },
     "packages/tui/test/session-panel.test.tsx": {
       "rung": 4,
@@ -762,21 +786,13 @@
       "rung": 4,
       "seam": "Kilo TUI tests mount the provider tree piecemeal. Upstream's DataProvider now requires ConfigProvider, so the shared fixture supplies a resolved default. A test fixture has no product seam to expose, and the Kilo tests cannot mount the full app shell."
     },
-    "packages/client/test/fixture/service-timing.ts": {
-      "rung": 3,
-      "seam": "The shared service-timing fixture's `accelerate` takes an optional overrides object, so one probe can use a budget other than the accelerated 100 ms. A health probe is not a speed knob: at 100 ms a busy runner made a healthy replacement look unresponsive. Calls that pass no overrides behave exactly as before. No seam: the helper that wraps `Service.ensure`/`Service.stop` is a literal in the shared fixture, and only the caller that needs a longer probe can ask for it."
-    },
     "packages/client/test/promise-service.test.ts": {
       "rung": 4,
       "seam": "The handoff-recovery test uses a 2 s probe for a healthy replacement instead of the accelerated 100 ms budget. The eviction test counts probes at the calling client and runs an early contender that cannot claim an occupied registration, matching the real servers' port contention. These fixture choices belong to the shared lifecycle test."
     },
     "packages/client/test/service.test.ts": {
       "rung": 4,
-      "seam": "The Effect eviction test observes the three probes at the caller and starts an early contender that cannot claim an occupied registration. The fixture and timing are selected at the call site of the shared lifecycle test; the Kilo helpers leave production service behavior unchanged."
-    },
-    "packages/codemode/test/suspend.test.ts": {
-      "rung": 4,
-      "seam": "Test timing only, Kilo CI stability: the suspend/resume test over 200,000 host round trips gets a 20 s budget (5.31 s on a loaded CI runner). The suspension assertions still decide the result. No seam: bun's per-test deadline is the test's third argument inside an upstream test file (inline patch, option 4)."
+      "seam": "The Effect eviction test observes the three probes at the caller and starts an early contender that cannot claim an occupied registration. The slow-winner test holds both contenders alive until it releases the winner, so its exact count measures concurrent probes. Only the shared lifecycle test can coordinate these fixtures; production service behavior is unchanged."
     },
     "packages/merman/src/state/diagram.test.ts": {
       "rung": 4,

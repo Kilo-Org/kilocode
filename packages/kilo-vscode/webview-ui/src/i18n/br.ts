@@ -979,6 +979,11 @@ export const dict = {
   "settings.experimental.batch.description": "Ativar processamento em lote de chamadas de ferramentas",
   "settings.experimental.imageGeneration.title": "Geração de imagens",
   "settings.experimental.imageGeneration.description": "Ativar geração de imagens por IA",
+  "settings.agentBehaviour.delegation.title": "Delegação a subagentes",
+  "settings.agentBehaviour.delegation.description": "Quando o Kilo usa subagentes em segundo plano. Automático é o padrão e não concede permissões nem define um limite de agentes.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Somente quando solicitado",
+  "settings.agentBehaviour.delegation.auto": "Automático",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferir execução paralela",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Compartilhe um quadro entre uma sessão principal e seus subagentes de tarefas, incluindo subagentes aninhados. Use-o para tentativas de solução em paralelo ou trabalhos complementares, não para todas as tarefas.",
@@ -1257,6 +1262,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Manter sessões por (dias)",
   "settings.autoCleanup.defaultRetention.description":
     "Por quanto tempo o histórico de sessões é mantido antes da limpeza automática excluí-lo.",
+  "settings.autoCleanup.defaultRetention.invalid": "Insira um número inteiro de dias de 1 a {{max}}.",
   "settings.autoCleanup.lastRun.title": "Última limpeza",
   "settings.autoCleanup.lastRun.never": "Nunca executada",
   "settings.autoCleanup.result":
@@ -1384,6 +1390,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Mostrar taxa de tokens",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Resumos automáticos de sessões",
+  "settings.display.sessionRecap.description": "Mostra um resumo quando você volta a uma sessão após uma pausa.",
   "settings.display.autoApprovalReason.title": "Mostrar motivo da aprovação automática",
   "settings.display.autoApprovalReason.description":
     "Mostra por que uma chamada de ferramenta foi aprovada automaticamente, como uma regra de permissão correspondente ou um padrão do agente.",

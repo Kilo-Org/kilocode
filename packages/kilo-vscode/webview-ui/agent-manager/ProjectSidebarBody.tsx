@@ -1,5 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, type Component } from "solid-js"
+import type { ModelRef } from "@opencode/client"
 import { Icon } from "@kilocode/kilo-ui/icon"
+import { Spinner } from "@kilocode/kilo-ui/spinner"
 import { CountUp, createCountStart } from "@kilocode/kilo-ui/count-up"
 import {
   DragDropProvider,
@@ -22,6 +24,7 @@ import type { LanguageContextValue } from "../src/context/language"
 import { LocalActivity } from "../src/components/shared/ActivityIcon"
 import { label, type Activity } from "./v2/activity"
 import { useVSCode } from "../src/context/vscode"
+import { WorktreeBaseDialog } from "./WorktreeBaseDialog"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import SectionHeader from "./SectionHeader"
 import { OrphanNotice } from "./orphans/OrphanNotice"
@@ -37,12 +40,12 @@ import {
   isGroupEnd,
   isGroupStart,
   isGrouped,
-  type TopLevelItem,
+  sidebarRows,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
 import { outsideSidebar, sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
-import type { ProjectStore } from "./project/store"
+import type { PendingWorktree, ProjectStore } from "./project/store"
 import { projectSidebarOrder, projectWorktreeRow } from "./project-local-navigation"
 import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
@@ -66,16 +69,67 @@ interface Props {
   selectedProject?: string
   selection?: string
   currentSessionID?: () => string | undefined
+  draftModel?: (sessionID: string) => ModelRef | undefined
   bindings: Record<string, string>
   t: LanguageContextValue["t"]
   onSelectLocal: (projectId: string) => void
   onSelectWorktree: (projectId: string, worktreeId: string) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
+  resetReview: (worktreeId: string, projectId: string) => void
   onOpenPR?: (projectId: string, worktreeId: string) => void
   onCreateSection: (worktreeIds?: string[]) => void
   renamingSection: () => string | undefined
   onRenameEnd: () => void
   shortcutMap?: () => Map<string, number>
+}
+
+/** In-place sidebar row matching WorktreeItem geometry while git creates the worktree. */
+const PendingWorktreeRow: Component<{
+  item: PendingWorktree
+  grouped: boolean
+  groupStart: boolean
+  groupEnd: boolean
+  groupSize: number
+  t: LanguageContextValue["t"]
+}> = (props) => {
+  const creating = () => props.t("sidebar.session.progress.creating")
+  const named = () => props.item.label || props.item.branch
+  return (
+    <div class="am-worktree-exit am-wt-pending" data-pending-worktree={props.item.id}>
+      <div class="am-worktree-exit-content">
+        <Show when={props.groupStart}>
+          <div class="am-wt-group-header">
+            <Icon name="layers" size="small" />
+            <span class="am-wt-group-label">{props.t("agentManager.worktree.versions", { count: props.groupSize })}</span>
+          </div>
+        </Show>
+        <div
+          class="am-worktree-item am-worktree-pending"
+          classList={{
+            "am-wt-grouped": props.grouped,
+            "am-wt-group-end": props.groupEnd,
+          }}
+          role="status"
+        >
+          <div class="am-wt-icon" data-activity="busy" aria-label={creating()}>
+            <Spinner class="am-worktree-spinner" />
+          </div>
+          <div class="am-wt-content">
+            <div class="am-wt-row1">
+              <span class="am-worktree-branch">
+                <span class="am-wt-name">{named() || creating()}</span>
+              </span>
+            </div>
+            <div class="am-wt-row2">
+              <Show when={named()}>
+                <span class="am-worktree-subtitle">{creating()}</span>
+              </Show>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /** Permanent real sidebar body for one expanded project. */
@@ -94,6 +148,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const runs = () => store.runStatuses()
   const sections = () => store.sections()
   const worktrees = () => store.worktrees()
+  const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const order = () => store.worktreeOrder()
   const completion = createWorktreeCompletion(
     () => sortWorktrees(worktrees(), order()),
@@ -101,24 +156,24 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     (wt) => wt.label || firstOrderedTitle(sessions(wt.id), store.tabOrder()[wt.id], wt.branch),
   )
   const sorted = completion.rows
-  const pinned = createMemo(() => sorted().filter((wt) => wt.pinned))
+  const rows = createMemo(() => sidebarRows(sorted(), store.pending(), worktreeIds()))
   // Pinned members render in the pinned block, so the section body uses this list.
   const members = (sectionId: string) => sorted().filter((wt) => wt.sectionId === sectionId && !wt.pinned)
   // Membership keeps pinned members: pinning does not remove a worktree from its section.
   const memberCount = (sectionId: string) => sorted().filter((wt) => wt.sectionId === sectionId).length
   const ungrouped = createMemo(() => sorted().filter((wt) => !wt.sectionId && !wt.pinned))
-  // <For> keys rows by reference: a fresh wrapper per recompute would remount every row, restarting its spinner.
-  const wrappers = new WeakMap<object, TopLevelItem>()
-  const top = createMemo(() =>
-    buildTopLevelItems(sections(), ungrouped(), sorted(), order()).map((item) => {
-      const owner = item.kind === "worktree" ? item.wt : item.section
-      const found = wrappers.get(owner)
-      if (found) return found
-      wrappers.set(owner, item)
-      return item
-    }),
-  )
+  const top = createMemo(() => buildTopLevelItems(sections(), ungrouped(), sorted(), order()))
   const sidebarOrder = createMemo(() => projectSidebarOrder(top(), sorted(), sections(), members))
+  const orderedSections = createMemo(() => top().flatMap((item) => item.kind === "section" ? [item.section] : []))
+  const groupSize = (groupId?: string) => {
+    if (!groupId) return 0
+    const ids = worktreeIds()
+    return (
+      sorted().filter((item) => item.groupId === groupId).length +
+      store.pending().filter((item) => item.groupId === groupId && (!item.worktreeId || !ids.has(item.worktreeId)))
+        .length
+    )
+  }
   const post = (message: Record<string, unknown>) =>
     vscode.postMessage({ ...message, projectId: props.project.id } as never)
   const openOrphanDialog = () =>
@@ -154,7 +209,6 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     return value.startsWith(prefix) ? value.slice(prefix.length) : undefined
   }
 
-  const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const sectionIds = createMemo(() => new Set(sections().map((section) => scope("section", section.id))))
   const home = createMemo(
     () =>
@@ -270,7 +324,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     if (wt.pinned) post({ type: "agentManager.setWorktreePinned", worktreeId: wt.id, pinned: false })
   }
 
-  const renderWorktree = (worktree: WorktreeState, idx: () => number, list: () => WorktreeState[]) => {
+  const renderWorktree = (worktree: WorktreeState, idx: () => number, list: () => { groupId?: string }[]) => {
     const label = () => firstOrderedTitle(sessions(worktree.id), store.tabOrder()[worktree.id], worktree.branch)
     const subtitle = () => (label() !== worktree.branch ? worktree.branch : undefined)
     const values = () => row(worktree.id)
@@ -305,7 +359,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           grouped={isGrouped(worktree)}
           groupStart={isGroupStart(worktree, idx(), list())}
           groupEnd={isGroupEnd(worktree, idx(), list())}
-          groupSize={worktree.groupId ? sorted().filter((item) => item.groupId === worktree.groupId).length : 0}
+          groupSize={groupSize(worktree.groupId)}
           renaming={renaming() === worktree.id}
           renameValue={name()}
           closeKeybind={values().closeKeybind}
@@ -357,9 +411,11 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                 worktreeId: worktree.id,
                 session: sessionId ? props.sessions?.find((item) => item.id === sessionId) : undefined,
                 managedSessions: store.managedSessions(),
+                draft: sessionId ? props.draftModel?.(sessionId) : undefined,
               }),
             )
           }}
+          onChangeBase={() => dialog.show(() => <WorktreeBaseDialog project={props.project.id} worktree={worktree} resetReview={() => props.resetReview(worktree.id, props.project.id)} close={() => dialog.close()} />)}
           onCopyPath={() => navigator.clipboard.writeText(worktree.path)}
           onOpen={() => post({ type: "agentManager.openWorktree", worktreeId: worktree.id })}
           onOpenComments={() => props.onOpenComments?.(props.project.id, worktree.id)}
@@ -368,6 +424,19 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       </div>
     )
   }
+
+  const renderRows = (list: () => (WorktreeState | PendingWorktree)[]) => (
+    <For each={list()}>{(item, idx) => "path" in item ? renderWorktree(item, idx, list) : (
+      <PendingWorktreeRow
+        item={item}
+        grouped={isGrouped(item)}
+        groupStart={isGroupStart(item, idx(), list())}
+        groupEnd={isGroupEnd(item, idx(), list())}
+        groupSize={groupSize(item.groupId)}
+        t={props.t}
+      />
+    )}</For>
+  )
 
   return (
     <div class="am-project-body" data-project-body={props.project.id}>
@@ -445,7 +514,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
               <DragDropSensors />
               <ConstrainDragXAxis />
               <SortableProvider ids={dragIds()}>
-                <Show when={pinned().length > 0}>
+                <Show when={rows().pinned.length > 0}>
                   <div class="am-pinned-group" data-pinned-group={props.project.id}>
                     <div class="am-pinned-header">
                       <span class="am-pinned-icon">
@@ -453,16 +522,13 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                       </span>
                       <span class="am-pinned-label">{props.t("agentManager.worktree.pinned")}</span>
                     </div>
-                    <For each={pinned()}>{(wt, idx) => renderWorktree(wt, idx, pinned)}</For>
+                    {renderRows(() => rows().pinned)}
                   </div>
                 </Show>
-                <For each={top()}>
-                  {(item, index) => {
-                    if (item.kind === "worktree") {
-                      return renderWorktree(item.wt, () => ungrouped().indexOf(item.wt), ungrouped)
-                    }
-                    const section = item.section
-                    const list = () => members(section.id)
+                {renderRows(() => rows().top)}
+                <For each={orderedSections()}>
+                  {(section, index) => {
+                    const list = () => rows().sections.get(section.id) ?? []
                     return (
                       <SectionHeader
                         section={section}
@@ -480,14 +546,14 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
                         onSetColor={(color: string | null) =>
                           post({ type: "agentManager.setSectionColor", sectionId: section.id, color })
                         }
-                        isFirst={index() === 0}
-                        isLast={index() === top().length - 1}
+                        isFirst={index() === 0 && !rows().top.length}
+                        isLast={index() === orderedSections().length - 1}
                         onMoveUp={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: -1 })}
                         onMoveDown={() => post({ type: "agentManager.moveSection", sectionId: section.id, dir: 1 })}
                       >
                         <Show when={!section.collapsed}>
                           <div class="am-section-group-body">
-                            <For each={list()}>{(wt, wtIndex) => renderWorktree(wt, wtIndex, list)}</For>
+                            {renderRows(list)}
                           </div>
                         </Show>
                       </SectionHeader>

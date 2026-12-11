@@ -931,6 +931,11 @@ export const dict = {
   "settings.experimental.batch.description": "Włącz przetwarzanie wsadowe wywołań narzędzi",
   "settings.experimental.imageGeneration.title": "Generowanie obrazów",
   "settings.experimental.imageGeneration.description": "Włącz generowanie obrazów przez AI",
+  "settings.agentBehaviour.delegation.title": "Delegowanie zadań podagentom",
+  "settings.agentBehaviour.delegation.description": "Kiedy Kilo używa podagentów w tle. Automatycznie jest domyślne i nie przyznaje uprawnień ani nie ustala limitu liczby agentów.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Tylko na żądanie",
+  "settings.agentBehaviour.delegation.auto": "Automatycznie",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Preferuj pracę równoległą",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Współdziel tablicę między główną sesją a jej podagentami wykonującymi zadania, w tym zagnieżdżonymi podagentami. Używaj jej do równoległych prób rozwiązania problemu lub wzajemnie uzupełniających się prac, a nie do każdego zadania.",
@@ -1250,6 +1255,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Przechowuj sesje (dni)",
   "settings.autoCleanup.defaultRetention.description":
     "Jak długo przechowywana jest historia sesji, zanim automatyczne czyszczenie ją usunie.",
+  "settings.autoCleanup.defaultRetention.invalid": "Wpisz liczbę całkowitą dni od 1 do {{max}}.",
   "settings.autoCleanup.lastRun.title": "Ostatnie czyszczenie",
   "settings.autoCleanup.lastRun.never": "Nigdy nie uruchomiono",
   "settings.autoCleanup.result":
@@ -1376,6 +1382,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Pokaż przepustowość tokenów",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Automatyczne podsumowania sesji",
+  "settings.display.sessionRecap.description": "Wyświetlaj podsumowanie, gdy wracasz do sesji po przerwie.",
   "settings.display.autoApprovalReason.title": "Pokaż powód automatycznego zatwierdzenia",
   "settings.display.autoApprovalReason.description":
     "Pokazuje, dlaczego wywołanie narzędzia zostało automatycznie zatwierdzone, na przykład pasująca reguła uprawnień lub wartość domyślna agenta.",

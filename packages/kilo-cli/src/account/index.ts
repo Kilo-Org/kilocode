@@ -73,6 +73,7 @@ interface OrganizationSelector {
   readonly setOrganization: (
     organization: string | null,
     signal?: AbortSignal,
+    expectedVersion?: string,
     interaction?: ManagedOrganizationInteraction,
   ) => Promise<ManagedSetOrganizationResult>
 }
@@ -101,8 +102,14 @@ export async function runAccount(args: string[], binary: string, services: Accou
     const { signal } = cancel
     if (action === "select-organization") {
       const managed = (services.createManagedAccount ?? createManagedAccount)()
-      const result = await managed.setOrganization(org ?? null, signal, {
-        display: () => console.log("Complete organization selection in your browser."),
+      const result = await managed.setOrganization(org ?? null, signal, undefined, {
+        // Without a browser the selection falls back to the device flow: print where to enter its code.
+        display: (challenge) =>
+          console.log(
+            challenge.kind === "device"
+              ? "Open " + challenge.url + " and enter code: " + challenge.code
+              : "Complete organization selection in your browser.",
+          ),
         open: openAccountBrowser,
       })
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
@@ -159,7 +166,9 @@ export async function runAccount(args: string[], binary: string, services: Accou
           await store.clear(signal, "enrollment_abandoned")
         } else {
           const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
-          const policy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
+          // A silent live policy shares the primary refresh revoked below; never revoke it twice.
+          const livePolicy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
+          const policy = livePolicy?.refresh !== refresh ? livePolicy : undefined
           if (record.phase !== "revoking")
             await store.write({ phase: "revoking", refresh, ...(policy ? { policy } : {}) }, signal)
           await oauth.revoke(refresh, signal)

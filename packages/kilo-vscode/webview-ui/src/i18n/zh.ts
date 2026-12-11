@@ -931,6 +931,11 @@ export const dict = {
   "settings.experimental.batch.description": "启用多个工具调用的批处理",
   "settings.experimental.imageGeneration.title": "图像生成",
   "settings.experimental.imageGeneration.description": "启用 AI 图像生成",
+  "settings.agentBehaviour.delegation.title": "委派给子智能体",
+  "settings.agentBehaviour.delegation.description": "Kilo 何时使用后台子智能体。自动为默认值，不会授予权限或限制智能体数量。",
+  "settings.agentBehaviour.delegation.only_when_asked": "仅在明确要求时",
+  "settings.agentBehaviour.delegation.auto": "自动",
+  "settings.agentBehaviour.delegation.prefer_parallel": "优先并行处理",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "让主会话与负责其任务的子智能体共享看板，包括嵌套的子智能体。用于并行尝试解决方案或开展相互补充的工作，而不是用于每一项任务。",
@@ -1175,6 +1180,7 @@ export const dict = {
     "在固定天数后自动删除旧会话历史，覆盖这台机器上的所有项目和所有 Kilo 客户端，而不只是这个窗口。正在运行的会话和有近期分支的会话永远不会被删除。删除是不可逆的。",
   "settings.autoCleanup.defaultRetention.title": "会话保留天数（天）",
   "settings.autoCleanup.defaultRetention.description": "自动清理删除会话历史之前保留的时长。",
+  "settings.autoCleanup.defaultRetention.invalid": "请输入 1 到 {{max}} 之间的整数天数。",
   "settings.autoCleanup.lastRun.title": "上次清理",
   "settings.autoCleanup.lastRun.never": "从未运行",
   "settings.autoCleanup.result":
@@ -1291,6 +1297,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "显示令牌吞吐量",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "自动会话回顾",
+  "settings.display.sessionRecap.description": "离开一段时间后返回会话时，显示会话回顾。",
   "settings.display.autoApprovalReason.title": "显示自动批准原因",
   "settings.display.autoApprovalReason.description": "显示工具调用被自动批准的原因，例如匹配的权限规则或代理默认值。",
 

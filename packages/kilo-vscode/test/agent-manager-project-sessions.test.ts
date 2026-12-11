@@ -106,6 +106,7 @@ async function setup(options: { fail?: string; hold?: string } = {}) {
       byLiveSession: (id: string) => (ctx.hasLiveSession(id) ? ctx : undefined),
       values: () => [ctx][Symbol.iterator](),
     },
+    host: { getWorktreeLaunch: () => "terminal" as const },
     panel: undefined,
     connection: {},
     activity: { sync: () => {} },
@@ -113,7 +114,7 @@ async function setup(options: { fail?: string; hold?: string } = {}) {
     prBridge: { poller: { setEnabled: () => {} }, replay: () => {}, reset: () => {} },
     projectPollers: { sync: () => {}, replay: () => {} },
     run: { state: () => ({ runStatuses: [] }) },
-    terminalRouter: { dispose: async () => {} },
+    terminalRouter: { snapshot: () => ({ tabs: [], layouts: {} }) },
     scripts: { manager: { snapshot: async () => {} } },
     healthScheduler: { schedule: () => {} },
     busySessions: new Set<string>(),
@@ -159,6 +160,7 @@ describe("Agent Manager project session catalog", () => {
   it("posts root sessions for the project root and every worktree from pushState", async () => {
     const { ctx, host, posts, listed, listInputs } = await setup()
     pushState(host)
+    expect(posts.find((message) => message.type === "agentManager.state")).toMatchObject({ worktreeLaunch: "terminal" })
     await settle(() => catalog(posts).length > 0)
     expect(catalog(posts)).toEqual([
       {

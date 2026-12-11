@@ -1,5 +1,4 @@
-import { createSignal, type Accessor, type Setter } from "solid-js"
-import { isTerminalTabId } from "../../src/utils/terminal-tab-id"
+import { batch, createSignal, type Accessor, type Setter } from "solid-js"
 import { mergeTransientTabs } from "../tab-order"
 import { PENDING_PREFIX, REVIEW_TAB_ID } from "../tab-ids"
 import { createClosedSessions } from "./closed-sessions"
@@ -17,6 +16,15 @@ import type {
 export interface WorktreeBusyState {
   reason: "setting-up" | "deleting"
   message?: string
+  branch?: string
+}
+
+/** An in-flight worktree checkout reserving its sidebar row until state includes the real worktree. */
+export interface PendingWorktree {
+  id: string
+  worktreeId?: string
+  groupId?: string
+  label?: string
   branch?: string
 }
 
@@ -109,62 +117,74 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
   const [worktreeStats, setWorktreeStats] = field<Record<string, WorktreeGitStats>>({})
   const [localStats, setLocalStats] = field<LocalGitStats | undefined>(undefined)
   const [busy, setBusy] = field<Map<string, WorktreeBusyState>>(new Map())
+  const [pending, setPending] = field<PendingWorktree[]>([])
 
   /** Write a project state payload into this store (data fields only). */
   const applyState = (state: AgentManagerStateMessage): void => {
-    // Read the suppressed ids before the prune below, so a confirming push can still clear a stale tab order entry.
-    const dismissed = closed.ids()
-    setWorktrees((prev) => keepUnchanged(prev, state.worktrees))
-    setManagedSessions((prev) => keepUnchanged(prev, state.sessions))
-    setStaleWorktreeIds(new Set(state.staleWorktreeIds ?? []))
-    setWorktreeHealth(state.worktreeHealth ?? {})
-    setOrphanDirectories(state.orphanDirectories ?? [])
-    setSections((prev) => keepUnchanged(prev, state.sections ?? []))
-    if (state.tabOrder) {
-      const incoming = state.tabOrder
-      const transient = (id: string) => id === REVIEW_TAB_ID || isTerminalTabId(id) || id.startsWith(PENDING_PREFIX)
-      setTabOrder((previous) => {
-        const next: Record<string, string[]> = { ...previous }
-        for (const [key, order] of Object.entries(incoming)) {
-          next[key] = mergeTransientTabs(previous[key] ?? [], order, transient)
-        }
-        // A close is optimistic: an in-flight push can still name the session, so its tab order must not come back.
-        for (const [key, order] of Object.entries(next)) {
-          const kept = order.filter((id) => !dismissed.has(id))
-          if (kept.length === 0) delete next[key]
-          else if (kept.length !== order.length) next[key] = kept
-        }
-        return next
+    batch(() => {
+      // Read the suppressed ids before the prune below, so a confirming push can still clear a stale tab order entry.
+      const dismissed = closed.ids()
+      setWorktrees((prev) => keepUnchanged(prev, state.worktrees))
+      setManagedSessions((prev) => keepUnchanged(prev, state.sessions))
+      setStaleWorktreeIds(new Set(state.staleWorktreeIds ?? []))
+      setWorktreeHealth(state.worktreeHealth ?? {})
+      setOrphanDirectories(state.orphanDirectories ?? [])
+      setSections((prev) => keepUnchanged(prev, state.sections ?? []))
+      if (state.tabOrder) {
+        const incoming = state.tabOrder
+        const transient = (id: string) => id === REVIEW_TAB_ID || id.startsWith(PENDING_PREFIX)
+        setTabOrder((previous) => {
+          const next: Record<string, string[]> = { ...previous }
+          for (const [key, order] of Object.entries(incoming)) {
+            next[key] = mergeTransientTabs(previous[key] ?? [], order, transient)
+          }
+          // A close is optimistic: an in-flight push can still name the session, so its tab order must not come back.
+          for (const [key, order] of Object.entries(next)) {
+            const kept = order.filter((id) => !dismissed.has(id))
+            if (kept.length === 0) delete next[key]
+            else if (kept.length !== order.length) next[key] = kept
+          }
+          return next
+        })
+      }
+      if (state.pinnedTabs) setPinnedTabs(state.pinnedTabs)
+      if (state.worktreeOrder) {
+        const incoming = state.worktreeOrder
+        setWorktreeOrder((prev) => (sameItems(prev, incoming) ? prev : incoming))
+      }
+      if ("defaultBaseBranch" in state) setDefaultBaseBranch(state.defaultBaseBranch || undefined)
+      setRunScriptConfigured(state.runScriptConfigured === true)
+      if (state.sessionsCollapsed !== undefined) setSessionsCollapsed(state.sessionsCollapsed)
+      if (state.runStatuses) {
+        const runs: Record<string, RunStatus> = {}
+        for (const item of state.runStatuses) runs[item.worktreeId] = item
+        setRunStatuses(runs)
+      }
+      // Reconcile busy flags and bound pending checkouts atomically with the incoming worktrees.
+      const ids = new Set(state.worktrees.map((wt) => wt.id))
+      const incoming = new Set(
+        pending()
+          .map((item) => item.worktreeId)
+          .filter((id): id is string => !!id && !ids.has(id)),
+      )
+      setBusy((prev) => {
+        const next = new Map([...prev].filter(([key]) => ids.has(key) || incoming.has(key)))
+        return next.size === prev.size ? prev : next
       })
-    }
-    if (state.pinnedTabs) setPinnedTabs(state.pinnedTabs)
-    if (state.worktreeOrder) {
-      const incoming = state.worktreeOrder
-      setWorktreeOrder((prev) => (sameItems(prev, incoming) ? prev : incoming))
-    }
-    if ("defaultBaseBranch" in state) setDefaultBaseBranch(state.defaultBaseBranch || undefined)
-    setRunScriptConfigured(state.runScriptConfigured === true)
-    if (state.sessionsCollapsed !== undefined) setSessionsCollapsed(state.sessionsCollapsed)
-    if (state.runStatuses) {
-      const runs: Record<string, RunStatus> = {}
-      for (const item of state.runStatuses) runs[item.worktreeId] = item
-      setRunStatuses(runs)
-    }
-    // Reconcile busy flags with the worktree list (deleted worktrees drop out).
-    const ids = new Set(state.worktrees.map((wt) => wt.id))
-    setBusy((prev) => {
-      const next = new Map([...prev].filter(([key]) => ids.has(key)))
-      return next.size === prev.size ? prev : next
+      setPending((prev) => {
+        const next = prev.filter((item) => !item.worktreeId || !ids.has(item.worktreeId))
+        return next.length === prev.length ? prev : next
+      })
+      // A payload without a tab order is not a complete host state, so the retained order cannot confirm a close.
+      if (state.tabOrder !== undefined) {
+        // The host dropped a closed session from its filing and tab order: the optimistic close is confirmed.
+        const tracked = [
+          ...state.sessions,
+          ...Object.values(state.tabOrder).flatMap((ids) => ids.map((id) => ({ id }))),
+        ]
+        closed.prune(tracked)
+      }
     })
-    // A payload without a tab order is not a complete host state, so the retained order cannot confirm a close.
-    if (state.tabOrder !== undefined) {
-      // The host dropped a closed session from its filing and tab order: the optimistic close is confirmed.
-      const tracked = [
-        ...state.sessions,
-        ...Object.values(state.tabOrder).flatMap((ids) => ids.map((id) => ({ id }))),
-      ]
-      closed.prune(tracked)
-    }
   }
 
   return {
@@ -210,6 +230,8 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
     setLocalStats,
     busy,
     setBusy,
+    pending,
+    setPending,
   }
 }
 

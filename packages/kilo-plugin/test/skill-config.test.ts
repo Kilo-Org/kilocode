@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Config } from "@opencode/core/config"
+import { Flag } from "@opencode/core/flag"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { SkillPlugin } from "@opencode/core/plugin/skill"
 import { Skill } from "@opencode/core/skill"
@@ -33,7 +34,7 @@ describe("Kilo builtin config skill", () => {
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       const ctx = context(skill)
-      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config))
+      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config), Effect.provide(Flag.testLayer([])))
       expect((yield* skill.list()).map((item) => String(item.id))).toEqual(["opencode", "report"])
 
       yield* KiloSkillConfigPlugin.Plugin.effect(ctx)
@@ -59,7 +60,7 @@ describe("Kilo builtin config skill", () => {
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       const ctx = context(skill)
-      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config))
+      yield* SkillPlugin.Plugin.effect(ctx).pipe(Effect.provide(config), Effect.provide(Flag.testLayer([])))
       yield* KiloSkillConfigPlugin.Plugin.effect(ctx)
       yield* skill.transform((editor) => {
         editor.add(

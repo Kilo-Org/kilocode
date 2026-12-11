@@ -4,6 +4,10 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { ProjectContext } from "../src/agent-manager/project/context"
 import { initContextState } from "../src/agent-manager/project/init"
+import { WorktreeDiffController } from "../src/agent-manager/worktree-diff-controller"
+import { DiffSourceCatalog } from "../src/diff/sources/catalog"
+import type { AgentManagerConnection } from "../src/agent-manager/connection"
+import { GitOps } from "../src/agent-manager/GitOps"
 
 const contexts: ProjectContext[] = []
 
@@ -62,4 +66,58 @@ describe("project initialization pool policy", () => {
     await disposal
     expect(warm).not.toHaveBeenCalled()
   })
+})
+
+it("keeps the saved comparison base when Git cannot list branches on load", async () => {
+  const { ctx, root } = await project(false)
+  const dir = path.join(root, "topic")
+  expect(Bun.spawnSync(["git", "worktree", "add", "-b", "topic", dir], { cwd: root }).exitCode).toBe(0)
+  const state = ctx.stateManager()
+  const wt = state.addWorktree({ branch: "topic", path: dir, parentBranch: "main" })
+  state.setDiffBase(wt.id, "origin/release")
+  await state.flush()
+
+  const list = spyOn(ctx.worktreeManager(), "comparisonBranches").mockRejectedValue(new Error("Git unavailable"))
+  expect(await initContextState(ctx, () => {}, { warm: false })).toMatchObject({ ok: true })
+  expect(list).toHaveBeenCalled()
+  expect(state.getWorktree(wt.id)?.diffBase).toBe("origin/release")
+  await state.flush()
+  const saved = await Bun.file(path.join(root, ".kilo/agent-manager.json")).json()
+  expect(saved.worktrees[wt.id].diffBase).toBe("origin/release")
+})
+
+it("repairs a pruned comparison base on load and lists the recorded parent and all remotes", async () => {
+  const { ctx, root } = await project(false)
+  const run = (...args: string[]) => expect(Bun.spawnSync(["git", ...args], { cwd: root }).exitCode).toBe(0)
+  const state = ctx.stateManager()
+  const dir = path.join(root, "topic")
+  run("worktree", "add", "-b", "topic", dir)
+  for (const ref of ["upstream/main", "origin/main", "upstream/gone"]) run("update-ref", `refs/remotes/${ref}`, "HEAD")
+  const wt = state.addWorktree({ branch: "topic", path: dir, parentBranch: "main", remote: "upstream" })
+  state.setDiffBase(wt.id, "upstream/gone")
+  await state.flush()
+  run("update-ref", "-d", "refs/remotes/upstream/gone")
+  await initContextState(ctx, () => {}, { warm: false })
+  expect(state.getWorktree(wt.id)?.diffBase).toBeUndefined()
+  await state.flush()
+  expect((await Bun.file(path.join(root, ".kilo/agent-manager.json")).json()).worktrees[wt.id].diffBase).toBeUndefined()
+
+  const git = new GitOps({ log: () => {} })
+  const catalog = new DiffSourceCatalog({} as AgentManagerConnection)
+  const controller = new WorktreeDiffController({
+    getState: () => state, getRoot: () => root, getStateReady: () => undefined, catalog, git,
+    localDiffFile: async () => null, post: () => {}, log: () => {},
+  })
+  try {
+    const id = `${wt.id}#branch`
+    const picker = await controller.branches(id)
+    expect(picker).toMatchObject({ autoBase: "upstream/main", currentBase: "upstream/main", isAuto: true, currentBranch: "topic" })
+    expect(picker?.branches.map((branch) => branch.name).sort()).toEqual(["main", "origin/main", "topic", "upstream/main"])
+    await controller.setBase(id, "origin/main")
+    expect(await controller.branches(id)).toMatchObject({ currentBase: "origin/main", autoBase: "upstream/main", isAuto: false })
+  } finally {
+    controller.stop()
+    catalog.dispose()
+    git.dispose()
+  }
 })

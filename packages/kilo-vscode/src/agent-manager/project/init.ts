@@ -11,6 +11,7 @@ import * as fs from "fs"
 import * as path from "path"
 import type { SessionInfo } from "@opencode/client"
 import { STATE_DIR, STATE_FILE } from "../constants"
+import { isRestrictedRoot } from "../home-workspace"
 import type { AgentManagerOutMessage } from "../types"
 import { restoreWorktrees } from "../state-recovery"
 import { reconcileWorktrees, summarize, type WorktreeHealthReport } from "../worktree-reconcile"
@@ -36,6 +37,8 @@ async function loadPersistedState(
   const loaded = await state.load()
   if (!ctx.isCurrent(generation)) return undefined
   if (loaded.status === "loaded" && (state.getWorktrees().length > 0 || state.getSessions().length > 0)) {
+    await clearMissingBases(ctx, generation, log)
+    if (!ctx.isCurrent(generation)) return undefined
     onLoaded?.()
   }
   if (hasStateFile) {
@@ -45,11 +48,24 @@ async function loadPersistedState(
   return loaded
 }
 
+/** Use one successful ref listing for the whole project; an unavailable Git must not erase saved choices. */
+async function clearMissingBases(ctx: ProjectContext, generation: number, log: (...args: unknown[]) => void) {
+  const state = ctx.stateManager()
+  const saved = state.getWorktrees().filter((wt) => wt.diffBase)
+  if (!saved.length) return
+  const refs = await ctx.worktreeManager().comparisonBranches().catch((err) => log("Failed to check comparison branches:", err))
+  if (!refs || !ctx.isCurrent(generation)) return
+  for (const wt of saved) {
+    if (wt.diffBase && !refs.has(wt.diffBase)) state.setDiffBase(wt.id, undefined)
+  }
+}
+
 export async function initContextState(
   ctx: ProjectContext,
   log: (...args: unknown[]) => void,
   opts?: { warm?: boolean; onLoaded?: () => void },
 ): Promise<ProjectInitResult> {
+  if (isRestrictedRoot(ctx.root)) return { ok: false, refsFixed: 0, current: true }
   // Cached hydration is read-only with respect to the pool. User activation can request warming explicitly.
   const warm = opts?.warm === true || (opts?.warm !== false && ctx.lifecycle === "cold")
   const generation = ctx.generation

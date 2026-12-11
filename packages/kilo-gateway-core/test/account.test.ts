@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
-import { KiloAccount, KiloHeaders, KiloServer } from "../src/index.js"
+import { KiloAccount, KiloDevice, KiloHeaders, KiloServer } from "../src/index.js"
+import { fixture } from "../src/testing.js"
 
 test("normalizes the server and resolves KILO_API_URL and KILO_AI_GATEWAY_URL like main", () => {
   expect(KiloServer.fromEnv({})).toBe("https://api.kilo.ai")
@@ -105,28 +106,21 @@ test("reads API and OAuth auth content with team or explicit personal selection"
   ).toEqual({ token: "oauth-token", organizationID: null })
 })
 
-test("reads the team of the Kilo v1 login in the shared kilo data directory without changing it", async () => {
+test("never inherits an organization from a sibling v1 auth.json login", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "kilo-v1-login-"))
   try {
-    const data = path.join(root, "kilo")
-    const file = path.join(data, "auth.json")
-    const read = async (content?: unknown) => {
-      if (content !== undefined) await Bun.write(file, typeof content === "string" ? content : JSON.stringify(content))
-      const result = await Effect.runPromise(KiloAccount.v1Organization(data))
-      if (content !== undefined)
-        expect(await Bun.file(file).text()).toBe(typeof content === "string" ? content : JSON.stringify(content))
-      return result
-    }
-    const oauth = { type: "oauth", access: "v1-token", refresh: "v1-token", expires: 1 }
-    expect(await read()).toBeUndefined()
-    expect(await read({ kilo: { ...oauth, accountId: "team" } })).toBe("team")
-    // An OAuth login without a team is on the personal account.
-    expect(await read({ kilo: oauth })).toBeNull()
-    expect(await read({ kilo: { ...oauth, accountId: null } })).toBeNull()
-    expect(await read({ kilo: { type: "api", key: "v1-key" } })).toBeUndefined()
-    expect(await read({ kilo: { ...oauth, access: "", accountId: "team" } })).toBeUndefined()
-    expect(await read({ openai: oauth })).toBeUndefined()
-    expect(await read("not json")).toBeUndefined()
+    // The v1 login on this machine sits on another team. A v2 login must not read it: under managed UTS (or an
+    // explicit Personal selection) that file's team is the other client's state, never this login's choice.
+    const file = path.join(root, "kilo", "auth.json")
+    await Bun.write(
+      file,
+      JSON.stringify({ kilo: { type: "oauth", access: "v1-token", refresh: "v1-token", accountId: "v1-team" } }),
+    )
+    expect("v1Organization" in KiloAccount).toBe(false)
+    using backend = fixture()
+    const code = await Effect.runPromise(KiloDevice.start(backend.url))
+    const login = await Effect.runPromise(KiloDevice.login(backend.url, code, { intervalMs: 1 }))
+    expect(login.organizationID).toBe("selected")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

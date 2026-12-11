@@ -54,7 +54,7 @@ import { createWorktreeTransfer } from "../src/v2/worktree-transfer"
 import { createComposerQueue } from "../src/v2/composer"
 import { createPlanOpener } from "../src/v2/open-plan"
 import type { ToWebview } from "../../src/protocol"
-import type { ReferenceHandler } from "../src/v2/append-ready"
+import type { ModelHandler, ReferenceHandler, ReviewAppendHandler } from "../src/v2/append-ready"
 import { createAppDirectories } from "./app-directories"
 import { createAppSession } from "./app-session"
 import {
@@ -83,6 +83,7 @@ import {
   replaceRememberedTab,
   selectLocalAction,
   selectWorktreeAction,
+  contextHasNoTabs,
   vacantWorktreeTab,
 } from "./selection-actions"
 import { createProjectRegistry, type PersistedProjectTabs } from "./project/registry"
@@ -109,7 +110,6 @@ import {
   setReviewOpen,
 } from "./project/review-state"
 import { applyRunStatus } from "./project/run-status"
-import { setupVisible, type SetupState } from "./project/progress"
 import { defaultBase as projectDefaultBase } from "./project/default-base"
 import { createModeRouter } from "./mode-router"
 import * as modifier from "./modifier"
@@ -125,6 +125,7 @@ import { createWorktreeMentionReferences as createMentionRefs } from "./worktree
 import { createSidebarCollapse } from "./sidebar-collapse"
 import { createSidebarScrollPreserver } from "./sidebar-scroll"
 import { usePendingCreate } from "./pending-create"
+import { useLaunchGuard } from "./launch-focus"
 import { createNewTaskDrafts } from "./new-task-drafts"
 import { buildShortcutMap } from "./section-helpers"
 import { buildProjectNavEntries, createProjectNav } from "./project-nav"
@@ -139,11 +140,10 @@ import {
   createTerminalMessageHandler,
   createSideTerminal,
   createAmbientSetup,
-  hasSetupTerminal,
   keepTerminalStack,
 } from "./terminal"
 import { SideTerminalPanel } from "./terminal/SideTerminalPanel"
-import { createEmbeddedTerminalReader } from "./terminal/output"
+import { createTerminalLayout } from "./terminal/layout"
 import { focusCurrentTab, renderTab, renderTerminalLayer, renderNewTabButton } from "./tab-rendering"
 import { useTabScroll } from "./tab-scroll"
 import { setTabWidths } from "./tab-widths"
@@ -152,6 +152,7 @@ import { createPRReview } from "./pr/review"
 import { createPRDiffCommentState } from "./pr/diff-comment-state"
 import { createRevertFile } from "./revert-file"
 import { DiffScopeControls } from "../diff-viewer/DiffScopeControls"
+import { comparisonBase } from "../../src/agent-manager/worktree-base"
 import { createTabFocus } from "../src/utils/tab-navigation"
 import { createDiffReviewScope } from "./diff-review-scope"
 import { scopeCapabilities } from "./diff-scope-state"
@@ -169,14 +170,23 @@ import {
 } from "../diff-viewer/review-annotations"
 import { ReviewCommentActionsContext, type ReviewCommentActions } from "../src/components/chat/review-actions"
 import { openPRComment } from "../src/utils/pr-review"
-import type { ReviewAppendHandler } from "../src/v2/append-ready"
 import { formatReviewCommentsMarkdown, type ReviewCommentEntry } from "../../src/shared/review-comments"
 import { injectedMetadata } from "../../src/shared/injected-prompt"
 import { createMarkdownRender } from "./review-preferences"
 import { buildShortcutCategories } from "./shortcuts"
 import { ShortcutsDialog } from "./ShortcutsDialog"
 import { defaultBindings } from "./keybind-defaults"
-import { createChatFocus, createDraftFocus, createFocusBridge, createMainSurface, createPromptFocus, forgetTerminalFocus } from "./focus"
+import {
+  createChatFocus,
+  createFocusBridge,
+  createMainSurface,
+  createPromptFocus,
+  forgetTerminalFocus,
+  keepsFocus,
+  rememberedSide,
+  type FocusOwner,
+} from "./focus"
+import type { HostChords } from "./chords"
 import { createAppDiffPanelFocus } from "./diff-panel-focus"
 import { clampPanelWidth, createPanelResize, maxPanelWidth, minPanelWidth, SidePanel } from "./side-panel-layout"
 import { createSidePanel, sideHostNeeded } from "./side-panel-state"
@@ -192,6 +202,7 @@ import {
   type EditPreviewDiff,
 } from "./edit-preview"
 import { NewWorktreeDialog } from "./NewWorktreeDialog"
+import { createWorktreeLaunchPreference } from "./worktree-launch"
 import { ResizeHandle } from "@kilocode/kilo-ui/resize-handle"
 import "./agent-manager.css"
 import "./agent-manager-review.css"
@@ -214,7 +225,7 @@ const AgentManagerContent: Component = () => {
   let sidebarSearchMenu: SidebarSearchMenuRef | undefined
   let worktreeDelete: WorktreeDelete | undefined
   const [kb, setKb] = createSignal<Record<string, string>>(defaultBindings)
-  const [setup, setSetup] = createSignal<SetupState>({ active: false, message: "" })
+  const [chords, setChords] = createSignal<HostChords>({ main: [], side: [] })
   const worktrees = () => registry.active().worktrees()
   const managedSessions = () => registry.active().managedSessions()
   const [selection, setSelection] = createSignal<SidebarSelection>(LOCAL)
@@ -229,6 +240,7 @@ const AgentManagerContent: Component = () => {
   const [restricted, setRestricted] = createSignal(false)
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
+  const worktreeLaunch = createWorktreeLaunchPreference(vscode)
   const activeProjectId = createMemo(() => projectList().find((p) => p.active)?.id ?? currentProjectId())
   // Agent Manager owns worktree creation and movement, so its chat row reports transfer progress from the host.
   const transfer = createWorktreeTransfer({ project: activeProjectId })
@@ -338,6 +350,17 @@ const AgentManagerContent: Component = () => {
   const creation = usePendingCreate(activeProjectId, (projectId, worktreeId) =>
     activateSelection({ projectId, kind: "worktree", worktreeId }),
   )
+  const launchGuard = useLaunchGuard(
+    () => ({
+      project: activeProjectId(),
+      selection: selection(),
+      tab: visibleTabId(),
+      dialogOpen: !!dialog.active,
+      history: history(),
+      review: reviewActive(),
+    }),
+    () => !!dialog.active,
+  )
   const isActivePayload = (pid: string | undefined) =>
     projectList().length === 0 || pid === undefined || pid === activeProjectId()
 
@@ -348,10 +371,7 @@ const AgentManagerContent: Component = () => {
     visible: (value) => {
       if (history() || reviewActive()) return false
       if (value === SidePanel.Diff)
-        return (
-          !setupVisible(setup(), currentProjectId(), selection()) &&
-          busyWorktrees().get(selection() ?? "")?.reason !== "setting-up"
-        )
+        return busyWorktrees().get(selection() ?? "")?.reason !== "setting-up"
       if (value === SidePanel.PR) return !!activePR()
       if (value === SidePanel.Subagents) return subagents.tabs().length > 0
       if (value === SidePanel.EditPreview) return !!editPreview.preview()
@@ -490,20 +510,16 @@ const AgentManagerContent: Component = () => {
   const terms = createTerminalState(() => {
     const sel = selection()
     return sel === null ? null : nsKey(sel)
-  })
-  const resolveTerminal = createEmbeddedTerminalReader({
-    key: (context) => nsKey(context ?? LOCAL),
-    local: LOCAL,
-    side: (key) => terms.sidesForContext(key),
-    tabs: (key) => terms.forSelection(key),
-    focused: terms.focusedId,
-    sideActive: terms.sideActiveFor,
-    active: terms.activeId,
+  }, { subscribe: onHostMessage, send: (msg) => vscode.postMessage(msg) })
+  const { restore, restoreActive, resolveTerminal } = createTerminalLayout({
+    terms, project: currentProjectId, activeProject: activeProjectId, selection, font: terminalFont,
+    store: registry.ensure, panels, activate: (id) => termHandlers.activate(id), post: to,
   })
   const requestChatFocus = createChatFocus({
     term: () => terms.activeId(),
     history,
     review: reviewActive,
+    context: terms.sideKey,
   })
   createEffect(
     on(
@@ -512,43 +528,34 @@ const AgentManagerContent: Component = () => {
       { defer: true },
     ),
   )
-  type FocusOwner = "prompt" | { terminal: string }
   const focusMemory = new Map<string, FocusOwner>()
-  const prompt = createPromptFocus(terms, requestChatFocus)
-  const focusKey = () => `${terms.sideKey()}:${sessions.currentSessionID() ?? activePendingId() ?? "new"}`
-  const forgetSessionFocus = (sessionID: string) => {
-    for (const key of focusMemory.keys()) if (key.endsWith(`:${sessionID}`)) focusMemory.delete(key)
-  }
-  const forgetContextFocus = (context: string) => {
-    for (const key of focusMemory.keys()) if (key.startsWith(`${context}:`)) focusMemory.delete(key)
-  }
+  const prompt = createPromptFocus(terms, requestChatFocus, terms.sideKey)
+  const focusKey = terms.sideKey
+  const forgetContextFocus = (context: string) => focusMemory.delete(context)
   const main = createMainSurface({
     terms,
     covered: () => history() || reviewActive(),
     session: () => sessions.currentSessionID(),
     prompt: requestChatFocus,
-    remember: (owner) => focusMemory.set(focusKey(), owner),
+    remember: (key, owner) => focusMemory.set(key, owner),
   })
   const focusCtl = createFocusBridge({
     prompt,
     post: (target) => to({ type: "agentManagerFocusChanged", target }),
-    remember: () => focusMemory.set(focusKey(), "prompt"),
+    remember: (owner) => focusMemory.set(focusKey(), owner),
     surface: main,
   })
   const terminalVisible = () => sidePanel() === SidePanel.Terminal && !history() && !reviewActive()
-  const focusOnDraftChange = createDraftFocus({ key: focusKey, memory: focusMemory, terms, terminalVisible })
-  const restoreFocus = (owner = focusMemory.get(focusKey())) => {
-    if (prompt.active()) return
-    const key = focusKey()
-    if (owner && owner !== "prompt") {
-      const context = terms.sideKey()
-      const terminal = terms.sidesForContext(context).find((term) => term.id === owner.terminal)
-      if (terminal && terminalVisible()) {
-        terms.setSideActive(context, terminal.id)
-        terms.requestFocus(terminal.id)
-        return
-      }
-      if (!terminal) focusMemory.delete(key)
+  const sideToFocus = () =>
+    terminalVisible() ? rememberedSide(focusMemory.get(focusKey()), terms.sidesForContext(focusKey())) : undefined
+  const focusOnDraftChange = () => !main.terminal() && !sideToFocus()
+  const restoreFocus = () => {
+    if (prompt.active() || main.covered() || keepsFocus(document.activeElement)) return
+    const side = sideToFocus()
+    if (side) {
+      terms.setSideActive(focusKey(), side)
+      terms.requestFocus(side)
+      return
     }
     main.focus()
   }
@@ -564,17 +571,7 @@ const AgentManagerContent: Component = () => {
     clearTerminal: () => terms.setActiveId(undefined),
     track: () => undefined,
   })
-  createEffect(
-    on(
-      focusKey,
-      (key, previous) => {
-        // Read the owner now: the restored main terminal records its own focus before the microtask runs.
-        const owner = focusMemory.get(key)
-        if (previous !== undefined) queueMicrotask(() => restoreFocus(owner))
-      },
-      { defer: true },
-    ),
-  )
+  createEffect(on(focusKey, () => restoreFocus(), { defer: true }))
   const ambientSetup = createAmbientSetup({
     terms,
     selection: () => {
@@ -678,7 +675,7 @@ const AgentManagerContent: Component = () => {
       order: () => store().tabOrder(),
       setOrder: (value) => store().setTabOrder(value),
       persist: (key, order) => {
-        if (store() === registry.active()) tabState.persistOrder(key, order)
+        tabState.persistOrder(key, order, store().id === "single" ? undefined : store().id)
       },
       localSessionIDs: () => store().tabs.ids(),
       sessions: () =>
@@ -810,14 +807,12 @@ const AgentManagerContent: Component = () => {
   // Past-chat mentions use the loaded session lists plus the host catalog, so a worktree whose store is not shown yet
   // still offers its sessions.
   const { references, dialogRefs } = createMentionRefs(vscode, registry.active, projectSessionsLive.current, selection)
-  // `@git-changes` in a worktree diffs against the branch the worktree was created from, on its remote when it has one.
   const gitTarget = () => {
     const id = selection()
     if (!id || id === LOCAL) return undefined
     const worktree = worktrees().find((item) => item.id === id)
     if (!worktree) return undefined
-    const base = worktree.remote ? `${worktree.remote}/${worktree.parentBranch}` : worktree.parentBranch
-    return { directory: worktree.path, base }
+    return { directory: worktree.path, base: comparisonBase(worktree) }
   }
   const historySessionIds = createMemo(() => {
     const pid = historyProject()
@@ -909,19 +904,8 @@ const AgentManagerContent: Component = () => {
     if (sel) return activeWorktreeSessions()
     return []
   })
-  const contextEmpty = createMemo(() => {
-    const sel = selection()
-    if (terms.current().length > 0) return false
-    if (sel === LOCAL) return localSessionIDs().length === 0
-    if (sel) {
-      const closed = closedSessions()
-      return (
-        activeWorktreeSessions().length === 0 &&
-        managedSessions().every((ms) => ms.worktreeId !== sel || closed.has(ms.id))
-      )
-    }
-    return false
-  })
+  const contextEmpty = createMemo(() => contextHasNoTabs({ selection: selection(), terminals: terms.current().length,
+    locals: localSessionIDs, worktreeSessions: activeWorktreeSessions, managed: managedSessions, closed: closedSessions }))
   const showDetailStack = createMemo(
     () =>
       !restricted() &&
@@ -929,18 +913,6 @@ const AgentManagerContent: Component = () => {
   )
   const sideHostVisible = () =>
     sideHostNeeded(sidePanel(), diffMounted(), terms.sides().length, subagents.tabs().length, browser.hasCache() ? 1 : 0)
-  const overlay = createMemo((): SetupState | null => {
-    if (restricted()) return null
-    const state = setup()
-    const sel = selection()
-    if (typeof sel === "string" && sel !== LOCAL && hasSetupTerminal(nsKey(sel), terms.sides())) return null
-    if (setupVisible(state, currentProjectId(), sel)) return state
-    if (typeof sel !== "string" || sel === LOCAL) return null
-    const busy = busyWorktrees().get(sel)
-    if (busy?.reason !== "setting-up") return null
-    const tree = worktrees().find((item) => item.id === sel)
-    return { active: true, message: busy.message ?? "", branch: busy.branch ?? tree?.branch }
-  })
   const settingUpSelection = createMemo(() => {
     const sel = selection()
     if (typeof sel !== "string" || sel === LOCAL) return undefined
@@ -978,7 +950,7 @@ const AgentManagerContent: Component = () => {
     if (sidePanel() === SidePanel.Subagents) return subagents.active() ?? null
     return visible(
       sessions.currentSessionID(),
-      !!terms.activeId() || reviewActive() || history() || !!overlay() || contextEmpty(),
+      !!terms.activeId() || reviewActive() || history() || contextEmpty(),
     )
   })
   reportVisibleSession(vscode, visibleSession)
@@ -1047,7 +1019,7 @@ const AgentManagerContent: Component = () => {
       .filter((item) => item.worktreeId === worktreeId && !closed.has(item.id))
       .map((item) => item.id)
     selectWorktreeAction(selectionDeps, worktreeId, sessionsForWorktree(worktreeId), ids)
-    requestChatFocus()
+    main.focus()
   }
   // The session the chat shows. A worktree reads from the store of its own directory, so it never shows a session
   // that runs elsewhere: setup progress or a stale host entry can select a worktree while the current session belongs
@@ -1176,6 +1148,8 @@ const AgentManagerContent: Component = () => {
     pending: isPending,
     setTabs: setLocalSessionIDs,
     terminals: () => terms.forSelection(nsKey(LOCAL)),
+    restoreTerminals: restore,
+    restoreActiveTerminal: restoreActive,
     draft: addPendingTab,
     restore: {
       selectLocal,
@@ -1419,7 +1393,6 @@ const AgentManagerContent: Component = () => {
       setActivePending: setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
       selectSession: (id) => sessions.selectSession(id),
-      forgetFocus: forgetSessionFocus,
       local: localSet(),
       dismiss: dismissSession,
       removeLocal: evictLocal,
@@ -1550,6 +1523,11 @@ const AgentManagerContent: Component = () => {
   })
   const tabIds = drag.ids
   const tabScroll = useTabScroll(tabIds, visibleTabId)
+  const focusMainTerminal = (id: string) =>
+    batch(() => {
+      termHandlers.activate(id)
+      terms.requestFocus(id)
+    })
   const focusTab = (id: string) =>
     focusCurrentTab({
       id,
@@ -1564,7 +1542,7 @@ const AgentManagerContent: Component = () => {
       setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
       selectSession: (sessionID) => sessions.selectSession(sessionID),
-      activateTerminal: termHandlers.activate,
+      activateTerminal: focusMainTerminal,
     })
   const tabFocus = createTabFocus({ ids: () => tabIds(), select: focusTab })
   const cycleTerminal = (direction: "previous" | "next") => {
@@ -1632,7 +1610,7 @@ const AgentManagerContent: Component = () => {
       stateLabel: (state) => t(`session.activity.${state}`),
       tabLookup,
       adjacentHint,
-      activateTerminal: termHandlers.activate,
+      activateTerminal: focusMainTerminal,
       deactivateTerminal: termHandlers.deactivate,
       closeTerminal: (terminalID) => tabFocus.run(() => termHandlers.closeTerminal(terminalID)),
       terminalMiddleClick: (terminalID, event) =>
@@ -1752,11 +1730,9 @@ const AgentManagerContent: Component = () => {
       if (current && localSessionIDs().includes(current) && !isPending(current)) return current
       return localSessionIDs().find((id) => !isPending(id))
     }
-    if (current) {
-      const item = managedSessions().find((entry) => entry.id === current)
-      if (item?.worktreeId === sel) return current
-    }
-    return managedSessions().find((entry) => entry.worktreeId === sel)?.id
+    const tabs = activeWorktreeSessions().filter((entry) => !isPending(entry.id))
+    if (tabs.some((entry) => entry.id === current)) return current
+    return tabs[0]?.id
   })
   const review = createDiffReviewScope({
     ctx: diffCtx,
@@ -1861,15 +1837,18 @@ const AgentManagerContent: Component = () => {
   }
   const loaded = () => worktreesLoaded() && sessionsLoaded()
   const openBlocked = (projectId: string) => {
-    setSetup({ active: false, message: "" })
     showNewWorktreeDialog(projectId)
   }
   // A quick create reports a blocker on the setup message; its request ID keeps that answer tied to this create.
   const quickCreate = createQuickCreate({ post: to, blocked: openBlocked })
+  const onCreate = (target: string, requestId?: string) => {
+    creation.schedule(target)
+    if (requestId) launchGuard.arm(requestId)
+  }
   const createWorktreeNow = (baseBranch?: string, projectId = activeProjectId()) => {
     if (!loaded() || !projectId) return
     expandSidebar()
-    quickCreate.start(projectId, baseBranch)
+    launchGuard.arm(quickCreate.start(projectId, baseBranch))
   }
   const handleCreateWorktree = () => createWorktreeNow()
   const showNewWorktreeDialog = (projectId = activeProjectId()) => {
@@ -1888,7 +1867,9 @@ const AgentManagerContent: Component = () => {
             projects={projectList}
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
-            onCreate={creation.schedule}
+            launch={worktreeLaunch.value()}
+            onLaunchChange={worktreeLaunch.set}
+            onCreate={onCreate}
             worktrees={dialogRefs}
             store={store}
             models={appSession.models()}
@@ -1937,20 +1918,23 @@ const AgentManagerContent: Component = () => {
       { defer: true },
     ),
   )
-  // The keyboard action updates the selected worktree in the session the user is reading, with its model and agent.
+  // The composer's shown model for the visible session, so host-created sessions with no server model still match it.
+  const [shownModel, setShownModel] = createSignal<ModelHandler>()
+  const selectedModel = (sessionId: string) => sessions.draftModel(sessionId) ?? shownModel()?.(sessionId)
+  // The visible session and its composer model when it belongs to `worktreeId`; otherwise the host picks.
+  const baseTargetFor = (worktreeId: string) => {
+    const sessionId = sessions.currentSessionID()
+    return baseUpdateTarget({
+      worktreeId,
+      session: sessionId ? sessions.get(sessionId) : undefined,
+      managedSessions: managedSessions(),
+      draft: sessionId ? selectedModel(sessionId) : undefined,
+    })
+  }
   const update = () => {
     const worktreeId = selection()
     if (!worktreeId || worktreeId === LOCAL) return updateBase(worktreeId, activeProjectId())
-    const sessionId = sessions.currentSessionID()
-    updateBase(
-      worktreeId,
-      activeProjectId(),
-      baseUpdateTarget({
-        worktreeId,
-        session: sessionId ? sessions.get(sessionId) : undefined,
-        managedSessions: managedSessions(),
-      }),
-    )
+    updateBase(worktreeId, activeProjectId(), baseTargetFor(worktreeId))
   }
 
   onMount(() => {
@@ -2003,7 +1987,7 @@ const AgentManagerContent: Component = () => {
         jump: (index) => projectNav.jump(index),
       },
       openHistory: () => openHistory(),
-      press: (event) => sideCtl.press(event),
+      chords,
       isDiffFocusTarget: (target) => diffPanels.isFocusTarget(target),
       selection,
       confirmWorktree: () => closeSelectedWorktree("confirm"),
@@ -2062,34 +2046,48 @@ const AgentManagerContent: Component = () => {
       terminalDispatch(message as unknown as Parameters<typeof terminalDispatch>[0])
       stateHandlers.projects(message)
       stateHandlers.browser(message)
+      worktreeLaunch.handle(message)
       if (message.type === "agentManager.state") {
         browser.bind().browser(message.browserAutomation === true)
         preserveSidebarScroll(() => stateHandlers.state(message))
         return
       }
       if (message.type === "agentManager.worktreeSetup") {
-        applySetupMessage(message, {
-          setup,
-          setSetup,
-          creation,
-          quick: quickCreate.quick(),
-          openBlocked,
-          ensure: (pid) => registry.ensure(pid),
-          active: () => registry.active(),
-          currentProjectId,
-          selection,
-          isActivePayload,
-          setSelection: (id) => setSelection(id),
-          setReviewActive,
-          selectSession: (id) => sessions.selectSession(id),
-          managedSessions,
-          evictLocal,
-          requestChatFocus,
-          saveTabMemory,
-        })
-        applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
-          ensure: (pid) => registry.ensure(pid),
-          active: () => registry.active(),
+        batch(() => {
+          applySetupMessage(message, {
+            showError: (msg) =>
+              showToast({
+                variant: "error",
+                title: t("agentManager.setup.failed"),
+                description: msg.errorCode ? t(`agentManager.setup.error.${msg.errorCode}`) : msg.message,
+              }),
+            creation,
+            shouldFocus: launchGuard.take,
+            onError: launchGuard.clear,
+            quick: quickCreate.quick(),
+            openBlocked,
+            ensure: (pid) => registry.ensure(pid),
+            active: () => registry.active(),
+            currentProjectId,
+            selection,
+            isActivePayload,
+            setSelection: (id) => setSelection(id),
+            setReviewActive,
+            selectSession: (id) => sessions.selectSession(id),
+            managedSessions,
+            evictLocal,
+            requestChatFocus,
+            saveTabMemory,
+            openTerminalWorktree: (projectId, worktreeId) => {
+              creation.abandon(projectId)
+              closeHistory()
+              activateSelection({ projectId, kind: "worktree", worktreeId })
+            },
+          })
+          applyMultiVersionReady(message as AgentManagerWorktreeSetupMessage, {
+            ensure: (pid) => registry.ensure(pid),
+            active: () => registry.active(),
+          })
         })
         return
       }
@@ -2133,7 +2131,7 @@ const AgentManagerContent: Component = () => {
         return
       }
       if (message.type === "agentManager.keybindings") {
-        applyKeybindings(message, setKb)
+        applyKeybindings(message, setKb, setChords)
         return
       }
       if (message.type === "agentManager.focusContextRequested") {
@@ -2151,6 +2149,7 @@ const AgentManagerContent: Component = () => {
       if (message.type === "agentManager.multiVersionProgress") {
         applyMultiVersion(message, {
           creation,
+          onDone: launchGuard.clear,
           ensure: (pid) => registry.ensure(pid),
           active: () => registry.active(),
         })
@@ -2248,7 +2247,6 @@ const AgentManagerContent: Component = () => {
     selectLocal()
     to({ type: "agentManager.requestState" })
     to({ type: "agentManager.requestProjects" })
-    if (localSessionIDs().length === 0) addPendingTab()
   })
   let markedWorktrees = false
   createEffect(() => {
@@ -2270,17 +2268,9 @@ const AgentManagerContent: Component = () => {
     const directory = directories.root(currentProjectId())
     return directory ? panel.store(directory) : undefined
   })
-  // The PR conflict fix runs in the visible session when it belongs to the PR's worktree, on that session's
-  // model and agent; otherwise the host picks the session and the default model.
   const prBaseTarget = createMemo(() => {
     const worktreeId = activePR()?.selected
-    if (!worktreeId) return undefined
-    const sessionId = sessions.currentSessionID()
-    return baseUpdateTarget({
-      worktreeId,
-      session: sessionId ? sessions.get(sessionId) : undefined,
-      managedSessions: managedSessions(),
-    })
+    return worktreeId ? baseTargetFor(worktreeId) : undefined
   })
 
   const renderSidebar = () => (
@@ -2318,11 +2308,13 @@ const AgentManagerContent: Component = () => {
         selectedProject={activeProjectId()}
         selection={selection() ?? undefined}
         currentSessionID={() => sessions.currentSessionID()}
+        draftModel={selectedModel}
         mode={mode}
         defaultBase={defaultBase}
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
         onSelect={activateSelection}
         onOpenComments={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
+        resetReview={composers.resetSource}
         onOpenPR={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
         bindings={kb()}
         t={t}
@@ -2376,7 +2368,7 @@ const AgentManagerContent: Component = () => {
 
   const renderMain = () => (
     <div class={`am-main-pane ${terms.activeId() ? "am-main-pane-terminal-active" : ""}`}>
-      {renderTerminalLayer({ state: terms, onFocusPrompt: focusCtl.focus, onFocusChange: focusCtl.report })}
+      {renderTerminalLayer({ state: terms, focusOnActivate: () => !sideToFocus(), onFocusChange: focusCtl.report })}
       <Show when={contextEmpty()}>
         <div class="am-empty-state">
           <Show
@@ -2433,6 +2425,7 @@ const AgentManagerContent: Component = () => {
             onReviewAppendReady={(append) => (promptReviewAppend = append)}
             onComposerReady={composerQueue.ready}
             onReferenceReady={(add) => (promptReference = add)}
+            onModelReady={(fn) => setShownModel(() => fn)}
             onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
             onViewTurnChanges={openTurnChanges}
             onForkMessage={handleForkSession}
@@ -2599,7 +2592,6 @@ const AgentManagerContent: Component = () => {
             visible={() => sidePanel() === SidePanel.Terminal}
             nextKeybind={kb().nextTerminal ?? ""}
             closeKeybind={kb().closeTab ?? ""}
-            onFocusPrompt={focusCtl.focus}
             onFocusChange={focusCtl.report}
             onSelect={(id) => termHandlers.selectSide(id)}
             onClose={(id) => {
@@ -2675,7 +2667,7 @@ const AgentManagerContent: Component = () => {
         t={t}
         bindings={kb}
         selection={selection}
-        empty={() => restricted() || contextEmpty()}
+        empty={() => restricted() || (selection() === LOCAL && contextEmpty())}
         collapsed={sidebarCollapsed()}
         onToggleSidebar={toggleSidebar}
         scroll={tabScroll}
@@ -2723,27 +2715,6 @@ const AgentManagerContent: Component = () => {
         <div class="am-empty-state am-restricted-state" role="status">
           <div class="am-empty-state-text">{t("agentManager.project.restricted")}</div>
         </div>
-      </Show>
-      <Show when={overlay()}>
-        {(state) => (
-          <div class="am-setup-overlay">
-            <div class="am-setup-card">
-              <Icon name="branch" size="large" />
-              <div class="am-setup-title">
-                {state().error ? t("agentManager.setup.failed") : t("agentManager.setup.settingUp")}
-              </div>
-              <Show when={state().branch}>
-                <div class="am-setup-branch">{state().branch}</div>
-              </Show>
-              <div class="am-setup-status">
-                <Show when={!state().error} fallback={<Icon name="circle-x" size="small" />}>
-                  <Spinner class="am-setup-spinner" />
-                </Show>
-                <span>{state().errorCode ? t(`agentManager.setup.error.${state().errorCode}`) : state().message}</span>
-              </div>
-            </div>
-          </div>
-        )}
       </Show>
       {renderHistory()}
       <Show when={!restricted() && showDetailStack()}>

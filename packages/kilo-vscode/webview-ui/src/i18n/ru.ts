@@ -970,6 +970,11 @@ export const dict = {
   "settings.experimental.batch.description": "Включить пакетную обработку вызовов инструментов",
   "settings.experimental.imageGeneration.title": "Генерация изображений",
   "settings.experimental.imageGeneration.description": "Включить генерацию изображений с помощью ИИ",
+  "settings.agentBehaviour.delegation.title": "Делегирование субагентам",
+  "settings.agentBehaviour.delegation.description": "Когда Kilo использует фоновых субагентов. Автоматически является значением по умолчанию и не предоставляет разрешения и не задает ограничение числа агентов.",
+  "settings.agentBehaviour.delegation.only_when_asked": "Только по запросу",
+  "settings.agentBehaviour.delegation.auto": "Автоматически",
+  "settings.agentBehaviour.delegation.prefer_parallel": "Предпочитать параллельную работу",
   "settings.agentBehaviour.sharedAgentBoard.title": "Kilo Swarm",
   "settings.agentBehaviour.sharedAgentBoard.description":
     "Предоставьте общую доску основному сеансу и его подагентам, выполняющим задачи, включая вложенных подагентов. Используйте её для параллельных попыток найти решение или взаимодополняющей работы, а не для каждой задачи.",
@@ -1244,6 +1249,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Хранить сессии (дней)",
   "settings.autoCleanup.defaultRetention.description":
     "Как долго хранится история сессий до удаления автоматической очисткой.",
+  "settings.autoCleanup.defaultRetention.invalid": "Введите целое число дней от 1 до {{max}}.",
   "settings.autoCleanup.lastRun.title": "Последняя очистка",
   "settings.autoCleanup.lastRun.never": "Никогда не запускалась",
   "settings.autoCleanup.result":
@@ -1368,6 +1374,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Показывать пропускную способность токенов",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Автоматические сводки по сессиям",
+  "settings.display.sessionRecap.description": "Показывать сводку при возвращении к сессии после перерыва.",
   "settings.display.autoApprovalReason.title": "Показывать причину автоодобрения",
   "settings.display.autoApprovalReason.description":
     "Показывает, почему вызов инструмента был одобрен автоматически, например по совпавшему правилу разрешений или значению агента по умолчанию.",

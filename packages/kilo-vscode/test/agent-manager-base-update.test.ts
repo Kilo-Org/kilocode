@@ -75,6 +75,86 @@ describe("baseUpdateTarget", () => {
     ).toEqual({})
   })
 
+  it("prefers an uncommitted model draft over the session's server model", () => {
+    const info = session({
+      model: { id: "old-model", providerID: "kilo", variant: "high" },
+      agent: "code",
+    })
+
+    expect(
+      baseUpdateTarget({
+        worktreeId: "wt-first",
+        session: info,
+        managedSessions: managed,
+        draft: { id: "new-model", providerID: "anthropic", variant: "medium" },
+      }),
+    ).toEqual({
+      sessionId: "ses_one",
+      model: { providerID: "anthropic", modelID: "new-model" },
+      variant: "medium",
+      agent: "code",
+    })
+  })
+
+  it("drops the old effort when the draft resets the variant to default", () => {
+    const info = session({
+      model: { id: "claude-sonnet", providerID: "kilo", variant: "high" },
+      agent: "code",
+    })
+
+    expect(
+      baseUpdateTarget({
+        worktreeId: "wt-first",
+        session: info,
+        managedSessions: managed,
+        draft: { id: "claude-sonnet", providerID: "kilo" },
+      }),
+    ).toEqual({
+      sessionId: "ses_one",
+      model: { providerID: "kilo", modelID: "claude-sonnet" },
+      agent: "code",
+    })
+  })
+
+  it("uses the draft model when a host-created session has no server model yet", () => {
+    const info = session({ agent: "code" })
+
+    expect(
+      baseUpdateTarget({
+        worktreeId: "wt-first",
+        session: info,
+        managedSessions: managed,
+        draft: { id: "deepseek-v4.1-flash", providerID: "kilo", variant: "low" },
+      }),
+    ).toEqual({
+      sessionId: "ses_one",
+      model: { providerID: "kilo", modelID: "deepseek-v4.1-flash" },
+      variant: "low",
+      agent: "code",
+    })
+  })
+
+  it("ignores the draft when the session is unmanaged, in another worktree, or missing", () => {
+    const draft = { id: "new-model", providerID: "kilo", variant: "high" }
+
+    expect(
+      baseUpdateTarget({
+        worktreeId: "wt-first",
+        session: session(),
+        managedSessions: [{ id: "ses_one", worktreeId: "wt-second" }],
+        draft,
+      }),
+    ).toEqual({})
+    expect(
+      baseUpdateTarget({
+        worktreeId: "wt-first",
+        session: undefined,
+        managedSessions: managed,
+        draft,
+      }),
+    ).toEqual({})
+  })
+
   it("leaves the host to choose when no session is visible", () => {
     expect(baseUpdateTarget({ worktreeId: "wt-first", session: undefined, managedSessions: managed })).toEqual({})
   })

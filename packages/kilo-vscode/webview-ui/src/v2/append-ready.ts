@@ -1,3 +1,4 @@
+import type { ModelRef } from "@opencode/client"
 import { onCleanup } from "solid-js"
 import type { BrowserReference } from "../../../src/shared/browser-feedback"
 import type { ChatReferenceData, ReviewCommentEntry } from "../../../src/shared/review-comments"
@@ -6,6 +7,9 @@ export type AppendHandler = (value: string, send: boolean) => void
 
 /** Adds review comments to the composer draft, where they show as chips instead of markdown text. */
 export type ReviewAppendHandler = (comments: ReviewCommentEntry[], send: boolean) => void
+
+/** Reads the model and reasoning effort the mounted composer shows for `sessionID`. */
+export type ModelHandler = (sessionID: string) => ModelRef | undefined
 
 /** Lets the transcript quote, comment on and send passages of an answer through the composer. */
 export type ReplyHandler = {
