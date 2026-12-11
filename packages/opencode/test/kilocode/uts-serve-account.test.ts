@@ -74,6 +74,9 @@ function fixture(timeout?: number, oauth?: AccountClient) {
       }
     },
     async rememberPolicy() { throw new Error("unexpected policy grant") },
+    async cachePolicy() { throw new Error("unexpected policy cache") },
+    async cachedPolicy() { return undefined },
+    evictPolicy() { throw new Error("unexpected policy eviction") },
     async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
     async policyRevocations() { return { grants: [], recovery: "complete", failed: false } },
     fenceRevocation() {
@@ -97,6 +100,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
       return issued.promise
     },
     async acquirePolicy() { throw new Error("unexpected organization authorization") },
+    async silentPolicy() { return undefined },
     async policy() { throw new Error("unexpected policy call") },
     async revoke(value) {
       expect(value).toBe(refresh)
@@ -1666,7 +1670,8 @@ test("the organization picker verifies account context and policy before replaci
   await unchanged()
   await rejects(select("blocked"), { reason: "organization_access_blocked" })
   await unchanged()
-  expect(mints).toEqual([profileScope])
+  // Each consent attempt first tries the silent organization mint, which this issuer refuses.
+  expect(mints).toEqual([profileScope, policyScope, policyScope])
   expect(revoked).toEqual([])
 
   fault = "policy"
@@ -1703,8 +1708,9 @@ test("the organization picker verifies account context and policy before replaci
   expect(await select(true)).toBe(true)
   expect(await run((store) => store.read())).toEqual({ ...active, policy: candidate })
   expect(version()).not.toBe(initial)
-  expect(mints).toEqual([profileScope, policyScope, policyScope, policyScope, policyScope, policyScope, policyScope])
-  expect(revoked).toEqual([refused, cancelled, previous.sid])
+  expect(mints).toEqual([profileScope, ...Array<string>(11).fill(policyScope)])
+  // The organization the account left stays cached for a return instead of being revoked.
+  expect(revoked).toEqual([refused, cancelled])
 })
 
 test("logout revokes recoverable grants even when a journal credential is absent", async () => {
