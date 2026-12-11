@@ -200,7 +200,7 @@ let cachedPersonal: PersonalCache | undefined
 
 function policyReadKey(version: string) {
   const { dir, env } = accountLocation()
-  return JSON.stringify([dir, env, version])
+  return JSON.stringify([dir, env, version, serveAccount.windowOrg() ?? null])
 }
 
 function readManagedPolicy(version: string) {

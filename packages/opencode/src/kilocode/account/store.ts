@@ -244,7 +244,8 @@ export async function withAccountStore<T>(
   using lock = openDb(lockPath)
   // Poll with async yields instead of a synchronous SQLite busy_timeout so lock contention never stalls the event loop.
   lock.run("PRAGMA busy_timeout = 0")
-  const deadline = performance.now() + lockTimeoutMs
+  const boundedTimeout = Number.isFinite(lockTimeoutMs) && lockTimeoutMs >= 0 ? lockTimeoutMs : ACCOUNT_LOCK_WAIT_MS
+  const deadline = performance.now() + boundedTimeout
   let attempts = 0
   while (true) {
     if (attempts > 0 && performance.now() >= deadline) {

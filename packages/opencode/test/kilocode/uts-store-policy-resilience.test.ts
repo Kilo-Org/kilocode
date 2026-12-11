@@ -153,7 +153,11 @@ test.skipIf(process.platform !== "linux")(
       const second = await Effect.runPromise(resolve(dummyAuth, dummyConfig))
       expect(second.status).toBe("personal")
     } finally {
-      blocker.run("ROLLBACK")
+      try {
+        blocker.run("ROLLBACK")
+      } catch {
+        // Already rolled back.
+      }
       blocker.close()
     }
 
@@ -196,7 +200,11 @@ test.skipIf(process.platform !== "linux")(
         expect(inferenceResult.failure.message).not.toBe("The organization policy is unavailable. Inference was not sent.")
       }
     } finally {
-      blocker2.run("ROLLBACK")
+      try {
+        blocker2.run("ROLLBACK")
+      } catch {
+        // Already rolled back.
+      }
       blocker2.close()
     }
   } finally {

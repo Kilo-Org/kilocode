@@ -1148,6 +1148,7 @@ export function managedAccount(
     organization,
     selectedOrganization,
     windowSelection,
+    windowOrg: () => preference?.org,
     identity,
     projectedVersion,
     gateway,
