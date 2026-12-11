@@ -192,7 +192,7 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
     transport(async (request) => {
       if (request.url === issuer + "/device_authorization") {
         const form = new URLSearchParams(await request.text())
-        expect(form.get("scope")).toBe(policyScope)
+        expect(form.get("scope")).toBe(`${policyScope} kilo-api:profile.read`)
         expect(form.get("org")).toBe(org)
         return Response.json({
           device_code: "fixture-device-code",
