@@ -7,7 +7,13 @@ import { APICallError } from "ai"
 import { Option, Schema } from "effect"
 import type { Model } from "@/provider/provider"
 import type { Provider } from "@/provider/models"
-import { AccountError, environment, GatewayReauthorizationRequired, managedGatewayBase } from "../account/uts"
+import {
+  AccountError,
+  environment,
+  GatewayReauthorizationRequired,
+  issuerRefusal,
+  managedGatewayBase,
+} from "../account/uts"
 import { fileCredentials, privateDirectory } from "../account/file"
 import { accountLocation } from "../account/local"
 import { serveAccount } from "../account/serve"
@@ -58,17 +64,18 @@ async function saveSnapshot(identity: Identity, models: Provider["models"]) {
 async function loadSnapshot(identity: Identity) {
   const raw = await snapshot(identity).file.read()
   if (raw === undefined) return undefined
-  const decoded = Option.getOrUndefined(Option.flatMap(parseJson(raw), decodeSnapshot))?.models
-  if (!decoded) return undefined
-  // CatalogProvider schema strips the runtime-only `options` record; restore `{}` so restored models match live ones.
-  return Object.fromEntries(Object.entries(decoded).map(([id, model]) => [id, { ...model, options: {} }]))
+  // Kilo models carry runtime fields beyond the shared catalog schema (options, variants, BYOK and routing data).
+  return Option.getOrUndefined(
+    Option.flatMap(parseJson(raw), (value) => decodeSnapshot(value, { onExcessProperty: "preserve" })),
+  )?.models
 }
 
-// A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx.
+// A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx. An issuer
+// refusal of the Gateway credential is not one.
 function transient(error: unknown) {
-  if (error instanceof GatewayReauthorizationRequired) return false
+  if (error instanceof GatewayReauthorizationRequired || issuerRefusal(error) !== undefined) return false
   if (error instanceof AccountError) return ["unavailable", "rate_limited", "account_busy"].includes(error.reason)
-  return error instanceof TypeError
+  return error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name))
 }
 
 async function lastValid(stamp: string, scope: string, identity: Identity | undefined) {

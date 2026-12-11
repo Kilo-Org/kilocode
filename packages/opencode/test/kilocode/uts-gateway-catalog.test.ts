@@ -46,7 +46,7 @@ test("keeps the same model inventory when a managed Gateway catalog refresh is u
   }
 })
 
-test("a transient Gateway 503 keeps the last valid models and a later refresh replaces them", async () => {
+test("a transient Gateway 503 or timeout keeps the last valid models and a later refresh replaces them", async () => {
   const read = spyOn(serveAccount, "read").mockResolvedValue({
     state,
     profile: { email: "fixture@example.invalid", name: null },
@@ -54,26 +54,33 @@ test("a transient Gateway 503 keeps the last valid models and a later refresh re
   const realNow = Date.now
   let now = realNow()
   const clock = spyOn(Date, "now").mockImplementation(() => now)
-  let failing = false
+  let fault: "503" | "timeout" | undefined
   let model = wireModel
-  const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () =>
-    failing ? new Response(null, { status: 503 }) : Response.json({ data: [model] }),
-  )
+  const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () => {
+    if (fault === "timeout") throw new DOMException("The operation timed out.", "TimeoutError")
+    return fault === "503" ? new Response(null, { status: 503 }) : Response.json({ data: [model] })
+  })
   try {
     const original = await readCatalog()
     if (original?.status !== "managed") throw new Error("Missing managed catalog")
-    failing = true
+    fault = "503"
     now += 60_001
     const stale = await readCatalog()
     expect(stale?.status === "managed" && stale.models).toEqual(original.models)
     expect(gateway).toHaveBeenCalledTimes(2)
 
+    fault = "timeout"
+    now += 30_001
+    const timedOut = await readCatalog()
+    expect(timedOut?.status === "managed" && timedOut.models).toEqual(original.models)
+    expect(gateway).toHaveBeenCalledTimes(3)
+
     // The stale catalog is retried well before the normal refresh interval.
-    failing = false
+    fault = undefined
     model = { ...wireModel, name: "Recovered" }
     now += 30_001
     const recovered = await readCatalog()
-    expect(gateway).toHaveBeenCalledTimes(3)
+    expect(gateway).toHaveBeenCalledTimes(4)
     expect(recovered?.status === "managed" && recovered.models[wireModel.id]?.name).toBe("Recovered")
   } finally {
     read.mockResolvedValue({ state: { state: "signed_out" } })
@@ -94,8 +101,10 @@ linux("a restarted process serves its private catalog snapshot through a Gateway
   })
   const identity = spyOn(serveAccount, "identity").mockReturnValue({ subject: "fixture-subject", organization: null })
   let failing = false
+  // Kilo runtime fields beyond the shared catalog schema must survive the snapshot.
+  const rich = { ...wireModel, description: "Fixture description", hasUserByokAvailable: true }
   const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () =>
-    failing ? new Response(null, { status: 503 }) : Response.json({ data: [wireModel] }),
+    failing ? new Response(null, { status: 503 }) : Response.json({ data: [rich] }),
   )
   try {
     const original = await readCatalog()
@@ -110,6 +119,10 @@ linux("a restarted process serves its private catalog snapshot through a Gateway
     failing = true
     const restored = await readCatalog()
     expect(restored?.status === "managed" && restored.models).toEqual(JSON.parse(JSON.stringify(original.models)))
+    expect(restored?.status === "managed" && restored.models[wireModel.id]).toMatchObject({
+      options: { description: "Fixture description" },
+      hasUserByokAvailable: true,
+    })
 
     // Another organization of the same account never receives this snapshot.
     invalidateCatalog()
