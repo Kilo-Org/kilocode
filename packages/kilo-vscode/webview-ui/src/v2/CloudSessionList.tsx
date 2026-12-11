@@ -113,7 +113,7 @@ function CloudHistoryPage(props: Props) {
               {(reason) => (
                 <div class="cloud-session-error" role="alert">
                   <span dir="auto">{reason()}</span>
-                  <Button size="small" variant="outline" onClick={load}>
+                  <Button size="small" variant="secondary" onClick={load}>
                     {language.t("common.retry")}
                   </Button>
                 </div>
@@ -175,7 +175,7 @@ function CloudPreview(
         <Button size="small" variant="ghost" icon="arrow-left" onClick={props.back}>
           {language.t("common.goBack")}
         </Button>
-        <Button size="small" variant="submit" disabled={!preview() || busy()} onClick={() => run("continue")}>
+        <Button size="small" variant="primary" disabled={!preview() || busy()} onClick={() => run("continue")}>
           {language.t("session.cloud.continueLocal")}
         </Button>
       </div>
