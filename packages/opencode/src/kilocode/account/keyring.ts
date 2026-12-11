@@ -74,7 +74,11 @@ export async function probeSecretService(): Promise<boolean> {
 
 async function command(args: string[], signal?: AbortSignal, input?: string, service = pinned ?? secretService()) {
   signal?.throwIfAborted()
-  if (!service) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus", "store_unavailable")
+  if (!service)
+    throw new AccountError(
+      "Kilo needs gdbus and secret-tool on its session bus; unlock your keyring or sign out and set KILO_ACCOUNT_BACKEND=file for SSH/headless sessions",
+      "store_unavailable",
+    )
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
     proc = Bun.spawn({
@@ -336,7 +340,7 @@ export async function keyringFor(
   saved?: AccountBackend | null,
 ): Promise<{ name: AccountBackend; factory: KeyringFactory }> {
   const fallback = { name: "file" as const, factory: fileCredentials(dir) }
-  if (saved === "file") return fallback
+  if (saved === "file" || (!saved && process.env.KILO_ACCOUNT_BACKEND === "file")) return fallback
   const native = {
     name: "native" as const,
     factory: combined(envelopeKeyring(dir, nativeFactory()), fileCredentials(dir)),

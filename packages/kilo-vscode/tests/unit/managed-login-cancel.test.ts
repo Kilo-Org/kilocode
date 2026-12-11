@@ -522,4 +522,28 @@ describe("managed sign-in cancellation races", () => {
       expect.objectContaining({ type: "deviceAuthFailed", error: alreadySignedIn().message }),
     )
   })
+
+  test("surfaces structured BadRequest reasons instead of bare BadRequest", async () => {
+    const cases: Array<{ reason: string; expected: RegExp }> = [
+      { reason: "store_unavailable", expected: /credential store.*KILO_ACCOUNT_BACKEND=file/ },
+      { reason: "account_busy", expected: /Another Kilo account operation is running/ },
+      { reason: "already_signed_in", expected: /Already signed in to Kilo/ },
+      { reason: "store_inconsistent", expected: /kilo account logout/ },
+      { reason: "reconnect_required", expected: /Reconnect Kilo/ },
+    ]
+    for (const { reason, expected } of cases) {
+      resetAccountForTests()
+      const authorize = deferred<unknown>()
+      const site = context(authorize)
+      const err = new Error("BadRequest", {
+        cause: { status: 400, body: { name: "BadRequest", data: { reason } } },
+      })
+      authorize.promise = Promise.reject(err)
+      await handleLogin(site.ctx, 1, () => 1)
+      const msg = site.posted.at(-1) as { type: string; error?: string }
+      expect(msg.type).toBe("deviceAuthFailed")
+      expect(msg.error).not.toBe("BadRequest")
+      expect(msg.error).toMatch(expected)
+    }
+  })
 })

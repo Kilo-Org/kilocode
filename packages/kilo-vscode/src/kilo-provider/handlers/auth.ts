@@ -595,9 +595,39 @@ async function failLogin(
   const seconds = retryDelay(error)
   const failure: DeviceAuthFailedMessage =
     seconds === undefined
-      ? { type: "deviceAuthFailed", error: getErrorMessage(error) || "Login failed" }
+      ? { type: "deviceAuthFailed", error: loginFailureMessage(error) }
       : { type: "deviceAuthFailed", retryAfterSeconds: seconds }
   ctx.postMessage(failure)
+}
+
+const LOGIN_FAILURE_MESSAGES: Record<string, string> = {
+  already_signed_in: "Already signed in to Kilo. Refresh your profile or sign out before signing in again.",
+  account_busy: "Another Kilo account operation is running. Wait a moment and try again.",
+  sign_in_in_progress: "A Kilo sign-in is already in progress. Finish or cancel it and try again.",
+  store_unavailable:
+    "Kilo could not access the system credential store. Unlock your keyring and try again (for SSH/headless Linux, set KILO_ACCOUNT_BACKEND=file).",
+  store_inconsistent:
+    "The saved Kilo credential is missing or unreadable. Sign out or run `kilo account logout`, then sign in again.",
+  revocation_pending:
+    "A previous Kilo sign-out is still pending. Sign out or run `kilo account logout`, then try again.",
+  reconnect_required: "Use Reconnect Kilo to migrate your existing account.",
+  denied: "Kilo sign-in was denied.",
+  expired: "Kilo sign-in expired. Try again.",
+  cancelled: "Kilo sign-in was cancelled.",
+  rate_limited: "Kilo sign-in is rate-limited. Wait a moment and try again.",
+  unavailable: "Kilo sign-in is temporarily unavailable. Try again.",
+}
+
+function loginFailureMessage(error: unknown): string {
+  const body = errorBody(error)
+  if (body?.name === "BadRequest" && record(body.data)) {
+    if (typeof body.data.message === "string" && body.data.message.trim()) return body.data.message.trim()
+    if (typeof body.data.reason === "string" && body.data.reason.trim()) {
+      const reason = body.data.reason.trim()
+      return LOGIN_FAILURE_MESSAGES[reason] ?? `Login failed (${reason})`
+    }
+  }
+  return getErrorMessage(error) || "Login failed"
 }
 
 function record(value: unknown): value is Record<string, unknown> {

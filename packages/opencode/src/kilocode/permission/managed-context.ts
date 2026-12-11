@@ -193,15 +193,30 @@ function header(headers: unknown) {
 
 type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
 const policyReads = new Map<string, Promise<PolicyRead>>()
+let cachedPolicyRead: { key: string; snapshot: NonNullable<PolicyRead> } | undefined
+
+function policyReadKey(version: string) {
+  const { dir, env } = accountLocation()
+  return JSON.stringify([dir, env, version])
+}
 
 function readManagedPolicy(version: string) {
-  const pending = policyReads.get(version)
+  const key = policyReadKey(version)
+  if (cachedPolicyRead?.key === key) return Promise.resolve(cachedPolicyRead.snapshot)
+  const pending = policyReads.get(key)
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
     if (store.version() !== version) return undefined
     return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
-  }).finally(() => policyReads.delete(version))
-  policyReads.set(version, flight)
+  })
+    .then((snapshot) => {
+      if (snapshot && localAccountVersion() === version) {
+        cachedPolicyRead = { key, snapshot }
+      }
+      return snapshot
+    })
+    .finally(() => policyReads.delete(key))
+  policyReads.set(key, flight)
   return flight
 }
 
@@ -245,10 +260,15 @@ async function managedSelection(override?: string): Promise<Selection> {
       expiresAt,
     }
   } catch (error) {
-    return unavailable(
-      org,
-      error instanceof AccountError && error.reason === "inactive" ? "unauthorized" : "unavailable",
-    )
+    if (error instanceof AccountError) {
+      const inactive = error.reason === "inactive"
+      return refusal(
+        org,
+        { reason: inactive ? "credential_rejected" : "context_unavailable", message: error.message },
+        inactive ? "unauthorized" : "unavailable",
+      )
+    }
+    return unavailable(org, "unavailable")
   }
 }
 
