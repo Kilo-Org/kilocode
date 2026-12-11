@@ -19,13 +19,15 @@ import {
 import { parse as parseJsonc } from "jsonc-parser/lib/esm/main.js"
 import { unwrap } from "solid-js/store"
 import { showToast } from "@kilocode/kilo-ui/toast"
+import { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
 import type { ConfigEdit, ConfigFileContent, ConfigPolicy, ToHost, ToWebview } from "../../../src/protocol"
 import { scopeOf } from "../../../src/config-aliases"
+import { readListed } from "../../../src/shared/plugin-inventory"
 import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { useLanguage } from "../context/language"
 import { useV2 } from "./client"
 import { mergeConfigDocuments } from "./settings-merge"
-import { createGate, writeScope, type SettingsScope } from "./settings-scope"
+import { createGate, recapWriteScope, writeScope, type SettingsScope } from "./settings-scope"
 
 export type { SettingsScope }
 
@@ -103,6 +105,9 @@ export function createSettingsConfig() {
 
   const [files, setFiles] = createSignal<{ global?: ConfigFileContent; project?: ConfigFileContent }>({})
   const [policy, setPolicy] = createSignal<ConfigPolicy>()
+  const [recapSettings, setRecapSettings] = createSignal<KiloRecapRpc.Settings>()
+  const [recapWritten, setRecapWritten] = createSignal<boolean>()
+  const [recapRevision, setRecapRevision] = createSignal(0)
   const [savedSessionSync, setSavedSessionSync] = createSignal<boolean>()
   const [settingsValues, setSettingsValues] = createSignal<Record<string, unknown>>(initialSettings())
   const [optimistic, setOptimistic] = createSignal<Optimistic[]>([])
@@ -150,6 +155,46 @@ export function createSettingsConfig() {
     on(v2.connection.status, (status) => {
       if (status !== "connected") return
       void v2.data.location.config.sync().catch(v2.report)
+    }),
+  )
+  const recapRpc = v2.api.rpc(KiloRecapRpc.Definition)
+  // Bumped by every toggle so a read that started before it cannot install the pre-toggle value.
+  let recapWrites = 0
+  createEffect(
+    on([v2.connection.status, recapRevision], ([status]) => {
+      if (status !== "connected") {
+        setRecapSettings(undefined)
+        return
+      }
+      const generation = recapWrites
+      let active = true
+      onCleanup(() => {
+        active = false
+      })
+      void readListed({
+        api: v2.api,
+        directory: v2.directory,
+        active: () => active,
+        read: () => recapRpc.settings({}, { location: { directory: v2.directory } }),
+      }).then(
+        (settings) => {
+          if (!active || generation !== recapWrites) return
+          // The server's effective value replaces a toggle that was only waiting for this read.
+          setRecapWritten(undefined)
+          setRecapSettings(settings)
+        },
+        () => {
+          // Keep the last known value and any pending toggle: an unanswered read is not the managed state.
+        },
+      )
+    }),
+  )
+  const refreshRecap = () => setRecapRevision((revision) => revision + 1)
+  onCleanup(v2.data.on("plugin.updated", refreshRecap))
+  onCleanup(
+    v2.data.on("config.updated", () => {
+      refreshRecap()
+      post({ type: "configRead" })
     }),
   )
   post({ type: "requestVSCodeSettings" })
@@ -238,6 +283,33 @@ export function createSettingsConfig() {
 
   const unset = (path: string[], scope?: SettingsScope) => set(path, undefined, scope)
 
+  const recapPath = ["session_recap", "enabled"]
+  const recapScope = () => recapWriteScope(recapSettings()?.source, path("global"), path("project"), source(recapPath))
+  // While the first settings read is in flight, the switch still has a usable value: the raw files it would write.
+  const recapStored = () => {
+    const saved = (scope: SettingsScope) => {
+      const recap = raw(scope).session_recap
+      const enabled = typeof recap === "boolean" ? recap : readPath(recap, ["enabled"])
+      return typeof enabled === "boolean" ? enabled : undefined
+    }
+    return saved("project") ?? saved("global")
+  }
+  const setSessionRecapEnabled = async (enabled: boolean) => {
+    // An unknown or read-only effective source still falls back to the file the key lives in, or the global file.
+    const scope = recapScope() ?? source(recapPath) ?? "global"
+    const previous = recapWritten()
+    const generation = ++recapWrites
+    setRecapWritten(enabled)
+    const result = await write(scope, [{ path: recapPath, value: enabled }])
+    if (result.ok) {
+      // Re-read once the file is written, so the switch settles on the effective value.
+      setRecapRevision((revision) => revision + 1)
+      return
+    }
+    if (generation === recapWrites) setRecapWritten(previous)
+    toastError(result.error ?? language.t("settings.saveBar.saveFailed"))
+  }
+
   const setSetting = (key: KiloSettingKey, value: unknown) => {
     const writeValue = clone(value ?? null)
     setSettingsValues((current) => ({ ...current, [key]: writeValue }))
@@ -259,6 +331,10 @@ export function createSettingsConfig() {
     value,
     optimistic: optimisticValue,
     pending,
+    sessionRecapEnabled: () => recapWritten() ?? recapSettings()?.enabled ?? recapStored() ?? true,
+    // Only a known non-file source is read-only. A read that has not answered yet is not managed, so the switch still works.
+    sessionRecapManaged: () => recapSettings() !== undefined && recapScope() === undefined,
+    setSessionRecapEnabled,
     set,
     unset,
     setting: (key: KiloSettingKey) => settingsValues()[key],
