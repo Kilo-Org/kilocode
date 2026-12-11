@@ -99,8 +99,25 @@ describe("config overlay routes", () => {
     await using project = await tmpdir()
     await setGlobal(global.path, { experimental: { image_generation_base_url: "localhost:8080/v1" } })
 
-    const response = await req(project.path, "/kilo/models/images")
-    expect(response.status).toBe(400)
+    const password = process.env.KILO_SERVER_PASSWORD
+    process.env.KILO_SERVER_PASSWORD = "image-model-test"
+    try {
+      const server = await Server.listenEphemeralLoopback()
+      try {
+        const response = await fetch(new URL("/kilo/models/images", server.url), {
+          headers: {
+            authorization: `Basic ${btoa("kilo:image-model-test")}`,
+            "x-kilo-directory": project.path,
+          },
+        })
+        expect(response.status).toBe(400)
+      } finally {
+        await server.stop(true)
+      }
+    } finally {
+      if (password === undefined) delete process.env.KILO_SERVER_PASSWORD
+      else process.env.KILO_SERVER_PASSWORD = password
+    }
   })
 
   test("saving an experimental flag refreshes cached tools without restarting the server", async () => {

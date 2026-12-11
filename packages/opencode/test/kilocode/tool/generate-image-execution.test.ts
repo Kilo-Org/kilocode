@@ -20,7 +20,7 @@ import { testEffect } from "../../lib/effect"
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAYAAADlNHIOAAAAj0lEQVR4nO3RMREAIBDAsJeFDPxPOAEZDM3QvXeZs/bVv+b3QD0AANoBANAOAIB2AAC0AwCgHQAA7QAAaAcAQDsAANoBANAOAIB2AAC0AwCgHQAA7QAAaAcAQDsAANoBANAOAIB2AAC0AwCgHQAA7QAAaAcAQDsAANoBANAOAIB2AAC0AwCgHQAA7QAAaPcAgg6rWP9fiGMAAAAASUVORK5CYII="
 const url = `data:image/png;base64,${png}`
-const gateway: unknown[] = []
+const requests: unknown[] = []
 const it = testEffect(
   Layer.mergeAll(
     AppNodeBuilder.build(FSUtil.node),
@@ -28,13 +28,13 @@ const it = testEffect(
     AppNodeBuilder.build(Truncate.node),
     AppNodeBuilder.build(Config.node),
     AppNodeBuilder.build(Image.node),
-    Layer.mock(Auth.Service, { get: () => Effect.succeed({ type: "api", key: "test" }) }),
+    Layer.mock(Auth.Service, { get: () => Effect.succeed(undefined) }),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
         Effect.sync(() => {
           if (request.body._tag !== "Uint8Array") throw new Error("Expected a JSON request")
-          gateway.push(JSON.parse(new TextDecoder().decode(request.body.body)))
+          requests.push(JSON.parse(new TextDecoder().decode(request.body.body)))
           return HttpClientResponse.fromWeb(
             request,
             Response.json({ choices: [{ message: { images: [{ image_url: { url } }] } }] }),
@@ -181,8 +181,19 @@ it.instance("uses the global Images API for generation and multipart edits witho
   }),
 )
 
-it.instance("sends ordered gateway references and preserves the generated image attachment", () =>
+it.instance("sends ordered OpenRouter references and preserves the generated image attachment", () =>
   Effect.gen(function* () {
+    const previous = process.env.OPENROUTER_API_KEY
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        process.env.OPENROUTER_API_KEY = "test"
+      }),
+      () =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env.OPENROUTER_API_KEY
+          else process.env.OPENROUTER_API_KEY = previous
+        }),
+    )
     const instance = yield* TestInstance
     const tool = yield* (yield* GenerateImageTool).init()
     const sessionID = SessionID.make("ses_image")
@@ -207,7 +218,7 @@ it.instance("sends ordered gateway references and preserves the generated image 
       },
     )
     expect(permissions).toEqual(["read", "read", "write"])
-    expect(gateway.at(-1)).toMatchObject({
+    expect(requests.at(-1)).toMatchObject({
       messages: [
         {
           role: "user",
