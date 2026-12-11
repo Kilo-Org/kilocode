@@ -60,7 +60,13 @@ type Completion = SignedIn | Failed
 /** A managed account read: signed in with the verified profile and this process's organization, or another state. */
 export type AccountRead =
   | { state: Exclude<AccountState, SignedInState> }
-  | { state: SignedIn; profile: PersonalProfile; balance?: number; organization?: string }
+  | {
+      state: SignedIn
+      profile: PersonalProfile
+      balance?: number
+      balanceScope?: "organization" | "personal"
+      organization?: string
+    }
 
 type FlowState =
   | {
@@ -89,7 +95,7 @@ type FlowState =
   | { phase: "cooldown"; retryNotBefore: number }
 
 /** `organization` is the stored organization selection of the record this lease was read from. */
-type Lease = { version: string | null; oauth: AccountClient; grant: Grant; organization?: string }
+type Lease = { version: string | null; oauth: AccountClient; grant: Grant; organization?: string; policy?: PolicyGrant }
 type RelayBinding = { accountVersion: string; environment: Environment; owner: string }
 type Snapshot = {
   lease: Lease
@@ -476,11 +482,11 @@ export function managedAccount(
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
-    const organization = await effectiveOrganization(local.record, oauth, signal, check)
+    const selected = await effectiveOrganization(local.record, oauth, signal, check)
     check()
     return {
-      lease: { version: local.version, grant, oauth, organization },
-      projection: project(profile, projectedVersion(local.version, organization), organization),
+      lease: { version: local.version, grant, oauth, organization: selected.org, policy: selected.policy },
+      projection: project(profile, projectedVersion(local.version, selected.org), selected.org),
       expiresAt,
     }
   }
@@ -499,24 +505,25 @@ export function managedAccount(
   ) {
     const wanted = preference
     const stored = record.policy?.org
-    if (!wanted) return stored
+    if (!wanted) return { org: stored, policy: record.policy }
     const { sub, sid } = record.grant
     if (wanted.org === (stored ?? null)) {
       resolved = { sub, sid, org: wanted.org, policy: record.policy }
-      return stored
+      return { org: stored, policy: record.policy }
     }
-    if (resolved?.sub === sub && resolved.sid === sid && resolved.org === wanted.org) return resolved.org ?? undefined
+    if (resolved?.sub === sub && resolved.sid === sid && resolved.org === wanted.org)
+      return { org: resolved.org ?? undefined, policy: resolved.policy }
     try {
       const policy =
         wanted.org === null ? undefined : await silentOrganizationPolicy(run, oauth, record.grant, wanted.org, signal)
       if (wanted.org !== null && !policy) throw fail("denied")
       await verifyOrganizationSelection(wanted.org, signal, check)(oauth, record.grant, policy)
       if (preference === wanted) resolved = { sub, sid, org: wanted.org, policy }
-      return wanted.org ?? undefined
+      return { org: wanted.org ?? undefined, policy }
     } catch (error) {
       if (!refused(error)) throw error
       if (preference === wanted) preference = undefined
-      return stored
+      return { org: stored, policy: record.policy }
     }
   }
 
@@ -587,9 +594,9 @@ export function managedAccount(
           )
             throw staleRead
         }
-        const balance = await oauth.balance(grant, AbortSignal.timeout(25_000), check)
+        const balance = await oauth.balance(grant, AbortSignal.timeout(25_000), check, snapshot.lease.policy)
         check()
-        return { ...snapshot.projection, balance: balance.balance }
+        return { ...snapshot.projection, balance: balance.balance, balanceScope: balance.scope }
       } catch (error) {
         if (error === staleRead || owner !== state) continue
         if (stamp !== undefined) {

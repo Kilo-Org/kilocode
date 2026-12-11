@@ -27,7 +27,7 @@ let inactive = false
 let lockedOrg: string | undefined
 let personalDisabled = false
 
-function token(sub: string, sid: string, org?: string) {
+function token(sub: string, sid: string, org?: string, scope = org ? POLICY_SCOPE : PROFILE_SCOPE) {
   const jwt =
     "eyJ9." +
     Buffer.from(
@@ -38,7 +38,7 @@ function token(sub: string, sid: string, org?: string) {
         sub,
         sid,
         aud: "kilo-api",
-        scope: org ? POLICY_SCOPE : PROFILE_SCOPE,
+        scope,
         ...(org && { org }),
         exp: Math.floor(Date.now() / 1000) + 600,
       }),
@@ -49,9 +49,14 @@ function token(sub: string, sid: string, org?: string) {
   return jwt
 }
 
-function access(sub: string, sid: string, org?: string) {
-  const jwt = token(sub, sid, org)
-  const data = { access_token: jwt, expires_in: 600, token_type: "Bearer", scope: org ? POLICY_SCOPE : PROFILE_SCOPE }
+function access(sub: string, sid: string, org?: string, scope?: string) {
+  const jwt = token(sub, sid, org, scope)
+  const data = {
+    access_token: jwt,
+    expires_in: 600,
+    token_type: "Bearer",
+    scope: scope ?? (org ? POLICY_SCOPE : PROFILE_SCOPE),
+  }
   return { ...data, issued_tokens: [{ ...data, audience: "kilo-api" }] }
 }
 
@@ -142,6 +147,9 @@ function startIssuer() {
       // This issuer predates silent organization mints, so the account grant cannot mint a policy credential.
       if (!grant?.org && form.get("scope") === POLICY_SCOPE)
         return Response.json({ error: "invalid_scope" }, { status: 400 })
+      // An org-bound grant can mint the profile scope, but this issuer predates the organization balance read.
+      if (grant?.org && form.get("scope") === PROFILE_SCOPE)
+        return Response.json(access(grant.sub, grant.sid, grant.org, PROFILE_SCOPE))
       expect(form.get("scope")).toBe(grant?.org ? POLICY_SCOPE : PROFILE_SCOPE)
       return Response.json(access(grant!.sub, grant!.sid, grant!.org))
     },
@@ -167,6 +175,7 @@ function startProfile() {
       }
       if (path === "/api/profile/balance") {
         expect(subjects.get(bearer)).toBeDefined()
+        if (url.searchParams.has("organizationId")) return Response.json({ error: "org_mismatch" }, { status: 403 })
         return Response.json({ balance: 0, isDepleted: false })
       }
       expect(path).toBe("/api/profile")
