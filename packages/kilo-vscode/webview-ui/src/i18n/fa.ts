@@ -1355,6 +1355,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "نمایش توان عملیاتی توکن",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "خلاصه‌های خودکار جلسه",
+  "settings.display.sessionRecap.description": "وقتی بعد از مدتی به جلسه برمی‌گردید، خلاصه‌ای از آن نمایش داده می‌شود.",
   "settings.display.autoApprovalReason.title": "نمایش دلیل تأیید خودکار",
   "settings.display.autoApprovalReason.description":
     "نشان می‌دهد چرا یک فراخوانی ابزار به‌طور خودکار تأیید شده است، مانند یک قانون مجوز مطابق یا پیش‌فرض عامل.",

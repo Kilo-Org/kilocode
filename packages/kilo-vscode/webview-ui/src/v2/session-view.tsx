@@ -665,6 +665,11 @@ export function SessionView(props: {
                     onScrollToBottomReady={(fn) => (scrollToBottom = fn)}
                     onViewTurnChanges={props.onViewTurnChanges}
                     pending={pending}
+                    recap={
+                      <Show when={!props.readOnly && !visiblePermission() ? recap.state() : undefined}>
+                        {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
+                      </Show>
+                    }
                     reply={props.readOnly ? undefined : reply()}
                     question={() => (props.readOnly ? undefined : forms()[0])}
                   />
@@ -681,9 +686,6 @@ export function SessionView(props: {
               </Show>
               <Show when={visiblePermission()} keyed>
                 {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
-              </Show>
-              <Show when={!visiblePermission() ? recap.state() : undefined}>
-                {(item) => <RecapBanner recap={item()} onDismiss={recap.dismiss} />}
               </Show>
               <Show when={!visiblePermission() ? btw.state() : undefined}>
                 {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}

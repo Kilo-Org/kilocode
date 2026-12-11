@@ -59,13 +59,10 @@ import { capacity, historyAction, promptItems, railEntries, type PromptRailItem 
 import { freezeMemo, freezeValue, sameArray, useViewActive } from "./view-active"
 
 /**
- * Container for Virtua rows. Virtua sizes it from cached row heights and places
- * rows absolutely inside it. A row that mounts taller than its cached height
- * overflows the container and grows the scroller. The bottom pin then scrolls
- * the row out of range, and the row unmounts before Virtua measures it. The
- * scroller shrinks, the row comes back into range, and this repeats every
- * frame. The container clips vertically (see chat-layout.css), so only
- * measured sizes set the scroll height.
+ * Virtua positions rows using cached heights. A taller row can grow the scroller,
+ * letting the bottom pin move it out of range before Virtua measures it. Once
+ * unmounted, the row comes back into range and the cycle repeats. Clip overflow
+ * in chat-layout.css so only measured heights determine the scroll range.
  */
 const VirtualBox: Component<{
   ref?: HTMLDivElement | ((el: HTMLDivElement) => void)
@@ -105,6 +102,7 @@ export function MessageList(props: {
   pending?: (messageID: string) => UserMessagePending | undefined
   /** Quotes and comments on selected answer text through the composer. Missing where there is no composer. */
   reply?: ReplyHandler
+  recap?: JSX.Element
   /** The question awaiting an answer, appended to the transcript so it scrolls with it as in v1. */
   question?: () => FormInfo | undefined
 }) {
@@ -950,6 +948,7 @@ export function MessageList(props: {
                     </div>
                   )}
                 </For>
+                {props.recap}
               </>
             )}
           </Show>

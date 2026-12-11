@@ -1,4 +1,18 @@
+import type { KiloRecapRpc } from "@opencode/schema/kilocode/recap"
+
 export type SettingsScope = "global" | "project"
+
+export function recapWriteScope(
+  source: KiloRecapRpc.Settings["source"] | undefined,
+  global: string | undefined,
+  project: string | undefined,
+  defaultScope: SettingsScope | undefined,
+): SettingsScope | undefined {
+  if (!source || !global || !project) return
+  if (source === "default") return defaultScope ?? "global"
+  if (source === project) return "project"
+  if (source === global) return "global"
+}
 
 /**
  * A one-way gate for the first raw config read. `wait` holds until `open`, then later waiters resolve immediately.
