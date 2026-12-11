@@ -59,3 +59,12 @@ export function isNotAvailableInThisMode(error: unknown): boolean {
 export function isSignInInProgress(error: unknown): boolean {
   return failureReason(error) === "sign_in_in_progress"
 }
+
+/**
+ * Guidance for an authorize refusal because Kilo Gateway already holds a sign-in, instead of the raw wire error.
+ * Undefined for any other failure.
+ */
+export function alreadySignedInMessage(error: unknown): string | undefined {
+  if (failureReason(error) !== "already_signed_in") return undefined
+  return "Kilo Gateway is already signed in. Use /teams to switch organizations or /profile to manage your account."
+}
