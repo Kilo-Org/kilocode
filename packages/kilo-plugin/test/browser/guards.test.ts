@@ -24,14 +24,16 @@ type Call = { name: string; args: Record<string, unknown> }
 
 type Text = (name: string, args: Record<string, unknown>) => string
 
+const password = { type: "password", isConnected: true, getAttribute: () => null }
+
 type World = {
   pages: Page[]
   calls: Call[]
   text: Text
   onCall?: (name: string, args: Record<string, unknown>) => void
   onDownload?: (download: unknown) => void
-  /** What a selector target resolves to: how many elements, and the sensitivity reason its evaluate reports. */
-  selector?: { count: number; reason?: string; frame?: Page }
+  /** An input runs the backend's element inspection; other targets report a fixed reason. */
+  selector?: { count: number; input?: typeof password; reason?: string; frame?: Page }
   /** What the page-level probes report for a frame. */
   framesSensitive?: boolean
   closed: number
@@ -80,7 +82,8 @@ class Page {
       elementHandle: async () =>
         state.selector
           ? {
-              evaluate: async () => state.selector?.reason ?? "",
+              evaluate: async (inspect: (input: typeof password, tool: string) => string | null, tool: string) =>
+                state.selector?.input ? inspect(state.selector.input, tool) : (state.selector?.reason ?? ""),
               contentFrame: async () => state.selector?.frame ?? null,
               ownerFrame: async () => this,
               dispose: () => undefined,
@@ -438,7 +441,7 @@ describe("a download the action started", () => {
 describe("a selector target", () => {
   test("a password field is sensitive even as a CSS selector", async () => {
     const backend = await browser()
-    state.selector = { count: 1, reason: "password field" }
+    state.selector = { count: 1, input: password }
     const error = await settle(
       backend.callTool("browser_type", { target: "input[type=password]", text: "hunter2" }, context),
     )
@@ -446,7 +449,17 @@ describe("a selector target", () => {
     expect((error as NeedsPermissionError).items[0]).toMatchObject({
       class: "sensitive",
       origin: "https://gate.example.com",
+      reason: "password field",
     })
+  })
+
+  test("a password field detached after lookup fails inspection before approval or execution", async () => {
+    const backend = await browser()
+    state.selector = { count: 1, input: { ...password, isConnected: false } }
+    await expect(backend.callTool("browser_type", { target: "#password", text: "fixture" }, context)).rejects.toThrow(
+      /#password.*fresh snapshot.*retry/,
+    )
+    expect(state.calls).toEqual([])
   })
 
   test("a card-form submit is sensitive even as a CSS selector", async () => {
@@ -505,7 +518,7 @@ describe("a selector target", () => {
 
   test("a stale field stops the entire form before asking about a resolved password field", async () => {
     const backend = await browser()
-    state.selector = { count: 1, reason: "password field" }
+    state.selector = { count: 1, input: password }
     const fields = [
       { target: "#password", name: "Password", type: "textbox", value: "fixture" },
       { target: "f2e7", name: "Name", type: "textbox", value: "test" },
@@ -516,7 +529,7 @@ describe("a selector target", () => {
 
   test("a resolved password field still requires human approval and is checked again after approval", async () => {
     state.pages[0].value = "http://localhost:3000/"
-    state.selector = { count: 1, reason: "password field" }
+    state.selector = { count: 1, input: password }
     const approvals: Permission.AssertInput[] = []
     const host = await boot({
       permission: {
