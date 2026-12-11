@@ -163,9 +163,10 @@ export function oauthConsent(url: string) {
 }
 
 /** Runs inside the page: classifies the element a step acts on. */
-function inspectElement(el: Element, kind: "fill" | "click") {
+function inspectElement(el: Element, tool: string) {
+  if (!el.isConnected) return null
   const attr = (name: string) => (el.getAttribute(name) || "").toLowerCase()
-  if (kind === "fill") {
+  if (tool === "browser_type" || tool === "browser_fill_form") {
     const type = ((el as HTMLInputElement).type || "").toLowerCase()
     const autocomplete = attr("autocomplete")
     if (type === "password") return "password field"
@@ -173,6 +174,7 @@ function inspectElement(el: Element, kind: "fill" | "click") {
     if (autocomplete.startsWith("cc-")) return "payment field (" + autocomplete + ")"
     return ""
   }
+  if (tool !== "browser_click") return ""
   const card = (node: Element) => {
     const input = node as HTMLInputElement
     if ((node.getAttribute("autocomplete") || "").toLowerCase().startsWith("cc-")) return true
@@ -851,61 +853,39 @@ class PlaywrightBackend implements BrowserBackend {
     else this.pages.delete(session)
   }
 
-  /** The frame a `[ref=…]` snapshot ref lives in, resolved through Playwright's aria-ref engine. */
-  /**
-   * The element a `target` names, resolved the way the MCP resolves it: a snapshot ref (`e12`, `f2e7`) through the
-   * aria-ref engine, anything else as a page selector, where the MCP takes the first match. The gate needs exactly
-   * one element, so an ambiguous or missing target stays unresolved and is treated as sensitive.
-   */
-  private async elementOf(page: Page, target: string) {
+  /** The MCP can take the first selector match. Require exactly one before planning and again before execution. */
+  private async elementOf(page: Page | undefined, target: string) {
+    if (!page) throw BrowserItems.unresolved(target)
     const locator = TARGET_REF.test(target) ? page.locator(`aria-ref=${target}`) : page.locator(target)
     const count = await locator.count().catch(() => 0)
-    if (count !== 1) return { state: "unresolved" as const }
+    if (count !== 1) throw BrowserItems.unresolved(target)
     const handle = await locator.elementHandle({ timeout: 2_000 }).catch(() => null)
-    if (!handle) return { state: "unresolved" as const }
-    // An iframe target points at the frame element in its parent; the grant belongs to the document it contains.
-    const child = await handle.contentFrame().catch(() => null)
-    const frame = child ?? (await handle.ownerFrame())
-    return { state: "resolved" as const, handle, frame: frame ?? undefined }
+    if (!handle) throw BrowserItems.unresolved(target)
+    return handle
   }
 
   /** The frame a `target` lives in: the child document for an iframe target, otherwise the element's own frame. */
-  private async frameOf(page: Page, ref: string): Promise<Frame | undefined> {
-    const element = await this.elementOf(page, ref)
-    if (element.state !== "resolved") return undefined
-    element.handle.dispose()
-    return element.frame
+  private async frameOf(page: Page | undefined, ref: string) {
+    const handle = await this.elementOf(page, ref)
+    const child = await handle.contentFrame().catch(() => null)
+    const frame = child ?? (await handle.ownerFrame().catch(() => null))
+    await handle.dispose()
+    if (!frame) throw BrowserItems.unresolved(ref)
+    return frame
   }
 
-  private async inspect(page: Page, ref: string, kind: "fill" | "click"): Promise<string> {
-    const element = await this.elementOf(page, ref)
-    // A target the backend cannot resolve to one element is refused, not skipped: it may be the field the gate wants.
-    if (element.state !== "resolved") return "unresolved target"
-    const reason = await element.handle.evaluate(inspectElement, kind).catch(() => "")
-    element.handle.dispose()
-    return typeof reason === "string" && reason !== "" ? reason : ""
-  }
-
-  private async sensitive(session: string, name: string, args: Record<string, unknown>, page: Page): Promise<string[]> {
+  private async sensitive(name: string, args: Record<string, unknown>, page?: Page): Promise<string[]> {
     const reasons: string[] = []
+    for (const ref of BrowserItems.refs(name, args)) {
+      const handle = await this.elementOf(page, ref)
+      const reason = await handle.evaluate(inspectElement, name).catch(() => null)
+      await handle.dispose()
+      if (reason === null) throw BrowserItems.unresolved(ref)
+      if (reason) reasons.push(reason)
+    }
+    if (!page) return reasons
     if (oauthConsent(page.url())) reasons.push("OAuth sign-in page")
     if (name === "browser_file_upload" || name === "browser_drop") reasons.push("file upload")
-    if (name === "browser_type" || name === "browser_click" || name === "browser_fill_form") {
-      const refs: string[] = []
-      if (typeof args.target === "string") refs.push(args.target)
-      if (Array.isArray(args.fields)) {
-        for (const field of args.fields) {
-          if (typeof field === "object" && field !== null && "target" in field && typeof field.target === "string") {
-            refs.push(field.target)
-          }
-        }
-      }
-      const kind = name === "browser_click" ? "click" : "fill"
-      for (const ref of refs) {
-        const reason = await this.inspect(page, ref, kind)
-        if (reason) reasons.push(reason)
-      }
-    }
     // A script and a key press can reach what the element-level check inspects, so they are classified on the page.
     if (name === "browser_evaluate") {
       if (await sensitiveFields(page)) reasons.push("a page script can reach a sensitive field")
@@ -965,14 +945,12 @@ class PlaywrightBackend implements BrowserBackend {
   async plan(name: string, args: Record<string, unknown>, ctx: CallContext): Promise<Item[]> {
     const page = this.current(ctx.session ?? "")
     const elements: BrowserItems.Element[] = []
-    if (page) {
-      for (const ref of BrowserItems.refs(args)) {
-        const frame = await this.frameOf(page, ref)
-        // A frame without an http(s) origin of its own is keyed by its site, so an opaque tab still asks.
-        const origin = frame && (frameOrigin(frame) ?? BrowserPermission.site(frame.url()))
-        if (!frame || !origin) continue
-        elements.push({ ref, origin, frame: frame !== page.mainFrame() })
-      }
+    for (const ref of BrowserItems.refs(name, args)) {
+      const frame = await this.frameOf(page, ref)
+      // A frame without an http(s) origin of its own is keyed by its site, so an opaque tab still asks.
+      const origin = frameOrigin(frame) ?? BrowserPermission.site(frame.url())
+      if (!origin) continue
+      elements.push({ ref, origin, frame: frame !== page?.mainFrame() })
     }
     // The page key is the site, so an `about:blank` or `data:` tab reaches a decision instead of `[]`.
     const key = page && (BrowserPermission.origin(page.url()) ?? BrowserPermission.site(page.url()))
@@ -1002,17 +980,15 @@ class PlaywrightBackend implements BrowserBackend {
 
     // Sensitive steps are classified on the live element, then approved one step at a time. A document without an
     // origin (`about:blank`, a `data:` page) still needs its step approved, keyed by the site it lives in.
-    if (page) {
-      const reasons = await this.sensitive(session, name, args, page)
+    const reasons = await this.sensitive(name, args, page)
+    if (page && reasons.length) {
       const site = BrowserPermission.site(page.url())
-      if (reasons.length) {
-        if (!site) throw new Error("A sensitive step was refused: the page has no URL to bind the approval to.")
-        if (!stepApproved(session, ctx.sensitive ?? [], name, args, site)) {
-          throw new NeedsPermissionError(
-            [{ class: "sensitive", origin: site, reason: reasons.join("; ") }],
-            approveStep(session, name, args, site),
-          )
-        }
+      if (!site) throw new Error("A sensitive step was refused: the page has no URL to bind the approval to.")
+      if (!stepApproved(session, ctx.sensitive ?? [], name, args, site)) {
+        throw new NeedsPermissionError(
+          [{ class: "sensitive", origin: site, reason: reasons.join("; ") }],
+          approveStep(session, name, args, site),
+        )
       }
     }
 
