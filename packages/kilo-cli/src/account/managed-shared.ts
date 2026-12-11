@@ -276,6 +276,7 @@ export interface AccountClient {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    deviceFallback?: boolean,
   ): Promise<PolicyGrant>
   /**
    * Mints an organization policy grant at `/token` from the primary grant, without any browser. The result reuses
