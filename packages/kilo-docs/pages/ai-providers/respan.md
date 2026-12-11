@@ -67,5 +67,6 @@ Then set your default model in your `kilo.json` file:
 ## Tips and Notes
 
 - Respan uses the OpenAI-compatible chat completions API.
+- If Respan is not in the provider list yet, run `kilo models --refresh` to update the provider catalog.
 - The gateway serves more models than the built-in list. To use another one, add its ID under `provider.respan.models` in `kilo.json` and select it in Kilo Code. The [Respan model list](https://platform.respan.ai/platform/models) has every ID.
 - See the [Respan docs](https://www.respan.ai/docs/integrations/gateway/kilo-code) for more on using the gateway with Kilo Code.
