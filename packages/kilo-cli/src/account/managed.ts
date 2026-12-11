@@ -212,9 +212,10 @@ export function createManagedAccount(
         url: value.url,
         instructions:
           value.kind === "device"
-            ? "Open " + value.url + " and enter code: " + value.code
-            : "Open " + value.url + " to sign in to your Kilo account.",
+            ? "Enter code: " + value.code
+            : "Complete sign-in in your browser.",
       })
+
     }
   }
 

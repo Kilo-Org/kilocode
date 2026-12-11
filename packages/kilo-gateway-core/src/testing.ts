@@ -1,3 +1,25 @@
+function deviceAuthCodeResponse(
+  state: {
+    code: string
+    userCode: string | null | undefined
+    verificationUrl: string | undefined
+    expiresIn: number
+    createStatus: number
+  },
+  request: Request,
+) {
+  const displayCode = state.userCode === undefined ? "ABCD-1234" : state.userCode
+  const defaultPath = displayCode === null ? "/device-auth" : `/device-auth?code=${encodeURIComponent(displayCode)}`
+  const body: Record<string, unknown> = {
+    code: state.code,
+    verificationUrl: state.verificationUrl ?? new URL(defaultPath, request.url).href,
+    expiresIn: state.expiresIn,
+  }
+  if (displayCode !== null) body.user_code = displayCode
+  return Response.json(body, { status: state.createStatus })
+}
+
+
 // Local stand-in for the Kilo API. It answers the device auth, profile, models, and defaults routes
 // in the shape of the deployed Gateway and records each request.
 export function fixture() {
@@ -5,6 +27,8 @@ export function fixture() {
     // Milliseconds each response waits before it is sent, to simulate network latency.
     delay: 0,
     createStatus: 200,
+    code: "ABCD-1234",
+    userCode: undefined as string | null | undefined,
     expiresIn: 60,
     verificationUrl: undefined as string | undefined,
     pending: 1,
@@ -290,17 +314,9 @@ export function fixture() {
         ...(organizationID ? { organizationID } : {}),
       })
       if (state.delay > 0) await Bun.sleep(state.delay)
-      if (path === "/api/device-auth/codes") {
-        return Response.json(
-          {
-            code: "ABCD-1234",
-            verificationUrl: state.verificationUrl ?? new URL("/device-auth?code=ABCD-1234", request.url).href,
-            expiresIn: state.expiresIn,
-          },
-          { status: state.createStatus },
-        )
-      }
-      if (path === "/api/device-auth/codes/ABCD-1234") {
+      if (path === "/api/device-auth/codes") return deviceAuthCodeResponse(state, request)
+      if (path === `/api/device-auth/codes/${encodeURIComponent(state.code)}`) {
+
         if (state.hang) return new Promise<Response>(() => {})
         const error = state.pollErrors.shift()
         if (error) return new Response(null, { status: error })

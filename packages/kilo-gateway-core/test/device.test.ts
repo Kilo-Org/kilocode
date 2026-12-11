@@ -23,6 +23,88 @@ test("logs in with the device protocol and selects the backend team", async () =
   ])
 })
 
+test("extracts the display user code without falling back to the poll secret", async () => {
+  const pollSecret = "WSed8HozsCHf4qWuOTd18rq-yIZ9Mo72yPa9sWJ5hEg"
+  using backend = fixture()
+  backend.state.code = pollSecret
+  backend.state.userCode = "NZYC-4FHF"
+  const started = await Effect.runPromise(KiloDevice.start(backend.url))
+  expect(started.code).toBe(pollSecret)
+  expect(started.user_code).toBe("NZYC-4FHF")
+  expect(KiloDevice.userCode(started)).toBe("NZYC-4FHF")
+  expect(await Effect.runPromise(KiloDevice.login(backend.url, started, { intervalMs: 1 }))).toEqual({
+    token: "fixture-token",
+    email: "device@example.test",
+    organizationID: "selected",
+  })
+  expect(backend.requests.filter((item) => item.path === `/api/device-auth/codes/${pollSecret}`)).toHaveLength(2)
+
+  // Falls back to `?code=` in verificationUrl when `user_code` is omitted, null, or blank.
+  expect(
+    KiloDevice.userCode({
+      verificationUrl: "https://app.kilo.ai/device-auth?code=WXYZ-5678",
+    }),
+  ).toBe("WXYZ-5678")
+  expect(
+    KiloDevice.userCode({
+      user_code: null,
+      verificationUrl: "https://app.kilo.ai/device-auth?code=WXYZ-5678",
+    }),
+  ).toBe("WXYZ-5678")
+  expect(
+    KiloDevice.userCode({
+      user_code: "   ",
+      verificationUrl: "https://app.kilo.ai/device-auth?code=WXYZ-5678",
+    }),
+  ).toBe("WXYZ-5678")
+
+  // Never falls back to the poll secret when neither `user_code` nor `?code=` is present.
+  expect(
+    KiloDevice.userCode({
+      user_code: "   ",
+      verificationUrl: "https://app.kilo.ai/device-auth?code=",
+    }),
+  ).toBeUndefined()
+
+  // Rejects control/escape characters, newlines, duplicate query codes, non-HTTP(S) URLs, and 43-char secrets.
+  for (const bad of [
+    { user_code: "\x1b[31mABCD-1234", verificationUrl: "https://app.kilo.ai/device-auth?code=ABCD-1234" },
+    { user_code: "ABCD-1234\nspoof", verificationUrl: "https://app.kilo.ai/device-auth?code=ABCD-1234" },
+    { user_code: pollSecret, verificationUrl: "https://app.kilo.ai/device-auth?code=ABCD-1234" },
+    { verificationUrl: "https://app.kilo.ai/device-auth?code=%1b%5b31mABCD-1234" },
+    { verificationUrl: "https://app.kilo.ai/device-auth?code=ABCD-1234%0aspoof" },
+    { verificationUrl: "https://app.kilo.ai/device-auth?code=ABCD-1234&code=WXYZ-5678" },
+    { verificationUrl: `https://app.kilo.ai/device-auth?code=${pollSecret}` },
+    { verificationUrl: "javascript:alert(1)?code=ABCD-1234" },
+  ]) {
+    expect(KiloDevice.userCode(bad)).toBeUndefined()
+    expect(KiloDevice.instructions(bad)).toBe("Open the link in your browser to authorize.")
+  }
+
+
+  // Accepts an explicit null `user_code` on the wire and falls back to `?code=` in verificationUrl.
+  const nullCodeServer = Bun.serve({
+    port: 0,
+    fetch: () =>
+      Response.json({
+        code: pollSecret,
+        user_code: null,
+        verificationUrl: "https://app.kilo.ai/device-auth?code=NULL-1234",
+        expiresIn: 60,
+      }),
+  })
+  try {
+    const decoded = await Effect.runPromise(KiloDevice.start(nullCodeServer.url.href))
+    expect(decoded.user_code).toBeNull()
+    expect(KiloDevice.userCode(decoded)).toBe("NULL-1234")
+    expect(KiloDevice.instructions(decoded)).toBe("Confirm code matches: NULL-1234")
+  } finally {
+    nullCodeServer.stop(true)
+  }
+})
+
+
+
 test("keeps a preferred team or Personal that the profile allows, and the backend team otherwise", async () => {
   using backend = fixture()
   expect((await login(backend.url, "first")).organizationID).toBe("first")
