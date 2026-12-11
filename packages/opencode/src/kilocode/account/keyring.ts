@@ -1,10 +1,9 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto"
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { realpathSync } from "node:fs"
-import { link, lstat, open, rename, unlink } from "node:fs/promises"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
-import { setTimeout as sleep } from "node:timers/promises"
 import { systemNative, type NativeCredentials } from "./native"
 import { fileCredentials, privateDirectory } from "./file"
+import { withVaultKeyLock } from "./store"
 import { AccountError, type Environment } from "./uts"
 
 export type Keyring = NativeCredentials
@@ -196,10 +195,7 @@ const MAX_SEALED_BYTES = 8 * 1024
 // One key per native store and environment, kept for the process so active sessions make no repeat native calls.
 const vaultKeys = new WeakMap<KeyringFactory, Map<Environment, Buffer>>()
 // Lookups in flight per native store, so concurrent callers in one process share one native read and one lock.
-const loadingKeys = new WeakMap<KeyringFactory, Map<string, Promise<Buffer | undefined>>>()
-// A key write takes well under a second; a lock older than this was left by a process that stopped.
-const STALE_LOCK_MS = 30_000
-const LOCK_WAIT_MS = 10_000
+const loadingKeys = new WeakMap<KeyringFactory, Map<Environment, Promise<Buffer | undefined>>>()
 
 // A record no key can open is as unusable as a missing one, so logout recovers the account instead of failing.
 function vaultError() {
@@ -207,52 +203,6 @@ function vaultError() {
     "The saved Kilo credential cannot be opened; run account logout to recover the account, then sign in again",
     "store_inconsistent",
   )
-}
-
-const same = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino
-
-/**
- * Moves a lock left by a stopped process aside. A rename moves exactly one file, so if another process replaced the
- * stale lock with a live one in between, that live lock is linked back (link never overwrites) before removal.
- */
-async function breakStaleLock(path: string, stale: { dev: number; ino: number }) {
-  const aside = path + ".stale." + randomUUID()
-  if (!(await rename(path, aside).then(() => true, () => false))) return
-  const moved = await lstat(aside).catch(() => undefined)
-  if (moved && !same(moved, stale)) await link(aside, path).catch(() => undefined)
-  await unlink(aside).catch(() => undefined)
-}
-
-/** Holds `<vault>/.key.lock` so only one process creates the vault key; native writes may overwrite each other. */
-async function keyLock(vault: string) {
-  await privateDirectory(vault)
-  const path = join(vault, ".key.lock")
-  const deadline = Date.now() + LOCK_WAIT_MS
-  for (;;) {
-    if (Date.now() > deadline)
-      throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
-    try {
-      // "wx" is O_CREAT | O_EXCL, which never follows a symlink at the lock path.
-      const fd = await open(path, "wx", 0o600)
-      const owned = await fd.stat().finally(() => fd.close())
-      return {
-        async owned() {
-          const current = await lstat(path).catch(() => undefined)
-          return Boolean(current && same(current, owned))
-        },
-        // Only this process's own lock file is removed, never one another process created after it.
-        async release() {
-          const current = await lstat(path).catch(() => undefined)
-          if (current && same(current, owned)) await unlink(path).catch(() => undefined)
-        },
-      }
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-      const held = await lstat(path).catch(() => undefined)
-      if (held && Date.now() - held.mtimeMs > STALE_LOCK_MS) await breakStaleLock(path, held)
-      else await sleep(50)
-    }
-  }
 }
 
 function seal(value: string, key: Buffer, aad: Buffer) {
@@ -279,33 +229,27 @@ function unseal(sealed: string, key: Buffer, aad: Buffer) {
  * Envelope custody over a native credential store. One fixed AES-256-GCM key per environment rests in the native
  * store under the `vault-key` handle and is never replaced; each record rests sealed in `<dir>/vault/<env>-<handle>.enc`.
  * Handle rotation, sign-in, and organization changes then write only owner-only files, so the OS approves one item
- * once. A record written before the vault existed is read from its native item once and sealed beside it; clearing
- * a handle removes both.
+ * once. A record written before the vault existed is read from its native item until the next write seals into the
+ * vault; clearing a handle removes both.
  */
 export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFactory {
   const vault = join(dir, "vault")
   const files = fileCredentials(vault, { name: (env, handle) => `${env}-${handle}.enc`, max: MAX_SEALED_BYTES })
   const cache = vaultKeys.get(native) ?? new Map<Environment, Buffer>()
   vaultKeys.set(native, cache)
-  const loading = loadingKeys.get(native) ?? new Map<string, Promise<Buffer | undefined>>()
+  const loading = loadingKeys.get(native) ?? new Map<Environment, Promise<Buffer | undefined>>()
   loadingKeys.set(native, loading)
 
   async function createKey(env: Environment) {
     const item = native(env, VAULT_KEY)
-    const lock = await keyLock(vault)
-    try {
+    return withVaultKeyLock(vault, async () => {
       // Another process may have created the key while this one waited for the lock.
       const stored = await item.read()
       if (stored !== undefined) return stored
-      // Verify the lock was not stolen while waiting on the native read before writing a new key.
-      if (!(await lock.owned()))
-        throw new AccountError("Another Kilo process is creating the account vault key", "account_busy")
       const created = randomBytes(32).toString("base64url")
       await item.write(created)
       return created
-    } finally {
-      await lock.release()
-    }
+    })
   }
 
   async function loadKey(env: Environment, create: boolean) {
@@ -327,16 +271,19 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
     return gate.promise.finally(() => signal.removeEventListener("abort", onAbort))
   }
 
-  async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
+  async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal): Promise<Buffer | undefined> {
     signal?.throwIfAborted()
     const known = cache.get(env)
     if (known) return known
-    // A read joins any in-flight create for the same env so mixed concurrent callers share one lookup.
-    const createSlot = env + ":create"
-    const existing = create ? loading.get(createSlot) : (loading.get(createSlot) ?? loading.get(env))
-    const slot = create ? createSlot : env
-    const pending = existing ?? loadKey(env, create).finally(() => loading.delete(slot))
-    if (!existing) loading.set(slot, pending)
+    const existing = loading.get(env)
+    if (existing) {
+      const key = await raceAbort(existing, signal)
+      signal?.throwIfAborted()
+      if (key || !create) return key
+      return vaultKey(env, true, signal)
+    }
+    const pending = loadKey(env, create).finally(() => loading.delete(env))
+    loading.set(env, pending)
     const key = await raceAbort(pending, signal)
     signal?.throwIfAborted()
     return key
@@ -355,13 +302,8 @@ export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFac
       async read(signal) {
         const sealed = await files(env, handle).read(signal)
         if (sealed === undefined) {
-          const legacy = await native(env, handle).read(signal)
-          // Sealing only spares later native reads; if it fails, the native item keeps serving this handle.
-          if (legacy !== undefined)
-            await store(env, handle, legacy, aad, signal).catch((error: unknown) => {
-              if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error
-            })
-          return legacy
+          // Legacy pre-vault native records are read as-is; the next write seals into the vault under the account lock.
+          return native(env, handle).read(signal)
         }
         // Without its key a sealed record can never be opened again, so it reads as missing.
         const key = await vaultKey(env, false, signal)
