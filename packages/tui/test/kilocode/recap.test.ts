@@ -150,10 +150,11 @@ describe("TUI recap tracker and store", () => {
 
     const checking = store.check("ses_1")
     store.forget("ses_1")
-    store.set("ses_1", ready("ses_1", "Late SSE recap"))
-    expect(store.get("ses_1")).toBeUndefined()
     release?.(ready("ses_1", "Late check result"))
     await checking
+    expect(store.get("ses_1")).toBeUndefined()
+    // An SSE update after leaving is not adopted either.
+    store.set("ses_1", ready("ses_1", "Late SSE recap"))
     expect(store.get("ses_1")).toBeUndefined()
   })
 

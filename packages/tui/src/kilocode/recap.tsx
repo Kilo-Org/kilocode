@@ -37,7 +37,9 @@ export function createRecapStore(input: {
 }) {
   const [items, setItems] = createSignal<ReadonlyMap<string, State>>(new Map())
   const versions = new Map<string, number>()
-  const checking = new Map<string, number>()
+  // One ticket per running check, so a check that settles after `forget` cannot clear a newer check's marker.
+  const checking = new Map<string, Set<number>>()
+  let tickets = 0
 
   const location = (sessionID: string): Location => {
     const directory = input.stored(sessionID)
@@ -77,7 +79,10 @@ export function createRecapStore(input: {
 
   const check = (sessionID: string) => {
     const start = version(sessionID)
-    checking.set(sessionID, (checking.get(sessionID) ?? 0) + 1)
+    const running: Set<number> = checking.get(sessionID) ?? new Set()
+    const ticket = ++tickets
+    running.add(ticket)
+    checking.set(sessionID, running)
     return input
       .check(sessionID, location(sessionID))
       .then(
@@ -87,9 +92,8 @@ export function createRecapStore(input: {
         () => undefined,
       )
       .finally(() => {
-        const count = (checking.get(sessionID) ?? 1) - 1
-        if (count > 0) checking.set(sessionID, count)
-        else checking.delete(sessionID)
+        running.delete(ticket)
+        if (running.size === 0 && checking.get(sessionID) === running) checking.delete(sessionID)
       })
   }
 

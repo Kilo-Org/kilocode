@@ -29,9 +29,15 @@ export function createRecap(input: {
 
   const [state, setState] = createSignal<RecapState>()
 
-  let version = 0
+  // Versions are per session, so leaving one session cannot invalidate another's load or check.
+  const versions = new Map<string, number>()
   let pendingCheck: string | undefined
-  const checking = new Set<string>()
+  // One ticket per running check, so a check that settles after leaving cannot clear a newer check's marker.
+  const checking = new Map<string, Set<number>>()
+  let tickets = 0
+
+  const version = (id: string) => versions.get(id) ?? 0
+  const bump = (id: string) => versions.set(id, version(id) + 1)
 
   const hasDraft = () => promptDrafts.get(input.draftKey()).trim().length > 0
   const visible = () => !input.readOnly?.() && vscode.active() && viewActive()
@@ -50,15 +56,15 @@ export function createRecap(input: {
   }
 
   const load = (id: string) => {
-    const start = version
+    const start = version(id)
     void readListed({
       api: v2.api,
       directory: v2.directory,
-      active: () => input.session() === id && version === start,
+      active: () => input.session() === id && version(id) === start,
       read: () => rpc.get({ sessionID: id }, { location }),
     }).then(
       (next) => {
-        if (input.session() === id && version === start) accept(visibleRecap(next), false)
+        if (input.session() === id && version(id) === start) accept(visibleRecap(next), false)
       },
       () => undefined,
     )
@@ -70,21 +76,27 @@ export function createRecap(input: {
       seen(id)
       return
     }
-    const start = version
-    checking.add(id)
+    const start = version(id)
+    const running: Set<number> = checking.get(id) ?? new Set()
+    const ticket = ++tickets
+    running.add(ticket)
+    checking.set(id, running)
     void readListed({
       api: v2.api,
       directory: v2.directory,
-      active: () => input.session() === id && version === start,
+      active: () => input.session() === id && version(id) === start,
       read: () => rpc.check({ sessionID: id }, { location }),
     })
       .then(
         (next) => {
-          if (next && input.session() === id && version === start) accept(visibleRecap(next), true)
+          if (next && input.session() === id && version(id) === start) accept(visibleRecap(next), true)
         },
         () => undefined,
       )
-      .finally(() => checking.delete(id))
+      .finally(() => {
+        running.delete(ticket)
+        if (running.size === 0 && checking.get(id) === running) checking.delete(id)
+      })
   }
 
   const tracker = createPresenceTracker({
@@ -99,8 +111,10 @@ export function createRecap(input: {
     // Leaving the session ends its return: drop an automatic recap and invalidate checks still in flight.
     onLeave: (sessionID) => {
       seen(sessionID)
-      if (state()?.source === "manual") return
-      version++
+      // A session switch bumps the old session's version and clears state itself; only a leave of the session still on
+      // screen may drop its automatic recap.
+      if (sessionID !== input.session() || state()?.source === "manual") return
+      bump(sessionID)
       checking.delete(sessionID)
       setState(undefined)
     },
@@ -119,7 +133,7 @@ export function createRecap(input: {
   onCleanup(
     rpc.events.on("updated", (event) => {
       if (event.data.sessionID !== input.session()) return
-      version++
+      bump(event.data.sessionID)
       accept(visibleRecap(event.data.recap), checking.has(event.data.sessionID))
     }),
   )
@@ -127,7 +141,7 @@ export function createRecap(input: {
     v2.data.on("config.updated", () => {
       const id = input.session()
       if (!id || v2.connection.status() !== "connected") return
-      version++
+      bump(id)
       load(id)
     }),
   )
@@ -135,7 +149,7 @@ export function createRecap(input: {
   createEffect(
     on([input.session, v2.connection.status] as const, ([id, status], previous) => {
       if (id !== previous?.[0]) {
-        version++
+        if (previous?.[0]) bump(previous[0])
         setState(undefined)
       }
       if (!id || status !== "connected") return
@@ -154,7 +168,7 @@ export function createRecap(input: {
   const dismiss = () => {
     const id = input.session()
     if (!id) return
-    version++
+    bump(id)
     setState(undefined)
     void rpc.dismiss({ sessionID: id }, { location }).catch(() => undefined)
   }

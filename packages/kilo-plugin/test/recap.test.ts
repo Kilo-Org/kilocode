@@ -410,5 +410,6 @@ it.live("enforces guards, deduplicates by cursor, handles dismiss, /recap comman
     yield* bus.publish(SessionEvent.Deleted, { sessionID })
     yield* Effect.sleep("50 millis")
     expect(yield* store.get(`seen:${sessionID}`)).toBeUndefined()
+    expect(yield* store.get(`recap:${sessionID}`)).toBeUndefined()
   }),
 )

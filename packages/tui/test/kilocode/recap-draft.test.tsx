@@ -50,12 +50,16 @@ test("opening a session does not restore a saved automatic recap", async () => {
   const sessionID = "ses_recap_saved"
   const recap = { sessionID, status: "ready", source: "auto", text: "Automatic recap", updatedAt: 1 }
   let checks = 0
+  let gets = 0
   await using app = await createAppFixture({
     args: { sessionID },
     fetch(url) {
       if (url.pathname === `/api/session/${sessionID}`) return json({ data: session(sessionID) })
       if (url.pathname.endsWith("/message") || url.pathname.endsWith("/inbox")) return json({ data: [], cursor: {} })
-      if (url.pathname === "/api/rpc/kilocode.recap/get") return json({ output: recap })
+      if (url.pathname === "/api/rpc/kilocode.recap/get") {
+        gets++
+        return json({ output: recap })
+      }
       if (url.pathname === "/api/rpc/kilocode.recap/seen") return json({ output: {} })
       if (url.pathname === "/api/rpc/kilocode.recap/check") {
         checks++
@@ -64,8 +68,8 @@ test("opening a session does not restore a saved automatic recap", async () => {
     },
   })
   await app.ready
-  // The open counts as a return, so it checks; the server decides whether the session sat unseen long enough.
-  await app.waitForFrame(() => !!app.renderer.currentFocusedEditor && checks === 1)
+  // The open counts as a return, so it checks, and the stored recap is read; the server's answer decides both.
+  await app.waitForFrame(() => !!app.renderer.currentFocusedEditor && checks >= 1 && gets >= 1)
   expect(app.captureCharFrame()).not.toContain(recap.text)
 })
 
@@ -93,7 +97,9 @@ test.each(["draft text", ""])("opening a session checks for a recap only without
       },
     })
     await app.ready
-    const frame = await app.waitForFrame((frame) => frame.includes(draft || recap.text))
+    const frame = await app.waitForFrame(
+      (frame) => frame.includes(draft || recap.text) && (checks > 0 || seen > 0),
+    )
     expect(app.renderer.currentFocusedEditor?.plainText).toBe(draft)
     expect(checks).toBe(draft ? 0 : 1)
     if (draft) {

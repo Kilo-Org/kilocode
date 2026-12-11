@@ -226,13 +226,20 @@ export const Plugin = define({
       })
     })
 
+    /** A recap belongs to a root session that exists and is not archived or rewound. */
+    const eligible = Effect.fn("KiloRecapPlugin.eligible")(function* (sessionID: Session.ID) {
+      const session = yield* ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
+      if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
+        return undefined
+      return session
+    })
+
     const checkAuto = Effect.fn("KiloRecapPlugin.checkAuto")(function* (input: KiloRecapRpc.CheckInput) {
       const settings = yield* readSettings()
       if (!settings.enabled) return null
 
-      const session = yield* ctx.session.get({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => undefined))
-      if (!session || session.parentID !== undefined || session.time.archived !== undefined || session.revert !== undefined)
-        return null
+      const session = yield* eligible(input.sessionID)
+      if (!session) return null
 
       // Away time counts from when any client last had the session on screen. Sessions never viewed since this was
       // tracked fall back to idle time. The away threshold is the cheapest guard and the one most returns fail, so it
@@ -278,11 +285,10 @@ export const Plugin = define({
         check: (input) => checkAuto(input),
         seen: (input) =>
           Effect.gen(function* () {
-            // Only a root session that still exists can earn a recap, so a stale or foreign ID must not leave a key.
-            const session = yield* ctx.session
-              .get({ sessionID: input.sessionID })
-              .pipe(Effect.orElseSucceed(() => undefined))
-            if (!session || session.parentID !== undefined) return {}
+            // Only a session that could earn a recap may record a last-seen time, so a stale, foreign or ineligible ID
+            // cannot write a key that later suppresses a recap.
+            if (!(yield* readSettings()).enabled) return {}
+            if (!(yield* eligible(input.sessionID))) return {}
             yield* markSeen(input.sessionID)
             return {}
           }),
@@ -318,13 +324,22 @@ export const Plugin = define({
           const sessionID = event.data.sessionID
           if (event.type === "session.deleted") {
             return FiberMap.remove(jobs, sessionID).pipe(
+              // Each removal is isolated so one failure cannot skip the other key.
               Effect.andThen(
                 Effect.all(
-                  [ctx.storage.remove(PREFIX + sessionID), ctx.storage.remove(SEEN + sessionID)],
+                  [PREFIX, SEEN].map((prefix) =>
+                    ctx.storage.remove(prefix + sessionID).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("failed to clear a deleted session recap", { sessionID, prefix, cause }),
+                      ),
+                    ),
+                  ),
                   { discard: true },
                 ),
               ),
-              Effect.catchCause((cause) => Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause })),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to clear a deleted session recap", { sessionID, cause }),
+              ),
             )
           }
           return FiberMap.remove(jobs, sessionID).pipe(
