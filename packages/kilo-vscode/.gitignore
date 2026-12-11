@@ -2,3 +2,4 @@ dist/
 out/
 .kilo-dev/
 bin/
+.review-graph-notice-render-*.mjs

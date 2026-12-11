@@ -1,7 +1,8 @@
 export * as SubagentReport from "./subagent-report.js"
 
 import { Automation } from "@opencode/schema/automation"
-import { Effect, Result } from "effect"
+import { makeGlobalNode } from "@opencode/util/effect/app-node" // kilocode_change(review) seam - host-defined quiet child policy
+import { Context, Effect, Layer, Result } from "effect" // kilocode_change(review) seam - host-defined quiet child policy
 import type { Job } from "../../job.js"
 import { SessionBackground } from "../background.js"
 import { SessionInbox } from "../inbox.js"
@@ -26,7 +27,17 @@ export type Deps = {
   readonly inbox: Inbox
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
   readonly draining: Effect.Effect<ReadonlySet<SessionSchema.ID>>
+  readonly isQuiet?: (sessionID: SessionSchema.ID) => boolean // kilocode_change(review) seam - host-defined quiet child policy
 }
+
+// kilocode_change start - review seam: host policy can mark harness-coordinated child sessions as quiet
+/** Optional host policy marking child sessions that finish quietly without waking their parent. */
+export class Policy extends Context.Service<
+  Policy,
+  { readonly isQuiet?: (sessionID: SessionSchema.ID) => boolean }
+>()("@opencode/SubagentReport/Policy") {}
+export const policyNode = makeGlobalNode({ service: Policy, layer: Layer.succeed(Policy, {}), deps: [] })
+// kilocode_change end
 
 /** Narrow inbox admission so delivery does not depend on the full lifecycle service shape. */
 export type Inbox = {
@@ -137,7 +148,7 @@ export const make = (deps: Deps) => {
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     const initial = yield* deps.store.get(sessionID)
     // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    if ((!initial?.parentID || Automation.isRunSession(sessionID) || deps.isQuiet?.(sessionID)) && jobState.mode === "none") { // kilocode_change(review) seam - host-defined quiet child policy
       return {
         commit: () => deps.store.release(sessionID),
         deliver: Effect.void,

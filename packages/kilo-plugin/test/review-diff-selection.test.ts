@@ -107,10 +107,10 @@ describe("review diff selection", () => {
         yield* KiloReview.Plugin.effect(context)
         const sessionID = Session.ID.make("ses_review_diff")
         for (const [text, target] of [
-          ["staged", "staged"],
-          ["unpushed", "unpushed"],
-          ["abc1234", "commit"],
-          ["123", "pull-request"],
+          ["--staged", "staged"],
+          ["--unpushed", "unpushed"],
+          ["--commit abc1234", "commit"],
+          ["--pr 123", "pull-request"],
         ]) {
           yield* command.execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text } } })
           expect(calls.splice(0)).toEqual([])
@@ -118,24 +118,24 @@ describe("review diff selection", () => {
         }
         yield* command.execute({
           name: "review",
-          invocation: { sessionID, delivery: "steer", prompt: { text: "uncommitted" } },
+          invocation: { sessionID, delivery: "steer", prompt: { text: "--uncommitted" } },
         })
         expect(calls.splice(0)).toEqual(["status", "working:"])
         expect(prompts.at(-1)).toContain("working patch")
         yield* command.execute({
           name: "review",
-          invocation: { sessionID, delivery: "steer", prompt: { text: "branch main" } },
+          invocation: { sessionID, delivery: "steer", prompt: { text: "--branch --base main" } },
         })
         expect(calls.splice(0)).toEqual(["branch:main"])
         expect(prompts.at(-1)).toContain("working patch")
         yield* command.execute({
           name: "review",
-          invocation: { sessionID, delivery: "steer", prompt: { text: "branch" } },
+          invocation: { sessionID, delivery: "steer", prompt: { text: "--branch" } },
         })
         expect(calls.splice(0)).toEqual(["base", "branch:main"])
         yield* command.execute({
           name: "review",
-          invocation: { sessionID, delivery: "steer", prompt: { text: "worktree" } },
+          invocation: { sessionID, delivery: "steer", prompt: { text: "--worktree" } },
         })
         expect(calls.splice(0)).toEqual(["branch:origin/main"])
         expect(prompts.at(-1)).toContain("target: worktree")
@@ -149,7 +149,7 @@ describe("review diff selection", () => {
         expect(calls.splice(0)).toEqual(["status", "base", "branch:main"])
         expect(prompts.at(-1)).toContain("target: commit\ncommit: HEAD")
         const error = yield* command
-          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "branch main" } } })
+          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "--base main" } } })
           .pipe(Effect.flip)
         expect(calls.splice(0)).toEqual(["branch:main"])
         expect(String(error)).toContain("no common history")
@@ -160,7 +160,7 @@ describe("review diff selection", () => {
         expect(prompts.at(-1)).not.toContain("working patch")
         dirty = false
         const empty = yield* command
-          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "uncommitted" } } })
+          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "--uncommitted" } } })
           .pipe(Effect.flip)
         expect(calls.splice(0)).toEqual(["status"])
         expect(String(empty)).toContain("No changes to review")
@@ -169,7 +169,7 @@ describe("review diff selection", () => {
         expect(calls.splice(0)).toEqual(["status"])
         expect(prompts.at(-1)).toContain("target: commit\ncommit: HEAD")
         const detached = yield* command
-          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "branch main" } } })
+          .execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "--base main" } } })
           .pipe(Effect.flip)
         expect(calls.splice(0)).toEqual([])
         expect(String(detached)).toContain("detached")

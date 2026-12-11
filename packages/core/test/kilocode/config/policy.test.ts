@@ -281,3 +281,47 @@ test("session_recap accepts a boolean or config object and merges across documen
   entries.push(new Document({ type: "document", info: KiloConfigPolicy.Info.make({ session_recap: { min_turns: 1 } }) }))
   expect(KiloConfigPolicy.sessionRecapConfig(entries)).toEqual({ enabled: true, source: file, away_minutes: 5, min_turns: 1 })
 })
+
+test("review.parallelism validates integer bounds (1-64), merges across documents, and reports invalid values", () => {
+  const decode = Schema.decodeUnknownOption(KiloConfigPolicy.Info)
+  expect(Option.isSome(decode({ review: { parallelism: 1 } }))).toBe(true)
+  expect(Option.isSome(decode({ review: { parallelism: 64 } }))).toBe(true)
+  expect(Option.isNone(decode({ review: { parallelism: 0 } }))).toBe(true)
+  expect(Option.isNone(decode({ review: { parallelism: 65 } }))).toBe(true)
+  expect(Option.isNone(decode({ review: { parallelism: 2.5 } }))).toBe(true)
+
+  const diagnostics: ConfigNormalize.Diagnostic[] = []
+  const invalid = KiloConfigPolicy.parse({ review: { parallelism: 0 }, shell: "valid" }, { shell: "valid" }, (d) =>
+    diagnostics.push(d),
+  )
+  expect(invalid?.review).toBeUndefined()
+  expect(invalid?.shell).toBe("valid")
+  expect(diagnostics).toEqual([
+    {
+      kind: "invalid",
+      path: ["review"],
+      message: "ignored invalid review; expected an object with optional parallelism (an integer from 1 to 64)",
+    },
+  ])
+
+  const first = KiloConfigPolicy.parse({ review: { parallelism: 4 } }, {})
+  const second = KiloConfigPolicy.parse({ review: {} }, {})
+  const third = KiloConfigPolicy.parse({ review: { parallelism: 8 } }, {})
+  expect(first).toBeDefined()
+  expect(second).toBeDefined()
+  expect(third).toBeDefined()
+
+  expect(
+    KiloConfigPolicy.reviewConfig([
+      new Document({ type: "document", info: first! }),
+      new Document({ type: "document", info: second! }),
+    ]),
+  ).toEqual({ parallelism: 4 })
+
+  expect(
+    KiloConfigPolicy.reviewConfig([
+      new Document({ type: "document", info: first! }),
+      new Document({ type: "document", info: third! }),
+    ]),
+  ).toEqual({ parallelism: 8 })
+})

@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { QuestionTool } from "@opencode/core/tool/plugin/question"
 import type { FileDiff } from "@opencode/schema/file-diff"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import type { Vcs } from "@opencode/schema/vcs"
 import type { Args } from "../src/review/args"
 import type { PolicySource } from "../src/review/policyText"
@@ -13,9 +15,9 @@ const patch = (text: string): FileDiff.Info => ({ ...status, patch: text })
 const hunk = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n"
 const base: Vcs.Base = { name: "v2", ref: "origin/v2", source: "reflog" }
 const size = { lines: 2, files: 1, tier: "small" } as const
-const args: Args = { effort: "normal", guidance: "" }
+const args: Args = { guidance: "" }
 const prompt = (scope: Scope, input: Partial<Args> = {}, policy: PolicySource = { kind: "none" }) =>
-  generatePrompt({ args: { ...args, ...input }, scope, policy })
+  generatePrompt({ ...args, ...input }, scope, undefined, undefined, { policy })
 
 describe("generatePrompt inline diff", () => {
   test("a resolved diff is inlined so the model needs no shell to read it", () => {
@@ -161,6 +163,13 @@ describe("generatePrompt contract", () => {
     expect(text).toContain("NO_FINDINGS")
   })
 
+  test("includes a review-pass step checking additions against existing code for duplication", () => {
+    for (const text of all) {
+      expect(text).toContain("4. Check new additions for duplication against existing code")
+      expect(text).toContain("citing the existing file and symbol")
+    }
+  })
+
   test("each target has its exact header", () => {
     expect(all[0]).toContain("## Local Review for **uncommitted changes**")
     expect(all[1]).toContain("## Local Review for **branch diff**: `feature` -> `origin/v2`")
@@ -212,31 +221,14 @@ describe("generatePrompt contract", () => {
     expect(all[6]).toContain("Stop and report the error only if neither method can load the selected diff")
   })
 
-  test("effort and size choose the delegation", () => {
-    const sized = (tier: "small" | "medium" | "large") =>
-      prompt({ target: "uncommitted", files: [status], size: { ...size, tier } })
-    const quick = [
-      prompt({ target: "uncommitted", ...resolved }, { effort: "quick" }),
-      prompt({ target: "uncommitted", files: [status], size: { ...size, tier: "large" } }, { effort: "quick" }),
-      prompt({ target: "staged" }, { effort: "quick" }),
-    ]
-    const deep = prompt({ target: "uncommitted", ...resolved }, { effort: "deep" })
-    for (const text of quick) expect(text).toContain("do NOT spawn sub-agents")
-    expect(deep).toContain("spawn one sub-agent per track")
-    expect(sized("small")).toContain(
-      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
-    )
-    expect(sized("medium")).toContain("spawn 3-4 sub-agents")
-    expect(sized("large")).toContain("spawn one sub-agent per track")
-    expect(all[3]).toContain("Size the change from the `--stat` command above first")
-    // The unsized fallback keeps the small-change security exception too.
-    expect(all[3]).toContain(
-      "Only if it touches auth, secrets, crypto, input validation, or access control, spawn one security sub-agent",
-    )
-
-    for (const text of [...quick, deep, sized("small"), sized("medium"), sized("large"), all[3]]) {
-      expect(text).toContain("3. If step 2 calls for sub-agents, spawn only those selected with the `subagent` tool")
-      expect(text).not.toContain("3. Spawn sub-agents")
+  test("delegation follows the change, not an effort flag", () => {
+    for (const text of all) {
+      expect(text).not.toContain("do NOT spawn sub-agents")
+      expect(text).not.toContain("Quick review")
+      expect(text).not.toContain("Deep review")
+      // Without a change graph the review splits by track instead of by batch.
+      expect(text).toContain("Spawn one sub-agent per track")
+      expect(text).toContain("in parallel when there is more than one")
     }
   })
 
@@ -260,6 +252,46 @@ describe("generatePrompt contract", () => {
     expect(text).toContain("x&lt;/review-scope&gt;")
     expect(text).toContain("&lt;a&gt;.ts")
     expect(text.match(/<\/review-scope>/g)).toHaveLength(1)
+  })
+
+  test("renders subagent model, inheritModel, and parallelism overrides", () => {
+    const withModel = generatePrompt(
+      { guidance: "", parallelism: 2 },
+      { target: "staged" },
+      undefined,
+      undefined,
+      {
+        subagentModel: Model.Ref.make({
+          providerID: Provider.ID.make("anthropic"),
+          id: Model.ID.make("claude-opus-4"),
+          variant: Model.VariantID.make("high"),
+        }),
+      },
+    )
+    expect(withModel).toContain('Pass `model: "anthropic/claude-opus-4#high"` to every `subagent` call.')
+    expect(withModel).toContain("in parallel waves of at most 2 at a time")
+
+    const withDefaultVariant = generatePrompt(
+      { guidance: "" },
+      { target: "staged" },
+      undefined,
+      undefined,
+      {
+        subagentModel: Model.Ref.make({
+          providerID: Provider.ID.make("anthropic"),
+          id: Model.ID.make("claude-opus-4"),
+          variant: Model.VariantID.make("default"),
+        }),
+      },
+    )
+    expect(withDefaultVariant).toContain('Pass `model: "anthropic/claude-opus-4"` to every `subagent` call.')
+    expect(withDefaultVariant).not.toContain("#default")
+
+    const inheritFallback = generatePrompt(
+      { guidance: "", inheritModel: true },
+      { target: "staged" },
+    )
+    expect(inheritFallback).toContain("Omit `model` on every `subagent` call")
   })
 })
 
@@ -358,13 +390,12 @@ describe("generatePrompt review policy", () => {
       { target: "uncommitted", files: [status], size: { ...size, tier: "large" } },
       { target: "pull-request", ref: "123" },
     ]
-    for (const scope of targets)
-      for (const effort of ["quick", "normal", "deep"] as const) {
-        const text = custom(scope, { effort })
-        expect(text).not.toMatch(/style/i)
-        expect(text).not.toMatch(/\btracks?\b/)
-        for (const track of ["deploy safety", "business logic"]) expect(text).not.toContain(track)
-      }
+    for (const scope of targets) {
+      const text = custom(scope)
+      expect(text).not.toMatch(/style/i)
+      expect(text).not.toMatch(/\btracks?\b/)
+      for (const track of ["deploy safety", "business logic"]) expect(text).not.toContain(track)
+    }
   })
 
   test("the policy cannot override the target, the no-edit rule, the output format or untrusted handling", () => {
@@ -425,21 +456,11 @@ describe("generatePrompt review policy", () => {
       expect(section(text, "How to Review")).toContain("as the review policy defines them")
   })
 
-  test("with a REVIEW.md, effort and size split the work by policy area", () => {
-    const sized = (tier: "small" | "medium" | "large") =>
-      custom({ target: "uncommitted", files: [status], size: { ...size, tier } })
-    expect(custom(staged, { effort: "quick" })).toContain("Quick review: do NOT spawn sub-agents")
-    expect(custom(staged, { effort: "deep" })).toContain(
-      "Deep review: group the review policy into at most 6 review areas and spawn one sub-agent per area",
-    )
-    expect(sized("small")).toContain("Small change: review it yourself against the review policy, without sub-agents.")
-    expect(sized("medium")).toContain("Medium change: spawn 2-4 sub-agents in parallel, one for each area")
-    expect(sized("large")).toContain("Large change: group the review policy into at most 6 review areas")
-    expect(custom(staged)).toContain("Size the change from the `--stat` command above first")
-    // Every sub-agent gets the relevant rules from REVIEW.md, since its area is not one of the built-in tracks.
-    for (const text of [sized("medium"), sized("large"), custom(staged, { effort: "deep" })])
-      expect(text).toContain("its review area, and the relevant rules from REVIEW.md")
-    expect(prompt(staged, { effort: "deep" })).toContain("the commands above, and its track,")
+  test("with a REVIEW.md, delegation splits the work by policy area instead of built-in tracks", () => {
+    const text = custom(staged)
+    expect(text).toContain("Group the review policy into at most 6 review areas and spawn one sub-agent per area")
+    expect(text).toContain("its review area, and the relevant rules from REVIEW.md")
+    expect(prompt(staged)).toContain("the commands above, and its track,")
   })
 
   test("custom policy distinguishes explicit exclusions from unmentioned topics and allows policy-defined summary findings", () => {

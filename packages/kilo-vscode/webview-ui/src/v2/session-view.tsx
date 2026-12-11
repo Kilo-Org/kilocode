@@ -58,6 +58,7 @@ import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
 import { createGoal } from "./goal"
+import { createReviewStatus } from "./review-status"
 import { createPending } from "./pending"
 import { promptInterrupt, type SendMode } from "./pending-actions"
 import { mergeCatalog, type SlashEntry } from "./slash"
@@ -316,6 +317,7 @@ export function SessionView(props: {
   })
   const working = createWorking(session)
   const goal = createGoal(session, (id) => selection.commit(id, selection.draft(id)))
+  const review = createReviewStatus(session)
   const recap = createRecap({ session, draftKey, readOnly: () => !!props.readOnly })
   const btw = createBtw({ session })
   // Subagent jobs feed the dock's agent stack and the stop and "continue in background" actions of subagent cards. A
@@ -347,6 +349,7 @@ export function SessionView(props: {
     const id = session()
     return (
       running() ||
+      review.active() ||
       reverts.busy(id) ||
       working.submitting() ||
       dockBlocked() ||
@@ -607,10 +610,15 @@ export function SessionView(props: {
   }
 
   // The goal plugin pauses an active goal when the user interrupts its run. Between runs, for example while it waits on
-  // background work, there is no run to interrupt, so Stop pauses the goal itself.
+  // background work, there is no run to interrupt, so Stop pauses the goal itself. An in-progress review runs outside
+  // the parent session's LLM loop while preparing or fanning out waves, so Stop cancels it through the review RPC.
   const stop = () => {
     const id = session()
     if (!id) return
+    if (review.active()) {
+      review.cancel()
+      if (!running() && !working.submitting()) return
+    }
     if (!running() && !working.submitting() && goal.active()) return goal.control("pause")
     void v2.api.session.interrupt({ sessionID: id }).catch(v2.report)
   }
@@ -622,7 +630,7 @@ export function SessionView(props: {
     const handler = (event: KeyboardEvent) => {
       if (!viewActive() || props.readOnly) return
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
-      if (!running() && !working.submitting() && !goal.active()) return
+      if (!running() && !working.submitting() && !goal.active() && !review.active()) return
       event.preventDefault()
       stop()
     }
@@ -719,8 +727,8 @@ export function SessionView(props: {
                   <PromptInput
                     draftKey={key}
                     session={session()}
-                    // An active goal keeps working between its runs, so the composer offers Stop as main did.
-                    running={running() || goal.active()}
+                    // An active goal or in-progress review keeps working outside the parent LLM loop, so offer Stop.
+                    running={running() || goal.active() || review.active()}
                     disabled={v2.connection.status() !== "connected" || !!v2.handshake()}
                     blocked={blocked()}
                     questioning={questioning()}

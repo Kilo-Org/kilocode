@@ -21,7 +21,8 @@
     "./engine": "./src/indexing/index.ts",
     "./file-extensions": "./src/file-extensions.ts",
     "./status": "./src/status.ts",
-    "./kilo-embedder": "./src/indexing/embedders/kilo.ts"
+    "./kilo-embedder": "./src/indexing/embedders/kilo.ts",
+    "./tree-sitter": "./src/tree-sitter/languageParser.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

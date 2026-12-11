@@ -209,7 +209,7 @@ function diverged(target: "branch" | "worktree", input: ScopeInput) {
 }
 
 // Small, medium and large decide how many track reviewers to spawn.
-function size(files: readonly Vcs.FileStatus[]): Size {
+export function size(files: readonly Vcs.FileStatus[]): Size {
   const lines = files.reduce((sum, file) => sum + file.additions + file.deletions, 0)
   const tier = lines < 100 && files.length <= 3 ? "small" : lines > 300 || files.length > 10 ? "large" : "medium"
   return { lines, files: files.length, tier }

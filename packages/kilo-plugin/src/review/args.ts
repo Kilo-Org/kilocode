@@ -1,4 +1,11 @@
-import { Schema } from "effect"
+import util from "node:util"
+import { Model } from "@opencode/schema/model"
+import { Cause, Exit, Schema, SchemaIssue } from "effect"
+import { MAX_REVIEW_PARALLELISM, MIN_REVIEW_PARALLELISM, parseModelRef, parseParallelismFlag } from "./settings"
+
+const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i
+const GITHUB_PR_PATTERN = /^(?:#?[1-9]\d*|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/
+const OTHER_HOST_PR_PATTERN = /^https?:\/\/[^/\s]+\/.+?\/(?:pull|pulls|pull-requests|merge_requests)\/\d+/i
 
 /** The review target a user can name. Absent means the harness infers it from the repository. */
 export const Target = Schema.Union([
@@ -11,64 +18,173 @@ export const Target = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("commit"),
-    ref: Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,40}$/i)).annotate({
+    ref: Schema.String.check(Schema.isPattern(COMMIT_PATTERN)).annotate({
       description: "The commit's 7-40 character hexadecimal hash.",
     }),
   }),
   Schema.Struct({
     kind: Schema.Literal("pull-request"),
     ref: Schema.String.check(
-      Schema.isPattern(/^(?:\d+|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/),
+      Schema.isPattern(/^(?:[1-9]\d*|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/),
     ).annotate({
       description: "The pull request number without `#`, or its GitHub URL.",
     }),
   }),
 ]).annotate({
+  identifier: "KiloReview.Target",
   description:
-    'What to review. Omit it unless the user clearly names one: "uncommitted" is the working tree, "staged" is only the staged changes, "unpushed" is local commits not yet pushed to upstream, "branch" is every change on the current branch since its base, "worktree" is every change in the current Agent Manager worktree against its recorded parent branch, "commit" is one commit, "pull-request" is a GitHub pull request.',
+    'What to review. Omit to infer from repository state: "uncommitted", "staged", "unpushed", "branch", "worktree", "commit", or "pull-request".',
 })
 export type Target = typeof Target.Type
 
-export const Effort = Schema.Literals(["quick", "normal", "deep"]).annotate({
-  description: '"quick" for a fast or light review, "deep" for a thorough one, otherwise "normal".',
-})
-export type Effort = typeof Effort.Type
-
-/** What the user asked of `/review`, read from the text typed after the command. */
+/** Validated arguments for a single `/review` execution. */
 export const Args = Schema.Struct({
   target: Schema.optional(Target),
-  effort: Effort,
+  parallelism: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: MIN_REVIEW_PARALLELISM, maximum: MAX_REVIEW_PARALLELISM })).annotate({
+      description: `Maximum review sub-agents to run in parallel (${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}) for this run.`,
+    }),
+  ),
+  model: Schema.optional(Model.Ref),
+  variant: Schema.optional(Model.VariantID),
+  inheritModel: Schema.optional(Schema.Boolean),
   localPolicy: Schema.optional(Schema.Boolean),
   guidance: Schema.String.annotate({
-    description:
-      'Everything else the user asked for, such as a focus area, in their words, without target words or effort flags. "" when there is none.',
+    description: 'Focus instructions supplied via `--attn`. "" when there is none.',
   }),
-})
+}).annotate({ identifier: "KiloReview.Args" })
 export type Args = typeof Args.Type
 
-// User-facing; the schema descriptions above document the parsed shape.
+export const ReviewCommand = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("help") }),
+  Schema.Struct({ kind: Schema.Literal("cancel") }),
+  Schema.Struct({ kind: Schema.Literal("run"), args: Args }),
+]).annotate({ identifier: "KiloReview.Command" })
+export type ReviewCommand = typeof ReviewCommand.Type
+
+const BaseFlag = Schema.String.check(
+  Schema.makeFilter((value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed) return "`--base` requires a non-empty ref."
+    if (trimmed.startsWith("-")) return "A base ref cannot start with `-`."
+    return undefined
+  }),
+)
+
+const CommitFlag = Schema.String.check(
+  Schema.makeFilter((value: string) =>
+    COMMIT_PATTERN.test(value.trim()) ? undefined : "`--commit` takes a 7-40 character hexadecimal commit hash.",
+  ),
+)
+
+const PullRequestFlag = Schema.String.check(
+  Schema.makeFilter((value: string) => {
+    const trimmed = value.trim()
+    if (GITHUB_PR_PATTERN.test(trimmed)) return undefined
+    if (OTHER_HOST_PR_PATTERN.test(trimmed)) return "Only github.com pull request URLs are supported."
+    return "`--pr` takes a pull request number or github.com pull request URL."
+  }),
+)
+
+const ParallelismFlag = Schema.String.check(
+  Schema.makeFilter((value: string) => {
+    const parsed = parseParallelismFlag(value)
+    return parsed.kind === "set"
+      ? undefined
+      : `\`--parallelism\` takes a whole number from ${MIN_REVIEW_PARALLELISM} to ${MAX_REVIEW_PARALLELISM}.`
+  }),
+)
+
+const ModelOptionFlag = Schema.String.check(
+  Schema.makeFilter((value: string) =>
+    parseModelRef(value) ? undefined : "`--model` takes `<provider>/<model>` or `<provider>/<model>#<variant>`.",
+  ),
+)
+
+const VariantOptionFlag = Schema.String.check(
+  Schema.makeFilter((value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed || /\s/.test(trimmed) || trimmed.includes("#") || trimmed.includes("/")) {
+      return "`--variant` requires a non-empty variant name without whitespace."
+    }
+    return undefined
+  }),
+)
+
+const AttnFlag = Schema.String.check(
+  Schema.makeFilter((value: string) => (value.trim() ? undefined : "`--attn` requires a non-empty prompt.")),
+)
+
+/** Explicit schema for the raw options object produced by `node:util` `parseArgs`. */
+export const CliFlags = Schema.Struct({
+  help: Schema.optional(Schema.Boolean),
+  cancel: Schema.optional(Schema.Boolean),
+  uncommitted: Schema.optional(Schema.Boolean),
+  staged: Schema.optional(Schema.Boolean),
+  unpushed: Schema.optional(Schema.Boolean),
+  worktree: Schema.optional(Schema.Boolean),
+  branch: Schema.optional(Schema.Boolean),
+  base: Schema.optional(BaseFlag),
+  commit: Schema.optional(CommitFlag),
+  pr: Schema.optional(PullRequestFlag),
+  model: Schema.optional(ModelOptionFlag),
+  variant: Schema.optional(VariantOptionFlag),
+  "inherit-model": Schema.optional(Schema.Boolean),
+  "local-policy": Schema.optional(Schema.Boolean),
+  parallelism: Schema.optional(ParallelismFlag),
+  attn: Schema.optional(Schema.Array(AttnFlag)),
+})
+  .check(Schema.makeFilter(validateFlagCombinations))
+  .annotate({ identifier: "KiloReview.CliFlags" })
+export type CliFlags = typeof CliFlags.Type
+
+const PARSE_OPTIONS = {
+  help: { type: "boolean" },
+  cancel: { type: "boolean" },
+  uncommitted: { type: "boolean" },
+  staged: { type: "boolean" },
+  unpushed: { type: "boolean" },
+  worktree: { type: "boolean" },
+  branch: { type: "boolean" },
+  base: { type: "string" },
+  commit: { type: "string" },
+  pr: { type: "string" },
+  model: { type: "string" },
+  variant: { type: "string" },
+  "inherit-model": { type: "boolean" },
+  "local-policy": { type: "boolean" },
+  parallelism: { type: "string" },
+  attn: { type: "string", multiple: true },
+} as const
+
+const REPEATABLE_OPTIONS = new Set<string>(["attn"])
+const decodeCliFlags = Schema.decodeUnknownExit(CliFlags)
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
+
 export function help() {
-  return `Usage: /review [target] [effort] [guidance...]
+  return `Usage: /review [options]
 
-Review code changes. With no target, picks one from the repository state.
+Review code changes. With no target flag, picks one from the repository state.
+All options must use double-dash (\`--flag\`) syntax.
 
-Targets:
-  uncommitted          working tree changes, staged and unstaged
-  staged               staged changes only
-  unpushed             local commits not yet pushed upstream
-  branch [branch-or-hash]  all changes on this branch since its base
-  worktree             this Agent Manager worktree against its parent branch
-  <hash>               a single commit (7-40 hex characters)
-  <n> | #<n> | <url>   a GitHub pull request by number or URL
+Targets (at most one):
+  --uncommitted                    working tree changes, staged and unstaged
+  --staged                         staged changes only
+  --unpushed                       local commits not yet pushed upstream
+  --worktree                       this Agent Manager worktree against its parent branch
+  --branch                         all changes on this branch since its base
+  --base <ref>                     compare branch against <ref> (implies --branch)
+  --commit <hash>                  a single commit (7-40 hex characters)
+  --pr <number | #number | url>    a GitHub pull request by number or URL
 
-  A base can also be given as base=<ref>, against <branch-or-hash>,
-  vs <branch-or-hash>, or just a branch name. After branch, against
-  and vs accept any ref.
+Delegation is automatic: the change graph is split into batches sized to the reviewing model's
+context window, one sub-agent per batch, all running concurrently up to the parallelism limit.
 
-Effort:
-  -q, --quick          fast, lighter review
-  -d, --deep           thorough review
-  --effort <1-10>      1-3 quick, 4-7 normal, 8-10 deep (default: normal)
+Execution overrides (for this run only):
+  --model <provider/model[#var]>   override sub-agent model (and optional #variant)
+  --variant <name>                 override sub-agent reasoning variant
+  --inherit-model                  use the top-level session's model and variant for all sub-agents
+  --parallelism <${MIN_REVIEW_PARALLELISM}-${MAX_REVIEW_PARALLELISM}>              max parallel review sub-agents for this run
 
 Policy:
   REVIEW.md is read from the base revision. PRs named by number or URL
@@ -77,174 +193,256 @@ Policy:
                        Only use this flag in a checkout you trust.
 
 Guidance:
-  Any other text is passed to the reviewer as focus instructions.
+  --attn "<prompt>"                focus instructions for the reviewer (repeatable)
+
+Actions:
+  --cancel                         cancel an in-progress review for this session
+  --help                           show this help text
 
 Examples:
   /review
-  /review staged --quick
-  /review branch main focus on error handling
-  /review #1234 --deep
+  /review --staged
+  /review --base main --parallelism 4 --attn "focus on error handling"
+  /review --pr 1234 --inherit-model
+  /review --branch --model anthropic/claude-sonnet-4#high
+  /review --cancel
   /review --help`
 }
 
 /**
- * Splits the text like config commands do, then reads each token. When several targets are named, the one first in
- * this order wins and the others stay guidance: worktree, staged, unpushed, uncommitted, branch, commit, pull request,
- * base ref. A later `base=<ref>` supplies a branch that otherwise has no base. An unmarked token that does not resolve
- * as a commit or ref is guidance, not a failed target.
+ * Parses `/review` CLI arguments strictly using `node:util` `parseArgs` and validates against `CliFlags`.
+ * Rejects bare words, free text, single-dash options, unknown flags, duplicates, and conflicting flags.
  */
-export function parseArgs(text: string, refs: ReadonlySet<string> = new Set()): Args | { readonly reason: string } {
-  const tokens = (text.match(ARGUMENT) ?? []).map((token) => token.replace(QUOTE, ""))
-  const claims: Claim[] = []
-  const efforts: { effort: Effort; tokens: readonly number[] }[] = []
-  const policyTokens: number[] = []
-  for (let index = 0; index < tokens.length; index++) {
-    const read = readToken(tokens, index, refs)
-    if ("reason" in read) return read
-    if (read.kind === "effort") efforts.push({ effort: read.effort, tokens: read.tokens })
-    if (read.kind === "claim") claims.push(read.claim)
-    if (read.kind === "local-policy") policyTokens.push(...read.tokens)
-    index = Math.max(index, ...(read.kind === "guidance" ? [] : read.tokens))
+export function parseCommand(text: string): ReviewCommand | { readonly reason: string } {
+  const argv = tokenizeArgs(text)
+  if ("reason" in argv) return argv
+  const parsed = parseCliTokens(argv)
+  if ("reason" in parsed) return parsed
+  if (parsed.values.help === true) return { kind: "help" }
+  const decoded = decodeCliFlags(parsed.values)
+  if (Exit.isFailure(decoded)) {
+    const error = Cause.squash(decoded.cause)
+    const message =
+      error instanceof Schema.SchemaError
+        ? formatIssue(error.issue)
+            .issues.flatMap((issue) => (issue.message ? [issue.message] : []))
+            .join(" ")
+        : ""
+    return { reason: message || "Invalid `/review` arguments. Use `--help` for usage." }
   }
-  // The first effort flag wins; later ones stay guidance.
-  const selected = selectTarget(claims, tokens)
-  const used = new Set([...selected.tokens, ...(efforts[0]?.tokens ?? []), ...policyTokens])
-  return {
-    target: selected.target,
-    effort: efforts[0]?.effort ?? "normal",
-    ...(policyTokens.length > 0 ? { localPolicy: true } : {}),
-    guidance: tokens.filter((_, index) => !used.has(index)).join(" "),
+  return toReviewCommand(decoded.value)
+}
+
+/** Splits a raw command string into shell-like tokens supporting double quotes, single quotes, and escapes. */
+export function tokenizeArgs(text: string): readonly string[] | { readonly reason: string } {
+  const tokens: string[] = []
+  let current = ""
+  let hasToken = false
+  let quote: '"' | "'" | undefined
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = undefined
+        continue
+      }
+      current += ch
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = undefined
+        continue
+      }
+      if (ch === "\\" && i + 1 < text.length && (text[i + 1] === '"' || text[i + 1] === "\\")) {
+        current += text[++i]!
+        continue
+      }
+      current += ch
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current)
+        current = ""
+        hasToken = false
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      hasToken = true
+      continue
+    }
+    if (ch === "\\") {
+      if (i + 1 >= text.length) return { reason: "Incomplete escape sequence at end of `/review` arguments." }
+      current += text[++i]!
+      hasToken = true
+      continue
+    }
+    current += ch
+    hasToken = true
+  }
+  if (quote !== undefined) return { reason: "Unclosed quote in `/review` arguments." }
+  if (hasToken) tokens.push(current)
+  return tokens
+}
+
+function parseCliTokens(
+  argv: readonly string[],
+): { readonly values: Record<string, unknown> } | { readonly reason: string } {
+  try {
+    const result = util.parseArgs({
+      args: [...argv],
+      options: PARSE_OPTIONS,
+      strict: true,
+      allowPositionals: false,
+      allowNegative: false,
+      tokens: true,
+    })
+    const tokenError = checkParsedTokens(result.tokens)
+    if (tokenError) return { reason: tokenError }
+    return { values: result.values }
+  } catch (error) {
+    return { reason: formatParseArgsError(error) }
   }
 }
 
-type Claim = { readonly rank: number; readonly target: Target; readonly tokens: readonly number[] }
-
-function selectTarget(claims: readonly Claim[], tokens: readonly string[]) {
-  const chosen = claims.toSorted((a, b) => a.rank - b.rank)[0]
-  const assigned =
-    chosen?.target.kind === "branch" && chosen.target.base === undefined
-      ? claims.find(
-          (candidate) =>
-            candidate.rank === 8 &&
-            candidate.tokens[0] > chosen.tokens[0] &&
-            BASE_ASSIGNMENT.test(tokens[candidate.tokens[0]]),
-        )
-      : undefined
-  return {
-    target: assigned?.target ?? chosen?.target,
-    tokens: [...(chosen?.tokens ?? []), ...(assigned?.tokens ?? [])],
+function checkParsedTokens(
+  tokens: ReadonlyArray<{ readonly kind: string; readonly name?: string }>,
+): string | undefined {
+  const seen = new Set<string>()
+  for (const token of tokens) {
+    if (token.kind === "option-terminator") {
+      return "Unexpected `--` option terminator. Use `--help` to see supported `/review` flags."
+    }
+    if (token.kind !== "option" || !token.name) continue
+    if (!REPEATABLE_OPTIONS.has(token.name) && seen.has(token.name)) {
+      return `Option \`--${token.name}\` may only be specified once.`
+    }
+    seen.add(token.name)
   }
+  return undefined
 }
 
-type Token =
-  | { readonly kind: "guidance" }
-  | { readonly kind: "effort"; readonly effort: Effort; readonly tokens: readonly number[] }
-  | { readonly kind: "claim"; readonly claim: Claim; readonly tokens: readonly number[] }
-  | { readonly kind: "local-policy"; readonly tokens: readonly number[] }
-
-function readToken(
-  tokens: readonly string[],
-  index: number,
-  refs: ReadonlySet<string>,
-): Token | { readonly reason: string } {
-  const token = tokens[index]
-  const word = token.toLowerCase()
-  if (word === "--local-policy") return { kind: "local-policy", tokens: [index] }
-  if (token === "--effort") return effort(tokens[index + 1], [index, index + 1])
-  if (QUICK.has(word)) return { kind: "effort", effort: "quick", tokens: [index] }
-  if (DEEP.has(word)) return { kind: "effort", effort: "deep", tokens: [index] }
-  // Own keys only: guidance like "constructor" must not match an inherited `Object.prototype` member.
-  const scope = Object.hasOwn(SCOPES, word) ? SCOPES[word] : undefined
-  if (scope) return claim({ rank: scope.rank, target: scope.target, tokens: [index] })
-  if (word === "branch") {
-    const base = readBase(tokens, index + 1, refs, true)
-    if (base && "reason" in base) return base
-    return claim({ rank: 5, target: { kind: "branch", base: base?.ref }, tokens: [index, ...(base?.tokens ?? [])] })
+function formatParseArgsError(error: unknown): string {
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : ""
+  const message = error instanceof Error ? error.message : String(error)
+  if (code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") {
+    return `${message}. All \`/review\` options must use \`--flag\` syntax (use \`--attn "..."\` for guidance, or \`--help\` for usage).`
   }
-  if (COMMIT.test(token)) return claim({ rank: 6, target: { kind: "commit", ref: token }, tokens: [index] })
-  const pr = readPullRequest(tokens, index)
-  if (pr) return pr
-  const base = readBase(tokens, index, refs, false)
-  if (base && "reason" in base) return base
-  if (base) return claim({ rank: 8, target: { kind: "branch", base: base.ref }, tokens: base.tokens })
-  return { kind: "guidance" }
+  if (code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+    return `${message}. Use \`--help\` to see supported \`/review\` flags.`
+  }
+  return message
 }
 
-/** `pull-request <ref>`, `pr <ref>`, a leading number or `#number`, or a github.com PR URL. */
-function readPullRequest(tokens: readonly string[], index: number): Token | { readonly reason: string } | undefined {
-  const token = tokens[index]
-  const word = token.toLowerCase()
-  const next = tokens[index + 1]
-  if (word === "pull-request" || word === "pr") {
-    if (next !== undefined && PULL_REQUEST.test(next))
-      return claim({ rank: 7, target: { kind: "pull-request", ref: next.replace(/^#/, "") }, tokens: [index, index + 1] })
-    // A bare target word in prose is guidance, so `pull-request` only fails where the user meant it as the target.
-    if (index === 0 && word === "pull-request")
-      return { reason: "`pull-request` takes a pull request number or GitHub URL." }
+function validateFlagCombinations(flags: {
+  readonly help?: boolean
+  readonly cancel?: boolean
+  readonly uncommitted?: boolean
+  readonly staged?: boolean
+  readonly unpushed?: boolean
+  readonly worktree?: boolean
+  readonly branch?: boolean
+  readonly base?: string
+  readonly commit?: string
+  readonly pr?: string
+  readonly model?: string
+  readonly variant?: string
+  readonly "inherit-model"?: boolean
+  readonly parallelism?: string
+  readonly attn?: readonly string[]
+}): string | undefined {
+  if (flags.cancel) {
+    const others = Object.entries(flags).filter(([key, value]) => key !== "cancel" && value !== undefined)
+    if (others.length > 0) return "`--cancel` cannot be combined with other options."
+    return undefined
   }
-  if (index === 0 && PULL_REQUEST.test(token)) {
-    return claim({ rank: 7, target: { kind: "pull-request", ref: token.replace(/^#/, "") }, tokens: [index] })
+  const targetError = checkTargetConflict(flags)
+  if (targetError) return targetError
+  if (flags.model !== undefined && flags["inherit-model"]) {
+    return "`--model` and `--inherit-model` cannot be used together."
   }
-  // A PR URL on another host must not fall through to guidance and silently review something else. A supported
-  // GitHub URL anywhere else in the input is guidance, so it is exempt here rather than reported as another host.
-  if (OTHER_HOST_PR.test(token) && !PULL_REQUEST.test(token))
-    return { reason: "Only github.com pull request URLs are supported." }
-}
-
-function claim(input: Claim): Token {
-  return { kind: "claim", claim: input, tokens: input.tokens }
-}
-
-/**
- * A base named with `base=<ref>`, `base <ref>`, `against <ref>`, `vs <ref>` or `compare to <ref>`, or a bare ref.
- * Assignments and qualified refs after `branch` are kept for the diff to validate. Other refs must resolve so they can
- * be distinguished from guidance.
- */
-function readBase(tokens: readonly string[], index: number, refs: ReadonlySet<string>, afterBranch: boolean) {
-  const token = tokens[index]
-  if (token === undefined) return
-  const eligible = (ref: string | undefined): ref is string => !!ref && !ref.startsWith("-")
-  const resolves = (ref: string | undefined) => eligible(ref) && (refs.has(ref) || COMMIT.test(ref))
-  const assigned = BASE_ASSIGNMENT.exec(token)?.[1]
-  const invalid = { reason: "A base ref cannot start with `-`." }
-  if (assigned) return assigned.startsWith("-") ? invalid : { ref: assigned, tokens: [index] }
-  const word = token.toLowerCase()
-  const offset = BASE_WORDS.has(word) ? 1 : word === "compare" && tokens[index + 1]?.toLowerCase() === "to" ? 2 : 0
-  if (offset) {
-    const ref = tokens[index + offset]
-    if (afterBranch && ref?.startsWith("-")) return invalid
-    if (eligible(ref) && (afterBranch || resolves(ref))) {
-      return { ref, tokens: offset === 1 ? [index, index + 1] : [index, index + 1, index + 2] }
+  if (flags.model !== undefined && flags.variant !== undefined) {
+    const parsed = parseModelRef(flags.model)
+    if (parsed?.variant !== undefined) {
+      return "Specify a variant with either `--model <provider>/<model>#<variant>` or `--variant <variant>`, not both."
     }
   }
-  // A bare ref names a base after `branch`, or on its own; a commit-shaped token on its own is a commit target instead.
-  if (resolves(token) && (afterBranch || refs.has(token))) return { ref: token, tokens: [index] }
+  return undefined
 }
 
-function effort(value: string | undefined, tokens: readonly number[]): Token | { readonly reason: string } {
-  const level = Number(value)
-  if (!Number.isInteger(level) || level < 1 || level > 10) return { reason: "`--effort` takes a number from 1 to 10." }
-  if (level <= 3) return { kind: "effort", effort: "quick", tokens }
-  if (level >= 8) return { kind: "effort", effort: "deep", tokens }
-  return { kind: "effort", effort: "normal", tokens }
+function checkTargetConflict(flags: {
+  readonly uncommitted?: boolean
+  readonly staged?: boolean
+  readonly unpushed?: boolean
+  readonly worktree?: boolean
+  readonly branch?: boolean
+  readonly base?: string
+  readonly commit?: string
+  readonly pr?: string
+}): string | undefined {
+  const active: string[] = []
+  if (flags.uncommitted) active.push("--uncommitted")
+  if (flags.staged) active.push("--staged")
+  if (flags.unpushed) active.push("--unpushed")
+  if (flags.worktree) active.push("--worktree")
+  if (flags.branch || flags.base !== undefined) active.push(flags.branch ? "--branch" : "--base")
+  if (flags.commit !== undefined) active.push("--commit")
+  if (flags.pr !== undefined) active.push("--pr")
+  if (active.length > 1) return `Only one review target may be specified (got ${active.join(", ")}).`
+  return undefined
 }
 
-const SCOPES: Record<string, { rank: number; target: Target } | undefined> = {
-  worktree: { rank: 1, target: { kind: "worktree" } },
-  staged: { rank: 2, target: { kind: "staged" } },
-  unpushed: { rank: 3, target: { kind: "unpushed" } },
-  commits: { rank: 3, target: { kind: "unpushed" } },
-  uncommitted: { rank: 4, target: { kind: "uncommitted" } },
+function toReviewCommand(flags: CliFlags): ReviewCommand {
+  if (flags.help) return { kind: "help" }
+  if (flags.cancel) return { kind: "cancel" }
+  const target = resolveTarget(flags)
+  // Consume the filter's parsed value instead of re-parsing the raw string, so validation and use cannot drift.
+  const parsedParallelism = flags.parallelism !== undefined ? parseParallelismFlag(flags.parallelism) : undefined
+  const parallelism = parsedParallelism?.kind === "set" ? parsedParallelism.value : undefined
+  const model = resolveModelFlag(flags)
+  const variant =
+    flags.model === undefined && flags.variant !== undefined
+      ? Model.VariantID.make(flags.variant.trim())
+      : undefined
+  const guidance = flags.attn ? flags.attn.map((item) => item.trim()).join("\n") : ""
+  return {
+    kind: "run",
+    args: {
+      ...(target !== undefined ? { target } : {}),
+      ...(parallelism !== undefined ? { parallelism } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(variant !== undefined ? { variant } : {}),
+      ...(flags["inherit-model"] ? { inheritModel: true } : {}),
+      ...(flags["local-policy"] ? { localPolicy: true } : {}),
+      guidance,
+    },
+  }
 }
-// The PR segment sits anywhere after the host: GitLab nests it under `group/project/-/`, Bitbucket spells it
-// `pull-requests`. GitHub's own URLs are matched by `PULL_REQUEST` and exempted at the call site.
-const OTHER_HOST_PR = /^https?:\/\/[^/\s]+\/.+?\/(?:pull|pulls|pull-requests|merge_requests)\/\d+/i
-const BASE_WORDS = new Set(["base", "against", "vs"])
-const BASE_ASSIGNMENT = /^base=(.+)$/i
-const ARGUMENT = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi
-const QUOTE = /^["']|["']$/g
-const QUICK = new Set(["quick", "--quick", "-q"])
-const DEEP = new Set(["deep", "--deep", "-d"])
-const COMMIT = /^[0-9a-f]{7,40}$/i
-// A short number (a 7+ digit token reads as a commit hash), `#123`, or a GitHub pull request URL.
-const PULL_REQUEST = /^(?:#?\d{1,6}|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+\S*)$/
+
+function resolveTarget(flags: CliFlags): Target | undefined {
+  if (flags.uncommitted) return { kind: "uncommitted" }
+  if (flags.staged) return { kind: "staged" }
+  if (flags.unpushed) return { kind: "unpushed" }
+  if (flags.worktree) return { kind: "worktree" }
+  if (flags.branch || flags.base !== undefined) {
+    return flags.base !== undefined ? { kind: "branch", base: flags.base.trim() } : { kind: "branch" }
+  }
+  if (flags.commit !== undefined) return { kind: "commit", ref: flags.commit.trim() }
+  if (flags.pr !== undefined) return { kind: "pull-request", ref: flags.pr.trim().replace(/^#/, "") }
+  return undefined
+}
+
+function resolveModelFlag(flags: CliFlags): Model.Ref | undefined {
+  if (flags.model === undefined) return undefined
+  const parsed = parseModelRef(flags.model)
+  if (!parsed) return undefined
+  if (flags.variant === undefined) return parsed
+  return Model.Ref.make({
+    providerID: parsed.providerID,
+    id: parsed.id,
+    variant: Model.VariantID.make(flags.variant.trim()),
+  })
+}

@@ -5,7 +5,7 @@ import type { Plugin } from "@opencode/plugin/tui"
 import { KiloBrowserRpc } from "@opencode/schema/kilocode/browser"
 import { isRecord } from "../util/record"
 import { errorMessage } from "../util/error"
-import { browserCopy } from "./browser-copy"
+import { kiloCopy } from "./copy"
 
 type Toast = Parameters<Plugin.Context["ui"]["toast"]["show"]>[0]
 
@@ -29,19 +29,19 @@ function failed(result: Failure): Toast {
   if (result.kind === "unavailable")
     return {
       variant: "warning",
-      title: browserCopy("browser.notice.unavailableTitle"),
+      title: kiloCopy("browser.notice.unavailableTitle"),
       message: result.hint,
       duration: 10000,
     }
   if (result.kind === "refused") return { variant: "error", message: result.message, duration: 10000 }
   if (result.kind === "organization_off")
-    return { variant: "warning", message: browserCopy("browser.control.organizationOff"), duration: 10000 }
-  return { variant: "warning", message: browserCopy("browser.control.notExtension"), duration: 10000 }
+    return { variant: "warning", message: kiloCopy("browser.control.organizationOff"), duration: 10000 }
+  return { variant: "warning", message: kiloCopy("browser.control.notExtension"), duration: 10000 }
 }
 
 /** The toast one `/browser share` answer shows. */
 export function shareToast(result: KiloBrowserRpc.Share): Toast {
-  if (result.kind === "shared") return { variant: "success", message: browserCopy("browser.share.done") }
+  if (result.kind === "shared") return { variant: "success", message: kiloCopy("browser.share.done") }
   return failed(result)
 }
 
@@ -55,15 +55,15 @@ export function adoptToast(result: KiloBrowserRpc.Adopt): Toast {
   )
     return failed(result)
   const toast = ADOPTED[result.kind]
-  return { variant: toast.variant, message: browserCopy(toast.message) }
+  return { variant: toast.variant, message: kiloCopy(toast.message) }
 }
 
 /** The toast one failed browser call raises; a session that is not open gets the offer to open it. */
 export function noticeToast(notice: KiloBrowserRpc.Notice): Toast {
   const base = { sessionID: notice.sessionID, duration: 10000 }
-  if (notice.kind === "stopped") return { ...base, variant: "info", message: browserCopy("browser.notice.stopped") }
+  if (notice.kind === "stopped") return { ...base, variant: "info", message: kiloCopy("browser.notice.stopped") }
   const title = notice.kind === "unavailable" ? "browser.notice.unavailableTitle" : "browser.notice.outdatedTitle"
-  return { ...base, variant: "warning", title: browserCopy(title), message: notice.hint }
+  return { ...base, variant: "warning", title: kiloCopy(title), message: notice.hint }
 }
 
 // How long a command typed while Kilo starts waits for the location's plugins, and how often it asks: at once, then
@@ -105,7 +105,7 @@ export async function whenStarted(
     return await call()
   } catch (error) {
     if (!isRecord(error) || error.type !== "rpc.unavailable") throw error
-    return { variant: "warning", message: browserCopy("browser.command.starting") }
+    return { variant: "warning", message: kiloCopy("browser.command.starting") }
   }
 }
 
@@ -142,7 +142,7 @@ export function browserSession(context: Plugin.Context) {
     } catch (error) {
       context.ui.toast.show({
         variant: "error",
-        title: browserCopy("browser.command.title"),
+        title: kiloCopy("browser.command.title"),
         message: errorMessage(error),
       })
     }

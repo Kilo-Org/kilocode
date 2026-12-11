@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { it } from "../../core/test/lib/effect"
-import { parseArgs } from "../src/review/args"
+import { parseCommand } from "../src/review/args"
 import { githubPullRequestRepo, githubRepo, githubRepoSpec } from "../src/review/github"
 import { MAX_POLICY_BYTES, MAX_POLICY_LINE_CHARS, MAX_POLICY_LINES, resolvePolicySource } from "../src/review/policyText"
 import type { Scope } from "../src/review/scope"
@@ -50,19 +50,23 @@ describe("githubRepo, githubRepoSpec, and githubPullRequestRepo", () => {
   )
 })
 
-describe("parseArgs --local-policy", () => {
+describe("parseCommand --local-policy", () => {
   it.live("parses --local-policy without keeping it in guidance", () =>
     Effect.sync(() => {
-      expect(parseArgs("staged --local-policy focus on auth")).toEqual({
-        target: { kind: "staged" },
-        effort: "normal",
-        localPolicy: true,
-        guidance: "focus on auth",
+      expect(parseCommand('--staged --local-policy --attn "focus on auth"')).toEqual({
+        kind: "run",
+        args: {
+          target: { kind: "staged" },
+          localPolicy: true,
+          guidance: "focus on auth",
+        },
       })
-      expect(parseArgs("staged")).toEqual({
-        target: { kind: "staged" },
-        effort: "normal",
-        guidance: "",
+      expect(parseCommand("--staged")).toEqual({
+        kind: "run",
+        args: {
+          target: { kind: "staged" },
+          guidance: "",
+        },
       })
     }),
   )
