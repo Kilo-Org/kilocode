@@ -42,13 +42,14 @@ jobs:
             runner: macos-15-intel
             package: "@kilocode/cli-darwin-x64"
           - target: linux-x64
-            runner: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+            runner: blacksmith-4vcpu-ubuntu-2404
             package: "@kilocode/cli-linux-x64"
           - target: windows-x64
-            runner: ${{ github.repository == 'Kilo-Org/kilocode' && 'blacksmith-4vcpu-windows-2025' || 'windows-2025' }}
+            runner: blacksmith-4vcpu-windows-2025
             package: "@kilocode/cli-windows-x64"
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
 
       - uses: ./.github/actions/setup-bun
 
@@ -62,8 +63,10 @@ jobs:
       - name: Run compiled PTY smoke
         if: runner.os != 'Windows'
         working-directory: packages/opencode
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          binary="./dist/${{ matrix.package }}/bin/kilo"
+          binary="./dist/${MATRIX_PACKAGE}/bin/kilo"
           "$binary" --version
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -85,8 +88,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: packages/opencode
         shell: pwsh
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\")
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

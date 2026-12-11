@@ -26,6 +26,10 @@ Git integration needs your system `git`. If the tools are missing or not working
 - **macOS:** if git reports that you haven't agreed to the Xcode license, run `sudo xcodebuild -license` in Terminal, accept it, then try again.
 - **macOS:** if you see *Git was not found. Install Git, then restart Kilo Desktop.*, the Xcode Command Line Tools may be missing. Run `xcode-select --install` in Terminal, then restart Kilo Desktop.
 
+## Can't list or clone GitHub repositories
+
+Kilo Desktop lists and clones GitHub repositories with the GitHub CLI. Install it from [cli.github.com](https://cli.github.com/), run `gh auth login` in a terminal (`gh auth status` shows whether you're signed in), then select **Check again** in the **New workspace** dialog. For repositories on other hosts, use **Git URL** instead. See [Clone a repository into a new workspace](/docs/desktop/features/git#clone-a-repository-into-a-new-workspace).
+
 ## A workspace shows a warning icon
 
 One or more of the workspace's folders can't be found — it was moved, renamed, deleted, or is on a drive that isn't connected. Select the warning icon to open **Edit workspace**. Use **Add folder** to choose the folder's new location and remove the old entry with **×**. If the folder you removed was **Primary**, the first remaining folder becomes primary, so select **Make primary** on the right folder if needed. Then select **Save**.

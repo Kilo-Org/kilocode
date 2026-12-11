@@ -120,6 +120,7 @@ export interface SessionContextValue {
 
   // Cost and context usage for the current session
   costBreakdown: Accessor<Array<{ label: string; cost: number }>>
+  showsUsageCosts: Accessor<boolean>
   contextUsage: Accessor<ContextUsage | undefined>
   modelUsage: Accessor<SessionModelUsage | undefined>
 
@@ -152,7 +153,8 @@ export interface SessionContextValue {
   mcpBundles: Accessor<McpBundle[]>
   refreshMcpBundles: () => void
   selectedAgent: (sessionID?: string) => string
-  submission: (sessionID?: string) => { model?: ModelSelection; variant?: string; agent?: string }
+  /** Warns and returns nothing if the selected model is unavailable. */
+  submission: (sessionID: string) => { model: ModelSelection; variant?: string; agent?: string } | undefined
   selectAgent: (name: string, sessionID?: string) => void
   getSessionAgent: (sessionID: string) => string
   setSessionModel: (sessionID: string, providerID: string, modelID: string) => void

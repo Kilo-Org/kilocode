@@ -109,7 +109,7 @@ describe("Telemetry", () => {
   })
 
   test("includes host OS properties", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
 
     Telemetry.track(TelemetryEvent.CLI_START)
 
@@ -125,7 +125,7 @@ describe("Telemetry", () => {
   })
 
   test("ignores a forwarded conda client ID", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
     try {
       Telemetry.track(TelemetryEvent.CLI_START, { aauClientToken: "supplied" })
       expect(capture.mock.calls[0]?.[1]).not.toHaveProperty("aauClientToken")
@@ -148,13 +148,15 @@ describe("Telemetry", () => {
   })
 
   test("trackToolUsed sends Tool Used event with tool name and sessionId", () => {
-    const capture = spyOn(Client, "capture").mockImplementation(() => {})
+    const capture = spyOn(Client, "capture").mockReturnValue(true)
+    const scope = { ...Telemetry.neutral }
 
     try {
-      Telemetry.trackToolUsed("chart", "session-123")
+      Telemetry.trackToolUsed("chart", "session-123", scope)
       expect(capture).toHaveBeenCalledWith(
         TelemetryEvent.TOOL_USED,
         expect.objectContaining({ tool: "chart", sessionId: "session-123" }),
+        scope,
       )
     } finally {
       capture.mockRestore()
@@ -170,7 +172,7 @@ shell("uses conda's effective client ID in events", async () => {
   const exe = process.env.CONDA_EXE
   const token = "abcdefghijklmnopqrstuv"
   const conda = join(root, "conda")
-  const capture = spyOn(Client, "capture").mockImplementation(() => {})
+  const capture = spyOn(Client, "capture").mockReturnValue(true)
   const machine = spyOn(Identity, "getMachineId").mockResolvedValue(undefined)
 
   try {

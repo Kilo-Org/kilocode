@@ -40,7 +40,7 @@ const FETCHED_AT = "2026-11-27T10:00:00.123Z"
 
 const A = "KILOCODE_JETBRAINS_MARKETPLACE_TOKEN"
 const J = "KILOCODE_JETBRAINS_PRIVATE_KEY"
-const M = "KILOCODE_MAINTAINER_APP_KEY"
+const M = "KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD"
 const U = "KILOCODE_AUR_KEY"
 const SECRETS: Record<string, string> = {
   [A]: "rk-synthetic-7f3a",
@@ -66,10 +66,9 @@ const COLLISION_DELIMITER = "ghadelimiter_" + "00".repeat(16)
 const ERROR_LINE = /^::error title=kilo-credentials::[A-Za-z0-9 ._:;/()=,?-]{1,300}$/
 const NOTICE_LINE = /^kilo-credentials: .*; retrying in \d+ s \(attempt [23] of 3\)$/
 
-// The union of the secrets of services/sts/policy/ci-kilocode-*.yaml on Kilo-Org/cloud main.
+// The union of the secrets of main services/sts/policy/ci-kilocode-*.yaml on Kilo-Org/cloud main.
 const LIVE_KEYS = [
   "KILOCODE_AUR_KEY",
-  "KILOCODE_MAINTAINER_APP_KEY",
   "KILOCODE_JETBRAINS_MARKETPLACE_TOKEN",
   "KILOCODE_JETBRAINS_PRIVATE_KEY",
   "KILOCODE_JETBRAINS_PRIVATE_KEY_PASSWORD",
@@ -78,7 +77,6 @@ const LIVE_KEYS = [
   "KILOCODE_COMMUNITY_TRIAGE_SLACK_TOKEN",
   "KILOCODE_COMMUNITY_TRIAGE_SLACK_WEBHOOK",
   "KILOCODE_V2_SYNC_SLACK_WEBHOOK",
-  "KILOCODE_OPENCODE_WATCH_SLACK_WEBHOOK",
 ]
 // Keys whose consumers read a file.
 const FILE_KEYS = [U, J, "KILOCODE_JETBRAINS_CERTIFICATE_CHAIN"]
@@ -350,7 +348,9 @@ type Run = {
   waits: number[]
 }
 
-async function run(options: { env?: Record<string, string | undefined>; readonlyOutput?: boolean } = {}): Promise<Run> {
+async function run(
+  options: { env?: Record<string, string | undefined>; readonlyOutput?: boolean; filesOnly?: boolean } = {},
+): Promise<Run> {
   const work = mkdtempSync(path.join(root, "run-"))
   const runnerTemp = path.join(work, "runner-temp")
   mkdirSync(runnerTemp)
@@ -385,7 +385,10 @@ async function run(options: { env?: Record<string, string | undefined>; readonly
     if (value === undefined) delete env[name]
     else env[name] = value
   }
-  const proc = Bun.spawn([bashPath, SCRIPT], { env, stdout: stdoutFile, stderr: stderrFile })
+  const files = path.join(runnerTemp, "private-files")
+  if (options.filesOnly) mkdirSync(files, { mode: 0o700 })
+  const args = options.filesOnly ? ["--files-to", files] : []
+  const proc = Bun.spawn([bashPath, SCRIPT, ...args], { env, stdout: stdoutFile, stderr: stderrFile })
   const code = await proc.exited
   closeSync(stdoutFile)
   closeSync(stderrFile)
@@ -492,6 +495,23 @@ function expectRetriedSuccess(r: Run, waits: number[], firstNotice: string | Reg
 }
 
 describe.skipIf(!supported)("kilo-credentials action", () => {
+  test("delivers signing material only into protected files", async () => {
+    const certificate = "OSX_BUILD_CERTIFICATE_BASE64"
+    const password = "OSX_P12_PASSWORD"
+    const values = [[certificate, "synthetic-p12"], [password, "synthetic-password \r\n"]] as const
+    const secrets = Object.fromEntries(values.map(([key, value]) => [key, { value, version: 3 }]))
+    reset([() => json(200, bundle({ secrets }))])
+    const r = await run({ filesOnly: true, env: { INPUT_SECRETS: `${certificate}\n${password}` } })
+    expect(r.code).toBe(0)
+    expect(r.outputs).toBe("")
+    expect(r.envWrites).toBe("")
+    expect([...r.tree.keys()].sort()).toEqual(["private-files", `private-files/${certificate}`, `private-files/${password}`])
+    for (const [key, value] of values) {
+      expect(r.tree.get(`private-files/${key}`)).toEqual({ mode: 0o600, data: Buffer.from(value) })
+      expect(r.output).not.toContain(value.trim())
+    }
+  })
+
   test("action.yml declares the live kilocode policy keys, file-read keys as <KEY>_FILE", () => {
     const action = readFileSync(path.join(ACTION_DIR, "action.yml"), "utf8")
     const declared = [
@@ -816,6 +836,11 @@ describe.skipIf(!supported)("kilo-credentials action", () => {
     ["an http sts-url", { INPUT_STS_URL: "http://sts.kiloapps.io" }, "input sts-url must be"],
     ["an sts-url with a port", { INPUT_STS_URL: `${STS}:443` }, "input sts-url must be"],
     ["an undeclared key", { INPUT_SECRETS: `${A}\nOTHER_TOKEN` }, "OTHER_TOKEN is not an output of action.yml"],
+    [
+      "the removed maintainer app key",
+      { INPUT_SECRETS: "KILOCODE_MAINTAINER_APP_KEY" },
+      "KILOCODE_MAINTAINER_APP_KEY is not an output of action.yml",
+    ],
     ["a duplicate key", { INPUT_SECRETS: `${A}\n${A}` }, "requested twice"],
     ["a pasted value", { INPUT_SECRETS: `${A}\nrk-synthetic-7f3a` }, "line 2 is not a bundle key"],
     ["the old mapping syntax", { INPUT_SECRETS: `MARKETPLACE_TOKEN=${A}` }, "line 1 is not a bundle key"],

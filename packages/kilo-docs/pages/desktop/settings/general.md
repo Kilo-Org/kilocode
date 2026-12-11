@@ -5,13 +5,17 @@ description: "Manage the app version, your accounts, appearance, notifications, 
 
 # General settings
 
-Open settings from the gear at the bottom of the sidebar, and use the search box at the top to filter them. The **General** settings cover the app version and logs, your accounts, appearance, notifications, conda environments, notebooks, privacy, and keyboard shortcuts.
+Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear at the bottom of the sidebar, with ⌘, (macOS) or Ctrl+, (Windows/Linux), or from **Settings…** in the app menu (macOS) or the **File** menu (Windows/Linux). Settings opens over your work, so your sessions stay where you left them; select × or press Esc to close it.
+
+Sections are listed on the left under **General** and **AI**. Type in **Search settings** (or press `/` or ⌘F / Ctrl+F) to find a section or an individual setting, such as **Theme** or a keyboard shortcut, and choose a result to jump straight to it. The header shows where you are, for example **Settings › Appearance**.
+
+The **General** settings cover the app version and logs, your accounts, appearance, notifications, conda environments, notebooks, privacy, and keyboard shortcuts.
 
 ## About
 
 The **About** section shows the app's version and manages updates:
 
-- **Version** — the build you're running and its update status. On macOS and Windows, when a newer build has downloaded, it reads *Version X is ready to install*. On Linux, when one is available, it reads *Version X is available to download* and shows a **Download** button that opens the new `.deb` package in your browser. Otherwise use **Check for updates** to look for one.
+- **Version** — the build you're running and its update status. On macOS and Windows, when a newer build has downloaded, it reads *Version X is ready to install*. On Linux, when one is available, it reads *Version X is available to download* and shows a **Download** button that opens the new package in your browser, in the format you installed (`.deb` or `.rpm`). Otherwise use **Check for updates** to look for one.
 - **Support** — information to include when you contact support:
   - **Application logs** — shows the path to the app's log file. Select **Show in Finder** (macOS), **Show in File Explorer** (Windows), or **Show in File Manager** (Linux) to find it.
   - **Kilo config** — shows the path to your global Kilo config file (for example `~/.config/kilo/kilo.json`), with the same button. If you haven't created one, it reads *No global config file has been created yet.*
@@ -42,6 +46,8 @@ The **Appearance** section controls how the app looks:
 - **Sidebar vibrancy** — toggle a translucent sidebar background on or off.
 - **Interface text size** — adjust the text size in the sidebar, menus, and settings.
 - **Chat text size** — adjust the text size of chat messages, the input, and tool output.
+
+Reading mode has its own text settings; see [Reading and Saved](/docs/desktop/features/reading).
 
 ## Notifications
 
@@ -77,8 +83,9 @@ It also explains data handling for **free models**: because they may route your 
 
 The **Shortcuts** section lets you see, change, or turn off the app's keyboard shortcuts.
 
-- **Tabs** and **Sessions** include numbered shortcuts: **Go to tab 1**–**8** (⌘1–8 on macOS, Ctrl+1–8 on Windows/Linux) and **Go to last tab** (⌘9 / Ctrl+9); **Go to session 1**–**8** (⌃1–8 on macOS, Alt+1–8 on Windows/Linux) and **Go to last session** (⌃9 / Alt+9). Change or turn off each one like any other shortcut.
-- **All shortcuts** — select a shortcut and press the new keys to change it (Esc cancels). Hover a shortcut and select × to turn it off. A new shortcut must include ⌘, ⌃, or ⌥ (Ctrl or Alt on Windows/Linux). Kilo tells you if a shortcut is reserved by the system or already used by another action. Select ↺ next to a changed shortcut to restore its default. Shortcuts you can't change, like Enter to send, are in the **full list**.
+- **App Navigation** — the numbered shortcuts. **Tabs** jump to tab 1–8 and the last tab (⌘1–9 on macOS, Ctrl+1–9 on Windows/Linux). **Sessions** jump to session 1–8 and the last session (⌃1–9 on macOS, Alt+1–9 on Windows/Linux). Expand **App Navigation** to turn a set on or off or choose its modifier (**Command**, **Control**, or **Option** on macOS; **Ctrl** or **Alt** on Windows/Linux). Choosing the modifier the other set uses swaps them. **Restore defaults** undoes your changes.
+- **Send message** — choose whether ↩ (Enter, the default) or ⌘↩ (Ctrl+Enter on Windows/Linux) sends a message. When ⌘↩ / Ctrl+Enter sends, Enter adds a new line.
+- **Other shortcuts** are grouped by area. Select a shortcut and press the new keys to change it (Esc cancels). Hover a shortcut and select × to turn it off. A new shortcut must include ⌘, ⌃, or ⌥ (Ctrl or Alt on Windows/Linux). Kilo tells you if a shortcut is reserved by the system or already used by another action. Select ↺ next to a changed shortcut to restore its default. Some shortcuts, like Shift+Tab to change the agent, are shown but can't be changed.
 - **Reset all** restores every default.
 
 Press ⌘/ (macOS) or Ctrl+/ (Windows/Linux) anywhere to open the searchable **Keyboard shortcuts** reference.

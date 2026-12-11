@@ -1,5 +1,52 @@
 # @kilocode/cli
 
+## 7.8.44
+
+### Patch Changes
+
+- [#16823](https://github.com/Kilo-Org/kilocode/pull/16823) [`be255a0`](https://github.com/Kilo-Org/kilocode/commit/be255a0ba1f69a157171d5e3ffde4d928b999b81) - Show the HTTP status and a bounded, redacted server reason when a Cloud Agent transport request is rejected, instead of only a generic message. Long bodies are bounded, cookie header values and token-like values are redacted, and a stalled body falls back to the status.
+
+  This changes the transport error text only. In this build `kilo cloud` still stops at the managed-account gate before any request, so the command itself remains unavailable.
+
+- [#16877](https://github.com/Kilo-Org/kilocode/pull/16877) [`8bcf55b`](https://github.com/Kilo-Org/kilocode/commit/8bcf55bda2c9483954f7a7c3aa5ebcf7f3d312d9) - Respect organization policy in VS Code: keep managed approvals one-time and actionable after reconnect, respect restrictions on local provider credentials, and hide session dollar amounts when visibility is restricted or cannot be verified. Block all client PostHog uploads when the active organization disables telemetry, without changing usage accounting.
+
+  Refresh the active organization policy with `/reload` without restarting the editor.
+
+  Select an organization's policy from VS Code and use that organization's authorized Gateway models and billing. Hosted history is unchanged.
+
+  Hide models that use client-supplied credentials and local provider connection options when the organization disables client BYOK.
+
+  Prompt VS Code users with a legacy Kilo login to sign in again using the new account flow instead of blocking sign-in.
+
+  Explain when Kilo refuses to authorize an organization switch instead of reporting it as browser consent denial.
+
+## 7.8.43
+
+### Minor Changes
+
+- [#16704](https://github.com/Kilo-Org/kilocode/pull/16704) [`d764ec1`](https://github.com/Kilo-Org/kilocode/commit/d764ec1891dd1cb2bd29a12198352244a82f7fbf) - Browse GitHub repositories in Personal and Organization Cloud scopes through Session Host. Create and list Personal Cloud workspaces and start sessions in them even when a default organization is configured.
+
+- [#16776](https://github.com/Kilo-Org/kilocode/pull/16776) [`3b5519e`](https://github.com/Kilo-Org/kilocode/commit/3b5519efaed4e90881435cd3fb251ee0e1732a39) - Sign in to the Kilo personal account on Windows and on macOS with a CLI signed by Kilo. Managed sign-in keeps the account record in Credential Manager on Windows, the login Keychain on macOS, and Secret Service on Linux.
+
+- [#16394](https://github.com/Kilo-Org/kilocode/pull/16394) [`7c44bcc`](https://github.com/Kilo-Org/kilocode/commit/7c44bcc13dec1b7e04470da33e66284eaa30c6f9) - Enforce organization policies in the CLI, including one-time interactive approvals, restrictions on local inference credentials, and session dollar visibility without hiding token counts. Use the eligible organization model catalog when in an organization context.
+
+- [#16698](https://github.com/Kilo-Org/kilocode/pull/16698) [`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb) - Remove autocomplete, because Mistral is retiring Codestral, its only model, on December 31. Inline suggestions, chat ghost text, the Autocomplete settings tab and the `kilo-code.new.autocomplete.*` settings are gone. The SDK no longer has `client.kilo.fim`, and `@kilocode/kilo-gateway` no longer exports `./autocomplete` or `./fim`.
+
+### Patch Changes
+
+- [#16787](https://github.com/Kilo-Org/kilocode/pull/16787) [`1694768`](https://github.com/Kilo-Org/kilocode/commit/1694768935ae23177157821f3d1ae77979c95186) - Revalidate organization permission policies with strong ETags, and reject Kilo account work through the experimental V2 session API when its execution scope cannot be verified.
+
+- Updated dependencies [[`9fc5c19`](https://github.com/Kilo-Org/kilocode/commit/9fc5c19de62c34b0ae17d1c932e674c5211e09cb)]:
+  - @kilocode/sdk@7.9.0
+  - @kilocode/kilo-gateway@7.9.0
+  - @kilocode/plugin@7.8.41
+  - @opencode-ai/tui@7.8.41
+  - @opencode-ai/ui@7.8.41
+  - @kilocode/kilo-indexing@7.8.41
+  - @kilocode/kilo-telemetry@7.8.41
+  - @kilocode/plugin-atomic-chat@7.8.41
+  - @opencode-ai/server@7.8.41
+
 ## 7.8.36
 
 ### Minor Changes

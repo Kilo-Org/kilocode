@@ -3250,6 +3250,14 @@ class SessionController(
         cs.launch {
             try {
                 val result = app.setOrganization(org)
+                if (result.superseded) {
+                    edt {
+                        if (disposed || target != next) return@edt
+                        target = null
+                        refreshAccountOverlay()
+                    }
+                    return@launch
+                }
                 val error = result.error
                 if (error != null) {
                     capture("Account Connect Failed", mapOf("stage" to "organization", "errorClass" to accountErrorToken(error)))
@@ -3260,7 +3268,8 @@ class SessionController(
                         refreshAccountOverlay()
                         // The switch finished, so reverting the picker is right; without this the
                         // overlay would quietly show the previous account with no way to find out why.
-                        reportSwitchFailure()
+                        // A refused switch carries its own reason and shows that instead.
+                        reportSwitchFailure(error.takeIf { it.resource == "organization" }?.detail)
                     }
                     return@launch
                 }
@@ -3285,9 +3294,9 @@ class SessionController(
      * The switch itself finished, so the previous account stays on screen. The balloon names that
      * outcome and its action opens the page that can re-read the details.
      */
-    private fun reportSwitchFailure() {
+    private fun reportSwitchFailure(detail: String? = null) {
         notifyAction(
-            KiloBundle.message("profile.notice.switchUnavailable"),
+            detail ?: KiloBundle.message("profile.notice.switchUnavailable"),
             null,
             KiloBundle.message("profile.action.accountSettings"),
         ) {

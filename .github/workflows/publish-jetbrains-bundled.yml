@@ -46,7 +46,8 @@ jobs:
           fi
 
       - name: Checkout trusted validation scripts
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
           ref: main
@@ -78,7 +79,8 @@ jobs:
           fi
 
       - name: Checkout merged release PR for validation
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
           path: release
@@ -123,7 +125,8 @@ jobs:
           fi
 
       - name: Checkout merged release PR metadata
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -137,7 +140,8 @@ jobs:
       # The validated commit, not the tag name: a tag moved after validation
       # is not picked up. The tag name is only used to name the release.
       - name: Checkout release commit
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0
           ref: ${{ needs.validate.outputs.commit }}
@@ -178,7 +182,8 @@ jobs:
       # The credential action runs from the dispatched main commit, not from the release commit,
       # which can predate it. Nothing else is read from this checkout.
       - name: Checkout the credential action from main
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           ref: ${{ github.sha }}
           path: trusted-actions
@@ -442,19 +447,19 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Download stable Pages source
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jetbrains-pages-${{ needs.bundle.outputs.version }}
           path: pages
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: pages
 
       - name: Deploy Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

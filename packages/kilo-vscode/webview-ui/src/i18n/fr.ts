@@ -231,6 +231,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "L'approbation automatique est désactivée. Cliquez pour approuver automatiquement les demandes d'autorisation.",
   "prompt.action.autoApprove.sandboxExcluded": "Les demandes d’escalade du bac à sable sont toujours exclues.",
+  "prompt.action.autoApprove.managed":
+    "Votre organisation exige une approbation manuelle. Votre paramètre enregistré reste inchangé.",
+  "prompt.action.autoApprove.unavailable":
+    "L'approbation automatique est indisponible tant que la politique d'autorisation ne peut pas être vérifiée.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Votre organisation n'autorise pas le mode sans restriction.",
   "prompt.action.enhanceDescription":
     "Le bouton 'Améliorer la requête' aide à améliorer votre demande en fournissant un contexte supplémentaire, des clarifications ou des reformulations. Essayez de taper une demande ici et cliquez à nouveau sur le bouton pour voir comment cela fonctionne.",
   "prompt.action.indexing": "Paramètres d'indexation",
@@ -308,6 +313,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Cette action exécute toute la commande sans les restrictions de système de fichiers et de réseau, pour cette commande uniquement. Git doit écrire dans .git, qui est en lecture seule dans le bac à sable et se trouve hors de l’arborescence de travail pour un worktree lié. Les règles d’autorisation Bash et l’approbation automatique n’approuvent jamais cette demande automatiquement.",
   "ui.permission.manageAutoApprove": "Gérer les règles d'approbation automatique",
+  "ui.permission.managedApproval": "Votre organisation exige une approbation ponctuelle pour cette action.",
   "ui.permission.reject": "Rejeter",
   "ui.permission.feedbackPlaceholder": "Dites à Kilo quoi faire différemment",
   "ui.permission.feedbackHint": "Entrée pour rejeter, Échap pour annuler",
@@ -496,6 +502,8 @@ export const dict = {
   "settings.providers.section.popular": "Fournisseurs populaires",
   "settings.providers.select.placeholder": "Sélectionner un fournisseur...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Votre organisation limite l'utilisation des identifiants locaux pour l'inférence. Sélectionnez un modèle de votre organisation pour ce contexte.",
   "settings.providers.tag.environment": "Environnement",
   "settings.providers.tag.config": "Configuration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -697,6 +705,7 @@ export const dict = {
   "deviceAuth.status.waiting": "En attente d'autorisation...",
   "deviceAuth.status.success": "Connexion réussie !",
   "deviceAuth.status.failed": "Échec de la connexion",
+  "deviceAuth.error.rateLimited": "Trop de tentatives de connexion. Réessayez dans {{delay}}.",
   "deviceAuth.error.detailsTitle": "Détails de l'erreur de connexion",
   "deviceAuth.status.cancelled": "Connexion annulée",
   "deviceAuth.action.tryAgain": "Réessayer",
@@ -715,6 +724,12 @@ export const dict = {
   "profile.unavailable": "Impossible de charger votre profil Kilo. Kilo est peut-être injoignable pour le moment.",
   "profile.stale": "Impossible d'actualiser votre profil. Affichage des dernières informations chargées.",
   "profile.action.login": "Se connecter avec Kilo Code",
+  "profile.reconnect.confirm.title": "Est-ce bien votre compte Kilo ?",
+  "profile.reconnect.confirm.description":
+    "Kilo n'a pas pu vérifier le compte enregistré sur cet appareil et a donc vérifié le compte avec lequel vous vous êtes connecté. L'approbation conserve ce même compte.",
+  "profile.reconnect.confirm.account": "Reconnecter en tant que {account}",
+  "profile.reconnect.cancel": "Annuler",
+  "deviceAuth.title.reconnect": "Reconnexion de votre compte Kilo",
   "profile.balance.title": "Solde",
   "profile.balance.refresh": "Actualiser le solde",
   "profile.usage.title": "Forfaits et utilisation",
@@ -775,9 +790,6 @@ export const dict = {
     "Rendez la recherche web disponible pour les modèles de tous les fournisseurs.",
   "settings.checkpoints.title": "Points de contrôle",
   "settings.display.title": "Affichage",
-  "settings.autocomplete.title": "Autocomplétion",
-  "settings.autocomplete.model.title": "Modèle d'autocomplétion",
-  "settings.autocomplete.model.description": "Sélectionnez le modèle utilisé pour les complétions de code en ligne",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Contexte",
 
@@ -827,6 +839,7 @@ export const dict = {
   "session.costAlert.continue": "Continuer",
   "session.costAlert.question":
     "Cette session vient de dépasser votre seuil d’alerte par session de {{limit}} et coûte {{cost}}. Continuer ?",
+  "session.costAlert.question.hidden": "Le coût de cette session a atteint le seuil d’alerte. Continuer ?",
   "session.costAlert.stop": "Arrêter",
 
   "ui.sessionTurn.cancel": "Annuler",
@@ -835,6 +848,8 @@ export const dict = {
 
   "dialog.model.noProviders": "Aucun fournisseur",
   "dialog.model.unavailable": "Modèles Kilo indisponibles",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) est indisponible. Reconnectez le fournisseur ou choisissez un autre modèle.",
   "dialog.model.loadFailed": "Impossible de charger les fournisseurs de ce projet.",
 
   "prompt.placeholder.connecting": "Connexion au serveur...",
@@ -918,16 +933,6 @@ export const dict = {
 
   "common.add": "Ajouter",
 
-  "settings.autocomplete.autoTrigger.title": "Activer la complétion automatique en ligne",
-  "settings.autocomplete.autoTrigger.description":
-    "Afficher automatiquement les suggestions de complétion lors de la saisie",
-  "settings.autocomplete.smartKeybinding.title": "Activer le raccourci intelligent de tâche en ligne",
-  "settings.autocomplete.smartKeybinding.description":
-    "Utiliser un raccourci intelligent pour déclencher les tâches en ligne",
-  "settings.autocomplete.chatAutocomplete.title": "Activer l'autocomplétion du chat",
-  "settings.autocomplete.chatAutocomplete.description": "Afficher les suggestions d'autocomplétion dans le chat",
-  "settings.autocomplete.modelsHint":
-    "Pour choisir le modèle utilisé pour l'autocomplétion, consultez les paramètres des Modèles.",
   "settings.notifications.sounds": "Sons",
   "settings.notifications.enable.title": "Activer les notifications sonores",
   "settings.notifications.enable.description":
@@ -1376,8 +1381,20 @@ export const dict = {
   "settings.providers.notSet": "Non défini (utiliser la valeur par défaut du serveur)",
   "dialog.model.notSet": "Non défini",
   "profile.personalAccount": "Compte personnel",
+  "profile.policyOrganization": "Politique de l’organisation",
+  "profile.policyOrganization.hint":
+    "L’organisation sélectionnée détermine la politique appliquée localement et les modèles disponibles dans Kilo Gateway. Kilo Gateway utilise cette organisation pour les requêtes et la facturation. L’historique hébergé reste inchangé.",
+  "profile.policyOrganization.switchFailed":
+    "Impossible de confirmer la modification de la politique de l’organisation.",
+  "profile.policyOrganization.denied":
+    "La modification de la politique de l’organisation n’a pas été approuvée dans votre navigateur.",
+  "profile.policyOrganization.expired":
+    "Le délai d’approbation dans le navigateur a expiré. Réessayez de modifier la politique de l’organisation.",
+  "profile.policyOrganization.accountMismatch":
+    "Approuvez la modification dans votre navigateur avec le même compte Kilo que dans VS Code.",
   "profile.switchingAccount": "Changement de compte…",
   "profile.unavailableAccount": "Compte indisponible",
+  "profile.selectOrganization": "Sélectionnez une organisation",
   "profile.switchFailed": "Impossible de confirmer le changement de compte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/fr.ts
 

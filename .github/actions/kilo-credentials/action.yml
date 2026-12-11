@@ -13,19 +13,15 @@ inputs:
     description: "STS origin, https://sts.kiloapps.io or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
     required: false
     default: "https://sts.kiloapps.io"
-# One output per bundle key that a kilocode STS policy grants (services/sts/policy/ci-kilocode-*.yaml
+# One output per bundle key that a kilocode main STS policy grants (services/sts/policy/ci-kilocode-*.yaml
 # in Kilo-Org/cloud). A composite action passes on only declared outputs, and the script refuses a
 # requested key that is not declared here. A private key or certificate chain that its consumer
 # reads from a file is declared as `<KEY>_FILE`: the script writes it to a mode 0600 file under
-# RUNNER_TEMP and sets the path. The Kilo Maintainer app key stays a value, because
-# actions/create-github-app-token takes the PEM contents.
+# RUNNER_TEMP and sets the path.
 outputs:
   KILOCODE_AUR_KEY_FILE:
     description: "Path of the AUR SSH private key file (ci-kilocode-release)"
     value: ${{ steps.bundle.outputs.KILOCODE_AUR_KEY_FILE }}
-  KILOCODE_MAINTAINER_APP_KEY:
-    description: "Kilo Maintainer GitHub App private key, PEM contents for actions/create-github-app-token (ci-kilocode-release, -app-key, -scan-notify, -community)"
-    value: ${{ steps.bundle.outputs.KILOCODE_MAINTAINER_APP_KEY }}
   KILOCODE_JETBRAINS_MARKETPLACE_TOKEN:
     description: "JetBrains Marketplace token (ci-kilocode-release-jetbrains)"
     value: ${{ steps.bundle.outputs.KILOCODE_JETBRAINS_MARKETPLACE_TOKEN }}
@@ -50,9 +46,6 @@ outputs:
   KILOCODE_V2_SYNC_SLACK_WEBHOOK:
     description: "v2 sync Slack webhook (ci-kilocode-notify)"
     value: ${{ steps.bundle.outputs.KILOCODE_V2_SYNC_SLACK_WEBHOOK }}
-  KILOCODE_OPENCODE_WATCH_SLACK_WEBHOOK:
-    description: "opencode watch Slack webhook (ci-kilocode-opencode-watch)"
-    value: ${{ steps.bundle.outputs.KILOCODE_OPENCODE_WATCH_SLACK_WEBHOOK }}
 runs:
   using: "composite"
   steps:

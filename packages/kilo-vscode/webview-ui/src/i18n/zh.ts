@@ -207,6 +207,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自动审批已启用。权限请求将自动获批。",
   "prompt.action.autoApprove.disabled": "自动审批已禁用。点击以自动批准权限请求。",
   "prompt.action.autoApprove.sandboxExcluded": "离开沙盒的提示始终被排除。",
+  "prompt.action.autoApprove.managed": "你的组织要求手动审批。已保存的设置保持不变。",
+  "prompt.action.autoApprove.unavailable": "权限策略通过验证前，无法使用自动审批。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "你的组织不允许使用“不受限”模式。",
   "prompt.action.send": "发送",
   "prompt.action.continue": "继续",
   "prompt.action.send.blocked": "请先回答或忽略待处理的问题",
@@ -289,6 +292,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "这会移除文件系统和网络限制，运行整条命令，且仅限此命令。Git 必须写入 .git，该路径在沙盒中为只读，且在链接的 worktree 中位于该 worktree 之外。Bash 允许规则和自动审批永远不会自动批准此提示。",
   "ui.permission.manageAutoApprove": "管理自动审批规则",
+  "ui.permission.managedApproval": "你的组织要求对本次操作进行一次性审批。",
   "ui.permission.reject": "拒绝",
   "ui.permission.feedbackPlaceholder": "告诉 Kilo 应该如何修改",
   "ui.permission.feedbackHint": "按 Enter 拒绝，按 Esc 取消",
@@ -471,6 +475,7 @@ export const dict = {
   "settings.providers.section.popular": "热门提供商",
   "settings.providers.select.placeholder": "选择提供商...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted": "您的组织限制使用本地配置的凭据进行推理。请在当前上下文中选择组织提供的模型。",
   "settings.providers.tag.environment": "环境",
   "settings.providers.tag.config": "配置",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -657,6 +662,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授权中...",
   "deviceAuth.status.success": "登录成功！",
   "deviceAuth.status.failed": "登录失败",
+  "deviceAuth.error.rateLimited": "登录尝试次数过多。请在 {{delay}}后重试。",
   "deviceAuth.error.detailsTitle": "登录错误详情",
   "deviceAuth.status.cancelled": "登录已取消",
   "deviceAuth.action.tryAgain": "重试",
@@ -674,6 +680,12 @@ export const dict = {
   "profile.unavailable": "无法加载你的 Kilo 个人资料。Kilo 目前可能无法访问。",
   "profile.stale": "无法刷新你的个人资料。正在显示上次加载的信息。",
   "profile.action.login": "使用 Kilo Code 登录",
+  "profile.reconnect.confirm.title": "这是你的 Kilo 账户吗？",
+  "profile.reconnect.confirm.description":
+    "Kilo 无法验证此设备上保存的账户，因此检查了你登录所用的账户。批准后将保留同一账户。",
+  "profile.reconnect.confirm.account": "以 {account} 重新连接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新连接你的 Kilo 账户",
   "profile.balance.title": "余额",
   "profile.balance.refresh": "刷新余额",
   "profile.usage.title": "套餐与用量",
@@ -733,9 +745,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "让所有提供商的模型都可使用网页搜索。",
   "settings.checkpoints.title": "检查点",
   "settings.display.title": "显示",
-  "settings.autocomplete.title": "自动补全",
-  "settings.autocomplete.model.title": "自动补全模型",
-  "settings.autocomplete.model.description": "选择用于内联代码补全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -782,6 +791,7 @@ export const dict = {
   "session.costAlert.header": "会话费用提醒",
   "session.costAlert.continue": "继续",
   "session.costAlert.question": "此会话刚刚超过每会话提醒阈值 {{limit}}，当前费用为 {{cost}}。是否继续？",
+  "session.costAlert.question.hidden": "此会话的费用已达到提醒阈值。是否继续？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "取消",
@@ -790,6 +800,7 @@ export const dict = {
 
   "dialog.model.noProviders": "无供应商",
   "dialog.model.unavailable": "Kilo 模型不可用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）不可用。请重新连接供应商或选择其他模型。",
   "dialog.model.loadFailed": "无法加载此项目的供应商。",
 
   "prompt.placeholder.connecting": "正在连接服务器...",
@@ -862,13 +873,6 @@ export const dict = {
 
   "common.add": "添加",
 
-  "settings.autocomplete.autoTrigger.title": "启用自动内联补全",
-  "settings.autocomplete.autoTrigger.description": "在您输入时自动显示内联补全建议",
-  "settings.autocomplete.smartKeybinding.title": "启用智能内联任务快捷键",
-  "settings.autocomplete.smartKeybinding.description": "使用智能快捷键触发内联任务",
-  "settings.autocomplete.chatAutocomplete.title": "启用聊天文本框自动补全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文本框中显示自动补全建议",
-  "settings.autocomplete.modelsHint": "若要选择用于自动补全的模型，请参阅模型设置。",
   "settings.notifications.sounds": "声音",
   "settings.notifications.enable.title": "启用声音通知",
   "settings.notifications.enable.description": "在会话完成、遇到错误或需要你输入时播放声音",
@@ -1261,8 +1265,16 @@ export const dict = {
   "settings.providers.notSet": "未设置（使用服务器默认值）",
   "dialog.model.notSet": "未设置",
   "profile.personalAccount": "个人账户",
+  "profile.policyOrganization": "组织策略",
+  "profile.policyOrganization.hint":
+    "所选组织决定本地应用的策略以及 Kilo Gateway 中可用的模型。Kilo Gateway 的请求和计费均归属该组织。云端历史记录保持不变。",
+  "profile.policyOrganization.switchFailed": "无法确认组织策略变更。",
+  "profile.policyOrganization.denied": "未在浏览器中批准组织策略变更。",
+  "profile.policyOrganization.expired": "浏览器中的批准请求已过期。请再次尝试更改组织策略。",
+  "profile.policyOrganization.accountMismatch": "请在浏览器中使用与 VS Code 相同的 Kilo 账户批准此项变更。",
   "profile.switchingAccount": "正在切换账户…",
   "profile.unavailableAccount": "不可用的账户",
+  "profile.selectOrganization": "选择组织",
   "profile.switchFailed": "无法确认账户切换。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/zh.ts
 

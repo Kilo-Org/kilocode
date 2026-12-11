@@ -174,6 +174,21 @@ describe("KiloCustomRouter servable entries", () => {
 })
 
 describe("KiloCustomRouter routing decision", () => {
+  test("does not submit the prompt when dispatch authorization is revoked after router lookup", async () => {
+    const { fetch, calls } = respond([
+      { path: "/api/auto-routing/custom-routers", body: listResponse([clientListing()]) },
+      { path: "/v1/decide", body: { decision: null } },
+    ])
+    const err = await KiloCustomRouter.resolve({
+      ...resolveInput(fetch, "revoked-token"),
+      async beforeDecide() {
+        throw new Error("Scope changed")
+      },
+    }).catch((err: unknown) => err)
+    expect(err).toEqual(new Error("Scope changed"))
+    expect(calls).toEqual(["/api/auto-routing/custom-routers"])
+  })
+
   test("sends the custom id to the gateway when no client entry is servable", async () => {
     const { fetch, calls } = respond([
       { path: "/api/auto-routing/custom-routers", body: listResponse([gatewayListing()]) },
@@ -275,9 +290,10 @@ describe("KiloCustomRouter routing decision", () => {
     await expect(KiloCustomRouter.resolve(resolveInput(fetch, "token-e"))).rejects.toThrow("was not found")
   })
 
-  test("fails without a Kilo token", async () => {
+  test("fails without an account credential or fetch", async () => {
     const { fetch } = respond([])
-    await expect(KiloCustomRouter.resolve(resolveInput(fetch, ""))).rejects.toThrow("Sign in to Kilo")
+    const input = resolveInput(fetch, "")
+    await expect(KiloCustomRouter.resolve({ ...input, fetch: undefined })).rejects.toThrow("Sign in to Kilo")
   })
 
   test("surfaces worker error codes with specific messages", async () => {

@@ -7,12 +7,15 @@ name: docs-sync
 #
 # Security posture: scheduled/manual runs use two jobs. `sync` checks out the
 # dispatched ref and runs the headless Kilo CLI passes and the docs build in
-# environment `agent`, which admits only main, with a read-only job token and
-# no secret beyond the gateway credentials. `publish` (environment
+# environment `agent`, which admits only main, with a read-only repository token
+# and no repository secret: the trusted Node runner mints a 600 s gateway key
+# from GitHub OIDC through STS and UTS before every individual `kilo run`, and
+# caps each call at 9 minutes so the key outlives it. The inline fix pass has
+# its own mint step immediately before it. `publish` (environment
 # `automation`) downloads its output, checks it with handoff.mjs before any
 # step holds a credential, and only then, when the handoff writes (a docs
-# commit or a learned-through marker), reads the Kilo Maintainer app key from
-# Kilo STS and mints short-lived installation tokens: `contents: write` and
+# commit or a learned-through marker), asks Kilo STS to mint short-lived
+# Kilo Maintainer installation tokens: `contents: write` and
 # `pull_requests: write` on this repository for the docs branches and surface
 # PRs, and, for a docs commit, an optional `metadata: read` on Kilo-Org/cloud to
 # rank their reviewers from its history. A report-only handoff reads no
@@ -29,8 +32,8 @@ name: docs-sync
 #
 # Every headless Kilo CLI pass runs under the committed policy in
 # .github/docs-sync/agent-permissions.json (exported as KILO_CONFIG_CONTENT), so
-# the CLI itself bounds the agent's tools and write paths. Each pass carries only
-# the gateway credentials it calls, and no checkout persists a git credential:
+# the CLI itself bounds the agent's tools and write paths. Each `kilo run` gets a
+# key minted for that call alone, and no checkout persists a git credential:
 # setup-git-committer in `publish` registers a credential helper outside the
 # workspace for this repository alone, and the two app tokens live only inside
 # that job.
@@ -54,6 +57,7 @@ on:
   pull_request:
     paths:
       - ".github/docs-sync/**"
+      - ".github/scripts/**"
       - ".github/workflows/docs-sync.yml"
 
 permissions: {} # each job declares its own
@@ -81,10 +85,11 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
@@ -94,6 +99,9 @@ jobs:
 
       - name: Run docs-sync unit tests
         run: for f in .github/docs-sync/*.test.mjs; do node "$f"; done
+
+      - name: Run the gateway mint tests
+        run: node --test .github/scripts/mint-ci-inference-token.test.mjs
 
   sync:
     if: github.repository == 'Kilo-Org/kilocode' && github.event_name != 'pull_request'
@@ -112,11 +120,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      id-token: write # the per-step gateway mint (ci-kilocode-docs-sync)
     outputs:
       publish: ${{ steps.pack.outputs.publish }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0 # prepare-branch merges main into the rolling branch
           persist-credentials: false # no step in this job authenticates git; the repository is public
@@ -127,7 +137,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
@@ -152,9 +162,9 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          # The CLI reads these natively; only the steps that call it carry them.
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          # The CLI reads these natively; runKilo mints a fresh KILO_API_KEY for
+          # each invocation, and only the payer organization is constant.
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           LEARNINGS_BUDGET_MINUTES: "10"
           DRY_RUN: ${{ inputs.dry_run }}
         run: node .github/docs-sync/learn.mjs
@@ -163,14 +173,14 @@ jobs:
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node .github/docs-sync/collect.mjs --since "${{ steps.wm.outputs.since }}"
+          SINCE: ${{ steps.wm.outputs.since }}
+        run: node .github/docs-sync/collect.mjs --since "$SINCE"
 
       - name: Triage merged PRs (LLM, chunked)
         id: triage
         if: steps.collect.outputs.count != '0'
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           SINCE_OVERRIDE: ${{ steps.wm.outputs.since_override }}
           # Default 35 fit only 8 of 11 chunks on a 254-PR window. Headroom for
           # a chunk that has to re-read a large digest.
@@ -209,14 +219,13 @@ jobs:
       # packages/kilo-docs, won't include them in the docs PR.
       - name: Restore docs-sync scripts from the dispatched ref
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
-        run: git restore --source=${{ github.sha }} -- .github/docs-sync
+        run: git restore --source="$GITHUB_SHA" -- .github/docs-sync
 
       - name: Update docs (Kilo CLI, batched)
         if: (steps.worthy.outputs.count || '0') != '0' && inputs.dry_run != true
         continue-on-error: true
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
           # Default 50 fit only 4 of 11 batches. A healthy batch is ~8 min,
           # and edit.mjs will not start a batch without EDIT_BATCH_TIMEOUT_MINUTES
           # (15) left, so 120 covers 14 batches = 70 PRs against ~5 worthy/day.
@@ -235,14 +244,22 @@ jobs:
           set -o pipefail
           { bun run --filter @kilocode/kilo-docs build && bun run --filter @kilocode/kilo-docs test; } 2>&1 | tee docs-sync-out/verify.log
 
+      - name: Mint the gateway token for the fix pass
+        id: mint-fix
+        if: steps.verify.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 5
+        # The token lives 600 s; the fix call below is capped at 540 s.
+        run: bash .github/scripts/mint-ci-inference-token.sh
+
       - name: Fix verify failures (one pass)
         id: fix
         if: steps.verify.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 10
         env:
-          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
-          KILO_ORG_ID: ${{ secrets.KILO_ORG_ID }}
+          KILO_API_KEY: ${{ steps.mint-fix.outputs.token }}
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
         run: |
           set -o pipefail
           # The run's tool and path scope comes from agent-permissions.json
@@ -256,6 +273,7 @@ jobs:
             exit 1
           fi
           KILO_CONFIG_CONTENT="$KILO_POLICY" \
+            timeout 540 env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
             kilo run "The docs build or tests failed. Read the attached docs-sync-out/verify.log and fix the packages/kilo-docs changes so they pass. Do not revert doc edits; fix them. Do not modify anything outside packages/kilo-docs." \
             -m "$EDIT_MODEL" --variant "$DOCS_SYNC_VARIANT" --dir "$GITHUB_WORKSPACE" -f docs-sync-out/verify.log \
             | node .github/docs-sync/redact-stream.mjs \
@@ -317,7 +335,7 @@ jobs:
 
       - name: Upload run artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: docs-sync-out
           path: docs-sync-out/
@@ -341,7 +359,7 @@ jobs:
     environment: automation
     permissions:
       contents: read # checkout github.sha
-      id-token: write # the OIDC token the STS bundle read exchanges for the app key
+      id-token: write # the OIDC token STS exchanges for scoped installation tokens
     steps:
       - name: Require main
         run: |
@@ -351,7 +369,8 @@ jobs:
           fi
 
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           fetch-depth: 0 # the handoff bundle's base and the docs branches
           persist-credentials: false # setup-git-committer registers the helper the upsert step pushes with
@@ -374,15 +393,6 @@ jobs:
           HANDOFF_DIR: ${{ runner.temp }}/docs-sync-handoff
         run: node .github/docs-sync/handoff.mjs check
 
-      - name: Read the STS bundle
-        id: creds
-        # A report-only handoff writes only the job summary and warnings.
-        if: steps.check.outputs.writes == 'true'
-        uses: ./.github/actions/kilo-credentials
-        with:
-          workload: ci-kilocode-app-key
-          secrets: KILOCODE_MAINTAINER_APP_KEY
-
       - name: Mint the Kilo-Org/cloud token
         id: cloud
         # A markers-only run ranks no reviewers, so it mints nothing for cloud.
@@ -391,27 +401,22 @@ jobs:
         # surfaces fall back to the fixed `other` reviewers while the docs
         # branches and surface PRs still publish with the committer token.
         continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: ./.github/actions/sts-github-app-token
         with:
-          app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          private-key: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: cloud
+          repositories: Kilo-Org/cloud
           # The permission check needs exactly this; the commits read works
           # because Kilo-Org/cloud is public. Contents read is not needed.
-          permission-metadata: read
+          permissions: |
+            metadata: read
 
       - name: Setup Git Committer
         id: committer
         if: steps.check.outputs.writes == 'true'
         uses: ./.github/actions/setup-git-committer
         with:
-          kilo-maintainer-app-id: ${{ vars.KILO_MAINTAINER_APP_ID }}
-          kilo-maintainer-app-secret: ${{ steps.creds.outputs.KILOCODE_MAINTAINER_APP_KEY }}
           repositories: kilocode
           permission-contents: write # the docs and surface branch pushes
           permission-pull-requests: write # labels, assignees, reviewers, the PRs
-
       - name: Upsert rolling PR
         env:
           # An installation token, not the job token, so its pushes and PRs

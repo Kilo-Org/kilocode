@@ -34,7 +34,8 @@ jobs:
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Detect general unit test changes
         if: github.event_name != 'workflow_dispatch'
@@ -120,7 +121,8 @@ jobs:
       # kilocode_change end
       - name: Checkout repository
         if: matrix.settings.run # kilocode_change
-        uses: actions/checkout@v6 # kilocode_change
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -129,7 +131,7 @@ jobs:
         if: matrix.settings.run
         id: setup-node
         continue-on-error: ${{ runner.os == 'Windows' }}
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
       # kilocode_change end
@@ -137,7 +139,7 @@ jobs:
       # kilocode_change start
       - name: Retry Setup Node on Windows
         if: matrix.settings.run && runner.os == 'Windows' && steps.setup-node.outcome == 'failure'
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
       # kilocode_change end
@@ -246,7 +248,7 @@ jobs:
         # kilocode_change - diagnostics only: a runner-side network blip here must not
         # fail a job whose tests already passed (seen as ECONNREFUSED on Blacksmith).
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unit-${{ matrix.settings.os }}-${{ matrix.settings.index }}-${{ github.run_attempt }}
           include-hidden-files: true
@@ -274,7 +276,8 @@ jobs:
         shell: bash
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" } # kilocode_change
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
@@ -324,9 +327,11 @@ jobs:
     if: always()
     steps:
       - name: Verify unit matrix passed
+        env:
+          UNIT_RESULT: ${{ needs.unit.result }}
         run: |
-          echo "unit=${{ needs.unit.result }}"
-          test "${{ needs.unit.result }}" = "success"
+          echo "unit=$UNIT_RESULT"
+          test "$UNIT_RESULT" = "success"
   # kilocode_change end
   # kilocode_change start
   required:
@@ -340,15 +345,20 @@ jobs:
     if: always()
     steps:
       - name: Verify upstream test jobs passed # kilocode_change
+        env:
+          UNIT_RESULT: ${{ needs.unit.result }}
+          HTTPAPI_RESULT: ${{ needs.httpapi.result }}
+          JETBRAINS_RESULT: ${{ needs.jetbrains.result }}
+          CHANGES_GENERAL: ${{ needs.changes.outputs.general }}
         run: |
-          echo "unit=${{ needs.unit.result }}"
-          echo "httpapi=${{ needs.httpapi.result }}"
-          echo "jetbrains=${{ needs.jetbrains.result }}"
-          test "${{ needs.unit.result }}" = "success"
-          if [ "${{ needs.changes.outputs.general }}" = "true" ]; then
-            test "${{ needs.httpapi.result }}" = "success"
+          echo "unit=$UNIT_RESULT"
+          echo "httpapi=$HTTPAPI_RESULT"
+          echo "jetbrains=$JETBRAINS_RESULT"
+          test "$UNIT_RESULT" = "success"
+          if [ "$CHANGES_GENERAL" = "true" ]; then
+            test "$HTTPAPI_RESULT" = "success"
           else
-            test "${{ needs.httpapi.result }}" = "skipped"
+            test "$HTTPAPI_RESULT" = "skipped"
           fi
-          test "${{ needs.jetbrains.result }}" = "success"
+          test "$JETBRAINS_RESULT" = "success"
   # kilocode_change end

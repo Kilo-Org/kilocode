@@ -242,9 +242,6 @@ import type {
   KilocodeTeardownWorktreeResponses,
   KilocodeWakeupsErrors,
   KilocodeWakeupsResponses,
-  KiloFimErrors,
-  KiloFimResponse,
-  KiloFimResponses,
   KiloModelsImagesErrors,
   KiloModelsImagesResponses,
   KiloModelsTranscriptionsErrors,
@@ -329,6 +326,8 @@ import type {
   PermissionAllowEverythingResponses,
   PermissionListErrors,
   PermissionListResponses,
+  PermissionPolicyErrors,
+  PermissionPolicyResponses,
   PermissionReplyErrors,
   PermissionReplyResponses,
   PermissionRespondErrors,
@@ -359,6 +358,10 @@ import type {
   ProviderOauthAuthorizeResponses,
   ProviderOauthCallbackErrors,
   ProviderOauthCallbackResponses,
+  ProviderOauthCancelKiloErrors,
+  ProviderOauthCancelKiloResponses,
+  ProviderOauthConfirmKiloErrors,
+  ProviderOauthConfirmKiloResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -399,6 +402,8 @@ import type {
   SessionAbortResponses,
   SessionChildrenErrors,
   SessionChildrenResponses,
+  SessionCloudVisibilityErrors,
+  SessionCloudVisibilityResponses,
   SessionCommandErrors,
   SessionCommandResponses,
   SessionCreateErrors,
@@ -449,6 +454,8 @@ import type {
   SessionHostListWorkspaceProfilesResponses,
   SessionHostListWorkspaceRepositoriesErrors,
   SessionHostListWorkspaceRepositoriesResponses,
+  SessionHostListWorkspaceRepositoryCatalogErrors,
+  SessionHostListWorkspaceRepositoryCatalogResponses,
   SessionHostListWorkspacesErrors,
   SessionHostListWorkspaceSessionsErrors,
   SessionHostListWorkspaceSessionsResponses,
@@ -506,6 +513,8 @@ import type {
   SessionUpdateResponses,
   SessionViewedErrors,
   SessionViewedResponses,
+  SessionVisibilityErrors,
+  SessionVisibilityResponses,
   SubtaskPartInput,
   SuggestionAcceptErrors,
   SuggestionAcceptResponses,
@@ -2691,7 +2700,7 @@ export class Instance extends HeyApiClient {
   /**
    * Reload project
    *
-   * Atomically dispose and reboot every loaded instance of the project, reloading config, skills, agents, commands, and MCP prompts from disk. Returns 409 if any session in the project is actively running.
+   * Dispose and reboot the project's loaded instances, reload configuration from disk, and revalidate the current organization policy. Returns 409 while a session is running and 503 if the policy could not be refreshed.
    */
   public reload<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -4050,6 +4059,36 @@ export class Permission extends HeyApiClient {
   }
 
   /**
+   * Get managed permission policy state
+   *
+   * Get the effective organization permission policy status without rules or credentials.
+   */
+  public policy<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<PermissionPolicyResponses, PermissionPolicyErrors, ThrowOnError>({
+      url: "/permission/policy",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Save always-allow/deny permission rules
    *
    * Save approved/denied always-rules for a pending permission request, and delete the rules named in removedAlways.
@@ -4200,6 +4239,8 @@ export class Oauth extends HeyApiClient {
       inputs?: {
         [key: string]: string
       }
+      flow?: "device" | "loopback"
+      reconnect?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4213,6 +4254,8 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "inputs" },
+            { in: "body", key: "flow" },
+            { in: "body", key: "reconnect" },
           ],
         },
       ],
@@ -4245,6 +4288,7 @@ export class Oauth extends HeyApiClient {
       workspace?: string
       method: number
       code?: string
+      attemptID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4258,6 +4302,7 @@ export class Oauth extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "method" },
             { in: "body", key: "code" },
+            { in: "body", key: "attemptID" },
           ],
         },
       ],
@@ -4268,6 +4313,70 @@ export class Oauth extends HeyApiClient {
       ThrowOnError
     >({
       url: "/provider/{providerID}/oauth/callback",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Cancel pending Kilo OAuth authorization
+   *
+   * Cancel managed enrollment without signing out an active Kilo account.
+   */
+  public cancelKilo<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      attemptID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "attemptID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      ProviderOauthCancelKiloResponses,
+      ProviderOauthCancelKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Confirm a held Kilo reconnect
+   *
+   * Publish the issuer-verified account of one held reconnect attempt.
+   */
+  public confirmKilo<ThrowOnError extends boolean = false>(
+    parameters: {
+      attemptID: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "body", key: "attemptID" }] }])
+    return (options?.client ?? this.client).post<
+      ProviderOauthConfirmKiloResponses,
+      ProviderOauthConfirmKiloErrors,
+      ThrowOnError
+    >({
+      url: "/provider/kilo/oauth/confirm",
       ...options,
       ...params,
       headers: {
@@ -5390,6 +5499,70 @@ export class Session2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get session dollar visibility
+   */
+  public visibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionVisibilityResponses, SessionVisibilityErrors, ThrowOnError>({
+      url: "/session/{sessionID}/visibility",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Cloud session dollar visibility
+   */
+  public cloudVisibility<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionCloudVisibilityResponses,
+      SessionCloudVisibilityErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-visibility/cloud/{sessionID}",
+      ...options,
+      ...params,
     })
   }
 }
@@ -7088,12 +7261,13 @@ export class Organization extends HeyApiClient {
   /**
    * Update Kilo Gateway organization
    *
-   * Switch to a different Kilo Gateway organization
+   * Switch the Gateway organization in legacy mode, or select a local policy organization with scope=policy in managed mode.
    */
   public set<ThrowOnError extends boolean = false>(
     parameters: {
       directory?: string
       workspace?: string
+      scope?: "policy"
       organizationId: string | null
     },
     options?: Options<never, ThrowOnError>,
@@ -7105,6 +7279,7 @@ export class Organization extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "scope" },
             { in: "body", key: "organizationId" },
           ],
         },
@@ -7217,6 +7392,8 @@ export class Kilo extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
+      refresh?: boolean | "true" | "false"
+      scope?: "policy"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7227,6 +7404,8 @@ export class Kilo extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "refresh" },
+            { in: "query", key: "scope" },
           ],
         },
       ],
@@ -7241,12 +7420,13 @@ export class Kilo extends HeyApiClient {
   /**
    * Get Kilo authentication status
    *
-   * Check whether a locally stored Kilo credential can authenticate Gateway requests
+   * Report the effective Kilo credential and account context used for Gateway requests
    */
   public authStatus<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      refresh?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -7257,6 +7437,7 @@ export class Kilo extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "refresh" },
           ],
         },
       ],
@@ -7295,53 +7476,6 @@ export class Kilo extends HeyApiClient {
       url: "/kilo/modes",
       ...options,
       ...params,
-    })
-  }
-
-  /**
-   * FIM completion
-   *
-   * Proxy a Fill-in-the-Middle completion request to the Kilo Gateway
-   */
-  public fim<ThrowOnError extends boolean = false>(
-    parameters: {
-      directory?: string
-      workspace?: string
-      prefix: string
-      suffix: string
-      provider?: string
-      model?: string
-      maxTokens?: number
-      temperature?: number
-    },
-    options?: Options<never, ThrowOnError, KiloFimResponse>,
-  ) {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "query", key: "directory" },
-            { in: "query", key: "workspace" },
-            { in: "body", key: "prefix" },
-            { in: "body", key: "suffix" },
-            { in: "body", key: "provider" },
-            { in: "body", key: "model" },
-            { in: "body", key: "maxTokens" },
-            { in: "body", key: "temperature" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? this.client).sse.post<KiloFimResponses, KiloFimErrors, ThrowOnError>({
-      url: "/kilo/fim",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
     })
   }
 
@@ -9385,6 +9519,7 @@ export class Remote extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
+      tenant?: "personal"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -9395,6 +9530,7 @@ export class Remote extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "tenant" },
           ],
         },
       ],
@@ -9742,7 +9878,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * List hosted workspaces
    *
-   * List workspaces from the authenticated default session host provider. A workspace is the shared compute and repository identity that groups root sessions.
+   * List workspaces from the authenticated default session host provider. Use personal=true without organizationID to list only Personal workspaces; their organizationID is null. Continue with the returned cursor even when a page is empty.
    */
   public listWorkspaces<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9751,6 +9887,7 @@ export class SessionHost extends HeyApiClient {
       cursor?: string
       repositoryUrl?: string
       organizationID?: SessionHostOrganizationId
+      personal?: "true"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -9764,6 +9901,7 @@ export class SessionHost extends HeyApiClient {
             { in: "query", key: "cursor" },
             { in: "query", key: "repositoryUrl" },
             { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
           ],
         },
       ],
@@ -9782,7 +9920,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Create a hosted workspace
    *
-   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
+   * Create a hosted workspace and, optionally, its initial turn, explicit profile, and additional repositories. Use personal: true to create without an organization or additional repositories. For a nonempty selection, send the organization and integrationID from the repository catalog. Omit prompt and messageID to create an empty workspace. For a retryable create conflict, reuse the same operation key and unchanged intent.
    */
   public createWorkspace<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -9897,6 +10035,40 @@ export class SessionHost extends HeyApiClient {
       ThrowOnError
     >({
       url: "/kilocode/session-host/workspace/repositories",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * List GitHub repositories for workspace creation
+   *
+   * List the selected organization's GitHub repositories, or the authenticated user's Personal repositories if no organization is configured. Pass organizationID to select an organization or personal: true to force Personal scope. The response includes organizationID only for organization scope.
+   */
+  public listWorkspaceRepositoryCatalog<ThrowOnError extends boolean = false>(
+    parameters?: {
+      organizationID?: string
+      personal?: "true"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "organizationID" },
+            { in: "query", key: "personal" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionHostListWorkspaceRepositoryCatalogResponses,
+      SessionHostListWorkspaceRepositoryCatalogErrors,
+      ThrowOnError
+    >({
+      url: "/kilocode/session-host/workspace/repositories/catalog",
       ...options,
       ...params,
     })
@@ -10384,7 +10556,7 @@ export class SessionHost extends HeyApiClient {
   /**
    * Start a session in a hosted workspace
    *
-   * Add a root session to an existing hosted workspace. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
+   * Add a root session to an existing hosted workspace. Use personal: true without organizationID for a Personal workspace, even if a default organization is configured. The workspace supplies repository, environment, and compute; reuse the same operation key and message ID to retry safely.
    */
   public startWorkspaceSession<ThrowOnError extends boolean = false>(
     parameters: {
@@ -10540,6 +10712,10 @@ export class Telemetry extends HeyApiClient {
       properties?: {
         [key: string]: unknown
       }
+      target?: {
+        sessionID: string
+        messageID?: string
+      }
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10552,6 +10728,7 @@ export class Telemetry extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "event" },
             { in: "body", key: "properties" },
+            { in: "body", key: "target" },
           ],
         },
       ],

@@ -8,8 +8,8 @@ name: v2 upstream release notify
 # It lives on `main` because GitHub runs scheduled workflows only from the
 # default branch. The answer comes from the sync tooling on `v2`
 # (`script/upstream/list-versions.ts --json`), so this file holds no release
-# logic of its own. `watch-opencode-releases.yml` cannot do this: it follows
-# upstream's "latest" release, which is the v1 line.
+# logic of its own. A latest-release watcher cannot do this: upstream's
+# "latest" release is the v1 line.
 #
 # The Slack webhook (`KILOCODE_V2_SYNC_SLACK_WEBHOOK`) comes from the STS bundle
 # of ci-kilocode-notify, read only by the `notify` job. The `check` job runs the
@@ -42,7 +42,8 @@ jobs:
       UPSTREAM: anomalyco/opencode
     steps:
       # `main`, for the pinned Bun runtime.
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
 
@@ -127,7 +128,8 @@ jobs:
       id-token: write
     steps:
       - name: Checkout the kilo-credentials action
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           persist-credentials: false
           sparse-checkout: .github/actions/kilo-credentials

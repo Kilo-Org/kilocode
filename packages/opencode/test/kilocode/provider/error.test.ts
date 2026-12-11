@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { APICallError } from "ai"
 import { MessageV2 } from "@/session/message-v2"
 import { ProviderV2 } from "@opencode-ai/core/provider"
+import { ManagedInferenceError } from "@/kilocode/provider/managed-inference"
 
 const googleAuthError =
   "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
@@ -35,6 +36,19 @@ function apiError(message = googleAuthError, reason?: string) {
     isRetryable: false,
   })
 }
+
+test("preserves managed credential refusals instead of recommending Copilot reauthentication", () => {
+  const result = MessageV2.fromError(new ManagedInferenceError("byok"), {
+    providerID: ProviderV2.ID.make("github-copilot"),
+  })
+  expect(result).toMatchObject({
+    name: "APIError",
+    data: {
+      message: expect.stringContaining("Select a model configured for your organization"),
+      isRetryable: false,
+    },
+  })
+})
 
 describe("provider stream errors", () => {
   test("normalizes empty rate-limit messages", () => {

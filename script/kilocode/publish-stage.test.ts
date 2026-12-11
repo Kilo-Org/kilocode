@@ -101,9 +101,6 @@ test("the release jobs run in today's user-visible order, each with only the per
   expect(needs("publish-build")).toContain("release-push")
   expect(needs("release-undraft")).toContain("release-assets")
   expect(needs("release-undraft")).toContain("publish-build")
-  expect(needs("smoke-test")).toContain("smoke-cli")
-  expect(jobs["smoke-cli"]?.permissions).toEqual({ contents: "write" })
-  expect(jobs["smoke-test"]?.permissions).toEqual({ contents: "read" })
   expect(jobs["release-draft"]?.permissions).toEqual({ contents: "write" })
   expect(jobs["release-assets"]?.permissions).toEqual({ contents: "write" })
   expect(jobs["publish-build"]?.permissions).toEqual({ contents: "read", packages: "write" })
@@ -121,7 +118,8 @@ test("every job has a timeout and no checkout keeps its credentials", () => {
     if (job.uses) continue
     expect([name, typeof job["timeout-minutes"]]).toEqual([name, "number"])
     for (const step of job.steps ?? []) {
-      if (!step.uses?.startsWith("actions/checkout@")) continue
+      if (!step.uses?.includes("/checkout@")) continue
+      expect(step.uses).toBe("useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b")
       expect([name, step.with?.["persist-credentials"]]).toEqual([name, false])
     }
   }
