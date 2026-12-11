@@ -549,3 +549,23 @@ export function beginManagedAuthorization(
     }
   })
 }
+
+export const UPSTREAM_REQUEST_HEADERS = [
+  "x-opencode-session-id",
+  "x-opencode-parent-session-id",
+  "x-opencode-project",
+  "x-opencode-session",
+  "x-opencode-client",
+]
+
+export const ACCOUNT_CHANGED =
+  "Your active Kilo account or organization changed while this message was being sent. Send it again to continue with the current account."
+
+export const CATALOG_FRESHNESS_MS = 5 * 60_000
+export const CATALOG_RETRY_MS = 30_000
+
+export function transient(failure: KiloGatewayRpc.CatalogFailure) {
+  if (failure.kind === "network") return true
+  if (failure.kind === "http") return (failure.status ?? 0) >= 500
+  return failure.kind === "unauthorized" && failure.status === 401
+}

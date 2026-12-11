@@ -441,10 +441,15 @@ export function manager(input: {
           input.onUnresponsive?.()
         } catch (error) {
           // The notification is advisory; the replacement must happen regardless.
-          input.log?.(`Kilo server unresponsive callback failed: ${error instanceof Error ? error.message : String(error)}\n`)
+          try {
+            input.log?.(`Kilo server unresponsive callback failed: ${error instanceof Error ? error.message : String(error)}\n`)
+          } catch (logError) {
+            console.error("[Kilo] Failed to log unresponsive server callback error:", logError)
+          }
+        } finally {
+          void api.stop()
+          void api.get().catch(() => undefined)
         }
-        void api.stop()
-        void api.get().catch(() => undefined)
       }, health.interval)
       timer.unref()
     }
