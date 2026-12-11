@@ -689,7 +689,7 @@ function run(entry: Entry, args: unknown, context: Tool.Context, deps: Deps) {
               allowSensitive,
             }),
           catch: (error) => error,
-        }).pipe(Effect.catch(() => Effect.succeed<readonly Item[]>([])))
+        })
         yield* authorize(
           planned,
           context,

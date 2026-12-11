@@ -167,6 +167,7 @@ mock.module("@modelcontextprotocol/client", () => ({
 }))
 
 const context = { session: "ses_guards" } as CallContext
+const go = { target: "#go" }
 
 async function browser() {
   return playwright.get(key(resolve(undefined)))
@@ -180,7 +181,7 @@ beforeEach(async () => {
   state.calls = []
   state.closed = 0
   state.onCall = undefined
-  state.selector = undefined
+  state.selector = { count: 1 }
   state.framesSensitive = false
   state.text = (name) =>
     name === "browser_console_messages" ? "### Result\n- [ERROR] boom @ https://gate.example.com/app.js" : pageText
@@ -303,13 +304,13 @@ describe("the backend's call path", () => {
 
   test("the current page is tracked per session, not taken from tool text", async () => {
     const backend = await browser()
-    const one = await backend.callTool("browser_click", {}, { session: "ses_one" } as CallContext)
+    const one = await backend.callTool("browser_click", go, { session: "ses_one" } as CallContext)
     state.onCall = () => {
       state.pages.push(new Page("b", "https://other.example.com/"))
     }
-    const two = await backend.callTool("browser_click", {}, { session: "ses_two" } as CallContext)
+    const two = await backend.callTool("browser_click", go, { session: "ses_two" } as CallContext)
     state.onCall = undefined
-    const back = await backend.callTool("browser_click", {}, { session: "ses_one" } as CallContext)
+    const back = await backend.callTool("browser_click", go, { session: "ses_one" } as CallContext)
     // The second session opened a tab; the first session still inspects its own page.
     expect(two.meta?.url).toBe("https://other.example.com/")
     expect(one.meta?.url).toBe("https://gate.example.com/")
@@ -337,7 +338,7 @@ describe("a grant a withheld result asked for", () => {
     state.onCall = (name) => {
       if (name === "browser_click") page.value = "https://other.example.com/landed"
     }
-    const result = await host.call("browser_click", {})
+    const result = await host.call("browser_click", go)
     const text = textOf(result)
     expect(text).toContain("- Page URL: https://other.example.com/landed")
     expect(text).toContain("the action ran")
@@ -423,7 +424,7 @@ describe("a download the action started", () => {
         },
       })
     }
-    const result = await backend.callTool("browser_click", {}, context)
+    const result = await backend.callTool("browser_click", go, context)
     // The click ran once, its download was stopped, and the result asks through the post-action path.
     expect(state.calls.filter((call) => call.name === "browser_click").length).toBe(1)
     expect(cancelled).toEqual(["invoice.pdf"])
@@ -470,11 +471,73 @@ describe("a selector target", () => {
     )
   })
 
-  test("an ambiguous selector is refused, not skipped", async () => {
+  test("a stale ref fails as a recoverable tool error before any origin or sensitive ask", async () => {
+    const actions: string[] = []
+    const host = await boot({
+      permission: {
+        assert: (input: Permission.AssertInput) => {
+          actions.push(input.action)
+          return Effect.void
+        },
+      },
+    })
+    const result = await host.call("browser_click", { target: "e10" })
+    if (!("failure" in result)) throw new Error("Expected a stale target error")
+    expect(result.failure).toBeInstanceOf(Tool.Error)
+    expect(result.failure.message).toMatch(/e10.*fresh snapshot.*browser_snapshot.*retry.*unique current target/)
+    expect(actions).toEqual(["browser_click"])
+    expect(state.calls).toEqual([])
+    await host.close()
+  })
+
+  test("missing and ambiguous targets cannot reach the MCP even with sensitive actions enabled", async () => {
     const backend = await browser()
-    state.selector = { count: 2, reason: "" }
-    const error = await settle(backend.callTool("browser_type", { target: "input", text: "x" }, context))
-    expect(error instanceof NeedsPermissionError).toBe(true)
+    const allowed = { ...context, allowSensitive: true }
+    await expect(backend.callTool("browser_click", {}, allowed)).rejects.toThrow("fresh snapshot")
+    state.selector = { count: 0 }
+    await expect(backend.callTool("browser_click", go, allowed)).rejects.toThrow("fresh snapshot")
+    state.selector = { count: 2 }
+    await expect(backend.callTool("browser_type", { target: "input", text: "x" }, allowed)).rejects.toThrow(
+      "fresh snapshot",
+    )
+    expect(state.calls).toEqual([])
+  })
+
+  test("a stale field stops the entire form before asking about a resolved password field", async () => {
+    const backend = await browser()
+    state.selector = { count: 1, reason: "password field" }
+    const fields = [
+      { target: "#password", name: "Password", type: "textbox", value: "fixture" },
+      { target: "f2e7", name: "Name", type: "textbox", value: "test" },
+    ]
+    await expect(backend.callTool("browser_fill_form", { fields }, context)).rejects.toThrow(/f2e7.*fresh snapshot/)
+    expect(state.calls).toEqual([])
+  })
+
+  test("a resolved password field still requires human approval and is checked again after approval", async () => {
+    state.pages[0].value = "http://localhost:3000/"
+    state.selector = { count: 1, reason: "password field" }
+    const approvals: Permission.AssertInput[] = []
+    const host = await boot({
+      permission: {
+        assert: (input: Permission.AssertInput) => {
+          if (input.action === "browser_sensitive") {
+            approvals.push(input)
+            state.selector = { count: 0 }
+          }
+          return Effect.void
+        },
+      },
+    })
+    const result = await host.call("browser_type", { target: "#password", text: "fixture" })
+    expect(approvals).toHaveLength(1)
+    expect(approvals[0]).toMatchObject({
+      save: [],
+      metadata: { reason: "password field", browserSensitive: true, interactive: true },
+    })
+    expect(result).toMatchObject({ failure: { message: expect.stringContaining("fresh snapshot") } })
+    expect(state.calls).toEqual([])
+    await host.close()
   })
 })
 
@@ -624,7 +687,7 @@ describe("the diff console read", () => {
     })
     // A first read grants the page, so nothing but the tool rule can stop the console section.
     await host.call("browser_snapshot", {})
-    const result = await host.call("browser_click", {})
+    const result = await host.call("browser_click", go)
     expect(state.calls.map((call) => call.name)).toEqual(["browser_snapshot", "browser_click"])
     expect(textOf(result)).not.toContain("Console errors")
     // The query names the tool and a resource a rule matches: an empty resource list would allow every rule.
@@ -639,7 +702,7 @@ describe("the diff console read", () => {
     state.onCall = (name) => {
       if (name === "browser_click") page.value = "https://other.example.com/landed"
     }
-    const result = await host.call("browser_click", {})
+    const result = await host.call("browser_click", go)
     const text = textOf(result)
     // The placeholder is replaced by a fresh read of the page (diff mode reports the page, not the button).
     expect(text).toContain("### Page")
@@ -667,7 +730,7 @@ describe("a deleted session", () => {
 describe("the diff console read, rule gated", () => {
   test("does not run unless the plan is already granted for the session", async () => {
     const host = await boot()
-    const result = await host.call("browser_click", {})
+    const result = await host.call("browser_click", go)
     expect(state.calls.map((call) => call.name)).toEqual(["browser_click"])
     expect(textOf(result)).not.toContain("Console errors")
   })
@@ -683,7 +746,7 @@ describe("the diff console read, rule gated", () => {
     }
     // A read grant exists before the diff read, so the console call is allowed to run.
     await host.call("browser_find", { query: "Go" }, "ses_authorized")
-    await host.call("browser_click", {}, "ses_authorized")
+    await host.call("browser_click", go, "ses_authorized")
     const console = seen.filter((call) => call.name === "browser_console_messages")
     expect(console.length).toBeGreaterThan(0)
     expect(console.at(-1)?.authorized ?? []).toContain("read:https://gate.example.com")
@@ -693,10 +756,10 @@ describe("the diff console read, rule gated", () => {
 describe("shutdown", () => {
   test("clears the snapshot tracker, so a restarted location starts fresh", async () => {
     const first = await boot()
-    await first.call("browser_click", {}, "ses_clear")
+    await first.call("browser_click", go, "ses_clear")
     await first.close()
     const second = await boot()
-    const result = await second.call("browser_click", {}, "ses_clear")
+    const result = await second.call("browser_click", go, "ses_clear")
     await second.close()
     // Without the clear, the identical page would be reported as an unchanged diff against the old snapshot.
     expect(textOf(result)).toContain("### Snapshot")
