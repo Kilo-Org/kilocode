@@ -1,7 +1,8 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { systemNative, type NativeCredentials } from "./native"
-import { fileCredentials } from "./file"
+import { fileCredentials, privateDirectory } from "./file"
 import { AccountError, type Environment } from "./uts"
 
 export type Keyring = NativeCredentials
@@ -186,6 +187,104 @@ function nativeFactory(): KeyringFactory {
   return process.platform === "linux" ? keyringLinux : systemNative
 }
 
+const VAULT_KEY = "vault-key"
+const SEALED = "v1."
+// Records are under 2.5 KB; the sealed file adds its IV, tag, and base64url framing.
+const MAX_SEALED_BYTES = 8 * 1024
+// One key per native store and environment, kept for the process so active sessions make no repeat native calls.
+const vaultKeys = new WeakMap<KeyringFactory, Map<Environment, Buffer>>()
+
+function vaultError() {
+  return new AccountError("Kilo account vault record is invalid", "store_unavailable")
+}
+
+function seal(value: string, key: Buffer, aad: Buffer) {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", key, iv).setAAD(aad)
+  const body = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
+  return SEALED + Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url")
+}
+
+function unseal(sealed: string, key: Buffer, aad: Buffer) {
+  if (!sealed.startsWith(SEALED)) throw vaultError()
+  const bytes = Buffer.from(sealed.slice(SEALED.length), "base64url")
+  if (bytes.length < 28) throw vaultError()
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12)).setAAD(aad)
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8")
+  } catch {
+    throw vaultError()
+  }
+}
+
+/**
+ * Envelope custody over a native credential store. One fixed AES-256-GCM key per environment rests in the native
+ * store under the `vault-key` handle and is never replaced; each record rests sealed in `<dir>/vault/<env>-<handle>.enc`.
+ * Handle rotation, sign-in, and organization changes then write only owner-only files, so the OS approves one item
+ * once. A record written before the vault existed is read from its native item once and sealed beside it; clearing
+ * a handle removes both.
+ */
+export function envelopeKeyring(dir: string, native: KeyringFactory): KeyringFactory {
+  const vault = join(dir, "vault")
+  const files = fileCredentials(vault, { name: (env, handle) => `${env}-${handle}.enc`, max: MAX_SEALED_BYTES })
+  const cache = vaultKeys.get(native) ?? new Map<Environment, Buffer>()
+  vaultKeys.set(native, cache)
+
+  async function vaultKey(env: Environment, create: boolean, signal?: AbortSignal) {
+    const known = cache.get(env)
+    if (known) return known
+    const item = native(env, VAULT_KEY)
+    const stored = await item.read(signal)
+    if (stored === undefined && !create) return undefined
+    const encoded = stored ?? randomBytes(32).toString("base64url")
+    if (stored === undefined) await item.write(encoded, signal)
+    const key = Buffer.from(encoded, "base64url")
+    if (key.length !== 32) throw new AccountError("Kilo account vault key is invalid", "store_unavailable")
+    cache.set(env, key)
+    return key
+  }
+
+  async function store(env: Environment, handle: string, value: string, aad: Buffer, signal?: AbortSignal) {
+    const key = await vaultKey(env, true, signal)
+    if (!key) throw vaultError()
+    await privateDirectory(vault)
+    await files(env, handle).write(seal(value, key, aad), signal)
+  }
+
+  return (env, handle) => {
+    const aad = Buffer.from(`kilo:v1:vault:${env}:${handle}`)
+    return {
+      async read(signal) {
+        const sealed = await files(env, handle).read(signal)
+        if (sealed === undefined) {
+          const legacy = await native(env, handle).read(signal)
+          // Sealing only spares later native reads; if it fails, the native item keeps serving this handle.
+          if (legacy !== undefined) await store(env, handle, legacy, aad, signal).catch(() => undefined)
+          return legacy
+        }
+        // Without its key a sealed record can never be opened again, so it reads as missing.
+        const key = await vaultKey(env, false, signal)
+        if (!key) return undefined
+        try {
+          return unseal(sealed, key, aad)
+        } catch (error) {
+          // Another process may have replaced a lost key; read it again once before refusing the record.
+          cache.delete(env)
+          const fresh = await vaultKey(env, false, signal)
+          if (!fresh || fresh.equals(key)) throw error
+          return unseal(sealed, fresh, aad)
+        }
+      },
+      write: (value, signal) => store(env, handle, value, aad, signal),
+      async clear(signal) {
+        const removed = await files(env, handle).clear(signal)
+        return (await native(env, handle).clear(signal)) || removed
+      },
+    }
+  }
+}
+
 /**
  * Resolves the custody backend with the saved handle. A persisted backend is always resolved exactly, so a
  * temporarily unavailable keyring cannot look like a missing record or a reason to clear a live native pointer.
@@ -196,7 +295,10 @@ export async function keyringFor(
 ): Promise<{ name: AccountBackend; factory: KeyringFactory }> {
   const fallback = { name: "file" as const, factory: fileCredentials(dir) }
   if (saved === "file") return fallback
-  const native = { name: "native" as const, factory: combined(nativeFactory(), fileCredentials(dir)) }
+  const native = {
+    name: "native" as const,
+    factory: combined(envelopeKeyring(dir, nativeFactory()), fileCredentials(dir)),
+  }
   if (saved === "native") return native
   if (process.platform === "linux") return (await probeSecretService()) ? native : fallback
   try {
