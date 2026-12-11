@@ -6,6 +6,7 @@ import {
   resolveManagedServerEnv,
   resolveClaudeMigrationEnv,
   toErrorMessage,
+  movedError,
 } from "../../src/services/cli-backend/server-manager"
 import {
   copyKiloSandboxWorker,
@@ -368,6 +369,32 @@ describe("toErrorMessage", () => {
     expect(result.userMessage).toBe("CLI process terminated by signal SIGSEGV before server started")
     expect(result.userDetails).toContain("CLI path: /path/to/bin/kilo")
     expect(result.userDetails).toContain("CLI process terminated by signal SIGSEGV before server started")
+  })
+})
+
+describe("movedError", () => {
+  const stderr = [
+    "You've moved to v2, please update\n" +
+      "To go back to Kilo v1, follow the restore steps: https://kilo.ai/docs/getting-started/restore-v1\n" +
+      "Your Kilo v1 backup folder: /b/kilo-legacy\n",
+  ]
+
+  it("shows the moved message for the CLI's moved exit code", () => {
+    const result = movedError(78, stderr, "/path/to/bin/kilo")
+    expect(result?.userMessage).toBe("You've moved to v2, please update")
+    expect(result?.userDetails).toContain("CLI path: /path/to/bin/kilo")
+    expect(result?.userDetails).toContain("Your Kilo v1 backup folder: /b/kilo-legacy")
+    expect(result?.userDetails.split("https://kilo.ai/docs/getting-started/restore-v1").length).toBe(2)
+  })
+
+  it("adds the restore address when the CLI printed nothing", () => {
+    expect(movedError(78, [])?.userDetails).toContain("https://kilo.ai/docs/getting-started/restore-v1")
+  })
+
+  it("ignores every other exit", () => {
+    expect(movedError(1, stderr)).toBeUndefined()
+    expect(movedError(0, stderr)).toBeUndefined()
+    expect(movedError(null, stderr)).toBeUndefined()
   })
 })
 

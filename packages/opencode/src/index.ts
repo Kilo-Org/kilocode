@@ -49,6 +49,7 @@ const command = () =>
     configuration: { "populate--": true },
   }).argv._[0]
 if (command() === "account") {
+  KiloCli.moved() // a v1 login after the move would land in a store Kilo v2 doesn't use
   const { runAccount } = await import("@/kilocode/account")
   const start = args.indexOf("account")
   process.exit(await runAccount(start === -1 ? args : args.slice(start), "kilo"))
