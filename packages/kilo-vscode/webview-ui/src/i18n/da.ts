@@ -1247,6 +1247,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Behold sessioner i (dage)",
   "settings.autoCleanup.defaultRetention.description":
     "Hvor længe sessionshistorik bevares, før automatisk oprydning sletter den.",
+  "settings.autoCleanup.defaultRetention.invalid": "Angiv et helt antal dage fra 1 til {{max}}.",
   "settings.autoCleanup.lastRun.title": "Sidste oprydning",
   "settings.autoCleanup.lastRun.never": "Aldrig kørt",
   "settings.autoCleanup.result":

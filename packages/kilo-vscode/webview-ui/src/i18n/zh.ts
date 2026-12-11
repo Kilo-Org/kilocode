@@ -1180,6 +1180,7 @@ export const dict = {
     "在固定天数后自动删除旧会话历史，覆盖这台机器上的所有项目和所有 Kilo 客户端，而不只是这个窗口。正在运行的会话和有近期分支的会话永远不会被删除。删除是不可逆的。",
   "settings.autoCleanup.defaultRetention.title": "会话保留天数（天）",
   "settings.autoCleanup.defaultRetention.description": "自动清理删除会话历史之前保留的时长。",
+  "settings.autoCleanup.defaultRetention.invalid": "请输入 1 到 {{max}} 之间的整数天数。",
   "settings.autoCleanup.lastRun.title": "上次清理",
   "settings.autoCleanup.lastRun.never": "从未运行",
   "settings.autoCleanup.result":

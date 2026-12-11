@@ -103,6 +103,38 @@ testEffect(
   }),
 )
 
+testEffect(
+  AppNodeBuilder.build(graph, [
+    ...overrides,
+    SessionProjector.node.replace(SessionProjector.node.mapLayer(RetentionRemoval.guardLayer)),
+  ]),
+).live("a session recreated under the same ID during notification keeps its state", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const removal = yield* RetentionRemoval.Service
+    const bus = yield* Bus.Service
+    const environments = yield* SessionEnvironment.Service
+    const { db } = yield* Database.Service
+    const directory = AbsolutePath.make((yield* tmpdirScoped()).path)
+    const session = yield* sessions.create({ location: { directory } })
+    yield* environments.set(session.id, { STALE: "1" })
+    // Session.create would wait on the aggregate lock held during notification, so write the
+    // reappearing row directly: cleanup must see that the ID exists again and leave its state alone.
+    yield* bus.listen((event) =>
+      Effect.gen(function* () {
+        if (event.type !== SessionEvent.Deleted.type) return
+        yield* db.run(sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated)
+          VALUES (${session.id}, ${session.projectID}, 'again', ${directory}, '0', 1, 1)`).pipe(Effect.orDie)
+        yield* environments.set(session.id, { FRESH: "1" })
+      }),
+    )
+    expect(yield* removal.removeLeaf(session.id, Effect.succeed(true))).toBe(true)
+    expect((yield* sessions.get(session.id)).id).toBe(session.id)
+    expect(yield* environments.get(session.id)).toEqual({ FRESH: "1" })
+    expect(yield* Bus.latestSequence(db, session.id)).toBeGreaterThanOrEqual(0)
+  }),
+)
+
 testEffect(AppNodeBuilder.build(graph, overrides)).live(
   "missing guard rolls back native projection and notification",
   () =>

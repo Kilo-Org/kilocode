@@ -88,12 +88,17 @@ export const KiloRetentionPlugin = define<
       const cancelled = () => progress.phase === "cancelling"
       for (const members of trees) {
         const family = new Set(members)
-        const eligible = Effect.gen(function* () {
-          const current = yield* policy
-          if (!current.enabled || current.maxAgeDays > settings.maxAgeDays) progress.phase = "cancelling"
-          if (cancelled() || !family.isDisjointFrom(yield* busy)) return false
-          return (yield* protectedSessions(database.db, cutoff, family)).size === 0
-        })
+        // Consent and in-memory activity are read once per family, outside the delete transaction.
+        // The durable signals (claims, jobs, inbox, transcript writes, links) are rechecked for every leaf.
+        const current = yield* policy
+        if (!current.enabled || current.maxAgeDays > settings.maxAgeDays) progress.phase = "cancelling"
+        if (cancelled()) break
+        const active = !family.isDisjointFrom(yield* busy)
+        const eligible = Effect.suspend(() =>
+          active || cancelled()
+            ? Effect.succeed(false)
+            : protectedSessions(database.db, cutoff, family).pipe(Effect.map((ids) => ids.size === 0)),
+        )
         for (const [index, id] of members.entries()) {
           if (cancelled()) break
           const outcome = yield* removal.removeLeaf(id, eligible).pipe(Effect.exit)

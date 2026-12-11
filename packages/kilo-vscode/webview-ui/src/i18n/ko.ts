@@ -1229,6 +1229,7 @@ export const dict = {
     "정해진 일 수가 지나면 오래된 세션 기록을 자동으로 삭제합니다. 이 컴퓨터의 모든 프로젝트와 모든 Kilo 클라이언트가 대상이며 이 창만이 아닙니다. 실행 중인 세션과 최근 분기가 있는 세션은 절대 삭제되지 않습니다. 삭제는 영구적입니다.",
   "settings.autoCleanup.defaultRetention.title": "세션 보관 기간(일)",
   "settings.autoCleanup.defaultRetention.description": "자동 정리가 세션 기록을 삭제하기 전까지 보관하는 기간입니다.",
+  "settings.autoCleanup.defaultRetention.invalid": "1에서 {{max}} 사이의 정수 일수를 입력하세요.",
   "settings.autoCleanup.lastRun.title": "마지막 정리",
   "settings.autoCleanup.lastRun.never": "실행된 적 없음",
   "settings.autoCleanup.result":

@@ -1231,6 +1231,7 @@ export const dict = {
     "تاریخچه جلسه‌های قدیمی را پس از تعداد روز مشخصی به‌صورت خودکار حذف می‌کند، در همهٔ پروژه‌ها و همهٔ سرویس‌گیرنده‌های Kilo روی این رایانه، نه فقط همین پنجره. جلسه‌های در حال اجرا و جلسه‌های دارای انشعاب اخیر هرگز حذف نمی‌شوند. حذف دائمی است.",
   "settings.autoCleanup.defaultRetention.title": "نگهداری جلسه‌ها (روز)",
   "settings.autoCleanup.defaultRetention.description": "مدت نگهداری تاریخچه جلسه‌ها قبل از حذف توسط پاکسازی خودکار.",
+  "settings.autoCleanup.defaultRetention.invalid": "یک عدد صحیح از ۱ تا {{max}} روز وارد کنید.",
   "settings.autoCleanup.lastRun.title": "آخرین پاکسازی",
   "settings.autoCleanup.lastRun.never": "هرگز اجرا نشده",
   "settings.autoCleanup.result":

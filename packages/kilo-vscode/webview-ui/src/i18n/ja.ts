@@ -1243,6 +1243,7 @@ export const dict = {
     "決まった日数が経過すると古いセッション履歴を自動削除します。対象はこのマシン上のすべてのプロジェクトとすべての Kilo クライアントで、このウィンドウだけではありません。実行中のセッションや最近フォークを持つセッションは決して削除されません。削除は元に戻せません。",
   "settings.autoCleanup.defaultRetention.title": "セッションを保持する期間（日数）",
   "settings.autoCleanup.defaultRetention.description": "自動クリーンアップがセッション履歴を削除するまでの保持期間。",
+  "settings.autoCleanup.defaultRetention.invalid": "1～{{max}} の整数の日数を入力してください。",
   "settings.autoCleanup.lastRun.title": "前回のクリーンアップ",
   "settings.autoCleanup.lastRun.never": "未実行",
   "settings.autoCleanup.result":

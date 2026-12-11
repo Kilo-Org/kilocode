@@ -1142,6 +1142,7 @@ export const dict = {
     "在固定天數後自動刪除舊會話歷史，涵蓋這台機器上的所有專案和所有 Kilo 用戶端，而不只是這個視窗。正在執行的會話和有近期分支的會話永遠不會被刪除。刪除是不可逆的。",
   "settings.autoCleanup.defaultRetention.title": "會話保留天數（天）",
   "settings.autoCleanup.defaultRetention.description": "自動清理刪除會話歷史之前保留的時長。",
+  "settings.autoCleanup.defaultRetention.invalid": "請輸入 1 到 {{max}} 之間的整數天數。",
   "settings.autoCleanup.lastRun.title": "上次清理",
   "settings.autoCleanup.lastRun.never": "從未執行",
   "settings.autoCleanup.result":

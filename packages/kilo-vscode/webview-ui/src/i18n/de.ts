@@ -1274,6 +1274,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Sitzungen aufbewahren (Tage)",
   "settings.autoCleanup.defaultRetention.description":
     "Wie lange der Sitzungsverlauf aufbewahrt wird, bevor die automatische Bereinigung ihn löscht.",
+  "settings.autoCleanup.defaultRetention.invalid": "Gib eine ganze Zahl von Tagen zwischen 1 und {{max}} ein.",
   "settings.autoCleanup.lastRun.title": "Letzte Bereinigung",
   "settings.autoCleanup.lastRun.never": "Nie ausgeführt",
   "settings.autoCleanup.result":

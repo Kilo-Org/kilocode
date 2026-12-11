@@ -59,6 +59,7 @@ const layer = Layer.effect(
       let admitted = false
       const current = db.get(sql`SELECT 1 FROM session_v2 WHERE id = ${sessionID}`).pipe(Effect.orDie)
       const check = Effect.gen(function* () {
+        // session_v2 has no fork_session_id index, so the fork probe scans the table: about 1 ms at 50,000 sessions.
         const leaf = yield* db
           .get(
             sql`SELECT 1 FROM session_v2 WHERE id = ${sessionID} AND time_suspended IS NULL

@@ -1227,6 +1227,7 @@ export const dict = {
     "ล้างประวัติเซสชันเก่าโดยอัตโนมัติหลังจากผ่านไปตามจำนวนวันที่กำหนด ครอบคลุมทุกโปรเจกต์และไคลเอนต์ Kilo ทุกตัวบนเครื่องนี้ ไม่ใช่แค่หน้าต่างนี้ เซสชันที่กำลังทำงานและเซสชันที่มี fork ล่าสุดจะไม่ถูกลบเด็ดขาด การลบเป็นการถาวร",
   "settings.autoCleanup.defaultRetention.title": "เก็บเซสชันไว้ (วัน)",
   "settings.autoCleanup.defaultRetention.description": "ระยะเวลาที่เก็บประวัติเซสชันก่อนการล้างอัตโนมัติจะลบ",
+  "settings.autoCleanup.defaultRetention.invalid": "ป้อนจำนวนวันเป็นจำนวนเต็มตั้งแต่ 1 ถึง {{max}}",
   "settings.autoCleanup.lastRun.title": "การล้างล่าสุด",
   "settings.autoCleanup.lastRun.never": "ยังไม่เคยรัน",
   "settings.autoCleanup.result":

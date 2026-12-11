@@ -1251,6 +1251,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Zadrži sesije (dana)",
   "settings.autoCleanup.defaultRetention.description":
     "Koliko dugo se historija sesija čuva prije automatskog brisanja.",
+  "settings.autoCleanup.defaultRetention.invalid": "Unesite cijeli broj dana od 1 do {{max}}.",
   "settings.autoCleanup.lastRun.title": "Posljednje čišćenje",
   "settings.autoCleanup.lastRun.never": "Nikad pokrenuto",
   "settings.autoCleanup.result":

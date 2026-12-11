@@ -1249,6 +1249,7 @@ export const dict = {
   "settings.autoCleanup.defaultRetention.title": "Хранить сессии (дней)",
   "settings.autoCleanup.defaultRetention.description":
     "Как долго хранится история сессий до удаления автоматической очисткой.",
+  "settings.autoCleanup.defaultRetention.invalid": "Введите целое число дней от 1 до {{max}}.",
   "settings.autoCleanup.lastRun.title": "Последняя очистка",
   "settings.autoCleanup.lastRun.never": "Никогда не запускалась",
   "settings.autoCleanup.result":

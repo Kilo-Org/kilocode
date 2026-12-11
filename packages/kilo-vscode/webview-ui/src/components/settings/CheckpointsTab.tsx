@@ -42,6 +42,11 @@ const CheckpointsTab: Component = () => {
 
 export default CheckpointsTab
 
+const ACTIVE_POLL_MS = 1000
+const IDLE_POLL_MS = 5000
+const MAX_POLL_MS = 30_000
+const MAX_RETENTION_DAYS = 3650
+
 function RetentionSettings() {
   const config = useSettingsConfig()
   const { t } = useLanguage()
@@ -54,26 +59,39 @@ function RetentionSettings() {
   const [running, setRunning] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   const [draft, setDraft] = createSignal<string>()
+  const [invalid, setInvalid] = createSignal(false)
   const progress = () => status()?.progress
   const enabled = () => (config.optimistic(["retention", "enabled"])?.value ?? status()?.policy.enabled) === true
   const days = () => Number(config.optimistic(["retention", "maxAgeDays"])?.value ?? status()?.policy.maxAgeDays ?? 30)
   // Don't delete against the old age while a config change is still reaching the server.
   const ready = () => enabled() && status()?.policy.enabled && status()?.policy.maxAgeDays === days()
+  // A status read that started before a run or stop settled must not resurrect older progress.
+  let generation = 0
+  const refresh = async (signal?: AbortSignal) => {
+    const started = generation
+    const timeout = AbortSignal.timeout(10_000)
+    const next = await rpc.status({}, { location, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    if (started === generation) setStatus(next)
+  }
 
-  // Only poll while the tab is mounted. A cold Location can connect before its RPC is registered.
+  // Only poll while the tab is mounted: every second during a pass, slower when idle, backing off while unavailable.
+  // A cold Location can connect before its RPC is registered.
   onMount(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
+    let backoff = IDLE_POLL_MS
     const poll = async () => {
-      try {
-        setStatus(
-          await rpc.status({}, { location, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) }),
+      const visible = document.visibilityState !== "hidden"
+      if (visible || progress() || running()) {
+        const ok = await refresh(controller.signal).then(
+          () => true,
+          () => false,
         )
-        setUnavailable(false)
-      } catch {
-        setUnavailable(true)
+        setUnavailable(!ok)
+        backoff = ok ? IDLE_POLL_MS : Math.min(backoff * 2, MAX_POLL_MS)
       }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 1000)
+      if (controller.signal.aborted) return
+      timer = setTimeout(poll, progress() || running() ? ACTIVE_POLL_MS : unavailable() ? backoff : IDLE_POLL_MS)
     }
     void poll()
     onCleanup(() => {
@@ -84,25 +102,43 @@ function RetentionSettings() {
 
   const commitDays = () => {
     const text = draft()
-    setDraft(undefined)
-    if (!text || !/^\d+$/.test(text)) return
+    if (text === undefined) return
     const value = Number(text)
-    if (Number.isSafeInteger(value) && value >= 1 && value !== days())
-      void config.set(["retention", "maxAgeDays"], value, "global")
+    if (!/^\d+$/.test(text) || value < 1 || value > MAX_RETENTION_DAYS) {
+      setInvalid(true)
+      return
+    }
+    setDraft(undefined)
+    setInvalid(false)
+    if (value !== days()) void config.set(["retention", "maxAgeDays"], value, "global")
   }
 
   const run = async () => {
     dialog.close()
+    if (running()) return
     setFailed(false)
     setRunning(true)
     try {
-      setStatus(await rpc.run({ force: true }, { location }))
+      const next = await rpc.run({ force: true }, { location })
+      generation++
+      setStatus(next)
     } catch {
+      generation++
       setFailed(true)
+      // The pass may have finished on the server; show its recorded result.
+      await refresh().catch(() => undefined)
     } finally {
       setRunning(false)
     }
   }
+  const stop = () =>
+    void rpc
+      .cancel({}, { location })
+      .then(() => {
+        generation++
+        return refresh()
+      })
+      .catch(() => setFailed(true))
   const confirm = () =>
     dialog.show(() => (
       <Dialog title={t("settings.autoCleanup.runNow")} fit>
@@ -119,6 +155,23 @@ function RetentionSettings() {
         </div>
       </Dialog>
     ))
+  const announcement = () => {
+    if (failed()) return t("settings.autoCleanup.error.run")
+    if (unavailable()) return t("settings.autoCleanup.error.status")
+    if (progress()?.phase === "cancelling") return t("settings.autoCleanup.progress.cancelling")
+    if (running() && !progress()) return t("settings.autoCleanup.starting")
+    return ""
+  }
+  const counts = () => {
+    const current = progress()
+    if (!current || current.phase === "cancelling") return undefined
+    return t(`settings.autoCleanup.progress.${current.phase}`, {
+      processed: String(current.processed),
+      total: String(current.total),
+      deleted: String(current.deleted),
+      failed: String(current.failed),
+    })
+  }
   const lastResult = () => {
     const last = status()?.last
     if (!last) return t("settings.autoCleanup.lastRun.never")
@@ -155,14 +208,24 @@ function RetentionSettings() {
         <TextField
           type="number"
           min="1"
+          max={String(MAX_RETENTION_DAYS)}
           step="1"
           value={draft() ?? String(days())}
-          onChange={setDraft}
+          onChange={(value: string) => {
+            setDraft(value)
+            setInvalid(false)
+          }}
           disabled={!status()}
           onBlur={commitDays}
           onKeyDown={(event: KeyboardEvent) => {
             if (event.key === "Enter") commitDays()
           }}
+          validationState={invalid() ? "invalid" : undefined}
+          error={
+            invalid()
+              ? t("settings.autoCleanup.defaultRetention.invalid", { max: String(MAX_RETENTION_DAYS) })
+              : undefined
+          }
           hideLabel
           label={t("settings.autoCleanup.defaultRetention.title")}
         />
@@ -172,29 +235,16 @@ function RetentionSettings() {
           {t("settings.autoCleanup.runNow")}
         </Button>
         <Show when={progress()}>
-          <Button
-            variant="ghost"
-            disabled={progress()?.phase === "cancelling"}
-            onClick={() => void rpc.cancel({}, { location }).catch(() => setFailed(true))}
-          >
+          <Button variant="ghost" disabled={progress()?.phase === "cancelling"} onClick={stop}>
             {t("settings.autoCleanup.stop")}
           </Button>
         </Show>
       </SettingsRow>
+      {/* Announce errors and phase changes only; the counts below update every second. */}
       <div role="status" aria-live="polite">
-        <Show when={unavailable()}>{t("settings.autoCleanup.error.status")}</Show>
-        <Show when={failed()}>{t("settings.autoCleanup.error.run")}</Show>
-        <Show when={progress()} fallback={running() && t("settings.autoCleanup.starting")}>
-          {(current) =>
-            t(`settings.autoCleanup.progress.${current().phase}`, {
-              processed: String(current().processed),
-              total: String(current().total),
-              deleted: String(current().deleted),
-              failed: String(current().failed),
-            })
-          }
-        </Show>
+        {announcement()}
       </div>
+      <Show when={counts()}>{(text) => <div>{text()}</div>}</Show>
     </Card>
   )
 }
