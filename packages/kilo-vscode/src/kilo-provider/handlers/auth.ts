@@ -605,7 +605,7 @@ const LOGIN_FAILURE_MESSAGES: Record<string, string> = {
   account_busy: "Another Kilo account operation is running. Wait a moment and try again.",
   sign_in_in_progress: "A Kilo sign-in is already in progress. Finish or cancel it and try again.",
   store_unavailable:
-    "Kilo could not access the system credential store. Unlock your keyring and try again (for SSH/headless Linux, set KILO_ACCOUNT_BACKEND=file).",
+    "Kilo could not access the system credential store. Unlock your keyring and try again (for a new SSH/headless Linux sign-in, set KILO_ACCOUNT_BACKEND=file).",
   store_inconsistent:
     "The saved Kilo credential is missing or unreadable. Sign out or run `kilo account logout`, then sign in again.",
   revocation_pending:

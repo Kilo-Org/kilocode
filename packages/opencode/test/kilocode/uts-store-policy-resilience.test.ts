@@ -97,7 +97,9 @@ test("withAccountStore retries past transient BEGIN IMMEDIATE lock contention an
   }
 })
 
-test("keyringFor honors KILO_ACCOUNT_BACKEND=file for new enrollments while keeping pinned native custody", async () => {
+test.skipIf(process.platform !== "linux")(
+  "keyringFor honors KILO_ACCOUNT_BACKEND=file for new enrollments while keeping pinned native custody",
+  async () => {
   const dir = await mkdtemp(join(tmpdir(), "kilo-v1-backend-env-"))
   const prior = process.env.KILO_ACCOUNT_BACKEND
   try {
@@ -112,7 +114,8 @@ test("keyringFor honors KILO_ACCOUNT_BACKEND=file for new enrollments while keep
     else process.env.KILO_ACCOUNT_BACKEND = prior
     await rm(dir, { recursive: true, force: true })
   }
-})
+},
+)
 
 test.skipIf(process.platform !== "linux")(
   "managedSelection caches personal-account reads per version and surfaces real store errors on cold failure",
