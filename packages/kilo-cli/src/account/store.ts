@@ -7,7 +7,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
-import { keyring, nativeKeyring, selectCustody } from "./keyring"
+import { keyring, nativeKeyring, retainsCustody, selectCustody } from "./keyring"
 
 const Record = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("enrolling"), key: DeviceKey }),
@@ -379,7 +379,8 @@ function credentialStore(
       .query<{ backend: string | null }, [string]>("SELECT backend FROM policy_revocations WHERE handle = ?")
       .get(sid)
     const existingBackend = existing?.backend ? Backend.parse(existing.backend) : undefined
-    const backend = existingBackend ?? Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const current = Metadata.parse(journal.query("SELECT * FROM account WHERE id = 1").get()).backend
+    const backend = existingBackend ?? (current === "file" || retainsCustody(current) ? current : "file")
     const inserted = existing
       ? 0
       : journal.run(
@@ -543,8 +544,13 @@ function credentialStore(
     async write(record: Record, signal?: AbortSignal, legacyCleanup?: LegacyCleanup) {
       signal?.throwIfAborted()
       const live = Metadata.parse(pointer.get())
-      // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable.
-      const backend = selected ?? (live.handle && live.backend !== "file" ? live.backend : await selectCustody(env))
+      // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable. An
+      // unsigned macOS build is the exception: its Keychain access would prompt after every update.
+      const backend =
+        selected ??
+        (live.handle && live.backend !== "file" && retainsCustody(live.backend)
+          ? live.backend
+          : await selectCustody(env))
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, backend])

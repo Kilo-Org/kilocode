@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { envelope, selectCustody, type Secrets } from "../src/account/keyring"
+import { envelope, retainsCustody, selectCustody, type Secrets } from "../src/account/keyring"
 import { drainAccountMaintenance, withAccountStore } from "../src/account/store"
 import type { Environment, Grant } from "../src/account/uts"
 
@@ -140,4 +140,7 @@ test("a legacy per-handle native record moves into the vault on read and is remo
 // `bun test` runs under Bun's own signature, never the Kilo Developer ID requirement.
 test.if(process.platform === "darwin")("a build without the Kilo Developer ID signature uses the file store", async () => {
   expect(await selectCustody("development")).toBe("file")
+  // An account an earlier build kept in Keychain moves its next record to the file store too.
+  expect(retainsCustody("mac-keychain")).toBe(false)
+  expect(retainsCustody("keyring")).toBe(true)
 })

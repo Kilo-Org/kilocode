@@ -257,7 +257,29 @@ function decrypt(key: Buffer, sealed: Buffer, aad: Buffer) {
 }
 
 let mac: MacPasswords | undefined
+let stable: boolean | undefined
 const vaults = new Map<"mac-keychain" | "windows-credential-manager", Vault>()
+
+// Ad-hoc and unsigned builds get a new designated requirement per build, so no Keychain ACL survives an update.
+function stableSignature() {
+  if (stable !== undefined) return stable
+  try {
+    stable = hasStableCliSignature()
+  } catch {
+    // An unreadable code signature is not the Kilo Developer ID.
+    stable = false
+  }
+  return stable
+}
+
+/**
+ * Whether new records may stay in an established native custody. An unsigned macOS build cannot read Keychain without a
+ * prompt after its next update, so its writes move to the file store; every other established custody is kept, so an
+ * unavailable store never downgrades silently.
+ */
+export function retainsCustody(backend: "keyring" | "mac-keychain" | "windows-credential-manager") {
+  return backend !== "mac-keychain" || process.platform !== "darwin" || stableSignature()
+}
 
 function macSecrets(): Secrets {
   const passwords = (mac ??= openMacKeychain(loginKeychain()).passwords(SERVICE))
@@ -286,6 +308,57 @@ function macSecrets(): Secrets {
   })
 }
 
+/**
+ * A pre-vault Keychain record read and deleted by the system `security` tool in a child process. The item's ACL trusts
+ * the build that wrote it, so macOS can ask once per item; the prompt belongs to the child, and the server keeps
+ * answering while it is open. Nothing new is written to Keychain this way.
+ */
+function securityTool(account: string): Secret {
+  return {
+    async read(signal) {
+      const { code, out } = await security(["find-generic-password", "-s", SERVICE, "-a", account, "-w"], signal)
+      if (code === ITEM_NOT_FOUND) return undefined
+      if (code !== 0 || !out.endsWith("\n"))
+        throw new AccountError("Kilo could not read its earlier macOS Keychain credential; allow access and retry")
+      return out.slice(0, -1)
+    },
+    async write() {
+      throw new AccountError("This Kilo build stores new credentials in its private file store")
+    },
+    async clear(signal) {
+      const { code } = await security(["delete-generic-password", "-s", SERVICE, "-a", account], signal)
+      if (code === ITEM_NOT_FOUND) return false
+      if (code !== 0)
+        throw new AccountError("Kilo could not remove its earlier macOS Keychain credential; allow access and retry")
+      return true
+    },
+  }
+}
+
+// `security` exits with this status when no item matches.
+const ITEM_NOT_FOUND = 44
+// A person may need time to answer the Keychain prompt the child shows.
+const PROMPT_MS = 120_000
+
+async function security(args: string[], signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const proc = Bun.spawn({
+    cmd: ["/usr/bin/security", ...args],
+    cwd: "/",
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    timeout: PROMPT_MS,
+    killSignal: "SIGKILL",
+    ...(signal ? { signal } : {}),
+  })
+  const out = await new Response(proc.stdout).text()
+  const code = await proc.exited
+  signal?.throwIfAborted()
+  if (out.length > MAX_REPLY_BYTES) throw new AccountError("Invalid Kilo credential store response")
+  return { code, out }
+}
+
 export async function selectCustody(env: Environment) {
   if (process.platform === "darwin") return (await macUsable(env)) ? "mac-keychain" : "file"
   if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
@@ -295,17 +368,20 @@ export async function selectCustody(env: Environment) {
 // Ad-hoc and unsigned builds cannot keep a Keychain ACL across updates, and a locked or untrusted Keychain would need a
 // prompt. Both use the private file store instead of blocking the server on a modal.
 async function macUsable(env: Environment) {
-  return probe().catch(() => false)
-  async function probe() {
-    if (!hasStableCliSignature()) return false
-    await macSecrets()(env + ":vault-key").read()
-    return true
-  }
+  if (!stableSignature()) return false
+  // Async, so a Keychain that cannot even be opened also rejects into the file store.
+  const probe = async () => macSecrets()(env + ":vault-key").read()
+  return probe()
+    .then(() => true)
+    .catch(() => false)
 }
 
 export function nativeKeyring(
   backend: "mac-keychain" | "windows-credential-manager", dir: string, env: Environment, handle: string,
 ) {
+  // An unsigned build only drains records an earlier build left in Keychain (see `retainsCustody`).
+  if (backend === "mac-keychain" && process.platform === "darwin" && !stableSignature())
+    return securityTool(env + ":" + handle)
   if (backend === "mac-keychain" && process.platform === "darwin") {
     const vault = vaults.get(backend) ?? envelope(macSecrets())
     vaults.set(backend, vault)
