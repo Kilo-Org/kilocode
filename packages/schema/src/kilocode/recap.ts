@@ -33,7 +33,7 @@ export const ConfigObject = Schema.Struct({
     description: "Enable automatic session recaps when returning to an idle session (default: true)",
   }),
   away_minutes: Schema.Number.pipe(optional).annotate({
-    description: "Minutes away or idle before generating a session recap (default: 3)",
+    description: "Minutes since the session was last viewed before generating a session recap (default: 30)",
   }),
   min_turns: Schema.Number.pipe(optional).annotate({
     description: "Minimum user/assistant turns required before auto-recapping (default: 3)",
@@ -59,12 +59,17 @@ export const GetInput = Schema.Struct({
 }).annotate({ identifier: "KiloRecap.GetInput" })
 export interface GetInput extends Schema.Schema.Type<typeof GetInput> {}
 
+/** The server measures away time from when any client last viewed the session, and marks it viewed again. */
 export const CheckInput = Schema.Struct({
   sessionID: SessionID,
-  /** Milliseconds the user was away from the client or tab. When omitted, the server uses elapsed idle time. */
-  awayMs: optional(Schema.Number),
 }).annotate({ identifier: "KiloRecap.CheckInput" })
 export interface CheckInput extends Schema.Schema.Type<typeof CheckInput> {}
+
+/** Reported by clients while a session is on screen and when they leave it. */
+export const SeenInput = Schema.Struct({
+  sessionID: SessionID,
+}).annotate({ identifier: "KiloRecap.SeenInput" })
+export interface SeenInput extends Schema.Schema.Type<typeof SeenInput> {}
 
 export const GenerateInput = Schema.Struct({
   sessionID: SessionID,
@@ -109,6 +114,11 @@ export const Definition = Rpc.define({
     check: {
       input: portable(CheckInput),
       output: portable(NullableState),
+      errors: {},
+    },
+    seen: {
+      input: portable(SeenInput),
+      output: portable(Schema.Struct({})),
       errors: {},
     },
     generate: {

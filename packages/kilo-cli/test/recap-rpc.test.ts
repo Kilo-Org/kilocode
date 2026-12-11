@@ -50,7 +50,8 @@ test("kilocode.recap RPC and /recap command round-trip through the Kilo host", a
 
             expect(await rpc.get({ sessionID: created.id }, location)).toBeNull()
             // Fresh session has no turns yet, so check returns null without error.
-            expect(await rpc.check({ sessionID: created.id, awayMs: 300_000 }, location)).toBeNull()
+            expect(await rpc.check({ sessionID: created.id }, location)).toBeNull()
+            expect(await rpc.seen({ sessionID: created.id }, location)).toEqual({})
             // An empty session has nothing to recap, even on demand.
             expect(await rpc.generate({ sessionID: created.id }, location)).toBeNull()
             expect(await rpc.dismiss({ sessionID: created.id }, location)).toEqual({})
