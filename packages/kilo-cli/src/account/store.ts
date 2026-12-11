@@ -279,26 +279,11 @@ function credentialStore(
 ) {
   const pointer = metadata.query("SELECT * FROM account WHERE id = 1")
   const metadataPath = join(dir, env + ".keyring.sqlite")
-  const factoryFor =
-    (db: Database): KeyringFor =>
-    (backend) => {
-      if (backend === "file") return (inner, handle) => files(dir, inner, handle)
-      if (backend === "keyring") return keys ?? keyring
-      return (inner, handle) =>
-        nativeKeyring(backend, inner, handle, {
-          get: () =>
-            db
-              .query<
-                { reference: Uint8Array | null },
-                [string]
-              >("SELECT reference FROM mac_keychain_items WHERE handle = ?")
-              .get(handle)?.reference,
-          set: (reference) => {
-            db.run("INSERT OR REPLACE INTO mac_keychain_items (handle, reference) VALUES (?, ?)", [handle, reference])
-          },
-        })
-    }
-  const factory = factoryFor(metadata)
+  const factory: KeyringFor = (backend) => {
+    if (backend === "file") return (inner, handle) => files(dir, inner, handle)
+    if (backend === "keyring") return keys ?? keyring
+    return (inner, handle) => nativeKeyring(backend, dir, inner, handle)
+  }
   // The verified subject rides the same transaction as the pointer it belongs to, so a metadata reader never sees
   // the id of one account beside the handle of another.
   const publish = metadata.transaction(
@@ -326,6 +311,7 @@ function credentialStore(
 
   function forgetRetired(handle: string, backend: Backend) {
     metadata.run("DELETE FROM retired WHERE handle = ?", [handle])
+    // Pre-vault releases kept a Keychain reference per handle; drop the row with its handle.
     if (backend === "mac-keychain") metadata.run("DELETE FROM mac_keychain_items WHERE handle = ?", [handle])
   }
 
@@ -400,7 +386,7 @@ function credentialStore(
           "INSERT OR IGNORE INTO policy_revocations (handle, backend, publication_version) VALUES (?, ?, ?)",
           [sid, backend, publicationVersion ?? null],
         ).changes
-    const item = factoryFor(journal)(backend)(env, sid)
+    const item = factory(backend)(env, sid)
     if (inserted || (await item.read()) !== refresh) await item.write(refresh)
     journal.run("UPDATE policy_revocations SET stored = 1, backend = COALESCE(backend, ?) WHERE handle = ?", [
       backend,
@@ -558,7 +544,7 @@ function credentialStore(
       signal?.throwIfAborted()
       const live = Metadata.parse(pointer.get())
       // An established native vault cannot silently downgrade on refresh or revocation when it becomes unavailable.
-      const backend = selected ?? (live.handle && live.backend !== "file" ? live.backend : await selectCustody())
+      const backend = selected ?? (live.handle && live.backend !== "file" ? live.backend : await selectCustody(env))
       const handle = randomUUID()
       // A timed-out D-Bus request can still finish. Its handle stays retired unless readback succeeds and we publish it.
       metadata.run("INSERT INTO retired (handle, confirmed, backend) VALUES (?, 0, ?)", [handle, backend])

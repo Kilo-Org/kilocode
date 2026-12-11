@@ -97,10 +97,6 @@ export async function ensurePrivateDirectory(
   await privateDirectory(dir, run, platform)
 }
 
-function recordPath(dir: string, env: string, handle: string) {
-  return { root: join(dir, env + ".secrets"), file: join(dir, env + ".secrets", handle + ".json") }
-}
-
 async function privateFile(file: string, run: Run, platform: NodeJS.Platform) {
   if (platform === "win32") return windowsAcl().read(dirname(file), basename(file))
   const fd = await open(file, constants.O_RDONLY | NOFOLLOW)
@@ -125,7 +121,18 @@ export function fileKeyring(
   run: Run = execute,
   platform: NodeJS.Platform = process.platform,
 ) {
-  const { root, file } = recordPath(dir, env, handle)
+  return privateRecord(join(dir, env + ".secrets"), handle, ".json", run, platform)
+}
+
+/** One owner-only record `<root>/<stem><extension>`, written through a verified temporary file. */
+export function privateRecord(
+  root: string,
+  stem: string,
+  extension: string,
+  run: Run = execute,
+  platform: NodeJS.Platform = process.platform,
+) {
+  const file = join(root, stem + extension)
   return {
     async read(signal?: AbortSignal) {
       signal?.throwIfAborted()
@@ -139,7 +146,7 @@ export function fileKeyring(
     async write(value: string, signal?: AbortSignal) {
       signal?.throwIfAborted()
       await ensurePrivateDirectory(root, run, platform)
-      const temporary = join(root, handle + "." + randomUUID() + ".tmp")
+      const temporary = join(root, stem + "." + randomUUID() + ".tmp")
       signal?.throwIfAborted()
       if (platform === "win32") return windowsAcl().write(root, basename(temporary), basename(file), value)
       const fd = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | NOFOLLOW, 0o600)
@@ -167,7 +174,7 @@ export function fileKeyring(
     },
     async clear(signal?: AbortSignal) {
       signal?.throwIfAborted()
-      const prefix = handle + "."
+      const prefix = stem + "."
       const suffix = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/i
       const matchesTemporary = (name: string) => name.startsWith(prefix) && suffix.test(name.slice(prefix.length))
       if (platform === "win32") {

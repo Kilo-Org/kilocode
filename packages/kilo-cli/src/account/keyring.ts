@@ -1,6 +1,8 @@
-import { dlopen, ptr, toArrayBuffer } from "bun:ffi"
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
+import { hasStableCliSignature, loginKeychain, openMacKeychain, type MacPasswords } from "./custody/macos"
+import { privateRecord } from "./file-store"
 import { AccountError, type Environment } from "./uts"
 import { windowsAcl } from "./windows-acl"
 
@@ -154,212 +156,165 @@ export function keyring(env: Environment, handle: string) {
   }
 }
 
-const ITEM_NOT_FOUND = -25300
-const INVALID_ITEM_REFERENCE = -25304
-const KEYCHAIN_UNLOCKED = 1
-type MacReference = {
-  get(): Uint8Array | null | undefined
-  set(reference: Uint8Array | null): void
+export type Secret = {
+  read(signal?: AbortSignal): Promise<string | undefined>
+  write(value: string, signal?: AbortSignal): Promise<void>
+  clear(signal?: AbortSignal): Promise<boolean>
+}
+/** A native store that keeps one small secret per account name. */
+export type Secrets = (account: string) => Secret
+export type Vault = (dir: string, env: Environment, handle: string) => Secret
+
+const IV_BYTES = 12
+const TAG_BYTES = 16
+
+/**
+ * Keeps one AES-256-GCM key per environment in the native store and every record as ciphertext in
+ * `<dir>/vault/<env>-<handle>.enc`. Handles rotate on every account write, so storing records natively would add an
+ * item (and, on macOS, a Keychain ACL decision) per write; this layer touches exactly one native item per environment.
+ * Callers hold the account store lock, which serializes the first key creation across processes.
+ */
+export function envelope(secrets: Secrets): Vault {
+  const keys = new Map<Environment, Buffer>()
+
+  async function load(env: Environment, signal?: AbortSignal) {
+    const cached = keys.get(env)
+    if (cached) return cached
+    const stored = await secrets(env + ":vault-key").read(signal)
+    if (stored === undefined) return undefined
+    const key = Buffer.from(stored, "base64url")
+    if (key.length !== 32) throw new AccountError("Invalid Kilo account vault key")
+    keys.set(env, key)
+    return key
+  }
+
+  async function ensure(env: Environment, signal?: AbortSignal) {
+    const existing = await load(env, signal)
+    if (existing) return existing
+    await secrets(env + ":vault-key").write(randomBytes(32).toString("base64url"), signal)
+    const created = await load(env, signal)
+    if (!created) throw new AccountError("Kilo could not save its account vault key; unlock your keychain and retry")
+    return created
+  }
+
+  return (dir, env, handle) => {
+    const record = privateRecord(join(dir, "vault"), env + "-" + handle, ".enc")
+    const legacy = secrets(env + ":" + handle)
+    const aad = Buffer.from(`kilo:v2:vault:${env}:${handle}`)
+
+    async function write(value: string, signal?: AbortSignal) {
+      const iv = randomBytes(IV_BYTES)
+      const cipher = createCipheriv("aes-256-gcm", await ensure(env, signal), iv).setAAD(aad)
+      const body = Buffer.concat([cipher.update(value, "utf8"), cipher.final()])
+      await record.write(Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url"), signal)
+    }
+
+    async function unseal(sealed: Buffer, signal?: AbortSignal) {
+      const key = await load(env, signal)
+      // Without its key the record is unrecoverable, the same as a missing record.
+      if (!key) return undefined
+      const plain = decrypt(key, sealed, aad)
+      if (plain !== undefined) return plain
+      // Another process can only have replaced a deleted vault key; reload it once before giving up.
+      keys.delete(env)
+      const fresh = await load(env, signal)
+      const retried = fresh && !fresh.equals(key) ? decrypt(fresh, sealed, aad) : undefined
+      if (retried === undefined) throw new AccountError("Kilo could not decrypt the account credential")
+      return retried
+    }
+
+    return {
+      async read(signal) {
+        const sealed = await record.read(signal)
+        if (sealed !== undefined) return unseal(Buffer.from(sealed, "base64url"), signal)
+        // Records saved before the vault live in one native item per handle. Move one into the vault on first read;
+        // the native item stays until the handle is cleared, so a failed move only repeats on the next read.
+        const old = await legacy.read(signal)
+        if (old !== undefined) await write(old, signal).catch(() => undefined)
+        return old
+      },
+      write,
+      async clear(signal) {
+        const removed = await record.clear(signal)
+        return (await legacy.clear(signal)) || removed
+      },
+    }
+  }
 }
 
-type MacKeychain = {
-  withDefault<T>(fn: (chain: bigint) => T): T | undefined
-  credential(name: string, location: MacReference): {
-    read(signal?: AbortSignal): Promise<string | undefined>
-    write(value: string, signal?: AbortSignal): Promise<void>
-    clear(signal?: AbortSignal, safeToDelete?: boolean): Promise<boolean>
+function decrypt(key: Buffer, sealed: Buffer, aad: Buffer) {
+  if (sealed.length < IV_BYTES + TAG_BYTES) return undefined
+  const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, IV_BYTES))
+    .setAAD(aad)
+    .setAuthTag(sealed.subarray(IV_BYTES, IV_BYTES + TAG_BYTES))
+  try {
+    const plain = Buffer.concat([decipher.update(sealed.subarray(IV_BYTES + TAG_BYTES)), decipher.final()])
+    return new TextDecoder("utf-8", { fatal: true }).decode(plain)
+  } catch {
+    // GCM authentication failed: wrong key, another handle's record, or tampered bytes.
+    return undefined
   }
 }
-let mac: MacKeychain | undefined
 
-function macKeychain(): MacKeychain {
-  if (mac) return mac
-  const { symbols: api } = dlopen("/System/Library/Frameworks/Security.framework/Versions/A/Security", {
-    SecKeychainCopyDefault: { args: ["ptr"], returns: "i32" },
-    SecKeychainFindGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-    SecKeychainAddGenericPassword: { args: ["ptr", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
-    SecKeychainItemCreatePersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainItemCopyFromPersistentReference: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainItemCopyContent: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-    SecKeychainItemCopyKeychain: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainGetStatus: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainItemFreeContent: { args: ["ptr", "ptr"], returns: "i32" },
-    SecKeychainItemDelete: { args: ["ptr"], returns: "i32" },
-  })
-  const { symbols: cf } = dlopen("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", {
-    CFDataCreate: { args: ["ptr", "ptr", "i64"], returns: "ptr" },
-    CFDataGetLength: { args: ["ptr"], returns: "i64" },
-    CFDataGetBytePtr: { args: ["ptr"], returns: "ptr" },
-    CFRelease: { args: ["ptr"], returns: "void" },
-  })
-  const service = Buffer.from(SERVICE)
-  const unavailable = () => new AccountError("Kilo could not access macOS Keychain; unlock your keychain and retry")
+let mac: MacPasswords | undefined
+const vaults = new Map<"mac-keychain" | "windows-credential-manager", Vault>()
 
-  function withDefault<T>(fn: (chain: bigint) => T) {
-    const result = Buffer.alloc(8)
-    const status = api.SecKeychainCopyDefault(ptr(result))
-    if (status === -25307) return undefined // errSecNoDefaultKeychain
-    if (status !== 0) throw unavailable()
-    const chain = result.readBigUInt64LE()
+function macSecrets(): Secrets {
+  const passwords = (mac ??= openMacKeychain(loginKeychain()).passwords(SERVICE))
+  function guard<T>(run: () => T) {
     try {
-      return fn(chain)
-    } finally {
-      cf.CFRelease(chain)
+      return run()
+    } catch (cause) {
+      throw new AccountError("Kilo could not use macOS Keychain without a prompt; unlock your keychain and retry", {
+        cause,
+      })
     }
   }
-
-  function persistentReference(item: bigint) {
-    const result = Buffer.alloc(8)
-    if (api.SecKeychainItemCreatePersistentReference(item, ptr(result)) !== 0) throw unavailable()
-    const reference = result.readBigUInt64LE()
-    try {
-      const size = Number(cf.CFDataGetLength(reference))
-      const data = cf.CFDataGetBytePtr(reference)
-      if (!data || size <= 0 || size > MAX_REPLY_BYTES) throw unavailable()
-      return Uint8Array.from(new Uint8Array(toArrayBuffer(data, 0, size)))
-    } finally {
-      cf.CFRelease(reference)
-    }
-  }
-
-  function read(item: bigint) {
-    const result = Buffer.alloc(16)
-    if (api.SecKeychainItemCopyContent(item, null, null, ptr(result), ptr(result, 8)) !== 0) throw unavailable()
-    const data = result.readBigUInt64LE(8)
-    try {
-      const size = result.readUInt32LE()
-      if (!size || size > MAX_REPLY_BYTES || !data) throw new AccountError("Invalid macOS Keychain record")
-      return new TextDecoder("utf-8", { fatal: true }).decode(toArrayBuffer(data, 0, size))
-    } finally {
-      api.SecKeychainItemFreeContent(null, data)
-    }
-  }
-
-  return (mac = {
-    withDefault,
-    credential(name, location) {
-      const account = Buffer.from(name)
-
-      function resolve(reference: Uint8Array | undefined): bigint
-      function resolve(reference: Uint8Array, allowMissing: true): bigint | undefined
-      function resolve(reference: Uint8Array | undefined, allowMissing?: true) {
-        const result = Buffer.alloc(8)
-        if (!reference) {
-          // Upgrade a previously unbound handle by searching the user's Keychains, not just today's default.
-          const status = api.SecKeychainFindGenericPassword(null, service.length, ptr(service), account.length,
-            ptr(account), null, null, ptr(result))
-          if (status === ITEM_NOT_FOUND)
-            throw new AccountError("Kilo could not locate its credential; make the original macOS Keychain available and retry")
-          if (status !== 0) throw unavailable()
-          const item = result.readBigUInt64LE()
-          try {
-            location.set(persistentReference(item))
-            return item
-          } catch (error) {
-            cf.CFRelease(item)
-            throw error
-          }
-        }
-        if (!reference.byteLength || reference.byteLength > MAX_REPLY_BYTES) throw unavailable()
-        const data = cf.CFDataCreate(null, ptr(reference), reference.byteLength)
-        if (!data) throw unavailable()
-        try {
-          const status = api.SecKeychainItemCopyFromPersistentReference(data, ptr(result))
-          if (allowMissing && status === ITEM_NOT_FOUND) return undefined
-          if (status !== 0) throw unavailable()
-          return result.readBigUInt64LE()
-        } finally {
-          cf.CFRelease(data)
-        }
-      }
-
-      function missingFromKeychain(item: bigint) {
-        const result = Buffer.alloc(8)
-        if (api.SecKeychainItemCopyKeychain(item, ptr(result)) !== 0) return false
-        const chain = result.readBigUInt64LE()
-        try {
-          if (api.SecKeychainGetStatus(chain, ptr(result)) !== 0 || !(result.readUInt32LE() & KEYCHAIN_UNLOCKED))
-            return false
-          return api.SecKeychainFindGenericPassword(
-            chain, service.length, ptr(service), account.length, ptr(account), null, null, null,
-          ) === ITEM_NOT_FOUND
-        } finally {
-          cf.CFRelease(chain)
-        }
-      }
-
-      return {
-        async read(signal) {
-          signal?.throwIfAborted()
-          const reference = location.get()
-          if (reference === null) return undefined
-          const item = resolve(reference)
-          try {
-            return read(item)
-          } finally {
-            cf.CFRelease(item)
-          }
-        },
-        async write(value, signal) {
-          signal?.throwIfAborted()
-          if (!withDefault((chain) => {
-            const data = Buffer.from(value)
-            const result = Buffer.alloc(8)
-            if (api.SecKeychainAddGenericPassword(chain, service.length, ptr(service), account.length,
-              ptr(account), data.length, ptr(data), ptr(result)) !== 0) throw unavailable()
-            const item = result.readBigUInt64LE()
-            let reference: Uint8Array
-            try {
-              reference = persistentReference(item)
-              location.set(reference)
-            } finally {
-              cf.CFRelease(item)
-            }
-            const saved = resolve(reference)
-            try {
-              return read(saved) === value
-            } finally {
-              cf.CFRelease(saved)
-            }
-          })) throw unavailable()
-        },
-        async clear(signal, safeToDelete) {
-          signal?.throwIfAborted()
-          const reference = location.get()
-          if (reference === null) return true
-          const allowMissing = safeToDelete && reference !== undefined
-          const item = allowMissing ? resolve(reference, true) : resolve(reference)
-          if (item === undefined) return true
-          try {
-            const status = api.SecKeychainItemDelete(item)
-            // Legacy Keychain can resolve a deleted item's reference but reject it when deletion looks up the row.
-            if (status !== 0 && (!allowMissing ||
-              (status !== ITEM_NOT_FOUND && (status !== INVALID_ITEM_REFERENCE || !missingFromKeychain(item))))) {
-              throw unavailable()
-            }
-            location.set(null)
-            return true
-          } finally {
-            cf.CFRelease(item)
-          }
-        },
-      }
+  return (account) => ({
+    async read(signal) {
+      signal?.throwIfAborted()
+      return guard(() => passwords.read(account, 1, MAX_REPLY_BYTES))
+    },
+    async write(value, signal) {
+      signal?.throwIfAborted()
+      guard(() => passwords.add(account, value))
+    },
+    async clear(signal) {
+      signal?.throwIfAborted()
+      return guard(() => passwords.delete(account))
     },
   })
 }
 
-export async function selectCustody() {
-  if (process.platform === "darwin") return macKeychain().withDefault(() => true) ? "mac-keychain" : "file"
+export async function selectCustody(env: Environment) {
+  if (process.platform === "darwin") return (await macUsable(env)) ? "mac-keychain" : "file"
   if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
   return (await probeSecretService()) ? "keyring" : "file"
 }
 
+// Ad-hoc and unsigned builds cannot keep a Keychain ACL across updates, and a locked or untrusted Keychain would need a
+// prompt. Both use the private file store instead of blocking the server on a modal.
+async function macUsable(env: Environment) {
+  return probe().catch(() => false)
+  async function probe() {
+    if (!hasStableCliSignature()) return false
+    await macSecrets()(env + ":vault-key").read()
+    return true
+  }
+}
+
 export function nativeKeyring(
-  backend: "mac-keychain" | "windows-credential-manager", env: Environment, handle: string, location: MacReference,
+  backend: "mac-keychain" | "windows-credential-manager", dir: string, env: Environment, handle: string,
 ) {
-  if (backend === "mac-keychain" && process.platform === "darwin")
-    return macKeychain().credential(env + ":" + handle, location)
-  if (backend === "windows-credential-manager" && process.platform === "win32")
-    return windowsAcl().credential(SERVICE + ":" + env + ":" + handle)
+  if (backend === "mac-keychain" && process.platform === "darwin") {
+    const vault = vaults.get(backend) ?? envelope(macSecrets())
+    vaults.set(backend, vault)
+    return vault(dir, env, handle)
+  }
+  if (backend === "windows-credential-manager" && process.platform === "win32") {
+    const vault = vaults.get(backend) ?? envelope((account) => windowsAcl().credential(SERVICE + ":" + account))
+    vaults.set(backend, vault)
+    return vault(dir, env, handle)
+  }
   throw new AccountError("The native credential store for this Kilo account is unavailable on this platform")
 }
