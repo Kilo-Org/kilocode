@@ -59,10 +59,10 @@ async function render(currentOrgId: string | null) {
   }
 }
 
-test("profile dialog labels the managed balance as personal while a team is active", async () => {
+test("profile dialog shows the selected team's balance as the balance", async () => {
   const frame = await render("fixture-org")
-  expect(frame).toContain("Personal balance")
-  expect(frame).toContain("$12.30")
+  expect(frame).toContain("Balance: $12.30")
+  expect(frame).not.toContain("Personal balance")
 })
 
 test("profile dialog labels the balance plainly on the personal account", async () => {
