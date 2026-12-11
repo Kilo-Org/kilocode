@@ -24,6 +24,7 @@ import { Component, For, Match, Show, Switch, createMemo, createSignal, onCleanu
 import { createStore } from "solid-js/store"
 import { useLanguage } from "../../context/language"
 import { type Draft, formAnswer } from "../../v2/form"
+import { confirmationCode } from "../../v2/oauth"
 import type { SettingsData } from "../../v2/settings"
 
 interface ProviderConnectDialogProps {
@@ -611,16 +612,10 @@ const ProviderConnectDialog: Component<ProviderConnectDialogProps> = (props) => 
   )
 
   const OAuthAutoView: Component = () => {
-    const code = createMemo(() => {
-      const instructions = state.authorization?.instructions?.trim()
-      if (!instructions) return ""
-      const matched = instructions.match(/code(?:\s+matches)?:\s*(\S+)/i)?.[1]
-      if (matched) return matched
-      return /\s/.test(instructions) ? "" : instructions
-    })
-
+    const code = createMemo(() => confirmationCode(state.authorization?.instructions))
 
     onMount(() => {
+
       if (state.authorization?.url) openExternal(state.authorization.url)
       complete()
     })

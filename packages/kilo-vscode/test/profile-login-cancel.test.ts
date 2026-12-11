@@ -3,6 +3,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import type { Integration } from "@opencode/schema"
 import { createRoot } from "solid-js"
 import type { V2 } from "../webview-ui/src/v2/client"
+import { confirmationCode } from "../webview-ui/src/v2/oauth"
 import type { Profile } from "../webview-ui/src/v2/profile"
 
 // The real scope builds the page's data layer, which this store does not need: every test injects its own.
@@ -1421,5 +1422,18 @@ describe("selectKiloOAuthMethod", () => {
     const list = kilo([{ id: "custom-oauth", type: "oauth", label: "Custom" }])
     expect(selectKiloOAuthMethod(list, "login")?.id).toBe("custom-oauth")
     expect(selectKiloOAuthMethod(list, "reconnect")).toBeUndefined()
+  })
+})
+
+describe("confirmationCode", () => {
+  it("extracts device codes from standard and legacy instructions and hides browser sign-in prose", () => {
+    expect(confirmationCode("Enter code: BCDF-GHJK")).toBe("BCDF-GHJK")
+    expect(confirmationCode("Confirm code matches: NZYC-4FHF")).toBe("NZYC-4FHF")
+    expect(confirmationCode("Open https://auth.kilo.ai/device and enter code: BCDF-GHJK")).toBe("BCDF-GHJK")
+    expect(confirmationCode("ABCD-1234")).toBe("ABCD-1234")
+    expect(confirmationCode("Complete sign-in in your browser.")).toBe("")
+    expect(confirmationCode("Open the link in your browser to authorize.")).toBe("")
+    expect(confirmationCode("   ")).toBe("")
+    expect(confirmationCode(undefined)).toBe("")
   })
 })
