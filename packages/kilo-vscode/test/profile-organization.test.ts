@@ -19,8 +19,8 @@ function shown(organizationID: string | null): ProfileData {
       accountVersion: "v1",
     },
     balance: null,
-    kiloPass: {},
-  } as ProfileData
+    kiloPass: null,
+  }
 }
 
 function fixture(set: OrganizationSwitchHost["set"]) {
