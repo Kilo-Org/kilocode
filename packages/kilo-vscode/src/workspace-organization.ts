@@ -79,8 +79,8 @@ export async function persistWorkspaceOrganization(state: State, organizationID:
       : undefined
   // The combined key first: once it exists it wins over any legacy pair, so dropping the pair after is crash-safe.
   await state.update(WORKSPACE_ORGANIZATION_KEY, name === undefined ? { id: id ?? "personal" } : { id, name })
-  await dropLegacy(state)
   showWorkspaceOrganization(id, name)
+  await dropLegacy(state)
 }
 
 async function dropLegacy(state: State) {
@@ -113,6 +113,7 @@ export function watchWorkspaceOrganization(input: {
       indicator?.hide()
       // The legacy pair first: clearing the combined key last never lets an older pair resurface after a crash.
       await dropLegacy(input.state)
+      if (disposed || run !== latest) return
       await input.state.update(WORKSPACE_ORGANIZATION_KEY, undefined)
       return
     }

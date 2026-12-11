@@ -90,8 +90,8 @@ export type OrganizationSwitchHost = {
 // once that profile already reports the target. The view can still show the previous organization's name here.
 function nameOf(data: ProfileData | null | undefined, organizationID: string | null) {
   if (organizationID === null) return undefined
-  const listed = data?.profile.organizations.find((org) => org.id === organizationID)?.name
-  if (listed !== undefined) return listed
+  const listed = data?.profile.organizations.find((org) => org.id === organizationID)?.name?.trim()
+  if (listed) return listed
   return data?.profile.organizationID === organizationID ? data.profile.organizationName : undefined
 }
 

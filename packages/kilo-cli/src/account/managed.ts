@@ -222,11 +222,14 @@ export function createManagedAccount(
 
   // The version a completed sign-in reports is the one status and the cache report: in window scope it names the
   // window organization resolved for the new account. Never throws, since the account is already published: an
-  // unresolved window keeps the unscoped version, and status reports that failure and retries.
-  async function signedInVersion(handle: string) {
+  // unresolved window keeps the provisional version, and status reports that failure and retries.
+  async function signedInVersion(handle: string, signal?: AbortSignal) {
     if (!windowScope) return accountVersionFor(handle)
-    const bound = await scope.ensure(AbortSignal.timeout(30_000), handle).catch(() => undefined)
-    return scope.version(handle, bound?.handle === handle ? bound.policy : undefined)
+    if (signal?.aborted || cached?.handle !== handle) return scope.version(handle, undefined)
+    const bound = await scope
+      .ensure(signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), handle)
+      .catch(() => undefined)
+    return scope.version(handle, cached?.handle === handle && bound?.handle === handle ? bound.policy : undefined)
   }
 
   // Enrolls the device or browser flow and publishes the grant, or holds it for an explicit confirmation.
@@ -333,7 +336,7 @@ export function createManagedAccount(
       )
       retryAt = 0
       if (result.kind === "confirm") return result
-      const accountVersion = await signedInVersion(result.handle)
+      const accountVersion = await signedInVersion(result.handle, signal)
       return { kind: result.kind, displayName: result.displayName, accountVersion }
     } catch (error) {
       const failed = normalize(error, signal)
@@ -404,7 +407,7 @@ export function createManagedAccount(
           return published
         }),
       )
-      return { displayName: awarded.displayName, accountVersion: await signedInVersion(handle) }
+      return { displayName: awarded.displayName, accountVersion: await signedInVersion(handle, signal) }
     } catch (error) {
       const failed = normalize(error, signal)
       await revokeHeld(awarded.grant)
