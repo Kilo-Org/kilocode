@@ -237,7 +237,10 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
             (error) =>
               new ProviderAuthApiError({
                 name: "ProviderAuthOauthCallbackFailed",
-                data: { reason: error.error === "pending" ? "unavailable" : error.error },
+                data: {
+                  reason: error.error === "pending" ? "unavailable" : error.error,
+                  ...(error.error === "denied" && error.message ? { message: error.message } : {}),
+                },
               }),
           ),
         )
