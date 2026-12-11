@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
 import { existsSync, realpathSync } from "node:fs"
 import { delimiter, isAbsolute, join, relative, sep } from "node:path"
 import { hasStableCliSignature, loginKeychain, openMacKeychain, type MacPasswords } from "./custody/macos"
+import { KiloBinary } from "../binary"
 import { privateRecord } from "./file-store"
 import { AccountError, type Environment } from "./uts"
 import { windowsAcl } from "./windows-acl"
@@ -37,7 +38,10 @@ function secretService(): SecretService | undefined {
     }
   }
   const gdbus = executable("gdbus")
-  if (!gdbus) throw new AccountError("Kilo needs gdbus to check for the system credential store")
+  if (!gdbus)
+    throw new AccountError(
+      "Kilo needs gdbus to check for the system credential store (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+    )
   return { address, gdbus, secretTool: executable("secret-tool") }
 }
 
@@ -46,14 +50,30 @@ async function probeSecretService() {
   if (!service) return false
   const signal = AbortSignal.timeout(1_000)
   for (const method of ["ListNames", "ListActivatableNames"]) {
-    const { code, out } = await command(
-      ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
-        "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
-    )
+    let result: { code: number; out: string }
+    try {
+      result = await command(
+        ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
+          "--method", `org.freedesktop.DBus.${method}`], signal, undefined, service,
+      )
+    } catch (error) {
+      if (signal.aborted) {
+        throw new AccountError(
+          "Kilo could not determine if the system credential store is available (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+        )
+      }
+      throw error
+    }
+    const { code, out } = result
     if (code !== 0 || !/^\((?:@as )?\[(?:'[A-Za-z0-9_.:-]+'(?:, '[A-Za-z0-9_.:-]+')*)?\],\)\s*$/.test(out))
-      throw new AccountError("Kilo could not determine if the system credential store is available")
+      throw new AccountError(
+        "Kilo could not determine if the system credential store is available (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+      )
     if (out.includes("'org.freedesktop.secrets'")) {
-      if (!service.secretTool) throw new AccountError("Kilo needs secret-tool for the system credential store")
+      if (!service.secretTool)
+        throw new AccountError(
+          "Kilo needs secret-tool for the system credential store (for a new SSH/headless sign-in, set KILO_ACCOUNT_BACKEND=file)",
+        )
       pinned = service
       return true
     }
@@ -64,7 +84,10 @@ async function probeSecretService() {
 async function command(args: string[], signal?: AbortSignal, input?: string, service = pinned ?? secretService()) {
   signal?.throwIfAborted()
   const executable = args[0] === "gdbus" ? service?.gdbus : service?.secretTool
-  if (!service || !executable) throw new AccountError("Kilo needs gdbus and secret-tool on its session bus")
+  if (!service || !executable)
+    throw new AccountError(
+      `Kilo needs gdbus and secret-tool on its session bus; unlock or restore your keyring (to switch to file custody over SSH, run \`${KiloBinary} account logout\` from a session with the keyring available, then sign in with KILO_ACCOUNT_BACKEND=file)`,
+    )
   let proc: Bun.Subprocess<"ignore", "pipe", "ignore">
   try {
     proc = Bun.spawn({
@@ -93,7 +116,10 @@ async function command(args: string[], signal?: AbortSignal, input?: string, ser
     }
     const code = await proc.exited
     signal?.throwIfAborted()
-    if (deadline.aborted) throw new AccountError("Kilo credential store did not answer; unlock your keyring and retry")
+    if (deadline.aborted)
+      throw new AccountError(
+        `Kilo credential store did not answer; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)`,
+      )
     return { code, out: out + decoder.decode() }
   } finally {
     // A command must stop before the caller releases the account lock, including on timeout and Ctrl-C.
@@ -124,9 +150,15 @@ export function keyring(env: Environment, handle: string) {
       signal,
     )
     const match = code === 0 ? searchReply.exec(out) : null
-    if (!match) throw new AccountError("Kilo needs an available system credential store; unlock your keyring and retry")
+    if (!match)
+      throw new AccountError(
+        `Kilo needs an available system credential store; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is available, then sign in with KILO_ACCOUNT_BACKEND=file)`,
+      )
     const [, unlocked, locked] = match
-    if (locked) throw new AccountError("Kilo credential store is locked; unlock your keyring and retry")
+    if (locked)
+      throw new AccountError(
+        `Kilo credential store is locked; unlock your keyring and retry (to switch to file custody over SSH, run \`${KiloBinary} account logout\` once the keyring is unlocked, then sign in with KILO_ACCOUNT_BACKEND=file)`,
+      )
     if (unlocked?.includes(",")) throw new AccountError("Kilo credential store has multiple matching entries")
     return unlocked !== undefined
   }
@@ -367,6 +399,7 @@ async function security(args: string[], signal?: AbortSignal) {
 export async function selectCustody(env: Environment) {
   if (process.platform === "darwin") return (await macUsable(env)) ? "mac-keychain" : "file"
   if (process.platform === "win32") return windowsAcl().hasVault() ? "windows-credential-manager" : "file"
+  if (process.env.KILO_ACCOUNT_BACKEND === "file") return "file"
   return (await probeSecretService()) ? "keyring" : "file"
 }
 
