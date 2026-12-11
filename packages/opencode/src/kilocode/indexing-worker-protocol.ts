@@ -13,6 +13,7 @@ export type InitInput = {
   config: IndexingConfigInput
   baselineDirectory?: string
   lancedbPath?: string
+  valkeyPath?: string
   generation: string
   managed: boolean
 }
