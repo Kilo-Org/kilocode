@@ -252,13 +252,7 @@ export interface AccountClient {
   status(grant: Grant, signal: AbortSignal): Promise<boolean>
   profile(grant: Grant, signal: AbortSignal): Promise<ManagedProfile>
   profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ProfileSession>
-  /** The balance of the selected organization when `organization` is set, the personal balance otherwise. */
-  balance(
-    grant: Grant,
-    signal: AbortSignal,
-    beforeSend?: () => void | Promise<void>,
-    organization?: string,
-  ): Promise<ManagedBalance>
+  balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
   authorizeGateway(
     grant: Grant,
     request: Request,

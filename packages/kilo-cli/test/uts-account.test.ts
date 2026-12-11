@@ -612,23 +612,6 @@ test("keeps profile refresh private to the pinned receiver and reports inactive 
   expect(await oauth.status(grant, signal)).toBe(false)
 })
 
-// #16986: an organization balance is scoped by the organization header, as on v1; the personal balance sends none.
-test("scopes the balance receiver to the selected organization", async () => {
-  const organizations: (string | null)[] = []
-  const oauth = client(
-    "development",
-    transport(async (request) => {
-      if (request.url === issuer + "/token") return tokens()
-      expect(request.url).toBe("http://localhost:3000/api/profile/balance")
-      organizations.push(request.headers.get("X-KILOCODE-ORGANIZATIONID"))
-      return Response.json({ balance: 7, isDepleted: false })
-    }),
-  )
-  expect(await oauth.balance(grant, signal, undefined, "org-fixture")).toEqual({ balance: 7, isDepleted: false })
-  expect(await oauth.balance(grant, signal)).toEqual({ balance: 7, isDepleted: false })
-  expect(organizations).toEqual(["org-fixture", null])
-})
-
 test("single-flights per grant and destination while a sibling destination mints independently", async () => {
   const gate = Promise.withResolvers<void>()
   let mints = 0

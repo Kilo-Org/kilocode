@@ -159,7 +159,6 @@ function setup() {
   const revoked: string[] = []
   const forgotten: string[] = []
   const issued: PolicyGrant[] = []
-  const balances: (string | undefined)[] = []
   const state: {
     denied: boolean
     blocked?: boolean
@@ -194,8 +193,7 @@ function setup() {
     async profileSession() {
       return { profile: { email: "fixture@example.invalid", name: "Fixture" }, expiresAt: Date.now() + 60_000 }
     },
-    async balance(_grant, _signal, _beforeSend, organization) {
-      balances.push(organization)
+    async balance() {
       return { balance: 0, isDepleted: false }
     },
     async authorizeGateway(grant) {
@@ -251,7 +249,7 @@ function setup() {
     run: (work) => work(store, oauth),
     handle: () => store.metadata(),
   }
-  return { store, revoked, forgotten, issued, balances, state, account: createManagedAccount(local) }
+  return { store, revoked, forgotten, issued, state, account: createManagedAccount(local) }
 }
 
 function issuerContext(input?: {
@@ -302,19 +300,6 @@ test("selecting an organization publishes its policy grant under a new account v
   // The published grant stays journaled and cached separately until logout or eviction retires it.
   expect(store.policies.has(issued[0]!.sid)).toBe(true)
   expect(store.cache.get(org)).toEqual(issued[0])
-})
-
-// #16986: the balance follows the selected organization, so an organization never shows the personal balance.
-test("reads the balance of the selected organization and the personal one after clearing it", async () => {
-  const { store, balances, account } = setup()
-  store.seed({ phase: "active", grant: grantFor() })
-  await account.balance(signal)
-  const org = randomUUID()
-  await account.setOrganization(org, signal)
-  await account.balance(signal)
-  await account.setOrganization(null, signal)
-  await account.balance(signal)
-  expect(balances).toEqual([undefined, org, undefined])
 })
 
 test("per-org policy cache reuses grants across Personal -> Org A -> Personal -> Org A -> Org B -> Org A", async () => {
