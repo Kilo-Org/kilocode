@@ -346,7 +346,11 @@ try {
   const cancelled = switchPost()
   assert.equal(cancelled.organizationId, "org-1")
   assert.equal(trigger().disabled, true)
-  assert.match(trigger().textContent ?? "", /Select an organization/, "a pending pick must not set the displayed policy")
+  assert.match(
+    trigger().textContent ?? "",
+    /Select an organization/,
+    "a pending pick must not set the displayed policy",
+  )
   await push({
     type: "organizationSwitchResult",
     requestID: cancelled.requestID,

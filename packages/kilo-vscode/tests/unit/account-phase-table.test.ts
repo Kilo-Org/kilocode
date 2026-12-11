@@ -796,7 +796,10 @@ const rows: Row[] = [
     async () => {
       const forgotten: string[] = []
       const failed = surface()
-      const kept = handleLogout({ ...failed.ctx, forgetWorkspaceOrganization: async () => void forgotten.push("failed") })
+      const kept = handleLogout({
+        ...failed.ctx,
+        forgetWorkspaceOrganization: async () => void forgotten.push("failed"),
+      })
       failed.remove.reject(new Error("offline"))
       expect(await kept).toBe(false)
       expect(forgotten).toEqual([])
