@@ -149,6 +149,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "installatiescript mislukt met exitcode",
   "agentManager.terminal.stopSetup": "Installatiescript stoppen",
   "agentManager.terminal.connectionError": "terminalverbindingsfout",
+  "agentManager.terminal.loadError": "De terminal kon niet worden geladen. Laad het VS Code-venster opnieuw om het nogmaals te proberen.",
   "agentManager.terminal.add": "Nieuwe terminal",
   "agentManager.terminal.empty": "Hier is nog geen terminal",
   "agentManager.terminal.start": "Terminal starten",

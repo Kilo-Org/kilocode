@@ -93,7 +93,43 @@ describe("incremental build helpers", () => {
       expect(keepAfter.ino).toBe(keepBefore.ino)
       expect(await readFile(edit, "utf8")).toBe("version-2")
       expect(existsSync(stale)).toBe(false)
-      expect(Object.keys(second).toSorted()).toEqual(["chunk-a.js", "entry.js"])
+      expect(Object.keys(second.outputs).toSorted()).toEqual(["chunk-a.js", "entry.js"])
+    } finally {
+      await rm(dist, { recursive: true, force: true })
+    }
+  })
+
+  test("an open webview can first import its old terminal graph across rebuilds, then expired files are pruned", async () => {
+    const dist = await mkdtemp(path.join(os.tmpdir(), "kilo-webview-"))
+    try {
+      const tab = path.join(dist, "chunks-am/TerminalTab-OLD.js")
+      const shared = path.join(dist, "chunks-am/chunk-OLD.js")
+      const asset = path.join(dist, "assets/font-OLD.woff")
+      const entry = path.join(dist, "agent-manager.js")
+      const font = outputFile(asset, "font")
+      const first = await syncOutputFiles(dist, undefined, [
+        outputFile(entry, 'export const open = () => import("./chunks-am/TerminalTab-OLD.js")'),
+        outputFile(tab, 'export { title } from "./chunk-OLD.js"'),
+        outputFile(shared, 'export const title = "fish"'),
+        outputFile(`${tab}.map`, "map"),
+        font,
+      ])
+      const webview = await import(entry)
+      const now = Date.now()
+      const hour = 60 * 60 * 1000
+      const second = await syncOutputFiles(dist, first, [outputFile(entry, "v2")], now)
+      const third = await syncOutputFiles(dist, second, [outputFile(entry, "v3")], now + 23 * hour)
+      expect((await webview.open()).title).toBe("fish")
+      expect(await readFile(asset, "utf8")).toBe("font")
+      expect(existsSync(`${tab}.map`)).toBe(false)
+      expect(Object.keys(third.outputs)).toEqual(["agent-manager.js"])
+
+      // Reverting a change may bring a retired file back into the current build.
+      const fourth = await syncOutputFiles(dist, third, [outputFile(entry, "v4"), font], now + 24 * hour)
+      expect(existsSync(tab)).toBe(false)
+      expect(existsSync(shared)).toBe(false)
+      expect(existsSync(asset)).toBe(true)
+      expect(fourth.retired).toEqual({})
     } finally {
       await rm(dist, { recursive: true, force: true })
     }

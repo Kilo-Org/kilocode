@@ -140,6 +140,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "设置脚本失败，退出代码为",
   "agentManager.terminal.stopSetup": "停止设置脚本",
   "agentManager.terminal.connectionError": "终端连接错误",
+  "agentManager.terminal.loadError": "无法加载终端。请重新加载 VS Code 窗口后重试。",
   "agentManager.terminal.add": "新建终端",
   "agentManager.terminal.empty": "此处尚无终端",
   "agentManager.terminal.start": "启动终端",

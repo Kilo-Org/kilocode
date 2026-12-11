@@ -143,6 +143,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "oppsettskript mislyktes med avslutningskode",
   "agentManager.terminal.stopSetup": "Stopp oppsettskriptet",
   "agentManager.terminal.connectionError": "tilkoblingsfeil for terminal",
+  "agentManager.terminal.loadError": "Kunne ikke laste inn terminalen. Last inn VS Code-vinduet på nytt for å prøve igjen.",
   "agentManager.terminal.add": "Ny terminal",
   "agentManager.terminal.empty": "Ingen terminal her ennå",
   "agentManager.terminal.start": "Start terminal",

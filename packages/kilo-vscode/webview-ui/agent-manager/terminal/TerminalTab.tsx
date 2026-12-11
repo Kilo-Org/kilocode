@@ -15,6 +15,7 @@ import { useBridge } from "../v2/vscode"
 import type { InMessage, VSCodeContext } from "../v2/bridge"
 import { useLanguage } from "../../src/context/language"
 import type { ScriptTerminalStatus, TerminalFont } from "./state"
+import { TerminalLoadError } from "./TerminalLoadError"
 import { createWriteBatcher } from "./replay"
 import { createTerminalConnection, type Recovery } from "./connection"
 import { registerTerminalOutput, unregisterTerminalOutput } from "./output"
@@ -109,6 +110,7 @@ export const TerminalTab: Component<Props> = (props) => {
   const { t } = useLanguage()
   let host!: HTMLDivElement
   const [recovery, setRecovery] = createSignal<Recovery>()
+  const [loadFailed, setLoadFailed] = createSignal(false)
   let recover: (() => void) | undefined
 
   const log = (...args: unknown[]) => console.warn(`[Kilo New][Ghostty][${props.terminalId}]`, ...args)
@@ -162,7 +164,9 @@ export const TerminalTab: Component<Props> = (props) => {
     if (ready) attach(ready)
     else {
       void loadGhostty().then(attach, (error: unknown) => {
-        if (!closed) log("Failed to load libghostty WASM", error)
+        if (closed) return
+        log("Failed to load libghostty WASM", error)
+        setLoadFailed(true)
       })
     }
 
@@ -176,7 +180,9 @@ export const TerminalTab: Component<Props> = (props) => {
 
   return (
     <>
-      <div ref={host} class="am-terminal-host" data-terminal-id={props.terminalId} />
+      <Show when={!loadFailed()} fallback={<TerminalLoadError />}>
+        <div ref={host} class="am-terminal-host" data-terminal-id={props.terminalId} />
+      </Show>
       <Show when={recovery()}>
         {(state) => (
           <div class="am-terminal-recovery">

@@ -155,6 +155,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "помилка скрипта налаштування з кодом виходу",
   "agentManager.terminal.stopSetup": "Зупинити скрипт налаштування",
   "agentManager.terminal.connectionError": "помилка з'єднання термінала",
+  "agentManager.terminal.loadError": "Не вдалося завантажити термінал. Перезавантажте вікно VS Code, щоб спробувати ще раз.",
   "agentManager.terminal.add": "Новий термінал",
   "agentManager.terminal.empty": "Тут ще немає термінала",
   "agentManager.terminal.start": "Запустити термінал",

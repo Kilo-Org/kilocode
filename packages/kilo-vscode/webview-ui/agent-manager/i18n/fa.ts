@@ -147,6 +147,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "اسکریپت راه‌اندازی با کد خروجی ناموفق بود",
   "agentManager.terminal.stopSetup": "توقف اسکریپت راه‌اندازی",
   "agentManager.terminal.connectionError": "خطای اتصال ترمینال",
+  "agentManager.terminal.loadError": "ترمینال بارگیری نشد. برای تلاش دوباره، پنجرهٔ VS Code را دوباره بارگیری کنید.",
   "agentManager.terminal.empty": "هنوز ترمینالی اینجا وجود ندارد",
   "agentManager.terminal.start": "شروع ترمینال",
   "agentManager.terminal.errorTitle": "خطای ترمینال",

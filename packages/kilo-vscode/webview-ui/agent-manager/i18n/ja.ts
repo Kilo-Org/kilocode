@@ -144,6 +144,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "セットアップスクリプトが終了コードで失敗しました",
   "agentManager.terminal.stopSetup": "セットアップスクリプトを停止",
   "agentManager.terminal.connectionError": "ターミナル接続エラー",
+  "agentManager.terminal.loadError": "ターミナルを読み込めませんでした。VS Code のウィンドウを再読み込みして、もう一度お試しください。",
   "agentManager.terminal.add": "新しいターミナル",
   "agentManager.terminal.empty": "ここにはまだターミナルがありません",
   "agentManager.terminal.start": "ターミナルを開始",

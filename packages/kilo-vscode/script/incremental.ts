@@ -23,6 +23,8 @@ export type TargetState = {
   inputs: Record<string, FileStamp>
   directories?: Record<string, string[]>
   outputs: Record<string, OutputStamp>
+  /** Replaced runtime files still referenced by open dev webviews, keyed by path with expiry in ms. */
+  retired?: Record<string, number>
 }
 
 function statFile(filePath: string): FileStamp | undefined {
@@ -146,41 +148,53 @@ export function collectRelativeFiles(rootDir: string, prefix = ""): string[] {
   return results
 }
 
-// Writes only output files whose bytes changed since the previous build and deletes any stale files that the
-// previous build of this target produced. The resulting dist/ tree is byte-for-byte identical to a clean write.
+// Open webviews keep their entry module across rebuilds. A first dynamic import can still need
+// the old chunk, its shared imports and assets long after a newer entry was written.
+const retention = 24 * 60 * 60 * 1000
+
 export async function syncOutputFiles(
   dist: string,
-  previous: Record<string, OutputStamp> | undefined,
+  previous: Pick<TargetState, "outputs" | "retired"> | undefined,
   files: readonly OutputFile[],
-): Promise<Record<string, OutputStamp>> {
-  const next: Record<string, OutputStamp> = {}
-  const keep = new Set<string>()
+  now = Date.now(),
+) {
+  const outputs: Record<string, OutputStamp> = {}
+  const retired = { ...previous?.retired }
   const writes: Promise<void>[] = []
 
   for (const file of files) {
     const rel = path.relative(dist, file.path).split(path.sep).join("/")
-    keep.add(rel)
+    delete retired[rel]
     const hash = hashBytes(file.contents)
-    const prev = previous?.[rel]
+    const prev = previous?.outputs[rel]
     if (prev?.[4] === hash && sameStamp(statFile(file.path), prev)) {
-      next[rel] = prev
+      outputs[rel] = prev
       continue
     }
     writes.push(
       mkdir(path.dirname(file.path), { recursive: true }).then(async () => {
         await writeFile(file.path, file.contents)
         const stamp = statFile(file.path)
-        if (stamp) next[rel] = [stamp[0], stamp[1], stamp[2], stamp[3], hash]
+        if (stamp) outputs[rel] = [stamp[0], stamp[1], stamp[2], stamp[3], hash]
       }),
     )
   }
 
-  const removals = Object.keys(previous ?? {})
-    .filter((rel) => !keep.has(rel))
-    .map((rel) => rm(path.join(dist, rel), { force: true }))
+  await Promise.all(writes)
+  for (const rel of Object.keys(previous?.outputs ?? {})) {
+    if (outputs[rel]) continue
+    const runtime = rel.startsWith("chunks-") || rel.startsWith("assets/")
+    retired[rel] = runtime && !rel.endsWith(".map") ? now + retention : now
+  }
 
-  await Promise.all([...writes, ...removals])
-  return next
+  await Promise.all(
+    Object.entries(retired).map(async ([rel, expiry]) => {
+      if (expiry > now) return
+      await rm(path.join(dist, rel), { force: true })
+      delete retired[rel]
+    }),
+  )
+  return { outputs, retired }
 }
 
 function listDir(dir: string) {

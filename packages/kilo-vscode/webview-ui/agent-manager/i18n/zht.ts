@@ -140,6 +140,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "設定腳本失敗，退出代碼為",
   "agentManager.terminal.stopSetup": "停止設定腳本",
   "agentManager.terminal.connectionError": "終端連線錯誤",
+  "agentManager.terminal.loadError": "無法載入終端機。請重新載入 VS Code 視窗後再試一次。",
   "agentManager.terminal.add": "新增終端機",
   "agentManager.terminal.empty": "此處尚無終端機",
   "agentManager.terminal.start": "啟動終端機",

@@ -153,6 +153,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "kurulum betiği çıkış koduyla başarısız oldu",
   "agentManager.terminal.stopSetup": "Kurulum betiğini durdur",
   "agentManager.terminal.connectionError": "terminal bağlantı hatası",
+  "agentManager.terminal.loadError": "Terminal yüklenemedi. Tekrar denemek için VS Code penceresini yeniden yükleyin.",
   "agentManager.terminal.add": "Yeni terminal",
   "agentManager.terminal.empty": "Burada henüz terminal yok",
   "agentManager.terminal.start": "Terminali başlat",

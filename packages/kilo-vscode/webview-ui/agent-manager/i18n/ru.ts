@@ -147,6 +147,7 @@ export const dict = {
   "agentManager.terminal.setupFailedCode": "сбой скрипта настройки с кодом выхода",
   "agentManager.terminal.stopSetup": "Остановить скрипт настройки",
   "agentManager.terminal.connectionError": "ошибка подключения к терминалу",
+  "agentManager.terminal.loadError": "Не удалось загрузить терминал. Перезагрузите окно VS Code, чтобы повторить попытку.",
   "agentManager.terminal.add": "Новый терминал",
   "agentManager.terminal.empty": "Здесь пока нет терминала",
   "agentManager.terminal.start": "Запустить терминал",
