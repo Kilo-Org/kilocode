@@ -111,8 +111,11 @@ function CloudHistoryPage(props: Props) {
               }
             >
               {(reason) => (
-                <div role="alert">
-                  {reason()} <Button onClick={load}>{language.t("common.retry")}</Button>
+                <div class="cloud-session-error" role="alert">
+                  <span dir="auto">{reason()}</span>
+                  <Button size="small" variant="outline" onClick={load}>
+                    {language.t("common.retry")}
+                  </Button>
                 </div>
               )}
             </Show>
@@ -172,7 +175,7 @@ function CloudPreview(
         <Button size="small" variant="ghost" icon="arrow-left" onClick={props.back}>
           {language.t("common.goBack")}
         </Button>
-        <Button size="small" disabled={!preview() || busy()} onClick={() => run("continue")}>
+        <Button size="small" variant="submit" disabled={!preview() || busy()} onClick={() => run("continue")}>
           {language.t("session.cloud.continueLocal")}
         </Button>
       </div>
@@ -181,7 +184,7 @@ function CloudPreview(
         <Show when={busy() && !preview()}>{language.t("common.loading")}</Show>
         <For each={preview()?.messages}>
           {(item) => (
-            <article>
+            <article data-role={item.role}>
               <strong>{language.t(item.role === "user" ? "session.cloud.user" : "session.cloud.assistant")}</strong>
               <p dir="auto">{item.text}</p>
             </article>

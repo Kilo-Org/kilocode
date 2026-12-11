@@ -186,13 +186,48 @@ body.vscode-light
 }
 
 .cloud-session-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   overflow: auto;
-  padding: 0 12px;
+  padding: 4px 12px 12px;
   overflow-wrap: anywhere;
 }
 
+.cloud-session-preview h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cloud-session-preview article {
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border, transparent);
+  border-radius: 6px;
+}
+
+.cloud-session-preview article[data-role="user"] {
+  background: var(--vscode-input-background, transparent);
+}
+
+.cloud-session-preview strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
 .cloud-session-preview p {
+  margin: 0;
   white-space: pre-wrap;
+}
+
+.cloud-session-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
 }
 
 .cloud-session-list [data-slot="list-search-wrapper"] {
