@@ -92,6 +92,7 @@ describe("Agent Manager opening an existing session", () => {
       push: () => calls.push++,
       pushState: () => calls.pushState++,
       error: (message) => calls.error.push(message),
+      outsideProject: (directory) => calls.error.push(directory),
       ready: async (context) => {
         calls.ready.push(context.id)
         return context.ensureReady(async () => {
@@ -211,6 +212,30 @@ describe("Agent Manager opening an existing session", () => {
     expect(calls.selected).toEqual([{ projectId: extra.id, kind: "session", sessionId: "listed" }])
   })
 
+  it("continues a stale cloud preview in the worktree that owns the native session", async () => {
+    await readyProject()
+    const owner = await addProject()
+    deps.sessionDirectory = async () => owner.worktree
+
+    await handleProjectMessage({ type: "agentManager.openSession", projectId, sessionId: "preview" }, deps)
+
+    expect(state.getSession("preview")).toBeUndefined()
+    expect(owner.state.getSession("preview")?.worktreeId).toBe(owner.state.getWorktrees()[0]!.id)
+    expect(calls.selected).toEqual([{ projectId: owner.id, kind: "session", sessionId: "preview" }])
+    expect(calls.error).toEqual([])
+  })
+
+  it("reports the native directory when a preview's session belongs to an unavailable project", async () => {
+    const outside = path.join(root, "other")
+    deps.sessionDirectory = async () => outside
+
+    await handleProjectMessage({ type: "agentManager.openSession", projectId, sessionId: "preview" }, deps)
+
+    expect(calls.error[0]).toContain(outside)
+    expect(state.getSession("preview")).toBeUndefined()
+    expect(calls.selected).toEqual([])
+  })
+
   it("ignores a chat link that resolves after a newer selection", async () => {
     await readyProject()
     const gate = Promise.withResolvers<string | undefined>()
@@ -251,6 +276,6 @@ describe("Agent Manager opening an existing session", () => {
     expect(state.getSession("outside")?.worktreeId).toBeNull()
     expect(calls.pushState).toBe(0)
     expect(calls.selected).toEqual([])
-    expect(calls.error).toEqual([])
+    expect(calls.error).toEqual([outside])
   })
 })

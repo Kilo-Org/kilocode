@@ -46,6 +46,7 @@ const peer = () => {
   const sessions = new Map<string, PeerSession>()
   const grants = new Map<string, { userID: string; tenant: { type: "user" | "organization"; id: string } }>()
   grants.set("grant:alice:personal", { userID: "alice", tenant: { type: "user", id: "alice" } })
+  grants.set("grant:alice:team", { userID: "alice", tenant: { type: "organization", id: "team" } })
   const blobs = new Map<string, Uint8Array>()
   const bodies: string[] = []
   const control = { deleteMode: "ok" as "ok" | "forbidden" | "retryable" | "invalid" }
@@ -397,6 +398,7 @@ it.live("cloud-only history filters by tenant and previews without joining until
     expect(f.backend.sessions.get(sessionID)?.sources).toEqual([mobile])
 
     expect(yield* s.sync.history.continueLocal(selection, access)).toMatchObject({ sessionID })
+    expect(yield* Store.consent(s.db, f.directory)).toBeUndefined()
     expect(yield* sessions).toEqual([{ id: sessionID }])
     expect(yield* s.db.get(sql`SELECT project_id,path FROM session_v2 WHERE id=${sessionID}`)).toEqual({
       project_id: "fixture-project", path: "workspace",
@@ -407,6 +409,51 @@ it.live("cloud-only history filters by tenant and previews without joining until
     yield* s.db.run(sql`UPDATE session_v2 SET title='Local edit' WHERE id=${sessionID}`)
     expect(yield* s.sync.history.continueLocal(selection, access)).toEqual({ sessionID })
     expect(yield* s.db.get(sql`SELECT title FROM session_v2 WHERE id=${sessionID}`)).toEqual({ title: "Local edit" })
+
+    yield* allow(s.db, f.directory, f.backend.url)
+    const pinned = yield* Store.consent(s.db, f.directory)
+    expect(pinned?.source_id).toBe(f.backend.sessions.get(sessionID)?.sources[1]?.sourceID)
+    const team = Effect.succeed({ ...(yield* access), token: "grant:alice:team", organizationID: "team" })
+    const teamPage = yield* s.sync.history.list({ directory: f.directory }, team)
+    expect(teamPage.sessions.map((session) => session.sessionID)).toEqual(["ses_history_org"])
+    yield* s.sync.history.continueLocal({ ...selection, scope: teamPage.scope, sessionID: "ses_history_org" }, team)
+    expect(yield* Store.consent(s.db, f.directory)).toEqual(pinned)
+    expect(f.backend.sessions.get("ses_history_org")?.sources[1]?.sourceID).not.toBe(pinned?.source_id)
+    yield* s.db.run(sql`UPDATE session_v2 SET title='Edited in this workspace'`)
+    expect(yield* s.db.all(sql`SELECT DISTINCT session_id FROM _kilo_sync_dirty`)).toEqual([{ session_id: sessionID }])
+  }),
+)
+
+it.live("concurrent first continuations in one workspace join one durable account source", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    const s = yield* boot(f)
+    const access = Effect.succeed({
+      token: "grant:alice:personal", destination: f.backend.url, userID: "alice", organizationID: null,
+    })
+    const ids = ["ses_first", "ses_second"]
+    for (const id of ids) {
+      f.backend.sessions.set(id, {
+        creatorID: "alice", tenant: { type: "user", id: "alice" }, deleted: false, position: 1, revision: 0,
+        sources: [{ sourceID: randomUUID(), client: "mobile", joinedAt: 1 }], entities: new Map(), lastReceipt: null,
+      })
+      f.backend.putEntities(id, [
+        { op: "put", kind: "session", id, value: sessionEntity({ id, title: id, created: 1, updated: 1 }) },
+      ])
+    }
+    const page = yield* s.sync.history.list({ directory: f.directory }, access)
+    const results = yield* Effect.forEach([ids[0]!, ids[0]!, ids[1]!], (sessionID) =>
+      s.sync.history.continueLocal({ sessionID, directory: f.directory, scope: page.scope }, access),
+    { concurrency: "unbounded" })
+    expect(results.map((result) => result.sessionID)).toEqual([ids[0], ids[0], ids[1]])
+    const rows = yield* s.db.all<{ source_id: string }>("SELECT DISTINCT source_id FROM _kilo_sync_session")
+    expect(rows).toHaveLength(1)
+    for (const id of ids) {
+      const sources = f.backend.sessions.get(id)?.sources
+      expect(sources).toHaveLength(2)
+      expect(sources?.[1]?.sourceID).toBe(rows[0]!.source_id)
+    }
+    expect(yield* Store.consent(s.db, f.directory)).toBeUndefined()
   }),
 )
 

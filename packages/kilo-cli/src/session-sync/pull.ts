@@ -11,7 +11,6 @@ import { Slug } from "@opencode/core/util/slug"
 import { DateTime, Effect, Schema } from "effect"
 import { eq, sql } from "drizzle-orm"
 import { Store, type DB } from "./store"
-import { pinHistorySource } from "./history-binding"
 import path from "node:path"
 import { fail, Failure, MessageEnvelope, reconstructMessage, type Kind } from "./protocol"
 
@@ -65,7 +64,7 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
     ackDigest: string | null
     blobs?: readonly { hash: string; bytes: number; data: Uint8Array; mime?: string; messageID?: string }[]
     replaceLocal?: boolean
-    historySource?: Store.Consent
+    cloudOnly?: boolean
     project?: { id: string; directory: string }
     resolveModel: (model: { providerID: string; id: string; variant?: string }) => boolean
     resolveAgent: (agent: string) => boolean
@@ -92,7 +91,7 @@ export const importSnapshot = Effect.fn("SessionSync.Pull.importSnapshot")(funct
           .where(eq(SessionTable.id, Session.ID.make(input.sessionID)))
           .get()
           .pipe(Effect.orDie)
-        yield* pinHistorySource(tx, input.historySource, !!existing)
+        if (input.cloudOnly && existing) return yield* fail("already_local", "The session is already available locally.")
         const syncRow = yield* tx
           .get<{ local_deleted: number }>(sql`SELECT local_deleted FROM _kilo_sync_session WHERE id=${input.sessionID}`)
           .pipe(Effect.orDie)

@@ -22,7 +22,7 @@ import {
 } from "./protocol"
 import { PersistedRevert, Revert } from "@opencode/schema/session-revert"
 import { retryLockTimeout } from "../sqlite-lock"
-
+import { historySource } from "./history-binding"
 const decodeRevert = Schema.decodeUnknownSync(PersistedRevert)
 const encodeRevert = Schema.encodeSync(Revert)
 
@@ -153,7 +153,7 @@ const active = (session: string) => `EXISTS (SELECT 1 FROM session_v2 native
   JOIN _kilo_sync_consent c ON c.directory=d.directory AND c.enabled=1
   LEFT JOIN _kilo_sync_session s ON s.id=native.id
   WHERE native.id=${session} AND native.workspace_id IS NULL
-    AND (s.id IS NULL OR s.directory=c.directory AND s.local_deleted=0))`
+    AND (s.id IS NULL OR s.directory=c.directory AND s.source_id=c.source_id AND s.local_deleted=0))`
 
 function capture(
   session: string,
@@ -401,13 +401,13 @@ export const initialize = Effect.fn("SessionSync.Store.initialize")(function* (d
         ${
           event === "INSERT"
             ? `UPDATE _kilo_sync_session SET position=position+CASE WHEN EXISTS(
-            SELECT 1 FROM _kilo_sync_consent c WHERE c.directory=_kilo_sync_session.directory AND c.enabled=1)
+            SELECT 1 FROM _kilo_sync_consent c WHERE c.directory=_kilo_sync_session.directory AND c.source_id=_kilo_sync_session.source_id AND c.enabled=1)
             THEN 1 ELSE 0 END,error_code='identity_conflict',
           error_message='A locally deleted session identity was reimported; its cloud history cannot be implicitly replaced',
           retry_at=9007199254740991 WHERE id=NEW.id AND local_deleted=1;
           INSERT INTO _kilo_sync_dirty(session_id,kind,id,position,op,value,cause)
           SELECT NEW.id,'session',NEW.id,position,'put',${sessionValue("NEW")},NULL FROM _kilo_sync_session WHERE id=NEW.id AND local_deleted=1 AND EXISTS(
-            SELECT 1 FROM _kilo_sync_consent c WHERE c.directory=_kilo_sync_session.directory AND c.enabled=1)
+            SELECT 1 FROM _kilo_sync_consent c WHERE c.directory=_kilo_sync_session.directory AND c.source_id=_kilo_sync_session.source_id AND c.enabled=1)
           ON CONFLICT(session_id,kind,id) DO UPDATE SET position=excluded.position,op='put',value=excluded.value,cause=NULL;`
             : ""
         }
@@ -593,7 +593,7 @@ export const sessions = (db: DB, directory?: string) =>
   db
     .all<SessionRow>(
       directory === undefined
-        ? sql`SELECT s.* FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory WHERE c.enabled=1 ORDER BY s.retry_at,s.id`
+        ? sql`SELECT s.* FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id WHERE c.enabled=1 ORDER BY s.retry_at,s.id`
         : sql`SELECT * FROM _kilo_sync_session WHERE directory=${directory} ORDER BY id`,
     )
     .pipe(Effect.orDie)
@@ -703,7 +703,7 @@ export const enable = Effect.fn("SessionSync.Store.enable")(function* (
             )
         }
         yield* tx.run(sql`INSERT INTO _kilo_sync_consent(directory,enabled,destination,local,organization_id,tenant_type,tenant_id,user_id,source_id)
-      VALUES(${input.directory},1,${input.destination},${Number(input.local)},${input.organizationID},${input.tenant.type},${input.tenant.id},${input.userID},${previous?.source_id ?? randomUUID()})
+      VALUES(${input.directory},1,${input.destination},${Number(input.local)},${input.organizationID},${input.tenant.type},${input.tenant.id},${input.userID},${previous?.source_id ?? (yield* historySource(tx, input.directory, input.destination, input.userID, input.tenant))})
       ON CONFLICT(directory) DO UPDATE SET enabled=1`)
         yield* tx.run(sql`INSERT INTO _kilo_sync_directory(alias,directory,canonical)
       VALUES(${storedAbsolutePath(input.directory) ?? input.directory},${input.directory},${input.directory})
@@ -760,7 +760,7 @@ export const reconcile = Effect.fn("SessionSync.Store.reconcile")(function* (db:
         JOIN _kilo_sync_directory d ON d.alias=n.directory AND d.directory=${c.directory}
         LEFT JOIN _kilo_sync_session s ON s.id=n.id
         WHERE n.workspace_id IS NULL AND n.id>${cursor}
-          AND s.local_deleted=0 AND (${Number(bootstrap)}=1 OR s.bootstrap_complete=0)
+          AND s.local_deleted=0 AND s.source_id=${c.source_id} AND (${Number(bootstrap)}=1 OR s.bootstrap_complete=0)
         ORDER BY n.id LIMIT 32`,
         )
         .pipe(Effect.orDie)
@@ -878,7 +878,7 @@ export const acknowledgeBlob = (db: DB, pending: Packet, blob: BlobRef) =>
     SELECT ${pending.session_id},${blob.hash},${blob.bytes}
     WHERE EXISTS(SELECT 1 FROM _kilo_sync_packet WHERE session_id=${pending.session_id}
       AND batch_id=${pending.batch_id} AND digest=${pending.digest})
-    AND EXISTS(SELECT 1 FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory
+    AND EXISTS(SELECT 1 FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id
       WHERE s.id=${pending.session_id} AND s.local_deleted=0 AND c.enabled=1)`,
     )
     .pipe(Effect.orDie, Effect.asVoid)

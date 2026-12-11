@@ -134,7 +134,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       const retained = yield* db
         .all<{ id: string }>(
           sql`SELECT s.id FROM _kilo_sync_session s
-            JOIN _kilo_sync_consent c ON c.directory=s.directory
+            JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id
             JOIN session_v2 n ON n.id=s.id AND n.workspace_id IS NULL
             JOIN _kilo_sync_directory d ON d.alias=n.directory AND d.directory=s.directory
             WHERE c.enabled=1 AND s.local_deleted=0
@@ -468,7 +468,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
       sourceID: c.source_id,
       ...acknowledgement,
       replaceLocal: input.replaceLocal,
-      historySource: history?.consent,
+      cloudOnly: !!history,
       project: history?.project,
       resolveModel,
       resolveAgent,
@@ -834,7 +834,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     yield* observeCredential(current)
     const rows = yield* db
       .all<Store.SessionRow>(
-        sql`SELECT s.* FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory
+        sql`SELECT s.* FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id
       WHERE c.enabled=1 AND (${only ?? null} IS NULL OR s.directory=${only ?? null})
       AND s.server_retry_at<=${Date.now()} AND (${Number(force)}=1 OR s.retry_at<=${Date.now()})
       AND (EXISTS(SELECT 1 FROM _kilo_sync_dirty d WHERE d.session_id=s.id) OR EXISTS(SELECT 1 FROM _kilo_sync_packet p WHERE p.session_id=s.id))
@@ -949,7 +949,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     const grant = cached.value
     return yield* db.get<{ sourceID: string; position: number }>(
       sql`SELECT s.source_id AS sourceID,s.position FROM _kilo_sync_session s
-        JOIN _kilo_sync_consent c ON c.directory=s.directory
+        JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id
         WHERE s.id=${sessionID} AND s.local_deleted=0 AND c.enabled=1
           AND c.organization_id IS ${activeOrganization} AND c.user_id=${grant.userID}
           AND c.tenant_type=${grant.tenant.type} AND c.tenant_id=${grant.tenant.id}`,
@@ -970,7 +970,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
     const sessions = yield* db.all<{
       sessionID: string; directory: string; sourceID: string; position: number
     }>(sql`SELECT s.id AS sessionID,s.directory,s.source_id AS sourceID,s.position
-      FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory
+      FROM _kilo_sync_session s JOIN _kilo_sync_consent c ON c.directory=s.directory AND c.source_id=s.source_id
       WHERE c.enabled=1 AND s.local_deleted=0 AND s.bootstrap_complete=1 AND s.acknowledged>0
         AND c.user_id=${grant.userID} AND c.tenant_type=${grant.tenant.type} AND c.tenant_id=${grant.tenant.id}
         ${selected} ORDER BY s.id LIMIT 128`).pipe(Effect.orDie)
@@ -1001,7 +1001,7 @@ export const make = Effect.fn("SessionSync.make")(function* (
   })
 
   const service = KiloSessionSync.Service.of({
-    history: createHistory(db, (input, source) => lock.withPermit(pullSession(input, source))),
+    history: createHistory(db, pullSession, lock),
     live,
     liveTicket,
     livePosition,

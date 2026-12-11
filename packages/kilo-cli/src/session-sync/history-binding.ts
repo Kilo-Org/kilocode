@@ -1,34 +1,34 @@
 import { Effect } from "effect"
 import { sql } from "drizzle-orm"
-import { fail } from "./protocol"
-import { Store } from "./store"
+import { randomUUID } from "node:crypto"
+import type { Store } from "./store"
 
-export const pinHistorySource = Effect.fn(function* (
-  db: Pick<Store.DB, "run" | "all" | "get">,
-  c: Store.Consent | undefined,
-  alreadyLocal: boolean,
+const table = `CREATE TABLE IF NOT EXISTS _kilo_sync_history_source (
+  directory TEXT NOT NULL, destination TEXT NOT NULL, user_id TEXT NOT NULL, tenant_type TEXT NOT NULL,
+  tenant_id TEXT NOT NULL, source_id TEXT NOT NULL, PRIMARY KEY(directory,destination,user_id,tenant_type,tenant_id))`
+
+// Persist the source before joining remotely, so another process or a retried download joins as the same device.
+export const historySource = Effect.fn(function* (
+  db: Pick<Store.DB, "run" | "get">,
+  directory: string,
+  destination: string,
+  userID: string,
+  tenant: { type: Store.Consent["tenant_type"]; id: string },
 ) {
-  if (!c) return
-  if (alreadyLocal) return yield* fail("already_local", "The session is already available locally.")
-  // Remember the importing device without enabling background capture for the workspace.
+  yield* db.run(sql.raw(table)).pipe(Effect.orDie)
   yield* db
     .run(
-      sql`INSERT OR IGNORE INTO _kilo_sync_consent
-    (directory,enabled,destination,local,organization_id,tenant_type,tenant_id,user_id,source_id)
-    VALUES(${c.directory},0,${c.destination},${c.local},${c.organization_id},${c.tenant_type},${c.tenant_id},${c.user_id},${c.source_id})`,
+      sql`INSERT OR IGNORE INTO _kilo_sync_history_source(directory,destination,user_id,tenant_type,tenant_id,source_id)
+    VALUES(${directory},${destination},${userID},${tenant.type},${tenant.id},coalesce((
+      SELECT source_id FROM _kilo_sync_consent WHERE directory=${directory} AND destination=${destination}
+      AND user_id=${userID} AND tenant_type=${tenant.type} AND tenant_id=${tenant.id}),${randomUUID()}))`,
     )
     .pipe(Effect.orDie)
-  const saved = yield* Store.consent(db, c.directory)
-  if (
-    !saved ||
-    saved.user_id !== c.user_id ||
-    saved.tenant_id !== c.tenant_id ||
-    saved.tenant_type !== c.tenant_type ||
-    saved.destination !== c.destination ||
-    saved.source_id !== c.source_id
-  )
-    return yield* fail(
-      "consent_conflict",
-      "This workspace has retained sync history for a different account or source.",
+  const row = yield* db
+    .get<{ source_id: string }>(
+      sql`SELECT source_id FROM _kilo_sync_history_source WHERE directory=${directory} AND destination=${destination}
+    AND user_id=${userID} AND tenant_type=${tenant.type} AND tenant_id=${tenant.id}`,
     )
+    .pipe(Effect.orDie)
+  return row!.source_id
 })

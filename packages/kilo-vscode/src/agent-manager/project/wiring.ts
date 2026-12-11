@@ -17,6 +17,7 @@ import { poolHome } from "../pool/home"
 import type { SidebarTarget } from "./route"
 import type { AgentManagerOutMessage } from "../types"
 import type { RouteOutcome } from "../route-session"
+import { t } from "../../services/i18n"
 
 export interface ProjectWiring {
   registry: ProjectRegistry
@@ -95,6 +96,7 @@ export function createProjectWiring(opts: {
     sessionDirectory: opts.sessionDirectory,
     git: opts.git,
     error: (message) => opts.host.showError(message),
+    outsideProject: (directory) => opts.host.showError(`${directory}\n${t("session.workspaceScope.alternatives")}`),
     notify: (kind, message) => opts.host.notify(kind, message),
     openSettings: (tab, projectId) => opts.host.openSettings(tab, projectId),
     log: opts.log,

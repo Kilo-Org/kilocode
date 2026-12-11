@@ -82,6 +82,7 @@ function setup(
     expand: (ctx) => calls.expand.push(ctx.id),
     push: () => calls.push++,
     error: (message) => calls.error.push(message),
+    outsideProject: (directory) => calls.error.push(directory),
     ready: readyImpl,
     selected: (target) => calls.selected.push(target.kind === "local" ? target.projectId : target.kind),
     post: () => {},

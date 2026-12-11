@@ -123,6 +123,7 @@ function setup(opts: { workspace?: string | null; git?: GitOps; trusted?: boolea
     expand: (ctx) => calls.expand.push(ctx.id),
     push: () => calls.push++,
     error: (message) => calls.error.push(message),
+    outsideProject: (directory) => calls.error.push(directory),
     selected: (target) => calls.selected.push(target.projectId),
     post: (message) => calls.posts.push(message as { type: string; parent?: string }),
     openSettings: () => {},

@@ -43,6 +43,7 @@ export interface ProjectMessageDeps {
   post: (message: AgentManagerOutMessage) => void
   /** Show a user-facing error. */
   error: (message: string) => void
+  outsideProject: (directory: string) => void
   /** Report a non-failing result, such as a move that waits for the current step. */
   notify?: (kind: "info" | "warning" | "error", message: string) => void
   /** Open the Kilo Settings editor, optionally on a tab and project. */
@@ -216,7 +217,7 @@ function fileSessionByDirectory(
 
 /**
  * Open a session a chat link or another surface names, in the context of the directory the server runs it in. The
- * link carries no project, so resolve it from the server directory first and fall back to the live catalog.
+ * cloud preview's project is only a hint: the session may already have been continued in another project.
  */
 async function openSession(projectId: string | undefined, sessionId: string, deps: ProjectMessageDeps): Promise<void> {
   // A link can resolve after the user clicked a sidebar row or another link. The newer selection owns the view.
@@ -225,9 +226,9 @@ async function openSession(projectId: string | undefined, sessionId: string, dep
   const directory = await deps.sessionDirectory?.(sessionId)
   if (selections.get(deps) !== token) return
   const ctx =
-    (projectId ? deps.contexts.resolve(projectId) : undefined) ??
     (directory ? deps.contexts.byDirectory(directory) : undefined) ??
     deps.contexts.byLiveSession(sessionId) ??
+    (projectId ? deps.contexts.resolve(projectId) : undefined) ??
     deps.contexts.active()
   if (!ctx) {
     deps.error("The project is unavailable. Check that the repository still exists.")
@@ -245,6 +246,7 @@ async function openSession(projectId: string | undefined, sessionId: string, dep
   if (resolved) {
     if (fileSessionByDirectory(ctx, sessionId, resolved) === undefined) {
       deps.log(`openSession: session ${sessionId} runs in ${resolved}, outside the project`)
+      deps.outsideProject(resolved)
       return
     }
     deps.pushState?.(ctx)

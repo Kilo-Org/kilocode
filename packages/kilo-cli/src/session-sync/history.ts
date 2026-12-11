@@ -1,12 +1,12 @@
 import type { KiloSessionSync } from "@kilocode/kilo-plugin"
 import type { KiloSessionHistoryRpc } from "@opencode/schema/kilocode/session-history"
-import { Effect, Schema } from "effect"
-import { randomUUID } from "node:crypto"
+import { Effect, Schema, type Semaphore } from "effect"
 import { sql } from "drizzle-orm"
 import { decode, digest, fail, request, requestBytes, sameTenant, Tenant } from "./protocol"
 import type { Pull } from "./pull"
 import { Store } from "./store"
 import { snapshotReader } from "./snapshot"
+import { historySource } from "./history-binding"
 
 export type HistoryPull = {
   consent: Store.Consent
@@ -20,14 +20,13 @@ type Resume = (
   source: HistoryPull,
 ) => Effect.Effect<{ sessionID: string }, { code: string; message: string }>
 
-export function createHistory(db: Store.DB, resume: Resume): KiloSessionSync.History {
+export function createHistory(db: Store.DB, resume: Resume, lock: Semaphore.Semaphore): KiloSessionSync.History {
   const open = Effect.fn(function* (
     input: { directory: string; scope?: string },
     access: KiloSessionSync.HistoryAccess,
   ) {
     const account = yield* access
     const directory = yield* Store.canonical(input.directory)
-    const saved = yield* Store.consent(db, directory)
     const consent: Store.Consent = {
       directory,
       enabled: 0,
@@ -38,7 +37,7 @@ export function createHistory(db: Store.DB, resume: Resume): KiloSessionSync.His
       organization_id: account.organizationID,
       tenant_id: account.organizationID ?? account.userID,
       tenant_type: account.organizationID ? "organization" : "user",
-      source_id: saved?.source_id ?? randomUUID(),
+      source_id: "", // Read-only operations do not join a source.
     }
     const scope = yield* historyScope(consent, input.scope)
     const check = access.pipe(
@@ -54,7 +53,7 @@ export function createHistory(db: Store.DB, resume: Resume): KiloSessionSync.His
       (_, url, method, body) => request(url, account.token, method, body),
       (_, url) => requestBytes(url, account.token),
     )
-    return { consent, saved, check, scope, reader, token: account.token }
+    return { consent, check, scope, reader, token: account.token }
   })
   return {
     list: Effect.fn(function* (input, access) {
@@ -88,17 +87,21 @@ export function createHistory(db: Store.DB, resume: Resume): KiloSessionSync.His
       const current = yield* open(input, access)
       const local = yield* db.get(sql`SELECT id FROM session_v2 WHERE id=${input.sessionID}`).pipe(Effect.orDie)
       if (local) return { sessionID: input.sessionID }
-      if (current.saved) yield* historyScope(current.saved, input.scope)
+      const c = current.consent
+      const sourceID = yield* historySource(db, c.directory, c.destination, c.user_id, {
+        type: c.tenant_type,
+        id: c.tenant_id,
+      })
       return yield* resume(
         { directory: current.consent.directory, sessionID: input.sessionID, models },
-        { ...current, project: input.project },
+        { ...current, consent: { ...c, source_id: sourceID }, project: input.project },
       ).pipe(
         Effect.map((result) => ({ sessionID: result.sessionID })),
         Effect.catch((error) =>
           error.code === "already_local" ? Effect.succeed({ sessionID: input.sessionID }) : Effect.fail(error),
         ),
       )
-    }),
+    }, lock.withPermit),
   }
 }
 
