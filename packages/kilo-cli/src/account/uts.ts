@@ -20,7 +20,7 @@ import {
   isWorkerPurpose,
   type AutoRoutingPurpose,
 } from "./uts-auto-routing"
-import { loopback, type AuthorizationCode, type Display } from "./uts-loopback"
+import { OrganizationAccessBlockedError, loopback, type AuthorizationCode, type Display } from "./uts-loopback"
 import {
   OAuthDescription,
   OAuthError,
@@ -212,6 +212,8 @@ const ErrorResponse = z.object({
     "slow_down",
     "expired_token",
     "access_denied",
+    "interaction_required",
+    "invalid_request",
     "invalid_grant",
     "invalid_scope",
     "invalid_target",
@@ -337,14 +339,30 @@ export function client(
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    deviceFallback = false,
   ) {
     const device = signer(grant.key)
     const code = await loopback(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
-    if (!code) throw new AccountError("Kilo callback listener unavailable")
-    signal.throwIfAborted()
-    // Once /token is dispatched, let the exchange complete on its own deadline even if the caller cancels,
-    // so any issued refresh grant reaches `receive` and is journaled and revoked instead of leaking.
-    const { answer, sub, sid, org: issuedOrg } = await redeem(code, device, signal, policyTarget, true)
+    if (!code && !deviceFallback) throw new AccountError("Kilo callback listener unavailable")
+    // No loopback listener (or the browser could not open): only fall back to the headless device flow when the
+    // caller can display the device code (e.g., CLI `select-organization`). Otherwise fail fast instead of polling
+    // an invisible challenge until expiry.
+    const issued = code
+      ? await redeem(code, device, signal, policyTarget, true)
+      : await acquireDevice(
+          (params, pollSignal) =>
+            tokens(params, device, pollSignal, policyTarget).catch((error: unknown) => {
+              if (error instanceof OAuthError && error.code === "access_denied")
+                throw new OrganizationAccessBlockedError()
+              throw error
+            }),
+          display,
+          signal,
+          POLICY_SCOPE,
+          org,
+          policyTarget,
+        )
+    const { answer, sub, sid, org: issuedOrg } = issued
     const policy = PolicyGrant.safeParse({ org, sub, sid, refresh: answer.refresh_token, key: grant.key })
     if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
     const authorized = sub === grant.sub && issuedOrg === org && answer.refresh_token_expires_in !== undefined
@@ -352,6 +370,71 @@ export function client(
     if (!authorized)
       throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
     return policy.data
+  }
+
+  // Silent organization mint: the primary grant itself exchanges at /token for an org-scoped policy token, so a
+  // non-SSO organization needs no browser. The returned grant reuses the primary refresh, sid and key; it is never
+  // journaled or revoked separately, and its access tokens are cached per (sid, org) so one organization's token
+  // is never served for another. `undefined` means the issuer needs interaction (SSO) or predates this mint; the
+  // caller may then fall back to `acquirePolicy` for an explicit user action. A non-member is refused outright.
+  type SilentMint = { access: string; expiresAt: number }
+  const silent = new Map<string, SilentMint>()
+  // In-flight silent mints, each tagged with its refresh: `forget()` and `evictGrant()` drop them, so a mint that
+  // settles after its grant was forgotten never writes its bearer back into `silent`.
+  const silentFlights = new Set<{ refresh: string; live: boolean }>()
+  function silentKey(grant: Grant, org: string) {
+    return grant.sid + "|" + org + "|" + grant.refresh
+  }
+
+  function silentRefusal(error: unknown, grant: Grant) {
+    if (error instanceof OAuthError && error.code === "access_denied") throw new OrganizationAccessBlockedError()
+    if (error instanceof OAuthError && error.code === "invalid_grant") {
+      evictGrant(grant.refresh)
+      throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+    }
+    if (
+      error instanceof OAuthError &&
+      (error.code === "interaction_required" || error.code === "invalid_scope" || error.code === "invalid_request")
+    )
+      return undefined
+    throw error
+  }
+
+  // `force` skips the cached bearer: a 401 retry (`fresh`) must never resend the token the receiver just rejected.
+  async function silentPolicy(
+    org: string,
+    grant: Grant,
+    signal: AbortSignal,
+    force = false,
+  ): Promise<PolicyGrant | undefined> {
+    const policy = PolicyGrant.safeParse({ org, sub: grant.sub, sid: grant.sid, refresh: grant.refresh, key: grant.key })
+    if (!policy.success) throw new AccountError("Unexpected Kilo organization grant")
+    const id = silentKey(grant, org)
+    const cached = force ? undefined : silent.get(id)
+    if (cached && Date.now() < cached.expiresAt - 1_000) return policy.data
+    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh, org }, policyTarget)
+    // Sign before registering the flight: a synchronous signer failure must never leave a flight behind.
+    const proof = signer(grant.key)
+    const flight = { refresh: grant.refresh, live: true }
+    silentFlights.add(flight)
+    const issued = await tokens(params, proof, signal, policyTarget)
+      .catch((error: unknown) => silentRefusal(error, grant))
+      .finally(() => silentFlights.delete(flight))
+    if (issued === undefined) return undefined
+    if (issued.sub !== grant.sub || issued.sid !== grant.sid || issued.org !== org)
+      throw new AccountError("Unexpected Kilo token binding")
+    if (!flight.live) throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+    silent.set(id, { access: issued.answer.access_token, expiresAt: issued.expiresAt })
+    return policy.data
+  }
+
+  async function silentToken(grant: PolicyGrant, signal: AbortSignal, fresh: boolean) {
+    const id = silentKey(grant, grant.org)
+    const cached = fresh ? undefined : silent.get(id)
+    if (cached && Date.now() < cached.expiresAt - 1_000) return cached
+    const minted = (await silentPolicy(grant.org, grant, signal, true)) ? silent.get(id) : undefined
+    if (!minted) throw new AccountError("Kilo did not authorize the selected organization for the signed-in account")
+    return minted
   }
 
   async function acquire(
@@ -383,18 +466,20 @@ export function client(
     return acquireDevice(complete, display, signal)
   }
 
-  async function acquireDevice(
-    complete: (params: URLSearchParams, signal: AbortSignal) => Promise<Grant>,
+  async function acquireDevice<T>(
+    complete: (params: URLSearchParams, signal: AbortSignal) => Promise<T>,
     display: Display,
     signal: AbortSignal,
-  ) {
+    scope = GRANT_SCOPE,
+    org?: string,
+    target: { scope: string; audience: string } = profileTarget,
+  ): Promise<T> {
     const started = Date.now()
     let challenge
     try {
-      challenge = checked(
-        Device,
-        await json(await post("/device_authorization", new URLSearchParams({ scope: GRANT_SCOPE }), signal)),
-      )
+      const form = new URLSearchParams({ scope })
+      if (org !== undefined) form.set("org", org)
+      challenge = checked(Device, await json(await post("/device_authorization", form, signal)))
     } catch (error) {
       if (error instanceof OAuthError && error.status === 429 && error.code === "slow_down")
         throw new RateLimitError(boundedRetry(error.retryAfter))
@@ -409,10 +494,10 @@ export function client(
       throw new AccountError("Unexpected Kilo device verification URL")
     }
     display({ kind: "device", url: verify, code: challenge.user_code })
-    const params = tokenParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: challenge.device_code,
-    })
+    const params = tokenParams(
+      { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: challenge.device_code },
+      target,
+    )
     const deadline = started + challenge.expires_in * 1000
     const pollSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))])
     let interval = challenge.interval * 1000
@@ -425,19 +510,29 @@ export function client(
       } catch (error) {
         if (signal.aborted) throw error
         if (pollSignal.aborted) throw new AccountError("Kilo device code expired")
-        if (error instanceof OAuthError) {
-          interval = devicePollInterval(error, interval)
-          delay = Math.max(interval, error.retryAfter)
-          if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
-        } else if (
-          error instanceof TransportError ||
-          error instanceof TypeError ||
-          (error instanceof Error && error.name === "TimeoutError")
-        ) {
-          delay *= 2
-        } else throw error
+        const retry = devicePoll(error, { interval, delay }, deadline)
+        interval = retry.interval
+        delay = retry.delay
       }
     }
+  }
+
+  // The next poll delay after a failed device poll: issuer-paced for OAuth refusals, doubling for transport
+  // failures, and a throw for anything else (including a denial, which `devicePollInterval` rethrows as refusal).
+  function devicePoll(error: unknown, state: { interval: number; delay: number }, deadline: number) {
+    if (error instanceof OAuthError) {
+      const interval = devicePollInterval(error, state.interval)
+      const delay = Math.max(interval, error.retryAfter)
+      if (error.code === "temporarily_unavailable" && delay >= deadline - Date.now()) throw error
+      return { interval, delay }
+    }
+    if (
+      error instanceof TransportError ||
+      error instanceof TypeError ||
+      (error instanceof Error && error.name === "TimeoutError")
+    )
+      return { interval: state.interval, delay: state.delay * 2 }
+    throw error
   }
 
   async function status(grant: Grant, signal: AbortSignal) {
@@ -664,7 +759,14 @@ export function client(
     return { ...result, expiresAt: Math.min(result.expiresAt, token.expiresAt) }
   }
 
-  async function policy(grant: PolicyGrant, signal: AbortSignal, options?: { fresh?: boolean }) {
+  async function policy(grant: PolicyGrant, signal: AbortSignal, options?: { fresh?: boolean; silent?: boolean }) {
+    // A silent grant's refresh is the primary grant's: refreshing it without `org` would mint a personal token,
+    // so its org-scoped access token is always minted (or re-minted on `fresh`) at /token with `org`. A caller
+    // names a silent grant explicitly (`silent`), since a restarted process has no silent mint cached yet.
+    if (options?.silent || silent.has(silentKey(grant, grant.org))) {
+      const token = await silentToken(grant, signal, options?.fresh === true)
+      return { access: token.access, expiresAt: token.expiresAt, origin: new URL(where.profile).origin }
+    }
     const token = await accessToken(grant, "policy", signal, options?.fresh)
     if (token.refresh !== grant.refresh || token.sub !== grant.sub || token.sid !== grant.sid)
       throw new AccountError("Unexpected Kilo grant binding")
@@ -815,6 +917,8 @@ export function client(
   // Drops one grant's cached and in-flight mints. Scoped to the refresh identity: this client outlives account
   // replacements, and a dead grant's eviction must never touch its replacement's mints.
   function evictGrant(refresh: string) {
+    for (const id of silent.keys()) if (id.endsWith("|" + refresh)) silent.delete(id)
+    for (const flight of silentFlights) if (flight.refresh === refresh) flight.live = false
     for (const id of minted.keys()) if (id.endsWith("|" + refresh)) minted.delete(id)
     for (const [id, entry] of minting) {
       if (!id.endsWith("|" + refresh)) continue
@@ -827,6 +931,8 @@ export function client(
   function forget(refresh?: string) {
     if (refresh !== undefined) return evictGrant(refresh)
     epoch++
+    silent.clear()
+    for (const flight of silentFlights) flight.live = false
     minted.clear()
     for (const flight of minting.values()) flight.controller.abort()
     minting.clear()
@@ -835,6 +941,7 @@ export function client(
   return {
     acquire,
     acquirePolicy,
+    silentPolicy,
     status,
     revoke,
     profile,

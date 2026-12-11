@@ -313,6 +313,8 @@ export type Ui =
   | { type: "exportSessionTranscript"; sessionID: string }
   | { type: "previewImage"; dataUrl: string; filename: string }
   | { type: "openProfile"; login?: boolean }
+  /** The webview confirms a successful organization switch; the host persists it for this workspace only. */
+  | { type: "persistWorkspaceOrganization"; organizationID: string | null; organizationName?: string }
   | { type: "openMarketplace" }
   | { type: "openToolFile"; filePath: string; line?: number; column?: number; sessionID?: string }
   | { type: "openDiffVirtual"; diff: ToolActionDiff; initialDiffStyle?: "unified" | "split" }

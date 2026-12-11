@@ -31,8 +31,16 @@ export default function SettingsApp(props: { directory: string; view: string }) 
 }
 
 export function ProfilePanel(props: { profile?: Profile }) {
-  const profile = props.profile ?? createProfile()
   const vscode = useVSCode()
+  const profile =
+    props.profile ??
+    createProfile(undefined, (organizationID, organizationName) =>
+      vscode.postMessage({
+        type: "persistWorkspaceOrganization",
+        organizationID,
+        ...(organizationName ? { organizationName } : {}),
+      } satisfies ToHost as never),
+    )
   // Tell the host once the listener is live so a pending signed-out sign-in request starts right away.
   const unsubscribe = vscode.onMessage((raw) => {
     const message = raw as ToWebview
