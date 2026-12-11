@@ -928,7 +928,11 @@ export async function handleSetOrganization(
   })
 
   if (!write.ok || !current()) return
-  if (read.ok)
+  await finishOrganizationSwitch(ctx, organizationId, read.ok)
+}
+
+async function finishOrganizationSwitch(ctx: AuthContext, organizationId: string | null, confirmed: boolean) {
+  if (confirmed)
     await Promise.resolve(ctx.rememberWorkspaceOrganization?.(organizationId)).catch((error: unknown) => {
       console.error("[Kilo New] KiloProvider: Failed to remember the workspace organization:", error)
     })

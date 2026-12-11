@@ -58,7 +58,12 @@ async function saveSnapshot(identity: Identity, models: Provider["models"]) {
 async function loadSnapshot(identity: Identity) {
   const raw = await snapshot(identity).file.read()
   if (raw === undefined) return undefined
-  return Option.getOrUndefined(Option.flatMap(parseJson(raw), decodeSnapshot))?.models
+  const decoded = Option.getOrUndefined(Option.flatMap(parseJson(raw), decodeSnapshot))?.models
+  if (!decoded) return undefined
+  // CatalogProvider schema strips the runtime-only `options` record; restore `{}` so restored models match live ones.
+  return Object.fromEntries(
+    Object.entries(decoded).map(([id, model]) => [id, { ...model, options: model.options ?? {} }]),
+  )
 }
 
 // A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx.

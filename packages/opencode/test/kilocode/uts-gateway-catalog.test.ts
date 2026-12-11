@@ -109,7 +109,7 @@ linux("a restarted process serves its private catalog snapshot through a Gateway
     invalidateCatalog()
     failing = true
     const restored = await readCatalog()
-    expect(restored?.status === "managed" && restored.models).toEqual(original.models)
+    expect(restored?.status === "managed" && restored.models).toEqual(JSON.parse(JSON.stringify(original.models)))
 
     // Another organization of the same account never receives this snapshot.
     invalidateCatalog()
