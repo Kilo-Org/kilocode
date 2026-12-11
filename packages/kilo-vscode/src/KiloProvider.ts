@@ -78,6 +78,7 @@ import { resolveProjectDirectory } from "./project-directory"
 import { seedSessionStatuses, seedSessionWakeups, clientSessionStatus } from "./session-status"
 import { normalizeEnhancePromptErrorMessage } from "./enhance-prompt-error"
 import { retry } from "./services/cli-backend/retry"
+import { WORKSPACE_ORGANIZATION_KEY } from "./services/cli-backend/workspace-organization"
 import {
   integratedBrowserLinkDestination,
   integratedBrowserUseSystemChrome,
@@ -5860,6 +5861,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       accountPhaseSnapshot,
       claimFrom,
       broadcastProfile: (msg) => this.connectionService.notifyProfileChanged(msg),
+      rememberWorkspaceOrganization: (id) =>
+        this.extensionContext?.workspaceState.update(WORKSPACE_ORGANIZATION_KEY, id ?? "personal"),
     }
   }
 

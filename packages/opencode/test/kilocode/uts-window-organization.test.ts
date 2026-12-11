@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test"
+import { rejects } from "node:assert/strict"
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { fileCredentials } from "../../src/kilocode/account/file"
+import type { LocalAccount } from "../../src/kilocode/account/local"
+import {
+  managedAccount,
+  organizationScope,
+  type AccountRead,
+  type OrganizationScope,
+} from "../../src/kilocode/account/serve"
+import { accountStoreVersion, withAccountStore } from "../../src/kilocode/account/store"
+import { client, type AccountClient, type PolicyGrant } from "../../src/kilocode/account/uts"
+
+const env = "development"
+const sub = "window-subject"
+const sid = randomUUID()
+const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "der" })
+  .toString("base64url")
+const grant = {
+  sub,
+  sid,
+  key,
+  refresh: "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url"),
+}
+
+const organizationOf = (read: AccountRead) => ("profile" in read ? (read.organization ?? null) : "signed-out")
+const versionOf = (read: AccountRead) => {
+  if (read.state.state !== "signed_in") throw new Error("The fixture window is not signed in")
+  return read.state.version
+}
+
+/**
+ * One shared sign-in in one store, as every editor window sees it. `locked` restricts the account to `org`; organization
+ * policy credentials are minted silently, and the browser is never available.
+ */
+async function sharedAccount(org: string, locked: boolean, stored?: PolicyGrant) {
+  const root = await mkdtemp(join(tmpdir(), "kilo-window-org-"))
+  const dir = join(root, "store")
+  const routed: (string | null)[] = []
+  const policyServer = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (url.pathname !== `/api/organizations/${org}/policy/permission`) return new Response(null, { status: 403 })
+      return Response.json(
+        { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+        { headers: { etag: '"window"' } },
+      )
+    },
+  })
+  const oauth: AccountClient = {
+    ...client(env, async () => {
+      throw new Error("The window fixture made an unexpected issuer request")
+    }),
+    async acquirePolicy() {
+      throw new Error("A window organization switch asked for browser consent")
+    },
+    async silentPolicy(target, account) {
+      return { ...account, org: target }
+    },
+    async status() {
+      return true
+    },
+    async profile() {
+      return { profile: { email: "window@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+    },
+    async organizations() {
+      const organizations = [{ id: org, managed: true }]
+      return {
+        state: locked
+          ? {
+              status: "available",
+              hasPersonalAccount: false,
+              organizations,
+              lockedOrganizationId: org,
+              lockedOrganization: { name: "Required", status: "available" },
+            }
+          : { status: "available", hasPersonalAccount: true, organizations, lockedOrganizationId: null },
+        profile: { email: "window@example.invalid", organizations: [{ id: org, name: "Team", role: "member" }] },
+        account: sub,
+        expiresAt: Date.now() + 60_000,
+      }
+    },
+    async policy() {
+      return { access: "policy-token", expiresAt: Date.now() + 60_000, origin: policyServer.url.origin }
+    },
+    async gateway(_grant, _url, init) {
+      routed.push(new Headers(init.headers).get(HEADER_ORGANIZATIONID))
+      return new Response(null, { status: 204 })
+    },
+  }
+  const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+  const version = () => accountStoreVersion(dir, env)
+  await run(async (store) => {
+    store.verify(sub)
+    await store.write({ phase: "active", grant, ...(stored && { policy: stored }) })
+  })
+  const window = (scope: OrganizationScope) => managedAccount(run, version, Date.now, 600_000, scope)
+  const storedPolicy = () =>
+    run(async (store) => {
+      const record = await store.read()
+      return record?.phase === "active" ? record.policy : "missing"
+    })
+  return {
+    window,
+    version,
+    routed,
+    storedPolicy,
+    async [Symbol.asyncDispose]() {
+      policyServer.stop(true)
+      await rm(root, { recursive: true, force: true })
+    },
+  }
+}
+
+const noBrowser = async () => {
+  throw new Error("A window organization switch opened a browser")
+}
+
+test("the environment scopes a serve process to its window and names its starting organization", () => {
+  const org = randomUUID()
+  expect(organizationScope({ KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: org.toUpperCase() })).toEqual({
+    window: true,
+    org,
+  })
+  expect(organizationScope({ KILO_ORGANIZATION_ID: "personal" })).toEqual({ window: false, org: null })
+  expect(organizationScope({ KILO_ORGANIZATION_ID: "not-an-organization" })).toEqual({ window: false })
+})
+
+test("two windows on one sign-in run Personal and an organization at once without touching the shared store", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, false)
+  const initial = account.version()
+  const personal = account.window({ window: true })
+  const team = account.window({ window: true, org })
+
+  const first = await personal.read()
+  const second = await team.read()
+  expect(organizationOf(first)).toBeNull()
+  expect(organizationOf(second)).toBe(org)
+  await personal.gateway(versionOf(first), "https://gateway.invalid/api/v1/models", {})
+  await team.gateway(versionOf(second), "https://gateway.invalid/api/v1/models", {})
+  expect(account.routed).toEqual([null, org])
+  expect(await team.windowSelection(sub)).toEqual({ org, policy: { ...grant, org } })
+
+  // Each window switches only itself; the shared selection and its version never move.
+  expect(await personal.organization(org, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+  expect(await team.organization(null, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
+  expect(organizationOf(await personal.read())).toBe(org)
+  expect(organizationOf(await team.read())).toBeNull()
+  expect(account.version()).toBe(initial)
+  expect(await account.storedPolicy()).toBeUndefined()
+})
+
+test("a locked account stays in its organization in every window, whatever the window remembered", async () => {
+  const org = randomUUID()
+  await using account = await sharedAccount(org, true, { ...grant, org })
+  const personal = account.window({ window: true, org: null })
+  const other = account.window({ window: true, org: randomUUID() })
+
+  expect(organizationOf(await personal.read())).toBe(org)
+  expect(organizationOf(await other.read())).toBe(org)
+  await rejects(personal.organization(null, noBrowser, AbortSignal.timeout(5_000)), { reason: "organization_locked" })
+  expect(organizationOf(await personal.read())).toBe(org)
+  expect(await account.storedPolicy()).toEqual({ ...grant, org })
+})

@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
-import { HEADER_ORGANIZATIONID } from "@kilocode/kilo-gateway"
+import { HEADER_ORGANIZATIONID, type ClientContextState } from "@kilocode/kilo-gateway"
+import { z } from "zod"
+import { AccountContextError } from "../permission/account-context-wire"
 import {
   accountVersionStamp,
   enroll,
@@ -8,6 +10,7 @@ import {
   localAccountVersion,
   revokeAccount,
   selectPolicyOrganization,
+  silentOrganizationPolicy,
   verifyOrganizationSelection,
   type LocalAccount,
   type LogoutOutcome,
@@ -22,6 +25,7 @@ import {
   type Grant,
   type HostedScope,
   type PersonalProfile,
+  type PolicyGrant,
 } from "./uts"
 import { MAX_RETRY_AFTER_SECONDS, type AccountFailureReason, type AccountState, type ReconnectCompletion } from "./wire"
 import { waitForAccount } from "./wait"
@@ -53,7 +57,8 @@ type SignedInState = Extract<AccountState, { state: "signed_in" }>
 type SignedIn = SignedInState & { version: string }
 type Completion = SignedIn | Failed
 
-type AccountRead =
+/** A managed account read: signed in with the verified profile and this process's organization, or another state. */
+export type AccountRead =
   | { state: Exclude<AccountState, SignedInState> }
   | { state: SignedIn; profile: PersonalProfile; balance?: number; organization?: string }
 
@@ -160,13 +165,38 @@ function expired(hold: Hold) {
   return hold.deadline.aborted || performance.now() >= hold.expiresAt
 }
 
+/** `org` is a starting preference: an organization id, or null for the personal account. */
+export type OrganizationScope = { window: boolean; org?: string | null }
+
+/**
+ * How a serve process holds its organization. `KILO_ORGANIZATION_SCOPE=window` keeps a selection in this process (one
+ * editor window) instead of the shared store, so concurrent windows can run different organizations of one sign-in.
+ * `KILO_ORGANIZATION_ID` names an organization, or `personal`, that the process prefers over the stored selection.
+ */
+export function organizationScope(env: Readonly<Record<string, string | undefined>>): OrganizationScope {
+  const id = env.KILO_ORGANIZATION_ID?.trim().toLowerCase()
+  const org = id === "personal" ? null : z.guid().safeParse(id).data
+  return { window: env.KILO_ORGANIZATION_SCOPE === "window", ...(org === undefined ? {} : { org }) }
+}
+
+/** Whether the account's lock and personal-access rules admit `org`; an unreadable context decides nothing here. */
+function admitted(state: ClientContextState, org: string | null) {
+  if (state.status !== "available") return true
+  if (state.lockedOrganizationId) return state.lockedOrganizationId === org
+  return org !== null || state.hasPersonalAccount
+}
+
 export function managedAccount(
   run: LocalAccount = localAccount,
   version = localAccountVersion,
   now = Date.now,
   timeout = 600_000,
+  scope: OrganizationScope = organizationScope(process.env),
 ) {
   let state: FlowState = { phase: "idle" }
+  // This process's own organization choice and, once the issuer admitted it, the policy grant that serves it.
+  let preference = scope.org === undefined ? undefined : { org: scope.org }
+  let resolved: { sub: string; org: string | null; policy?: PolicyGrant } | undefined
   let cached: Snapshot | undefined
   let hostedLease:
     | { stamp: string | null; cancel: AbortController; held: number; timer: NodeJS.Timeout | undefined }
@@ -418,10 +448,48 @@ export function managedAccount(
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
+    const organization = await effectiveOrganization(local.record, oauth, signal, check)
+    check()
     return {
-      lease: { version: local.version, grant, oauth, organization: local.record.policy?.org },
-      projection: project(profile, local.version, local.record.policy?.org),
+      lease: { version: local.version, grant, oauth, organization },
+      projection: project(profile, local.version, organization),
       expiresAt,
+    }
+  }
+
+  /**
+   * The organization this process runs: its preference once the issuer admits it without a browser, else the stored
+   * selection. A preference that needs consent, or that the account's lock or personal-access rules refuse, is
+   * dropped for this process; the stored selection was verified when it was published.
+   */
+  async function effectiveOrganization(
+    record: { grant: Grant; policy?: PolicyGrant },
+    oauth: AccountClient,
+    signal: AbortSignal,
+    check: () => void,
+  ) {
+    const wanted = preference
+    const stored = record.policy?.org
+    if (!wanted) return stored
+    const { sub } = record.grant
+    if (wanted.org === (stored ?? null)) {
+      resolved = { sub, org: wanted.org, policy: record.policy }
+      return stored
+    }
+    if (resolved?.sub === sub && resolved.org === wanted.org) return resolved.org ?? undefined
+    try {
+      const policy =
+        wanted.org === null ? undefined : await silentOrganizationPolicy(run, oauth, record.grant, wanted.org, signal)
+      if (wanted.org !== null && !policy) throw fail("denied")
+      await verifyOrganizationSelection(wanted.org, signal, check)(oauth, record.grant, policy)
+      if (preference === wanted) resolved = { sub, org: wanted.org, policy }
+      return wanted.org ?? undefined
+    } catch (error) {
+      if (error === staleRead || signal.aborted) throw error
+      const refused = error instanceof AccountContextError || (error instanceof AccountError && error.reason === "denied")
+      if (!refused) throw error
+      if (preference === wanted) preference = undefined
+      return stored
     }
   }
 
@@ -521,6 +589,14 @@ export function managedAccount(
     const generation = flightGeneration
     const context = await lease.oauth.organizations(lease.grant, signal, refresh)
     signal.throwIfAborted()
+    if (preference && !admitted(context.state, lease.organization ?? null)) {
+      // The account's lock or personal-access rules changed: this process returns to the stored selection.
+      preference = undefined
+      resolved = undefined
+      cached = undefined
+      flightGeneration++
+      return profile(refresh, signal)
+    }
     if (state !== owner || lease.version !== version() || cached !== snapshot || flightGeneration !== generation) {
       const again = await waitForAccount(read(true, refresh), signal)
       signal.throwIfAborted()
@@ -537,15 +613,43 @@ export function managedAccount(
       signal.throwIfAborted()
       if (state !== owner) throw fail("account_busy")
     }
-    await selectPolicyOrganization(
+    const selected = await selectPolicyOrganization(
       run,
       org,
       () => undefined,
       open,
       signal,
       verifyOrganizationSelection(org, signal, check),
+      "browser",
+      scope.window ? "window" : "global",
     )
+    check()
+    // A global selection supersedes this process's preference; a window selection becomes it.
+    preference = scope.window ? { org } : undefined
+    resolved = scope.window ? { sub: selected.account.sub, org, policy: selected.policy } : undefined
+    cached = undefined
+    selection = undefined
+    flightGeneration++
     return true
+  }
+
+  /**
+   * This process's resolved organization for `sub` when it may differ from the stored selection, so managed policy
+   * follows this window. Undefined when the process follows the stored selection.
+   */
+  async function windowSelection(sub: string) {
+    if (!preference) return undefined
+    if (resolved?.sub !== sub || resolved.org !== preference.org) await read()
+    const wanted = preference
+    if (!wanted || resolved?.sub !== sub || resolved.org !== wanted.org) return undefined
+    return { org: resolved.org, policy: resolved.policy }
+  }
+
+  /** The verified subject and organization behind the account projection `accountVersion`, if this process holds it. */
+  function identity(accountVersion: string) {
+    const lease = cached?.lease
+    if (!lease?.version || accountVersionStamp(lease.version) !== accountVersion) return undefined
+    return { subject: lease.grant.sub, organization: lease.organization ?? null }
   }
 
   async function complete(attemptID: string): Promise<ReconnectCompletion | void> {
@@ -793,6 +897,11 @@ export function managedAccount(
   // The stored organization selection per account store version, read locally: no issuer request and no policy mint.
   let selection: { stamp: string | null; org: string | undefined } | undefined
   async function selectedOrganization() {
+    if (preference) {
+      await read()
+      const lease = cached?.lease
+      if (lease && lease.version === version()) return lease.organization
+    }
     if (selection?.stamp === version()) return selection.org
     const signal = AbortSignal.timeout(STORE_READ_WAIT_MS)
     selection = await coordinateStoreRead(
@@ -945,6 +1054,7 @@ export function managedAccount(
       }
     })
     cached = undefined
+    resolved = undefined
     retireHostedLease()
     state = { phase: "logging_out", finished }
     retirePresence()
@@ -967,6 +1077,8 @@ export function managedAccount(
     profile,
     organization,
     selectedOrganization,
+    windowSelection,
+    identity,
     gateway,
     autoRouting,
     hostedAccount,
