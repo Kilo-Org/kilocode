@@ -46,6 +46,11 @@ export type ManagedStatusSnapshot =
       readonly displayName: string
       readonly version: string
       readonly organizationID: string | null
+      /**
+       * Who inference bills: a stable digest of the environment, subject and organization. Unlike `version`, it does
+       * not change when the store rewrites the same account (token refresh, policy cache, another window's write).
+       */
+      readonly identity?: string
       readonly cleanupPending?: boolean
     }
   | { readonly state: "failed"; readonly reason: string; readonly organizationID: null; readonly retryAfterSeconds?: number }

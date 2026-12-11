@@ -49,7 +49,15 @@ export type ManagedStatus =
 export type ManagedStatusSnapshot =
   | { state: "signed_out"; version?: null; organizationID: null }
   | { state: "pending"; organizationID: null }
-  | { state: "signed_in"; displayName: string; version: string; organizationID: string | null; cleanupPending?: true }
+  | {
+      state: "signed_in"
+      displayName: string
+      version: string
+      organizationID: string | null
+      /** Who inference bills (`accountIdentityFor`); stable across store rewrites of the same account. */
+      identity: string
+      cleanupPending?: true
+    }
   | { state: "failed"; reason: ManagedFailure; organizationID: null; retryAfterSeconds?: number }
 
 export type ManagedAccountIdentity = { email: string; name: string | null }
@@ -348,6 +356,18 @@ export function deviceKey() {
 export function accountVersionFor(handle: string) {
   // Hash only the random record pointer, never the grant. The result is for equality, not lookup or ordering.
   return createHash("sha256").update("kilo:v2:managed-account:").update(handle).digest("base64url")
+}
+
+/**
+ * The billing identity of a signed-in account: environment, issuer subject and selected organization. Every store
+ * write changes the handle (and `accountVersionFor`), but only a sign-in to another account or an organization switch
+ * changes this. For equality only; the subject never leaves the digest.
+ */
+export function accountIdentityFor(input: { environment: string; sub: string; organizationID: string | null }) {
+  return createHash("sha256")
+    .update("kilo:v2:managed-identity:")
+    .update(JSON.stringify([input.environment, input.sub, input.organizationID ?? "personal"]))
+    .digest("base64url")
 }
 
 export type Failure = { reason: ManagedFailure; retryAfterSeconds?: number }

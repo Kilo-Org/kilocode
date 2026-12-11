@@ -1,4 +1,4 @@
-import { expect } from "bun:test"
+import { expect, setSystemTime } from "bun:test"
 import { KiloErrors } from "@kilocode/gateway-core"
 import { ai } from "@opencode/ai/effect"
 import { OpenRouter } from "@opencode/ai/providers"
@@ -26,7 +26,7 @@ import { Document } from "@opencode/schema/config"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
-import { DateTime, Effect, Exit, Fiber, Layer, Schedule, Stream } from "effect"
+import { Cause, DateTime, Effect, Exit, Fiber, Layer, Schedule, Stream } from "effect"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { HttpClientRequest } from "effect/http"
@@ -57,6 +57,8 @@ function fixture() {
   const state = {
     status: 200,
     version: "version-one",
+    // When set before `start`, the driver answers atomic snapshots carrying this billing identity.
+    identity: undefined as string | undefined,
     signedIn: true,
     firstStatus: Promise.withResolvers<void>(),
     requests: 0,
@@ -128,6 +130,22 @@ function fixture() {
           ? { state: "signed_in", displayName: "Fixture", version: state.version }
           : { state: "signed_out" }
       },
+      ...(state.identity === undefined
+        ? {}
+        : {
+            statusSnapshot: async () => {
+              state.firstStatus.resolve()
+              return state.signedIn && state.identity !== undefined
+                ? {
+                    state: "signed_in" as const,
+                    displayName: "Fixture",
+                    version: state.version,
+                    organizationID: null,
+                    identity: state.identity,
+                  }
+                : { state: "signed_out" as const, organizationID: null }
+            },
+          }),
       authorize: unexpected,
       reconnect: unexpected,
       profile: unexpected,
@@ -171,7 +189,7 @@ function fixture() {
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         cost: [],
         limit: { context: 10_000, output: 4096 },
-        settings: { kiloManagedAccountVersion: state.version },
+        settings: { kiloManagedAccountVersion: state.identity ?? state.version },
       })
       const prepared = yield* requests.primary({
         session,
@@ -289,6 +307,118 @@ it.live("refuses a turn prepared under a replaced account version", () =>
         const exit = yield* http(request, () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
         expect(site.state.turns).toEqual([])
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+const chat = (site: { readonly baseURL: string }) =>
+  HttpClientRequest.post(site.baseURL + "/chat/completions").pipe(
+    HttpClientRequest.bodyText(JSON.stringify({ model: storeFixture.id }), "application/json"),
+  )
+
+it.live("a store rewrite of the same account and organization keeps the prepared turn and the warm catalog", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.identity = "identity-one"
+        const { run, modelsReady } = yield* site.start
+        yield* modelsReady
+        const http = yield* run()
+        if (!http) throw new Error("No model transport")
+        // A token refresh, a policy cache write or another window rewrites the store: a new handle, the same identity.
+        site.state.version = "version-two"
+        const exit = yield* http(chat(site), () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
+        expect(Exit.isSuccess(exit)).toBe(true)
+        expect(site.state.turns).toHaveLength(1)
+        expect(site.state.requests).toBe(1)
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("an account or organization switch refuses a turn prepared for the previous identity", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.identity = "identity-one"
+        const { run, modelsReady } = yield* site.start
+        yield* modelsReady
+        const http = yield* run()
+        if (!http) throw new Error("No model transport")
+        site.state.version = "version-two"
+        site.state.identity = "identity-two"
+        const exit = yield* http(chat(site), () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("account or organization changed")
+        expect(site.state.turns).toEqual([])
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("a stale catalog answers at once, revalidates behind it and outlives a failed refresh", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.identity = "identity-one"
+        const { rpc, run, modelsReady } = yield* site.start
+        yield* modelsReady
+        const loaded = site.state.requests
+        const entered = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        site.state.beforeCatalog = () => {
+          entered.resolve()
+          return release.promise
+        }
+        site.state.status = 503
+        setSystemTime(Date.now() + 6 * 60_000)
+        yield* Effect.gen(function* () {
+          const models = yield* rpc.models({}).pipe(Effect.timeout("200 millis"))
+          expect(models[0]?.id).toBe(storeFixture.id)
+          yield* Effect.promise(() => entered.promise).pipe(Effect.timeout("1 second"))
+          release.resolve()
+          // The refresh and its one inline retry both meet the 503.
+          yield* Effect.gen(function* () {
+            while (site.state.requests - loaded < 2) yield* Effect.sleep("10 millis")
+          }).pipe(Effect.timeout("1 second"))
+          const http = yield* run()
+          if (!http) throw new Error("No model transport")
+          const exit = yield* http(chat(site), () => Effect.die("Managed Gateway must own the fetch")).pipe(Effect.exit)
+          expect(Exit.isSuccess(exit)).toBe(true)
+          expect(site.state.turns).toHaveLength(1)
+          expect(yield* rpc["catalog.status"]({})).toEqual({ failure: null })
+          expect(site.state.requests - loaded).toBe(2)
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              release.resolve()
+              setSystemTime()
+            }),
+          ),
+        )
+      }),
+    ({ server }) => Effect.sync(() => server.stop(true)),
+  ),
+)
+
+it.live("a cold catalog load retries one transient Gateway failure before reporting it", () =>
+  Effect.acquireUseRelease(
+    Effect.sync(fixture),
+    (site) =>
+      Effect.gen(function* () {
+        site.state.signedIn = false
+        const { rpc } = yield* site.start
+        yield* Effect.promise(() => site.state.firstStatus.promise)
+        const failures = [503]
+        site.state.beforeCatalog = async () => {
+          site.state.status = failures.shift() ?? 200
+        }
+        site.state.signedIn = true
+        expect((yield* rpc.models({}))[0]?.id).toBe(storeFixture.id)
+        expect(site.state.requests).toBe(2)
       }),
     ({ server }) => Effect.sync(() => server.stop(true)),
   ),
