@@ -376,7 +376,6 @@ This zero-dependency Node example uses only built-in `crypto`, `http`, and `fetc
 ```typescript
 import { createHash, randomBytes } from "node:crypto"
 import { createServer } from "node:http"
-import { exec } from "node:child_process"
 
 const CLIENT_ID = "https://app.example.com/oauth/client.json"
 const REDIRECT_URI = "http://127.0.0.1:8787/callback"
@@ -402,10 +401,16 @@ const { code } = await new Promise<{ code: string }>((resolve, reject) => {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1:8787")
     if (url.pathname !== "/callback") return res.writeHead(404).end()
+    const error = url.searchParams.get("error")
+    const code = url.searchParams.get("code")
     if (url.searchParams.get("state") !== state || url.searchParams.get("iss") !== ISSUER) {
       reject(new Error("callback state/iss mismatch"))
+    } else if (error) {
+      reject(new Error(`authorization failed: ${error}`))
+    } else if (!code) {
+      reject(new Error("callback missing code"))
     } else {
-      resolve({ code: url.searchParams.get("code") ?? "" })
+      resolve({ code })
     }
     res.writeHead(200, { "Content-Type": "text/plain" }).end("You can close this tab.")
     server.close()
@@ -422,10 +427,7 @@ const { code } = await new Promise<{ code: string }>((resolve, reject) => {
     code_challenge_method: "S256",
     state,
   })
-  const authorizeUrl = `${ISSUER}/authorize?${params}`
-  console.log(authorizeUrl)
-  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open"
-  exec(`${opener} "${authorizeUrl}"`)
+  console.log(`Open in browser:\n${ISSUER}/authorize?${params}`)
 })
 
 let tokens = await tokenRequest({
