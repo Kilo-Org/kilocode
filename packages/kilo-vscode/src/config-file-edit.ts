@@ -45,7 +45,7 @@ export function applyConfigEdits(text: string, edits: ConfigEdit[]): string {
   let result = text.trim().length > 0 ? text : "{\n}\n"
   for (const edit of edits) {
     if (!Array.isArray(edit.path) || edit.path.length === 0) continue
-    result = applyEdits(result, modify(result, edit.path, edit.value, MODIFY))
+    result = applyEdits(result, modify(result, writePath(result, edit), edit.value, MODIFY))
     if (edit.preserveAliases) continue
     for (const alias of aliasOf(edit.path)) {
       // jsonc-parser throws when a delete targets a path the document does not define, so only remove a present alias.
@@ -57,3 +57,11 @@ export function applyConfigEdits(text: string, edits: ConfigEdit[]): string {
   return result
 }
 
+function writePath(text: string, edit: ConfigEdit) {
+  const [key, field] = edit.path
+  if (key !== "session_recap" || field !== "enabled" || edit.path.length !== 2) return edit.path
+  // Resolve the shorthand against the latest file inside the write queue, not the webview's earlier snapshot.
+  const root = parseTree(text)
+  const recap = root && findNodeAtLocation(root, [key])
+  return recap?.type === "boolean" ? [key] : edit.path
+}

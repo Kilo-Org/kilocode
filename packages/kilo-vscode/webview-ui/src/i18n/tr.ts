@@ -1332,6 +1332,8 @@ export const dict = {
   "settings.display.tokenThroughput.title": "Token İşleme Hızını Göster",
   "settings.display.tokenThroughput.description":
     "Display the text-generation rate (tokens/sec) on the latest assistant message footer. Shown by default; disable this setting to hide it when needed.",
+  "settings.display.sessionRecap.title": "Otomatik oturum özetleri",
+  "settings.display.sessionRecap.description": "Bir aradan sonra oturuma döndüğünüzde özet gösterir.",
   "settings.display.autoApprovalReason.title": "Otomatik Onay Nedenini Göster",
   "settings.display.autoApprovalReason.description":
     "Bir araç çağrısının neden otomatik olarak onaylandığını gösterir; örneğin eşleşen bir izin kuralı veya aracı varsayılanı.",

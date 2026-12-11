@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { lstat, open } from "node:fs/promises"
 import { join } from "node:path"
-import { setImmediate as nextTurn } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { AccountError, DeviceKey, Grant, PolicyGrant, RefreshToken, type Environment } from "./uts"
 import { ensurePrivateDirectory, fileKeyring, privateDirectory } from "./file-store"
@@ -142,22 +142,27 @@ export async function withAccountStore<T>(
   keys?: KeyringFactory,
   backendOverride?: Backend,
   files: FileKeyring = fileKeyring,
+  lockTimeoutMs = 2_000,
 ) {
   await ensurePrivateDirectory(dir)
   const selected = backendOverride ?? (keys ? "keyring" : undefined)
   const lockPath = join(dir, env + ".lock.sqlite")
   await protect(lockPath)
   using lock = openDatabase(lockPath)
-  // Two in-process consumers (the Gateway catalog and the organization policy) can enter the store in the same
-  // millisecond at startup; wait briefly for the other's short transaction instead of failing the whole read.
-  lock.run("PRAGMA busy_timeout = 250")
-  try {
-    lock.run("BEGIN IMMEDIATE")
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") {
-      throw new AccountError("Another Kilo account operation is running")
+  // Two consumers can enter the store together, and cross-process operations (enroll/logout) hold the lock
+  // across issuer I/O. Poll with async yields up to 2s instead of a synchronous SQLite busy_timeout so
+  // lock contention never freezes the server event loop.
+  lock.run("PRAGMA busy_timeout = 0")
+  const deadline = performance.now() + lockTimeoutMs
+  while (true) {
+    try {
+      lock.run("BEGIN IMMEDIATE")
+      break
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")) throw error
+      if (performance.now() >= deadline) throw new AccountError("Another Kilo account operation is running")
+      await sleep(25)
     }
-    throw error
   }
   try {
     // Keep the lifetime lock separate from metadata so pointer commits never release it.

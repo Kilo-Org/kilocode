@@ -65,7 +65,8 @@ const scope = {
   version: "0.0.0",
   extensionVersion: "0.0.0",
   open: () => undefined,
-  data: { location: { config: { list: () => [], sync: async () => undefined } } },
+  api: { rpc: () => ({ settings: async () => ({ enabled: true, source: "default" }) }) },
+  data: { location: { config: { list: () => [], sync: async () => undefined } }, on: () => () => {} },
 } as never
 
 const settings = {

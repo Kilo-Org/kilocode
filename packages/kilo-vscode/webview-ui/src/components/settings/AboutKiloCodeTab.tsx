@@ -7,6 +7,8 @@ import { useVSCode } from "../../context/vscode"
 import type { SettingsData } from "../../v2/settings"
 import { useSettingsConfig } from "../../v2/settings-config"
 import { buildExport, MAX_IMPORT_SIZE, parseImport } from "./settings-io"
+import SettingsRow from "./SettingsRow"
+import { Switch } from "./Switch"
 
 type ConnectionState = "connected" | "connecting" | "disconnected" | "error"
 
@@ -60,7 +62,7 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
   }
 
   const handleExport = () => {
-    const payload = buildExport(config.raw("global"))
+    const payload = buildExport(config.raw("global"), config.sessionSync())
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement("a")
@@ -138,6 +140,15 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
 
   const handleReset = () => {
     post({ type: "resetAllSettings" })
+  }
+
+  const syncDescription = () => {
+    if (config.path("global") === undefined) return language.t("common.loading")
+    const enabled = config.sessionSync()
+    if (enabled === undefined) return language.t("settings.aboutKiloCode.sessionSync.unavailable")
+    return language.t(
+      enabled ? "settings.aboutKiloCode.sessionSync.description" : "settings.aboutKiloCode.sessionSync.off",
+    )
   }
 
   const linkStyle = {
@@ -223,6 +234,26 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
         </p>
       </div>
 
+      <div style={sectionStyle}>
+        <SettingsRow
+          title={language.t("settings.aboutKiloCode.sessionSync.title")}
+          description={syncDescription()}
+          descriptionId="session-sync-description"
+          last
+        >
+          <Switch
+            checked={config.sessionSync() === true}
+            disabled={config.sessionSync() === undefined || !config.path("global") || config.pending(["session_sync"])}
+            style={{ visibility: config.sessionSync() === undefined ? "hidden" : "visible" }}
+            onChange={(enabled) => void config.set(["session_sync"], enabled, "global")}
+            aria-describedby="session-sync-description"
+            hideLabel
+          >
+            {language.t("settings.aboutKiloCode.sessionSync.title")}
+          </Switch>
+        </SettingsRow>
+      </div>
+
       {/* Telemetry */}
       <div data-search-label={language.t("settings.aboutKiloCode.telemetry.title")} style={sectionStyle}>
         <h4 style={headingStyle}>{language.t("settings.aboutKiloCode.telemetry.title")}</h4>
@@ -264,7 +295,12 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
         <h4 style={headingStyle}>{language.t("settings.aboutKiloCode.settingsTransfer.title")}</h4>
         <p style={bodyStyle}>{language.t("settings.aboutKiloCode.settingsTransfer.description")}</p>
         <div style={{ display: "flex", gap: "8px" }}>
-          <Button variant="secondary" size="small" onClick={handleExport}>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={handleExport}
+            disabled={!config.path("global") || config.pending(["session_sync"])}
+          >
             <Icon name="cloud-upload" />
             {language.t("settings.aboutKiloCode.exportSettings")}
           </Button>

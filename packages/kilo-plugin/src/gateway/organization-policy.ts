@@ -254,10 +254,21 @@ const client = KiloPermissionPolicy.createPolicyClient()
 function attempt<A>(run: (signal: AbortSignal) => Promise<A>) {
   return Effect.tryPromise({ try: run, catch: (error) => error }).pipe(
     Effect.match({
-      onFailure: () => ({ ok: false as const }),
+      onFailure: (error) => ({ ok: false as const, error }),
       onSuccess: (value) => ({ ok: true as const, value }),
     }),
   )
+}
+
+const TRANSIENT_MINT: Readonly<Record<string, true>> = {
+  rate_limited: true,
+  account_busy: true,
+}
+
+function isTransientMint(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  if ("transient" in error && error.transient === true) return true
+  return "reason" in error && typeof error.reason === "string" && TRANSIENT_MINT[error.reason] === true
 }
 
 /**
@@ -305,11 +316,18 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     const run = (effect: Effect.Effect<void>) =>
       Effect.runForkWith(context)(effect.pipe(Effect.forkIn(scope), Effect.asVoid))
     let current: OrganizationPolicySnapshot = organizationPolicySnapshot(directory)
+    let appliedByokBlocked = byokBlocked(current)
     // Fences a load still in flight when the plugin closes, so its completion never publishes into a disposed
     // Location. Serialization below means a newer load never supersedes a running one.
     let generation = 0
     let closed = false
     let loading: string | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clearTimer = () => {
+      if (timer === undefined) return
+      clearTimeout(timer)
+      timer = undefined
+    }
     // One load at a time. A later load used to bump `generation` and exit early, letting a consumer that awaited
     // it evaluate against the snapshot of the previous selection; the semaphore makes every load settle `current`
     // for the selection it read before it returns.
@@ -317,6 +335,24 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
 
     const notify = (next: OrganizationPolicySnapshot) => {
       for (const listener of listeners.get(directory) ?? []) listener(next)
+    }
+
+    const scheduleRefresh = (next: OrganizationPolicySnapshot, retry = false) => {
+      clearTimer()
+      if (closed || (next.state !== "active" && next.state !== "disabled") || next.expiresAt === undefined) return
+      const remaining = next.expiresAt - Date.now()
+      const delay = retry
+        ? Math.min(10_000, Math.floor(remaining / 2))
+        : remaining < 4_000
+          ? 0
+          : remaining - Math.min(30_000, Math.max(1_000, Math.floor(remaining / 4)))
+      if (delay < 1_000) return
+      const scheduled = next
+      timer = setTimeout(() => {
+        timer = undefined
+        if (!closed) run(refreshBeforeExpiry(scheduled))
+      }, delay)
+      timer.unref?.()
     }
 
     const publish = (next: OrganizationPolicySnapshot) =>
@@ -327,11 +363,16 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         const first = !snapshots.has(directory)
         current = next
         snapshots.set(directory, next)
+        scheduleRefresh(next)
         if (first || changed) notify(next)
-        // A newly applied (or lifted) BYOK restriction reshapes the provider inventory before work continues.
-        if (changed) yield* ctx.provider.reload()
+        const nextBlocked = byokBlocked(next)
+        // Compare against the BYOK state last applied to the provider inventory rather than the clock on the
+        // previous snapshot, so a late renewal that crosses expiry and newly forbids BYOK still reloads.
+        if (changed && (appliedByokBlocked !== nextBlocked || next.state === "unavailable")) {
+          appliedByokBlocked = nextBlocked
+          yield* ctx.provider.reload()
+        }
       })
-
     const failClosed = (organizationID: string | null, accountVersion: string | null) =>
       publish({ state: "unavailable", organizationID, accountVersion })
 
@@ -339,25 +380,73 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       current.state === "personal"
         ? { organizationID: null, accountVersion: null }
         : { organizationID: current.organizationID, accountVersion: current.accountVersion }
+    // Safe diagnostics for a fail-closed settle: only a closed stage/reason code ever reaches the log, never
+    // a token, header, secret, or identity field.
+    const warn = (stage: string, reason: string) =>
+      Effect.logWarning("organization policy unverified", { stage, reason })
+
+    const deny = (stage: string, reason: string, organizationID: string | null, accountVersion: string | null) =>
+      Effect.gen(function* () {
+        yield* warn(stage, reason)
+        yield* failClosed(organizationID, accountVersion)
+      })
+
+    type Live =
+      | { readonly kind: "status_failed" }
+      | { readonly kind: "org_failed"; readonly accountVersion: string }
+      | { readonly kind: "signed_out"; readonly certified: boolean }
+      | { readonly kind: "blocked" }
+      | { readonly kind: "account"; readonly accountVersion: string; readonly organizationID: string | null }
+
+    // One live read of (status, organization): the driver's atomic snapshot when it carries one, so status and
+    // selection come from the same account generation; otherwise the paired status+organization reads, for
+    // drivers (test fakes) without a snapshot.
+    const readLive: Effect.Effect<Live> = Effect.gen(function* () {
+      if (account.statusSnapshot) {
+        const found = yield* attempt((signal) => account.statusSnapshot!(signal))
+        if (!found.ok) return { kind: "status_failed" } as const
+        const snap = found.value
+        if (snap.state === "signed_out") return { kind: "signed_out", certified: snap.version === null }
+        if (snap.state !== "signed_in") return { kind: "blocked" } as const
+        return { kind: "account", accountVersion: snap.version, organizationID: snap.organizationID }
+      }
+      const found = yield* attempt((signal) => account.status(signal))
+      if (!found.ok) return { kind: "status_failed" } as const
+      const status = found.value
+      if (status.state === "signed_out") return { kind: "signed_out", certified: status.version === null }
+      if (status.state !== "signed_in" || status.version === undefined) return { kind: "blocked" } as const
+      if (!account.organization) return { kind: "org_failed", accountVersion: status.version }
+      const selected = yield* attempt(() => account.organization!())
+      if (!selected.ok) return { kind: "org_failed", accountVersion: status.version }
+      return { kind: "account", accountVersion: status.version, organizationID: selected.value }
+    })
 
     // A selected personal account (`organizationID === null`) is `personal` only when the issuer context
     // verifies it: a locked, access-blocked, conflicted or org-only account fails closed until its required
     // organization is selected and that organization's policy verifies.
     const verifyPersonal = (gen: number, accountVersion: string) =>
       Effect.gen(function* () {
-        if (!account.organizations) return yield* failClosed(null, accountVersion)
+        if (!account.organizations) return yield* deny("verify_personal", "organizations_unavailable", null, accountVersion)
         const found = yield* attempt((signal) => account.organizations!(false, signal))
         if (gen !== generation) return
-        if (!found.ok) return yield* failClosed(null, accountVersion)
+        if (!found.ok) return yield* deny("verify_personal", "org_read_failed", null, accountVersion)
         const orgs = found.value
-        if (orgs.accountVersion !== accountVersion) return yield* failClosed(null, accountVersion)
+        if (orgs.accountVersion !== accountVersion)
+          return yield* deny("verify_personal", "account_version_mismatch", null, accountVersion)
         // The two reads disagree about the selection: trust neither and fail closed on the named organization.
-        if (orgs.selectedOrganizationId) return yield* failClosed(orgs.selectedOrganizationId, accountVersion)
+        if (orgs.selectedOrganizationId)
+          return yield* deny("verify_personal", "organization_selected", orgs.selectedOrganizationId, accountVersion)
         if (contextAllowsPersonal(orgs) === false)
-          return yield* failClosed(orgs.lockedOrganizationId, accountVersion)
-        if (orgs.lockedOrganizationId !== null) return yield* failClosed(orgs.lockedOrganizationId, accountVersion)
+          return yield* deny("verify_personal", "personal_not_allowed", orgs.lockedOrganizationId, accountVersion)
+        if (orgs.lockedOrganizationId !== null)
+          return yield* deny("verify_personal", "organization_locked", orgs.lockedOrganizationId, accountVersion)
         if (orgs.hasPersonalAccount !== true)
-          return yield* failClosed(orgs.organizations[0]?.id ?? null, accountVersion)
+          return yield* deny(
+            "verify_personal",
+            "personal_account_unavailable",
+            orgs.organizations[0]?.id ?? null,
+            accountVersion,
+          )
         yield* publish({ state: "personal" })
       })
 
@@ -365,28 +454,33 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
     // organization/account generation is never published as the current one.
     const stillLive = (organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
-        const status = yield* attempt((signal) => account.status(signal))
-        if (!status.ok || status.value.state !== "signed_in" || status.value.version !== accountVersion) return false
-        if (!account.organization) return false
-        const selected = yield* attempt(() => account.organization!())
-        return selected.ok && selected.value === organizationID
+        const live = yield* readLive
+        return (
+          live.kind === "account" && live.accountVersion === accountVersion && live.organizationID === organizationID
+        )
       })
 
     // One verified policy read for a fenced generation: the snapshot it settles on, `unavailable` on every
     // failure to prove the token and the policy still belong to the live selection.
-    const fetchSnapshot = (gen: number, key: string, organizationID: string, accountVersion: string) =>
+    type FetchOutcome = { readonly snapshot: OrganizationPolicySnapshot; readonly transient: boolean }
+
+    const mintAndGet = (
+      gen: number,
+      organizationID: string,
+      accountVersion: string,
+      stillActive: () => boolean,
+      fresh = false,
+    ) =>
       Effect.gen(function* () {
-        const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
-        if (!account.policyToken) return blocked
-        const minted = yield* attempt((signal) => account.policyToken!(signal))
-        if (gen !== generation || !minted.ok) return blocked
-        const token = minted.value
-        if (
-          token.organization !== organizationID ||
-          token.accountVersion !== accountVersion ||
-          Date.now() >= token.expiresAt
+        const minted = yield* attempt((signal) =>
+          account.policyToken!(signal, fresh ? { fresh: true } : undefined),
         )
-          return blocked
+        if (gen !== generation) return { kind: "stale" as const }
+        if (!minted.ok) return { kind: "fail" as const, reason: "mint_failed", transient: isTransientMint(minted.error) }
+        const token = minted.value
+        if (token.organization !== organizationID || token.accountVersion !== accountVersion)
+          return { kind: "fail" as const, reason: "mint_failed", transient: false }
+        if (Date.now() >= token.expiresAt) return { kind: "fail" as const, reason: "expired_in_transit", transient: true }
         const result = yield* Effect.promise(() =>
           client.get(
             {
@@ -397,17 +491,51 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
               os: policyOs,
               grantVersion: token.accountVersion,
             },
-            () => Promise.resolve(gen === generation && loading === key),
+            () => Promise.resolve(gen === generation && stillActive()),
             true,
           ),
         )
-        if (gen !== generation) return blocked
-        if (!(yield* stillLive(organizationID, accountVersion))) return blocked
-        if (!result || result.status !== "ok") return blocked
+        if (gen !== generation) return { kind: "stale" as const }
+        return { kind: "done" as const, token, result }
+      })
+
+    const fetchSnapshot = (
+      gen: number,
+      organizationID: string,
+      accountVersion: string,
+      stillActive: () => boolean,
+      onAuthRefusal?: () => Effect.Effect<void>,
+    ) =>
+      Effect.gen(function* () {
+        const blocked: OrganizationPolicySnapshot = { state: "unavailable", organizationID, accountVersion }
+        const fail = (reason: string, transient = false) =>
+          Effect.gen(function* () {
+            yield* warn("fetch", reason)
+            return { snapshot: blocked, transient } satisfies FetchOutcome
+          })
+        if (!account.policyToken) return yield* fail("mint_unavailable")
+        let step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive)
+        let retried = false
+        if (step.kind === "done" && step.result?.status === "unavailable" && step.result.reason === "authorization") {
+          // A single-flighted request may have joined an older flight's expired bearer; fail closed immediately
+          // so guards never authorize work while recovery is in flight, then force a fresh mint and retry once.
+          retried = true
+          if (onAuthRefusal) yield* onAuthRefusal()
+          step = yield* mintAndGet(gen, organizationID, accountVersion, stillActive, true)
+        }
+        if (step.kind === "stale") return { snapshot: blocked, transient: false } satisfies FetchOutcome
+        if (step.kind === "fail") return yield* fail(step.reason, !retried && step.transient)
+        if (!(yield* stillLive(organizationID, accountVersion))) return yield* fail("still_live_failed")
+        const { token, result } = step
+        if (!result || result.status !== "ok")
+          return yield* fail(
+            result ? `policy_${result.reason}` : "policy_failed",
+            !retried && result?.reason === "transport",
+          )
         const policy = result.entry.policy
         const validatedAt = result.entry.validatedAt
         const expiresAt = Math.min(token.expiresAt, validatedAt + policy.max_age_seconds * 1000)
-        if (Date.now() >= expiresAt) return blocked
+        if (Date.now() >= expiresAt) return yield* fail("expired_in_transit", !retried)
         const flags = flagsOf(policy)
         const settled: OrganizationPolicySnapshot = {
           state: policy.managed ? "active" : "disabled",
@@ -419,8 +547,65 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
           validatedAt,
           expiresAt,
         }
-        return settled
+        return { snapshot: settled, transient: false } satisfies FetchOutcome
       })
+
+    type SettledPolicySnapshot = Extract<OrganizationPolicySnapshot, { readonly state: "active" | "disabled" }>
+
+    const settleRenewal = (
+      gen: number,
+      scheduled: SettledPolicySnapshot,
+      matches: () => boolean,
+      outcome: FetchOutcome,
+    ) =>
+      Effect.gen(function* () {
+        if (closed || gen !== generation || !matches()) return
+        if (outcome.snapshot.state !== "unavailable") {
+          const still = yield* stillLive(scheduled.organizationID, scheduled.accountVersion)
+          if (closed || gen !== generation || !matches()) return
+          const valid =
+            still &&
+            (outcome.snapshot.state === "personal" ||
+              outcome.snapshot.expiresAt === undefined ||
+              Date.now() < outcome.snapshot.expiresAt)
+          if (valid) yield* publish(outcome.snapshot)
+          else yield* publish({ state: "unavailable", organizationID: scheduled.organizationID, accountVersion: scheduled.accountVersion })
+          return
+        }
+        const expired = scheduled.expiresAt === undefined || Date.now() >= scheduled.expiresAt
+        const live = outcome.transient && !expired && (yield* stillLive(scheduled.organizationID, scheduled.accountVersion))
+        if (closed || gen !== generation || !matches()) return
+        if (!live) yield* publish(outcome.snapshot)
+        else scheduleRefresh(scheduled, true)
+      }).pipe(semaphore.withPermits(1))
+
+    // Runs renewal network I/O outside `semaphore` so live permission/BYOK checks against an unexpired policy
+    // never block on the background fetch, then reacquires `semaphore` to re-verify identity before publishing.
+    const refreshBeforeExpiry = (scheduled: SettledPolicySnapshot) =>
+      Effect.gen(function* () {
+        if (closed || current !== scheduled) return
+        const gen = generation
+        let expected: OrganizationPolicySnapshot = scheduled
+        const onAuthRefusal = () =>
+          Effect.gen(function* () {
+            if (closed || gen !== generation || current !== expected) return
+            const blocked: OrganizationPolicySnapshot = {
+              state: "unavailable",
+              organizationID: scheduled.organizationID,
+              accountVersion: scheduled.accountVersion,
+            }
+            yield* publish(blocked)
+            expected = current
+          }).pipe(semaphore.withPermits(1))
+        const outcome = yield* fetchSnapshot(
+          gen,
+          scheduled.organizationID,
+          scheduled.accountVersion,
+          () => !closed && current === expected,
+          onAuthRefusal,
+        )
+        yield* settleRenewal(gen, scheduled, () => current === expected, outcome)
+      }).pipe(Effect.catchCause(() => Effect.void))
 
     const loadPolicy = (gen: number, organizationID: string, accountVersion: string) =>
       Effect.gen(function* () {
@@ -436,36 +621,33 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         loading = key
         // Fail closed from the moment the organization is known until its policy verifies.
         yield* failClosed(organizationID, accountVersion)
-        const next = yield* fetchSnapshot(gen, key, organizationID, accountVersion)
+        const outcome = yield* fetchSnapshot(gen, organizationID, accountVersion, () => loading === key)
         if (gen !== generation) return
         loading = undefined
-        yield* publish(next)
+        yield* publish(outcome.snapshot)
       })
 
     const load = Effect.gen(function* () {
       if (closed) return
       const gen = generation
       loading = undefined
-      const found = yield* attempt((signal) => account.status(signal))
+      const live = yield* readLive
       if (gen !== generation || closed) return
-      if (!found.ok) return yield* failClosed(keep().organizationID, keep().accountVersion)
-      const status = found.value
-      // `version: null` is the driver's certified empty durable store, so this is an explicit sign-out. An
+      // `certified` is the driver's `version: null` empty durable store, so this is an explicit sign-out. An
       // indeterminate read (`version: undefined`: a handle exists but the durable read failed) keeps the
       // previous snapshot's fail-closed state instead of lifting every organization restriction.
-      if (status.state === "signed_out")
-        return status.version === null
+      if (live.kind === "signed_out")
+        return live.certified
           ? yield* publish({ state: "personal" })
-          : yield* failClosed(keep().organizationID, keep().accountVersion)
-      if (status.state !== "signed_in" || status.version === undefined)
-        return yield* failClosed(keep().organizationID, keep().accountVersion)
-      const accountVersion = status.version
-      if (!account.organization) return yield* failClosed(null, accountVersion)
-      const selected = yield* attempt(() => account.organization!())
-      if (gen !== generation || closed) return
-      if (!selected.ok) return yield* failClosed(null, accountVersion)
-      if (selected.value === null) return yield* verifyPersonal(gen, accountVersion)
-      yield* loadPolicy(gen, selected.value, accountVersion)
+          : yield* deny("load", "sign_out_uncertified", keep().organizationID, keep().accountVersion)
+      if (live.kind === "status_failed")
+        return yield* deny("load", "status_failed", keep().organizationID, keep().accountVersion)
+      if (live.kind === "blocked")
+        return yield* deny("load", "status_not_signed_in", keep().organizationID, keep().accountVersion)
+      if (live.kind === "org_failed")
+        return yield* deny("load", "org_read_failed", null, live.accountVersion)
+      if (live.organizationID === null) return yield* verifyPersonal(gen, live.accountVersion)
+      yield* loadPolicy(gen, live.organizationID, live.accountVersion)
     }).pipe(
       Effect.catchCause(() => Effect.void),
       semaphore.withPermits(1),
@@ -483,24 +665,19 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         closed = true
         generation++
         loading = undefined
+        clearTimer()
         unsubscribe?.()
         if (refreshers.get(directory) === refresh) refreshers.delete(directory)
         if (snapshots.get(directory) === current) snapshots.delete(directory)
       }),
     )
-    yield* load
-    unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
-    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
-      Stream.runForEach(() => load),
-      Effect.ignore,
-      Effect.forkScoped,
-    )
-
     // While policy is unverified (`unavailable` or expired) or `disable_client_byok` applies, only the Kilo
     // Gateway may serve inference (v1 `managed-inference.ts`): every non-Kilo provider leaves the inventory,
     // and `publish` reloads providers synchronously on every state change so none can serve in between.
     yield* ctx.provider.transform((editor) => {
-      if (!byokBlocked(current)) return
+      const blocked = byokBlocked(current)
+      appliedByokBlocked = blocked
+      if (!blocked) return
       for (const record of editor.list()) {
         if (record.provider.id !== "kilo") editor.remove(record.provider.id)
       }
@@ -531,9 +708,8 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
       }),
     )
 
-    // The stateless generation paths (`Generate.text`, image, decision and video) never pass the session hook, so the
-    // same live check guards their HTTP dispatch: a non-Kilo request reloads the account and policy first and fails
-    // closed while BYOK is forbidden or the policy is unavailable or expired.
+    // Register the stateless send guard before the initial policy load so no non-Kilo Generate.* request
+    // dispatches unguarded while startup I/O is still in flight.
     const unregister = ManagedGatewaySend.registerGuard(
       { directory, workspaceID: ctx.location.workspaceID },
       () =>
@@ -543,5 +719,13 @@ export const KiloOrganizationPolicyPlugin = define<Scope.Scope>({
         }),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
+
+    yield* load
+    unsubscribe = KiloGatewayAccounts.subscribe(directory, () => run(load))
+    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
+      Stream.runForEach(() => load),
+      Effect.ignore,
+      Effect.forkScoped,
+    )
   }),
 })

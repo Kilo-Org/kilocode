@@ -93,7 +93,10 @@ describe("TUI recap tracker and store", () => {
     await loading
     expect(store.get("ses_1")?.text).toBe("Fresh SSE recap")
 
+    const reloading = store.load("ses_1")
     await store.dismiss("ses_1")
+    resolveLoad?.(ready("ses_1", "Previously saved recap"))
+    await reloading
     expect(store.get("ses_1")).toBeUndefined()
     expect(dismissed).toEqual(["ses_1"])
   })

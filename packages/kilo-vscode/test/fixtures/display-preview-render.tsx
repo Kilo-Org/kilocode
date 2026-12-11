@@ -59,8 +59,11 @@ const scope = {
   report: () => undefined,
   directory: "/preview",
   open: () => undefined,
-  api: { session: { diff: async () => [] } },
-  data: { location: { config: { list: () => [], sync: async () => undefined } } },
+  api: {
+    rpc: () => ({ settings: async () => ({ enabled: true, source: "default" }) }),
+    session: { diff: async () => [] },
+  },
+  data: { location: { config: { list: () => [], sync: async () => undefined } }, on: () => () => {} },
 } as never
 
 const root = document.createElement("div")
