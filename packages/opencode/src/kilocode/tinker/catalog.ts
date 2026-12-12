@@ -280,7 +280,7 @@ export function buildModel(input: {
     },
     headers: {},
     release_date: input.releaseDate ?? "",
-    ...(base.efforts.length > 0 ? { variants: variants(base.efforts) } : {}),
+    variants: variants(base.efforts),
   }
 }
 

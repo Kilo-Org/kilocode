@@ -40,11 +40,12 @@ test("overlay registers Tinker Serving in the catalog with per-base reasoning_op
   expect(qwen38?.reasoning_options).toEqual([{ type: "effort", values: ["low", "medium", "xhigh"] }])
 })
 
-test("cleanName strips sampler_weights prefix and trailing -sampler suffix", () => {
+test("cleanName strips sampler_weights prefix, trailing -sampler suffix, and control/bidi characters", () => {
   expect(cleanName("sampler_weights/pageling-1.3-small-sampler")).toBe("pageling-1.3-small")
   expect(cleanName("tinker://abc:train:0/sampler_weights/pageling-1.1-mini-sampler")).toBe("pageling-1.1-mini")
   expect(cleanName("sampler_weights/solitaire-sft")).toBe("solitaire-sft")
   expect(cleanName("sampler_weights/final")).toBe("final")
+  expect(cleanName("sampler_weights/spoof\u202e\nname-sampler")).toBe("spoof name")
 })
 
 test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOptions handle edge cases safely", () => {
@@ -256,6 +257,18 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
       }
 
       if (url.pathname === "/api/v1/training_runs") {
+        const offset = Number(url.searchParams.get("offset") ?? "0")
+        if (offset >= 100) {
+          return Response.json({
+            training_runs: [
+              {
+                training_run_id: "run-p2:train:0",
+                lora_rank: 16,
+              },
+            ],
+            cursor: { total_count: 101 },
+          })
+        }
         return Response.json({
           training_runs: [
             {
@@ -263,8 +276,12 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
               lora_rank: 32,
               user_metadata: { stage: "grpo", lr: "1e-4" },
             },
+            ...Array.from({ length: 99 }, (_, idx) => ({
+              training_run_id: `filler-${idx}:train:0`,
+              lora_rank: 8,
+            })),
           ],
-          cursor: { total_count: 1 },
+          cursor: { total_count: 101 },
         })
       }
 
@@ -341,12 +358,13 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
     { label: "Size", value: "312 MB" },
     { label: "Expires", value: "Never" },
     { label: "Visibility", value: "Private" },
-    { label: "Saved", value: "2026-12-12" },
+    { label: "Created", value: "2026-12-12" },
     { label: "stage", value: "grpo" },
     { label: "lr", value: "2e-4 injected" },
     { label: "eval", value: "v6.2" },
   ])
 
+  expect(models[pageTwoId]?.options.facts).toContainEqual({ label: "Adapter", value: "LoRA r=16" })
   expect(models[pageTwoId]?.options.facts).toContainEqual({ label: "Visibility", value: "Public" })
   expect(models[ttlId]?.options.facts).toContainEqual({ label: "Expires", value: "Dec 20" })
   expect(models[ttlId]?.options.tinkerKind).toBe("expiring")
@@ -358,12 +376,15 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
   expect(models[solLate]?.name).toBe("solitaire-sft (Nov 27 · 05:57:10)")
   expect(models[solLater]?.name).toBe("solitaire-sft (Nov 27 · 05:57:40)")
 
-  // Verify auth headers on all three authenticated endpoints and cursor forwarding on page 2.
+  // Verify auth headers on all three authenticated endpoints and cursor/offset pagination on page 2.
   const searchCalls = calls.filter((call) => call.path === "/api/v1/checkpoints/search")
   expect(searchCalls).toHaveLength(2)
   expect(searchCalls.at(0)?.key).toBe("tml-test-key")
   expect(searchCalls.at(1)?.body).toContain('"cursor":"page-2"')
-  expect(calls.find((call) => call.path.startsWith("/api/v1/training_runs"))?.key).toBe("tml-test-key")
+  const runCalls = calls.filter((call) => call.path.startsWith("/api/v1/training_runs"))
+  expect(runCalls).toHaveLength(2)
+  expect(runCalls.at(0)?.key).toBe("tml-test-key")
+  expect(runCalls.at(1)?.path).toContain("offset=100")
   expect(calls.find((call) => call.path === "/prod/oai/api/v1/models")?.auth).toBe("Bearer tml-test-key")
 })
 
@@ -413,4 +434,102 @@ test("skips all network requests when no key is configured and isolates discover
     auth: { type: "api", key: "tml-test-key" },
   })
   expect(Object.keys(recovered)).toHaveLength(DEFAULT_BASES.length)
+})
+
+test("deduplicates served and search rows by tinker_path, preserves exact base context, includes cross-year expiry, and does not cache failed responses", async () => {
+  let attempt = 0
+  const now = Date.parse("2026-12-12T12:00:00Z")
+
+  using server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url)
+      if (attempt === 0) return new Response(null, { status: 401 })
+
+      if (url.pathname === "/serverless.json") {
+        return Response.json({
+          models: [
+            {
+              name: "Inkling 2 Small 128K",
+              tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
+              context: "128K",
+              input: "$0.20",
+              output: "$0.80",
+            },
+            {
+              name: "Inkling 2 Small",
+              tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+              context: "256K",
+              input: "$0.30",
+              output: "$1.00",
+            },
+            {
+              name: "Acme Unknown",
+              tinker_id: "acme/Unknown-Model:peft:262144:serving",
+              context: "256K",
+            },
+          ],
+        })
+      }
+
+      if (url.pathname === "/api/v1/checkpoints/search") {
+        return Response.json({
+          checkpoints: [
+            {
+              checkpoint_id: "sampler_weights/exact-match-sampler",
+              checkpoint_type: "sampler",
+              tinker_path: "tinker://run-exact:train:0/sampler_weights/exact-match-sampler",
+              base_model: "thinkingmachines/Inkling-2-Small:peft:262144",
+              time: "2026-12-12T04:00:00Z",
+              expires_at: "2027-01-15T00:00:00Z",
+            },
+          ],
+          next_cursor: null,
+        })
+      }
+
+      if (url.pathname === "/prod/oai/api/v1/models") {
+        return Response.json({
+          object: "list",
+          data: [
+            {
+              id: "thinkingmachines/Inkling-2-Small:peft:262144:serving;tinker://run-exact:train:0/sampler_weights/exact-match-sampler",
+              object: "model",
+              created: 1797048000,
+              base_model: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+            },
+          ],
+        })
+      }
+
+      return Response.json({ training_runs: [], cursor: { total_count: 0 } })
+    },
+  })
+
+  const origin = server.url.toString().replace(/\/+$/, "")
+  const opts = {
+    apiKey: "tml-cache-test-key",
+    servingUrl: `${origin}/prod/oai/api/v1`,
+    restUrl: origin,
+    serverlessUrl: `${origin}/serverless.json`,
+    now,
+    cache: true,
+  }
+
+  // Attempt 0 returns 401 — must NOT poison the cache.
+  const first = await discoverModels(opts)
+  expect(Object.keys(first)).toHaveLength(DEFAULT_BASES.length)
+
+  attempt = 1
+  const second = await discoverModels(opts)
+  const exactMatches = Object.values(second).filter((m) => m.id.includes("run-exact"))
+  expect(exactMatches).toHaveLength(1)
+  expect(exactMatches.at(0)?.id).toBe(
+    "thinkingmachines/Inkling-2-Small:peft:262144:serving;tinker://run-exact:train:0/sampler_weights/exact-match-sampler",
+  )
+  expect(exactMatches.at(0)?.limit.context).toBe(262_144)
+  expect(exactMatches.at(0)?.options.facts).toContainEqual({ label: "Expires", value: "Jan 15, 2027" })
+
+  // Unknown future model gets explicit empty variants ({}) so downstream won't guess efforts.
+  expect(second["acme/Unknown-Model:peft:262144:serving"]?.variants).toEqual({})
 })
