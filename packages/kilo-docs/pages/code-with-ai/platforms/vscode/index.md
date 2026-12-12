@@ -117,6 +117,8 @@ The policy can change these parts of the extension:
 - **Product telemetry** — if the organization disables telemetry, the extension stops sending product analytics for its sessions, including events already queued or being retried. See [Product telemetry](/docs/getting-started/settings/product-telemetry#organization-policy).
 - **Organization switches** — changing organizations may require browser approval. When Kilo cannot confirm the change, it explains the reason, such as browser approval not granted, an expired approval, or a signed-in account that does not match, instead of reporting a generic failure.
 
+Your organization selection is scoped to the VS Code window where you make it. Changing it does not change the organization your other open windows use, so concurrent windows can work against different organizations of the same sign-in. Kilo remembers each window's last confirmed selection from that window's workspace and restores it without opening a browser, and still enforces the account's organization lock and personal-access rules over that remembered choice.
+
 To revalidate the organization policy without restarting VS Code, run `/reload`. The reload also refreshes the project config from disk, and reports a failed policy refresh explicitly so you can retry.
 
 ## Interface Language

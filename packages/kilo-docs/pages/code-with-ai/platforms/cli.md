@@ -192,6 +192,16 @@ Configuration is managed through:
 - **`tui.jsonc`** for terminal UI settings such as notifications, sounds, themes, and keybindings
 - `kilo auth` for credential management
 
+### Kilo account credential storage on Linux
+
+The CLI stores your Kilo account credential in your operating system's credential store. On Linux that store is the Secret Service (keyring), which is often unavailable or locked in SSH and other headless sessions, so signing in fails with a "system credential store" error. Set `KILO_ACCOUNT_BACKEND=file` to store the credential in an owner-only file instead:
+
+```bash
+KILO_ACCOUNT_BACKEND=file kilo account login
+```
+
+`KILO_ACCOUNT_BACKEND` is read only on Linux, and only when no backend has been saved yet. If you already signed in on this machine under the keyring, run `kilo account logout` from a session where the keyring is available, then sign in again with `KILO_ACCOUNT_BACKEND=file`. See [Authentication](/docs/getting-started/setup-authentication) for the sign-in flow.
+
 ## CLI Notifications and Sounds
 
 CLI attention alerts are disabled by default. Enable and configure them by editing the TUI configuration:
