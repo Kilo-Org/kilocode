@@ -3,6 +3,7 @@
 Status: design (Plan step 3 of the "Kilo Clients V2 Migration" workbook). The contract is in
 [`packages/schema/src/kilocode/migration.ts`](../../packages/schema/src/kilocode/migration.ts). Since step 7 the server
 serves `inspect` and `status` (see "What `inspect` and `status` read"); `start`, `resume` and `report` come with step 10.
+Step 9 built the conversion engine (see "The conversion (step 9)"); step 10 starts it.
 Steps 5 and 7 to 10 build the server side, steps 11 to 13 and 16 the clients, step 14 (lane v1) the check in v1 apps,
 steps 18 and 19 the asset list and the cleanup. The decisions this note applies were made by the user and are recorded
 on the workbook's Decisions page; this note does not reopen them.
@@ -25,8 +26,8 @@ v1 apps stop when they find `v2-install.json`.
 | Handlers | a plugin in `packages/kilo-plugin/src/migration/`, listed in `KiloPlugins` | 1 |
 | Service | `KiloMigration.Service`, one per server process (`makeGlobalNode` in `packages/kilo-cli/src/migration/`), provided to the plugin through `HostServices` in `packages/kilo-cli/src/host.ts` | 2 |
 | Store selection | `KiloDatabase.select` in `packages/kilo-cli/src/database.ts` | 2 |
-| Engine | a Kilo-owned mirror of upstream's `V1Migration.run` loop in `packages/kilo-cli/src/migration/`, registered in `script/upstream/mirrors.json` | 2 |
-| Turning off upstream's startup conversion | a generic boot option in `packages/server/src/routes.ts` | 3 |
+| Engine | `packages/kilo-cli/src/migration/engine.ts`, a Kilo-owned mirror of upstream's `V1Migration.run` loop, registered in `script/upstream/mirrors.json`; `convert.ts` runs it on a confirmed store | 2 |
+| Turning off upstream's startup conversion | the boot option `v1Migration` in `packages/server/src/options.ts` and `routes.ts`; the host's `server-process.ts` sets it to `false` | 3 |
 
 This follows Kilo's session-sync pattern: `KiloSessionSync.Service` is a process-global host service
 (`packages/kilo-cli/src/session-sync/index.ts:931-936`) that the host gives to a Kilo plugin
@@ -177,7 +178,7 @@ Until step 10 writes `v2-install.json`, a machine with v1 data only ever runs v2
 | `GET /api/experimental/migration/v1` | left as it is; Kilo clients read `kilocode.migration` instead |
 | `V1Migration.run` loop: per-session transaction, cursor before each session, directory and project resolution, `session_v2` insert, message rewrite, `event_sequence` watermark | mirrored in a Kilo-owned file with the additions below |
 | `V1Migration.layer`, the startup conversion | turned off in the Kilo host through a generic boot option |
-| `opencode-next.db` import inside `run` (`nextPath`, `v1-migration.bun.ts:799-803`) | kept in the mirror; the file doesn't exist on Kilo machines, so it does nothing |
+| `opencode-next.db` import inside `run` (`nextPath`, `v1-migration.bun.ts:799-803`) | left out of the mirror: no Kilo build writes that file, and an upstream-named file in the shared folder would bring in sessions the user didn't choose |
 
 The mirror adds:
 
@@ -186,7 +187,7 @@ The mirror adds:
   whole run, `v1-migration.bun.ts:693,734`);
 - a `sessions` event and a `v2-install.json` update after each batch;
 - the v1 event journal cleared in small transactions instead of one (`v1-migration.bun.ts:556-575` deletes every row
-  in a single transaction, about 46 GB on one machine; step 9 measures it on a copy taken from the backup).
+  in a single transaction, about 46 GB on one machine).
 
 The mirror's registration in `mirrors.json` names the invariants each upstream sync re-checks: the `kv` format, the
 columns copied into `session_v2`, the message rewrite through `transformSession`, the `event_sequence` watermark, and
@@ -194,8 +195,47 @@ the order (by session id, descending).
 
 Turning off `V1Migration.layer` needs a rung 3 seam. Upstream merges the layer straight into the routes
 (`packages/server/src/routes.ts:231`): there is no plugin hook (rung 1) and no service node the host could replace
-(rung 2). The seam is a boot option such as `v1Migration?: boolean` that keeps upstream's default (on); the Kilo host
-sets it off. It is added with the code that needs it (step 9), with its `shared-patches.json` entry.
+(rung 2). The seam is the boot option `v1Migration?: boolean` in `AppOptions` (`packages/server/src/options.ts`); `routes.ts`
+leaves the layer out when it is `false` and keeps upstream's default (on) otherwise. Every server the host starts goes
+through `packages/kilo-cli/src/server-process.ts`, which passes `v1Migration: false`. A test boots `serve --stdio` on a
+confirmed store and checks that the server opened it and converted nothing; with the option on, the same test fails.
+
+## The conversion (step 9)
+
+`MigrationEngine.run` (`packages/kilo-cli/src/migration/engine.ts`) converts the store in place with the user's choice;
+`MigrationConvert.run` (`convert.ts`) runs it on its own connection to the store and refuses (`not_converting`) unless
+`v2-install.json` says `restarting` or `converting`, or `failed` during one of them, so nothing opens `kilo.db` for
+conversion before the user confirmed and any backup passed. Step 10 calls it and turns its progress into the record and
+the `status` and `sessions` events.
+
+1. **Journal.** Before any session, the v1 `event` rows are deleted in transactions sized to a time budget (50 ms by
+   default; the next batch is sized from how long the last one took). The first transaction records the journal's
+   highest rowid in the `kv` row `kilocode.migration.v1-v2`, and every transaction deletes only rows up to it, so an
+   event the server writes meanwhile survives; the transaction that finds nothing left also writes upstream's
+   `{ phase: "sessions" }`. Upstream's single transaction kept other writers out instead; split transactions need the
+   watermark to keep that guarantee.
+2. **Sessions.** Walked by id, newest first, from upstream's cursor. Only the chosen ones are converted: `all`, `since`
+   (each session updated since then with its whole tree, `MigrationInventory.window`, the rule `inspect` counts with) or
+   `none`. Each session is one transaction that moves the cursor with the session's rows, so a stopped or killed run never
+   converts a session twice and picks up at the next one. Each converted session keeps its v1 id, so the Agent Manager's
+   tabs in `.kilo/agent-manager.json` still name the same sessions.
+3. **Retry, then skip.** A failed session's transaction rolls back and is tried again (3 tries, waits of 200 ms then
+   400 ms by default). After the last try, one transaction moves the cursor past it and appends `{ sessionID, title,
+   reason }` to the skipped list in `kilocode.migration.v1-v2`, so the skip survives a restart and reaches the report.
+4. **Kilo steps.** Before the transform: text parts that are `ignored` or `kilocode.lifecycle: transient` are left out.
+   In the copy: no v1 workspace id. After the transform: a user message gets its v1 `editorContext` under
+   `metadata["kilocode.editorContext"]`. The v1 tables are not changed; step 19 removes them. Credentials are not
+   cleared: v1 logins carry over (Decision, 2026-12-11), through upstream's `import_legacy_credentials` when the store is
+   first opened after confirmation.
+5. **Done.** Upstream's `{ phase: "completed" }`; a later run returns the result at once. The result is the chosen count,
+   the count left behind and the skipped sessions; progress after each batch (25 sessions or one second) carries the
+   ids that landed.
+
+Between two transactions the engine yields to the event loop (`setImmediate`), so the server keeps answering. Measured
+on a synthetic store of the size of one real v1 store (184,084 journal rows of 250 KB, 47.8 GB; 240 sessions with
+864 MB of parts), on an Apple SSD: the journal cleared in 86 s in 1,634 transactions, the sessions converted in 8 s, the
+WAL never passed 7.4 MB, and the longest pause of the event loop was 0.6 s. Tests:
+`packages/kilo-cli/test/migration-engine.test.ts`.
 
 ## The install record: `v2-install.json`
 
@@ -274,7 +314,7 @@ which works offline and without any Kilo app (step 8).
 | `pending` | nothing to resume; the welcome flow shows again |
 | `backing_up` | the backup is redone into a clean folder, never reported as complete from a partial copy (step 8) |
 | `restarting` | the server is already on `kilo.db`; the engine starts converting |
-| `converting` | the engine resumes from the `kv` cursor; a session already in `session_v2` is not converted twice (upstream's `INSERT OR IGNORE` and the message rewrite are idempotent per session) |
+| `converting` | the engine resumes: the journal from its watermark, the sessions from the `kv` cursor, which moves in the same transaction as each session's rows, so no session is converted twice |
 | `cleaning` | the cleanup re-lists what is left and goes on; it only removes files it lists (step 19) |
 | `failed` | stays failed until `resume`, which goes back to the state in `Failure.during` when `resumable` is true |
 
@@ -311,7 +351,7 @@ which works offline and without any Kilo app (step 8).
 | 5 | v2 in `kilo`/`kilo.db`; the store selection table |
 | 7 | the service, `inspect`, `status`, the plugin |
 | 8 | the backup and its README (see "The backup") |
-| 9 | the engine mirror and the boot option seam |
+| 9 | the engine mirror and the boot option seam (done; see "The conversion (step 9)") |
 | 10 | `start`, `resume`, `report`, the restart, the background run, events, the install record updates |
 | 18 | the full item list behind `Inventory.items` and `Report.items` |
 | 19 | cleanup and `Report.removed` |

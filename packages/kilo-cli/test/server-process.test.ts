@@ -53,6 +53,14 @@ test("server process mirror differs from the branded upstream file only at host 
       "          cors: options.cors ?? config.cors,\n          password,",
       "          cors: options.cors ?? config.cors,\n          managedReconnect: options.managedReconnect,\n          password,",
     ],
+    // Only the Kilo migration engine converts a Kilo v1 store, with the user's choices.
+    [
+      "          managedReconnect: options.managedReconnect,\n",
+      "          managedReconnect: options.managedReconnect,\n" +
+        "          // Kilo: the move to Kilo v2 converts the v1 store with the user's choices (./migration/engine), never upstream's\n" +
+        "          // startup conversion, which converts every session as soon as a server opens the store.\n" +
+        "          v1Migration: false,\n",
+    ],
     // The hint the branding loader produces for the upstream file is the text the mirror renders.
     [
       `"Configure another port with \`${KiloBinary} service set port <port>\` and start the service again.",`,

@@ -79,3 +79,122 @@ export async function v1Store(file: string) {
   return db
 }
 
+const model = { providerID: "kilo", modelID: "kilo-auto/free" }
+
+/** The ids of the sessions `v1Conversations` writes, oldest tree first. */
+export const conversationIDs = [
+  "ses_old_root",
+  "ses_unrelated",
+  "ses_recent",
+  "ses_child_of_old",
+  "ses_child_of_recent",
+  "ses_grandchild",
+] as const
+
+/**
+ * A Kilo v1 store whose sessions upstream's transform can read: the session tree of `v1Store`, each session with a
+ * prompt and an answer in a git project under `work`. The recent session's prompt carries a VS Code editor context and
+ * its answer an ignored and a leftover transient text part; the old root names a v1 workspace. The store also holds a
+ * v1 credential and account, and `events` journal rows of `eventBytes` each. The writer stays open in WAL mode.
+ */
+export async function v1Conversations(file: string, work: string, options: { events?: number; eventBytes?: number } = {}) {
+  await mkdir(work, { recursive: true })
+  const db = new SQLite(file)
+  open.push(db)
+  db.run("PRAGMA journal_mode = WAL")
+  db.run("PRAGMA wal_autocheckpoint = 0")
+  db.exec(await Bun.file(path.join(import.meta.dir, "..", "fixture", "kilo-v1-schema.sql")).text())
+  db.run("INSERT INTO project (id, worktree, vcs, time_created, time_updated, sandboxes) VALUES ('prj', ?, 'git', 1, 2, '[]')", [
+    work,
+  ])
+  db.run("INSERT INTO workspace (id, type, project_id, directory, time_used) VALUES ('wrk_v1', 'worktree', 'prj', ?, 1)", [work])
+  const parents: Record<string, string | null> = {
+    ses_child_of_old: "ses_old_root",
+    ses_child_of_recent: "ses_recent",
+    ses_grandchild: "ses_child_of_recent",
+  }
+  const times: Record<string, readonly [number, number]> = {
+    ses_old_root: [now - 90 * day, now - 40 * day],
+    ses_unrelated: [now - 60 * day, now - 30 * day],
+    ses_recent: [now - 10 * day, now],
+    ses_child_of_old: [now - 50 * day, now],
+    ses_child_of_recent: [now - 25 * day, now - 20 * day],
+    ses_grandchild: [now - 2 * day, now],
+  }
+  for (const id of conversationIDs) {
+    const [created, updated] = times[id]!
+    db.run(
+      "INSERT INTO session (id, project_id, workspace_id, parent_id, slug, directory, path, title, version, agent, model, time_created, time_updated) VALUES (?, 'prj', ?, ?, ?, ?, '', ?, '7.0.0', 'code', ?, ?, ?)",
+      [id, id === "ses_old_root" ? "wrk_v1" : null, parents[id] ?? null, id, work, `Title ${id}`, JSON.stringify({ id: model.modelID, providerID: model.providerID }), created, updated],
+    )
+    const prompt = { role: "user", time: { created }, agent: "code", model }
+    db.run("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
+      `msg_${id}_user`,
+      id,
+      created,
+      created,
+      JSON.stringify(id === "ses_recent" ? { ...prompt, editorContext: { activeFile: "src/app.ts", openTabs: ["src/app.ts"] } } : prompt),
+    ])
+    db.run("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)", [
+      `prt_${id}_user`,
+      `msg_${id}_user`,
+      id,
+      created,
+      created,
+      JSON.stringify({ type: "text", text: `hello from ${id}` }),
+    ])
+    db.run("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
+      `msg_${id}_reply`,
+      id,
+      created + 1,
+      created + 2,
+      JSON.stringify({
+        role: "assistant",
+        time: { created: created + 1, completed: created + 2 },
+        parentID: `msg_${id}_user`,
+        modelID: model.modelID,
+        providerID: model.providerID,
+        mode: "code",
+        agent: "code",
+        path: { cwd: work, root: work },
+        cost: 0,
+        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+        finish: "stop",
+      }),
+    ])
+    const answer = [
+      { type: "text", text: `the real answer for ${id}` },
+      ...(id === "ses_recent"
+        ? [
+            { type: "text", text: "hidden note", ignored: true },
+            { type: "text", text: "⠋ Initializing snapshot…", metadata: { "kilocode.lifecycle": "transient" } },
+          ]
+        : []),
+    ]
+    answer.forEach((part, index) =>
+      db.run("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)", [
+        `prt_${id}_reply_${index}`,
+        `msg_${id}_reply`,
+        id,
+        created + 1,
+        created + 2,
+        JSON.stringify(part),
+      ]),
+    )
+  }
+  db.run(
+    "INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated) VALUES ('crd_v1', 'anthropic', 'v1 key', ?, 1, 1, 1)",
+    [JSON.stringify({ type: "key", key: "v1-credential-key" })],
+  )
+  db.run(
+    "INSERT INTO account (id, email, url, access_token, refresh_token, time_created, time_updated) VALUES ('acc_v1', 'user@example.com', 'https://kilo.ai', 'access', 'refresh', 1, 1)",
+  )
+  const insert = db.prepare("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, 'message.part.updated', ?)")
+  const payload = JSON.stringify({ text: "x".repeat(options.eventBytes ?? 1_000) })
+  db.transaction(() => {
+    for (let index = 0; index < (options.events ?? conversationIDs.length); index++)
+      insert.run(`evt_${index}`, conversationIDs[index % conversationIDs.length]!, index, payload)
+  })()
+  return db
+}
+

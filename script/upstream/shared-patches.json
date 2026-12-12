@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 211,
-    "markedLines": 5381,
+    "markedLines": 5383,
     "unmarkedLines": 900,
     "deletedFiles": 0
   },
@@ -860,11 +860,11 @@
     },
     "packages/server/src/options.ts": {
       "rung": 3,
-      "seam": "The server option carries the embedding host's managed reconnect selection to runtime OpenAPI generation; it is absent by default."
+      "seam": "The server option carries the embedding host's managed reconnect selection to runtime OpenAPI generation; it is absent by default. `v1Migration` lets an embedder that converts V1 stores itself turn off the startup V1 conversion; absent keeps it on. Upstream merges `V1Migration.layer` straight into the routes, so no plugin hook or service replacement can stop it."
     },
     "packages/server/src/routes.ts": {
       "rung": 4,
-      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document. Embedded composition also provides the explicit in-process local-account trust (`InProcessLocalAccountPeer`, default false) that network compositions never get; only the routes composition knows whether requests can cross a network boundary."
+      "seam": "The OpenAPI route serves the released contract by default and the generated opt-in contract when selected by the host. Plugin activation is location scoped and cannot choose this global document. Embedded composition also provides the explicit in-process local-account trust (`InProcessLocalAccountPeer`, default false) that network compositions never get; only the routes composition knows whether requests can cross a network boundary. Rung 3 seam: `options.v1Migration === false` leaves out `V1Migration.layer`, which the routes merge directly with no hook or replaceable node; the Kilo host converts Kilo v1 stores with the user's choices instead, and absent keeps upstream's startup conversion."
     },
     "packages/protocol/src/groups/rpc.ts": {
       "rung": 4,

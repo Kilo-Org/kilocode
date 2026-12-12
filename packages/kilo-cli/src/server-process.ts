@@ -115,6 +115,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           port,
           cors: options.cors ?? config.cors,
           managedReconnect: options.managedReconnect,
+          // Kilo: the move to Kilo v2 converts the v1 store with the user's choices (./migration/engine), never upstream's
+          // startup conversion, which converts every session as soon as a server opens the store.
+          v1Migration: false,
           password,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),

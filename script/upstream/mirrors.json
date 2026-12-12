@@ -29,7 +29,8 @@
       "invariants": [
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",
         "The app transform applies upstream's `transform` first and then wraps the result with `RemoteHttp.transform`.",
-        "Upstream modules import from `@opencode/cli/*`; `./remote/http` is Kilo's."
+        "Upstream modules import from `@opencode/cli/*`; `./remote/http` is Kilo's.",
+        "The server always starts with `v1Migration: false`: only the Kilo migration engine (`./migration/engine.ts`) converts a Kilo v1 store, with the user's choices."
       ]
     },
     "packages/cli/src/acp/agent.ts": {
@@ -94,6 +95,18 @@
         "`script/kilocode/npm-tarballs.ts` lists the full platform set that `script/build.ts` builds. Only the read-only producer packs; `script/kilocode/publish-npm.ts` publishes the verified files without repacking.",
         "The launcher exposes only `kilo`, with no `kilo2` or `opencode` alias, and `release-env` is imported before `@opencode/script`.",
         "`script/postinstall.ts` asserts the copy anchor in upstream's `cli/script/postinstall.mjs`. Keep the sandbox helpers and the macOS renderer sidecar next to the launcher executable, copied from the selected platform package."
+      ]
+    },
+    "packages/core/src/database/v1-migration.bun.ts": {
+      "mirror": "packages/kilo-cli/src/migration/engine.ts",
+      "sha": "748971782e4efb69ff97887222444adccbf07b2a",
+      "why": "The move to Kilo v2 converts the v1 store in place with the user's choices, and upstream's `run` loop converts every session, stops the whole run at the first failing session and deletes the event journal in one transaction; none of that has an option. The copy holds only the loop; `transformSession` stays upstream's and is imported.",
+      "invariants": [
+        "Upstream's cursor stays in the `kv` row `migration.v1-v2` with the same shape (`{ phase: \"sessions\", cursor? }`, then `{ phase: \"completed\" }`), and each session's cursor moves in the same transaction as its rows, so a stopped run never converts a session twice.",
+        "Sessions are walked by id, newest first, and each converted session keeps its v1 id; messages go through upstream's `transformSession`, and a re-merge carries over any change to the `session_v2` columns copied, the message rewrite, the `event_sequence` watermark and the directory and project resolution.",
+        "The event journal is deleted before any session, in transactions bounded by time, and only up to the watermark recorded in the first one; the transaction that finds nothing left records `{ phase: \"sessions\" }`.",
+        "Kilo's additions stay: the session choice with whole trees (`MigrationInventory.window`), retry then skip with the skipped sessions in the `kv` row `kilocode.migration.v1-v2`, progress per batch, no v1 workspace id, no hidden or transient text parts, the editor context in the user message metadata, and no clearing of credentials.",
+        "Left out on purpose: the `opencode-next.db` import, the module-wide runtime state, `status()` and `layer`."
       ]
     }
   }
