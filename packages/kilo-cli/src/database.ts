@@ -52,16 +52,23 @@ export async function select(
     await refuseV1Store(env.OPENCODE_DB)
     return env.OPENCODE_DB
   }
-  const shared = env.KILO_DISABLE_CHANNEL_DB === "1" || env.KILO_DISABLE_CHANNEL_DB === "true"
-  // kilo_port(unattributed:core/database:a155cf41e765)
-  const file =
-    shared || release.includes(input.channel)
-      ? path.join(input.data, "kilo.db")
-      : path.join(input.data, `kilo-${safe(input.channel)}.db`)
+  const file = storeFile(env, input)
   const held = await hold(file, input.data)
   if (held) console.error(`kilo: ${held} This run keeps its sessions in memory, so they are gone when it stops.`)
   env.OPENCODE_DB = held ? memory : file
   return env.OPENCODE_DB
+}
+
+/**
+ * The session store file of this build when `KILO_DB` names none: `kilo.db` for the release channels and with
+ * `KILO_DISABLE_CHANNEL_DB`, `kilo-<channel>.db` otherwise. The move to v2 converts this file.
+ */
+export function storeFile(env: Record<string, string | undefined>, input = { data: Global.Path.data, channel }) {
+  const shared = env.KILO_DISABLE_CHANNEL_DB === "1" || env.KILO_DISABLE_CHANNEL_DB === "true"
+  // kilo_port(unattributed:core/database:a155cf41e765)
+  return shared || release.includes(input.channel)
+    ? path.join(input.data, "kilo.db")
+    : path.join(input.data, `kilo-${safe(input.channel)}.db`)
 }
 
 function safe(value: string) {
@@ -70,12 +77,12 @@ function safe(value: string) {
 
 /** Why the server must keep off `file`, or undefined when it may open it. */
 async function hold(file: string, data: string) {
-  const record = path.join(data, KiloMigrationRpc.InstallFile)
-  if (existsSync(record)) {
-    const state = confirmed(record)
+  const install = readInstall(data)
+  if (install.kind !== "missing") {
+    const state = confirmed(install)
     if (state === "open") return undefined
     if (state === "unreadable")
-      return `${record} could not be read, so ${file} stays closed until the file is valid again.`
+      return `${install.file} could not be read, so ${file} stays closed until the file is valid again.`
     return `The move to Kilo v2 has not passed its backup yet, so ${file} stays as it is.`
   }
   if (!existsSync(file)) return undefined
@@ -86,14 +93,16 @@ async function hold(file: string, data: string) {
 
 const decodeInstall = Schema.decodeUnknownOption(Schema.fromJsonString(KiloMigrationRpc.InstallRecord))
 
-/** States after which the backup passed (or was not asked for) and the server may open `kilo.db`. */
-const opened = new Set<KiloMigrationRpc.State>(["not_needed", "restarting", "converting", "cleaning", "done"])
+/** `v2-install.json` in the data directory: missing, present but not a valid record, or the record. */
+export type Install =
+  | { readonly kind: "missing"; readonly file: string }
+  | { readonly kind: "unreadable"; readonly file: string }
+  | { readonly kind: "found"; readonly file: string; readonly record: KiloMigrationRpc.InstallRecord }
 
-/**
- * Whether `v2-install.json` opens the store: the user confirmed the move and any backup passed. A move that failed
- * during the backup left the store as it was, so it stays closed; a record that cannot be read keeps it closed too.
- */
-function confirmed(file: string): "open" | "closed" | "unreadable" {
+/** Reads `v2-install.json` from `data`. It only reads: the store gate and the migration service share it. */
+export function readInstall(data = Global.Path.data): Install {
+  const file = path.join(data, KiloMigrationRpc.InstallFile)
+  if (!existsSync(file)) return { kind: "missing", file }
   const text = (() => {
     try {
       return readFileSync(file, "utf8")
@@ -102,8 +111,20 @@ function confirmed(file: string): "open" | "closed" | "unreadable" {
     }
   })()
   const decoded = text === undefined ? Option.none() : decodeInstall(text)
-  if (Option.isNone(decoded)) return "unreadable"
-  const migration = decoded.value.migration
+  if (Option.isNone(decoded)) return { kind: "unreadable", file }
+  return { kind: "found", file, record: decoded.value }
+}
+
+/** States after which the backup passed (or was not asked for) and the server may open `kilo.db`. */
+const opened = new Set<KiloMigrationRpc.State>(["not_needed", "restarting", "converting", "cleaning", "done"])
+
+/**
+ * Whether `v2-install.json` opens the store: the user confirmed the move and any backup passed. A move that failed
+ * during the backup left the store as it was, so it stays closed; a record that cannot be read keeps it closed too.
+ */
+function confirmed(install: Exclude<Install, { kind: "missing" }>): "open" | "closed" | "unreadable" {
+  if (install.kind === "unreadable") return "unreadable"
+  const migration = install.record.migration
   if (opened.has(migration.state)) return "open"
   if (migration.state === "failed" && migration.error && opened.has(migration.error.during)) return "open"
   return "closed"

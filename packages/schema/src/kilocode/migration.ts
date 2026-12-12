@@ -83,7 +83,9 @@ export type Choices = typeof Choices.Type
 
 const Sessions = Schema.Struct({
   count: Count,
+  /** When the oldest session was created. */
   oldest: optional(Time),
+  /** When the most recently used session was last updated. */
   newest: optional(Time),
   /** Bytes of the session rows, messages and parts that would move. The v1 event journal is not counted: it never moves. */
   bytes: Count,

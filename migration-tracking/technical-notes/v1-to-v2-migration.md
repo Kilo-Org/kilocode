@@ -1,7 +1,8 @@
 # Design: moving a Kilo v1 install to v2
 
 Status: design (Plan step 3 of the "Kilo Clients V2 Migration" workbook). The contract is in
-[`packages/schema/src/kilocode/migration.ts`](../../packages/schema/src/kilocode/migration.ts); nothing serves it yet.
+[`packages/schema/src/kilocode/migration.ts`](../../packages/schema/src/kilocode/migration.ts). Since step 7 the server
+serves `inspect` and `status` (see "What `inspect` and `status` read"); `start`, `resume` and `report` come with step 10.
 Steps 5 and 7 to 10 build the server side, steps 11 to 13 and 16 the clients, step 14 (lane v1) the check in v1 apps,
 steps 18 and 19 the asset list and the cleanup. The decisions this note applies were made by the user and are recorded
 on the workbook's Decisions page; this note does not reopen them.
@@ -59,6 +60,34 @@ refresh their session lists).
   opt-out for them. `start` confirms the move: it writes `v2-install.json` and returns at once while the server works
   in the background.
 - Clients label items and errors from the ids, in their own `kilo-i18n` copy. The server sends no UI text.
+
+### What `inspect` and `status` read (step 7)
+
+The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, given to the plugin
+(`packages/kilo-plugin/src/migration.ts`) as `KiloMigration.Service`. It writes no file and keeps no state of its own:
+
+- **State.** `v2-install.json` decides when it exists (`KiloDatabase.readInstall`, shared with the store gate); a record
+  that cannot be decoded fails the call with `install_record_unreadable` instead of guessing. Without a record, the
+  machine is `not_needed` when the session store is missing or holds `session_v2`, and `pending` otherwise. The store is
+  the one this build opens (`KiloDatabase.storeFile`: `kilo.db`, or `kilo-<channel>.db` for a channel build without
+  `KILO_DISABLE_CHANNEL_DB`). Like the gate, it fails closed: a store it cannot read counts as v1 data.
+- **Sessions.** One read-only connection (`openReadonly`), one read transaction across the whole scan, 25 sessions per
+  query, yielding to the event loop between queries. Per session it adds the stored bytes of every column of its
+  `session` row, its `message` rows and its `part` rows (indexed by `session_id`). It never names `event` or
+  `event_sequence`. `oldest` is the earliest creation, `newest` the latest update. The scan is cached per version of the
+  store (size and mtime of the store and its WAL), so the welcome screens can ask for several windows cheaply.
+- **Window.** `since` picks the sessions updated at or after it, with the whole tree each belongs to, the same rule as
+  `import v1 --since`.
+- **Items.** `sessions` (convert), `settings` (`kilo.json`, `kilo.jsonc` in the global config folder; carry) and
+  `skills` (`SKILL.md` files and flat `*.md` files under `skill/` and `skills/`; carry), each only when found. Step 18
+  adds the rest of the list.
+- **Backup.** The default folder `<XDG data home>/kilo-legacy-v1`, and the bytes of what the backup copies: the store
+  and its WAL, `auth.json`, `mcp-auth.json`, `memory/`, `plans/`, `storage/`, the prompt history and stash, and the
+  global config folder. Kilo Desktop's config folder is added by step 8.
+- **After confirmation** (any state but `pending`), `inspect` returns the state, the backup folder from the record and
+  the free space, with no sessions or items: the move then works from the choices in `v2-install.json`.
+- Until step 10, `start` answers `not_needed` on a machine without v1 data and `failed` (`unavailable`) otherwise;
+  `resume` answers `not_resumable` and `report` `not_ready`.
 
 ## States
 
@@ -219,7 +248,7 @@ which works offline and without any Kilo app (step 8).
 - the engine runs as a background fiber, one session per transaction, and yields between sessions;
 - the event journal is cleared in batches of a bounded number of rows, each in its own transaction;
 - scans that touch many rows (the inventory's byte counts, the backup's copy) run in a worker or in bounded chunks
-  (step 7 and 8 choose);
+  (the inventory uses chunks of 25 sessions, step 7; step 8 chooses for the backup);
 - nothing reads the `data` column of `event` in bulk: such a query used all the memory of a test machine. Counts use
   the indexes; the event journal is never sized row by row;
 - `inspect` opens `kilo.db` read-only. v1 apps may still be running at that point, so it reads a consistent snapshot
@@ -228,7 +257,9 @@ which works offline and without any Kilo app (step 8).
 ## Safety rules for every later step
 
 - Before confirmation, nothing writes `kilo.db`, `auth.json` or any other v1 file (test: byte-identical, including
-  after "not ready").
+  after "not ready"). One exception is SQLite's own: when the store has a `-wal` file, the first reader rebuilds the
+  `-shm` index beside it (the store gate at every start does). The `-shm` holds no data and SQLite rebuilds it from the
+  `-wal`; `kilo.db` and the `-wal` stay byte for byte.
 - Before the restart onto `kilo.db`, the server checks that no v1 process still has `kilo.db` open and refuses with
   `v1_running` (the process names) until the user quits them. A v1 app that was already running when
   `v2-install.json` appeared does not stop by itself; it only checks at start.
