@@ -218,7 +218,7 @@ Generate a fresh `code_verifier` of 43 to 128 characters from `[A-Za-z0-9._~-]` 
 
 ### What the user sees
 
-After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL, the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. A later request with the same client, organization, and scopes completes without showing the page again.
+After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL, the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. For self-service CIMD clients, a later request with the same client, organization, and scopes completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
 
 The organization picker preselects the organization of the user's most recent active consent for your app. The `org` parameter only decides the preselection when the account holds no active organization consent for your app, and the user can always change the selection. Treat `org` as a hint, not as a binding request. When your app needs a specific organization, read the issued token's `org` claim.
 
@@ -603,7 +603,7 @@ Content-Type: application/x-www-form-urlencoded
 
 Send `client_id` and `token` (the refresh token). Revoking a refresh token ends the whole grant family. A successful call answers `200` with an empty body. Passing a JWT access token answers `400 unsupported_token_type`.
 
-`/revoke` leaves the remembered consent row active, so reconnecting the same client, organization, and scopes does not prompt again. Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
+`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, and scopes does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
 
 To check a refresh token, send `client_id` and `token` to `POST https://uts.kiloapps.io/introspect`. An active token answers `200` with `"active": true`. An unknown, revoked, or expired token, and any access token, answers `{"active":false}`.
 
