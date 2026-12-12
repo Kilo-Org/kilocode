@@ -1291,14 +1291,14 @@ export namespace BackgroundProcess {
 
   export async function restart(
     id: ID,
-    opts?: Launch & { expected: Pick<Info, "command" | "cwd" | "sessionID" | "lifetime"> },
+    opts?: Launch & { expected?: Pick<Info, "command" | "cwd" | "sessionID" | "lifetime"> },
   ) {
     const current = await state()
     if (!find(current, id)) await adopt(current)
     const active = find(current, id)
     if (!active) return
     const input = active.start
-    if (opts) {
+    if (opts?.expected) {
       if (
         input.command !== opts.expected.command ||
         input.cwd !== opts.expected.cwd ||

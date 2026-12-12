@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Agent } from "@/agent/agent"
+import { Config } from "@/config/config"
 import { BackgroundProcess } from "@/kilocode/background-process"
 import { BackgroundProcessTool } from "@/kilocode/tool/background-process"
 import { MessageID, SessionID } from "@/session/schema"
@@ -95,7 +96,13 @@ const truncate = Truncate.Service.of({
 function build() {
   return Effect.gen(function* () {
     const info = yield* BackgroundProcessTool.pipe(
-      Effect.provide(Layer.mergeAll(Layer.succeed(Agent.Service, agents), Layer.succeed(Truncate.Service, truncate))),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(Agent.Service, agents),
+          Layer.succeed(Truncate.Service, truncate),
+          Layer.mock(Config.Service, { get: () => Effect.succeed({}) }),
+        ),
+      ),
     )
     return yield* info.init()
   })

@@ -1,4 +1,6 @@
 import { BackgroundProcess } from "@/kilocode/background-process"
+import { Config } from "@/config/config"
+import { Shell } from "@opencode-ai/core/shell"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { SessionID } from "@/session/schema"
 import { Effect } from "effect"
@@ -8,6 +10,7 @@ const missing = () => new HttpApiError.NotFound({})
 
 export const backgroundProcessHandlers = HttpApiBuilder.group(InstanceHttpApi, "background-process", (handlers) =>
   Effect.gen(function* () {
+    const config = yield* Config.Service
     const list = Effect.fn("BackgroundProcessHttpApi.list")(function* () {
       return yield* Effect.promise(() => BackgroundProcess.list())
     })
@@ -39,7 +42,8 @@ export const backgroundProcessHandlers = HttpApiBuilder.group(InstanceHttpApi, "
     const restart = Effect.fn("BackgroundProcessHttpApi.restart")(function* (ctx: {
       params: { processID: BackgroundProcess.ID }
     }) {
-      const info = yield* Effect.promise(() => BackgroundProcess.restart(ctx.params.processID))
+      const shell = Shell.acceptable((yield* config.get()).shell)
+      const info = yield* Effect.promise(() => BackgroundProcess.restart(ctx.params.processID, { shell }))
       if (!info) return yield* missing()
       return info
     })

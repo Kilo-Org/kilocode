@@ -18,6 +18,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import iconv from "iconv-lite"
 import { Agent } from "@/agent/agent"
+import { Config } from "@/config/config"
 import { Bus } from "@/bus"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Format } from "@/format"
@@ -46,6 +47,7 @@ const runner: MutationRunner = (profile, request) =>
 const it = testEffect(
   Layer.mergeAll(
     AppNodeBuilder.build(Agent.node),
+    AppNodeBuilder.build(Config.node),
     AppNodeBuilder.build(FSUtil.node),
     AppNodeBuilder.build(AppProcess.node),
     AppNodeBuilder.build(CrossSpawnSpawner.node),

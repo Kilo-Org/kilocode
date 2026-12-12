@@ -1,5 +1,6 @@
 import { BackgroundProcess } from "@/kilocode/background-process"
 import { Tool } from "@/tool/tool"
+import { Config } from "@/config/config"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Shell } from "@opencode-ai/core/shell"
 import { classifyShell } from "@/tool/shell"
@@ -227,10 +228,11 @@ function monitor(params: Params, ctx: Tool.Context<Meta>, info: BackgroundProces
 const authorize = Effect.fn("BackgroundProcessTool.authorize")(function* (
   ctx: Tool.Context,
   input: { command: string; cwd: string; description?: string },
+  config: Config.Interface,
   restart = false,
 ) {
   const inst = yield* InstanceState.context
-  const shell = Shell.acceptable()
+  const shell = Shell.acceptable((yield* config.get()).shell)
   const scan = yield* classifyShell(input.command, shell)
   const glob = (dir: string) => {
     const pattern = path.join(dir, "*")
@@ -285,90 +287,93 @@ const authorize = Effect.fn("BackgroundProcessTool.authorize")(function* (
   return { shell, recheck: recheck && (() => Effect.runPromiseWith(context)(recheck, { signal: ctx.abort })) }
 })
 
-export const BackgroundProcessTool = Tool.define<typeof Params, Meta, never, "background_process">(
+export const BackgroundProcessTool = Tool.define<typeof Params, Meta, Config.Service, "background_process">(
   "background_process",
-  Effect.succeed({
-    description: DESCRIPTION,
-    parameters: Params,
-    execute: (params, ctx) =>
-      Effect.gen(function* () {
-        if (params.action === "list") {
-          const list = yield* Effect.promise(() => BackgroundProcess.list({ sessionID: ctx.sessionID }))
-          return {
-            title: "Background processes",
-            output: list.length
-              ? list.map(format).join("\n\n")
-              : "No background processes are available for this session.",
-            metadata: { count: list.length },
-          }
-        }
-
-        if (
-          (params.action === "start" || params.action === "monitor" || params.action === "restart") &&
-          (yield* sandboxed)
-        ) {
-          return invalid(params.action, "Background processes are unavailable while the sandbox is enabled")
-        }
-
-        if (params.action !== "start" && params.action !== "monitor") {
-          const id = params.id
-          if (!id) return invalid(params.action, "Missing id")
-          const found = yield* Effect.promise(() => BackgroundProcess.get(id))
-          if (!found || (found.sessionID !== ctx.sessionID && found.lifetime !== "persistent")) return missing(id)
-          if (params.action === "logs") {
-            const logs = yield* Effect.promise(() => BackgroundProcess.logs(id))
-            if (!logs) return missing(id)
+  Effect.gen(function* () {
+    const config = yield* Config.Service
+    return {
+      description: DESCRIPTION,
+      parameters: Params,
+      execute: (params: Params, ctx: Tool.Context<Meta>) =>
+        Effect.gen(function* () {
+          if (params.action === "list") {
+            const list = yield* Effect.promise(() => BackgroundProcess.list({ sessionID: ctx.sessionID }))
             return {
-              title: `Logs: ${title(found)}`,
-              output: logs.output || "(no output)",
-              metadata: { processID: found.id, status: found.status },
+              title: "Background processes",
+              output: list.length
+                ? list.map(format).join("\n\n")
+                : "No background processes are available for this session.",
+              metadata: { count: list.length },
             }
           }
-          const opts = params.action === "restart" ? yield* authorize(ctx, found, true) : undefined
-          const info = opts
-            ? yield* Effect.promise(() => BackgroundProcess.restart(id, { ...opts, expected: found }))
-            : params.action === "stop"
-              ? yield* Effect.promise(() => BackgroundProcess.stop(id))
-              : found
-          if (!info) return missing(id)
+
+          if (
+            (params.action === "start" || params.action === "monitor" || params.action === "restart") &&
+            (yield* sandboxed)
+          ) {
+            return invalid(params.action, "Background processes are unavailable while the sandbox is enabled")
+          }
+
+          if (params.action !== "start" && params.action !== "monitor") {
+            const id = params.id
+            if (!id) return invalid(params.action, "Missing id")
+            const found = yield* Effect.promise(() => BackgroundProcess.get(id))
+            if (!found || (found.sessionID !== ctx.sessionID && found.lifetime !== "persistent")) return missing(id)
+            if (params.action === "logs") {
+              const logs = yield* Effect.promise(() => BackgroundProcess.logs(id))
+              if (!logs) return missing(id)
+              return {
+                title: `Logs: ${title(found)}`,
+                output: logs.output || "(no output)",
+                metadata: { processID: found.id, status: found.status },
+              }
+            }
+            const opts = params.action === "restart" ? yield* authorize(ctx, found, config, true) : undefined
+            const info = opts
+              ? yield* Effect.promise(() => BackgroundProcess.restart(id, { ...opts, expected: found }))
+              : params.action === "stop"
+                ? yield* Effect.promise(() => BackgroundProcess.stop(id))
+                : found
+            if (!info) return missing(id)
+            return {
+              title: `${params.action}: ${title(info)}`,
+              output: format(info),
+              metadata: { processID: info.id, status: info.status },
+            }
+          }
+
+          const command = params.command?.trim()
+          if (!command) return invalid(params.action, "Missing command")
+          const parent = params.inherit ? KiloSession.resolveParent(ctx.sessionID) : undefined
+          const parentID = parent ? SessionID.make(parent) : undefined
+          if (params.inherit && !parentID) return invalid(params.action, "inherit requires a subagent session")
+          const err = pattern(params.ready)
+          if (err) return invalid(params.action, err)
+          const inst = yield* InstanceState.context
+          const cwd = path.resolve(inst.directory, params.workdir ?? inst.directory)
+          const opts = yield* authorize(ctx, { command, cwd, description: params.description }, config)
+
+          const info = yield* Effect.promise(() =>
+            BackgroundProcess.start(
+              {
+                sessionID: ctx.sessionID,
+                command,
+                cwd,
+                description: params.description,
+                ready: params.ready,
+                lifetime: params.persistent ? "persistent" : params.inherit ? "parent" : "session",
+                parentID,
+              },
+              opts,
+            ),
+          )
+          if (params.action === "monitor") return yield* monitor(params, ctx, info)
           return {
-            title: `${params.action}: ${title(info)}`,
+            title: `Started: ${title(info)}`,
             output: format(info),
             metadata: { processID: info.id, status: info.status },
           }
-        }
-
-        const command = params.command?.trim()
-        if (!command) return invalid(params.action, "Missing command")
-        const parent = params.inherit ? KiloSession.resolveParent(ctx.sessionID) : undefined
-        const parentID = parent ? SessionID.make(parent) : undefined
-        if (params.inherit && !parentID) return invalid(params.action, "inherit requires a subagent session")
-        const err = pattern(params.ready)
-        if (err) return invalid(params.action, err)
-        const inst = yield* InstanceState.context
-        const cwd = path.resolve(inst.directory, params.workdir ?? inst.directory)
-        const opts = yield* authorize(ctx, { command, cwd, description: params.description })
-
-        const info = yield* Effect.promise(() =>
-          BackgroundProcess.start(
-            {
-              sessionID: ctx.sessionID,
-              command,
-              cwd,
-              description: params.description,
-              ready: params.ready,
-              lifetime: params.persistent ? "persistent" : params.inherit ? "parent" : "session",
-              parentID,
-            },
-            opts,
-          ),
-        )
-        if (params.action === "monitor") return yield* monitor(params, ctx, info)
-        return {
-          title: `Started: ${title(info)}`,
-          output: format(info),
-          metadata: { processID: info.id, status: info.status },
-        }
-      }),
+        }),
+    }
   }),
 )
