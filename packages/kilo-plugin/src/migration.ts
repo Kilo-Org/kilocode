@@ -2,7 +2,7 @@ export * as KiloMigration from "./migration"
 
 import { define } from "@opencode/plugin/effect/plugin"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
-import { Context, Effect, type Scope } from "effect"
+import { Context, Effect, type Scope, Stream } from "effect"
 
 // The `kilocode.migration` RPC: the machine-wide move of a Kilo v1 install into Kilo v2. The host gives every server
 // one process-global service (packages/kilo-cli/src/migration); any Location reaches it and gets the same answer.
@@ -17,6 +17,8 @@ interface Interface {
   /** What v1 data the machine has; read-only. With `since`, also the sessions of that window. */
   readonly inspect: (input: { readonly since?: string }) => Effect.Effect<KiloMigrationRpc.Inventory, Failure>
   readonly status: () => Effect.Effect<KiloMigrationRpc.Status, Failure>
+  /** Every status change this server makes, such as backup progress; the plugin forwards them as `status` events. */
+  readonly changes: Stream.Stream<KiloMigrationRpc.Status>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@kilocode/Migration") {}
@@ -25,7 +27,7 @@ export const plugin = define<Service | Scope.Scope>({
   id: "kilocode.migration",
   effect: Effect.fn(function* (ctx) {
     const migration = yield* Service
-    yield* ctx.rpc
+    const registration = yield* ctx.rpc
       .register(KiloMigrationRpc.Definition, {
         inspect: (input, context) =>
           migration.inspect(input).pipe(Effect.mapError((error) => context.error("failed", error.message, error))),
@@ -50,6 +52,10 @@ export const plugin = define<Service | Scope.Scope>({
           Effect.fail(context.error("not_ready", "No move to Kilo v2 has finished on this machine.")),
       })
       .pipe(Effect.orDie)
+    yield* migration.changes.pipe(
+      Stream.runForEach((status) => registration.events.emit("status", status).pipe(Effect.ignore)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
   }),
 })
 

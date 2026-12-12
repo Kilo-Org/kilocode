@@ -223,6 +223,43 @@ sets it off. It is added with the code that needs it (step 9), with its `shared-
   `v2-install.json` makes v1 apps work again. From `restarting` on, `kilo.db` is being converted, and only the backup
   brings v1 back.
 
+## The backup (step 8)
+
+`MigrationBackup.run` (`packages/kilo-cli/src/migration/backup.ts`) builds the backup; `Migration.make(...).backup()`
+runs it for a move in `backing_up` and keeps `v2-install.json` current (folder, `running`, byte progress about once a
+second, then `passed` with files, bytes and time, or `failed` during `backing_up`, resumable). Each record change is
+published as a `status` event, which the plugin forwards. `start` (step 10) calls it.
+
+| In `<XDG data home>/kilo-legacy-v1` | From |
+|---|---|
+| `data/kilo.db.tar.gz` | the session store and its `-wal`, as files, event journal included |
+| `data/auth.json`, `mcp-auth.json`, `memory/`, `plans/`, `storage/` | the Kilo data folder |
+| `state/prompt-history.jsonl`, `prompt-stash.jsonl` | the Kilo state folder |
+| `config/` | the global config folder, whole |
+| `desktop/<channel>/` | each Kilo Desktop channel's `plugins/kilo.core/agent/runtime/config/kilo` in Electron's app data folder |
+| `README.txt` | restore steps with this machine's paths, no Kilo app needed |
+| `backup.json` | every file with its size and SHA-256; written last |
+
+- **Gzip, not zstd.** Bun has zstd, but the stock `tar` on macOS can't unpack zstd without a separate `zstd` program, and
+  the restore must work with what the machine ships. Every macOS, Linux and Windows 10+ `tar` unpacks `tar -xzf`. Each
+  entry has a pax header with its exact size, because ustar sizes stop at 8 GiB.
+- **Only complete under its final name.** The backup is built in `<folder>.partial` and renamed into place after the
+  check. A stopped backup leaves the partial folder; the next run deletes it and starts again. A complete folder under
+  the recorded name is this move's (a run stopped between the rename and the record) and is taken as it is. A new move
+  picks a folder that doesn't exist (`kilo-legacy-v1`, then `-2`, ...), so an earlier move's backup is never reused, and
+  a folder in the way fails with `backup_folder_exists` without touching it.
+- **Checked against the store.** The store and its `-wal` are hashed while the archive is written, the archive is read
+  back and every entry's SHA-256 compared, and the files' size, change times and inode must be the same before and
+  after; otherwise `backup_mismatch`. Plain copies are hashed on both sides.
+- **Nobody else writing.** Before it starts, `lsof` (Linux falls back to `/proc`) must find no other process with the
+  store or its `-wal` open, else `v1_running` with the process names. Windows has no such tool; the comparison above
+  still catches a writer during the copy.
+- **Space.** It needs half the store, the plain copies and 1 GiB headroom free next to the folder
+  (`insufficient_space` with `required` and `available`); a disk that fills anyway ends the same way, with the partial
+  folder removed.
+- **One at a time.** `migration.lock` in the data folder (a dead owner's lock is taken over), plus a guard in the process.
+- Measured on a synthetic 300 MB store: 4.2 s for the copy and the check, 91 MB on disk.
+
 ## Restore instructions
 
 The v1 message links to <https://kilo.ai/docs/getting-started/restore-v1> and shows the backup folder recorded in
@@ -273,7 +310,7 @@ which works offline and without any Kilo app (step 8).
 | 4 | `KILO_CONFIG_DIR` as an extra layer; `KILO_DB` guarded as above |
 | 5 | v2 in `kilo`/`kilo.db`; the store selection table |
 | 7 | the service, `inspect`, `status`, the plugin |
-| 8 | the backup and its README |
+| 8 | the backup and its README (see "The backup") |
 | 9 | the engine mirror and the boot option seam |
 | 10 | `start`, `resume`, `report`, the restart, the background run, events, the install record updates |
 | 18 | the full item list behind `Inventory.items` and `Report.items` |

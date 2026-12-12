@@ -15,74 +15,15 @@ import { KiloDatabase } from "../src/database"
 import { KiloHost } from "../src/host"
 import { Migration } from "../src/migration"
 import { loadPlugins } from "./lib/plugins"
+import { cleanup, closeAll, day, machine, now, v1Store } from "./lib/v1-machine"
 
 const dirs: string[] = []
-const open: SQLite[] = []
 afterEach(async () => {
-  for (const db of open.splice(0)) db.close()
+  await cleanup()
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
 const shared = { KILO_DISABLE_CHANNEL_DB: "1" }
-const day = 86_400_000
-const now = Date.UTC(2026, 11, 12)
-
-/** A machine's Kilo folders in a temporary directory: `<root>/data/kilo`, `<root>/config/kilo`, `<root>/state/kilo`. */
-async function machine() {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-migration-")))
-  dirs.push(root)
-  const paths = {
-    data: path.join(root, "data", "kilo"),
-    config: path.join(root, "config", "kilo"),
-    state: path.join(root, "state", "kilo"),
-  }
-  await Promise.all(Object.values(paths).map((dir) => mkdir(dir, { recursive: true })))
-  return { root, paths, store: path.join(paths.data, "kilo.db") }
-}
-
-/**
- * A Kilo v1 store with a session tree: a recent session with an old child and a recent grandchild, a recent child of an
- * old parent, and an old session no recent session reaches. Each session has a message and a part, and the event
- * journal holds a large row for each session, as a real v1 store does. The writer stays open in WAL mode.
- */
-async function v1Store(file: string) {
-  const db = new SQLite(file)
-  open.push(db)
-  db.run("PRAGMA journal_mode = WAL")
-  db.run("PRAGMA wal_autocheckpoint = 0")
-  db.exec(await Bun.file(path.join(import.meta.dir, "fixture", "kilo-v1-schema.sql")).text())
-  db.run("INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('prj', '/', 1, 2, '[]')")
-  const sessions = [
-    ["ses_old_root", null, now - 90 * day, now - 40 * day],
-    ["ses_unrelated", null, now - 60 * day, now - 30 * day],
-    ["ses_recent", null, now - 10 * day, now],
-    ["ses_child_of_old", "ses_old_root", now - 50 * day, now],
-    ["ses_child_of_recent", "ses_recent", now - 25 * day, now - 20 * day],
-    ["ses_grandchild", "ses_child_of_recent", now - 2 * day, now],
-  ] as const
-  for (const [id, parent, created, updated] of sessions) {
-    db.run(
-      "INSERT INTO session (id, project_id, parent_id, slug, directory, path, title, version, time_created, time_updated) VALUES (?, 'prj', ?, ?, '/', '', ?, '7.0.0', ?, ?)",
-      [id, parent, id, `Title ${id}`, created, updated],
-    )
-    db.run("INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, 1, 2, ?)", [
-      `msg_${id}`,
-      id,
-      JSON.stringify({ role: "user" }),
-    ])
-    db.run("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, 1, 2, ?)", [
-      `prt_${id}`,
-      `msg_${id}`,
-      id,
-      JSON.stringify({ type: "text", text: `hello from ${id}` }),
-    ])
-    db.run(
-      "INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, 0, 'message.part.updated', ?)",
-      [`evt_${id}`, id, JSON.stringify({ text: "x".repeat(1_000_000) })],
-    )
-  }
-  return db
-}
 
 const sha = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex")
 
@@ -280,7 +221,7 @@ test("kilocode.migration answers through the Kilo host for any Location", async 
             await expect(rpc.report({}, here)).rejects.toMatchObject({ type: "not_ready" })
             expect(existsSync(path.join(Global.Path.data, KiloMigrationRpc.InstallFile))).toBe(false)
 
-            for (const db of open.splice(0)) db.close()
+            closeAll()
             for (const suffix of ["", "-wal", "-shm"]) await rm(`${store}${suffix}`, { force: true })
             expect(await rpc.status({}, there)).toEqual({ state: "not_needed" })
             await expect(
@@ -291,7 +232,7 @@ test("kilocode.migration answers through the Kilo host for any Location", async 
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
     )
   } finally {
-    for (const db of open.splice(0)) db.close()
+    closeAll()
     for (const suffix of ["", "-wal", "-shm"]) await rm(`${store}${suffix}`, { force: true })
   }
 }, 60_000)

@@ -12,11 +12,14 @@ import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Global } from "@opencode/util/global"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, PubSub, Stream } from "effect"
 import { existsSync, statSync } from "node:fs"
+import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../database"
+import { MigrationFailure } from "./failure"
 import type { MigrationInventory } from "./inventory"
+import { MigrationRecord } from "./record"
 
 export type Paths = {
   /** The Kilo data folder, `~/.local/share/kilo`: the session store, `v2-install.json` and v1's data files. */
@@ -25,35 +28,8 @@ export type Paths = {
   readonly config: string
   /** The Kilo state folder, `~/.local/state/kilo`: the TUI prompt history and stash. */
   readonly state: string
-}
-
-/** The default backup folder, `<XDG data home>/kilo-legacy-v1`, beside the Kilo data folder. */
-export function backupFolder(data: string) {
-  return path.join(path.dirname(data), "kilo-legacy-v1")
-}
-
-/**
- * What the backup copies (Decisions, 2026-12-11): the session store with its WAL, v1's credentials, memory, plans and
- * storage, the TUI prompt history and stash, and the whole global config folder.
- */
-function backupSources(paths: Paths, store: string) {
-  return [
-    store,
-    `${store}-wal`,
-    ...["auth.json", "mcp-auth.json", "memory", "plans", "storage"].map((name) => path.join(paths.data, name)),
-    ...["prompt-history.jsonl", "prompt-stash.jsonl"].map((name) => path.join(paths.state, name)),
-    paths.config,
-  ]
-}
-
-/** A failure the RPC reports as `failed`, with a stable code clients can label. */
-class Failure extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message)
-  }
+  /** The home folder, where Kilo Desktop keeps its app data; the user's home unless set. */
+  readonly home?: string
 }
 
 type Machine =
@@ -64,15 +40,21 @@ type Machine =
  * The service for one set of folders. `env` picks the session store the way the host does (`KILO_DISABLE_CHANNEL_DB`),
  * so the service looks at the store this server would open.
  */
-export function make(paths: Paths, env: Record<string, string | undefined> = process.env) {
+export function make(
+  paths: Paths,
+  env: Record<string, string | undefined> = process.env,
+  publish: (status: KiloMigrationRpc.Status) => void = () => {},
+) {
   const store = KiloDatabase.storeFile(env, { data: paths.data, channel: KiloDatabase.channel })
   const scans = { key: "", sessions: Promise.resolve<MigrationInventory.Session[]>([]) }
+  // The file lock below tells processes apart; this tells two runs in this process apart.
+  const running = { backup: false }
 
   /** Where the machine stands. A `v2-install.json` that cannot be read fails, as the store gate keeps the store closed. */
   async function machine(): Promise<Machine> {
     const install = KiloDatabase.readInstall(paths.data)
     if (install.kind === "unreadable")
-      throw new Failure(
+      throw new MigrationFailure(
         "install_record_unreadable",
         `${install.file} is not a valid Kilo v2 install record, so the state of the move is unknown.`,
       )
@@ -117,8 +99,8 @@ export function make(paths: Paths, env: Record<string, string | undefined> = pro
 
   async function inspect(input: { readonly since?: string }): Promise<KiloMigrationRpc.Inventory> {
     const since = input.since === undefined ? undefined : Date.parse(input.since)
-    if (since !== undefined && Number.isNaN(since)) throw new Failure("invalid_since", `${input.since} is not a date.`)
-    const { MigrationInventory } = await import("./inventory")
+    if (since !== undefined && Number.isNaN(since)) throw new MigrationFailure("invalid_since", `${input.since} is not a date.`)
+    const [{ MigrationInventory }, { MigrationBackup }] = await Promise.all([import("./inventory"), import("./backup")])
     const current = await machine()
     const freeBytes = await MigrationInventory.free(paths.data)
     const backup = "record" in current ? current.record.migration.backup?.path : undefined
@@ -129,7 +111,7 @@ export function make(paths: Paths, env: Record<string, string | undefined> = pro
         state: current.state,
         sessions: { count: 0, bytes: 0 },
         items: [],
-        backup: { path: backup ?? backupFolder(paths.data), bytes: 0 },
+        backup: { path: backup ?? MigrationBackup.target(paths.data), bytes: 0 },
         freeBytes,
       }
     const all = await sessions()
@@ -137,7 +119,11 @@ export function make(paths: Paths, env: Record<string, string | undefined> = pro
     const [settings, skills, copied] = await Promise.all([
       Promise.all(KiloConfigFiles.names.map((name) => MigrationInventory.size(path.join(paths.config, name)))),
       MigrationInventory.skills(paths.config),
-      Promise.all(backupSources(paths, store).map(MigrationInventory.size)),
+      Promise.all(
+        [...MigrationBackup.storeFiles(store), ...MigrationBackup.sources(paths, env, paths.home).map((source) => source.from)].map(
+          MigrationInventory.size,
+        ),
+      ),
     ])
     const settingsSize = total(settings)
     const items: KiloMigrationRpc.Item[] = [
@@ -156,12 +142,110 @@ export function make(paths: Paths, env: Record<string, string | undefined> = pro
       sessions: summary,
       selected: since === undefined ? undefined : MigrationInventory.summarize(MigrationInventory.window(all, since)),
       items,
-      backup: { path: backupFolder(paths.data), bytes: total(copied).bytes },
+      backup: { path: MigrationBackup.target(paths.data), bytes: total(copied).bytes },
       freeBytes,
     }
   }
 
-  return { store, status, inspect }
+  /**
+   * Runs the backup of a move the user confirmed with a backup (state `backing_up`), records its folder, progress and
+   * result in `v2-install.json`, and publishes each change as a status. A failure leaves the move `failed` during
+   * `backing_up`, resumable. The store gate keeps the store closed in both states, so servers stay in memory throughout.
+   */
+  async function backup(): Promise<KiloMigrationRpc.Backup> {
+    const install = KiloDatabase.readInstall(paths.data)
+    if (install.kind !== "found" || install.record.migration.state !== "backing_up")
+      throw new MigrationFailure("not_backing_up", "The move to Kilo v2 is not at its backup step.")
+    if (running.backup) throw new MigrationFailure("busy", "The backup is already running in this process.")
+    const { MigrationBackup } = await import("./backup")
+    const folder = install.record.migration.backup?.path ?? MigrationBackup.target(paths.data)
+    running.backup = true
+    const release = await lock(paths.data).catch((error) => {
+      running.backup = false
+      throw error
+    })
+    const writes = { chain: Promise.resolve(), last: 0 }
+    // Record writes run one after another, in the order they were asked for.
+    const record = (change: Parameters<typeof MigrationRecord.update>[1]) => {
+      writes.chain = writes.chain
+        .then(() => MigrationRecord.update(paths.data, change))
+        .then(async () => publish(await status()))
+      return writes.chain
+    }
+    try {
+      await record((migration) => ({ ...migration, backup: { path: folder, state: "running" }, error: undefined }))
+      const result = await MigrationBackup.run({
+        paths,
+        store,
+        target: folder,
+        env,
+        home: paths.home,
+        progress: (done, total) => {
+          if (Date.now() - writes.last < PROGRESS_INTERVAL) return
+          writes.last = Date.now()
+          void record((migration) => ({ ...migration, progress: { unit: "bytes", done, total } }))
+        },
+      })
+      const passed: KiloMigrationRpc.Backup = {
+        path: result.path,
+        state: "passed",
+        files: result.files,
+        bytes: result.bytes,
+        completedAt: new Date().toISOString(),
+      }
+      await record((migration) => ({ ...migration, backup: passed, progress: undefined }))
+      return passed
+    } catch (error) {
+      const failed = failure(error)
+      await record((migration) => ({
+        ...migration,
+        state: "failed",
+        backup: { path: folder, state: "failed" },
+        progress: undefined,
+        error: { code: failed.code, message: failed.message, during: "backing_up", resumable: true },
+      })).catch(() => {})
+      throw error
+    } finally {
+      await writes.chain.catch(() => {})
+      await release()
+      running.backup = false
+    }
+  }
+
+  return { store, status, inspect, backup }
+}
+
+/** How often the backup records its progress, in milliseconds. */
+const PROGRESS_INTERVAL = 1_000
+
+/**
+ * Takes the machine-wide lock of the move: `migration.lock` in the shared data folder, so every server process on the
+ * machine sees it (Kilo Desktop gives its server its own state folder). A lock whose process is gone is taken over.
+ */
+async function lock(data: string) {
+  const file = path.join(data, "migration.lock")
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await writeFile(file, String(process.pid), { flag: "wx", mode: 0o600 })
+      return () => rm(file, { force: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    }
+    const owner = Number(await readFile(file, "utf8").catch(() => ""))
+    if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner))
+      throw new MigrationFailure("busy", `Kilo process ${owner} is already running the move to Kilo v2.`)
+    await rm(file, { force: true })
+  }
+  throw new MigrationFailure("busy", `Could not take ${file}.`)
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM"
+  }
 }
 
 function total(sizes: readonly MigrationInventory.Size[]) {
@@ -185,7 +269,7 @@ function fingerprint(store: string) {
 }
 
 function failure(error: unknown): KiloMigration.Failure {
-  if (error instanceof Failure) return { code: error.code, message: error.message }
+  if (error instanceof MigrationFailure) return { code: error.code, message: error.message }
   return { code: "failed", message: error instanceof Error ? error.message : String(error) }
 }
 
@@ -193,10 +277,14 @@ export const layer = Layer.effect(
   KiloMigration.Service,
   Effect.gen(function* () {
     const global = yield* Global.Service
-    const service = make({ data: global.data, config: global.config, state: global.state })
+    const changes = yield* PubSub.unbounded<KiloMigrationRpc.Status>()
+    const service = make({ data: global.data, config: global.config, state: global.state, home: global.home }, process.env, (status) =>
+      Effect.runFork(PubSub.publish(changes, status)),
+    )
     return KiloMigration.Service.of({
       inspect: (input) => Effect.tryPromise({ try: () => service.inspect(input), catch: failure }),
       status: () => Effect.tryPromise({ try: () => service.status(), catch: failure }),
+      changes: Stream.fromPubSub(changes),
     })
   }),
 )
