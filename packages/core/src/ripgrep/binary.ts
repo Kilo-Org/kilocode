@@ -56,13 +56,23 @@ export namespace RipgrepBinary {
         const dir = yield* fs.makeTempDirectoryScoped({ directory: Global.Path.bin, prefix: "ripgrep-" })
 
         if (config.extension === "zip") {
-          const shell = (yield* Effect.sync(() => which("powershell.exe") ?? which("pwsh.exe"))) ?? "powershell.exe"
-          const result = yield* run(shell, [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${archive.replaceAll("'", "''")}' -DestinationPath '${dir.replaceAll("'", "''")}' -Force`,
-          ])
+          // kilocode_change start - Windows tar supports ZIP and works without a PowerShell on PATH.
+          const root = process.env.SystemRoot ?? process.env.windir
+          const tar = root && path.join(root, "System32", "tar.exe")
+          const result = yield* Effect.gen(function* () {
+            if (tar && path.isAbsolute(tar) && (yield* fs.isFile(tar))) {
+              return yield* run(tar, ["-xf", archive, "-C", dir])
+            }
+            const shell = yield* Effect.sync(() => which("powershell.exe") ?? which("pwsh.exe"))
+            if (!shell) throw new Error("Cannot extract ripgrep: Windows tar and PowerShell were not found")
+            return yield* run(shell, [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${archive.replaceAll("'", "''")}' -DestinationPath '${dir.replaceAll("'", "''")}' -Force`,
+            ])
+          })
+          // kilocode_change end
           if (result.code !== 0)
             throw new Error(
               result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
