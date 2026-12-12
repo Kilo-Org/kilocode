@@ -7,7 +7,7 @@ description: "Connect a third-party app to the Kilo AI Gateway on behalf of a us
 
 This guide is for an external app that acts for a user's Kilo account and calls the Kilo AI Gateway. Instead of asking the user to create and paste an API key, your app sends the user through an OAuth 2.1 authorization flow and receives short-lived access tokens.
 
-For self-service integrations, there is nothing to register: there is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document, and otherwise follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
+For self-service integrations, there is nothing to register: there is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
 
 ## Flow at a glance
 
