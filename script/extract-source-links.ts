@@ -57,6 +57,8 @@ const EXCLUDE_PATTERNS = [
   /^https?:\/\/cognitiveservices\.azure\.com\//, // kilocode_change - Azure CLI OAuth scope, not a link
   /^https?:\/\/ai\.azure\.com\//, // kilocode_change - Azure CLI OAuth scope, not a link
   /^https?:\/\/api\.cloudflare\.com/,
+  /^https?:\/\/serving\.thinkingmachines\.dev\/prod\/oai\/api\/v1\/?$/, // kilocode_change - Tinker Serving API base
+  /^https?:\/\/tinker\.thinkingmachines\.dev\/services\/tinker-prod\/?$/, // kilocode_change - Tinker REST API base
   /^https?:\/\/api\.releases\.hashicorp\.com/,
   /^https?:\/\/auth\.openai\.com/,
   /^https?:\/\/chatgpt\.com\/backend-api/,

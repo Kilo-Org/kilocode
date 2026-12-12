@@ -166,13 +166,9 @@
   <!-- packages/kilo-vscode/webview-ui/src/components/settings/AboutKiloCodeTab.tsx -->
 - <https://search.parallel.ai/mcp>
   <!-- packages/opencode/src/tool/mcp-websearch.ts -->
-- <https://serving.thinkingmachines.dev/prod/oai/api/v1>
-  <!-- packages/opencode/src/kilocode/tinker/catalog.ts -->
 - <https://staging-app.kilo.ai>
   <!-- packages/opencode/src/kilocode/account/uts.ts -->
 - <https://tinker-docs.thinkingmachines.ai/tinker/serverless.json>
-  <!-- packages/opencode/src/kilocode/tinker/catalog.ts -->
-- <https://tinker.thinkingmachines.dev/services/tinker-prod>
   <!-- packages/opencode/src/kilocode/tinker/catalog.ts -->
 - <https://v5.ai-sdk.dev/providers/ai-sdk-providers/amazon-bedrock>
   <!-- packages/opencode/src/provider/transform.ts -->
