@@ -145,7 +145,7 @@ Every entry is matched as an exact string, so register the exact URL your app se
 | Kind | Accepted form |
 |---|---|
 | HTTPS | Any exact `https://` URL, for example `https://app.example.com/oauth/callback`. |
-| Loopback | `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`. `[::1]` is refused. |
+| Loopback | Self-service CIMD: `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`. Kilo-assigned partner client IDs follow their assigned rule (typically `http://127.0.0.1:<port>/callback` only; `localhost` is refused). `[::1]` is refused for all clients. |
 | Native app scheme | A private-use custom scheme, such as `com.example.app:/oauth/callback` or `myapp://callback`. |
 
 Refused schemes include `javascript:`, `data:`, `file:`, `blob:`, `about:`, `vbscript:`, `filesystem:`, `ftp:`, `ws:`, `wss:`, and `mailto:`.
@@ -205,8 +205,8 @@ GET https://uts.kiloapps.io/authorize
 | Parameter | Required | Value |
 |---|---|---|
 | `response_type` | Yes | `code` |
-| `client_id` | Yes | Your Client ID Metadata Document URL, exactly as published. |
-| `redirect_uri` | Yes | One of the URIs in your document, exactly. |
+| `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
+| `redirect_uri` | Yes | One of the URIs in your document (self-service), or a callback matching your assigned redirect rule (partner). |
 | `scope` | Yes | `kilo-gateway:inference`, `kilo-gateway:profile.read`, or both (`kilo-gateway:inference kilo-gateway:profile.read`). A profile-only app does not need to request inference. |
 | `resource` | Recommended | `https://ai-gateway.kilo.ai` |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
@@ -248,7 +248,7 @@ Content-Type: application/x-www-form-urlencoded
 | Form field | Required | Value |
 |---|---|---|
 | `grant_type` | Yes | `authorization_code` |
-| `client_id` | Yes | Your Client ID Metadata Document URL. |
+| `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
 | `code` | Yes | The `code` from the callback. |
 | `redirect_uri` | Yes | Exactly the URI you sent to `/authorize`. |
 | `code_verifier` | Yes | The verifier behind your `code_challenge`. |
