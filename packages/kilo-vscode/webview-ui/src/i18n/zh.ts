@@ -1274,6 +1274,7 @@ export const dict = {
   "profile.policyOrganization.accountMismatch": "请在浏览器中使用与 VS Code 相同的 Kilo 账户批准此项变更。",
   "profile.switchingAccount": "正在切换账户…",
   "profile.unavailableAccount": "不可用的账户",
+  "profile.selectOrganization": "选择组织",
   "profile.switchFailed": "无法确认账户切换。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/zh.ts
 

@@ -1426,6 +1426,7 @@ export const dict = {
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Hesap değiştiriliyor…",
   "profile.unavailableAccount": "Kullanılamayan hesap",
+  "profile.selectOrganization": "Bir kuruluş seçin",
   "profile.switchFailed": "Hesap değişikliği doğrulanamadı.",
   "settings.agentBehaviour.createMode": "Yeni Mod Oluştur",
   "settings.agentBehaviour.createMode.button": "Oluştur",
