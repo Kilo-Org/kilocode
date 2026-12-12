@@ -21,12 +21,14 @@ const it = testEffect(
 // A shell named `bash` that records every invocation, then delegates to the
 // real bash. Asserting on the marker proves WHICH shell path was resolved,
 // independent of the host platform (the original bug was Windows-only).
-async function wrapper(dir: string) {
+// The wrapper is a POSIX `#!/bin/sh` script that child_process.spawn cannot exec
+// on Windows (no .exe/.cmd shim), so every case that uses it is skipped there.
+async function wrapper(dir: string, name = "wrap") {
   const real = Bun.which("bash") ?? "/bin/bash"
-  const bin = path.join(dir, "wrap")
+  const bin = path.join(dir, name)
   await fs.mkdir(bin, { recursive: true })
   const file = path.join(bin, "bash")
-  const marker = path.join(dir, "marker")
+  const marker = path.join(dir, `${name}-marker`)
   await Bun.write(file, `#!/bin/sh\necho invoked >> '${marker}'\nexec '${real}' "$@"\n`)
   await fs.chmod(file, 0o755)
   return { file, marker }
@@ -61,118 +63,140 @@ function context(sessionID: SessionID) {
   } satisfies Tool.Context
 }
 
+const unix = process.platform === "win32" ? it.live.skip : it.live
+const timeout = 30_000
+
 afterEach(async () => {
   await disposeAllInstances()
 })
 
 describe("background_process shell resolution", () => {
-  it.live("start uses the configured shell", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const shell = yield* Effect.promise(() => wrapper(dir))
-      yield* provideTmpdirInstance(
-        () =>
+  unix(
+    "start uses the configured shell",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const shell = yield* Effect.promise(() => wrapper(dir))
+        yield* provideTmpdirInstance(
+          () =>
+            Effect.gen(function* () {
+              const tool = yield* Tool.init(yield* BackgroundProcessTool)
+              const sessionID = SessionID.descending()
+              const result = yield* tool.execute({ action: "start", command: "echo configured" }, context(sessionID))
+              expect(result.metadata.processID).toBeDefined()
+              yield* Effect.promise(() =>
+                until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
+              )
+              yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
+            }),
+          { config: { shell: shell.file } },
+        )
+      }),
+    timeout,
+  )
+
+  unix(
+    "restart uses the configured shell",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const shell = yield* Effect.promise(() => wrapper(dir))
+        yield* provideTmpdirInstance(
+          () =>
+            Effect.gen(function* () {
+              const tool = yield* Tool.init(yield* BackgroundProcessTool)
+              const sessionID = SessionID.descending()
+              const ctx = context(sessionID)
+              const started = yield* tool.execute({ action: "start", command: "sleep 30" }, ctx)
+              yield* Effect.promise(() =>
+                until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
+              )
+              yield* tool.execute({ action: "restart", id: started.metadata.processID }, ctx)
+              yield* Effect.promise(() =>
+                until(async () => (await lines(shell.marker)) === 2, "configured shell was not used for restart"),
+              )
+              yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
+            }),
+          { config: { shell: shell.file } },
+        )
+      }),
+    timeout,
+  )
+
+  unix(
+    "without a configured shell the default shell is used",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const shell = yield* Effect.promise(() => wrapper(dir))
+        yield* provideTmpdirInstance(() =>
           Effect.gen(function* () {
             const tool = yield* Tool.init(yield* BackgroundProcessTool)
             const sessionID = SessionID.descending()
-            const result = yield* tool.execute({ action: "start", command: "echo configured" }, context(sessionID))
+            const out = path.join(dir, "out")
+            const result = yield* tool.execute(
+              { action: "start", command: `echo default > '${out}'`, ready: undefined },
+              context(sessionID),
+            )
             expect(result.metadata.processID).toBeDefined()
             yield* Effect.promise(() =>
-              until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
+              until(async () => (await Bun.file(out).exists()) && (await Bun.file(out).text()) !== ""),
             )
+            expect(yield* Effect.promise(() => lines(shell.marker))).toBe(0)
             yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
           }),
-        { config: { shell: shell.file } },
-      )
-    }),
+        )
+      }),
+    timeout,
   )
 
-  it.live("restart uses the configured shell", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const shell = yield* Effect.promise(() => wrapper(dir))
-      yield* provideTmpdirInstance(
-        () =>
+  unix(
+    "explicit opts.shell wins over the default and the configured shell",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const configured = yield* Effect.promise(() => wrapper(dir, "configured"))
+        const explicit = yield* Effect.promise(() => wrapper(dir, "explicit"))
+        yield* provideTmpdirInstance(
+          () =>
+            Effect.gen(function* () {
+              const sessionID = SessionID.descending()
+              yield* Effect.promise(() =>
+                BackgroundProcess.start({ sessionID, command: "echo explicit", cwd: dir }, { shell: explicit.file }),
+              )
+              yield* Effect.promise(() =>
+                until(async () => (await lines(explicit.marker)) === 1, "explicit shell was not invoked"),
+              )
+              expect(yield* Effect.promise(() => lines(configured.marker))).toBe(0)
+              yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
+            }),
+          { config: { shell: configured.file } },
+        )
+      }),
+    timeout,
+  )
+
+  unix(
+    "restart without expected (HTTP path) honors a provided shell",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const shell = yield* Effect.promise(() => wrapper(dir))
+        yield* provideTmpdirInstance(() =>
           Effect.gen(function* () {
-            const tool = yield* Tool.init(yield* BackgroundProcessTool)
             const sessionID = SessionID.descending()
-            const ctx = context(sessionID)
-            const started = yield* tool.execute({ action: "start", command: "sleep 30" }, ctx)
+            const info = yield* Effect.promise(() =>
+              BackgroundProcess.start({ sessionID, command: "sleep 30", cwd: dir }),
+            )
+            expect(yield* Effect.promise(() => lines(shell.marker))).toBe(0)
+            yield* Effect.promise(() => BackgroundProcess.restart(info.id, { shell: shell.file }))
             yield* Effect.promise(() =>
               until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
             )
-            yield* tool.execute({ action: "restart", id: started.metadata.processID }, ctx)
-            yield* Effect.promise(() =>
-              until(async () => (await lines(shell.marker)) === 2, "configured shell was not used for restart"),
-            )
             yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
           }),
-        { config: { shell: shell.file } },
-      )
-    }),
-  )
-
-  it.live("without a configured shell the default shell is used", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const shell = yield* Effect.promise(() => wrapper(dir))
-      yield* provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const tool = yield* Tool.init(yield* BackgroundProcessTool)
-          const sessionID = SessionID.descending()
-          const out = path.join(dir, "out")
-          const result = yield* tool.execute(
-            { action: "start", command: `echo default > '${out}'`, ready: undefined },
-            context(sessionID),
-          )
-          expect(result.metadata.processID).toBeDefined()
-          yield* Effect.promise(() =>
-            until(async () => (await Bun.file(out).exists()) && (await Bun.file(out).text()) !== ""),
-          )
-          expect(yield* Effect.promise(() => lines(shell.marker))).toBe(0)
-          yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
-        }),
-      )
-    }),
-  )
-
-  it.live("explicit opts.shell wins over the default and the configured shell", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const shell = yield* Effect.promise(() => wrapper(dir))
-      yield* provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const sessionID = SessionID.descending()
-          yield* Effect.promise(() =>
-            BackgroundProcess.start({ sessionID, command: "echo explicit", cwd: dir }, { shell: shell.file }),
-          )
-          yield* Effect.promise(() =>
-            until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
-          )
-          yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
-        }),
-      )
-    }),
-  )
-
-  it.live("restart without expected (HTTP path) honors a provided shell", () =>
-    Effect.gen(function* () {
-      const dir = yield* tmpdirScoped()
-      const shell = yield* Effect.promise(() => wrapper(dir))
-      yield* provideTmpdirInstance(() =>
-        Effect.gen(function* () {
-          const sessionID = SessionID.descending()
-          const info = yield* Effect.promise(() =>
-            BackgroundProcess.start({ sessionID, command: "sleep 30", cwd: dir }),
-          )
-          expect(yield* Effect.promise(() => lines(shell.marker))).toBe(0)
-          yield* Effect.promise(() => BackgroundProcess.restart(info.id, { shell: shell.file }))
-          yield* Effect.promise(() =>
-            until(async () => (await lines(shell.marker)) === 1, "configured shell was not invoked"),
-          )
-          yield* Effect.promise(() => BackgroundProcess.stopSession(sessionID))
-        }),
-      )
-    }),
+        )
+      }),
+    timeout,
   )
 })
