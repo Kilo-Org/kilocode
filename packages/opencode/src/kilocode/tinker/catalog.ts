@@ -58,7 +58,7 @@ export const DEFAULT_BASES: readonly BaseSpec[] = [
     context: 262_144,
     output: 65_536,
     inputCost: 3.78,
-    cacheCost: 0.378,
+    cacheCost: 0.756,
     outputCost: 12.15,
     vision: false,
     efforts: GLM_EFFORTS,
@@ -70,7 +70,7 @@ export const DEFAULT_BASES: readonly BaseSpec[] = [
     context: 262_144,
     output: 65_536,
     inputCost: 0.6,
-    cacheCost: 0.06,
+    cacheCost: 0.12,
     outputCost: 1.4,
     vision: false,
     efforts: GLM_EFFORTS,
@@ -106,7 +106,7 @@ export const DEFAULT_BASES: readonly BaseSpec[] = [
     context: 262_144,
     output: 65_536,
     inputCost: 0.5,
-    cacheCost: 0.05,
+    cacheCost: 0.1,
     outputCost: 3.5,
     vision: false,
     efforts: QWEN38_EFFORTS,
@@ -183,11 +183,14 @@ function defaultSpec(id: string, name: string): BaseSpec {
   }
 }
 
-export function mergeServerless(raw: unknown): BaseSpec[] {
+export function parseServerless(raw: unknown): { bases: BaseSpec[]; parsed: number } {
   const known = new Map(DEFAULT_BASES.map((item) => [stem(item.id), item]))
-  if (raw == null || typeof raw !== "object") return [...DEFAULT_BASES]
-  const rows = "models" in raw && Array.isArray(raw.models) ? raw.models : undefined
-  if (!rows || rows.length === 0) return [...DEFAULT_BASES]
+  const rows = Array.isArray(raw)
+    ? raw
+    : raw != null && typeof raw === "object" && "models" in raw && Array.isArray(raw.models)
+      ? raw.models
+      : undefined
+  if (!rows || rows.length === 0) return { bases: [...DEFAULT_BASES], parsed: 0 }
 
   const out: BaseSpec[] = []
   const seenIds = new Set<string>()
@@ -212,10 +215,15 @@ export function mergeServerless(raw: unknown): BaseSpec[] {
       outputCost: parsePrice("output" in row ? row.output : undefined, prev.outputCost),
     })
   }
+  const parsed = out.length
   for (const item of DEFAULT_BASES) {
     if (!seenIds.has(item.id) && !seenStems.has(stem(item.id))) out.push(item)
   }
-  return out
+  return { bases: out, parsed }
+}
+
+export function mergeServerless(raw: unknown): BaseSpec[] {
+  return parseServerless(raw).bases
 }
 
 export function buildModel(input: {
@@ -317,7 +325,7 @@ function catalogEntry(base: BaseSpec): Provider["models"][string] {
 export const CatalogProvider = {
   id: PROVIDER_ID,
   name: "Tinker",
-  description: "Serve your Tinker fine-tuned checkpoints and Thinking Machines base models.",
+  description: "Serve your Tinker fine-tuned checkpoints and serverless base models.",
   env: ["TINKER_API_KEY"],
   api: SERVING_URL,
   npm: "@ai-sdk/openai-compatible",
