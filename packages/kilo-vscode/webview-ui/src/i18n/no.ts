@@ -1357,6 +1357,7 @@ export const dict = {
     "Godkjenn endringen i nettleseren med den samme Kilo-kontoen som i VS Code.",
   "profile.switchingAccount": "Bytter konto…",
   "profile.unavailableAccount": "Utilgjengelig konto",
+  "profile.selectOrganization": "Velg en organisasjon",
   "profile.switchFailed": "Kunne ikke bekrefte kontobytte.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/no.ts
 

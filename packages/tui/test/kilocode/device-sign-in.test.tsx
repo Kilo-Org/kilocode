@@ -57,6 +57,7 @@ for (const outcome of [
   "approved with locked organization access blocked",
   "managed sign-in unavailable on this peer",
   "managed callback unavailable on this peer",
+  "managed sign-in already signed in",
 ] as const) {
   test(`Kilo device sign-in: ${outcome}`, async () => {
     await using tmp = await tmpdir()
@@ -86,6 +87,7 @@ for (const outcome of [
       outcome === "reconnect confirmation approved" || outcome === "reconnect confirmation dismissed" || unknownConfirm
     const peerRefusedAuthorize = outcome === "managed sign-in unavailable on this peer"
     const peerRefusedCallback = outcome === "managed callback unavailable on this peer"
+    const alreadySignedIn = outcome === "managed sign-in already signed in"
     const authorization = Promise.withResolvers<Response>()
     const callback = Promise.withResolvers<Response>()
     const refreshGate = Promise.withResolvers<Response>()
@@ -140,6 +142,7 @@ for (const outcome of [
         // The managed server refuses enrollment from a peer it cannot cancel for.
         if (peerRefusedAuthorize)
           return json({ name: "BadRequest", data: { reason: "not_available_in_this_mode" } }, { status: 400 })
+        if (alreadySignedIn) return json({ name: "BadRequest", data: { reason: "already_signed_in" } }, { status: 400 })
         if (wire.filter((item) => item.path.endsWith("/authorize")).length > 1) {
           return json({ name: "BadRequest", data: { reason: "sign_in_in_progress" } }, { status: 400 })
         }
@@ -328,6 +331,17 @@ for (const outcome of [
       if (peerRefusedAuthorize) {
         // The server refused the attempt for this peer; the client surfaces it and starts nothing.
         await wait(() => app.captureCharFrame().includes("Managed Kilo sign-in must"))
+        expect(wire).toHaveLength(1)
+        expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
+        expect(exited).toBeUndefined()
+        return
+      }
+      if (alreadySignedIn) {
+        // Picking Kilo Gateway while signed in explains how to switch teams, never the raw wire error.
+        await wait(() => app.captureCharFrame().includes("already signed in"))
+        expect(app.captureCharFrame()).not.toContain("already_signed_in")
+        expect(app.captureCharFrame()).not.toContain("BadRequest")
+        expect(app.captureCharFrame()).not.toContain("Connect a provider")
         expect(wire).toHaveLength(1)
         expect(wire.filter((item) => item.method === "DELETE")).toHaveLength(0)
         expect(exited).toBeUndefined()

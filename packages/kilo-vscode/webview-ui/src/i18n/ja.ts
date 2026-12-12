@@ -1349,6 +1349,7 @@ export const dict = {
     "VS Code と同じ Kilo アカウントを使い、ブラウザーで変更を承認してください。",
   "profile.switchingAccount": "アカウントを切り替え中…",
   "profile.unavailableAccount": "利用できないアカウント",
+  "profile.selectOrganization": "組織を選択",
   "profile.switchFailed": "アカウントの切り替えを確認できませんでした。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/ja.ts
 

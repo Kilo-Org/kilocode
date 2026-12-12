@@ -316,6 +316,22 @@ describe("handleSetOrganization", () => {
     },
   )
 
+  it("remembers the workspace organization only after a confirmed switch, never after a denial", async () => {
+    const remembered: (string | null)[] = []
+    const rememberWorkspaceOrganization = async (id: string | null) => void remembered.push(id)
+    const confirmed = ctx({ set: { status: 200, body: true }, profile: { status: 200, body: profile } })
+    await handleSetOrganization({ ...confirmed.fake, rememberWorkspaceOrganization }, "org-1", "remember")
+    const data = { ...profile, currentOrgId: null, policyOrganization: true }
+    const denied = ctx({ set: { status: 409, body: { error: "denied" } }, profile: { status: 200, body: data } })
+    await handleSetOrganization({ ...denied.fake, rememberWorkspaceOrganization }, "org-1", "deny")
+
+    expect(only(confirmed.messages)).toMatchObject({ ok: true })
+    // A denial reverts the selector to the CLI's active organization and asks for nothing again.
+    expect(only(denied.messages)).toMatchObject({ ok: false, reason: "denied", data: { currentOrgId: null } })
+    expect(denied.requests).toEqual(["POST /kilo/organization", "GET /kilo/profile"])
+    expect(remembered).toEqual(["org-1"])
+  })
+
   it("preserves the backend explanation when organization lock policy refuses a switch", async () => {
     const { fake, messages, refresh } = ctx({
       set: {
