@@ -14,9 +14,21 @@ import {
 const log = Log.create({ service: "tinker-provider" })
 const TIMEOUT_MS = 5_000
 const SEARCH_LIMIT = 200
+const RUNS_LIMIT = 100
 const MAX_PAGES = 2
+const MAX_METADATA_FACTS = 4
 
 export type CheckpointKind = "permanent" | "ttl"
+
+export type ModelFact = {
+  readonly label: string
+  readonly value: string
+}
+
+type RunMeta = {
+  readonly loraRank?: number
+  readonly userMetadata?: Readonly<Record<string, unknown>>
+}
 
 type Candidate = {
   readonly id: string
@@ -24,7 +36,11 @@ type Candidate = {
   readonly rawName: string
   readonly base: BaseSpec
   readonly createdMs: number
+  readonly expiresMs?: number
   readonly kind: CheckpointKind
+  readonly sizeBytes?: number
+  readonly isPublic?: boolean
+  readonly userMetadata?: Readonly<Record<string, unknown>>
 }
 
 export type DiscoverOptions = {
@@ -80,6 +96,56 @@ function isExpired(expires: unknown, now: number): boolean {
   return ms > 0 && ms <= now
 }
 
+function runIdFromPath(path: string): string | undefined {
+  if (!path.startsWith("tinker://")) return undefined
+  const body = path.slice("tinker://".length)
+  const slash = body.indexOf("/")
+  const id = (slash >= 0 ? body.slice(0, slash) : body).trim()
+  return id || undefined
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1_073_741_824) return `${(bytes / 1_073_741_824).toFixed(1)} GB`
+  if (bytes >= 1_048_576) return `${Math.round(bytes / 1_048_576)} MB`
+  if (bytes >= 1_024) return `${Math.round(bytes / 1_024)} KB`
+  return `${bytes} B`
+}
+
+function formatDollarRate(value: number): string {
+  const digits = value > 0 && value < 0.01 ? 3 : 2
+  return `$${value.toFixed(digits)}/1M`
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value == null || typeof value !== "object" || Array.isArray(value)) return undefined
+  return Object.fromEntries(Object.entries(value))
+}
+
+function metadataFacts(
+  runMeta: Readonly<Record<string, unknown>> | undefined,
+  ckptMeta: Readonly<Record<string, unknown>> | undefined,
+): ModelFact[] {
+  const merged = { ...runMeta, ...ckptMeta }
+  const out: ModelFact[] = []
+  for (const [key, val] of Object.entries(merged)) {
+    if (out.length >= MAX_METADATA_FACTS) break
+    const label = key.trim()
+    if (!label) continue
+    if (typeof val === "string" && val.trim()) {
+      out.push({ label, value: val.trim() })
+      continue
+    }
+    if (typeof val === "number" && Number.isFinite(val)) {
+      out.push({ label, value: String(val) })
+      continue
+    }
+    if (typeof val === "boolean") {
+      out.push({ label, value: val ? "Yes" : "No" })
+    }
+  }
+  return out
+}
+
 async function fetchJson(fetcher: typeof globalThis.fetch, url: string, init: RequestInit): Promise<unknown> {
   const signal = AbortSignal.timeout(TIMEOUT_MS)
   const res = await fetcher(url, { ...init, signal }).catch((err) => {
@@ -99,6 +165,38 @@ async function fetchJson(fetcher: typeof globalThis.fetch, url: string, init: Re
 async function fetchBases(fetcher: typeof globalThis.fetch, url: string): Promise<BaseSpec[]> {
   const data = await fetchJson(fetcher, url, { method: "GET" })
   return data == null ? [...DEFAULT_BASES] : mergeServerless(data)
+}
+
+async function fetchTrainingRuns(
+  fetcher: typeof globalThis.fetch,
+  restUrl: string,
+  apiKey: string,
+): Promise<Map<string, RunMeta>> {
+  const data = await fetchJson(fetcher, `${normalizeUrl(restUrl)}/api/v1/training_runs?limit=${RUNS_LIMIT}`, {
+    method: "GET",
+    headers: {
+      "X-API-Key": apiKey,
+    },
+  })
+  const map = new Map<string, RunMeta>()
+  if (data == null || typeof data !== "object" || !("training_runs" in data) || !Array.isArray(data.training_runs)) {
+    return map
+  }
+  for (const row of data.training_runs) {
+    if (row == null || typeof row !== "object") continue
+    const id = "training_run_id" in row && typeof row.training_run_id === "string" ? row.training_run_id.trim() : ""
+    if (!id) continue
+    const rank =
+      "lora_rank" in row && typeof row.lora_rank === "number" && Number.isFinite(row.lora_rank) && row.lora_rank > 0
+        ? Math.round(row.lora_rank)
+        : undefined
+    const meta = "user_metadata" in row ? asRecord(row.user_metadata) : undefined
+    map.set(id, {
+      ...(rank !== undefined ? { loraRank: rank } : {}),
+      ...(meta ? { userMetadata: meta } : {}),
+    })
+  }
+  return map
 }
 
 async function fetchServingModels(
@@ -174,7 +272,8 @@ async function fetchSearchCheckpoints(
       if (row == null || typeof row !== "object") continue
       const type = "checkpoint_type" in row && typeof row.checkpoint_type === "string" ? row.checkpoint_type : ""
       if (type && type !== "sampler") continue
-      if (isExpired("expires_at" in row ? row.expires_at : undefined, now)) continue
+      const expiresRaw = "expires_at" in row ? row.expires_at : undefined
+      if (isExpired(expiresRaw, now)) continue
       const path = "tinker_path" in row && typeof row.tinker_path === "string" ? row.tinker_path.trim() : ""
       if (!path.startsWith("tinker://")) continue
       const baseRaw = "base_model" in row && typeof row.base_model === "string" ? row.base_model.trim() : ""
@@ -184,14 +283,28 @@ async function fetchSearchCheckpoints(
         "checkpoint_id" in row && typeof row.checkpoint_id === "string" && row.checkpoint_id.trim()
           ? row.checkpoint_id.trim()
           : path
-      const permanent = !("expires_at" in row) || row.expires_at == null
+      const permanent = expiresRaw == null
+      const expiresMs = permanent ? undefined : parseTimestamp(expiresRaw)
+      const sizeBytes =
+        "size_bytes" in row &&
+        typeof row.size_bytes === "number" &&
+        Number.isFinite(row.size_bytes) &&
+        row.size_bytes > 0
+          ? Math.round(row.size_bytes)
+          : undefined
+      const isPublic = "public" in row && typeof row.public === "boolean" ? row.public : undefined
+      const userMetadata = "user_metadata" in row ? asRecord(row.user_metadata) : undefined
       out.push({
         id: `${base.id};${path}`,
         path,
         rawName: cleanName(rawId),
         base,
         createdMs: parseTimestamp("time" in row ? row.time : undefined),
+        ...(expiresMs ? { expiresMs } : {}),
         kind: permanent ? "permanent" : "ttl",
+        ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+        ...(isPublic !== undefined ? { isPublic } : {}),
+        ...(userMetadata ? { userMetadata } : {}),
       })
     }
     const next = "next_cursor" in data && typeof data.next_cursor === "string" ? data.next_cursor : undefined
@@ -242,6 +355,44 @@ function checkpointDescription(item: Candidate): string {
   return parts.join(" · ")
 }
 
+function checkpointSubtitle(item: Candidate): string {
+  const day = shortDate(item.createdMs)
+  return day ? `${item.base.name} · ${day}` : item.base.name
+}
+
+function retentionValue(item: Candidate): string {
+  const expiry =
+    item.kind === "permanent" ? "Permanent" : item.expiresMs ? `Expires ${shortDate(item.expiresMs)}` : "Expiring"
+  if (item.isPublic === undefined) return expiry
+  return `${expiry} · ${item.isPublic ? "Public" : "Private"}`
+}
+
+function checkpointFacts(item: Candidate, run: RunMeta | undefined): ModelFact[] {
+  const saved = isoDate(item.createdMs)
+  const facts: ModelFact[] = [{ label: "Base model", value: item.base.name }]
+  if (run?.loraRank !== undefined) {
+    facts.push({ label: "Adapter", value: `LoRA r=${run.loraRank}` })
+  }
+  if (item.sizeBytes !== undefined) {
+    facts.push({ label: "Size", value: formatBytes(item.sizeBytes) })
+  }
+  facts.push({ label: "Retention", value: retentionValue(item) })
+  if (saved) {
+    facts.push({ label: "Saved", value: saved })
+  }
+  facts.push(...metadataFacts(run?.userMetadata, item.userMetadata))
+  return facts
+}
+
+function baseFacts(base: BaseSpec): ModelFact[] {
+  const facts: ModelFact[] = []
+  if (base.cacheCost > 0) {
+    facts.push({ label: "Cache read", value: formatDollarRate(base.cacheCost) })
+  }
+  facts.push({ label: "Vision", value: base.vision ? "Supported" : "Text only" })
+  return facts
+}
+
 export async function discoverModels(opts: DiscoverOptions): Promise<Record<string, Model>> {
   const fetcher = opts.fetch ?? globalThis.fetch
   const servingUrl = normalizeUrl(opts.servingUrl ?? SERVING_URL)
@@ -253,19 +404,20 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
   const bases = await fetchBases(fetcher, serverlessUrl)
   const byStem = new Map(bases.map((base) => [stem(base.id), base]))
 
-  const checkpoints = key
+  const [searched, served, runs] = key
     ? await Promise.all([
         fetchSearchCheckpoints(fetcher, restUrl, key, byStem, now),
         fetchServingModels(fetcher, servingUrl, key, byStem),
+        fetchTrainingRuns(fetcher, restUrl, key),
       ])
-    : [[], []]
+    : [[], [], new Map<string, RunMeta>()]
 
   // Search carries expires_at (permanent vs TTL); Serving /v1/models adds any eligible entries search missed.
   const merged = new Map<string, Candidate>()
-  for (const item of checkpoints.at(0) ?? []) {
+  for (const item of searched) {
     merged.set(item.id, item)
   }
-  for (const item of checkpoints.at(1) ?? []) {
+  for (const item of served) {
     if (!merged.has(item.id)) merged.set(item.id, item)
   }
 
@@ -279,6 +431,8 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
   const models: Record<string, Model> = {}
 
   for (const item of ordered) {
+    const runId = runIdFromPath(item.path)
+    const run = runId ? runs.get(runId) : undefined
     models[item.id] = buildModel({
       id: item.id,
       name: labels.get(item.id) ?? item.rawName,
@@ -287,6 +441,8 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
       releaseDate: isoDate(item.createdMs),
       description: checkpointDescription(item),
       extra: {
+        subtitle: checkpointSubtitle(item),
+        facts: checkpointFacts(item, run),
         tinkerKind: item.kind,
         tinkerBaseModel: item.base.name,
         tinkerCheckpoint: item.path,
@@ -302,6 +458,8 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
       url: servingUrl,
       description: "Tinker Serving base model",
       extra: {
+        subtitle: "Base serving model",
+        facts: baseFacts(base),
         tinkerKind: "base",
         tinkerBaseModel: base.name,
       },
