@@ -5,9 +5,11 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { playwrightBrowsers } from "./playwright-path"
 
 const owned = process.env.KILO_VSCODE_TEST_HOME === undefined
 const home = process.env.KILO_VSCODE_TEST_HOME ?? mkdtempSync(path.join(os.tmpdir(), "kilo-vscode-test-"))
+process.env.PLAYWRIGHT_BROWSERS_PATH = playwrightBrowsers()
 process.env.HOME = home
 process.env.USERPROFILE = home
 process.env.OPENCODE_TEST_HOME = home

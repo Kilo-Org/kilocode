@@ -4,12 +4,14 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { playwrightBrowsers } from "../test/setup/playwright-path"
 
 const home = await mkdtemp(path.join(os.tmpdir(), "kilo-vscode-test-"))
 const child = Bun.spawn({
   cmd: [process.execPath, "test", ...process.argv.slice(2)],
   env: {
     ...process.env,
+    PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsers(),
     HOME: home,
     USERPROFILE: home,
     KILO_VSCODE_TEST_HOME: home,
