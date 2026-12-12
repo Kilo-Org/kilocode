@@ -173,6 +173,8 @@ Organization accounts can connect Bitbucket Cloud and select its repositories wh
 
 An organization Owner or Admin can connect multiple GitHub organizations. Click **Add organization** and repeat the installation flow. Each installation has its own connection status, repository scope, selected repository list, and management actions. Personal accounts use a single GitHub connection.
 
+A parent organization and its direct sub-organizations can connect the same GitHub organization. The first organization to connect it keeps the installation's workflows. Each additional organization gets a connection labeled **Agent & assigned Code Review**, which supports Slack, Cloud Agent, and Code Reviews for repositories assigned to it. See [Assign repositories across sub-organizations](/docs/automate/code-reviews/github#assign-repositories-across-sub-organizations).
+
 From the **Integrations** page, click "Manage on GitHub" to:
 
 - View the GitHub account you connected
