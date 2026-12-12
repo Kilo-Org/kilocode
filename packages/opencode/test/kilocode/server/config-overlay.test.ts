@@ -94,6 +94,32 @@ async function setGlobal(dir: string, value: Config.Info) {
 }
 
 describe("config overlay routes", () => {
+  test("reports malformed custom image endpoints as bad requests", async () => {
+    await using global = await tmpdir()
+    await using project = await tmpdir()
+    await setGlobal(global.path, { experimental: { image_generation_base_url: "localhost:8080/v1" } })
+
+    const password = process.env.KILO_SERVER_PASSWORD
+    process.env.KILO_SERVER_PASSWORD = "image-model-test"
+    try {
+      const server = await Server.listenEphemeralLoopback()
+      try {
+        const response = await fetch(new URL("/kilo/models/images", server.url), {
+          headers: {
+            authorization: `Basic ${btoa("kilo:image-model-test")}`,
+            "x-kilo-directory": project.path,
+          },
+        })
+        expect(response.status).toBe(400)
+      } finally {
+        await server.stop(true)
+      }
+    } finally {
+      if (password === undefined) delete process.env.KILO_SERVER_PASSWORD
+      else process.env.KILO_SERVER_PASSWORD = password
+    }
+  })
+
   test("saving an experimental flag refreshes cached tools without restarting the server", async () => {
     await using global = await tmpdir()
     await using project = await tmpdir()
