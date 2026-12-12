@@ -97,7 +97,7 @@ const KILO_KEY = "kilocode.migration.v1-v2"
 const BATCH = 25
 const BATCH_MS = 1_000
 const REASON_LENGTH = 1_000
-const MAX_DELETE = 10_000
+const MAX_CHUNK = 64
 
 /**
  * Converts the chosen v1 sessions of the store in place and returns what moved. A stopped run picks up where it
@@ -139,40 +139,53 @@ function choose(sessions: readonly (MigrationInventory.Session & { parent_id: st
 }
 
 /**
- * Deletes the v1 event journal in transactions that each take about `budget` milliseconds, yielding between them so
- * the server keeps answering. The first transaction records the highest row of the journal; every transaction deletes
- * only rows up to it, and the one that finds nothing left also records upstream's cursor, so a restart in between
- * carries on without touching rows written after the move began.
+ * Deletes the v1 event journal in transactions of about `budget` milliseconds, yielding between them so the server
+ * keeps answering. Event rows range from bytes to megabytes, so the rows a transaction can delete in its budget can't be
+ * told from the last one: each transaction deletes small chunks and checks the clock between them, and the chunk size
+ * halves after a slow chunk and doubles after a fast one. A pause is then bounded by one chunk, not by a guess. The
+ * first transaction records the highest row of the journal; every transaction deletes only rows up to it, and the one
+ * that finds nothing left also records upstream's cursor, so a restart in between carries on without touching rows
+ * written after the move began.
  */
 function clearJournal(db: Db, options: Options) {
   return Effect.gen(function* () {
     const budget = options.budget ?? 50
-    const batch = { size: 100, deleted: 0 }
-    while (true) {
-      const started = performance.now()
+    const state = { chunk: 16, deleted: 0, done: false }
+    while (!state.done) {
       const deleted = yield* db
         .transaction((tx) =>
           Effect.gen(function* () {
+            const started = performance.now()
             const kilo = yield* readKilo(tx)
             const mark =
               kilo.journal ?? (yield* tx.get<{ value: number | null }>(sql`SELECT max(rowid) AS value FROM event`))?.value ?? 0
             if (kilo.journal === undefined) yield* writeKilo(tx, { ...kilo, journal: mark })
-            yield* tx.run(sql`
-                DELETE FROM event
-                WHERE rowid IN (SELECT rowid FROM event WHERE rowid <= ${mark} ORDER BY rowid LIMIT ${batch.size})
-              `)
-            const count = (yield* tx.get<{ value: number }>(sql`SELECT changes() AS value`))?.value ?? 0
-            if (count < batch.size) yield* writeState(tx, { phase: "sessions" })
-            return count
+            const count = { value: 0 }
+            // At least one chunk per transaction, so a slow start can't keep the journal from shrinking.
+            do {
+              const before = performance.now()
+              yield* tx.run(sql`
+                  DELETE FROM event
+                  WHERE rowid IN (SELECT rowid FROM event WHERE rowid <= ${mark} ORDER BY rowid LIMIT ${state.chunk})
+                `)
+              const changed = (yield* tx.get<{ value: number }>(sql`SELECT changes() AS value`))?.value ?? 0
+              count.value += changed
+              if (changed < state.chunk) {
+                yield* writeState(tx, { phase: "sessions" })
+                state.done = true
+                break
+              }
+              const took = performance.now() - before
+              if (took > budget / 2) state.chunk = Math.max(1, Math.floor(state.chunk / 2))
+              if (took < budget / 8) state.chunk = Math.min(MAX_CHUNK, state.chunk * 2)
+            } while (performance.now() - started < budget)
+            return count.value
           }),
         )
         .pipe(Effect.orDie)
-      batch.deleted += deleted
-      if (options.onProgress) yield* options.onProgress({ phase: "journal", deleted: batch.deleted })
-      if (deleted < batch.size) return
-      const took = Math.max(performance.now() - started, 1)
-      batch.size = Math.min(MAX_DELETE, Math.max(1, Math.round((batch.size * budget) / took)))
-      yield* breathe
+      state.deleted += deleted
+      if (options.onProgress) yield* options.onProgress({ phase: "journal", deleted: state.deleted })
+      if (!state.done) yield* breathe
     }
   })
 }

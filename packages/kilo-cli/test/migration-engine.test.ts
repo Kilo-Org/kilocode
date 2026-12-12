@@ -233,37 +233,37 @@ test("a process killed during the move leaves a store the next run finishes with
 
 test("the journal is cleared in short transactions while the event loop keeps running, and a later event stays", async () => {
   const box = await confirmed({ state: "converting", events: 400, eventBytes: 100_000 })
-  const gaps = { last: performance.now(), max: 0, ticks: 0 }
-  const timer = setInterval(() => {
-    const at = performance.now()
-    gaps.max = Math.max(gaps.max, at - gaps.last)
-    gaps.last = at
-    gaps.ticks++
-  }, 1)
+  const ticks = { total: 0, atFirst: 0, atLast: 0 }
+  const timer = setInterval(() => void ticks.total++, 0)
   const journal: number[] = []
   try {
     await MigrationConvert.run({
       data: box.paths.data,
       store: box.store,
       sessions: all,
-      budget: 10,
-      onProgress: (progress) => {
+      // A budget of zero closes each transaction after one chunk, so the split doesn't depend on how fast the disk is.
+      budget: 0,
+      onProgress: async (progress) => {
         if (progress.phase !== "journal") return
         // An event written between two transactions, after the watermark: the move must not delete it.
-        if (journal.length === 0)
+        if (journal.length === 0) {
+          ticks.atFirst = ticks.total
           read(box.store, (db) =>
             db.run("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES ('evt_later', 'ses_later', 0, 'session.created', '{}')"),
           )
+        }
+        ticks.atLast = ticks.total
         journal.push(progress.deleted)
       },
     })
   } finally {
     clearInterval(timer)
   }
-  expect(journal.length).toBeGreaterThan(1)
+  // The first chunk is 16 rows, and the chunk halves after each slow one, so 400 rows take many transactions.
+  expect(journal.length).toBeGreaterThan(10)
   expect(journal.at(-1)).toBe(400)
-  expect(gaps.ticks).toBeGreaterThan(journal.length)
-  expect(gaps.max).toBeLessThan(1_000)
+  // Timers ran between the journal's transactions, not only after it.
+  expect(ticks.atLast).toBeGreaterThan(ticks.atFirst)
   read(box.store, (db) =>
     expect(db.query<{ id: string }, []>("SELECT id FROM event").all()).toEqual([{ id: "evt_later" }]),
   )

@@ -208,10 +208,12 @@ confirmed store and checks that the server opened it and converted nothing; with
 conversion before the user confirmed and any backup passed. Step 10 calls it and turns its progress into the record and
 the `status` and `sessions` events.
 
-1. **Journal.** Before any session, the v1 `event` rows are deleted in transactions sized to a time budget (50 ms by
-   default; the next batch is sized from how long the last one took). The first transaction records the journal's
-   highest rowid in the `kv` row `kilocode.migration.v1-v2`, and every transaction deletes only rows up to it, so an
-   event the server writes meanwhile survives; the transaction that finds nothing left also writes upstream's
+1. **Journal.** Before any session, the v1 `event` rows are deleted in transactions of about 50 ms. Event rows range
+   from bytes to megabytes, so a transaction can't be sized from the last one (on a copy of a real store that overshot
+   to 3 s): each transaction deletes chunks of at most 64 rows and checks the clock between them, the chunk halving
+   after a slow chunk and doubling after a fast one, so a pause is bounded by one chunk. The first transaction records
+   the journal's highest rowid in the `kv` row `kilocode.migration.v1-v2`, and every transaction deletes only rows up to
+   it, so an event the server writes meanwhile survives; the transaction that finds nothing left also writes upstream's
    `{ phase: "sessions" }`. Upstream's single transaction kept other writers out instead; split transactions need the
    watermark to keep that guarantee.
 2. **Sessions.** Walked by id, newest first, from upstream's cursor. Only the chosen ones are converted: `all`, `since`
@@ -232,9 +234,11 @@ the `status` and `sessions` events.
    ids that landed.
 
 Between two transactions the engine yields to the event loop (`setImmediate`), so the server keeps answering. Measured
-on a synthetic store of the size of one real v1 store (184,084 journal rows of 250 KB, 47.8 GB; 240 sessions with
-864 MB of parts), on an Apple SSD: the journal cleared in 86 s in 1,634 transactions, the sessions converted in 8 s, the
-WAL never passed 7.4 MB, and the longest pause of the event loop was 0.6 s. Tests:
+on a scratch copy of one real v1 store (47.0 GB; 203,040 journal rows; 254 sessions), copied out of a backup and deleted
+afterwards (Decision, 2026-12-12), on an Apple SSD: the journal cleared in 19 s in 228 transactions, all 254 sessions
+converted in 5.8 s with none skipped, the WAL never passed 7.8 MB, and the longest pause of the event loop was 0.53 s,
+inside the largest single sessions (one transaction each, on purpose); in the journal it was 0.36 s. A synthetic store
+of the same size (184,084 rows of 250 KB) took 86 s for the journal, so it is no guide to real row sizes. Tests:
 `packages/kilo-cli/test/migration-engine.test.ts`.
 
 ## The install record: `v2-install.json`
