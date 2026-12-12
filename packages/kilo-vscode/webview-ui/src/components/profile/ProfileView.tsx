@@ -14,7 +14,7 @@ import type {
   OrganizationSwitchResultMessage,
 } from "../../types/messages"
 import { ProviderUsageCards } from "./ProviderUsageCards"
-import { allowsPersonal, switchError } from "./organization"
+import { allowsPersonal, needsOrganization, switchError } from "./organization"
 
 export type { ProfileData }
 
@@ -143,7 +143,8 @@ const ProfileView: Component<ProfileViewProps> = (props) => {
     const option = orgOptions().find((o) => o.value === currentId())
     if (option || !policy()) return option
     // Keep Select controlled even with no verified selection; a pick cannot fill an uncontrolled value.
-    return { value: UNAVAILABLE, label: language.t("profile.unavailableAccount") }
+    const label = needsOrganization(props.profileData) ? "profile.selectOrganization" : "profile.unavailableAccount"
+    return { value: UNAVAILABLE, label: language.t(label) }
   })
 
   const submit = (target: string) => {

@@ -5,7 +5,7 @@ description: "Create, import, and manage conda environments and their packages f
 
 # Conda environments
 
-Manage conda environments and their packages from within the app, so you can set up the Python environment your work needs without dropping to a separate terminal. You'll find **Conda Environments** in [Settings](/docs/desktop/settings/general#conda-environments), under **General**.
+Manage conda environments and their packages from within the app, so you can set up the Python environment your work needs without dropping to a separate terminal. You'll find **Conda Environments** in [Settings](/docs/desktop/settings/general#conda-environments).
 
 {% callout type="info" %}
 Conda environments require a [Kilo account](/docs/desktop/settings/general#account). Sign in to create and manage them.
@@ -58,6 +58,8 @@ Some channels need an Anaconda account. If you're signed out, or your account ca
 
 The same explanations appear in the chat when an install the agent runs is blocked, as a card with **Sign in to Anaconda** when signing in would help. The agent doesn't try to get around a policy by switching channels or installing with pip.
 
+Kilo Desktop's conda trusts the certificates in your operating system's certificate store, so installs work on networks that inspect HTTPS traffic once your organization's certificate is installed there. An `ssl_verify` setting in your `~/.condarc` takes precedence.
+
 ## Browse your conda environments
 
 The page lists existing conda environments by **name** and **prefix** (the full path on disk). Search by name or path and sort the list. Named environments have an {% svgIcon src="/docs/img/desktop/ellipsis.svg" /%} actions menu for **Clone** or **Delete**. Deleting an environment is irreversible. Select a row to work with its packages.
@@ -98,11 +100,19 @@ From an open environment, select **Add packages**. Search for a package and pick
 
 Review the **Dependency changes** preview for upgrades, downgrades, additions, removals, or rebuilds. Select **Install *N* packages** when available to apply the changes. A long-running install can be sent to **Run in background** so you can keep working.
 
+## Install packages from a link
+
+Some web pages offer a link that opens Kilo Desktop to install one or more conda packages. Kilo Desktop shows the packages (**Install *N* packages**) and asks where to install them: **Create new environment** or an existing environment. It then opens Create environment or Add packages with the packages selected, so you can review them before installing.
+
+If the link names a channel that isn't in your conda settings, Kilo Desktop asks first (**Channel not configured**). **Install once** uses the channel for this install only; **Add & install** also adds it to your conda channels. Packages can run scripts while they install, so only install from channels you trust.
+
 ## Choose a channel
 
-When you select packages, you choose which channels they install from with the {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Channels** control:
+When you select packages, you choose which channels they install from with the {% svgIcon src="/docs/img/desktop/list-filter.svg" /%} **Channels** control. It offers the channels configured in your conda settings, in their configured order, and all of them are selected by default. Anaconda's channels are shown as **Anaconda** (**Main**).
+
+If no channels are configured, it offers:
 
 - **Anaconda** (**Main**) — secure, vetted packages hosted by Anaconda.
 - **conda-forge** — community-maintained, open-source.
 
-Eligible custom channels from your conda settings are listed after these; recognized Anaconda channels are grouped under **Anaconda**. Offered channels are selected by default. Channels are used in the order shown: when more than one selected channel has a package, conda installs it from the channel listed first. Turning a channel off and on again keeps its place. Review your sources before installing packages.
+When more than one selected channel has a package, conda installs it from the channel listed first. Turning a channel off and on again keeps its place. If Kilo Desktop can't read your channels, the dialog says *Couldn't load your conda channels* with **Try again**. Review your sources before installing packages.

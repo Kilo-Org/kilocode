@@ -1215,6 +1215,7 @@ export const dict = {
     "Approva la modifica nel browser con lo stesso account Kilo che usi in VS Code.",
   "profile.switchingAccount": "Cambio account...",
   "profile.unavailableAccount": "Account non disponibile",
+  "profile.selectOrganization": "Seleziona un'organizzazione",
   "profile.switchFailed": "Impossibile confermare il cambio di account.",
   "question.summary": "{{n}} di {{total}} domande",
   "common.review": "Revisione",

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  alreadySignedInMessage,
   isManagedKiloFailure,
   isNotAvailableInThisMode,
   isSignInInProgress,
@@ -47,6 +48,19 @@ test("a peer refusal is recognized for the server-host guidance", () => {
   expect(isNotAvailableInThisMode({ data: { reason: "invalid_request" } })).toBe(false)
   expect(isNotAvailableInThisMode({ data: { message: "x" } })).toBe(false)
   expect(isNotAvailableInThisMode(undefined)).toBe(false)
+})
+
+test("already_signed_in becomes guidance instead of the raw wire error", () => {
+  const raw = { name: "BadRequest", data: { reason: "already_signed_in" } }
+  const message = alreadySignedInMessage(raw)
+  expect(message).toBe(
+    "Kilo Gateway is already signed in. Use /teams to switch organizations or /profile to manage your account.",
+  )
+  expect(message).not.toContain(JSON.stringify(raw))
+  expect(message).not.toContain("BadRequest")
+  expect(alreadySignedInMessage({ name: "BadRequest", data: { reason: "sign_in_in_progress" } })).toBeUndefined()
+  expect(alreadySignedInMessage({ data: { message: "x" } })).toBeUndefined()
+  expect(alreadySignedInMessage(undefined)).toBeUndefined()
 })
 
 test("only sign_in_in_progress keeps the running attempt's dialog", () => {

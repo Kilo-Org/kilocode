@@ -1,7 +1,8 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { InstanceRef } from "@/effect/instance-ref"
-import { accountLocation, accountVersionStamp, localAccount, localAccountVersion } from "@/kilocode/account/local"
+import { accountLocation, localAccount, localAccountVersion } from "@/kilocode/account/local"
+import { serveAccount } from "@/kilocode/account/serve"
 import type { AccountRecord } from "@/kilocode/account/store"
 import { AccountError, managedFetch, type AccountClient } from "@/kilocode/account/uts"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
@@ -191,16 +192,26 @@ function header(headers: unknown) {
 }
 
 type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+type PersonalCache = { key: string; sub: string; expiresAt: number }
 const policyReads = new Map<string, Promise<PolicyRead>>()
+// Bounded non-secret personal-account classification cache (monotonic clock) to avoid hot-path SQLite lock/keyring reads.
+const PERSONAL_CACHE_MS = 30_000
+let cachedPersonal: PersonalCache | undefined
+
+function policyReadKey(version: string) {
+  const { dir, env } = accountLocation()
+  return JSON.stringify([dir, env, version, serveAccount.windowScope()])
+}
 
 function readManagedPolicy(version: string) {
-  const pending = policyReads.get(version)
+  const key = policyReadKey(version)
+  const pending = policyReads.get(key)
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
     if (store.version() !== version) return undefined
     return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
-  }).finally(() => policyReads.delete(version))
-  policyReads.set(version, flight)
+  }).finally(() => policyReads.delete(key))
+  policyReads.set(key, flight)
   return flight
 }
 
@@ -209,12 +220,33 @@ async function managedSelection(override?: string): Promise<Selection> {
   try {
     const noSelection = override ? unavailable(override, "unauthorized") : ({ status: "personal" } as const)
     const version = localAccountVersion()
-    if (!version) return noSelection
+    if (!version) {
+      cachedPersonal = undefined
+      return noSelection
+    }
+    const key = policyReadKey(version)
+    if (!override && cachedPersonal?.key === key && performance.now() < cachedPersonal.expiresAt) {
+      return attributed(
+        { status: "personal" },
+        {
+          origin: accountLocation().env,
+          account: cachedPersonal.sub,
+          current: () => localAccountVersion() === version,
+        },
+      )
+    }
     const snapshot = await readManagedPolicy(version)
     if (!snapshot || localAccountVersion() !== version) return unavailable(org, "unavailable")
     const { record, oauth } = snapshot
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
-    if (!override && record?.phase === "active" && !record.policy) {
+    // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
+    // unresolved window organization throws, so the selection fails closed instead of using the stored one.
+    const own = record?.phase === "active" ? await serveAccount.windowSelection(record.grant) : undefined
+    const policy = own ? own.policy : record?.phase === "active" ? record.policy : undefined
+    if (!override && record?.phase === "active" && !policy) {
+      if (policyReadKey(version) === key) {
+        cachedPersonal = { key, sub: record.grant.sub, expiresAt: performance.now() + PERSONAL_CACHE_MS }
+      }
       return attributed(
         { status: "personal" },
         {
@@ -224,8 +256,8 @@ async function managedSelection(override?: string): Promise<Selection> {
         },
       )
     }
-    if (record?.phase !== "active" || !record.policy) return noSelection
-    const { policy } = record
+    cachedPersonal = undefined
+    if (record?.phase !== "active" || !policy) return noSelection
     org = override ?? policy.org
     if (policy.org !== org || policy.sub !== record.grant.sub) return unavailable(org, "unauthorized")
     const { access: bearer, origin, expiresAt } = await oauth.policy(policy, AbortSignal.timeout(10_000))
@@ -241,10 +273,15 @@ async function managedSelection(override?: string): Promise<Selection> {
       expiresAt,
     }
   } catch (error) {
-    return unavailable(
-      org,
-      error instanceof AccountError && error.reason === "inactive" ? "unauthorized" : "unavailable",
-    )
+    if (error instanceof AccountError) {
+      const inactive = error.reason === "inactive"
+      return refusal(
+        org,
+        { reason: inactive ? "credential_rejected" : "context_unavailable", message: error.message },
+        inactive ? "unauthorized" : "unavailable",
+      )
+    }
+    return unavailable(org, "unavailable")
   }
 }
 
@@ -600,7 +637,8 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     stamp,
     unrestricted: !entry || unrestricted(entry.policy),
     expiresAt,
-    ...(managed ? { managedVersion: accountVersionStamp(managed.version) } : { binding }),
+    // The same organization-bound version the managed catalog and Gateway dispatch carry.
+    ...(managed ? { managedVersion: serveAccount.projectedVersion(managed.version, managed.organization) } : { binding }),
     matchesBearer: state.matchesBearer,
     locked,
   }

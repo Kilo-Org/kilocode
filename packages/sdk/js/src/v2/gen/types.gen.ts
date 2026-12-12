@@ -17625,6 +17625,7 @@ export type KiloProfileResponses = {
     balance: {
       balance: number
     } | null
+    balanceScope?: "personal" | "organization"
     kiloPass: {
       currentPeriodBaseCreditsUsd: number
       currentPeriodUsageUsd: number

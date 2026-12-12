@@ -219,6 +219,13 @@ export function createDialogProviderOptions() {
                     if (current) dialog.clear()
                     return
                   }
+                  // Picking Kilo Gateway while signed in is not an error: say how to switch teams instead.
+                  const signedIn = result.error && KiloProvider.alreadySignedInMessage(result.error)
+                  if (signedIn) {
+                    toast.show({ variant: "info", message: signedIn })
+                    if (current) dialog.clear()
+                    return
+                  }
                   // A managed failure belongs only to the request that was refused. Once the
                   // original picker is gone it must not clear the dialog that replaced it; a
                   // sign-in-in-progress refusal also leaves the picker because another attempt owns it.

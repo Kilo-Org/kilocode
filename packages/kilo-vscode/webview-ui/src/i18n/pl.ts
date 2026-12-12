@@ -1365,6 +1365,7 @@ export const dict = {
     "Zatwierdź zmianę w przeglądarce, używając tego samego konta Kilo co w VS Code.",
   "profile.switchingAccount": "Przełączanie konta…",
   "profile.unavailableAccount": "Konto niedostępne",
+  "profile.selectOrganization": "Wybierz organizację",
   "profile.switchFailed": "Nie udało się potwierdzić przełączenia konta.",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/pl.ts
 
