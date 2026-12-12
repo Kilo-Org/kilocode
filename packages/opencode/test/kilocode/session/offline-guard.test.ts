@@ -5,6 +5,9 @@ import { SessionNetwork } from "@/session/network"
 import { SessionRetry } from "@/session/retry"
 import { MessageV2 } from "@/session/message-v2"
 import { ProviderV2 } from "@opencode-ai/core/provider"
+import { createServer } from "node:net"
+import { InstanceRef } from "@/effect/instance-ref"
+import { disposeAllInstances, tmpdir, withTestInstance } from "../../fixture/fixture"
 
 // Wide margins: Windows timer granularity (~15ms) makes tight sleeps drift.
 const fast = { stallMs: 200, tickMs: 20 }
@@ -168,7 +171,9 @@ describe("kilocode.session.probeProvider", () => {
   test("a busy endpoint that never answers HTTP still passes", async () => {
     const busy = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) })
     try {
-      expect(await SessionNetwork.probeProvider(`http://localhost:${busy.port}`, () => Promise.resolve(false))).toBe(true)
+      expect(await SessionNetwork.probeProvider(`http://localhost:${busy.port}`, () => Promise.resolve(false))).toBe(
+        true,
+      )
     } finally {
       busy.stop(true)
     }
@@ -177,13 +182,57 @@ describe("kilocode.session.probeProvider", () => {
   test("a redirect to an unreachable destination does not fail the probe", async () => {
     const redirect = Bun.serve({
       port: 0,
-      fetch: () =>
-        new Response(null, { status: 302, headers: { Location: "http://192.0.2.1:1/unreachable" } }), // TEST-NET-1, unroutable
+      fetch: () => new Response(null, { status: 302, headers: { Location: "http://192.0.2.1:1/unreachable" } }), // TEST-NET-1, unroutable
     })
     try {
-      expect(await SessionNetwork.probeProvider(`http://localhost:${redirect.port}`, () => Promise.resolve(false))).toBe(true)
+      expect(
+        await SessionNetwork.probeProvider(`http://localhost:${redirect.port}`, () => Promise.resolve(false)),
+      ).toBe(true)
     } finally {
       redirect.stop(true)
+    }
+  })
+})
+
+describe("kilocode.session.offlineGuard provider lookup", () => {
+  // The guard runs inside the session fiber, but the probe itself is a plain
+  // promise: the provider lookup must still see the session's instance.
+  test("probes the configured baseURL of a provider without a catalog URL", async () => {
+    let dialed = 0
+    const server = createServer((socket) => {
+      dialed++
+      socket.destroy()
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    const port = typeof address === "object" && address ? address.port : 0
+    await using tmp = await tmpdir({
+      config: {
+        provider: {
+          local: {
+            name: "Local",
+            npm: "@ai-sdk/openai-compatible",
+            options: { baseURL: `http://127.0.0.1:${port}/v1` },
+            models: { m: { name: "m" } },
+          },
+        },
+      },
+    })
+    try {
+      const ctx = await withTestInstance({ directory: tmp.path, fn: (ctx) => ctx })
+      const guard = KiloSessionProcessor.offlineGuard({
+        ...fast,
+        providerID: ProviderV2.ID.make("local"),
+        apiUrl: "", // config-defined providers have no catalog URL
+      })
+      const exit = await Effect.runPromiseExit(
+        guard.watch.pipe(Effect.raceFirst(Effect.sleep("3 seconds")), Effect.provideService(InstanceRef, ctx)),
+      )
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(dialed).toBeGreaterThan(0)
+    } finally {
+      server.close()
+      await disposeAllInstances()
     }
   })
 })
