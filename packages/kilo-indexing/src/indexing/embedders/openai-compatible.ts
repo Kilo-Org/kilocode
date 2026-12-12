@@ -10,7 +10,7 @@ import {
   REMOTE_EMBEDDER_VALIDATION_MAX_RETRIES,
   REMOTE_EMBEDDER_VALIDATION_TIMEOUT_MS,
 } from "../constants"
-import { getDefaultModelId, getModelQueryPrefix } from "../model-registry"
+import { getDefaultModelId, getModelMaxBatchInputs, getModelQueryPrefix } from "../model-registry"
 import {
   withValidationErrorHandling,
   extractStatusCode,
@@ -141,6 +141,9 @@ export class OpenAICompatibleEmbedder implements IEmbedder {
       MAX_BATCH_TOKENS,
       (batch) => this._embedBatchWithRetries(batch, modelToUse),
       (index, tokens) => log.warn(`Text at index ${index} exceeds token limit (${tokens} > ${this.maxItemTokens})`),
+      undefined,
+      undefined,
+      getModelMaxBatchInputs("openai-compatible", modelToUse),
     )
   }
 
