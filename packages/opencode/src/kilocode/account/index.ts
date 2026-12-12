@@ -10,7 +10,8 @@ export async function runAccount(args: string[], binary: string): Promise<number
     "Usage: " +
     binary +
     " account login [--device] | select-organization <id> [--device] | personal | status | profile | logout"
-  const personal = action === "select-organization" && option === "personal"
+  const personal =
+    (action === "select-organization" && option === "personal") || (action === "personal" && option === undefined)
   const org = action === "select-organization" ? z.uuid().safeParse(option).data?.toLowerCase() : undefined
   const device = action === "select-organization" && org !== undefined && rest.length === 1 && rest[0] === "--device"
   if (command === "account" && (action === "--help" || action === "-h") && option === undefined) {
@@ -20,7 +21,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
   if (
     command !== "account" ||
     !action ||
-    !["login", "select-organization", "status", "profile", "logout"].includes(action) ||
+    !["login", "select-organization", "personal", "status", "profile", "logout"].includes(action) ||
     (action === "select-organization"
       ? !org && !personal
       : option !== undefined && (action !== "login" || option !== "--device")) ||

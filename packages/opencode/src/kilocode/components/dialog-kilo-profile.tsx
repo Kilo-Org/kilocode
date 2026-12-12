@@ -14,6 +14,7 @@ import type { KilocodeProfile, KilocodeBalance } from "@kilocode/kilo-gateway"
 interface DialogKiloProfileProps {
   profile: KilocodeProfile
   balance: KilocodeBalance | null
+  balanceScope?: "organization" | "personal"
   currentOrgId?: string | null
 }
 
@@ -59,7 +60,10 @@ export function DialogKiloProfile(props: DialogKiloProfileProps) {
         <text fg={theme.text}>Team: {teamDisplay}</text>
         {balanceDisplay && (
           <text fg={theme.text}>
-            {props.currentOrgId ? "Personal balance" : "Balance"}: {balanceDisplay}
+            {props.balanceScope === "personal" || (props.balanceScope === undefined && props.currentOrgId)
+              ? "Personal balance"
+              : "Balance"}
+            : {balanceDisplay}
           </text>
         )}
         <box marginTop={1}>

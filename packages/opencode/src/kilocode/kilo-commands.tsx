@@ -20,6 +20,7 @@ import { DialogIndexing } from "./components/dialog-indexing.js"
 import { DialogProviderUsage } from "./components/dialog-provider-usage.js"
 import { indexingEnabled } from "./indexing-feature"
 import { refreshBalance } from "./balance-refresh"
+import { profileFailure } from "./profile-failure"
 import { showAboutDialog } from "./cli/cmd/tui/component/dialog-about.js"
 
 // These types are OpenCode-internal and imported at runtime
@@ -166,18 +167,26 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
-              const message =
-                response.response?.status === 401
-                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
-                  : "Could not load your Kilo profile. Kilo may be unreachable, try again later."
+              const message = await profileFailure(
+                response.response?.status,
+                () => sdk.client.kilo.authStatus(),
+                "Could not load your Kilo profile. Kilo may be unreachable, try again later.",
+              )
               dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }
 
-            const { profile, balance, currentOrgId } = response.data
+            const { profile, balance, balanceScope, currentOrgId } = response.data
 
             // Show profile dialog with clickable usage link
-            dialog.replace(() => <DialogKiloProfile profile={profile} balance={balance} currentOrgId={currentOrgId} />)
+            dialog.replace(() => (
+              <DialogKiloProfile
+                profile={profile}
+                balance={balance}
+                balanceScope={balanceScope}
+                currentOrgId={currentOrgId}
+              />
+            ))
           } catch (error) {
             dialog.replace(() => <DialogAlert title="Error" message={`Failed to fetch profile: ${error}`} />)
           }
@@ -264,10 +273,11 @@ export function registerKiloCommands(useSDK: () => UseSDK) {
             const response = await sdk.client.kilo.profile({ scope: "policy" })
 
             if (response.error || !response.data) {
-              const message =
-                response.response?.status === 401
-                  ? "Kilo did not accept your login. It may have expired or been revoked. Run /connect or `kilo auth login` to sign in again."
-                  : "Could not load your Kilo teams. Kilo may be unreachable, try again later."
+              const message = await profileFailure(
+                response.response?.status,
+                () => sdk.client.kilo.authStatus(),
+                "Could not load your Kilo teams. Kilo may be unreachable, try again later.",
+              )
               dialog.replace(() => <DialogAlert title="Error" message={message} />)
               return
             }

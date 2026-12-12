@@ -44,6 +44,7 @@ export const KiloPassState = Schema.Struct({
 export const ProfileWithBalance = Schema.Struct({
   profile: Profile,
   balance: Schema.NullOr(Balance),
+  balanceScope: Schema.optional(Schema.Literals(["personal", "organization"])),
   kiloPass: Schema.NullOr(KiloPassState),
   currentOrgId: Schema.NullOr(Schema.String),
   policyOrganization: Schema.optional(Schema.Literal(true)),
