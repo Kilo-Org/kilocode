@@ -14048,6 +14048,10 @@
                         }
                       ]
                     },
+                    "balanceScope": {
+                      "type": "string",
+                      "enum": ["personal", "organization"]
+                    },
                     "kiloPass": {
                       "anyOf": [
                         {

@@ -9,6 +9,7 @@ import {
   AccountError,
   client,
   environment,
+  issuerRefusal,
   managedFetch,
   type AccountClient,
   type Display,
@@ -206,6 +207,57 @@ export function verifyOrganizationSelection(
   }
 }
 
+/**
+ * A policy grant the issuer minted for one organization through consent. A silent policy instead rides the account
+ * grant's own refresh, so it is never journaled, cached, or revoked apart from the account.
+ */
+function dedicated(policy: PolicyGrant, refresh: string) {
+  return policy.refresh !== refresh
+}
+
+// Refusals that retire a cached organization grant: the grant is gone, or the organization now needs consent again.
+const staleGrant: readonly string[] = ["invalid_grant", "interaction_required", "invalid_scope", "invalid_request"]
+
+/**
+ * Finds an organization policy grant without opening a browser: the grant cached when the account last left the
+ * organization, then a silent issuer mint for an organization that needs no fresh consent. Returns undefined when only
+ * interactive consent can authorize the organization; a background caller must stop there.
+ */
+export async function silentOrganizationPolicy(
+  run: LocalAccount,
+  oauth: AccountClient,
+  grant: Grant,
+  org: string,
+  signal: AbortSignal,
+) {
+  // A custody outage only skips reuse; it never evicts a grant that may still be valid.
+  const cached = await withPolicyStore(run, (store) => store.cachedPolicy(org, grant, signal)).catch(() => undefined)
+  if (cached) {
+    // A refusal of the grant itself retires it; any other failure keeps it and fails this attempt.
+    const outcome = await oauth.policy(cached, signal).then(
+      () => "live" as const,
+      (error: unknown) => {
+        const code = issuerRefusal(error)
+        if (code === "access_denied") return "denied" as const
+        if ((code !== undefined && staleGrant.includes(code)) || (error instanceof AccountError && error.reason === "inactive"))
+          return "stale" as const
+        throw error
+      },
+    )
+    if (outcome === "live") return cached
+    oauth.forget(cached.sid)
+    // Eviction only stops reuse; failing to record it must not stop the fallback below.
+    await withPolicyStore(run, async (store) => store.evictPolicy(org, cached.sid)).catch(() => undefined)
+    if (outcome === "denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
+  }
+  return oauth.silentPolicy(org, grant, signal)
+}
+
+/**
+ * Selects the organization whose policy governs this account. `global` publishes the selection to the shared store;
+ * `window` only authorizes it, so one serve process can run an organization while others keep theirs. Either way an
+ * organization grant is kept in the per-organization cache, so returning to an organization opens no browser.
+ */
 export async function selectPolicyOrganization(
   run: LocalAccount,
   org: string | null,
@@ -214,7 +266,8 @@ export async function selectPolicyOrganization(
   signal: AbortSignal,
   verify?: (oauth: AccountClient, account: Grant, policy?: PolicyGrant) => Promise<void>,
   kind: "browser" | "device" = "browser",
-) {
+  scope: "global" | "window" = "global",
+): Promise<{ account: Grant; policy?: PolicyGrant }> {
   const { record, oauth, version, rememberPolicy } = await run(async (store, oauth) => ({
     record: await store.read(signal),
     version: store.version(),
@@ -225,31 +278,54 @@ export async function selectPolicyOrganization(
     throw new AccountError("Sign in to your Kilo account before selecting an organization", "inactive")
   }
   await verify?.(oauth, record.grant)
+  const account = record.grant
   const publish = (policy: PolicyGrant | undefined) =>
     withPolicyStore(run, async (store) => {
       signal.throwIfAborted()
       if (store.version() !== version) {
         throw new AccountError("The Kilo account changed; select an organization again", "account_busy")
       }
-      if (record.policy) await store.rememberPolicy(record.policy)
-      store.verify(record.grant.sub)
+      if (scope === "window") {
+        // The grant is already journaled, so logout revokes it; a failed cache write only costs a later consent.
+        if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
+        return
+      }
+      // The organization being left stays cached instead of revoked, so switching back needs no consent.
+      if (record.policy && dedicated(record.policy, account.refresh)) await store.cachePolicy(record.policy)
+      store.verify(account.sub)
       await store.write({ ...record, policy }, signal)
+      if (policy && dedicated(policy, account.refresh)) await store.cachePolicy(policy).catch(() => undefined)
     })
   let issued: PolicyGrant | undefined
   let journaled = false
+  let selected: PolicyGrant | undefined
   try {
     if (org === null) {
-      if (!record.policy) return
+      if (scope === "window" || !record.policy) return { account }
       await publish(undefined)
     } else {
-      await oauth.acquirePolicy(org, record.grant, display, open, signal, async (grant, authorized) => {
-        issued = grant
-        await rememberPolicy(grant, version)
-        journaled = true
-        if (!authorized) return
-        await verify?.(oauth, record.grant, grant)
-        await publish(grant)
-      }, kind)
+      // Selecting the active organization again from the global picker is an explicit re-authorization.
+      const reused =
+        record.policy?.org === org
+          ? scope === "window"
+            ? record.policy
+            : undefined
+          : await silentOrganizationPolicy(run, oauth, account, org, signal)
+      if (reused) {
+        await verify?.(oauth, account, reused)
+        await publish(reused)
+        selected = reused
+      } else {
+        await oauth.acquirePolicy(org, account, display, open, signal, async (grant, authorized) => {
+          issued = grant
+          await rememberPolicy(grant, version)
+          journaled = true
+          if (!authorized) return
+          await verify?.(oauth, account, grant)
+          await publish(grant)
+          selected = grant
+        }, kind)
+      }
     }
   } catch (error) {
     if (issued) {
@@ -284,7 +360,7 @@ export async function selectPolicyOrganization(
     const recovery = await revokePolicies(pending, oauth, signal, (sid) =>
       withPolicyStore(run, (store) => store.acknowledgePolicy(sid)),
     )
-    if (recovery === "complete") return
+    if (recovery === "complete") return { account, policy: selected }
   } catch (error) {
     if (signal.aborted) throw error
   }
@@ -396,13 +472,15 @@ export async function revokeAccount(
   }
   if (record && record.phase !== "enrolling") {
     try {
+      const refresh = record.phase === "revoking" ? record.refresh : record.grant.refresh
+      const policy = record.phase === "active" || record.phase === "revoking" ? record.policy : undefined
       return await revokeGrant(
         store,
         oauth,
-        record.phase === "revoking" ? record.refresh : record.grant.refresh,
+        refresh,
         signal,
         true,
-        record.phase === "active" || record.phase === "revoking" ? record.policy : undefined,
+        policy && dedicated(policy, refresh) ? policy : undefined,
       )
     } finally {
       oauth.forget(record.phase === "revoking" ? undefined : record.grant.sid)

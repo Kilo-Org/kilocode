@@ -79,7 +79,7 @@ The **Anaconda Model Catalog** lists models available through your Anaconda acco
 
 Select a model to see its **Details**: a description, **Parameters**, **Context Window**, **License**, **Purpose**, and **Capabilities**. To download it, go to **Add to model server**, choose a quantization (each one shows its file size), and select **Add model**. Kilo Desktop picks the quantization that best fits your hardware by default, and you can't add one that needs more memory than your machine can safely use.
 
-While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop checks the finished file before adding it to the server, and the model shows **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
+While the file downloads, the model shows **Downloading** with a percentage; select {% svgIcon src="/docs/img/desktop/x.svg" /%} to cancel. Kilo Desktop retries when the connection drops, and if a download stops, for example because you quit the app, adding the model again continues where it left off. The model shows **Verifying** while Kilo Desktop checks the finished file, and **Added** when it's ready. If a download fails — for example, because there isn't enough disk space — the error appears below the quantization, and you can select **Try again**.
 
 ### Model settings
 

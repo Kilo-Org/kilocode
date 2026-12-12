@@ -38,6 +38,10 @@ One or more of the workspace's folders can't be found — it was moved, renamed,
 
 Conda environments and notebooks require a Kilo account. When the agent needs one of these while you're signed out, it shows a sign-in card in the chat. If you select **Not now**, the agent stops using that feature's tools until you sign in or restart the app. Declining one feature doesn't affect the others.
 
+## A message shows "No model is available"
+
+Kilo has no model to run your message with. Sign in to your [Kilo account](/docs/desktop/settings/general#account), or connect a provider in [AI Providers](/docs/desktop/settings/ai#ai-providers), then send the message again.
+
 ## A local model isn't listed in a chat
 
 Local models appear in the model picker only after the **Local Model Server** is enabled and you've added a model. Check the [Local Model Server](/docs/desktop/settings/ai#local-model-server) settings.

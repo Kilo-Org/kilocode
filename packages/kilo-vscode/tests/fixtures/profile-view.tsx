@@ -320,9 +320,12 @@ try {
     policyOrganization: true,
     profile: { email: base.profile.email, organizations: base.profile.organizations },
   }
+  // An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable account.
   await push({ type: "profileData", data: managed })
   assert.equal(trigger().getAttribute("aria-label"), "Organization policy")
-  assert.match(trigger().textContent ?? "", /Unavailable account/)
+  assert.match(trigger().textContent ?? "", /Select an organization/)
+  assert.doesNotMatch(trigger().textContent ?? "", /Unavailable account/)
+  assert.equal(trigger().disabled, false, "the organization picker stays usable without a selection")
   const hint = document.getElementById(trigger().getAttribute("aria-describedby") ?? "")
   assert.equal(
     hint?.textContent,
@@ -343,7 +346,11 @@ try {
   const cancelled = switchPost()
   assert.equal(cancelled.organizationId, "org-1")
   assert.equal(trigger().disabled, true)
-  assert.match(trigger().textContent ?? "", /Unavailable account/, "a pending pick must not set the displayed policy")
+  assert.match(
+    trigger().textContent ?? "",
+    /Select an organization/,
+    "a pending pick must not set the displayed policy",
+  )
   await push({
     type: "organizationSwitchResult",
     requestID: cancelled.requestID,
@@ -371,6 +378,10 @@ try {
   assert.match(trigger().textContent ?? "", /Org Two/)
   assert.match(alert()?.textContent ?? "", /Could not confirm the organization policy change/)
   assert.match(root.textContent ?? "", /Kilo Pass/, "selecting an organization does not change the Kilo Pass card")
+
+  // A selection the account no longer lists stays an unavailable account rather than a pick prompt.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: "org-gone" } })
+  assert.match(trigger().textContent ?? "", /Unavailable account/)
 } finally {
   dispose()
   root.remove()

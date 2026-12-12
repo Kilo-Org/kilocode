@@ -94,7 +94,9 @@ Return to the BYOK page in the account or organization where you connected:
 - **Needs reconnect:** Choose **Reconnect with ChatGPT** and approve access again. Kilo normally refreshes access automatically, but an expired or revoked connection can require another sign-in.
 - **Disconnect:** Removes that subscription connection from Kilo. It does not cancel your ChatGPT subscription or remove ChatGPT as a Kilo login method. Subsequent requests may use a saved API key or Kilo credits.
 
-While a connection is turned off, Kilo hides the ChatGPT usage link on the [Usage](https://app.kilo.ai/usage) page. A request that skipped the connection shows "The ChatGPT connection is turned off or must be reconnected." in its request log instead of "No ChatGPT connection is available." A terminal refresh failure also turns the connection off, so that message can mean either that the connection is turned off or that it must be reconnected.
+While a connection is turned off, Kilo hides the ChatGPT usage link on the [Usage](https://app.kilo.ai/usage) page, and a request that skipped the connection says so in its request log instead of "No ChatGPT connection is available."
+
+A terminal refresh failure, or an account OpenAI refuses, does not turn the connection off. The connection stays enabled but is marked errored and must be reconnected, and a request that skips it reads "The ChatGPT connection must be reconnected." With **Fall back to Kilo credits** off, every request that connection would have served is refused with that reconnect error instead of running on Kilo credits; with the setting on, requests continue on your next routes and then Kilo credits.
 
 Signing out of Kilo does not disconnect your subscription. Manage each personal, organization-member, and shared-services connection separately.
 

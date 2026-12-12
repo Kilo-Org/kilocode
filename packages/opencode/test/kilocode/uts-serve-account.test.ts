@@ -74,6 +74,9 @@ function fixture(timeout?: number, oauth?: AccountClient) {
       }
     },
     async rememberPolicy() { throw new Error("unexpected policy grant") },
+    async cachePolicy() { throw new Error("unexpected policy cache") },
+    async cachedPolicy() { return undefined },
+    evictPolicy() { throw new Error("unexpected policy eviction") },
     async acknowledgePolicy() { throw new Error("unexpected policy acknowledgement") },
     async policyRevocations() { return { grants: [], recovery: "complete", failed: false } },
     fenceRevocation() {
@@ -97,6 +100,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
       return issued.promise
     },
     async acquirePolicy() { throw new Error("unexpected organization authorization") },
+    async silentPolicy() { return undefined },
     async policy() { throw new Error("unexpected policy call") },
     async revoke(value) {
       expect(value).toBe(refresh)
@@ -106,7 +110,7 @@ function fixture(timeout?: number, oauth?: AccountClient) {
     async status() { expect(storeState.held).toBe(false); counts.status++; return true },
     async profile() { counts.profile++; return { profile, expiresAt: clock.now + 100 } },
     async organizations() { throw new Error("unexpected organization discovery") },
-    async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false } },
+    async balance() { expect(storeState.held).toBe(false); counts.balance++; return { balance: 17, isDepleted: false, scope: "personal" } },
     async gateway() { throw new Error("unexpected Gateway call") },
     async autoRouting() { throw new Error("unexpected auto-routing call") },
     async hostedCredential() { throw new Error("unexpected hosted credential mint") },
@@ -560,7 +564,7 @@ test("refuses concurrent enrollment and correlates authorize, callback, and canc
   issued.resolve(grant)
   await completed
   await account.cancelEnrollment(challenge.attemptID)
-  expect(await account.read(true)).toEqual({ state: signedIn, profile, balance: 17 })
+  expect(await account.read(true)).toEqual({ state: signedIn, profile, balance: 17, balanceScope: "personal" })
   await account.logout()
   expect(events).toEqual(["enrolling", "device", "verifying", "active", "revoking", "revoke"])
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })
@@ -1154,7 +1158,7 @@ test("a balance read in flight cannot outlive a concurrent revocation", async ()
     counts.balance++
     entered.resolve()
     await release.promise
-    return { balance: 17, isDepleted: false }
+    return { balance: 17, isDepleted: false, scope: "personal" }
   }
   const gated = account.read(true)
   await entered.promise
@@ -1166,6 +1170,26 @@ test("a balance read in flight cannot outlive a concurrent revocation", async ()
   release.resolve()
   expect(await gated).toEqual({ state: { state: "failed", reason: "inactive" } })
   expect(counts.balance).toBe(1)
+})
+
+test("passes the active organization policy to the balance read and reports its scope", async () => {
+  const { account, store, issuer } = fixture()
+  const org = randomUUID()
+  const policy = { ...grant, org }
+  store.verify(grant.sub)
+  await store.write({ phase: "active", grant, policy })
+  issuer.balance = async (current, _signal, _check, active) => {
+    expect(current).toEqual(grant)
+    expect(active).toEqual(policy)
+    return { balance: 17, isDepleted: false, scope: "organization" }
+  }
+  expect(await account.read(true)).toEqual({
+    state: signedIn,
+    profile,
+    balance: 17,
+    balanceScope: "organization",
+    organization: org,
+  })
 })
 
 test("a throttled introspection backoff is preserved across reads", async () => {
@@ -1202,7 +1226,7 @@ test("ties the public version to the active record, not the account identity or 
   if (!("profile" in first)) throw new Error("Expected a signed-in account")
   expect(first.state.version).toEqual(expect.any(String))
   expect(first.state.version).not.toBe(store.version())
-  expect(await account.read(true)).toEqual({ ...first, balance: 17 })
+  expect(await account.read(true)).toEqual({ ...first, balance: 17, balanceScope: "personal" })
   clock.now = 100
   expect(await account.read()).toEqual(first)
 
@@ -1234,7 +1258,7 @@ test.each(["profile", "balance"] as const)("retries an inactive %s read after an
   issuer.profile = async (current) => current.sub === grant.sub
     ? inactive()
     : { profile: nextProfile, expiresAt: clock.now + 100 }
-  issuer.balance = async (current) => current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false }
+  issuer.balance = async (current) => current.sub === grant.sub ? inactive() : { balance: 23, isDepleted: false, scope: "personal" }
   if (operation === "profile") clock.now = 100
 
   const reading = account.read(operation === "balance")
@@ -1263,12 +1287,12 @@ test("held balance cannot delay logout or return a stale profile after it", asyn
   issued.resolve(grant)
   await account.complete(challenge.attemptID)
   const entered = Promise.withResolvers<void>()
-  const held = Promise.withResolvers<{ balance: number; isDepleted: boolean }>()
+  const held = Promise.withResolvers<{ balance: number; isDepleted: boolean; scope: "personal" }>()
   issuer.balance = async () => { entered.resolve(); return held.promise }
   const reading = account.read(true)
   await entered.promise
   await account.logout()
-  held.resolve({ balance: 17, isDepleted: false })
+  held.resolve({ balance: 17, isDepleted: false, scope: "personal" })
   expect(await reading).toEqual({ state: { state: "signed_out" } })
 })
 
@@ -1582,7 +1606,8 @@ test("the organization picker verifies account context and policy before replaci
           : scope === policyScope && (code || refresh === candidate.refresh)
             ? policyToken
             : undefined
-      if (!access || typeof scope !== "string") return new Response(null, { status: 400 })
+      // The account grant cannot mint a policy credential here: this issuer predates silent organization mints.
+      if (!access || typeof scope !== "string") return Response.json({ error: "invalid_scope" }, { status: 400 })
       const standard = { access_token: access, expires_in: 60, token_type: "Bearer", scope }
       return Response.json({
         ...standard,
@@ -1628,7 +1653,7 @@ test("the organization picker verifies account context and policy before replaci
         const auth = new URL(url)
         expect(auth.origin + auth.pathname).toBe(server.url.origin + "/authorize")
         expect(auth.searchParams.get("client_id")).toBe("kilo-cli")
-        expect(auth.searchParams.get("scope")).toBe(policyScope)
+        expect(auth.searchParams.get("scope")).toBe(policyScope + " " + profileScope)
         expect(auth.searchParams.get("org")).toBe(choice.id)
         const callback = new URL(auth.searchParams.get("redirect_uri") ?? "")
         callback.searchParams.set("state", auth.searchParams.get("state") ?? "")
@@ -1666,7 +1691,8 @@ test("the organization picker verifies account context and policy before replaci
   await unchanged()
   await rejects(select("blocked"), { reason: "organization_access_blocked" })
   await unchanged()
-  expect(mints).toEqual([profileScope])
+  // Each consent attempt first tries the silent organization mint, which this issuer refuses.
+  expect(mints).toEqual([profileScope, policyScope, policyScope])
   expect(revoked).toEqual([])
 
   fault = "policy"
@@ -1703,8 +1729,9 @@ test("the organization picker verifies account context and policy before replaci
   expect(await select(true)).toBe(true)
   expect(await run((store) => store.read())).toEqual({ ...active, policy: candidate })
   expect(version()).not.toBe(initial)
-  expect(mints).toEqual([profileScope, policyScope, policyScope, policyScope, policyScope, policyScope, policyScope])
-  expect(revoked).toEqual([refused, cancelled, previous.sid])
+  expect(mints).toEqual([profileScope, ...Array<string>(11).fill(policyScope)])
+  // The organization the account left stays cached for a return instead of being revoked.
+  expect(revoked).toEqual([refused, cancelled])
 })
 
 test("logout revokes recoverable grants even when a journal credential is absent", async () => {
