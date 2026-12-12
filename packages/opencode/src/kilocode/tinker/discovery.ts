@@ -5,7 +5,7 @@ import {
   buildModel,
   DEFAULT_BASES,
   isSafeId,
-  mergeServerless,
+  parseServerless,
   REST_URL,
   SERVERLESS_URL,
   SERVING_URL,
@@ -56,6 +56,7 @@ export type ModelFact = {
 
 type RunMeta = {
   readonly loraRank?: number
+  readonly corrupted?: boolean
   readonly userMetadata?: Readonly<Record<string, unknown>>
 }
 
@@ -346,8 +347,13 @@ async function fetchBases(
     if (cached && cached.expiresAt > now) return cached.value
   }
   const res = await fetchJson(fetcher, url, { method: "GET" }, signal)
-  const bases = res.data == null ? [...DEFAULT_BASES] : mergeServerless(res.data)
-  if (useCache && res.ok && res.data != null) {
+  if (!res.ok || res.data == null) return [...DEFAULT_BASES]
+  const { bases, parsed } = parseServerless(res.data)
+  if (parsed === 0) {
+    log.warn("Tinker serverless.json returned no valid base models; using built-in defaults", { url })
+    return bases
+  }
+  if (useCache) {
     basesCache.set(url, { expiresAt: now + BASES_CACHE_TTL_MS, value: bases })
     pruneCache(basesCache, now)
   }
@@ -391,9 +397,11 @@ async function fetchTrainingRuns(
         "lora_rank" in row && typeof row.lora_rank === "number" && Number.isFinite(row.lora_rank) && row.lora_rank > 0
           ? Math.round(row.lora_rank)
           : undefined
+      const corrupted = "corrupted" in row && row.corrupted === true ? true : undefined
       const meta = "user_metadata" in row ? asRecord(row.user_metadata) : undefined
       runs.set(id, {
         ...(rank !== undefined ? { loraRank: rank } : {}),
+        ...(corrupted ? { corrupted } : {}),
         ...(meta ? { userMetadata: meta } : {}),
       })
     }
@@ -473,12 +481,13 @@ async function fetchSearchCheckpoints(
   const endpoint = `${normalizeUrl(restUrl)}/api/v1/checkpoints/search`
   let ok = false
 
-  async function page(cursor: string | undefined, depth: number): Promise<void> {
+  async function page(cursor: unknown, depth: number): Promise<void> {
     if (depth >= MAX_PAGES || signal.aborted) return
     const payload = {
       checkpoint_type: "sampler",
+      owner: { type: "accessible" },
       limit: SEARCH_LIMIT,
-      ...(cursor ? { cursor } : {}),
+      ...(cursor != null ? { cursor } : {}),
     }
     const res = await fetchJson(
       fetcher,
@@ -541,8 +550,10 @@ async function fetchSearchCheckpoints(
         ...(userMetadata ? { userMetadata } : {}),
       })
     }
-    const next = "next_cursor" in data && typeof data.next_cursor === "string" ? data.next_cursor : undefined
-    if (next) await page(next, depth + 1)
+    const next = "next_cursor" in data ? data.next_cursor : undefined
+    if (next != null && (typeof next === "object" || (typeof next === "string" && next.length > 0))) {
+      await page(next, depth + 1)
+    }
   }
 
   await page(undefined, 0)
@@ -753,6 +764,7 @@ async function runDiscovery(opts: {
   for (const item of ordered) {
     const runId = runIdFromPath(item.path)
     const run = runId ? runsRes.runs.get(runId) : undefined
+    if (run?.corrupted) continue
     entries.push([
       item.id,
       buildModel({

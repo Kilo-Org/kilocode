@@ -75,41 +75,39 @@ test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOption
   ).toEqual({ reasoningEffort: "high" })
 })
 
-test("mergeServerless refreshes pricing, rejects __proto__, preserves distinct variants, and avoids guessing unknown efforts", () => {
-  const list = mergeServerless({
-    models: [
-      {
-        name: "Bad",
-        tinker_id: "__proto__",
-        context: "256K",
-        input: "$1.00",
-      },
-      {
-        name: "Inkling 2 Small",
-        tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
-        context: "256K",
-        input: "$0.25",
-        cached_input: "$",
-        output: "$0.90",
-      },
-      {
-        name: "Inkling 2 Small 128K",
-        tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
-        context: "128K",
-        input: "$0.20",
-        cached_input: "$0.02",
-        output: "$0.80",
-      },
-      {
-        name: "Future Model",
-        tinker_id: "acme/Future-70B:peft:262144:serving",
-        context: "512K",
-        input: "$0.40",
-        cached_input: "$0.04",
-        output: "$1.20",
-      },
-    ],
-  })
+test("mergeServerless refreshes pricing from top-level array, rejects __proto__, preserves distinct variants, and avoids guessing unknown efforts", () => {
+  const list = mergeServerless([
+    {
+      name: "Bad",
+      tinker_id: "__proto__",
+      context: "256K",
+      input: "$1.00",
+    },
+    {
+      name: "Inkling 2 Small",
+      tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+      context: "256K",
+      input: "$0.25",
+      cached_input: "$",
+      output: "$0.90",
+    },
+    {
+      name: "Inkling 2 Small 128K",
+      tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
+      context: "128K",
+      input: "$0.20",
+      cached_input: "$0.02",
+      output: "$0.80",
+    },
+    {
+      name: "Future Model",
+      tinker_id: "acme/Future-70B:peft:262144:serving",
+      context: "512K",
+      input: "$0.40",
+      cached_input: "$0.04",
+      output: "$1.20",
+    },
+  ])
 
   expect(list.some((item) => item.id === "__proto__")).toBe(false)
 
@@ -145,30 +143,28 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
       })
 
       if (url.pathname === "/serverless.json") {
-        return Response.json({
-          models: [
-            {
-              name: "Inkling 2 Small",
-              tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
-              context: "256K",
-              input: "$0.30",
-              cached_input: "$0.03",
-              output: "$1.00",
-            },
-            {
-              name: "Inkling 2 Mini",
-              tinker_id: "thinkingmachines/Inkling-2-Mini:peft:262144:serving",
-              context: "256K",
-              input: "$0.15",
-              cached_input: "$0.015",
-              output: "$0.50",
-            },
-          ],
-        })
+        return Response.json([
+          {
+            name: "Inkling 2 Small",
+            tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+            context: "256K",
+            input: "$0.30",
+            cached_input: "$0.03",
+            output: "$1.00",
+          },
+          {
+            name: "Inkling 2 Mini",
+            tinker_id: "thinkingmachines/Inkling-2-Mini:peft:262144:serving",
+            context: "256K",
+            input: "$0.15",
+            cached_input: "$0.015",
+            output: "$0.50",
+          },
+        ])
       }
 
       if (url.pathname === "/api/v1/checkpoints/search") {
-        if (body.includes('"cursor":"page-2"')) {
+        if (body.includes('"last_checkpoint_uuid":"ckpt-cursor-2"')) {
           return Response.json({
             checkpoints: [
               {
@@ -179,6 +175,14 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
                 time: "2026-12-11T08:00:00Z",
                 expires_at: null,
                 public: true,
+              },
+              {
+                checkpoint_id: "sampler_weights/corrupted-run-sampler",
+                checkpoint_type: "sampler",
+                tinker_path: "tinker://run-corrupt:train:0/sampler_weights/corrupted-run-sampler",
+                base_model: "thinkingmachines/Inkling-2-Mini:peft:262144",
+                time: "2026-12-11T07:00:00Z",
+                expires_at: null,
               },
             ],
             next_cursor: null,
@@ -252,7 +256,10 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
               expires_at: null,
             },
           ],
-          next_cursor: "page-2",
+          next_cursor: {
+            last_created_at: "2026-12-11T09:00:00Z",
+            last_checkpoint_uuid: "ckpt-cursor-2",
+          },
         })
       }
 
@@ -265,8 +272,12 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
                 training_run_id: "run-p2:train:0",
                 lora_rank: 16,
               },
+              {
+                training_run_id: "run-corrupt:train:0",
+                corrupted: true,
+              },
             ],
-            cursor: { total_count: 101 },
+            cursor: { total_count: 102 },
           })
         }
         return Response.json({
@@ -344,8 +355,9 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
   // Order: saved (no expiry) -> unknown retention (serving-only) -> expiring (TTL) -> base models.
   expect(ids.slice(0, 7)).toEqual([pagelingId, pageTwoId, solNov28, solLater, solLate, sharedId, ttlId])
 
-  // Expired checkpoint is NOT resurrected by /v1/models; training state excluded.
+  // Expired, corrupted-run, and training-state checkpoints are excluded.
   expect(ids.some((id) => id.includes("expired-run"))).toBe(false)
+  expect(ids.some((id) => id.includes("corrupted-run"))).toBe(false)
   expect(ids.some((id) => id.includes("training-state"))).toBe(false)
 
   // Tinker-native Expires & Visibility facts, plus sanitized user_metadata without fixed-label spoofing.
@@ -376,11 +388,12 @@ test("discovers checkpoints across paginated search and runs, respects Expires w
   expect(models[solLate]?.name).toBe("solitaire-sft (Nov 27 · 05:57:10)")
   expect(models[solLater]?.name).toBe("solitaire-sft (Nov 27 · 05:57:40)")
 
-  // Verify auth headers on all three authenticated endpoints and cursor/offset pagination on page 2.
+  // Verify auth headers, accessible owner filter, and CheckpointSearchCursor object pagination on page 2.
   const searchCalls = calls.filter((call) => call.path === "/api/v1/checkpoints/search")
   expect(searchCalls).toHaveLength(2)
   expect(searchCalls.at(0)?.key).toBe("tml-test-key")
-  expect(searchCalls.at(1)?.body).toContain('"cursor":"page-2"')
+  expect(searchCalls.at(0)?.body).toContain('"owner":{"type":"accessible"}')
+  expect(searchCalls.at(1)?.body).toContain('"last_checkpoint_uuid":"ckpt-cursor-2"')
   const runCalls = calls.filter((call) => call.path.startsWith("/api/v1/training_runs"))
   expect(runCalls).toHaveLength(2)
   expect(runCalls.at(0)?.key).toBe("tml-test-key")
@@ -447,29 +460,27 @@ test("deduplicates served and search rows by tinker_path, preserves exact base c
       if (attempt === 0) return new Response(null, { status: 401 })
 
       if (url.pathname === "/serverless.json") {
-        return Response.json({
-          models: [
-            {
-              name: "Inkling 2 Small 128K",
-              tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
-              context: "128K",
-              input: "$0.20",
-              output: "$0.80",
-            },
-            {
-              name: "Inkling 2 Small",
-              tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
-              context: "256K",
-              input: "$0.30",
-              output: "$1.00",
-            },
-            {
-              name: "Acme Unknown",
-              tinker_id: "acme/Unknown-Model:peft:262144:serving",
-              context: "256K",
-            },
-          ],
-        })
+        return Response.json([
+          {
+            name: "Inkling 2 Small 128K",
+            tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
+            context: "128K",
+            input: "$0.20",
+            output: "$0.80",
+          },
+          {
+            name: "Inkling 2 Small",
+            tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+            context: "256K",
+            input: "$0.30",
+            output: "$1.00",
+          },
+          {
+            name: "Acme Unknown",
+            tinker_id: "acme/Unknown-Model:peft:262144:serving",
+            context: "256K",
+          },
+        ])
       }
 
       if (url.pathname === "/api/v1/checkpoints/search") {
