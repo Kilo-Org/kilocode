@@ -15,6 +15,7 @@ import {
 import { providerMetadata } from "@/kilocode/provider/metadata" // kilocode_change
 import { filterPromptTrainingModels } from "@/kilocode/provider/model-filter" // kilocode_change
 import { overlay as overlayAnacondaDesktop } from "@/kilocode/anaconda-desktop/provider" // kilocode_change
+import { overlay as overlayTinker } from "@/kilocode/tinker/provider" // kilocode_change
 import { isKiloAuthKey } from "@opencode-ai/core/kilocode/account-key" // kilocode_change
 import { managedAccountOperation } from "@/kilocode/account/http" // kilocode_change
 import { isLocalAccountPeer } from "@/kilocode/account/local-peer" // kilocode_change
@@ -64,7 +65,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
 
     const list = Effect.fn("ProviderHttpApi.list")(function* () {
       const config = yield* cfg.get()
-      const all = overlayAnacondaDesktop(yield* ModelsDev.Service.use((s) => s.get())) // kilocode_change
+      const all = overlayTinker(overlayAnacondaDesktop(yield* ModelsDev.Service.use((s) => s.get()))) // kilocode_change
       const disabled = new Set(config.disabled_providers ?? [])
       const enabled = config.enabled_providers ? new Set(config.enabled_providers) : undefined
       const filtered: Record<string, (typeof all)[string]> = {}
