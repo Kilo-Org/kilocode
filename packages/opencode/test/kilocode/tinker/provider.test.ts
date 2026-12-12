@@ -120,6 +120,9 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               base_model: "thinkingmachines/Inkling-2-Small:peft:262144",
               time: "2026-12-12T04:00:00Z",
               expires_at: null,
+              size_bytes: 326_880_055,
+              public: false,
+              user_metadata: { lr: "2e-4", eval: "v6.2" },
             },
             {
               checkpoint_id: "sampler_weights/pinkling-ttl-sampler",
@@ -182,6 +185,18 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
         })
       }
 
+      if (url.pathname === "/api/v1/training_runs") {
+        return Response.json({
+          training_runs: [
+            {
+              training_run_id: "run-1:train:0",
+              lora_rank: 32,
+              user_metadata: { stage: "grpo", lr: "1e-4" },
+            },
+          ],
+        })
+      }
+
       if (url.pathname === "/prod/oai/api/v1/models") {
         return Response.json({
           object: "list",
@@ -237,9 +252,20 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
   expect(ids.some((id) => id.includes("training-state"))).toBe(false)
   expect(ids.some((id) => id.includes("unsupported-base"))).toBe(false)
 
-  // Naming cleanup and duplicate disambiguation.
+  // Naming cleanup, subtitle, structured facts, and duplicate disambiguation.
   expect(models[pagelingId]?.name).toBe("pageling-1.3-small")
   expect(models[pagelingId]?.options.description).toBe("Inkling 2 Small · Permanent · 2026-12-12")
+  expect(models[pagelingId]?.options.subtitle).toBe("Inkling 2 Small · Dec 12")
+  expect(models[pagelingId]?.options.facts).toEqual([
+    { label: "Base model", value: "Inkling 2 Small" },
+    { label: "Adapter", value: "LoRA r=32" },
+    { label: "Size", value: "312 MB" },
+    { label: "Retention", value: "Permanent · Private" },
+    { label: "Saved", value: "2026-12-12" },
+    { label: "stage", value: "grpo" },
+    { label: "lr", value: "2e-4" },
+    { label: "eval", value: "v6.2" },
+  ])
   expect(models[pagelingId]?.options.tinkerKind).toBe("permanent")
   expect(models[ttlId]?.name).toBe("pinkling-ttl")
   expect(models[ttlId]?.options.tinkerKind).toBe("ttl")
