@@ -13,11 +13,10 @@ export const MAX_MULTI_VERSIONS = 4
 /** Kilo config directory name (project-level and inside worktrees). */
 export const KILO_DIR = ".kilo"
 /**
- * The Agent Manager state, `.kilo/agent-manager.json`: the file Kilo v1 uses, in the same format. The move to v2 keeps
+ * The Agent Manager state file in `KILO_DIR`, `.kilo/agent-manager.json`: the file Kilo v1 uses, in the same format. The move to v2 keeps
  * session IDs, so the converted sessions keep their tabs. Before the move this extension must not load the state:
  * Kilo v1 may still rewrite the whole file, and the v2 server does not know v1's sessions yet.
  */
-export const STATE_DIR = KILO_DIR
 export const STATE_FILE = "agent-manager.json"
 
 /** Legacy config directory name for backward compatibility reads. */

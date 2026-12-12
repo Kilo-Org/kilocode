@@ -99,7 +99,6 @@ export interface StateLoadResult extends MigrationResult {
 
 import {
   KILO_DIR,
-  STATE_DIR,
   STATE_FILE,
   migrateAgentManagerData,
   type MigrationResult,
@@ -139,7 +138,7 @@ export class WorktreeStateManager {
 
   constructor(root: string, log: (msg: string) => void) {
     this.root = root
-    this.file = path.join(root, STATE_DIR, STATE_FILE)
+    this.file = path.join(root, KILO_DIR, STATE_FILE)
     this.log = log
   }
 
