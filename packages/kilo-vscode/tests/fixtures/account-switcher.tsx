@@ -442,6 +442,23 @@ try {
   assert.equal(trigger().disabled, false, "a cancellation must re-enable the managed selector")
   assert.equal(alert(), null, "cancelling the approval is not a denial")
   assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Org One")
+
+  // 8. An organization-only account signed in again has no selection yet: it owes a pick, not an unavailable
+  //    account, and one click on its organization switches to it.
+  await push({ type: "profileData", data: { ...managed, currentOrgId: null } })
+  assert.equal(trigger().getAttribute("aria-label"), "Organization policy: Select an organization")
+  assert.equal(trigger().textContent?.includes("Unavailable account"), false)
+  assert.equal(trigger().disabled, false, "the picker stays usable without a selection")
+  await open()
+  assert.deepEqual(
+    rows().map((node) => node.querySelector(".account-switcher-item-name")?.textContent),
+    ["Org One", "Org Two"],
+  )
+  const picks = switchPosts().length
+  row("Org One").click()
+  await settle()
+  assert.equal(switchPosts().length, picks + 1, "one click on the organization posts the switch")
+  assert.equal(switchPost(picks).organizationId, "org-1")
 } finally {
   dispose()
   root.remove()

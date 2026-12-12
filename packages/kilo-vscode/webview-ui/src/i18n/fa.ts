@@ -1348,6 +1348,7 @@ export const dict = {
     "تغییر را در مرورگر با همان حساب Kilo که در VS Code استفاده می‌کنید تأیید کنید.",
   "profile.switchingAccount": "در حال تغییر حساب…",
   "profile.unavailableAccount": "حساب در دسترس نیست",
+  "profile.selectOrganization": "یک سازمان انتخاب کنید",
   "profile.switchFailed": "تغییر حساب تأیید نشد.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

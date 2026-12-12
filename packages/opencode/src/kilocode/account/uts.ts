@@ -220,6 +220,13 @@ export class AutoRoutingReauthorizationRequired extends AccountError {
   }
 }
 
+/** An organization balance mint that did not bind to the selected organization; the caller falls back to personal. */
+class OrgBalanceMismatch extends AccountError {
+  constructor() {
+    super("Kilo organization balance token does not match the selected organization")
+  }
+}
+
 const prefix = "kilo_rt_"
 export const RefreshToken = z
   .string()
@@ -331,6 +338,8 @@ const ErrorResponse = z.object({
     "slow_down",
     "expired_token",
     "access_denied",
+    "interaction_required",
+    "invalid_request",
     "invalid_grant",
     "invalid_scope",
     "invalid_target",
@@ -357,6 +366,17 @@ class OAuthError extends AccountError {
     )
   }
 }
+
+/** The OAuth error code when the issuer refused a request (a 4xx other than throttling), else undefined. */
+export function issuerRefusal(error: unknown) {
+  return error instanceof OAuthError && error.status >= 400 && error.status < 500 && error.status !== 429
+    ? error.code
+    : undefined
+}
+
+// Silent organization mints the issuer cannot grant without interaction: organization SSO, or an issuer that predates
+// silent mints and refuses the scope or the organization parameter.
+const consentRequired: readonly string[] = ["interaction_required", "invalid_scope", "invalid_request"]
 
 function signInRefusal(flow: "device" | "browser", description?: string): AccountError {
   if (!description || description === "the user denied the device" || description === "the user denied the request")
@@ -464,11 +484,21 @@ export type AccountClient = {
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
     kind?: "browser" | "device",
   ) => Promise<PolicyGrant>
+  /**
+   * Mints the organization policy credential from the account grant itself, with no browser. Returns undefined when
+   * the issuer needs interaction (organization SSO) or predates silent organization mints.
+   */
+  silentPolicy: (org: string, grant: Grant, signal: AbortSignal) => Promise<PolicyGrant | undefined>
   policy: (grant: PolicyGrant, signal: AbortSignal) => Promise<{ access: string; expiresAt: number; origin: string }>
   status: (grant: Grant, signal: AbortSignal) => Promise<boolean>
   profile: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<ValidatedProfile>
   organizations: (grant: Grant, signal: AbortSignal, refresh?: boolean) => Promise<ClientContextResult>
-  balance: (grant: Grant, signal: AbortSignal, check?: () => void) => Promise<{ balance: number; isDepleted: boolean }>
+  balance: (
+    grant: Grant,
+    signal: AbortSignal,
+    check?: () => void,
+    policy?: PolicyGrant,
+  ) => Promise<{ balance: number; isDepleted: boolean; scope: "organization" | "personal" }>
   gateway: (
     grant: Grant,
     url: string,
@@ -525,6 +555,7 @@ export function client(
   type Destination =
     | "profile"
     | "balance"
+    | "org-balance"
     | "gateway"
     | "ingest"
     | "policy"
@@ -539,6 +570,7 @@ export function client(
   const targets: Record<Destination, Target> = {
     profile: profileTarget,
     balance: profileTarget,
+    "org-balance": profileTarget,
     gateway: gatewayTarget,
     ingest: ingestTarget,
     policy: policyTarget,
@@ -554,7 +586,8 @@ export function client(
   type ScopedToken = { access: string; expiresAt: number }
   type Mint = { state: "minting"; cancel: AbortController; result: Promise<ScopedToken>; waiters: number }
   type ScopedEntry = Mint | { state: "ready"; token: ScopedToken } | { state: "ingest-consent-required" }
-  const scoped = new Map<string, { grant: Grant; entries: Map<Destination, ScopedEntry> }>()
+  // Entries are per destination; a policy entry is also per organization, since a silent policy shares its session.
+  const scoped = new Map<string, { grant: Grant; entries: Map<string, ScopedEntry> }>()
 
   function forget(sid?: string) {
     if (sid !== undefined) {
@@ -753,11 +786,13 @@ export function client(
     kind: "browser" | "device" = "browser",
   ) {
     const device = signer(grant.key)
+    // The organization grant also carries the profile scope, so its holder can read the organization balance.
+    const ask = POLICY_SCOPE + " " + PROFILE_SCOPE
     let issued: Issued
     if (kind === "device") {
-      issued = await deviceLogin(POLICY_SCOPE, org, device, display, signal, policyTarget)
+      issued = await deviceLogin(ask, org, device, display, signal, policyTarget)
     } else {
-      const code = await authorization(where.issuer, POLICY_SCOPE, device.jkt, display, open, signal, org)
+      const code = await authorization(where.issuer, ask, device.jkt, display, open, signal, org)
       if (!code) throw new AccountError("Kilo callback listener unavailable")
       issued = await redeem(code, device, signal, policyTarget)
     }
@@ -823,8 +858,10 @@ export function client(
     grant: Grant,
     destination: Destination | "events" | "roster" | HostedScope,
     signal: AbortSignal,
+    org?: string,
+    sent = false,
   ): Promise<ScopedToken> {
-    const org = destination === "policy" ? PolicyGrant.parse(grant).org : undefined
+    const bound = destination === "policy" ? PolicyGrant.parse(grant).org : org
     const target =
       destination in targets
         ? targets[destination as Destination]
@@ -836,7 +873,15 @@ export function client(
                 scope: destination,
                 audience: destination === HostedScopes.repositories ? PROFILE_AUDIENCE : CLOUD_AGENT_AUDIENCE,
               }
-    const params = tokenParams({ grant_type: "refresh_token", refresh_token: grant.refresh }, target)
+    // The account grant names the organization it mints for; an organization grant repeats its own binding.
+    const params = tokenParams(
+      {
+        grant_type: "refresh_token",
+        refresh_token: grant.refresh,
+        ...(bound === undefined || (destination !== "policy" && !sent) ? {} : { org: bound }),
+      },
+      target,
+    )
     const { answer, sub, sid, org: issuedOrg, expiresAt } = await tokens(params, signer(grant.key), signal, target).catch(
       (error: unknown) => {
         if (destination === "gateway" && error instanceof OAuthError && error.code === "invalid_scope") {
@@ -865,7 +910,7 @@ export function client(
           if (error.status === 403 || error.code === "invalid_target")
             throw new AccountError("Kilo refused auto-routing access for this account", "denied")
         }
-        if (error instanceof OAuthError && error.code === "invalid_grant")
+        if (!(destination === "org-balance" && !sent) && error instanceof OAuthError && error.code === "invalid_grant")
           throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again", "inactive")
         if (
           (destination === "live" || destination === "roster" || destination === "registration") &&
@@ -882,16 +927,17 @@ export function client(
       answer.refresh_token !== undefined ||
       answer.refresh_token_expires_in !== undefined ||
       sub !== grant.sub ||
-      issuedOrg !== org ||
+      issuedOrg !== bound ||
       sid !== grant.sid
     ) {
+      if (destination === "org-balance") throw new OrgBalanceMismatch()
       throw new AccountError("Unexpected Kilo grant binding")
     }
     signal.throwIfAborted()
     return { access: answer.access_token, expiresAt }
   }
 
-  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal) {
+  async function scopedToken(grant: Grant, destination: Destination, signal: AbortSignal, org?: string, sent = false) {
     signal.throwIfAborted()
     let binding = scoped.get(grant.sid)
     if (
@@ -904,26 +950,32 @@ export function client(
       scoped.set(grant.sid, binding)
     }
     const { entries } = binding
-    const previous = entries.get(destination)
+    const slot =
+      destination === "policy"
+        ? "policy:" + PolicyGrant.parse(grant).org
+        : destination === "org-balance"
+          ? "org-balance:" + org
+          : destination
+    const previous = entries.get(slot)
     if (previous?.state === "ingest-consent-required") throw new SessionIngestReauthorizationRequired()
     if (previous?.state === "ready" && previous.token.expiresAt > Date.now() + 1_000) return previous.token
     let mint: Mint
     if (previous?.state === "minting") mint = previous
     else {
       const cancel = new AbortController()
-      const result = mintScopedToken(grant, destination, cancel.signal)
+      const result = mintScopedToken(grant, destination, cancel.signal, org, sent)
       mint = { state: "minting", cancel, result, waiters: 0 }
-      entries.set(destination, mint)
+      entries.set(slot, mint)
       const owner = entries
       void result.then(
         (token) => {
-          if (owner.get(destination) === mint) owner.set(destination, { state: "ready", token })
+          if (owner.get(slot) === mint) owner.set(slot, { state: "ready", token })
         },
         (error: unknown) => {
-          if (owner.get(destination) !== mint) return
+          if (owner.get(slot) !== mint) return
           if (error instanceof SessionIngestReauthorizationRequired) {
-            owner.set(destination, { state: "ingest-consent-required" })
-          } else owner.delete(destination)
+            owner.set(slot, { state: "ingest-consent-required" })
+          } else owner.delete(slot)
         },
       )
     }
@@ -931,8 +983,8 @@ export function client(
     try {
       return await waitForAccount(mint.result, signal)
     } finally {
-      if (--mint.waiters === 0 && entries.get(destination) === mint) {
-        entries.delete(destination)
+      if (--mint.waiters === 0 && entries.get(slot) === mint) {
+        entries.delete(slot)
         mint.cancel.abort()
       }
     }
@@ -999,8 +1051,57 @@ export function client(
     return { ...result, expiresAt: Math.min(result.expiresAt, expiresAt) }
   }
 
-  async function balance(grant: Grant, signal: AbortSignal, check?: () => void) {
-    return checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
+  async function organizationBalance(grant: Grant, policy: PolicyGrant, signal: AbortSignal, check?: () => void) {
+    // A silent policy shares the account refresh and mints per organization; a dedicated policy grant is already
+    // bound to its organization, so its own refresh mints the same scope with no organization parameter.
+    const shared = policy.refresh === grant.refresh
+    const source = shared ? grant : policy
+    check?.()
+    const token = await scopedToken(source, "org-balance", signal, policy.org, shared).catch((error: unknown) => {
+      if (
+        error instanceof OrgBalanceMismatch ||
+        (error instanceof OAuthError &&
+          (error.status === 401 ||
+            error.status === 403 ||
+            error.code === "invalid_scope" ||
+            error.code === "interaction_required" ||
+            error.code === "access_denied" ||
+            error.code === "invalid_request" ||
+            error.code === "invalid_target" ||
+            (!shared && error.code === "invalid_grant"))) ||
+        (error instanceof AccountError && error.message.startsWith("Unexpected Kilo"))
+      )
+        return undefined
+      throw error
+    })
+    if (!token) return undefined
+    signal.throwIfAborted()
+    check?.()
+    const response = await request(where.profile + "/balance?organizationId=" + encodeURIComponent(policy.org), {
+      headers: { Authorization: "Bearer " + token.access },
+      redirect: "error",
+      ...utsFetchOptions,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(HTTP_TIMEOUT)]),
+    } satisfies BunFetchRequestInit)
+    if (!response.ok) {
+      const entries = scoped.get(source.sid)?.entries
+      const slot = "org-balance:" + policy.org
+      const current = entries?.get(slot)
+      if (current?.state === "ready" && current.token === token) entries?.delete(slot)
+      await response.body?.cancel().catch(() => undefined)
+    }
+    if (response.status === 401 || response.status === 403) return undefined
+    if (!response.ok) throw new AccountError("Kilo organization balance request failed")
+    return checked(Balance, await json(response))
+  }
+
+  async function balance(grant: Grant, signal: AbortSignal, check?: () => void, policy?: PolicyGrant) {
+    if (policy) {
+      const org = await organizationBalance(grant, policy, signal, check)
+      if (org) return { ...org, scope: "organization" as const }
+    }
+    const personal = checked(Balance, (await personalReceiver(grant, "balance", signal, check)).value)
+    return { ...personal, scope: "personal" as const }
   }
 
   async function eventTicket(grant: Grant, base: string, signal: AbortSignal, check: () => void) {
@@ -1222,9 +1323,24 @@ export function client(
     return { token: token.access, expiresAt: token.expiresAt }
   }
 
+  async function silentPolicy(org: string, grant: Grant, signal: AbortSignal) {
+    // A silent policy rides the account grant: same session and refresh, bound to the organization per mint.
+    const policy = PolicyGrant.parse({ ...grant, org })
+    try {
+      await scopedToken(policy, "policy", signal)
+      return policy
+    } catch (error) {
+      const code = issuerRefusal(error)
+      if (code === "access_denied") throw new AccountError("Kilo denied access to the selected organization", "denied")
+      if (code !== undefined && consentRequired.includes(code)) return undefined
+      throw error
+    }
+  }
+
   return {
     acquire,
     acquirePolicy,
+    silentPolicy,
     status,
     revoke,
     profile,

@@ -190,6 +190,42 @@ describe("profile CLI formatting", () => {
     ])
   })
 
+  test("reports the organization balance when the read carries organization scope", async () => {
+    const human = await capture({
+      json: false,
+      read: async () => ({
+        state: { state: "signed_in" },
+        profile: { email: "one@example.com", name: "User One" },
+        balance: 4,
+        balanceScope: "organization",
+        organization: "org-1",
+        context: { profile: { organizations } },
+      }),
+    })
+    expect(human.writes.join("")).toBe("Name: User One\nEmail: one@example.com\nTeam: Team One\nBalance: $4.00\n")
+
+    const json = await capture({
+      json: true,
+      read: async () => ({
+        state: { state: "signed_in" },
+        profile: { email: "one@example.com", name: "User One" },
+        balance: 4,
+        balanceScope: "organization",
+        organization: "org-1",
+        context: { profile: { organizations } },
+      }),
+    })
+    expect(json.lines).toEqual([
+      [
+        JSON.stringify(
+          { name: "User One", email: "one@example.com", team: "Team One", organizationId: "org-1", balance: 4, balanceScope: "organization" },
+          null,
+          2,
+        ),
+      ],
+    ])
+  })
+
   test("reports the personal account when organizations exist but none is selected", async () => {
     const { lines } = await capture({
       json: true,

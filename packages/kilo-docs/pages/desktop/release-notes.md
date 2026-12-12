@@ -7,6 +7,32 @@ description: "New features, improvements, bug fixes, and security updates in eac
 
 Kilo Desktop updates itself automatically on macOS and Windows, and tells you when an update is available on Linux (see [Updates](/docs/desktop/installation#updates)). To check which version you're running or to install an update, open the **About** section of the [General settings](/docs/desktop/settings/general#about).
 
+## Kilo Desktop 1.0.2
+
+Released December 11, 2026
+
+**What's new**
+
+- Open the Kilo Desktop documentation from **Settings → About**, or on macOS from **Help → Documentation**.
+- Choose any accent color with **Custom color** in **Settings → Appearance**.
+- A package install link can now install several packages at once.
+- Local model downloads are faster, retry when the connection drops, and continue where they left off.
+
+**Improvements and bug fixes**
+
+- Environment dialogs in Settings now offer only the channels in your conda settings, and explain why a search, update check, or install was refused.
+- Conda now trusts your operating system's certificates, so installs work on networks that inspect HTTPS traffic.
+- Agent tabs now show their chat's title.
+- The sidebar update notice has a new design, and selecting it shows the release notes.
+- Settings, menus, and tooltips have a refreshed look, and the **App Navigation** shortcuts no longer need expanding.
+- Sending a message without an available model now explains why instead of showing *Working…* forever.
+- Anaconda sign-in no longer fails when port 8000 is in use.
+- Subagent permission prompts raised while you were away from the chat now appear.
+- Notifications now show above open dialogs, including Settings.
+- Fixed the window going blank after clicking a link to a file outside the workspace.
+- Fixed the **Read** button doing nothing on the first launch of the day.
+- On Windows, Smart App Control no longer blocks Kilo Desktop at launch.
+
 ## Kilo Desktop 1.0.1
 
 Released December 7, 2026

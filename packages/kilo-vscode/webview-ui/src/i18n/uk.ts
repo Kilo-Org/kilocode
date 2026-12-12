@@ -1427,6 +1427,7 @@ export const dict = {
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Перемикання акаунту…",
   "profile.unavailableAccount": "Недоступний акаунт",
+  "profile.selectOrganization": "Виберіть організацію",
   "profile.switchFailed": "Не вдалося підтвердити перемикання акаунта.",
   "settings.agentBehaviour.createMode": "Створити новий режим",
   "settings.agentBehaviour.createMode.button": "Створити",

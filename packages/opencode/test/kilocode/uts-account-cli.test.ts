@@ -27,7 +27,7 @@ let inactive = false
 let lockedOrg: string | undefined
 let personalDisabled = false
 
-function token(sub: string, sid: string, org?: string) {
+function token(sub: string, sid: string, org?: string, scope = org ? POLICY_SCOPE : PROFILE_SCOPE) {
   const jwt =
     "eyJ9." +
     Buffer.from(
@@ -38,7 +38,7 @@ function token(sub: string, sid: string, org?: string) {
         sub,
         sid,
         aud: "kilo-api",
-        scope: org ? POLICY_SCOPE : PROFILE_SCOPE,
+        scope,
         ...(org && { org }),
         exp: Math.floor(Date.now() / 1000) + 600,
       }),
@@ -49,9 +49,14 @@ function token(sub: string, sid: string, org?: string) {
   return jwt
 }
 
-function access(sub: string, sid: string, org?: string) {
-  const jwt = token(sub, sid, org)
-  const data = { access_token: jwt, expires_in: 600, token_type: "Bearer", scope: org ? POLICY_SCOPE : PROFILE_SCOPE }
+function access(sub: string, sid: string, org?: string, scope?: string) {
+  const jwt = token(sub, sid, org, scope)
+  const data = {
+    access_token: jwt,
+    expires_in: 600,
+    token_type: "Bearer",
+    scope: scope ?? (org ? POLICY_SCOPE : PROFILE_SCOPE),
+  }
   return { ...data, issued_tokens: [{ ...data, audience: "kilo-api" }] }
 }
 
@@ -139,6 +144,12 @@ function startIssuer() {
       }
       const grant = grants.get(form.get("refresh_token") ?? "")
       expect(grant).toBeDefined()
+      // This issuer predates silent organization mints, so the account grant cannot mint a policy credential.
+      if (!grant?.org && form.get("scope") === POLICY_SCOPE)
+        return Response.json({ error: "invalid_scope" }, { status: 400 })
+      // An org-bound grant can mint the profile scope, but this issuer predates the organization balance read.
+      if (grant?.org && form.get("scope") === PROFILE_SCOPE)
+        return Response.json(access(grant.sub, grant.sid, grant.org, PROFILE_SCOPE))
       expect(form.get("scope")).toBe(grant?.org ? POLICY_SCOPE : PROFILE_SCOPE)
       return Response.json(access(grant!.sub, grant!.sid, grant!.org))
     },
@@ -164,6 +175,7 @@ function startProfile() {
       }
       if (path === "/api/profile/balance") {
         expect(subjects.get(bearer)).toBeDefined()
+        if (url.searchParams.has("organizationId")) return Response.json({ error: "org_mismatch" }, { status: 403 })
         return Response.json({ balance: 0, isDepleted: false })
       }
       expect(path).toBe("/api/profile")
@@ -387,6 +399,40 @@ linux("select-organization personal returns to the personal account", async () =
     expect(record.policy).toBeUndefined()
   }, fileCredentials(storeDir))
 }, 60_000)
+
+linux("account personal switches from an active organization back to Personal", async () => {
+  const dir = home("kilo-cli-account-personal-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh = "kilo_rt_" + Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") + randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+  const selected = await run(dir, ["profile", "--json"])
+  expect(JSON.parse(selected.stdout)).toMatchObject({ organizationId: org })
+
+  const personal = await run(dir, ["account", "personal"])
+  expect(personal.exit).toBe(0)
+  expect(personal.stderr).not.toContain("Usage:")
+  expect(personal.stdout).toContain("Selected Kilo personal account")
+  const cleared = await run(dir, ["profile", "--json"])
+  expect(cleared.exit).toBe(0)
+  expect(JSON.parse(cleared.stdout)).toMatchObject({ team: "Personal", organizationId: null })
+}, 120_000)
+
+linux("account personal refuses extra arguments", async () => {
+  const rejected = await run(home("kilo-cli-account-personal-args-"), ["account", "personal", "--device"])
+  expect(rejected.exit).toBe(1)
+  expect(rejected.stderr).toContain("Usage:")
+})
 
 async function prepareOrganizationDevice(dir: string) {
   expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)

@@ -1349,6 +1349,7 @@ export const dict = {
     "Approve the change in your browser using the same Kilo account as in VS Code.",
   "profile.switchingAccount": "Switching account…",
   "profile.unavailableAccount": "Unavailable account",
+  "profile.selectOrganization": "Select an organization",
   "profile.switchFailed": "Could not confirm the account switch.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts

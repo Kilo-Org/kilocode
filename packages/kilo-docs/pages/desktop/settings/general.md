@@ -7,7 +7,7 @@ description: "Manage the app version, your accounts, appearance, notifications, 
 
 Open Settings with the {% svgIcon src="/docs/img/desktop/settings.svg" /%} gear at the bottom of the sidebar, with ⌘, (macOS) or Ctrl+, (Windows/Linux), or from **Settings…** in the app menu (macOS) or the **File** menu (Windows/Linux). Settings opens over your work, so your sessions stay where you left them; select × or press Esc to close it.
 
-Sections are listed on the left under **General** and **AI**. Type in **Search settings** (or press `/` or ⌘F / Ctrl+F) to find a section or an individual setting, such as **Theme** or a keyboard shortcut, and choose a result to jump straight to it. The header shows where you are, for example **Settings › Appearance**.
+Sections are listed on the left, with the AI settings grouped under **AI**. Type in **Search settings** (or press `/` or ⌘F / Ctrl+F) to find a section or an individual setting, such as **Theme** or a keyboard shortcut, and choose a result to jump straight to it. The header shows the section you're in, for example **Appearance**.
 
 The **General** settings cover the app version and logs, your accounts, appearance, notifications, conda environments, notebooks, privacy, and keyboard shortcuts.
 
@@ -16,7 +16,8 @@ The **General** settings cover the app version and logs, your accounts, appearan
 The **About** section shows the app's version and manages updates:
 
 - **Version** — the build you're running and its update status. On macOS and Windows, when a newer build has downloaded, it reads *Version X is ready to install*. On Linux, when one is available, it reads *Version X is available to download* and shows a **Download** button that opens the new package in your browser, in the format you installed (`.deb` or `.rpm`). Otherwise use **Check for updates** to look for one.
-- **Support** — information to include when you contact support:
+- **Support** — help and information to include when you contact support:
+  - **Documentation** — select **Open documentation** to read the Kilo Desktop docs in your browser. On macOS, you can also choose **Help → Documentation**.
   - **Application logs** — shows the path to the app's log file. Select **Show in Finder** (macOS), **Show in File Explorer** (Windows), or **Show in File Manager** (Linux) to find it.
   - **Kilo config** — shows the path to your global Kilo config file (for example `~/.config/kilo/kilo.json`), with the same button. If you haven't created one, it reads *No global config file has been created yet.*
 - **Legal**:
@@ -24,13 +25,13 @@ The **About** section shows the app's version and manages updates:
   - **Terms of service** — select **View** to open Kilo's [terms of service](https://kilo.ai/terms) in your browser.
   - **Chromium** — select **Show in Finder** (macOS), **Show in File Explorer** (Windows), or **Show in File Manager** (Linux) to find Chromium's notices.
 
-When an update is ready, select **Restart to update**, then **Install and restart**, to relaunch and apply it. The sidebar also shows **Restart to update** (on Linux, **Update available**, which opens **About**). When release notes are available, the **About** section also shows a **What's changed** section for the update; notes from earlier versions are labeled with their version. See [Updates](/docs/desktop/installation#updates).
+When an update is ready, select **Restart to update**, then **Install and restart**, to relaunch and apply it. The sidebar also shows an **Update ready** card with a **Restart** button (on Linux, **Update available** with an **Update** button, which opens **About**). Select the card's heading to read the release notes. When release notes are available, the **About** section also shows a **What's changed** section for the update; notes from earlier versions are labeled with their version. See [Updates](/docs/desktop/installation#updates).
 
 ## Account
 
 The **Account** section manages the accounts Kilo Desktop signs in to.
 
-**Kilo** — when you're signed in, it shows your account email, your **Available balance** (with a refresh), an **Organization** selector if you belong to an organization, and **Top up** and **Kilo Dashboard** links. Personal accounts also see Kilo Pass usage or a **Get Kilo Pass** link. See [Usage & Billing](/docs/gateway/usage-and-billing) for how organizations and balances work.
+**Kilo** — when you're signed in, it shows **Signed in as** followed by your email, with a **Dashboard** link and **Sign out**. Below it, **Billing & team** shows your **Available balance** (with a refresh) and **Top up**, an **Organization** selector if you belong to an organization, and, for personal accounts, Kilo Pass usage or a **Get Kilo Pass** link. See [Usage & Billing](/docs/gateway/usage-and-billing) for how organizations and balances work.
 
 **Anaconda** — sign in to browse and download models from the [Anaconda model catalog](/docs/desktop/settings/ai#model-catalog), and to install packages from authenticated channels like main-x. The row reads **Not signed in.** or **Signed in as** followed by your email. Select **Sign in** and complete the sign-in in your browser; the button reads **Waiting for browser…** until you do, and **Cancel** stops the sign-in. Select **Sign out** to sign out.
 
@@ -42,10 +43,9 @@ The **Appearance** section controls how the app looks:
 
 - **Theme** — switch between **Light**, **Dark**, or **System**. Kilo Desktop starts in **Dark** until you choose a theme.
 - **Color theme** — choose the app's color theme from the dropdown, such as **Kilo**.
-- **Accent color** — use the theme's accent (the **Theme** option) or pick your own from the color swatches.
+- **Accent color** — use the theme's accent (the **Theme** option), pick one of the color swatches, or select **Custom color** to choose any color with the picker or a hex value. Kilo Desktop adjusts it so text stays readable in light and dark mode.
 - **Sidebar vibrancy** — toggle a translucent sidebar background on or off.
-- **Interface text size** — adjust the text size in the sidebar, menus, and settings.
-- **Chat text size** — adjust the text size of chat messages, the input, and tool output.
+- **Text size** — **Interface** adjusts the text in the sidebar, menus, and settings; **Chat** adjusts chat messages, the message box, and tool output. Select the reset button next to either to return it to the default.
 
 Reading mode has its own text settings; see [Reading and Saved](/docs/desktop/features/reading).
 
@@ -83,7 +83,7 @@ It also explains data handling for **free models**: because they may route your 
 
 The **Shortcuts** section lets you see, change, or turn off the app's keyboard shortcuts.
 
-- **App Navigation** — the numbered shortcuts. **Tabs** jump to tab 1–8 and the last tab (⌘1–9 on macOS, Ctrl+1–9 on Windows/Linux). **Sessions** jump to session 1–8 and the last session (⌃1–9 on macOS, Alt+1–9 on Windows/Linux). Expand **App Navigation** to turn a set on or off or choose its modifier (**Command**, **Control**, or **Option** on macOS; **Ctrl** or **Alt** on Windows/Linux). Choosing the modifier the other set uses swaps them. **Restore defaults** undoes your changes.
+- **App Navigation** — the numbered shortcuts. **Tabs** jump to tab 1–8 and the last tab (⌘1–9 on macOS, Ctrl+1–9 on Windows/Linux). **Sessions** jump to session 1–8 and the last session (⌃1–9 on macOS, Alt+1–9 on Windows/Linux). Turn each set on or off and choose its modifier (**Command**, **Control**, or **Option** on macOS; **Ctrl** or **Alt** on Windows/Linux); a preview shows the resulting keys. Choosing the modifier the other set uses swaps them.
 - **Send message** — choose whether ↩ (Enter, the default) or ⌘↩ (Ctrl+Enter on Windows/Linux) sends a message. When ⌘↩ / Ctrl+Enter sends, Enter adds a new line.
 - **Other shortcuts** are grouped by area. Select a shortcut and press the new keys to change it (Esc cancels). Hover a shortcut and select × to turn it off. A new shortcut must include ⌘, ⌃, or ⌥ (Ctrl or Alt on Windows/Linux). Kilo tells you if a shortcut is reserved by the system or already used by another action. Select ↺ next to a changed shortcut to restore its default. Some shortcuts, like Shift+Tab to change the agent, are shown but can't be changed.
 - **Reset all** restores every default.
