@@ -6,6 +6,8 @@ export const SERVING_URL = "https://serving.thinkingmachines.dev/prod/oai/api/v1
 export const REST_URL = "https://tinker.thinkingmachines.dev/services/tinker-prod"
 export const SERVERLESS_URL = "https://tinker-docs.thinkingmachines.ai/tinker/serverless.json"
 
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
 export type BaseSpec = {
   readonly id: string
   readonly name: string
@@ -116,6 +118,10 @@ export function stem(id: string): string {
   return (idx >= 0 ? id.slice(0, idx) : id).trim().toLowerCase()
 }
 
+export function isSafeId(id: string): boolean {
+  return Boolean(id) && !UNSAFE_KEYS.has(id)
+}
+
 export function variants(efforts: readonly string[]): Record<string, Record<string, unknown>> {
   return Object.fromEntries(efforts.map((level) => [level, { reasoningEffort: level }]))
 }
@@ -136,24 +142,44 @@ export function parseContext(value: unknown, fallback: number): number {
 export function parsePrice(value: unknown, fallback: number): number {
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value
   if (typeof value !== "string") return fallback
-  const num = Number(value.replace(/[$,\s]/g, ""))
+  const cleaned = value.replace(/[$,\s]/g, "")
+  if (!cleaned) return fallback
+  const num = Number(cleaned)
   return Number.isFinite(num) && num >= 0 ? num : fallback
 }
 
 function defaultSpec(id: string, name: string): BaseSpec {
   const lower = id.toLowerCase()
-  const inkling = lower.includes("inkling")
+  const family = lower.includes("inkling")
+    ? "inkling-2"
+    : lower.includes("glm-")
+      ? "glm"
+      : lower.includes("deepseek")
+        ? "deepseek"
+        : lower.includes("qwen")
+          ? "qwen"
+          : (id.split("/").at(0)?.toLowerCase() ?? "tinker")
+  // Avoid guessing unsupported effort ladders for unknown model families — Tinker 400s on invalid values.
+  const efforts = lower.includes("inkling-2")
+    ? INKLING_EFFORTS
+    : lower.includes("glm-5.3") || lower.includes("deepseek-v4.1")
+      ? GLM_EFFORTS
+      : lower.includes("qwen4-")
+        ? QWEN4_EFFORTS
+        : lower.includes("qwen3.8-")
+          ? QWEN38_EFFORTS
+          : []
   return {
     id,
     name,
-    family: inkling ? "inkling-2" : (id.split("/").at(0)?.toLowerCase() ?? "tinker"),
+    family,
     context: 262_144,
     output: 65_536,
     inputCost: 0,
     cacheCost: 0,
     outputCost: 0,
-    vision: inkling,
-    efforts: inkling ? INKLING_EFFORTS : GLM_EFFORTS,
+    vision: lower.includes("inkling-2"),
+    efforts,
   }
 }
 
@@ -164,15 +190,17 @@ export function mergeServerless(raw: unknown): BaseSpec[] {
   if (!rows || rows.length === 0) return [...DEFAULT_BASES]
 
   const out: BaseSpec[] = []
-  const seen = new Set<string>()
+  const seenIds = new Set<string>()
+  const seenStems = new Set<string>()
   for (const row of rows) {
     if (row == null || typeof row !== "object") continue
     const id = "tinker_id" in row && typeof row.tinker_id === "string" ? row.tinker_id.trim() : ""
     const name = "name" in row && typeof row.name === "string" ? row.name.trim() : ""
-    if (!id || !name) continue
+    if (!isSafeId(id) || !name) continue
+    if (seenIds.has(id)) continue
+    seenIds.add(id)
     const key = stem(id)
-    if (seen.has(key)) continue
-    seen.add(key)
+    seenStems.add(key)
     const prev = known.get(key) ?? defaultSpec(id, name)
     out.push({
       ...prev,
@@ -185,8 +213,7 @@ export function mergeServerless(raw: unknown): BaseSpec[] {
     })
   }
   for (const item of DEFAULT_BASES) {
-    const key = stem(item.id)
-    if (!seen.has(key)) out.push(item)
+    if (!seenIds.has(item.id) && !seenStems.has(stem(item.id))) out.push(item)
   }
   return out
 }
@@ -253,7 +280,7 @@ export function buildModel(input: {
     },
     headers: {},
     release_date: input.releaseDate ?? "",
-    variants: variants(base.efforts),
+    ...(base.efforts.length > 0 ? { variants: variants(base.efforts) } : {}),
   }
 }
 
@@ -265,6 +292,7 @@ function catalogEntry(base: BaseSpec): Provider["models"][string] {
     release_date: "",
     attachment: base.vision,
     reasoning: true,
+    ...(base.efforts.length > 0 ? { reasoning_options: [{ type: "effort", values: [...base.efforts] }] } : {}),
     temperature: true,
     tool_call: true,
     interleaved: {

@@ -1,8 +1,11 @@
 import type { Hooks, Plugin } from "@kilocode/plugin"
+import * as Log from "@opencode-ai/core/util/log"
 import { CatalogProvider, overlay, PROVIDER_ID, SERVING_URL } from "./catalog"
 import { discoverModels, type DiscoverOptions } from "./discovery"
 
 export { CatalogProvider, overlay, PROVIDER_ID, SERVING_URL }
+
+const log = Log.create({ service: "tinker-provider" })
 
 function resolveKey(auth: { type: string; key?: string } | undefined): string | undefined {
   if (auth?.type === "api" && auth.key?.trim()) return auth.key.trim()
@@ -10,12 +13,9 @@ function resolveKey(auth: { type: string; key?: string } | undefined): string | 
   return env || undefined
 }
 
-function resolveUrl(options: Record<string, unknown> | undefined): string {
-  const custom = options?.baseURL
-  return typeof custom === "string" && custom.trim() ? custom.trim() : SERVING_URL
-}
-
-export function hooks(overrides?: Pick<DiscoverOptions, "restUrl" | "serverlessUrl" | "now" | "fetch">): Hooks {
+export function hooks(
+  overrides?: Pick<DiscoverOptions, "servingUrl" | "restUrl" | "serverlessUrl" | "now" | "cache" | "fetch">,
+): Hooks {
   return {
     auth: {
       provider: PROVIDER_ID,
@@ -30,13 +30,18 @@ export function hooks(overrides?: Pick<DiscoverOptions, "restUrl" | "serverlessU
       id: PROVIDER_ID,
       async models(provider, ctx) {
         const key = resolveKey(ctx.auth)
-        const url = resolveUrl(provider.options)
-        const next = await discoverModels({
-          apiKey: key,
-          servingUrl: url,
-          ...overrides,
-        })
-        if (Object.keys(next).length > 0) return next
+        try {
+          const next = await discoverModels({
+            apiKey: key,
+            servingUrl: SERVING_URL,
+            ...(overrides ? { cache: false, ...overrides } : {}),
+          })
+          if (Object.keys(next).length > 0) return next
+        } catch (err) {
+          log.warn("Tinker model discovery failed; falling back to catalog defaults", {
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
         return provider.models
       },
     },

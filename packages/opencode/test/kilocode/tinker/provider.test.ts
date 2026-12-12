@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test"
 import type { Provider } from "@kilocode/sdk/v2"
+import { stripInternalModelOptions } from "@/kilocode/agent/options"
 import {
   CatalogProvider,
   DEFAULT_BASES,
   mergeServerless,
   overlay,
+  parsePrice,
   PROVIDER_ID,
   SERVING_URL,
 } from "@/kilocode/tinker/catalog"
-import { cleanName, discoverModels } from "@/kilocode/tinker/discovery"
+import { cleanName, discoverModels, formatDollarRate, parseTimestamp } from "@/kilocode/tinker/discovery"
 import { hooks } from "@/kilocode/tinker/provider"
 
 function makeProvider(baseURL = SERVING_URL): Provider {
@@ -22,13 +24,20 @@ function makeProvider(baseURL = SERVING_URL): Provider {
   }
 }
 
-test("overlay registers Tinker Serving in the catalog with all 7 beta base models", () => {
+test("overlay registers Tinker Serving in the catalog with per-base reasoning_options", () => {
   const next = overlay({})
   expect(next[PROVIDER_ID]).toBe(CatalogProvider)
   expect(Object.keys(CatalogProvider.models)).toHaveLength(DEFAULT_BASES.length)
   expect(CatalogProvider.env).toEqual(["TINKER_API_KEY"])
   expect(CatalogProvider.api).toBe(SERVING_URL)
   expect(CatalogProvider.npm).toBe("@ai-sdk/openai-compatible")
+
+  const inkling = CatalogProvider.models["thinkingmachines/Inkling-2-Small:peft:262144:serving"]
+  expect(inkling?.reasoning_options).toEqual([
+    { type: "effort", values: ["none", "minimal", "low", "medium", "high", "xhigh", "max"] },
+  ])
+  const qwen38 = CatalogProvider.models["Qwen/Qwen3.8-27B:peft:262144:serving"]
+  expect(qwen38?.reasoning_options).toEqual([{ type: "effort", values: ["low", "medium", "xhigh"] }])
 })
 
 test("cleanName strips sampler_weights prefix and trailing -sampler suffix", () => {
@@ -38,20 +47,61 @@ test("cleanName strips sampler_weights prefix and trailing -sampler suffix", () 
   expect(cleanName("sampler_weights/final")).toBe("final")
 })
 
-test("mergeServerless refreshes pricing and adds new serving base models while preserving known capabilities", () => {
+test("parsePrice, parseTimestamp, formatDollarRate, and stripInternalModelOptions handle edge cases safely", () => {
+  expect(parsePrice("", 0.3)).toBe(0.3)
+  expect(parsePrice("$", 0.3)).toBe(0.3)
+  expect(parsePrice("   ", 0.3)).toBe(0.3)
+  expect(parsePrice("$0.00", 0.3)).toBe(0)
+  expect(parsePrice("$0.25", 0.3)).toBe(0.25)
+
+  expect(parseTimestamp(1e18)).toBe(0)
+  expect(parseTimestamp("not-a-date")).toBe(0)
+  expect(parseTimestamp(1797048000)).toBe(1_797_048_000_000)
+
+  expect(formatDollarRate(0.03)).toBe("$0.03/1M")
+  expect(formatDollarRate(0.0004)).toBe("$0.0004/1M")
+
+  expect(
+    stripInternalModelOptions({
+      description: "ui-only",
+      subtitle: "Inkling 2 Small · Dec 12",
+      facts: [{ label: "Size", value: "312 MB" }],
+      tinkerKind: "saved",
+      tinkerBaseModel: "Inkling 2 Small",
+      tinkerCheckpoint: "tinker://run-1/sampler_weights/a",
+      reasoningEffort: "high",
+    }),
+  ).toEqual({ reasoningEffort: "high" })
+})
+
+test("mergeServerless refreshes pricing, rejects __proto__, preserves distinct variants, and avoids guessing unknown efforts", () => {
   const list = mergeServerless({
     models: [
+      {
+        name: "Bad",
+        tinker_id: "__proto__",
+        context: "256K",
+        input: "$1.00",
+      },
       {
         name: "Inkling 2 Small",
         tinker_id: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
         context: "256K",
         input: "$0.25",
-        cached_input: "$0.025",
+        cached_input: "$",
         output: "$0.90",
       },
       {
-        name: "Inkling 3 Preview",
-        tinker_id: "thinkingmachines/Inkling-3-Preview:peft:524288:serving",
+        name: "Inkling 2 Small 128K",
+        tinker_id: "thinkingmachines/Inkling-2-Small:peft:131072:serving",
+        context: "128K",
+        input: "$0.20",
+        cached_input: "$0.02",
+        output: "$0.80",
+      },
+      {
+        name: "Future Model",
+        tinker_id: "acme/Future-70B:peft:262144:serving",
         context: "512K",
         input: "$0.40",
         cached_input: "$0.04",
@@ -60,31 +110,37 @@ test("mergeServerless refreshes pricing and adds new serving base models while p
     ],
   })
 
-  const small = list.find((item) => item.id.includes("Inkling-2-Small"))
-  expect(small?.inputCost).toBe(0.25)
-  expect(small?.outputCost).toBe(0.9)
-  expect(small?.vision).toBe(true)
-  expect(small?.efforts).toContain("minimal")
+  expect(list.some((item) => item.id === "__proto__")).toBe(false)
 
-  const preview = list.find((item) => item.id.includes("Inkling-3-Preview"))
-  expect(preview?.context).toBe(524_288)
-  expect(preview?.vision).toBe(true)
-  expect(list.length).toBe(DEFAULT_BASES.length + 1)
+  const small256 = list.find((item) => item.id === "thinkingmachines/Inkling-2-Small:peft:262144:serving")
+  expect(small256?.inputCost).toBe(0.25)
+  expect(small256?.cacheCost).toBe(0.03)
+  expect(small256?.outputCost).toBe(0.9)
+
+  const small128 = list.find((item) => item.id === "thinkingmachines/Inkling-2-Small:peft:131072:serving")
+  expect(small128?.context).toBe(131_072)
+
+  const future = list.find((item) => item.id.includes("Future-70B"))
+  expect(future?.context).toBe(524_288)
+  expect(future?.vision).toBe(false)
+  expect(future?.efforts).toEqual([])
 })
 
-test("discovers permanent and TTL checkpoints, filters expired and unsupported models, and disambiguates duplicates", async () => {
-  const calls: Array<{ method: string; path: string; auth: string | null; key: string | null }> = []
+test("discovers checkpoints across paginated search and runs, respects Expires wording, suppresses expired serving rows, and sanitizes metadata", async () => {
+  const calls: Array<{ method: string; path: string; auth: string | null; key: string | null; body: string }> = []
   const now = Date.parse("2026-12-12T12:00:00Z")
 
   using server = Bun.serve({
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url)
+      const body = request.method === "POST" ? await request.text() : ""
       calls.push({
         method: request.method,
-        path: url.pathname,
+        path: `${url.pathname}${url.search}`,
         auth: request.headers.get("authorization"),
         key: request.headers.get("x-api-key"),
+        body,
       })
 
       if (url.pathname === "/serverless.json") {
@@ -111,6 +167,23 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
       }
 
       if (url.pathname === "/api/v1/checkpoints/search") {
+        if (body.includes('"cursor":"page-2"')) {
+          return Response.json({
+            checkpoints: [
+              {
+                checkpoint_id: "sampler_weights/page-two-public-sampler",
+                checkpoint_type: "sampler",
+                tinker_path: "tinker://run-p2:train:0/sampler_weights/page-two-public-sampler",
+                base_model: "thinkingmachines/Inkling-2-Mini:peft:262144",
+                time: "2026-12-11T08:00:00Z",
+                expires_at: null,
+                public: true,
+              },
+            ],
+            next_cursor: null,
+          })
+        }
+
         return Response.json({
           checkpoints: [
             {
@@ -122,7 +195,11 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               expires_at: null,
               size_bytes: 326_880_055,
               public: false,
-              user_metadata: { lr: "2e-4", eval: "v6.2" },
+              user_metadata: {
+                lr: "2e-4\ninjected",
+                eval: "v6.2",
+                "Base model": "spoofed",
+              },
             },
             {
               checkpoint_id: "sampler_weights/pinkling-ttl-sampler",
@@ -131,6 +208,7 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               base_model: "thinkingmachines/Inkling-2-Mini:peft:65536:free",
               time: "2026-12-12T05:00:00Z",
               expires_at: "2026-12-20T00:00:00Z",
+              public: false,
             },
             {
               checkpoint_id: "sampler_weights/expired-run-sampler",
@@ -149,14 +227,6 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               expires_at: null,
             },
             {
-              checkpoint_id: "sampler_weights/unsupported-base",
-              checkpoint_type: "sampler",
-              tinker_path: "tinker://run-5:train:0/sampler_weights/unsupported-base",
-              base_model: "meta-llama/Llama-3.1-8B",
-              time: "2026-12-12T00:00:00Z",
-              expires_at: null,
-            },
-            {
               checkpoint_id: "sampler_weights/solitaire-sft",
               checkpoint_type: "sampler",
               tinker_path: "tinker://run-6:train:0/sampler_weights/solitaire-sft",
@@ -169,7 +239,7 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               checkpoint_type: "sampler",
               tinker_path: "tinker://run-7:train:0/sampler_weights/solitaire-sft",
               base_model: "thinkingmachines/Inkling-2-Mini",
-              time: "2026-11-27T05:57:00Z",
+              time: "2026-11-27T05:57:10Z",
               expires_at: null,
             },
             {
@@ -177,11 +247,11 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               checkpoint_type: "sampler",
               tinker_path: "tinker://run-8:train:0/sampler_weights/solitaire-sft",
               base_model: "thinkingmachines/Inkling-2-Mini",
-              time: "2026-11-27T04:10:00Z",
+              time: "2026-11-27T05:57:40Z",
               expires_at: null,
             },
           ],
-          next_cursor: null,
+          next_cursor: "page-2",
         })
       }
 
@@ -194,6 +264,7 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               user_metadata: { stage: "grpo", lr: "1e-4" },
             },
           ],
+          cursor: { total_count: 1 },
         })
       }
 
@@ -205,6 +276,12 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
               id: "thinkingmachines/Inkling-2-Small:peft:262144:serving;tinker://run-1:train:0/sampler_weights/pageling-1.3-small-sampler",
               object: "model",
               created: 1797048000,
+              base_model: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
+            },
+            {
+              id: "thinkingmachines/Inkling-2-Small:peft:262144:serving;tinker://run-3:train:0/sampler_weights/expired-run-sampler",
+              object: "model",
+              created: 1796083200,
               base_model: "thinkingmachines/Inkling-2-Small:peft:262144:serving",
             },
             {
@@ -228,98 +305,112 @@ test("discovers permanent and TTL checkpoints, filters expired and unsupported m
     restUrl: origin,
     serverlessUrl: `${origin}/serverless.json`,
     now,
+    cache: false,
   })
 
   const ids = Object.keys(models)
   const pagelingId =
     "thinkingmachines/Inkling-2-Small:peft:262144:serving;tinker://run-1:train:0/sampler_weights/pageling-1.3-small-sampler"
+  const pageTwoId =
+    "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://run-p2:train:0/sampler_weights/page-two-public-sampler"
   const ttlId =
     "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://run-2:train:0/sampler_weights/pinkling-ttl-sampler"
   const sharedId =
     "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://shared-9:train:0/sampler_weights/shared-checkpoint-sampler"
   const solNov28 =
     "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://run-6:train:0/sampler_weights/solitaire-sft"
-  const solNov27Late =
+  const solLate =
     "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://run-7:train:0/sampler_weights/solitaire-sft"
-  const solNov27Early =
+  const solLater =
     "thinkingmachines/Inkling-2-Mini:peft:262144:serving;tinker://run-8:train:0/sampler_weights/solitaire-sft"
 
-  // Permanent checkpoints appear before TTL checkpoints, which appear before base models.
-  expect(ids.slice(0, 6)).toEqual([pagelingId, solNov28, solNov27Late, solNov27Early, ttlId, sharedId])
+  // Order: saved (no expiry) -> unknown retention (serving-only) -> expiring (TTL) -> base models.
+  expect(ids.slice(0, 7)).toEqual([pagelingId, pageTwoId, solNov28, solLater, solLate, sharedId, ttlId])
 
-  // Expired, training-only, and non-serving-base checkpoints are excluded.
+  // Expired checkpoint is NOT resurrected by /v1/models; training state excluded.
   expect(ids.some((id) => id.includes("expired-run"))).toBe(false)
   expect(ids.some((id) => id.includes("training-state"))).toBe(false)
-  expect(ids.some((id) => id.includes("unsupported-base"))).toBe(false)
 
-  // Naming cleanup, subtitle, structured facts, and duplicate disambiguation.
+  // Tinker-native Expires & Visibility facts, plus sanitized user_metadata without fixed-label spoofing.
   expect(models[pagelingId]?.name).toBe("pageling-1.3-small")
-  expect(models[pagelingId]?.options.description).toBe("Inkling 2 Small · Permanent · 2026-12-12")
+  expect(models[pagelingId]?.options.description).toBe("Inkling 2 Small · Expires: Never · 2026-12-12")
   expect(models[pagelingId]?.options.subtitle).toBe("Inkling 2 Small · Dec 12")
   expect(models[pagelingId]?.options.facts).toEqual([
     { label: "Base model", value: "Inkling 2 Small" },
     { label: "Adapter", value: "LoRA r=32" },
     { label: "Size", value: "312 MB" },
-    { label: "Retention", value: "Permanent · Private" },
+    { label: "Expires", value: "Never" },
+    { label: "Visibility", value: "Private" },
     { label: "Saved", value: "2026-12-12" },
     { label: "stage", value: "grpo" },
-    { label: "lr", value: "2e-4" },
+    { label: "lr", value: "2e-4 injected" },
     { label: "eval", value: "v6.2" },
   ])
-  expect(models[pagelingId]?.options.tinkerKind).toBe("permanent")
-  expect(models[ttlId]?.name).toBe("pinkling-ttl")
-  expect(models[ttlId]?.options.tinkerKind).toBe("ttl")
-  expect(models[sharedId]?.name).toBe("shared-checkpoint")
+
+  expect(models[pageTwoId]?.options.facts).toContainEqual({ label: "Visibility", value: "Public" })
+  expect(models[ttlId]?.options.facts).toContainEqual({ label: "Expires", value: "Dec 20" })
+  expect(models[ttlId]?.options.tinkerKind).toBe("expiring")
+  expect(models[sharedId]?.options.tinkerKind).toBe("unknown")
+  expect(models[sharedId]?.options.facts).not.toContainEqual(expect.objectContaining({ label: "Expires" }))
+
+  // Same-minute duplicates escalate to seconds so display names never collide.
   expect(models[solNov28]?.name).toBe("solitaire-sft (Nov 28)")
-  expect(models[solNov27Late]?.name).toBe("solitaire-sft (Nov 27 · 05:57)")
-  expect(models[solNov27Early]?.name).toBe("solitaire-sft (Nov 27 · 04:10)")
+  expect(models[solLate]?.name).toBe("solitaire-sft (Nov 27 · 05:57:10)")
+  expect(models[solLater]?.name).toBe("solitaire-sft (Nov 27 · 05:57:40)")
 
-  // Inherited base model capabilities and reasoning effort variants.
-  expect(models[pagelingId]?.capabilities.input.image).toBe(true)
-  expect(models[pagelingId]?.capabilities.interleaved).toEqual({ field: "reasoning_content" })
-  expect(Object.keys(models[pagelingId]?.variants ?? {})).toEqual([
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-  ])
-
-  const glm = models["zai-org/GLM-5.3:peft:262144:serving"]
-  expect(glm?.capabilities.input.image).toBe(false)
-  expect(Object.keys(glm?.variants ?? {})).toEqual(["low", "high", "max"])
-
-  const qwen38 = models["Qwen/Qwen3.8-27B:peft:262144:serving"]
-  expect(Object.keys(qwen38?.variants ?? {})).toEqual(["low", "medium", "xhigh"])
-
-  // Verify auth headers sent to each endpoint.
-  expect(calls.find((call) => call.path === "/api/v1/checkpoints/search")?.key).toBe("tml-test-key")
+  // Verify auth headers on all three authenticated endpoints and cursor forwarding on page 2.
+  const searchCalls = calls.filter((call) => call.path === "/api/v1/checkpoints/search")
+  expect(searchCalls).toHaveLength(2)
+  expect(searchCalls.at(0)?.key).toBe("tml-test-key")
+  expect(searchCalls.at(1)?.body).toContain('"cursor":"page-2"')
+  expect(calls.find((call) => call.path.startsWith("/api/v1/training_runs"))?.key).toBe("tml-test-key")
   expect(calls.find((call) => call.path === "/prod/oai/api/v1/models")?.auth).toBe("Bearer tml-test-key")
 })
 
-test("falls back to base serving models when API endpoints fail or credentials are missing", async () => {
+test("skips all network requests when no key is configured and isolates discovery errors", async () => {
+  let requests = 0
   using server = Bun.serve({
     port: 0,
     fetch() {
+      requests += 1
       return new Response(null, { status: 503 })
     },
   })
 
   const origin = server.url.toString().replace(/\/+$/, "")
   const plugin = hooks({
+    servingUrl: `${origin}/prod/oai/api/v1`,
     restUrl: origin,
     serverlessUrl: `${origin}/serverless.json`,
   })
+
+  const prevEnv = process.env.TINKER_API_KEY
+  delete process.env.TINKER_API_KEY
+  try {
+    const noKey = await plugin.provider!.models!(makeProvider(`${origin}/prod/oai/api/v1`), {
+      auth: { type: "api", key: "" },
+    })
+    expect(Object.keys(noKey)).toHaveLength(DEFAULT_BASES.length)
+    expect(requests).toBe(0)
+  } finally {
+    if (prevEnv !== undefined) process.env.TINKER_API_KEY = prevEnv
+  }
 
   const failed = await plugin.provider!.models!(makeProvider(`${origin}/prod/oai/api/v1`), {
     auth: { type: "api", key: "tml-test-key" },
   })
   expect(Object.keys(failed)).toHaveLength(DEFAULT_BASES.length)
+  expect(requests).toBeGreaterThan(0)
 
-  const noKey = await plugin.provider!.models!(makeProvider(`${origin}/prod/oai/api/v1`), {
-    auth: { type: "api", key: "" },
+  const throwingPlugin = hooks({
+    servingUrl: `${origin}/prod/oai/api/v1`,
+    fetch: () => {
+      throw new Error("sync failure")
+    },
   })
-  expect(Object.keys(noKey)).toHaveLength(DEFAULT_BASES.length)
+  const fallback = makeProvider()
+  const recovered = await throwingPlugin.provider!.models!(fallback, {
+    auth: { type: "api", key: "tml-test-key" },
+  })
+  expect(Object.keys(recovered)).toHaveLength(DEFAULT_BASES.length)
 })
