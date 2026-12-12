@@ -16,7 +16,19 @@
 // so genuine provider options an agent sets continue to pass through untouched.
 export const INTERNAL_OPTION_KEYS = ["id", "displayName", "source", "reference", "resolved"] as const
 
+// Model options reserved for UI display (model picker subtitles, detail facts,
+// and Tinker checkpoint metadata) that must never reach provider request bodies.
+export const INTERNAL_MODEL_OPTION_KEYS = [
+  "description",
+  "subtitle",
+  "facts",
+  "tinkerKind",
+  "tinkerBaseModel",
+  "tinkerCheckpoint",
+] as const
+
 const internal: ReadonlySet<string> = new Set(INTERNAL_OPTION_KEYS)
+const internalModel: ReadonlySet<string> = new Set(INTERNAL_MODEL_OPTION_KEYS)
 
 // Returns a shallow copy of `options` with Kilo-internal metadata keys removed.
 // Used at the provider-request boundary so agent metadata never leaks into the
@@ -25,6 +37,15 @@ export function stripInternalOptions(options: Record<string, any>): Record<strin
   const result: Record<string, any> = {}
   for (const key in options) {
     if (internal.has(key)) continue
+    result[key] = options[key]
+  }
+  return result
+}
+
+export function stripInternalModelOptions(options: Record<string, any>): Record<string, any> {
+  const result: Record<string, any> = {}
+  for (const key in options) {
+    if (internalModel.has(key)) continue
     result[key] = options[key]
   }
   return result
