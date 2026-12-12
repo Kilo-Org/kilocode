@@ -131,6 +131,86 @@ describe("tool.recall", () => {
     }
   })
 
+  test("read asks for the recall permission for a same-project session", async () => {
+    await using first = await tmpdir({ git: true })
+
+    try {
+      const seen: string[] = []
+      const guarded: Tool.Context = {
+        ...ctx,
+        ask: (input) =>
+          Effect.sync(() => {
+            seen.push(input.permission)
+          }),
+      }
+      const denied: Tool.Context = {
+        ...ctx,
+        ask: () => Effect.die(new Error("permission denied")),
+      }
+      const { result, denial } = await provideTestInstance({
+        directory: first.path,
+        fn: async () => {
+          const session = await create("same-project-session", "hello")
+          const info = await AppRuntime.runPromise(RecallTool)
+          const tool = await AppRuntime.runPromise(info.init())
+          const result = await AppRuntime.runPromise(
+            tool.execute({ mode: "read", sessionID: session.id }, guarded),
+          )
+          const denial = await AppRuntime.runPromise(
+            tool.execute({ mode: "read", sessionID: session.id }, denied),
+          ).catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+          return { result, denial }
+        },
+      })
+
+      expect(seen).toEqual(["recall"])
+      expect(result.output).toContain("# Session: same-project-session")
+      expect(String(denial)).toContain("permission denied")
+    } finally {
+      mock.restore()
+    }
+  })
+
+  test("search asks for the recall permission", async () => {
+    await using first = await tmpdir({ git: true })
+
+    try {
+      const seen: Array<{ permission: string; patterns: string[] }> = []
+      const guarded: Tool.Context = {
+        ...ctx,
+        ask: (input) =>
+          Effect.sync(() => {
+            seen.push({ permission: input.permission, patterns: input.patterns })
+          }),
+      }
+      const denied: Tool.Context = {
+        ...ctx,
+        ask: () => Effect.die(new Error("permission denied")),
+      }
+      const { result, denial } = await provideTestInstance({
+        directory: first.path,
+        fn: async () => {
+          await create("search-permission-session", "needle-for-search")
+          const info = await AppRuntime.runPromise(RecallTool)
+          const tool = await AppRuntime.runPromise(info.init())
+          const result = await AppRuntime.runPromise(
+            tool.execute({ mode: "search", query: "needle-for-search" }, guarded),
+          )
+          const denial = await AppRuntime.runPromise(
+            tool.execute({ mode: "search", query: "needle-for-search" }, denied),
+          ).catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+          return { result, denial }
+        },
+      })
+
+      expect(seen).toEqual([{ permission: "recall", patterns: ["search"] }])
+      expect(result.output).toContain("search-permission-session")
+      expect(String(denial)).toContain("permission denied")
+    } finally {
+      mock.restore()
+    }
+  })
+
   test("read rejects sessions from another project", async () => {
     await using first = await tmpdir({ git: true })
     await using second = await tmpdir({ git: true })

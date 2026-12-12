@@ -59,15 +59,20 @@ async function search(
     throw new Error("The 'query' parameter is required when mode is 'search'")
   }
 
-  await ctx.ask({
-    permission: "recall",
-    patterns: ["search"],
-    always: ["search"],
-    metadata: {
-      mode: "search",
-      query: params.query,
-    },
-  })
+  // bridge.promise, not a bare await: ctx.ask returns an Effect, and
+  // awaiting an Effect does not run it in this Effect version — the ask
+  // must go through the bridge like every other effect in this file.
+  await bridge.promise(
+    ctx.ask({
+      permission: "recall",
+      patterns: ["search"],
+      always: ["search"],
+      metadata: {
+        mode: "search",
+        query: params.query,
+      },
+    }),
+  )
 
   const dirs = await bridge.promise(WorktreeFamily.list().pipe(Effect.provideService(Git.Service, git))) // kilocode_change
   const boundary = KiloSessionPromptQueue.active(ctx.sessionID) ?? RecallSearch.active(ctx.messages, ctx.messageID)
@@ -143,8 +148,12 @@ async function read(
   // kilocode_change end
 
   const cross = session.projectID !== Instance.project.id
-  if (cross) {
-    await ctx.ask({
+  // Ask for every read, not only cross-project ones: the default rule is
+  // `recall: "ask"`, and skipping the ask for same-project sessions made
+  // that rule a no-op for the common case (#16804). Via bridge.promise
+  // for the same reason as in search() above.
+  await bridge.promise(
+    ctx.ask({
       permission: "recall",
       patterns: [session.directory],
       always: [session.directory],
@@ -152,9 +161,10 @@ async function read(
         sessionID: session.id,
         title: session.title,
         directory: session.directory,
+        crossProject: cross,
       },
-    })
-  }
+    }),
+  )
 
   const msgs = await bridge.promise(sessions.messages({ sessionID: session.id }))
   const boundary = KiloSessionPromptQueue.active(ctx.sessionID) ?? RecallSearch.active(ctx.messages, ctx.messageID)
