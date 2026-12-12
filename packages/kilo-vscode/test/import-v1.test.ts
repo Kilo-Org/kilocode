@@ -23,8 +23,8 @@ it("runs the server command with the import arguments instead of serve", async (
 
 it("reads the counts from the import output", () => {
   const output = [
-    "Copied the Kilo v1 config kilo.jsonc, skills, agent from /home/u/.config/kilo to /home/u/.config/kilo2.",
-    "Importing the Kilo v1 sessions of /home/u/.local/share/kilo/kilo.db into /home/u/.local/share/kilo2/kilo2.db",
+    "Copied the Kilo v1 config kilo.jsonc, skills, agent from /home/u/.config/kilo to /home/u/.config/kilo.",
+    "Importing the Kilo v1 sessions of /home/u/.local/share/kilo/kilo.db into /home/u/.local/share/kilo/kilo.db",
     "Imported 642 new Kilo v1 sessions (updated since 2026-10-30) from a to b in 48299 ms.",
   ].join("\n")
   expect(summarize(output)).toEqual({ sessions: 642, config: ["kilo.jsonc", "skills", "agent"] })

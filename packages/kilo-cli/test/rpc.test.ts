@@ -47,7 +47,7 @@ const boot =
     const previous = Object.fromEntries(Object.keys(variables).map((key) => [key, process.env[key]]))
     apply(variables)
     try {
-      if (retention) await Bun.write(path.join(directory, "kilo2.json"), JSON.stringify({ retention }))
+      if (retention) await Bun.write(path.join(directory, "kilo.json"), JSON.stringify({ retention }))
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
@@ -119,8 +119,8 @@ test(
     const directory = path.join(options.location.directory, "project")
     await mkdir(directory)
     const policy = JSON.stringify({ retention: { enabled: true, maxAgeDays: 1 } })
-    await Bun.write(path.join(directory, "kilo2.json"), policy)
-    await Bun.write(path.join(directory, "kilo2.jsonc"), policy)
+    await Bun.write(path.join(directory, "kilo.json"), policy)
+    await Bun.write(path.join(directory, "kilo.jsonc"), policy)
     await activate(directory)
     const location = { location: { directory } }
     const session = await client.session.create(location)
@@ -148,7 +148,7 @@ test(
       )
       expect((await rpc.status({}, options)).policy).toEqual({ enabled: true, maxAgeDays: 2 })
 
-      const file = path.join(options.location.directory, "kilo2.jsonc")
+      const file = path.join(options.location.directory, "kilo.jsonc")
       await Bun.write(file, '{ // keep longer\n"retention": {"maxAgeDays": 90,}, }')
       const extended = await rpc.run({ force: true }, options)
       expect(extended.policy).toEqual({ enabled: true, maxAgeDays: 90 })

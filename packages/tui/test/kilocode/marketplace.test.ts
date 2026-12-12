@@ -63,7 +63,7 @@ const record: KiloMarketplaceRpc.Installed = {
   id: "demo",
   scope: "project",
   project: directory,
-  config: "kilo2.json",
+  config: "kilo.json",
   server: "demo",
   resources: [{ id: "companion" }, { server: "demo" }],
   installedAt: 1,
@@ -171,7 +171,7 @@ async function mount(
             ? [
                 {
                   type: "document",
-                  path: "/other/kilo2.json",
+                  path: "/other/kilo.json",
                   info: { mcp: { servers: { demo: { type: "remote", url: "https://other.test/mcp" } } } },
                 },
               ]

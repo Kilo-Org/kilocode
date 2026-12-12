@@ -4,124 +4,67 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 
-describe("Agent Manager v2 state import", () => {
+// The Agent Manager state is `.kilo/agent-manager.json`, the file Kilo v1 uses in the same format.
+describe("Agent Manager state shared with Kilo v1", () => {
   let root: string
-  let legacy: string
-  let target: string
+  let file: string
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), "am-state-import-"))
-    legacy = path.join(root, ".kilo", "agent-manager.json")
-    target = path.join(root, ".kilo2", "agent-manager.json")
-    fs.mkdirSync(path.dirname(legacy), { recursive: true })
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "am-state-shared-"))
+    file = path.join(root, ".kilo", "agent-manager.json")
+    fs.mkdirSync(path.dirname(file), { recursive: true })
   })
 
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   })
 
-  it("imports the v1 state file once and leaves it untouched", async () => {
-    const content = JSON.stringify({
-      worktrees: {
-        "wt-1": {
-          branch: "feature",
-          path: path.join(root, "worktree"),
-          parentBranch: "main",
-          createdAt: 1,
+  it("loads the v1 state file in place and writes back to it", async () => {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        worktrees: {
+          "wt-1": { branch: "feature", path: path.join(root, "worktree"), parentBranch: "main", createdAt: 1 },
         },
-      },
-      sessions: { "ses-1": { worktreeId: "wt-1", createdAt: 2 } },
-      reviewDiffStyle: "split",
-      sessionsCollapsed: true,
-    })
-    fs.writeFileSync(legacy, content)
+        sessions: { "ses-1": { worktreeId: "wt-1", createdAt: 2 } },
+        reviewDiffStyle: "split",
+        sessionsCollapsed: true,
+      }),
+    )
 
     const state = new WorktreeStateManager(root, () => undefined)
-    const loaded = await state.load()
-
-    expect(loaded.status).toBe("loaded")
+    expect((await state.load()).status).toBe("loaded")
     expect(state.getWorktrees().map((wt) => wt.id)).toEqual(["wt-1"])
     expect(state.getSessions("wt-1").map((session) => session.id)).toEqual(["ses-1"])
     expect(state.getReviewDiffStyle()).toBe("split")
     expect(state.getSessionsCollapsed()).toBe(true)
-    expect(fs.readFileSync(legacy, "utf8")).toBe(content)
-    const written = JSON.parse(fs.readFileSync(target, "utf8"))
-    expect(written.version).toBe(1)
+
+    state.setReviewDiffStyle("unified")
+    await state.flush()
+    const written = JSON.parse(fs.readFileSync(file, "utf8"))
+    // The default style is not written, so the setting shows as the key leaving the shared file.
+    expect(written.reviewDiffStyle).toBeUndefined()
+    expect(written.sessionsCollapsed).toBe(true)
     expect(Object.keys(written.worktrees)).toEqual(["wt-1"])
+    expect(Object.keys(written.sessions)).toEqual(["ses-1"])
+    expect(fs.readdirSync(path.join(root, ".kilo")).filter((name) => name.startsWith("agent-manager"))).toEqual([
+      "agent-manager.json",
+    ])
+    expect(fs.existsSync(path.join(root, ".kilo2"))).toBe(false)
   })
 
-  it("loads the v2 file afterwards and does not re-import the v1 file", async () => {
+  it("adds no session again after an import, because the v1 sessions are already in the shared state", async () => {
     fs.writeFileSync(
-      legacy,
-      JSON.stringify({ worktrees: { old: { branch: "old", path: path.join(root, "old") } }, sessions: {} }),
-    )
-    const first = new WorktreeStateManager(root, () => undefined)
-    await first.load()
-    first.removeWorktree("old")
-    await first.flush()
-
-    fs.writeFileSync(
-      legacy,
-      JSON.stringify({ worktrees: { fresh: { branch: "fresh", path: path.join(root, "fresh") } }, sessions: {} }),
-    )
-    const second = new WorktreeStateManager(root, () => undefined)
-    const loaded = await second.load()
-
-    expect(loaded.status).toBe("loaded")
-    expect(second.getWorktrees()).toEqual([])
-    expect(JSON.parse(fs.readFileSync(target, "utf8")).version).toBe(1)
-  })
-
-  it("adds the recent v1 sessions an existing v2 state does not have, with their worktrees", async () => {
-    const kept = path.join(root, "kept")
-    const gone = path.join(root, "gone")
-    fs.mkdirSync(kept)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(
-      target,
-      JSON.stringify({
-        worktrees: {},
-        sessions: { "ses-v2": { worktreeId: null, createdAt: "2026-11-01T00:00:00Z" } },
-      }),
-    )
-    fs.writeFileSync(
-      legacy,
-      JSON.stringify({
-        worktrees: {
-          "wt-kept": { branch: "kept", path: kept, parentBranch: "main", createdAt: "2026-11-01T00:00:00Z" },
-          "wt-gone": { branch: "gone", path: gone, parentBranch: "main", createdAt: "2026-11-01T00:00:00Z" },
-        },
-        sessions: {
-          "ses-recent": { worktreeId: "wt-kept", createdAt: "2026-11-10T00:00:00Z" },
-          "ses-local": { worktreeId: null, createdAt: "2026-11-10T00:00:00Z" },
-          "ses-gone": { worktreeId: "wt-gone", createdAt: "2026-11-10T00:00:00Z" },
-          "ses-old": { worktreeId: "wt-kept", createdAt: "2026-10-01T00:00:00Z" },
-          "ses-v2": { worktreeId: "wt-kept", createdAt: "2026-11-10T00:00:00Z" },
-          "ses-unknown": { worktreeId: null, createdAt: "2026-11-10T00:00:00Z" },
-        },
-      }),
+      file,
+      JSON.stringify({ worktrees: {}, sessions: { "ses-v1": { worktreeId: null, createdAt: "2026-11-10T00:00:00Z" } } }),
     )
     const state = new WorktreeStateManager(root, () => undefined)
     await state.load()
-    const exists = async (id: string) => id !== "ses-unknown"
-
-    expect(await state.importLegacySessions(Date.parse("2026-11-05T00:00:00Z"), exists)).toBe(2)
-    const worktree = state.findWorktreeByPath(kept)
-    expect(worktree?.branch).toBe("kept")
-    expect(state.getSessions(worktree?.id).map((session) => session.id)).toEqual(["ses-recent"])
-    expect(state.getSessions().find((session) => session.id === "ses-v2")?.worktreeId).toBeNull()
-    expect(state.getSessions().find((session) => session.id === "ses-local")?.worktreeId).toBeNull()
-    expect(state.findWorktreeByPath(gone)).toBeUndefined()
-    expect(await state.importLegacySessions(Date.parse("2026-11-05T00:00:00Z"), exists)).toBe(0)
-    await state.flush()
-    expect(Object.keys(JSON.parse(fs.readFileSync(target, "utf8")).sessions).sort()).toEqual([
-      "ses-local",
-      "ses-recent",
-      "ses-v2",
-    ])
+    expect(await state.importLegacySessions(Date.parse("2026-11-05T00:00:00Z"), async () => true)).toBe(0)
+    expect(state.getSessions().map((session) => session.id)).toEqual(["ses-v1"])
   })
 
-  it("reports a missing state when neither file exists", async () => {
+  it("reports a missing state when the file does not exist", async () => {
     const state = new WorktreeStateManager(root, () => undefined)
     expect((await state.load()).status).toBe("missing")
   })

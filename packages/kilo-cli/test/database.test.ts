@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite"
-import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, rm, stat } from "node:fs/promises"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import { chmod, mkdtemp, readdir, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { KiloDatabase } from "../src/database"
 import { translate } from "../src/env"
 
@@ -15,132 +16,250 @@ async function data() {
   return dir
 }
 
-test("the Kilo channel names the file: release channels share kilo2.db, others get their own", async () => {
+/** Runs `select` for the release channel and returns the store and what it printed to stderr. */
+async function select(dir: string, env: Record<string, string | undefined> = {}) {
+  const errors = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    const store = await KiloDatabase.select(env, { data: dir, channel: "latest" })
+    return { store, env, stderr: errors.mock.calls.map((call) => call.join(" ")).join("\n") }
+  } finally {
+    errors.mockRestore()
+  }
+}
+
+/** A store with the tables of a Kilo v1 `kilo.db`. */
+function v1(file: string) {
+  const db = new Database(file)
+  for (const table of ["session", "message", "part", "project", "kilo_am_project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+  db.run("INSERT INTO session VALUES ('ses_v1')")
+  db.close()
+}
+
+/** A store with the v2 session table. */
+function v2(file: string) {
+  const db = new Database(file)
+  db.run("CREATE TABLE session_v2 (id TEXT)")
+  db.run("INSERT INTO session_v2 VALUES ('ses_v2')")
+  db.close()
+}
+
+async function record(dir: string, migration: Record<string, unknown>) {
+  const now = "2026-12-11T10:00:00.000Z"
+  const build = { version: "2.0.0", channel: "latest" }
+  const value = {
+    format: 1,
+    installedAt: now,
+    updatedAt: now,
+    installedBy: build,
+    updatedBy: build,
+    platform: { os: "darwin", arch: "arm64" },
+    migration,
+  } satisfies Omit<KiloMigrationRpc.InstallRecord, "migration"> & { migration: unknown }
+  await Bun.write(path.join(dir, "v2-install.json"), JSON.stringify(value))
+}
+
+const failure = (during: KiloMigrationRpc.State) => ({
+  state: "failed",
+  error: { code: "failed", message: "stopped", during, resumable: true },
+})
+
+async function snapshot(dir: string) {
+  const names = (await readdir(dir)).toSorted()
+  return { names, bytes: await Promise.all(names.map((name) => Bun.file(path.join(dir, name)).bytes())) }
+}
+
+test("the Kilo channel names the file: release channels share kilo.db, others get their own", async () => {
   const dir = await data()
   const file = (channel: string, env: Record<string, string | undefined> = {}) =>
     KiloDatabase.select(env, { data: dir, channel })
-  expect(await file("latest")).toBe(path.join(dir, "kilo2.db"))
-  expect(await file("beta")).toBe(path.join(dir, "kilo2.db"))
-  expect(await file("v2")).toBe(path.join(dir, "kilo2-v2.db"))
-  expect(await file("local")).toBe(path.join(dir, "kilo2-local.db"))
-  expect(await file("feat/x y")).toBe(path.join(dir, "kilo2-feat-x-y.db"))
-  expect(await file("v2", { KILO_DISABLE_CHANNEL_DB: "true" })).toBe(path.join(dir, "kilo2.db"))
+  expect(await file("latest")).toBe(path.join(dir, "kilo.db"))
+  expect(await file("beta")).toBe(path.join(dir, "kilo.db"))
+  expect(await file("v2")).toBe(path.join(dir, "kilo-v2.db"))
+  expect(await file("local")).toBe(path.join(dir, "kilo-local.db"))
+  expect(await file("feat/x y")).toBe(path.join(dir, "kilo-feat-x-y.db"))
+  expect(await file("v2", { KILO_DISABLE_CHANNEL_DB: "true" })).toBe(path.join(dir, "kilo.db"))
+  // Choosing the file creates nothing: the server creates the store.
+  expect(await readdir(dir)).toEqual([])
 })
 
-test("KILO2_DB and the file of a parent process win, and the choice reaches OPENCODE_DB", async () => {
+test("KILO_DB and the store of a parent process win, and the choice reaches OPENCODE_DB", async () => {
   const dir = await data()
-  const env: Record<string, string | undefined> = { KILO2_DB: "/custom/sessions.db" }
+  const env: Record<string, string | undefined> = { KILO_DB: "/custom/sessions.db" }
   translate(env)
   expect(await KiloDatabase.select(env, { data: dir, channel: "v2" })).toBe("/custom/sessions.db")
 
   const parent: Record<string, string | undefined> = {}
   await KiloDatabase.select(parent, { data: dir, channel: "v2" })
-  expect(parent.OPENCODE_DB).toBe(path.join(dir, "kilo2-v2.db"))
+  expect(parent.OPENCODE_DB).toBe(path.join(dir, "kilo-v2.db"))
   const child = { ...parent }
   expect(await KiloDatabase.select(child, { data: dir, channel: "local" })).toBe(parent.OPENCODE_DB!)
+
+  // A child of a server on the in-memory store stays on it, also when the store has moved meanwhile.
+  v2(path.join(dir, "kilo.db"))
+  expect((await select(dir, { OPENCODE_DB: ":memory:" })).store).toBe(":memory:")
 })
 
-test("the database of an earlier build is copied once, with the pages still in its WAL", async () => {
+test("a Kilo v1 kilo.db gets an in-memory store, and the store and its directory stay byte for byte", async () => {
   const dir = await data()
-  const legacy = path.join(dir, "opencode-v2.db")
-  // An open connection keeps the last write in the WAL, as a running server of the earlier build does.
-  const old = new Database(legacy)
-  old.run("PRAGMA journal_mode = WAL")
-  old.run("PRAGMA wal_autocheckpoint = 0")
-  old.run("CREATE TABLE session (id TEXT)")
-  old.run("INSERT INTO session VALUES ('ses_old')")
+  v1(path.join(dir, "kilo.db"))
+  await Bun.write(path.join(dir, "auth.json"), JSON.stringify({ kilo: { type: "api", key: "v1-key" } }))
+  const before = await snapshot(dir)
+
+  const result = await select(dir)
+  expect(result.store).toBe(":memory:")
+  expect(result.env.OPENCODE_DB).toBe(":memory:")
+  expect(result.stderr).toContain("holds Kilo v1 data that has not moved to Kilo v2")
+  expect(result.stderr).toContain("keeps its sessions in memory")
+  // No -wal, -shm or journal beside the store, and no change to it or to auth.json.
+  expect(await snapshot(dir)).toEqual(before)
+})
+
+test("a Kilo v1 kilo.db that a running v1 app writes stays closed, with its WAL unchanged", async () => {
+  const dir = await data()
+  const file = path.join(dir, "kilo.db")
+  v1(file)
+  // An open connection keeps the last write in the WAL, as a running v1 app does.
+  const app = new Database(file)
+  app.run("PRAGMA journal_mode = WAL")
+  app.run("PRAGMA wal_autocheckpoint = 0")
+  app.run("INSERT INTO session VALUES ('ses_running')")
   try {
-    const file = await KiloDatabase.select({}, { data: dir, channel: "v2" })
-    expect(file).toBe(path.join(dir, "kilo2-v2.db"))
-    const copy = new Database(file, { readonly: true })
-    expect(copy.query("SELECT id FROM session").all()).toEqual([{ id: "ses_old" }])
-    copy.close()
-
-    // The copy happens once: later writes to the old file do not reach the Kilo file.
-    old.run("INSERT INTO session VALUES ('ses_later')")
-    await KiloDatabase.select({}, { data: dir, channel: "v2" })
-    const again = new Database(file, { readonly: true })
-    expect(again.query("SELECT id FROM session").all()).toEqual([{ id: "ses_old" }])
-    again.close()
+    const store = await Bun.file(file).bytes()
+    const wal = await Bun.file(`${file}-wal`).bytes()
+    expect((await select(dir)).store).toBe(":memory:")
+    expect(await Bun.file(file).bytes()).toEqual(store)
+    expect(await Bun.file(`${file}-wal`).bytes()).toEqual(wal)
   } finally {
-    old.close()
-  }
-  // Windows keeps an open file locked, so every connection closes before the directory is removed.
-  const source = new Database(legacy, { readonly: true })
-  try {
-    expect(source.query("SELECT count(*) AS n FROM session").get()).toEqual({ n: 2 })
-  } finally {
-    source.close()
+    app.close()
   }
 })
 
-test("release channels and KILO_DISABLE_CHANNEL_DB copy the earlier shared file", async () => {
+test("an older upstream store without Kilo tables also stays closed", async () => {
   const dir = await data()
-  const old = new Database(path.join(dir, "opencode.db"))
-  old.run("CREATE TABLE session (id TEXT)")
-  old.run("INSERT INTO session VALUES ('ses_shared')")
-  old.close()
-  const file = await KiloDatabase.select({}, { data: dir, channel: "latest" })
-  const copy = new Database(file, { readonly: true })
-  expect(copy.query("SELECT id FROM session").all()).toEqual([{ id: "ses_shared" }])
-  copy.close()
+  const db = new Database(path.join(dir, "kilo.db"))
+  for (const table of ["session", "message", "part", "project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+  db.close()
+  expect((await select(dir)).store).toBe(":memory:")
 })
 
-test("an unreadable earlier file leaves a new database and no stray copy", async () => {
-  const dir = await data()
-  await Bun.write(path.join(dir, "opencode-v2.db"), "not a database")
-  const file = await KiloDatabase.select({}, { data: dir, channel: "v2" })
-  expect(await Bun.file(file).exists()).toBe(false)
-  expect((await Array.fromAsync(new Bun.Glob("*.adopt").scan(dir))).length).toBe(0)
-})
+test("a store that cannot be read, or holds no tables, fails closed", async () => {
+  const garbage = await data()
+  await Bun.write(path.join(garbage, "kilo.db"), "not a database")
+  expect((await select(garbage)).store).toBe(":memory:")
+  expect(await Bun.file(path.join(garbage, "kilo.db")).text()).toBe("not a database")
 
-test("the copy is owner-only like the database the server opens", async () => {
+  const empty = await data()
+  await Bun.write(path.join(empty, "kilo.db"), "")
+  expect((await select(empty)).store).toBe(":memory:")
+
   if (process.platform === "win32") return
-  const dir = await data()
-  const old = new Database(path.join(dir, "opencode-v2.db"))
-  old.run("CREATE TABLE session_v2 (id TEXT)")
-  old.run("INSERT INTO session_v2 VALUES ('ses_old')")
-  old.close()
-  // The source keeps the mode SQLite and the umask gave it; only the copy is owner-only.
-  const sourceMode = (await stat(path.join(dir, "opencode-v2.db"))).mode & 0o777
-  const file = await KiloDatabase.select({}, { data: dir, channel: "v2" })
-  expect((await stat(file)).mode & 0o777).toBe(0o600)
-  expect((await stat(path.join(dir, "opencode-v2.db"))).mode & 0o777).toBe(sourceMode)
-})
-
-test("copies the earlier file of another branch when the file of this channel is empty", async () => {
-  const dir = await data()
-  const empty = new Database(path.join(dir, "opencode-v2.db"))
-  empty.run("CREATE TABLE session_v2 (id TEXT)")
-  empty.close()
-  const full = new Database(path.join(dir, "opencode-am-manifest-packaging.db"))
-  full.run("CREATE TABLE session_v2 (id TEXT)")
-  full.run("INSERT INTO session_v2 VALUES ('ses_branch_a'), ('ses_branch_b')")
-  full.close()
-
-  const file = await KiloDatabase.select({}, { data: dir, channel: "v2" })
-  const copy = new Database(file, { readonly: true })
+  const locked = await data()
+  v2(path.join(locked, "kilo.db"))
+  await chmod(path.join(locked, "kilo.db"), 0o000)
   try {
-    expect(copy.query("SELECT id FROM session_v2 ORDER BY id").all()).toEqual([
-      { id: "ses_branch_a" },
-      { id: "ses_branch_b" },
-    ])
+    // Root reads any file, so the case only holds for a normal user.
+    if (process.getuid?.() !== 0) expect((await select(locked)).store).toBe(":memory:")
   } finally {
-    copy.close()
+    await chmod(path.join(locked, "kilo.db"), 0o600)
   }
 })
 
-test("an empty file of this channel is still copied when no earlier file has sessions", async () => {
+test("a store that another process holds exclusively fails closed, also a v2 store", async () => {
   const dir = await data()
-  const empty = new Database(path.join(dir, "opencode-v2.db"))
-  empty.run("CREATE TABLE marker (id TEXT)")
-  empty.run("INSERT INTO marker VALUES ('kept')")
-  empty.close()
-  const file = await KiloDatabase.select({}, { data: dir, channel: "v2" })
-  const copy = new Database(file, { readonly: true })
+  const file = path.join(dir, "kilo.db")
+  v2(file)
+  const holder = new Database(file)
+  holder.run("PRAGMA journal_mode = WAL")
+  holder.run("PRAGMA locking_mode = EXCLUSIVE")
+  holder.run("BEGIN EXCLUSIVE")
+  holder.run("INSERT INTO session_v2 VALUES ('ses_held')")
   try {
-    expect(copy.query("SELECT id FROM marker").all()).toEqual([{ id: "kept" }])
+    expect((await select(dir)).store).toBe(":memory:")
   } finally {
-    copy.close()
+    holder.run("COMMIT")
+    holder.close()
   }
+}, 30_000)
+
+test("a v2 store that a running v2 server writes opens the file", async () => {
+  const dir = await data()
+  const file = path.join(dir, "kilo.db")
+  v2(file)
+  const server = new Database(file)
+  server.run("PRAGMA journal_mode = WAL")
+  server.run("PRAGMA wal_autocheckpoint = 0")
+  server.run("BEGIN IMMEDIATE")
+  server.run("INSERT INTO session_v2 VALUES ('ses_writing')")
+  try {
+    expect((await select(dir)).store).toBe(file)
+  } finally {
+    server.run("COMMIT")
+    server.close()
+  }
+})
+
+test("a v2 store, or no store yet, opens the file", async () => {
+  const fresh = await data()
+  expect((await select(fresh)).store).toBe(path.join(fresh, "kilo.db"))
+
+  const moved = await data()
+  v2(path.join(moved, "kilo.db"))
+  const before = await snapshot(moved)
+  const result = await select(moved)
+  expect(result.store).toBe(path.join(moved, "kilo.db"))
+  expect(result.stderr).toBe("")
+  expect(await snapshot(moved)).toEqual(before)
+})
+
+test("v2-install.json opens kilo.db only after the backup passed or was not asked for", async () => {
+  const file = (dir: string) => path.join(dir, "kilo.db")
+  for (const migration of [
+    { state: "not_needed" },
+    { state: "restarting" },
+    { state: "converting" },
+    { state: "cleaning" },
+    { state: "done" },
+    failure("restarting"),
+    failure("converting"),
+    failure("cleaning"),
+  ]) {
+    const dir = await data()
+    v1(file(dir))
+    await record(dir, migration)
+    expect({ migration, store: (await select(dir)).store }).toEqual({ migration, store: file(dir) })
+  }
+  for (const migration of [{ state: "pending" }, { state: "backing_up" }, failure("backing_up"), { state: "failed" }]) {
+    const dir = await data()
+    v2(file(dir))
+    await record(dir, migration)
+    const result = await select(dir)
+    expect({ migration, store: result.store }).toEqual({ migration, store: ":memory:" })
+    expect(result.stderr).toContain("has not passed its backup yet")
+  }
+})
+
+test("a v2-install.json that cannot be read keeps kilo.db closed", async () => {
+  const invalid = await data()
+  v2(path.join(invalid, "kilo.db"))
+  await Bun.write(path.join(invalid, "v2-install.json"), "{")
+  const result = await select(invalid)
+  expect(result.store).toBe(":memory:")
+  expect(result.stderr).toContain("could not be read")
+
+  // A record of a later format, or with a state this build does not know, is not trusted either.
+  const unknown = await data()
+  await record(unknown, { state: "verifying" })
+  expect((await select(unknown)).store).toBe(":memory:")
+})
+
+test("the database of an earlier kilo2 or upstream build is not adopted", async () => {
+  const dir = await data()
+  v2(path.join(dir, "opencode-v2.db"))
+  v2(path.join(dir, "kilo2.db"))
+  expect(await KiloDatabase.select({}, { data: dir, channel: "v2" })).toBe(path.join(dir, "kilo-v2.db"))
+  expect(await Bun.file(path.join(dir, "kilo-v2.db")).exists()).toBe(false)
+})
+
+test("the v1 store is kilo.db in the data directory", () => {
+  expect(KiloDatabase.v1Store("/home/user/.local/share/kilo")).toBe("/home/user/.local/share/kilo/kilo.db")
 })

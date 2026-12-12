@@ -142,9 +142,9 @@ jobs:
         run: |
           prefix="$(mktemp -d)"
           npm install --prefix "$prefix" --no-audit --no-fund "$PWD/npm-release/kilocode-cli-linux-x64-$KILO_VERSION.tgz" "$PWD/npm-release/kilocode-cli-$KILO_VERSION.tgz"
-          test "$("$prefix/node_modules/.bin/kilo2" --version)" = "kilo2 v$KILO_VERSION"
-          # v2 must not install a `kilo` command, which would start v2 for v1 users.
-          test ! -e "$prefix/node_modules/.bin/kilo"
+          test "$("$prefix/node_modules/.bin/kilo" --version)" = "kilo v$KILO_VERSION"
+          # The command is `kilo` only: no earlier `kilo2` and no upstream `opencode`.
+          test ! -e "$prefix/node_modules/.bin/kilo2"
           test ! -e "$prefix/node_modules/.bin/opencode"
           test -f "$prefix/node_modules/@kilocode/cli/bin/tree-sitter/tree-sitter.wasm"
         env:
@@ -230,7 +230,7 @@ jobs:
         run: tar -xOf "$RUNNER_TEMP/kilo-v2-npm.tar" "./kilocode-cli-${{ matrix.target }}-$KILO_VERSION.tgz" | tar -xz
 
       - name: Check the Kilo host
-        run: bun script/kilocode/smoke-host.ts package/bin/kilo2
+        run: bun script/kilocode/smoke-host.ts package/bin/kilo
 
   smoke-windows:
     name: smoke (windows-x64)
@@ -260,7 +260,7 @@ jobs:
 
       - name: Check the Kilo host version
         shell: bash
-        run: test "$(package/bin/kilo2.exe --version)" = "kilo2 v${{ needs.build.outputs.version }}"
+        run: test "$(package/bin/kilo.exe --version)" = "kilo v${{ needs.build.outputs.version }}"
 
   # Signs the three macOS kilo2 executables inside the npm tarballs before anything tests, packages or publishes them,
   # then replaces the archive and records its digest and inventory. The signing certificate lives only in the
@@ -399,8 +399,8 @@ jobs:
           {
             echo "Published \`@kilocode/cli@${{ needs.build.outputs.version }}\` with dist-tag \`kilo-v2\`."
             echo ""
-            echo 'Install alongside v1 on POSIX: `npm install -g --prefix "$HOME/.local/share/kilo2-npm" @kilocode/cli@kilo-v2`.'
-            echo 'Run `$HOME/.local/share/kilo2-npm/bin/kilo2`. Keep v1 and v2 in separate npm prefixes.'
+            echo 'Install on POSIX without replacing the v1 command: `npm install -g --prefix "$HOME/.local/share/kilo-v2-npm" @kilocode/cli@kilo-v2`.'
+            echo 'Run `$HOME/.local/share/kilo-v2-npm/bin/kilo`. It uses the Kilo v1 folders, and on a machine with v1 data it asks to move that data first.'
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Separate from the CLI publish, so a problem with one does not block the other. A rerun publishes only what is missing.

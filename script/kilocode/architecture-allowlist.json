@@ -36,7 +36,7 @@
         "packages/kilo-cli/src/sqlite-readonly.ts": {
           "count": 2,
           "owner": "kilo-cli",
-          "reason": "Read-only opens of a Kilo v1 store or an earlier kilo2 store before any server starts: the import v1 source, the copy of an earlier build, and the startup guard that refuses a v1 store. One open reads a store in use with locks; the other is an immutable open for a store at rest, which creates no file beside it. Database.Service would run migrations on these files, which must stay as they are."
+          "reason": "Read-only opens of a Kilo v1 store or a Kilo v2 store before any server starts: the import v1 source and the startup guards that keep a server off an unconverted v1 store. One open reads a store in use with locks; the other is an immutable open for a store at rest, which creates no file beside it. Database.Service would run migrations on these files, which must stay as they are."
         }
       }
     },

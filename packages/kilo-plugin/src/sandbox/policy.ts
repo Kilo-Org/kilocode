@@ -261,6 +261,7 @@ export function profile(
         "KILO_SERVER_USERNAME",
         "KILO_BROWSER_BROKER_URL",
         "KILO_BROWSER_BROKER_TOKEN",
+        "KILO_DB",
         "KILO2_CONFIG",
         "KILO2_CONFIG_DIR",
         "KILO2_DB",

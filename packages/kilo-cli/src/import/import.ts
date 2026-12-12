@@ -6,11 +6,11 @@ export const ImportCommand = Spec.make("import", {
   commands: [
     Spec.make("v1", {
       description:
-        "Import the Kilo v1 sessions into the kilo2 session store. A new store gets the v1 store; an existing one gets the v1 sessions it does not have yet. The v1 store is only read and stays as it is.",
+        "Import the sessions of a Kilo v1 store into the Kilo v2 session store. A new store gets the v1 store; an existing one gets the v1 sessions it does not have yet. The v1 store is only read and stays as it is.",
       params: {
         from: Flag.String("from").pipe(
           Flag.withDescription(
-            "Kilo v1 kilo.db file or its data directory (default: the kilo directory beside the kilo2 data directory)",
+            "Kilo v1 kilo.db file or its data directory (default: kilo.db in the Kilo data directory)",
           ),
           Flag.optional,
         ),
@@ -22,7 +22,7 @@ export const ImportCommand = Spec.make("import", {
         ),
         config: Flag.Boolean("config").pipe(
           Flag.withDescription(
-            "Also copy the Kilo v1 global config (kilo.json, skills, agents, commands, modes, rules, AGENTS.md) into the kilo2 config directory, without overwriting kilo2 files",
+            "Also copy the Kilo v1 global config (kilo.json, skills, agents, commands, modes, rules, AGENTS.md) into the Kilo config directory, without overwriting existing files. Kilo v2 shares the v1 config directory and reads it in place, so this copies nothing there",
           ),
           Flag.withDefault(false),
         ),
