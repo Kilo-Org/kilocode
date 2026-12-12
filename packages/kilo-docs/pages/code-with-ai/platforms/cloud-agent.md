@@ -23,17 +23,9 @@ Before using Cloud Agents:
 
 ## Cost
 
-Cloud Agent compute is billed per second while the container is awake. Compute and model inference draw from the same Kilo credit balance, but they are charged separately.
+Starting January 5, 2027, individual accounts pay an [hourly compute rate](https://kilo.ai/pricing#cloud-compute-pricing) for the time a Kilo-hosted Cloud Agent container is awake. Kilo measures usage in whole seconds, with no minimum usage charge. Teams and Enterprise organizations pay no hourly compute fee.
 
-| Cloud Agent size | Hourly rate |
-|---|---|
-| Docker | $0.60 |
-| Small | $0.60 |
-| Standard | $1.20 |
-
-Usage is measured in whole seconds, with no rounding up to a longer billing interval and no minimum usage charge. Your balance must contain at least $5 to launch a container, but this is not an extra charge or minimum spend. BYOK users still pay for cloud compute because their provider keys cover inference only.
-
-See [Kilo Code pricing](https://kilo.ai/pricing) for current rates and pricing for other cloud products.
+Model inference is separate on all plans. Bringing your own provider key covers inference only; it does not waive the individual compute fee. The $5 balance required to launch a container is not a charge or minimum spend.
 
 ### Session cost display
 
@@ -68,6 +60,8 @@ Each change saves as you make it. In an organization, members see the settings r
 When you start a session, the sandbox is resolved in this order: the sandbox you pick in the new-session field, then the repository override, then the owner default, then the platform default. A saved choice that is no longer offered, or that is not available for the repository, falls through to the next level. The new-session picker preselects the sandbox that applies and tags it **Default**.
 
 Vercel sandboxes are offered for GitHub repositories only. If your account cannot select a sandbox, the settings show where sessions run as plain text and the new-session page hides the picker.
+
+An upcoming BYOC option for Teams and Enterprise will let your organization run Cloud Agents on its own infrastructure. Your organization will pay the infrastructure costs.
 
 ## Queueing follow-up messages
 

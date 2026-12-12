@@ -32,10 +32,9 @@ Before enabling Code Reviews:
 
 ## Cost
 
-- **Compute and review time are free during limited beta**
-  - Feedback is welcome in the Code Reviews beta Discord channel:
-    - [Kilo Discord](https://discord.gg/hZnd57qN)
-- **Kilo Code credits are still used** when the agent performs model reasoning during a review.
+Starting January 5, 2027, individual accounts pay an [hourly compute rate](https://kilo.ai/pricing#cloud-compute-pricing) for the time Code Review runs. Teams and Enterprise organizations pay no hourly compute fee for reviews. Model inference is separate on all plans and depends on the model you select.
+
+Share feedback in the Code Reviews channel on [Kilo Discord](https://discord.gg/hZnd57qN).
 
 ## Concurrent reviews
 

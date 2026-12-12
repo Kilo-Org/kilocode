@@ -12,7 +12,7 @@ Kilo Code supports free models for coding and background tasks.
 1. **Agentic interactions** — Conversations with coding agents in IDE extensions (VS Code, JetBrains), CLI, and cloud services like Code Reviewer
 2. **Background tasks** — Automatic session titles and context summarization
 
-Each of these consumes credits by default. To avoid charges, choose free models where available.
+To avoid model inference charges, choose free models where available.
 
 ## Free Agentic Usage
 
@@ -50,7 +50,7 @@ Some free models may be rate limited by the upstream provider. If you hit a rate
 
 ### Cloud Tasks
 
-Kilo's cloud services, including Code Reviewer, also support free models. Select any model labeled "(free)" in the model dropdown when configuring a cloud task.
+Select a model labeled "(free)" when configuring a cloud task to avoid inference charges. Starting January 5, 2027, individual accounts still pay for [cloud compute](https://kilo.ai/pricing#cloud-compute-pricing) when running Cloud Agents or Code Review with a free model. Teams and Enterprise organizations pay no hourly compute fee for either product.
 
 {% callout type="tip" %}
 Available free models change over time as Kilo partners with different inference providers. Subscribe to our blog or join our [Discord](https://kilo.ai/discord) for updates.
