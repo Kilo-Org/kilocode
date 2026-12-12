@@ -11,7 +11,7 @@ For self-service integrations, there is nothing to register: there is no client 
 
 ## Flow at a glance
 
-1. Host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`.
+1. For self-service integrations, host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`. (Kilo-assigned partner clients skip hosting a metadata document and use their assigned `client_id`.)
 2. Send the user's browser to the authorization endpoint with PKCE (`S256`), your scope, and your resource indicator.
 3. The user signs in to Kilo and approves your app, choosing a personal or organization account.
 4. Kilo redirects back to your `redirect_uri` with a single-use `code`, plus `state` and `iss`.
@@ -218,7 +218,7 @@ Generate a fresh `code_verifier` of 43 to 128 characters from `[A-Za-z0-9._~-]` 
 
 ### What the user sees
 
-After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL, the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. For self-service CIMD clients, a later request with the same client, organization, and scopes completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
+After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL under **Registered at** (self-service CIMD clients) or the assigned identifier under **Client ID** (Kilo-assigned partner clients), the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. For self-service CIMD clients, a later request with the same client, organization, and scopes completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
 
 The organization picker preselects the organization of the user's most recent active consent for your app. The `org` parameter only decides the preselection when the account holds no active organization consent for your app, and the user can always change the selection. Treat `org` as a hint, not as a binding request. When your app needs a specific organization, read the issued token's `org` claim.
 
@@ -541,7 +541,7 @@ try {
 
 Apps that cannot open a browser can use the RFC 8628 device grant. It needs no `redirect_uri`, and it creates the same kind of grant family, so refresh, revoke, and consent withdrawal work the same way.
 
-Declare the grant in your metadata document:
+For self-service CIMD clients, declare the grant in your metadata document (Kilo-assigned partner client IDs already have the device grant enabled in UTS):
 
 ```json
 {
