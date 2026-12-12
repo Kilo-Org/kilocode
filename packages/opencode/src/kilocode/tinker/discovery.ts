@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { Model } from "@kilocode/sdk/v2"
 import * as Log from "@opencode-ai/core/util/log"
 import {
@@ -13,17 +14,19 @@ import {
 } from "./catalog"
 
 const log = Log.create({ service: "tinker-provider" })
-const TIMEOUT_MS = 5_000
+const DEADLINE_MS = 5_000
 const SEARCH_LIMIT = 200
 const RUNS_LIMIT = 100
 const MAX_PAGES = 2
 const MAX_METADATA_FACTS = 4
+const MAX_NAME_LEN = 96
 const MAX_LABEL_LEN = 32
 const MAX_VALUE_LEN = 64
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 const MAX_DATE_MS = 8.64e15
 const BASES_CACHE_TTL_MS = 10 * 60_000
 const DISCOVERY_CACHE_TTL_MS = 60_000
+const MAX_CACHE_ENTRIES = 32
 
 const RESERVED_FACT_LABELS = new Set([
   "input",
@@ -38,6 +41,7 @@ const RESERVED_FACT_LABELS = new Set([
   "size",
   "expires",
   "visibility",
+  "created",
   "saved",
   "cache read",
   "vision",
@@ -52,6 +56,19 @@ export type ModelFact = {
 
 type RunMeta = {
   readonly loraRank?: number
+  readonly userMetadata?: Readonly<Record<string, unknown>>
+}
+
+type RawCheckpoint = {
+  readonly servedId?: string
+  readonly path: string
+  readonly rawName: string
+  readonly baseRaw: string
+  readonly createdMs: number
+  readonly expiresMs?: number
+  readonly retention: CheckpointRetention
+  readonly sizeBytes?: number
+  readonly isPublic?: boolean
   readonly userMetadata?: Readonly<Record<string, unknown>>
 }
 
@@ -89,14 +106,69 @@ const basesCache = new Map<string, CacheEntry<BaseSpec[]>>()
 const discoveryCache = new Map<string, CacheEntry<Record<string, Model>>>()
 const inFlight = new Map<string, Promise<Record<string, Model>>>()
 
+function hashKey(value: string): string {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+function pruneCache<T>(cache: Map<string, CacheEntry<T>>, now: number): void {
+  for (const [k, entry] of cache) {
+    if (entry.expiresAt <= now) cache.delete(k)
+  }
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+type BaseIndex = {
+  readonly bases: readonly BaseSpec[]
+  readonly byId: ReadonlyMap<string, BaseSpec>
+  readonly byStem: ReadonlyMap<string, BaseSpec>
+}
+
+function indexBases(bases: readonly BaseSpec[]): BaseIndex {
+  const byId = new Map<string, BaseSpec>()
+  const byStem = new Map<string, BaseSpec>()
+  for (const base of bases) {
+    if (!byId.has(base.id)) byId.set(base.id, base)
+    const key = stem(base.id)
+    if (!byStem.has(key)) byStem.set(key, base)
+  }
+  return { bases, byId, byStem }
+}
+
+function matchBase(index: BaseIndex, raw: string): BaseSpec | undefined {
+  const exact = index.byId.get(raw)
+  if (exact) return exact
+  const withServing = index.byId.get(`${raw}:serving`)
+  if (withServing) return withServing
+  const prefix = `${raw}:`.toLowerCase()
+  let best: BaseSpec | undefined
+  for (const base of index.bases) {
+    if (!base.id.toLowerCase().startsWith(prefix)) continue
+    if (!best || base.id.length > best.id.length) best = base
+  }
+  return best ?? index.byStem.get(stem(raw))
+}
+
 function normalizeUrl(url: string): string {
   return url.replace(/\/+$/, "")
 }
 
+function sanitizeText(raw: string, maxLen: number): string {
+  // Strip ASCII control chars and Unicode bidi override/isolate controls.
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned
+}
+
 export function cleanName(raw: string): string {
   const tail = raw.includes("/") ? (raw.split("/").at(-1) ?? raw) : raw
-  const stripped = tail.replace(/-sampler$/i, "").trim()
-  return stripped || tail.trim() || raw
+  const stripped = sanitizeText(tail.replace(/-sampler$/i, ""), MAX_NAME_LEN)
+  return stripped || sanitizeText(tail, MAX_NAME_LEN) || sanitizeText(raw, MAX_NAME_LEN)
 }
 
 function validDate(ms: number): Date | undefined {
@@ -110,11 +182,13 @@ function isoDate(ms: number): string {
   return date ? date.toISOString().slice(0, 10) : ""
 }
 
-function shortDate(ms: number): string {
+function shortDate(ms: number, refNow?: number): string {
   const date = validDate(ms)
   if (!date) return ""
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-  return `${months.at(date.getUTCMonth()) ?? ""} ${date.getUTCDate()}`
+  const base = `${months.at(date.getUTCMonth()) ?? ""} ${date.getUTCDate()}`
+  const ref = refNow !== undefined ? validDate(refNow) : undefined
+  return ref && date.getUTCFullYear() !== ref.getUTCFullYear() ? `${base}, ${date.getUTCFullYear()}` : base
 }
 
 function shortTime(ms: number, withSeconds = false): string {
@@ -166,15 +240,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return Object.fromEntries(Object.entries(value))
 }
 
-function sanitizeText(raw: string, maxLen: number): string {
-  // Strip ASCII control chars (including newlines/tabs) so user_metadata cannot break picker layout.
-  const cleaned = raw
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned
-}
-
 function metadataFacts(
   runMeta: Readonly<Record<string, unknown>> | undefined,
   ckptMeta: Readonly<Record<string, unknown>> | undefined,
@@ -210,7 +275,10 @@ async function readBoundedText(res: Response): Promise<string | undefined> {
     void res.body?.cancel().catch(() => undefined)
     return undefined
   }
-  if (!res.body) return res.text()
+  if (!res.body) {
+    const text = await res.text()
+    return new TextEncoder().encode(text).byteLength > MAX_RESPONSE_BYTES ? undefined : text
+  }
   const reader = res.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
@@ -233,58 +301,85 @@ async function readBoundedText(res: Response): Promise<string | undefined> {
   return new TextDecoder().decode(merged)
 }
 
-async function fetchJson(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> {
-  const signal = AbortSignal.timeout(TIMEOUT_MS)
+async function fetchJson(
+  fetcher: Fetcher,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; data: unknown }> {
+  if (signal.aborted) return { ok: false, data: undefined }
   const res = await Promise.resolve()
     .then(() => fetcher(url, { ...init, signal }))
     .catch((err) => {
       log.warn("Tinker request failed", { url, error: err instanceof Error ? err.message : String(err) })
       return undefined
     })
-  if (!res) return undefined
+  if (!res) return { ok: false, data: undefined }
   if (!res.ok) {
     log.warn("Tinker request returned non-OK status", { url, status: res.status })
     void res.body?.cancel().catch(() => undefined)
-    return undefined
+    return { ok: false, data: undefined }
   }
   const text = await readBoundedText(res).catch((err) => {
     log.warn("Tinker response read failed", { url, error: err instanceof Error ? err.message : String(err) })
     return undefined
   })
-  if (text === undefined) return undefined
+  if (text === undefined) return { ok: false, data: undefined }
   try {
-    return JSON.parse(text)
+    return { ok: true, data: JSON.parse(text) }
   } catch (err) {
     log.warn("Tinker response JSON parse failed", { url, error: err instanceof Error ? err.message : String(err) })
-    return undefined
+    return { ok: false, data: undefined }
   }
 }
 
-async function fetchBases(fetcher: Fetcher, url: string, now: number, useCache: boolean): Promise<BaseSpec[]> {
+async function fetchBases(
+  fetcher: Fetcher,
+  url: string,
+  now: number,
+  useCache: boolean,
+  signal: AbortSignal,
+): Promise<BaseSpec[]> {
   if (useCache) {
+    pruneCache(basesCache, now)
     const cached = basesCache.get(url)
     if (cached && cached.expiresAt > now) return cached.value
   }
-  const data = await fetchJson(fetcher, url, { method: "GET" })
-  const bases = data == null ? [...DEFAULT_BASES] : mergeServerless(data)
-  if (useCache && data != null) {
+  const res = await fetchJson(fetcher, url, { method: "GET" }, signal)
+  const bases = res.data == null ? [...DEFAULT_BASES] : mergeServerless(res.data)
+  if (useCache && res.ok && res.data != null) {
     basesCache.set(url, { expiresAt: now + BASES_CACHE_TTL_MS, value: bases })
+    pruneCache(basesCache, now)
   }
   return bases
 }
 
-async function fetchTrainingRuns(fetcher: Fetcher, restUrl: string, apiKey: string): Promise<Map<string, RunMeta>> {
-  const map = new Map<string, RunMeta>()
+async function fetchTrainingRuns(
+  fetcher: Fetcher,
+  restUrl: string,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; runs: Map<string, RunMeta> }> {
+  const runs = new Map<string, RunMeta>()
+  let ok = false
 
   async function page(offset: number, depth: number): Promise<void> {
-    if (depth >= MAX_PAGES) return
+    if (depth >= MAX_PAGES || signal.aborted) return
     const url = `${normalizeUrl(restUrl)}/api/v1/training_runs?limit=${RUNS_LIMIT}&offset=${offset}`
-    const data = await fetchJson(fetcher, url, {
-      method: "GET",
-      headers: {
-        "X-API-Key": apiKey,
+    const res = await fetchJson(
+      fetcher,
+      url,
+      {
+        method: "GET",
+        headers: {
+          "X-API-Key": apiKey,
+        },
       },
-    })
+      signal,
+    )
+    if (!res.ok) return
+    ok = true
+    const data = res.data
     if (data == null || typeof data !== "object" || !("training_runs" in data) || !Array.isArray(data.training_runs)) {
       return
     }
@@ -297,7 +392,7 @@ async function fetchTrainingRuns(fetcher: Fetcher, restUrl: string, apiKey: stri
           ? Math.round(row.lora_rank)
           : undefined
       const meta = "user_metadata" in row ? asRecord(row.user_metadata) : undefined
-      map.set(id, {
+      runs.set(id, {
         ...(rank !== undefined ? { loraRank: rank } : {}),
         ...(meta ? { userMetadata: meta } : {}),
       })
@@ -305,60 +400,64 @@ async function fetchTrainingRuns(fetcher: Fetcher, restUrl: string, apiKey: stri
     const cursor = "cursor" in data ? asRecord(data.cursor) : undefined
     const total = cursor && typeof cursor.total_count === "number" ? cursor.total_count : 0
     const nextOffset = offset + data.training_runs.length
-    if (data.training_runs.length >= RUNS_LIMIT && nextOffset < total) {
+    if (data.training_runs.length >= RUNS_LIMIT && (total === 0 || nextOffset < total)) {
       await page(nextOffset, depth + 1)
     }
   }
 
   await page(0, 0)
-  return map
+  return { ok, runs }
 }
 
 async function fetchServingModels(
   fetcher: Fetcher,
   servingUrl: string,
   apiKey: string,
-  byStem: ReadonlyMap<string, BaseSpec>,
-): Promise<Candidate[]> {
-  const data = await fetchJson(fetcher, `${normalizeUrl(servingUrl)}/models`, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; items: RawCheckpoint[] }> {
+  const res = await fetchJson(
+    fetcher,
+    `${normalizeUrl(servingUrl)}/models`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
     },
-  })
+    signal,
+  )
+  if (!res.ok) return { ok: false, items: [] }
+  const data = res.data
   if (data == null || typeof data !== "object" || !("data" in data) || !Array.isArray(data.data)) {
-    return []
+    return { ok: true, items: [] }
   }
-  const out: Candidate[] = []
+  const items: RawCheckpoint[] = []
   for (const row of data.data) {
     if (row == null || typeof row !== "object") continue
     const id = "id" in row && typeof row.id === "string" ? row.id.trim() : ""
     const semi = id.indexOf(";")
-    if (semi <= 0) continue
+    if (semi <= 0 || !isSafeId(id)) continue
     const basePart =
       "base_model" in row && typeof row.base_model === "string" && row.base_model.trim()
         ? row.base_model.trim()
         : id.slice(0, semi)
     const path = id.slice(semi + 1).trim()
     if (!path.startsWith("tinker://")) continue
-    const base = byStem.get(stem(basePart))
-    if (!base) continue
-    const fullId = `${base.id};${path}`
-    if (!isSafeId(fullId)) continue
-    out.push({
-      id: fullId,
+    items.push({
+      servedId: id,
       path,
       rawName: cleanName(path),
-      base,
+      baseRaw: basePart,
       createdMs: parseTimestamp("created" in row ? row.created : undefined),
       retention: "unknown",
     })
   }
-  return out
+  return { ok: true, items }
 }
 
 type SearchResult = {
-  readonly items: Candidate[]
+  readonly ok: boolean
+  readonly items: RawCheckpoint[]
   readonly expiredPaths: Set<string>
 }
 
@@ -366,28 +465,37 @@ async function fetchSearchCheckpoints(
   fetcher: Fetcher,
   restUrl: string,
   apiKey: string,
-  byStem: ReadonlyMap<string, BaseSpec>,
   now: number,
+  signal: AbortSignal,
 ): Promise<SearchResult> {
-  const items: Candidate[] = []
+  const items: RawCheckpoint[] = []
   const expiredPaths = new Set<string>()
   const endpoint = `${normalizeUrl(restUrl)}/api/v1/checkpoints/search`
+  let ok = false
 
   async function page(cursor: string | undefined, depth: number): Promise<void> {
-    if (depth >= MAX_PAGES) return
+    if (depth >= MAX_PAGES || signal.aborted) return
     const payload = {
       checkpoint_type: "sampler",
       limit: SEARCH_LIMIT,
       ...(cursor ? { cursor } : {}),
     }
-    const data = await fetchJson(fetcher, endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": apiKey,
+    const res = await fetchJson(
+      fetcher,
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": apiKey,
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
-    })
+      signal,
+    )
+    if (!res.ok) return
+    ok = true
+    const data = res.data
     if (data == null || typeof data !== "object" || !("checkpoints" in data) || !Array.isArray(data.checkpoints)) {
       return
     }
@@ -404,10 +512,7 @@ async function fetchSearchCheckpoints(
         continue
       }
       const baseRaw = "base_model" in row && typeof row.base_model === "string" ? row.base_model.trim() : ""
-      const base = byStem.get(stem(baseRaw))
-      if (!base) continue
-      const fullId = `${base.id};${path}`
-      if (!isSafeId(fullId)) continue
+      if (!baseRaw) continue
       const rawId =
         "checkpoint_id" in row && typeof row.checkpoint_id === "string" && row.checkpoint_id.trim()
           ? row.checkpoint_id.trim()
@@ -425,10 +530,9 @@ async function fetchSearchCheckpoints(
       const isPublic = "public" in row && typeof row.public === "boolean" ? row.public : undefined
       const userMetadata = "user_metadata" in row ? asRecord(row.user_metadata) : undefined
       items.push({
-        id: fullId,
         path,
         rawName: cleanName(rawId),
-        base,
+        baseRaw,
         createdMs: parseTimestamp("time" in row ? row.time : undefined),
         ...(parsedExpiry > 0 ? { expiresMs: parsedExpiry } : {}),
         retention,
@@ -442,10 +546,10 @@ async function fetchSearchCheckpoints(
   }
 
   await page(undefined, 0)
-  return { items, expiredPaths }
+  return { ok, items, expiredPaths }
 }
 
-function disambiguateNames(items: readonly Candidate[]): Map<string, string> {
+function disambiguateNames(items: readonly Candidate[], now: number): Map<string, string> {
   const byName = new Map<string, Candidate[]>()
   for (const item of items) {
     const group = byName.get(item.rawName) ?? []
@@ -476,7 +580,7 @@ function disambiguateNames(items: readonly Candidate[]): Map<string, string> {
     const used = new Set<string>()
     for (const item of group) {
       const iso = isoDate(item.createdMs)
-      const day = shortDate(item.createdMs)
+      const day = shortDate(item.createdMs, now)
       const minKey = `${iso} ${shortTime(item.createdMs, false)}`
       const secKey = `${iso} ${shortTime(item.createdMs, true)}`
       const runTag = runIdFromPath(item.path)?.slice(0, 8) ?? item.path.slice(-8)
@@ -502,23 +606,23 @@ function disambiguateNames(items: readonly Candidate[]): Map<string, string> {
   return names
 }
 
-function checkpointDescription(item: Candidate): string {
+function checkpointDescription(item: Candidate, now: number): string {
   const expiry =
     item.retention === "saved"
       ? "Expires: Never"
       : item.retention === "expiring" && item.expiresMs
-        ? `Expires ${shortDate(item.expiresMs)}`
+        ? `Expires: ${shortDate(item.expiresMs, now)}`
         : undefined
   return [item.base.name, expiry, isoDate(item.createdMs)].filter(Boolean).join(" · ")
 }
 
-function checkpointSubtitle(item: Candidate): string {
-  const day = shortDate(item.createdMs)
+function checkpointSubtitle(item: Candidate, now: number): string {
+  const day = shortDate(item.createdMs, now)
   return day ? `${item.base.name} · ${day}` : item.base.name
 }
 
-function checkpointFacts(item: Candidate, run: RunMeta | undefined): ModelFact[] {
-  const saved = isoDate(item.createdMs)
+function checkpointFacts(item: Candidate, run: RunMeta | undefined, now: number): ModelFact[] {
+  const created = isoDate(item.createdMs)
   const facts: ModelFact[] = [{ label: "Base model", value: item.base.name }]
   if (run?.loraRank !== undefined) {
     facts.push({ label: "Adapter", value: `LoRA r=${run.loraRank}` })
@@ -529,13 +633,13 @@ function checkpointFacts(item: Candidate, run: RunMeta | undefined): ModelFact[]
   if (item.retention === "saved") {
     facts.push({ label: "Expires", value: "Never" })
   } else if (item.retention === "expiring" && item.expiresMs) {
-    facts.push({ label: "Expires", value: shortDate(item.expiresMs) })
+    facts.push({ label: "Expires", value: shortDate(item.expiresMs, now) })
   }
   if (item.isPublic !== undefined) {
     facts.push({ label: "Visibility", value: item.isPublic ? "Public" : "Private" })
   }
-  if (saved) {
-    facts.push({ label: "Saved", value: saved })
+  if (created) {
+    facts.push({ label: "Created", value: created })
   }
   facts.push(...metadataFacts(run?.userMetadata, item.userMetadata))
   return facts
@@ -585,38 +689,70 @@ async function runDiscovery(opts: {
   now: number
   useCache: boolean
   fetcher: Fetcher
-}): Promise<Record<string, Model>> {
-  const bases = await fetchBases(opts.fetcher, opts.serverlessUrl, opts.now, opts.useCache)
-  const byStem = new Map(bases.map((base) => [stem(base.id), base]))
-
-  const [search, served, runs] = await Promise.all([
-    fetchSearchCheckpoints(opts.fetcher, opts.restUrl, opts.apiKey, byStem, opts.now),
-    fetchServingModels(opts.fetcher, opts.servingUrl, opts.apiKey, byStem),
-    fetchTrainingRuns(opts.fetcher, opts.restUrl, opts.apiKey),
+}): Promise<{ ok: boolean; models: Record<string, Model> }> {
+  // Single overall deadline bounds total Provider.list() startup latency across all Tinker calls.
+  const signal = AbortSignal.timeout(DEADLINE_MS)
+  const [bases, search, served, runsRes] = await Promise.all([
+    fetchBases(opts.fetcher, opts.serverlessUrl, opts.now, opts.useCache, signal),
+    fetchSearchCheckpoints(opts.fetcher, opts.restUrl, opts.apiKey, opts.now, signal),
+    fetchServingModels(opts.fetcher, opts.servingUrl, opts.apiKey, signal),
+    fetchTrainingRuns(opts.fetcher, opts.restUrl, opts.apiKey, signal),
   ])
 
-  const merged = new Map<string, Candidate>()
-  for (const item of search.items) {
-    merged.set(item.id, item)
-  }
-  for (const item of served) {
-    if (search.expiredPaths.has(item.path)) continue
-    if (!merged.has(item.id)) merged.set(item.id, item)
+  const index = indexBases(bases)
+  const byPath = new Map<string, Candidate>()
+
+  // Seed with server-verified /v1/models rows first so their exact served model ID wins.
+  for (const raw of served.items) {
+    if (search.expiredPaths.has(raw.path)) continue
+    const base = matchBase(index, raw.baseRaw)
+    if (!base) continue
+    const id = raw.servedId ?? `${base.id};${raw.path}`
+    if (!isSafeId(id)) continue
+    byPath.set(raw.path, {
+      id,
+      path: raw.path,
+      rawName: raw.rawName,
+      base,
+      createdMs: raw.createdMs,
+      retention: raw.retention,
+    })
   }
 
-  const ordered = [...merged.values()].sort((a, b) => {
+  // Overlay search rows by tinker_path so metadata enriches served rows without duplicating checkpoints.
+  for (const raw of search.items) {
+    const existing = byPath.get(raw.path)
+    const base = existing?.base ?? matchBase(index, raw.baseRaw)
+    if (!base) continue
+    const id = existing?.id ?? `${base.id};${raw.path}`
+    if (!isSafeId(id)) continue
+    byPath.set(raw.path, {
+      id,
+      path: raw.path,
+      rawName: raw.rawName || existing?.rawName || cleanName(raw.path),
+      base,
+      createdMs: raw.createdMs || existing?.createdMs || 0,
+      ...(raw.expiresMs ? { expiresMs: raw.expiresMs } : {}),
+      retention: raw.retention,
+      ...(raw.sizeBytes !== undefined ? { sizeBytes: raw.sizeBytes } : {}),
+      ...(raw.isPublic !== undefined ? { isPublic: raw.isPublic } : {}),
+      ...(raw.userMetadata ? { userMetadata: raw.userMetadata } : {}),
+    })
+  }
+
+  const ordered = [...byPath.values()].sort((a, b) => {
     const rankDiff = retentionRank(a.retention) - retentionRank(b.retention)
     if (rankDiff !== 0) return rankDiff
     if (a.createdMs !== b.createdMs) return b.createdMs - a.createdMs
     return a.rawName.localeCompare(b.rawName)
   })
 
-  const labels = disambiguateNames(ordered)
+  const labels = disambiguateNames(ordered, opts.now)
   const entries: Array<[string, Model]> = []
 
   for (const item of ordered) {
     const runId = runIdFromPath(item.path)
-    const run = runId ? runs.get(runId) : undefined
+    const run = runId ? runsRes.runs.get(runId) : undefined
     entries.push([
       item.id,
       buildModel({
@@ -625,10 +761,10 @@ async function runDiscovery(opts: {
         base: item.base,
         url: opts.servingUrl,
         releaseDate: isoDate(item.createdMs),
-        description: checkpointDescription(item),
+        description: checkpointDescription(item, opts.now),
         extra: {
-          subtitle: checkpointSubtitle(item),
-          facts: checkpointFacts(item, run),
+          subtitle: checkpointSubtitle(item, opts.now),
+          facts: checkpointFacts(item, run, opts.now),
           tinkerKind: item.retention,
           tinkerBaseModel: item.base.name,
           tinkerCheckpoint: item.path,
@@ -641,7 +777,10 @@ async function runDiscovery(opts: {
     entries.push([id, model])
   }
 
-  return Object.fromEntries(entries)
+  return {
+    ok: search.ok || served.ok,
+    models: Object.fromEntries(entries),
+  }
 }
 
 export async function discoverModels(opts: DiscoverOptions): Promise<Record<string, Model>> {
@@ -656,9 +795,10 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
   const serverlessUrl = opts.serverlessUrl ?? SERVERLESS_URL
   const now = opts.now ?? Date.now()
   const useCache = opts.cache ?? opts.fetch === undefined
-  const cacheKey = `${key}\0${servingUrl}\0${restUrl}\0${serverlessUrl}`
+  const cacheKey = hashKey(`${key}\0${servingUrl}\0${restUrl}\0${serverlessUrl}`)
 
   if (useCache) {
+    pruneCache(discoveryCache, now)
     const cached = discoveryCache.get(cacheKey)
     if (cached && cached.expiresAt > now) return cached.value
     const pending = inFlight.get(cacheKey)
@@ -675,13 +815,20 @@ export async function discoverModels(opts: DiscoverOptions): Promise<Record<stri
     fetcher,
   })
 
-  if (!useCache) return task
+  if (!useCache) return (await task).models
 
-  inFlight.set(cacheKey, task)
+  const shared = task.then((res) => {
+    // Only cache when at least one authenticated endpoint succeeded; never poison cache on 401/503.
+    if (res.ok) {
+      discoveryCache.set(cacheKey, { expiresAt: now + DISCOVERY_CACHE_TTL_MS, value: res.models })
+      pruneCache(discoveryCache, now)
+    }
+    return res.models
+  })
+
+  inFlight.set(cacheKey, shared)
   try {
-    const result = await task
-    discoveryCache.set(cacheKey, { expiresAt: now + DISCOVERY_CACHE_TTL_MS, value: result })
-    return result
+    return await shared
   } finally {
     inFlight.delete(cacheKey)
   }
