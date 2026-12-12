@@ -12,7 +12,7 @@ const log = Log.create({ service: "wakeup" })
 /** The prompt the model sees when a wakeup fires: the scheduled text plus wakeup context. */
 export function text(info: Info, kind?: "wakeup" | "cron"): string {
   if (kind === "cron") {
-    return `[scheduled cron task] ${info.prompt}\n\n(No user is present. You scheduled this recurring task yourself as ${info.id}, due ${new Date(info.dueAt).toISOString()}.)`
+    return `[scheduled cron task] ${info.prompt}\n\n(No user is present. You scheduled this task yourself as ${info.id}, due ${new Date(info.dueAt).toISOString()}. A one-shot "when"/"delay" task fires only once; only a 5-field cron expression recurs.)`
   }
   return `[scheduled wakeup] ${info.prompt}\n\n(No user is present. You scheduled this wakeup yourself as ${info.id}, due ${new Date(info.dueAt).toISOString()}.)`
 }
