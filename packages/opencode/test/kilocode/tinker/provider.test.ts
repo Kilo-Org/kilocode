@@ -458,6 +458,7 @@ test("deduplicates served and search rows by tinker_path, preserves exact base c
     fetch(request) {
       const url = new URL(request.url)
       if (attempt === 0) return new Response(null, { status: 401 })
+      if (attempt === 1) return Response.json({ unexpected: true })
 
       if (url.pathname === "/serverless.json") {
         return Response.json([
@@ -527,11 +528,15 @@ test("deduplicates served and search rows by tinker_path, preserves exact base c
     cache: true,
   }
 
-  // Attempt 0 returns 401 — must NOT poison the cache.
+  // Attempt 0 (401) and attempt 1 (malformed 200 payload) must NOT poison the cache.
   const first = await discoverModels(opts)
   expect(Object.keys(first)).toHaveLength(DEFAULT_BASES.length)
 
   attempt = 1
+  const malformed = await discoverModels(opts)
+  expect(Object.keys(malformed)).toHaveLength(DEFAULT_BASES.length)
+
+  attempt = 2
   const second = await discoverModels(opts)
   const exactMatches = Object.values(second).filter((m) => m.id.includes("run-exact"))
   expect(exactMatches).toHaveLength(1)

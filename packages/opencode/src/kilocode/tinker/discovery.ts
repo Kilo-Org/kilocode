@@ -18,6 +18,7 @@ const DEADLINE_MS = 5_000
 const SEARCH_LIMIT = 200
 const RUNS_LIMIT = 100
 const MAX_PAGES = 2
+const MAX_RUN_PAGES = 4
 const MAX_METADATA_FACTS = 4
 const MAX_NAME_LEN = 96
 const MAX_LABEL_LEN = 32
@@ -370,7 +371,7 @@ async function fetchTrainingRuns(
   let ok = false
 
   async function page(offset: number, depth: number): Promise<void> {
-    if (depth >= MAX_PAGES || signal.aborted) return
+    if (depth >= MAX_RUN_PAGES || signal.aborted) return
     const url = `${normalizeUrl(restUrl)}/api/v1/training_runs?limit=${RUNS_LIMIT}&offset=${offset}`
     const res = await fetchJson(
       fetcher,
@@ -384,11 +385,11 @@ async function fetchTrainingRuns(
       signal,
     )
     if (!res.ok) return
-    ok = true
     const data = res.data
     if (data == null || typeof data !== "object" || !("training_runs" in data) || !Array.isArray(data.training_runs)) {
       return
     }
+    ok = true
     for (const row of data.training_runs) {
       if (row == null || typeof row !== "object") continue
       const id = "training_run_id" in row && typeof row.training_run_id === "string" ? row.training_run_id.trim() : ""
@@ -437,7 +438,7 @@ async function fetchServingModels(
   if (!res.ok) return { ok: false, items: [] }
   const data = res.data
   if (data == null || typeof data !== "object" || !("data" in data) || !Array.isArray(data.data)) {
-    return { ok: true, items: [] }
+    return { ok: false, items: [] }
   }
   const items: RawCheckpoint[] = []
   for (const row of data.data) {
@@ -503,11 +504,11 @@ async function fetchSearchCheckpoints(
       signal,
     )
     if (!res.ok) return
-    ok = true
     const data = res.data
     if (data == null || typeof data !== "object" || !("checkpoints" in data) || !Array.isArray(data.checkpoints)) {
       return
     }
+    ok = true
     for (const row of data.checkpoints) {
       if (row == null || typeof row !== "object") continue
       const type = "checkpoint_type" in row && typeof row.checkpoint_type === "string" ? row.checkpoint_type : ""
