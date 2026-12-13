@@ -48,6 +48,7 @@ export ITERACOMPUTE_API_KEY="your-api-key"
   "provider": {
     "iteracompute": {
       "npm": "@ai-sdk/openai-compatible",
+      "env": ["ITERACOMPUTE_API_KEY"],
       "models": {
         "Auto": {
           "name": "IteraCompute Auto",
@@ -72,7 +73,6 @@ export ITERACOMPUTE_API_KEY="your-api-key"
         },
       },
       "options": {
-        "apiKey": "{env:ITERACOMPUTE_API_KEY}",
         "baseURL": "https://api.iteracompute.com/v1",
       },
     },
