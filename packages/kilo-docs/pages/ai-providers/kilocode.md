@@ -62,6 +62,8 @@ With the Kilo Code provider, if you sign up with Google you can also connect oth
 
 If you sign in with a new method whose email already belongs to a Kilo account, Kilo creates a short-lived pending link instead of stopping with an error. It asks you to confirm that you own the existing account before adding the method, using a code sent to the account's email address or a sign-in with a method the account already has. Nothing is attached until you confirm from the same browser or app; an email alone cannot approve the link.
 
+The same page also has a **Connected Apps** card, which opens the page where you review and manage the third-party apps connected to your Kilo account.
+
 <!-- <img src="/docs/img/kilo-provider/connected-accounts.png" alt="Connect account screen" width="600" /> -->
 
 ## Tips and Notes
