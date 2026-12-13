@@ -7,11 +7,11 @@ description: "Connect a third-party app to the Kilo AI Gateway on behalf of a us
 
 This guide is for an external app that acts for a user's Kilo account and calls the Kilo AI Gateway. Instead of asking the user to create and paste an API key, your app sends the user through an OAuth 2.1 authorization flow and receives short-lived access tokens.
 
-There is nothing to register. There is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow.
+For self-service integrations, there is nothing to register: there is no client secret, no dynamic client registration, and no app review step. Your `client_id` is the HTTPS URL of a JSON file you host, called a Client ID Metadata Document (CIMD). Kilo fetches that file when a user starts the flow. (Kilo-assigned partner client IDs use their assigned redirect rules without hosting a metadata document and still show the full browser consent review on reconnect; otherwise they follow the same OAuth 2.1, PKCE, device code, scope, refresh, and revocation contract below.)
 
 ## Flow at a glance
 
-1. Host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`.
+1. For self-service integrations, host a Client ID Metadata Document at a stable HTTPS URL and use that URL as your `client_id`. (Kilo-assigned partner clients skip hosting a metadata document and use their assigned `client_id`.)
 2. Send the user's browser to the authorization endpoint with PKCE (`S256`), your scope, and your resource indicator.
 3. The user signs in to Kilo and approves your app, choosing a personal or organization account.
 4. Kilo redirects back to your `redirect_uri` with a single-use `code`, plus `state` and `iss`.
@@ -145,7 +145,7 @@ Every entry is matched as an exact string, so register the exact URL your app se
 | Kind | Accepted form |
 |---|---|
 | HTTPS | Any exact `https://` URL, for example `https://app.example.com/oauth/callback`. |
-| Loopback | `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`. `[::1]` is refused. |
+| Loopback | Self-service CIMD: `http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`. Kilo-assigned partner client IDs follow their assigned rule (typically `http://127.0.0.1:<port>/callback` only; `localhost` is refused). `[::1]` is refused for all clients. |
 | Native app scheme | A private-use custom scheme, such as `com.example.app:/oauth/callback` or `myapp://callback`. |
 
 Refused schemes include `javascript:`, `data:`, `file:`, `blob:`, `about:`, `vbscript:`, `filesystem:`, `ftp:`, `ws:`, `wss:`, and `mailto:`.
@@ -205,8 +205,8 @@ GET https://uts.kiloapps.io/authorize
 | Parameter | Required | Value |
 |---|---|---|
 | `response_type` | Yes | `code` |
-| `client_id` | Yes | Your Client ID Metadata Document URL, exactly as published. |
-| `redirect_uri` | Yes | One of the URIs in your document, exactly. |
+| `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
+| `redirect_uri` | Yes | One of the URIs in your document (self-service), or a callback matching your assigned redirect rule (partner). |
 | `scope` | Yes | `kilo-gateway:inference`, `kilo-gateway:profile.read`, or both (`kilo-gateway:inference kilo-gateway:profile.read`). A profile-only app does not need to request inference. |
 | `resource` | Recommended | `https://ai-gateway.kilo.ai` |
 | `code_challenge` | Yes | `BASE64URL(SHA256(ASCII(code_verifier)))`, 43 characters. |
@@ -218,7 +218,7 @@ Generate a fresh `code_verifier` of 43 to 128 characters from `[A-Za-z0-9._~-]` 
 
 ### What the user sees
 
-After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL, the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. A later request with the same client, organization, and scopes completes without showing the page again.
+After signing in to Kilo, the user sees a consent page showing your `client_name`, the metadata URL under **Registered at** (self-service CIMD clients) or the assigned identifier under **Client ID** (Kilo-assigned partner clients), the exact `redirect_uri`, the organization, and one checkbox per scope. Consent is remembered per account, app, organization, and scope set. For self-service CIMD clients, a later request with the same client, organization, and scopes completes without showing the page again; Kilo-assigned partner client IDs still show the full browser consent review on reconnect.
 
 The organization picker preselects the organization of the user's most recent active consent for your app. The `org` parameter only decides the preselection when the account holds no active organization consent for your app, and the user can always change the selection. Treat `org` as a hint, not as a binding request. When your app needs a specific organization, read the issued token's `org` claim.
 
@@ -248,7 +248,7 @@ Content-Type: application/x-www-form-urlencoded
 | Form field | Required | Value |
 |---|---|---|
 | `grant_type` | Yes | `authorization_code` |
-| `client_id` | Yes | Your Client ID Metadata Document URL. |
+| `client_id` | Yes | Your Client ID Metadata Document URL (self-service), or your Kilo-assigned partner `client_id`. |
 | `code` | Yes | The `code` from the callback. |
 | `redirect_uri` | Yes | Exactly the URI you sent to `/authorize`. |
 | `code_verifier` | Yes | The verifier behind your `code_challenge`. |
@@ -541,7 +541,7 @@ try {
 
 Apps that cannot open a browser can use the RFC 8628 device grant. It needs no `redirect_uri`, and it creates the same kind of grant family, so refresh, revoke, and consent withdrawal work the same way.
 
-Declare the grant in your metadata document:
+For self-service CIMD clients, declare the grant in your metadata document (Kilo-assigned partner client IDs already have the device grant enabled in UTS):
 
 ```json
 {
@@ -603,7 +603,7 @@ Content-Type: application/x-www-form-urlencoded
 
 Send `client_id` and `token` (the refresh token). Revoking a refresh token ends the whole grant family. A successful call answers `200` with an empty body. Passing a JWT access token answers `400 unsupported_token_type`.
 
-`/revoke` leaves the remembered consent row active, so reconnecting the same client, organization, and scopes does not prompt again. Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
+`/revoke` leaves the remembered consent row active, so for self-service CIMD clients, reconnecting the same client, organization, and scopes does not prompt again (Kilo-assigned partner client IDs still show the full browser consent review on reconnect). Users review and withdraw consent itself at `https://uts.kiloapps.io/signin/apps`. Withdrawing consent ends every live grant family for that consent.
 
 To check a refresh token, send `client_id` and `token` to `POST https://uts.kiloapps.io/introspect`. An active token answers `200` with `"active": true`. An unknown, revoked, or expired token, and any access token, answers `{"active":false}`.
 
