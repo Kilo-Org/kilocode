@@ -30,10 +30,10 @@ const sha = async (file: string) => createHash("sha256").update(await readFile(f
 test("a machine without a session store has nothing to move", async () => {
   const { root, paths } = await machine()
   const migration = Migration.make(paths, shared)
-  expect(await migration.status()).toEqual({ state: "not_needed" })
+  expect(await migration.status()).toEqual({ state: "no_v1_data" })
   const inventory = await migration.inspect({})
   expect(inventory).toMatchObject({
-    state: "not_needed",
+    state: "no_v1_data",
     sessions: { count: 0, bytes: 0 },
     items: [],
     backup: { path: path.join(root, "data", "kilo-legacy-v1"), bytes: 0 },
@@ -47,7 +47,7 @@ test("a store that already holds v2 sessions has nothing to move", async () => {
   const db = new SQLite(store)
   db.run("CREATE TABLE session_v2 (id TEXT PRIMARY KEY)")
   db.close()
-  expect(await Migration.make(paths, shared).status()).toEqual({ state: "not_needed" })
+  expect(await Migration.make(paths, shared).status()).toEqual({ state: "no_v1_data" })
 })
 
 test("a v1 store is pending, and the inventory counts what moves without the event journal", async () => {
@@ -223,10 +223,10 @@ test("kilocode.migration answers through the Kilo host for any Location", async 
 
             closeAll()
             for (const suffix of ["", "-wal", "-shm"]) await rm(`${store}${suffix}`, { force: true })
-            expect(await rpc.status({}, there)).toEqual({ state: "not_needed" })
+            expect(await rpc.status({}, there)).toEqual({ state: "no_v1_data" })
             await expect(
               rpc.start({ choices: { sessions: { kind: "none" }, backup: false } }, here),
-            ).rejects.toMatchObject({ type: "not_needed" })
+            ).rejects.toMatchObject({ type: "no_v1_data" })
           })
         }),
       ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),

@@ -84,7 +84,7 @@ test("the install record decodes, ignores fields it does not know, and rejects a
   expect(() => decode({ ...record, format: 2 })).toThrow()
   expect(() => decode({ ...record, migration: { ...record.migration, state: "moving" } })).toThrow()
 
-  const fresh = { ...record, migration: { state: "not_needed" } }
+  const fresh = { ...record, migration: { state: "no_v1_data" } }
   expect(decode(fresh)).toEqual(fresh as KiloMigrationRpc.InstallRecord)
   expect(Schema.encodeSync(KiloMigrationRpc.InstallRecord)(decode(record))).toEqual(record as never)
 })

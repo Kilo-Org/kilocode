@@ -3,7 +3,8 @@
 Status: design (Plan step 3 of the "Kilo Clients V2 Migration" workbook). The contract is in
 [`packages/schema/src/kilocode/migration.ts`](../../packages/schema/src/kilocode/migration.ts). Since step 7 the server
 serves `inspect` and `status` (see "What `inspect` and `status` read"); `start`, `resume` and `report` come with step 10.
-Step 9 built the conversion engine (see "The conversion (step 9)"); step 10 starts it.
+Step 9 built the conversion engine (see "The conversion (step 9)"); step 10 starts it, and its server gate refuses
+normal use until the move is done (see "The server gate (step 10)").
 Steps 5 and 7 to 10 build the server side, steps 11 to 13 and 16 the clients, step 14 (lane v1) the check in v1 apps,
 steps 18 and 19 the asset list and the cleanup. The decisions this note applies were made by the user and are recorded
 on the workbook's Decisions page; this note does not reopen them.
@@ -44,7 +45,7 @@ before it calls, as it does for other Kilo RPCs (AGENTS.md, "Plugin Loading").
 |---|---|---|---|
 | `inspect` | `{ since? }` | `Inventory` | `failed` |
 | `status` | `{}` | `Status` | `failed` |
-| `start` | `{ choices, client? }` | `Status` | `not_needed`, `already_started`, `invalid_choice`, `insufficient_space`, `v1_running`, `failed` |
+| `start` | `{ choices, client? }` | `Status` | `no_v1_data`, `already_started`, `invalid_choice`, `insufficient_space`, `v1_running`, `failed` |
 | `resume` | `{}` | `Status` | `not_resumable`, `failed` |
 | `report` | `{}` | `Report` | `not_ready`, `failed` |
 
@@ -69,7 +70,7 @@ The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, g
 
 - **State.** `v2-install.json` decides when it exists (`KiloDatabase.readInstall`, shared with the store gate); a record
   that cannot be decoded fails the call with `install_record_unreadable` instead of guessing. Without a record, the
-  machine is `not_needed` when the session store is missing or holds `session_v2`, and `pending` otherwise. The store is
+  machine is `no_v1_data` when the session store is missing or holds `session_v2`, and `pending` otherwise. The store is
   the one this build opens (`KiloDatabase.storeFile`: `kilo.db`, or `kilo-<channel>.db` for a channel build without
   `KILO_DISABLE_CHANNEL_DB`). Like the gate, it fails closed: a store it cannot read counts as v1 data.
 - **Sessions.** One read-only connection (`openReadonly`), one read transaction across the whole scan, 25 sessions per
@@ -87,14 +88,14 @@ The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, g
   global config folder. Kilo Desktop's config folder is added by step 8.
 - **After confirmation** (any state but `pending`), `inspect` returns the state, the backup folder from the record and
   the free space, with no sessions or items: the move then works from the choices in `v2-install.json`.
-- Until step 10, `start` answers `not_needed` on a machine without v1 data and `failed` (`unavailable`) otherwise;
+- Until step 10, `start` answers `no_v1_data` on a machine without v1 data and `failed` (`unavailable`) otherwise;
   `resume` answers `not_resumable` and `report` `not_ready`.
 
 ## States
 
 ```mermaid
 stateDiagram-v2
-  [*] --> not_needed: no v1 data
+  [*] --> no_v1_data: no v1 data
   [*] --> pending: v1 data, no v2-install.json
   pending --> backing_up: start, backup chosen
   pending --> restarting: start, no backup
@@ -109,6 +110,9 @@ stateDiagram-v2
   failed --> converting: resume
   done --> [*]
 ```
+
+`no_v1_data` was called `not_needed` until 2026-12-13; the new name says why there is nothing to move (Decision,
+2026-12-13).
 
 "Not ready" on a welcome screen is not a state. Nothing is stored, the machine stays `pending`, and the client asks
 again at its next start.
@@ -140,7 +144,7 @@ converts every v1 session, with no window and no backup. So the host decides the
 | `kilo.db` holds unconverted v1 data and `v2-install.json` is missing (`pending`) | in-memory |
 | `v2-install.json` says `backing_up` | in-memory |
 | `v2-install.json` exists in any later state | `kilo.db` |
-| no v1 data (`kilo.db` missing or already a v2 store) | `kilo.db`; the host writes `v2-install.json` with state `not_needed` |
+| no v1 data (`kilo.db` missing or already a v2 store) | `kilo.db`; the host writes `v2-install.json` with state `no_v1_data` |
 
 The in-memory store leaves `kilo.db` and `auth.json` byte-identical until confirmation, and upstream's startup
 conversion finds nothing in it. Anything done in v2 before confirmation isn't kept, so clients show only the welcome
@@ -167,6 +171,28 @@ Step 5 builds this table in `KiloDatabase.select` (`packages/kilo-cli/src/databa
   carried over (Decision, 2026-12-11), and an upstream-named file in the shared folder could be a Kilo v1 file.
 
 Until step 10 writes `v2-install.json`, a machine with v1 data only ever runs v2 on the in-memory store.
+
+## The server gate (step 10)
+
+On a machine with Kilo v1 data, every server the host starts serves only the move until it is done (Decision,
+2026-12-11). `MigrationGate.transform` (`packages/kilo-cli/src/migration/gate.ts`) wraps the whole HTTP app in the
+host's `server-process.ts` mirror, outside the routes, so it holds from the first request on, also while plugins load.
+
+- **When it is closed.** Whenever the state is not `no_v1_data` or `done`: `pending` (v1 data in the store, no
+  `v2-install.json`), every state of a confirmed move, `failed`, and a `v2-install.json` that can't be decoded (fails
+  closed, as the store gate does). Without `v2-install.json` the store is read once per process (a read-only open):
+  that answer can't change before a confirmed move writes the file.
+- **What gets through.** `POST /api/rpc/kilocode.migration/*`, `GET /api/info`, `GET /api/event` (the migration's
+  `status` and `sessions` events), `GET /api/plugin` (clients wait for the migration plugin before they call it) and
+  upstream's `GET /api/experimental/migration/v1`, which the TUI polls. Steps 12, 13 and 16 add what their screens
+  need, in `MigrationGate.allowed`.
+- **The refused call.** HTTP 503 with `{ _tag: "KiloMigrationRequired", code: "migration_required", state, message }`.
+  The message says how to finish the move (open Kilo in a terminal, VS Code or Kilo Desktop, or run `kilo migrate`);
+  clients show their own copy, keyed on the tag or the code. It is never `SessionNotFoundError`, so VS Code's Agent
+  Manager, which prunes the sessions the server reports missing, keeps v1's entries in `.kilo/agent-manager.json`.
+- **Only for authorized calls.** An unauthorized call goes on to the server, which answers 401 as for any other call,
+  so the gate tells a caller without the password nothing about the machine.
+- A machine without v1 data starts and serves normally (test: `packages/kilo-cli/test/migration-gate.test.ts`).
 
 ## What the engine reuses from upstream
 

@@ -34,7 +34,7 @@ export type Paths = {
 }
 
 type Machine =
-  | { readonly state: "not_needed" | "pending"; readonly store: string }
+  | { readonly state: "no_v1_data" | "pending"; readonly store: string }
   | { readonly state: KiloMigrationRpc.State; readonly store: string; readonly record: KiloMigrationRpc.InstallRecord }
 
 /**
@@ -63,10 +63,10 @@ export function make(
         `${install.file} is not a valid Kilo v2 install record, so the state of the move is unknown.`,
       )
     if (install.kind === "found") return { state: install.record.migration.state, store, record: install.record }
-    if (!existsSync(store)) return { state: "not_needed", store }
+    if (!existsSync(store)) return { state: "no_v1_data", store }
     const { KiloV1Store } = await import("../v1-store")
     // Fails closed, as the store gate does: a store that cannot be read or is locked counts as v1 data.
-    return { state: KiloV1Store.holdsV2Store(store) ? "not_needed" : "pending", store }
+    return { state: KiloV1Store.holdsV2Store(store) ? "no_v1_data" : "pending", store }
   }
 
   /**

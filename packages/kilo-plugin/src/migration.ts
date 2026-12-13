@@ -34,14 +34,14 @@ export const plugin = define<Service | Scope.Scope>({
         status: (_, context) =>
           migration.status().pipe(Effect.mapError((error) => context.error("failed", error.message, error))),
         // Nothing can confirm a move in this build yet, so there is never a move to resume or a report to read. On a
-        // machine without v1 data `start` answers `not_needed`, as it always will there.
+        // machine without v1 data `start` answers `no_v1_data`, as it always will there.
         start: (_, context) =>
           migration.status().pipe(
             Effect.mapError((error) => context.error("failed", error.message, error)),
             Effect.flatMap((status) =>
               Effect.fail(
-                status.state === "not_needed"
-                  ? context.error("not_needed", "This machine has no Kilo v1 data to move.")
+                status.state === "no_v1_data"
+                  ? context.error("no_v1_data", "This machine has no Kilo v1 data to move.")
                   : context.error("failed", unavailable.message, unavailable),
               ),
             ),

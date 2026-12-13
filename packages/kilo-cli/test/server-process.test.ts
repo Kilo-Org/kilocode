@@ -34,9 +34,14 @@ test("server process mirror differs from the branded upstream file only at host 
   const edits = [
     [
       'import { databasePath } from "@opencode/cli/database-path"',
-      'import { databasePath } from "@opencode/cli/database-path"\nimport { KiloBinary } from "./binary"\nimport { RemoteHttp } from "./remote/http"',
+      'import { databasePath } from "@opencode/cli/database-path"\nimport { KiloBinary } from "./binary"\nimport { MigrationGate } from "./migration/gate"\nimport { RemoteHttp } from "./remote/http"',
     ],
-    ["        transform,\n", "        (app) => RemoteHttp.transform(transform ? transform(app) : app),\n"],
+    // On a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done (./migration/gate).
+    [
+      "        transform,\n",
+      "        // Kilo: on a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done.\n" +
+        "        (app) => MigrationGate.transform(global.data, password)(RemoteHttp.transform(transform ? transform(app) : app)),\n",
+    ],
     ["options.overrides, // kilocode_change(host) seam - pass the overrides through", "options.overrides,"],
     // The private TUI lease publishes the bound address before the routes are ready. Only the stdio server a TUI
     // starts opts in, and the client waits for the normal ready line before its first request.

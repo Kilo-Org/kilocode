@@ -22,6 +22,7 @@ import { RemoteTunnel } from "@opencode/cli/services/remote-tunnel"
 import { WebUi } from "@opencode/cli/services/web-ui"
 import { databasePath } from "@opencode/cli/database-path"
 import { KiloBinary } from "./binary"
+import { MigrationGate } from "./migration/gate"
 import { RemoteHttp } from "./remote/http"
 
 export type Mode = "default" | "service" | "stdio"
@@ -174,7 +175,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                   })
                 }),
             },
-        (app) => RemoteHttp.transform(transform ? transform(app) : app),
+        // Kilo: on a machine with Kilo v1 data the server serves only the move to Kilo v2 until it is done.
+        (app) => MigrationGate.transform(global.data, password)(RemoteHttp.transform(transform ? transform(app) : app)),
         () => remote.urls,
         options.overrides,
         options.mode === "stdio" && process.env.OPENCODE_PRIVATE_TUI_LEASE === "1"

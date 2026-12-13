@@ -20,7 +20,8 @@ const Count = NonNegativeInt
 
 /**
  * Where the machine is in the move:
- * - `not_needed`: no v1 data to move, or the move ended before this server started; clients show nothing.
+ * - `no_v1_data`: the machine had no Kilo v1 data when v2 first started, so there is nothing to move; clients show
+ *   nothing.
  * - `pending`: v1 data found and the user has not confirmed yet; clients show their welcome flow.
  * - `backing_up`: the user confirmed; the server copies the v1 data to the backup folder.
  * - `restarting`: the backup passed (or was not asked for); the server restarts on `kilo.db`. Clients reconnect.
@@ -30,7 +31,7 @@ const Count = NonNegativeInt
  * - `failed`: stopped with an error; see `Status.error`.
  */
 export const State = Schema.Literals([
-  "not_needed",
+  "no_v1_data",
   "pending",
   "backing_up",
   "restarting",
@@ -231,7 +232,7 @@ export const Definition = Rpc.define({
       input: portable(Schema.Struct({ choices: Choices, client: optional(Schema.String) })),
       output: portable(Status),
       errors: {
-        not_needed: portable(Schema.Undefined),
+        no_v1_data: portable(Schema.Undefined),
         already_started: portable(Schema.Undefined),
         invalid_choice: portable(Schema.String),
         insufficient_space: portable(Schema.Struct({ required: Count, available: Count })),

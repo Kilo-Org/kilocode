@@ -214,7 +214,7 @@ test("a v2 store, or no store yet, opens the file", async () => {
 test("v2-install.json opens kilo.db only after the backup passed or was not asked for", async () => {
   const file = (dir: string) => path.join(dir, "kilo.db")
   for (const migration of [
-    { state: "not_needed" },
+    { state: "no_v1_data" },
     { state: "restarting" },
     { state: "converting" },
     { state: "cleaning" },

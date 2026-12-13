@@ -116,7 +116,7 @@ export function readInstall(data = Global.Path.data): Install {
 }
 
 /** States after which the backup passed (or was not asked for) and the server may open `kilo.db`. */
-const opened = new Set<KiloMigrationRpc.State>(["not_needed", "restarting", "converting", "cleaning", "done"])
+const opened = new Set<KiloMigrationRpc.State>(["no_v1_data", "restarting", "converting", "cleaning", "done"])
 
 /**
  * Whether `v2-install.json` opens the store: the user confirmed the move and any backup passed. A move that failed
