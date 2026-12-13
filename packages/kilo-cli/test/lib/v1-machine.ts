@@ -4,6 +4,7 @@ import { Database as SQLite } from "bun:sqlite"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { MigrationItems } from "../../src/migration/items"
 
 const dirs: string[] = []
 const open: SQLite[] = []
@@ -65,16 +66,15 @@ export async function v1Store(file: string) {
       id,
       JSON.stringify({ role: "user" }),
     ])
-    db.run("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, 1, 2, ?)", [
-      `prt_${id}`,
-      `msg_${id}`,
-      id,
-      JSON.stringify({ type: "text", text: `hello from ${id}` }),
-    ])
     db.run(
-      "INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, 0, 'message.part.updated', ?)",
-      [`evt_${id}`, id, JSON.stringify({ text: "x".repeat(1_000_000) })],
+      "INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, 1, 2, ?)",
+      [`prt_${id}`, `msg_${id}`, id, JSON.stringify({ type: "text", text: `hello from ${id}` })],
     )
+    db.run("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, 0, 'message.part.updated', ?)", [
+      `evt_${id}`,
+      id,
+      JSON.stringify({ text: "x".repeat(1_000_000) }),
+    ])
   }
   return db
 }
@@ -97,17 +97,25 @@ export const conversationIDs = [
  * its answer an ignored and a leftover transient text part; the old root names a v1 workspace. The store also holds a
  * v1 credential and account, and `events` journal rows of `eventBytes` each. The writer stays open in WAL mode.
  */
-export async function v1Conversations(file: string, work: string, options: { events?: number; eventBytes?: number } = {}) {
+export async function v1Conversations(
+  file: string,
+  work: string,
+  options: { events?: number; eventBytes?: number } = {},
+) {
   await mkdir(work, { recursive: true })
   const db = new SQLite(file)
   open.push(db)
   db.run("PRAGMA journal_mode = WAL")
   db.run("PRAGMA wal_autocheckpoint = 0")
   db.exec(await Bun.file(path.join(import.meta.dir, "..", "fixture", "kilo-v1-schema.sql")).text())
-  db.run("INSERT INTO project (id, worktree, vcs, time_created, time_updated, sandboxes) VALUES ('prj', ?, 'git', 1, 2, '[]')", [
-    work,
-  ])
-  db.run("INSERT INTO workspace (id, type, project_id, directory, time_used) VALUES ('wrk_v1', 'worktree', 'prj', ?, 1)", [work])
+  db.run(
+    "INSERT INTO project (id, worktree, vcs, time_created, time_updated, sandboxes) VALUES ('prj', ?, 'git', 1, 2, '[]')",
+    [work],
+  )
+  db.run(
+    "INSERT INTO workspace (id, type, project_id, directory, time_used) VALUES ('wrk_v1', 'worktree', 'prj', ?, 1)",
+    [work],
+  )
   const parents: Record<string, string | null> = {
     ses_child_of_old: "ses_old_root",
     ses_child_of_recent: "ses_recent",
@@ -125,7 +133,17 @@ export async function v1Conversations(file: string, work: string, options: { eve
     const [created, updated] = times[id]!
     db.run(
       "INSERT INTO session (id, project_id, workspace_id, parent_id, slug, directory, path, title, version, agent, model, time_created, time_updated) VALUES (?, 'prj', ?, ?, ?, ?, '', ?, '7.0.0', 'code', ?, ?, ?)",
-      [id, id === "ses_old_root" ? "wrk_v1" : null, parents[id] ?? null, id, work, `Title ${id}`, JSON.stringify({ id: model.modelID, providerID: model.providerID }), created, updated],
+      [
+        id,
+        id === "ses_old_root" ? "wrk_v1" : null,
+        parents[id] ?? null,
+        id,
+        work,
+        `Title ${id}`,
+        JSON.stringify({ id: model.modelID, providerID: model.providerID }),
+        created,
+        updated,
+      ],
     )
     const prompt = { role: "user", time: { created }, agent: "code", model }
     db.run("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
@@ -133,7 +151,11 @@ export async function v1Conversations(file: string, work: string, options: { eve
       id,
       created,
       created,
-      JSON.stringify(id === "ses_recent" ? { ...prompt, editorContext: { activeFile: "src/app.ts", openTabs: ["src/app.ts"] } } : prompt),
+      JSON.stringify(
+        id === "ses_recent"
+          ? { ...prompt, editorContext: { activeFile: "src/app.ts", openTabs: ["src/app.ts"] } }
+          : prompt,
+      ),
     ])
     db.run("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)", [
       `prt_${id}_user`,
@@ -189,7 +211,9 @@ export async function v1Conversations(file: string, work: string, options: { eve
   db.run(
     "INSERT INTO account (id, email, url, access_token, refresh_token, time_created, time_updated) VALUES ('acc_v1', 'user@example.com', 'https://kilo.ai', 'access', 'refresh', 1, 1)",
   )
-  const insert = db.prepare("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, 'message.part.updated', ?)")
+  const insert = db.prepare(
+    "INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, 'message.part.updated', ?)",
+  )
   const payload = JSON.stringify({ text: "x".repeat(options.eventBytes ?? 1_000) })
   db.transaction(() => {
     for (let index = 0; index < (options.events ?? conversationIDs.length); index++)
@@ -198,3 +222,115 @@ export async function v1Conversations(file: string, work: string, options: { eve
   return db
 }
 
+/**
+ * A whole Kilo v1 machine with one of every Kilo-specific thing the move knows about (MigrationItems.catalog), all made
+ * up: the session store of `v1Conversations` with a board, a cloud continuation and a billing pin; the data, state and
+ * config folders' Kilo files; legacy Kilo Code files in the home folder and the project; the project's Agent Manager
+ * files; VS Code's global storage of the v1 extension; the `kilo account` store and the sandbox settings. The project
+ * folder is `<root>/work`, the one the store's project names. `itemIDs` lists what `inspect` finds on it, in order.
+ */
+export async function v1Profile() {
+  const m = await machine()
+  const work = path.join(m.root, "work")
+  const db = await v1Conversations(m.store, work)
+  db.run(
+    "INSERT INTO kilo_board (root_session_id, objective, next_seq, message_count, message_bytes, time_created, time_updated) VALUES ('ses_recent', 'Ship the sample', 2, 1, 5, 1, 2)",
+  )
+  db.run(
+    "INSERT INTO kilo_board_message (id, board_root_session_id, seq, time_created, sender_session_id, recipient, type, body, source_message_id, source_call_id) VALUES ('bmsg_1', 'ses_recent', 1, 1, 'ses_grandchild', 'main', 'INFO', 'hello', 'msg_ses_grandchild_reply', 'call_1')",
+  )
+  db.run(
+    "INSERT INTO kilo_continuation_intent VALUES ('acc_v1', 'op_1', '{}', 'https://app.kilo.ai', 'kilo-cloud', '{}', 1, ?)",
+    [now + 30 * day],
+  )
+  db.run("CREATE TABLE kilo_session_billing (id TEXT PRIMARY KEY NOT NULL, source TEXT, history TEXT, pin TEXT)")
+  db.run(`INSERT INTO kilo_session_billing VALUES ('ses_recent', NULL, '{"fresh":true}', '{"binding":null}')`)
+
+  const at = (dir: string, entries: Record<string, string>) =>
+    Promise.all(
+      Object.entries(entries).map(async ([name, text]) => {
+        const file = path.join(dir, name)
+        await mkdir(path.dirname(file), { recursive: true })
+        await Bun.write(file, text)
+      }),
+    )
+  const prompt = { input: "explain the sample", parts: [{ type: "text", text: "explain the sample" }], mode: "normal" }
+  await Promise.all([
+    at(m.paths.data, {
+      "auth.json": JSON.stringify({ anthropic: { type: "api", key: "sample-key" } }),
+      "mcp-auth.json": JSON.stringify({ sample: { tokens: { accessToken: "sample-token" } } }),
+      "memory/work-0123456789ab/project.md": "# Sample project memory",
+      "plans/1700000000000-sample.md": "# Sample plan",
+      "storage/wakeup/ses_recent/wku_1.json": JSON.stringify({
+        id: "wku_1",
+        sessionID: "ses_recent",
+        prompt: "check",
+        dueAt: now,
+      }),
+      "storage/cron/ses_recent/crn_1.json": JSON.stringify({
+        id: "crn_1",
+        sessionID: "ses_recent",
+        schedule: "0 9 * * *",
+      }),
+      "storage/session_diff/ses_recent.json": "[]",
+      "storage/session-visibility/0a.json": JSON.stringify({ organization: null }),
+      "session-export.db": "sample export queue",
+      "session-export-workspace.json": "{}",
+      "managed-permissions-v1/sample.json": "{}",
+      "retention/state.json": JSON.stringify({ last: now }),
+      "telemetry-id": "00000000-0000-4000-8000-000000000000",
+      "telemetry-profile.json": JSON.stringify({ token: "sample", email: "user@example.com", fetchedAt: now }),
+      "worktree-pool/work-abc123/README.md": "warm worktree",
+    }),
+    at(m.paths.state, {
+      "prompt-history.jsonl": JSON.stringify(prompt) + "\n",
+      "prompt-stash.jsonl": JSON.stringify({ input: prompt.input, parts: prompt.parts, timestamp: now }) + "\n",
+      "model.json": JSON.stringify({ recent: [], favorite: [] }),
+      "kv.json": JSON.stringify({ theme: "kilo" }),
+      "indexing/roo-index-cache-0a.json": "{}",
+      "plugin-meta.json": "{}",
+      "session-turn/ses_recent.1": "sample-host",
+    }),
+    at(path.dirname(m.paths.state), {
+      "kilo-sandbox-preference/0a.json": "true",
+    }),
+    at(m.paths.config, {
+      "kilo.jsonc": JSON.stringify({ model: "kilo/kilo-auto/free" }),
+      "skills/review/SKILL.md": "# Review",
+      "tui.json": JSON.stringify({ theme: "kilo" }),
+      "tui.jsonc": JSON.stringify({ keybinds: {} }),
+      "opencode.json": "{}",
+      ".bash-permission-migrated": "",
+      "legacy-settings.json": "{}",
+    }),
+    at(m.home, {
+      ".kilocode/rules/style.md": "Use tabs.",
+      ".kilocodemodes": "customModes: []",
+      ".kilo/bin/kilo": "installed binary, not config",
+    }),
+    at(work, {
+      ".kilo/agent-manager.json": JSON.stringify({
+        version: 1,
+        worktrees: {},
+        sessions: { ses_recent: { worktreeId: null } },
+      }),
+      ".kilo/setup-script.sh": "#!/bin/sh\n",
+      ".kilo/worktrees/feature/README.md": "a worktree",
+      ".kilo/jetbrains.json": "{}",
+      ".kilo/rules/project.md": "Prefer small functions.",
+      ".kilo/workflows/release.md": "# Release",
+      ".kilo/mcp.json": JSON.stringify({ mcpServers: {} }),
+      ".kilo/tui.jsonc": JSON.stringify({ theme: "kilo" }),
+      ".kilocoderules": "Legacy rule.",
+    }),
+    at(MigrationItems.vscodeStorage(m.home, {}), {
+      "tasks/task-1/api_conversation_history.json": "[]",
+      "settings/mcp_settings.json": JSON.stringify({ mcpServers: {} }),
+    }),
+    at(MigrationItems.accountStore(m.home, {}), { "production.keyring.sqlite": "sample" }),
+  ])
+  return { ...m, work, db }
+}
+
+/** What `inspect` finds on `v1Profile`, in its order: every item the move knows about. */
+export const itemIDs = ["sessions", "settings", "skills", ...MigrationItems.catalog.map((item) => item.id)] as const

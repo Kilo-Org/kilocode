@@ -15,6 +15,7 @@ import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { existsSync, statSync } from "node:fs"
 import { readFile, rm, writeFile } from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { KiloDatabase } from "../database"
 import { MigrationFailure } from "./failure"
@@ -46,7 +47,10 @@ export function make(
   publish: (status: KiloMigrationRpc.Status) => void = () => {},
 ) {
   const store = KiloDatabase.storeFile(env, { data: paths.data, channel: KiloDatabase.channel })
-  const scans = { key: "", sessions: Promise.resolve<MigrationInventory.Session[]>([]) }
+  const scans = {
+    key: "",
+    store: Promise.resolve<MigrationInventory.Store>({ sessions: [], tables: {}, projects: [] }),
+  }
   // The file lock below tells processes apart; this tells two runs in this process apart.
   const running = { backup: false }
 
@@ -66,21 +70,21 @@ export function make(
   }
 
   /**
-   * The sessions of the store, read once per version of it: the welcome screens ask again for each window the user
-   * tries, and a large store takes seconds to read. A store with a WAL changes whenever a v1 app writes, which starts
-   * a new read.
+   * The store's sessions, Kilo-only tables and project folders, read once per version of it: the welcome screens ask
+   * again for each window the user tries, and a large store takes seconds to read. A store with a WAL changes whenever
+   * a v1 app writes, which starts a new read.
    */
-  function sessions() {
+  function scan() {
     const key = fingerprint(store)
     if (key !== scans.key) {
       scans.key = key
-      scans.sessions = import("./inventory").then((inventory) => inventory.MigrationInventory.scan(store))
+      scans.store = import("./inventory").then((inventory) => inventory.MigrationInventory.scan(store))
       // A failed read is not kept, so the next call reads again.
-      scans.sessions.catch(() => {
+      scans.store.catch(() => {
         if (scans.key === key) scans.key = ""
       })
     }
-    return scans.sessions
+    return scans.store
   }
 
   async function status(): Promise<KiloMigrationRpc.Status> {
@@ -99,8 +103,13 @@ export function make(
 
   async function inspect(input: { readonly since?: string }): Promise<KiloMigrationRpc.Inventory> {
     const since = input.since === undefined ? undefined : Date.parse(input.since)
-    if (since !== undefined && Number.isNaN(since)) throw new MigrationFailure("invalid_since", `${input.since} is not a date.`)
-    const [{ MigrationInventory }, { MigrationBackup }] = await Promise.all([import("./inventory"), import("./backup")])
+    if (since !== undefined && Number.isNaN(since))
+      throw new MigrationFailure("invalid_since", `${input.since} is not a date.`)
+    const [{ MigrationInventory }, { MigrationBackup }, { MigrationItems }] = await Promise.all([
+      import("./inventory"),
+      import("./backup"),
+      import("./items"),
+    ])
     const current = await machine()
     const freeBytes = await MigrationInventory.free(paths.data)
     const backup = "record" in current ? current.record.migration.backup?.path : undefined
@@ -114,28 +123,48 @@ export function make(
         backup: { path: backup ?? MigrationBackup.target(paths.data), bytes: 0 },
         freeBytes,
       }
-    const all = await sessions()
+    const scanned = await scan()
+    const all = scanned.sessions
     const summary = MigrationInventory.summarize(all)
-    const [settings, skills, copied] = await Promise.all([
+    const [settings, skills, copied, found] = await Promise.all([
       Promise.all(KiloConfigFiles.names.map((name) => MigrationInventory.size(path.join(paths.config, name)))),
       MigrationInventory.skills(paths.config),
       Promise.all(
-        [...MigrationBackup.storeFiles(store), ...MigrationBackup.sources(paths, env, paths.home).map((source) => source.from)].map(
-          MigrationInventory.size,
-        ),
+        [
+          ...MigrationBackup.storeFiles(store),
+          ...MigrationBackup.sources(paths, env, paths.home).map((source) => source.from),
+        ].map(MigrationInventory.size),
       ),
+      MigrationItems.detect({ paths, home: paths.home ?? os.homedir(), env, store: scanned }),
     ])
     const settingsSize = total(settings)
     const items: KiloMigrationRpc.Item[] = [
       ...(summary.count > 0
-        ? [{ id: "sessions", handling: "convert" as const, count: summary.count, bytes: summary.bytes, optional: false }]
+        ? [
+            {
+              id: "sessions",
+              handling: "convert" as const,
+              count: summary.count,
+              bytes: summary.bytes,
+              optional: false,
+            },
+          ]
         : []),
       ...(settingsSize.files > 0
-        ? [{ id: "settings", handling: "carry" as const, count: settingsSize.files, bytes: settingsSize.bytes, optional: false }]
+        ? [
+            {
+              id: "settings",
+              handling: "carry" as const,
+              count: settingsSize.files,
+              bytes: settingsSize.bytes,
+              optional: false,
+            },
+          ]
         : []),
       ...(skills.files > 0
         ? [{ id: "skills", handling: "carry" as const, count: skills.files, bytes: skills.bytes, optional: false }]
         : []),
+      ...found,
     ]
     return {
       state: "pending",
@@ -278,8 +307,10 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const global = yield* Global.Service
     const changes = yield* PubSub.unbounded<KiloMigrationRpc.Status>()
-    const service = make({ data: global.data, config: global.config, state: global.state, home: global.home }, process.env, (status) =>
-      Effect.runFork(PubSub.publish(changes, status)),
+    const service = make(
+      { data: global.data, config: global.config, state: global.state, home: global.home },
+      process.env,
+      (status) => Effect.runFork(PubSub.publish(changes, status)),
     )
     return KiloMigration.Service.of({
       inspect: (input) => Effect.tryPromise({ try: () => service.inspect(input), catch: failure }),
