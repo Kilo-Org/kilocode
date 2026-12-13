@@ -2,7 +2,8 @@
 
 Status: design (Plan step 3 of the "Kilo Clients V2 Migration" workbook). The contract is in
 [`packages/schema/src/kilocode/migration.ts`](../../packages/schema/src/kilocode/migration.ts). Since step 7 the server
-serves `inspect` and `status` (see "What `inspect` and `status` read"); `start`, `resume` and `report` come with step 10.
+serves `inspect` and `status` (see "What `inspect` and `status` read"); since step 10 also `start`, `resume` and
+`report` (see "Running the move (step 10)").
 Step 9 built the conversion engine (see "The conversion (step 9)"); step 10 starts it, and its server gate refuses
 normal use until the move is done (see "The server gate (step 10)").
 Steps 5 and 7 to 10 build the server side, steps 11 to 13 and 16 the clients, step 14 (lane v1) the check in v1 apps,
@@ -88,8 +89,7 @@ The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, g
   global config folder. Kilo Desktop's config folder is added by step 8.
 - **After confirmation** (any state but `pending`), `inspect` returns the state, the backup folder from the record and
   the free space, with no sessions or items: the move then works from the choices in `v2-install.json`.
-- Until step 10, `start` answers `no_v1_data` on a machine without v1 data and `failed` (`unavailable`) otherwise;
-  `resume` answers `not_resumable` and `report` `not_ready`.
+- `start`, `resume` and `report` are described in "Running the move (step 10)".
 
 ## States
 
@@ -144,14 +144,13 @@ converts every v1 session, with no window and no backup. So the host decides the
 | `kilo.db` holds unconverted v1 data and `v2-install.json` is missing (`pending`) | in-memory |
 | `v2-install.json` says `backing_up` | in-memory |
 | `v2-install.json` exists in any later state | `kilo.db` |
-| no v1 data (`kilo.db` missing or already a v2 store) | `kilo.db`; the host writes `v2-install.json` with state `no_v1_data` |
+| no v1 data (`kilo.db` missing or already a v2 store) | `kilo.db`; a server writes `v2-install.json` with state `no_v1_data` (only for `kilo.db`, not a channel build's own store) |
 
 The in-memory store leaves `kilo.db` and `auth.json` byte-identical until confirmation, and upstream's startup
 conversion finds nothing in it. Anything done in v2 before confirmation isn't kept, so clients show only the welcome
-flow until then. After the backup passes, the state becomes `restarting` and the server restarts on `kilo.db`; clients
-reconnect and the engine resumes from `v2-install.json`. How the restart happens (exit code to the launcher, the
-background service's own restart) is step 10's job; every launcher (service, VS Code, Desktop, `kilo migrate`) must
-handle it.
+flow until then. After the backup passes, the state becomes `restarting` and every server on the in-memory store starts
+again on `kilo.db`, in its own process (see "Running the move (step 10)"); clients reconnect and the engine resumes from
+`v2-install.json`. No launcher needs to know.
 
 `KILO_DB` pointing at an unconverted v1 store is refused (step 4).
 
@@ -170,7 +169,49 @@ Step 5 builds this table in `KiloDatabase.select` (`packages/kilo-cli/src/databa
 - The adoption of an earlier build's database (`opencode*.db` copied to `kilo2*.db`) is gone: beta kilo2 data is not
   carried over (Decision, 2026-12-11), and an upstream-named file in the shared folder could be a Kilo v1 file.
 
-Until step 10 writes `v2-install.json`, a machine with v1 data only ever runs v2 on the in-memory store.
+A child process inherits the store its parent selected. `KILO_STORE_HELD=1` beside `OPENCODE_DB=:memory:` marks the
+gate's in-memory store, and an inherited default store (`kilo.db` itself) is not a `KILO_DB`: both go through the gate
+again, so a service the CLI started before confirmation opens `kilo.db` once the move allows it, instead of refusing it
+as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO_DB` is.
+
+## Running the move (step 10)
+
+`MigrationMove` (`packages/kilo-cli/src/migration/move.ts`) is the part of the migration service that changes things.
+
+- **`start`** checks that the machine is `pending`, that the choices fit the inventory (a valid `since`; `exclude` names
+  only optional items, and none are optional today, else `invalid_choice`), that no other process has `kilo.db` open
+  (`v1_running`), and, with a backup, that it fits on the disk (`insufficient_space`). Under the machine-wide lock it
+  writes `v2-install.json`: `backing_up` with a backup (its folder `pending`), `restarting` without, the choices, the
+  client, `confirmedAt`, and the session counts the user saw (`found`). Then it returns and the runner starts.
+- **The runner** takes `migration.lock` for a whole pass and goes from state to state: `backing_up` runs the backup
+  (step 8) unless it passed, checks again that no other process has `kilo.db` open, then writes `restarting`; in
+  `restarting`, a server on the in-memory store asks to start again, and a server on `kilo.db` writes `converting`;
+  `converting` runs `MigrationConvert.run` (step 9) with the recorded choice and writes progress (about once a second,
+  `sessions` done of total) and a `sessions` event per batch; at the end it writes the report and `done` (step 19 adds
+  `cleaning` before it). Every record change is a `status` event.
+- **Failures** leave `failed` with the state it failed in, `resumable: true`. Nothing carries on by itself after a
+  failure; `resume` puts the move back into that state and the runner goes on (a failed backup folder goes back to
+  `pending` and the backup is redone).
+- **A server that stops** in the middle leaves the state as it is: the conversion is stopped at its next step, and the
+  lock is released.
+- **Every server watches** `v2-install.json` once a second: it publishes a change another process made as a `status`
+  event, asks to start again once the record opens the store while it runs in memory, and runs a move that has work
+  to do in `backing_up`, `restarting` or `converting` when the lock is free. So a server that starts again carries on by
+  itself, and another server takes over a move whose process died.
+- **The restart** (Decision, 2026-12-13). `MigrationRestart.request` (`restart.ts`) wakes the host's `server-process.ts`
+  mirror, which stops the server, runs `KiloDatabase.select` again and starts the server again on the same port and with
+  the same password, without a second address line. Clients see a dropped connection and reconnect. Each service asks
+  at most once.
+- **The report** at `done`: sessions moved (chosen minus skipped), left behind (not chosen), skipped with their reasons
+  (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the backup, and `removed` (empty until step 19).
+- **Machines without v1 data.** At its start, a server writes `v2-install.json` with `no_v1_data` when there is no
+  record and the store is missing or a v2 store (Decision, 2026-12-13), so Kilo v1 apps stop instead of running their
+  migrations on the store v2 creates. Only for `kilo.db`: a channel build's own store says nothing about the v1 store.
+- Tests: `packages/kilo-cli/test/migration-move.test.ts` (choices refused with nothing written; a move without and with
+  a backup; a window; the restart asked once by a server in memory and the conversion in the next; a move stopped after
+  its first batch and finished by the next server with no session converted twice; a failure that waits for `resume`;
+  the `no_v1_data` record; a real `serve --stdio` that runs the move through the API, starts again on `kilo.db` and
+  serves the sessions).
 
 ## The server gate (step 10)
 

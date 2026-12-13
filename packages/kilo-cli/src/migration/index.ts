@@ -3,7 +3,8 @@
 //
 // Where the machine stands is not kept in memory: before the user confirms the move it is derived from the files (v1
 // data in the session store and no `v2-install.json` means `pending`), afterwards `v2-install.json` records it. Every
-// call reads them again, so all server processes on the machine agree. Nothing here writes a file.
+// call reads them again, so all server processes on the machine agree. `inspect` and `status` write nothing; `start`,
+// `resume` and the background run are in ./move.
 // Design: migration-tracking/technical-notes/v1-to-v2-migration.md.
 export * as Migration from "./index"
 
@@ -20,7 +21,9 @@ import path from "node:path"
 import { KiloDatabase } from "../database"
 import { MigrationFailure } from "./failure"
 import type { MigrationInventory } from "./inventory"
+import { MigrationMove } from "./move"
 import { MigrationRecord } from "./record"
+import { MigrationRestart } from "./restart"
 
 export type Paths = {
   /** The Kilo data folder, `~/.local/share/kilo`: the session store, `v2-install.json` and v1's data files. */
@@ -37,14 +40,18 @@ type Machine =
   | { readonly state: "no_v1_data" | "pending"; readonly store: string }
   | { readonly state: KiloMigrationRpc.State; readonly store: string; readonly record: KiloMigrationRpc.InstallRecord }
 
+export type Options = Partial<Pick<MigrationMove.Context, "sessions" | "held" | "restart" | "engine" | "free">>
+
 /**
  * The service for one set of folders. `env` picks the session store the way the host does (`KILO_DISABLE_CHANNEL_DB`),
- * so the service looks at the store this server would open.
+ * so the service looks at the store this server would open. `publish` gets every status change this service makes or
+ * sees; `options` reach the move (./move), with the process's own store gate and restart unless a test sets them.
  */
 export function make(
   paths: Paths,
   env: Record<string, string | undefined> = process.env,
   publish: (status: KiloMigrationRpc.Status) => void = () => {},
+  options: Options = {},
 ) {
   const store = KiloDatabase.storeFile(env, { data: paths.data, channel: KiloDatabase.channel })
   const scans = {
@@ -182,6 +189,16 @@ export function make(
    * `backing_up`, resumable. The store gate keeps the store closed in both states, so servers stay in memory throughout.
    */
   async function backup(): Promise<KiloMigrationRpc.Backup> {
+    const release = await lock(paths.data)
+    try {
+      return await backupLocked()
+    } finally {
+      await release()
+    }
+  }
+
+  /** The backup, for a caller that holds the machine-wide lock. */
+  async function backupLocked(): Promise<KiloMigrationRpc.Backup> {
     const install = KiloDatabase.readInstall(paths.data)
     if (install.kind !== "found" || install.record.migration.state !== "backing_up")
       throw new MigrationFailure("not_backing_up", "The move to Kilo v2 is not at its backup step.")
@@ -189,10 +206,6 @@ export function make(
     const { MigrationBackup } = await import("./backup")
     const folder = install.record.migration.backup?.path ?? MigrationBackup.target(paths.data)
     running.backup = true
-    const release = await lock(paths.data).catch((error) => {
-      running.backup = false
-      throw error
-    })
     const writes = { chain: Promise.resolve(), last: 0 }
     // Record writes run one after another, in the order they were asked for.
     const record = (change: Parameters<typeof MigrationRecord.update>[1]) => {
@@ -236,12 +249,27 @@ export function make(
       throw error
     } finally {
       await writes.chain.catch(() => {})
-      await release()
       running.backup = false
     }
   }
 
-  return { store, status, inspect, backup }
+  const move = MigrationMove.make({
+    paths,
+    store,
+    env,
+    status,
+    inspect,
+    publish,
+    sessions: options.sessions ?? (() => {}),
+    backup: backupLocked,
+    lock: () => lock(paths.data),
+    held: options.held ?? (() => KiloDatabase.held(env)),
+    restart: options.restart ?? MigrationRestart.request,
+    engine: options.engine,
+    free: options.free,
+  })
+
+  return { store, status, inspect, backup, ...move }
 }
 
 /** How often the backup records its progress, in milliseconds. */
@@ -298,7 +326,7 @@ function fingerprint(store: string) {
 }
 
 function failure(error: unknown): KiloMigration.Failure {
-  if (error instanceof MigrationFailure) return { code: error.code, message: error.message }
+  if (error instanceof MigrationFailure) return { code: error.code, message: error.message, data: error.data }
   return { code: "failed", message: error instanceof Error ? error.message : String(error) }
 }
 
@@ -307,15 +335,25 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const global = yield* Global.Service
     const changes = yield* PubSub.unbounded<KiloMigrationRpc.Status>()
+    const landed = yield* PubSub.unbounded<readonly string[]>()
     const service = make(
       { data: global.data, config: global.config, state: global.state, home: global.home },
       process.env,
       (status) => Effect.runFork(PubSub.publish(changes, status)),
+      { sessions: (ids) => Effect.runFork(PubSub.publish(landed, ids)) },
     )
+    // The move runs beside the server: it resumes a move that has work to do, and stops at its next step when the
+    // server stops, so the next start carries on.
+    yield* Effect.acquireRelease(Effect.sync(service.watch), (stop) => Effect.sync(stop))
+    const call = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: failure })
     return KiloMigration.Service.of({
-      inspect: (input) => Effect.tryPromise({ try: () => service.inspect(input), catch: failure }),
-      status: () => Effect.tryPromise({ try: () => service.status(), catch: failure }),
+      inspect: (input) => call(() => service.inspect(input)),
+      status: () => call(() => service.status()),
+      start: (input) => call(() => service.start(input)),
+      resume: () => call(() => service.resume()),
+      report: () => call(() => service.report()),
       changes: Stream.fromPubSub(changes),
+      sessions: Stream.fromPubSub(landed),
     })
   }),
 )

@@ -1,0 +1,323 @@
+// The move to Kilo v2 once the user confirms it (host composition, rung 2). `start` checks the user's choices against
+// the inventory and writes `v2-install.json`; the runner then carries the move through its states in the background:
+// the backup (when chosen), the restart onto `kilo.db`, the conversion, and the report. Every state lives in
+// `v2-install.json`, so a server that starts again (or another server on the machine, if the one running the move is
+// gone) carries on from it by itself, and `resume` carries on after a failure.
+//
+// One runner per machine: it holds `migration.lock` in the data folder for a whole pass. The other servers watch
+// `v2-install.json`, publish its changes as `status` events, and start again on `kilo.db` when it opens the store.
+// Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Running the move (step 10)".
+export * as MigrationMove from "./move"
+
+import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
+import { statSync } from "node:fs"
+import { KiloApp } from "../app"
+import { KiloDatabase } from "../database"
+import { MigrationBackup } from "./backup"
+import type { MigrationEngine } from "./engine"
+import { MigrationFailure } from "./failure"
+import { MigrationRecord } from "./record"
+
+type Migration = KiloMigrationRpc.InstallRecord["migration"]
+
+export type Context = {
+  readonly paths: MigrationBackup.Paths & { readonly home?: string }
+  /** The session store this build opens. */
+  readonly store: string
+  readonly env: Record<string, string | undefined>
+  readonly status: () => Promise<KiloMigrationRpc.Status>
+  readonly inspect: (input: { readonly since?: string }) => Promise<KiloMigrationRpc.Inventory>
+  /** Publishes a status change as the `status` event. */
+  readonly publish: (status: KiloMigrationRpc.Status) => void
+  /** Publishes the ids of a batch of converted sessions as the `sessions` event. */
+  readonly sessions: (sessionIDs: readonly string[]) => void
+  /** Runs the backup of a move in `backing_up` and records it; the caller holds the lock. */
+  readonly backup: () => Promise<KiloMigrationRpc.Backup>
+  /** Takes the machine-wide lock of the move; fails with `busy` while another process holds it. */
+  readonly lock: () => Promise<() => Promise<void>>
+  /** Whether this process runs on the in-memory store the store gate gave it. */
+  readonly held: () => boolean
+  /** Asks this process's server to start again on the session store. */
+  readonly restart: () => void
+  /** Engine settings, for tests. */
+  readonly engine?: Pick<MigrationEngine.Options, "attempts" | "retryDelay" | "budget" | "batch">
+  /** Free bytes next to a folder; the disk's own figure unless a test sets it. */
+  readonly free?: (folder: string) => Promise<number>
+}
+
+/** How often the conversion records its progress, and how often a server looks at `v2-install.json`, in ms. */
+const INTERVAL = 1_000
+
+/** The states in which the move has work to do without the user. */
+const active = new Set<KiloMigrationRpc.State>(["backing_up", "restarting", "converting"])
+
+export function make(ctx: Context) {
+  const data = ctx.paths.data
+  const abort = new AbortController()
+  const running = { now: false }
+  const restart = { asked: false }
+  const writes = { chain: Promise.resolve(), seen: fingerprint(data) }
+
+  /** Applies `change` to the record, after the writes asked for before it, and publishes the new status. */
+  function record(change: (migration: Migration) => Migration) {
+    const write = writes.chain.then(async () => {
+      await MigrationRecord.update(data, change)
+      writes.seen = fingerprint(data)
+      ctx.publish(await ctx.status())
+    })
+    writes.chain = write.catch(() => {})
+    return write
+  }
+
+  function restartOnce() {
+    if (restart.asked) return
+    restart.asked = true
+    ctx.restart()
+  }
+
+  async function start(input: { readonly choices: KiloMigrationRpc.Choices; readonly client?: string }) {
+    const current = await ctx.status()
+    if (current.state === "no_v1_data")
+      throw new MigrationFailure("no_v1_data", "This machine has no Kilo v1 data to move.")
+    if (current.state !== "pending")
+      throw new MigrationFailure("already_started", `The move to Kilo v2 has already started (${current.state}).`)
+    const choices = input.choices
+    const since = choices.sessions.kind === "since" ? choices.sessions.since : undefined
+    if (since !== undefined && Number.isNaN(Date.parse(since))) throw invalid(`${since} is not a date.`)
+    const inventory = await ctx.inspect({ since })
+    const optional = new Set(inventory.items.filter((item) => item.optional).map((item) => item.id))
+    const excluded = (choices.exclude ?? []).filter((id) => !optional.has(id))
+    if (excluded.length > 0) throw invalid(`These items can't be left out: ${excluded.join(", ")}.`)
+    const target = MigrationBackup.target(data)
+    if (choices.backup)
+      await MigrationBackup.precheck({
+        paths: ctx.paths,
+        store: ctx.store,
+        target,
+        env: ctx.env,
+        home: ctx.paths.home,
+        free: ctx.free,
+      })
+    else await MigrationBackup.refuseHolders(ctx.store)
+    const release = await ctx.lock().catch((error) => {
+      if (error instanceof MigrationFailure && error.code === "busy")
+        throw new MigrationFailure("already_started", "Another Kilo process is starting the move to Kilo v2.")
+      throw error
+    })
+    try {
+      if (KiloDatabase.readInstall(data).kind !== "missing")
+        throw new MigrationFailure("already_started", "The move to Kilo v2 has already started.")
+      const found = {
+        sessions: inventory.sessions.count,
+        selected:
+          choices.sessions.kind === "all"
+            ? inventory.sessions.count
+            : choices.sessions.kind === "none"
+              ? 0
+              : (inventory.selected?.count ?? 0),
+      }
+      await MigrationRecord.write(
+        data,
+        create({
+          state: choices.backup ? "backing_up" : "restarting",
+          confirmedAt: new Date().toISOString(),
+          client: input.client,
+          choices,
+          found,
+          backup: choices.backup ? { path: target, state: "pending" } : undefined,
+        }),
+      )
+      writes.seen = fingerprint(data)
+    } finally {
+      await release()
+    }
+    const status = await ctx.status()
+    ctx.publish(status)
+    void drive()
+    return status
+  }
+
+  async function resume() {
+    const install = KiloDatabase.readInstall(data)
+    const migration = install.kind === "found" ? install.record.migration : undefined
+    if (migration?.state !== "failed" || !migration.error?.resumable)
+      throw new MigrationFailure("not_resumable", "The move to Kilo v2 has not stopped with an error it can resume.")
+    const during = migration.error.during
+    await record((current) => ({
+      ...current,
+      state: during,
+      error: undefined,
+      backup: current.backup?.state === "failed" ? { ...current.backup, state: "pending" } : current.backup,
+    }))
+    void drive()
+    return ctx.status()
+  }
+
+  async function report() {
+    const install = KiloDatabase.readInstall(data)
+    const found = install.kind === "found" ? install.record.migration.report : undefined
+    if (!found) throw new MigrationFailure("not_ready", "The move to Kilo v2 has not finished.")
+    return found
+  }
+
+  /** Runs the move as far as it goes from where `v2-install.json` says it stands. Another process may be running it. */
+  async function drive() {
+    if (running.now || abort.signal.aborted) return
+    running.now = true
+    try {
+      const release = await ctx.lock().catch(() => undefined)
+      // Another process holds the lock and carries the move; this one watches.
+      if (!release) return
+      const restarting = await steps().finally(release)
+      if (restarting) restartOnce()
+    } finally {
+      running.now = false
+    }
+  }
+
+  /** One state after another, until the move waits for a restart, ends or fails. True when the server must restart. */
+  async function steps(): Promise<boolean> {
+    while (!abort.signal.aborted) {
+      const install = KiloDatabase.readInstall(data)
+      if (install.kind !== "found") return false
+      const migration = install.record.migration
+      try {
+        if (migration.state === "backing_up") await backingUp(migration)
+        else if (migration.state === "restarting") {
+          // The store is open to a server only after it starts again; the conversion runs there.
+          if (ctx.held()) return true
+          await record((current) => ({ ...current, state: "converting", progress: undefined }))
+        } else if (migration.state === "converting") await converting(migration)
+        else return false
+      } catch (error) {
+        // A server that stops in the middle leaves the state as it is, so the next start carries on.
+        if (abort.signal.aborted) return false
+        await fail(migration.state, error)
+        return false
+      }
+    }
+    return false
+  }
+
+  async function backingUp(migration: Migration) {
+    if (migration.backup?.state !== "passed") await ctx.backup()
+    // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
+    await MigrationBackup.refuseHolders(ctx.store)
+    await record((current) => ({ ...current, state: "restarting", progress: undefined }))
+  }
+
+  async function converting(migration: Migration) {
+    const { MigrationConvert } = await import("./convert")
+    const last = { at: 0 }
+    const result = await MigrationConvert.run({
+      ...ctx.engine,
+      data,
+      store: ctx.store,
+      sessions: migration.choices?.sessions ?? { kind: "none" },
+      signal: abort.signal,
+      onProgress: async (progress) => {
+        if (progress.phase !== "sessions") return
+        if (progress.sessionIDs.length > 0) ctx.sessions(progress.sessionIDs)
+        if (progress.done < progress.total && Date.now() - last.at < INTERVAL) return
+        last.at = Date.now()
+        await record((current) => ({
+          ...current,
+          progress: { unit: "sessions", done: progress.done, total: progress.total },
+        }))
+      },
+    })
+    const report: KiloMigrationRpc.Report = {
+      state: "done",
+      completedAt: new Date().toISOString(),
+      sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
+      items: [],
+      backup: migration.backup,
+      removed: [],
+    }
+    await record((current) => ({ ...current, state: "done", progress: undefined, error: undefined, report }))
+  }
+
+  async function fail(during: KiloMigrationRpc.State, error: unknown) {
+    const code = error instanceof MigrationFailure ? error.code : "failed"
+    const message = error instanceof Error ? error.message : String(error)
+    // The backup records its own failure, with its folder.
+    await record((current) =>
+      current.state === "failed"
+        ? current
+        : { ...current, state: "failed", progress: undefined, error: { code, message, during, resumable: true } },
+    ).catch(() => {})
+  }
+
+  /**
+   * Writes `v2-install.json` with `no_v1_data` on a machine without v1 data (Decision, 2026-12-13), so Kilo v1 apps
+   * stop instead of running their migrations on the store v2 creates. Only for `kilo.db`: a channel build's own store
+   * says nothing about the v1 store beside it.
+   */
+  async function mark() {
+    if (ctx.store !== KiloDatabase.v1Store(data)) return
+    if (KiloDatabase.readInstall(data).kind !== "missing") return
+    if ((await ctx.status()).state !== "no_v1_data") return
+    await MigrationRecord.write(data, create({ state: "no_v1_data" }))
+    writes.seen = fingerprint(data)
+  }
+
+  /**
+   * What a server does while it runs: marks a machine without v1 data, then every second publishes a change another
+   * process made to `v2-install.json`, starts again on the store once the record opens it, and carries on a move that
+   * has work to do. Returns the function that stops it, and stops a run in progress at its next step.
+   */
+  function watch() {
+    const tick = async () => {
+      const print = fingerprint(data)
+      if (print !== writes.seen) {
+        writes.seen = print
+        const status = await ctx.status().catch(() => undefined)
+        if (status) ctx.publish(status)
+      }
+      if (ctx.held() && KiloDatabase.opens(data)) return restartOnce()
+      const install = KiloDatabase.readInstall(data)
+      if (install.kind === "found" && active.has(install.record.migration.state)) await drive()
+    }
+    const loop = (async () => {
+      await mark().catch(() => {})
+      await tick().catch(() => {})
+    })()
+    const timer = setInterval(() => void loop.then(tick).catch(() => {}), INTERVAL)
+    timer.unref?.()
+    return () => {
+      clearInterval(timer)
+      abort.abort()
+    }
+  }
+
+  return { start, resume, report, drive, watch }
+}
+
+function invalid(message: string) {
+  return new MigrationFailure("invalid_choice", message, message)
+}
+
+/** A new install record written by this build. */
+function create(migration: Migration): KiloMigrationRpc.InstallRecord {
+  const now = new Date().toISOString()
+  const build = { version: KiloApp.version, channel: KiloDatabase.channel }
+  return {
+    format: 1,
+    installedAt: now,
+    updatedAt: now,
+    installedBy: build,
+    updatedBy: build,
+    platform: { os: process.platform, arch: process.arch },
+    migration,
+  }
+}
+
+/** Changes whenever `v2-install.json` is written. */
+function fingerprint(data: string) {
+  try {
+    const stat = statSync(KiloDatabase.readInstall(data).file)
+    return `${stat.size}:${stat.mtimeMs}:${stat.ino}`
+  } catch {
+    return "-"
+  }
+}

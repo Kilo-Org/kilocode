@@ -30,7 +30,8 @@ async function select(dir: string, env: Record<string, string | undefined> = {})
 /** A store with the tables of a Kilo v1 `kilo.db`. */
 function v1(file: string) {
   const db = new Database(file)
-  for (const table of ["session", "message", "part", "project", "kilo_am_project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+  for (const table of ["session", "message", "part", "project", "kilo_am_project"])
+    db.run(`CREATE TABLE ${table} (id TEXT)`)
   db.run("INSERT INTO session VALUES ('ses_v1')")
   db.close()
 }
@@ -262,4 +263,35 @@ test("the database of an earlier kilo2 or upstream build is not adopted", async 
 
 test("the v1 store is kilo.db in the data directory", () => {
   expect(KiloDatabase.v1Store("/home/user/.local/share/kilo")).toBe("/home/user/.local/share/kilo/kilo.db")
+})
+
+// A service the CLI starts inherits the store the CLI selected. The default store goes through the gate again, so a
+// service started on a confirmed but unconverted store opens it instead of refusing it as a KILO_DB that holds v1 data.
+test("an inherited default store goes through the store gate again, and so does the gate's in-memory store", async () => {
+  const dir = await data()
+  const file = path.join(dir, "kilo.db")
+  v1(file)
+  // The CLI before confirmation: the gate keeps the store closed, and says so to its children.
+  const cli = await select(dir)
+  expect(cli.store).toBe(":memory:")
+  expect(KiloDatabase.held(cli.env)).toBe(true)
+  const pending = await select(dir, { ...cli.env })
+  expect(pending.store).toBe(":memory:")
+
+  // After confirmation, the same child opens the store, and so does one that inherited the default store itself.
+  await record(dir, { state: "converting" })
+  const reopened = await select(dir, { ...cli.env })
+  expect(reopened.store).toBe(file)
+  expect(KiloDatabase.held(reopened.env)).toBe(false)
+  expect((await select(dir, { OPENCODE_DB: file })).store).toBe(file)
+  expect(KiloDatabase.opens(dir)).toBe(true)
+
+  // Before confirmation an inherited default store is kept closed instead of refused, and another v1 store is refused.
+  const unconfirmed = await data()
+  v1(path.join(unconfirmed, "kilo.db"))
+  expect((await select(unconfirmed, { OPENCODE_DB: path.join(unconfirmed, "kilo.db") })).store).toBe(":memory:")
+  expect(KiloDatabase.opens(unconfirmed)).toBe(false)
+  await expect(select(dir, { OPENCODE_DB: path.join(unconfirmed, "kilo.db") })).rejects.toThrow("Kilo v1 session store")
+  // An in-memory store the gate didn't choose stays as it is.
+  expect(KiloDatabase.held({ OPENCODE_DB: ":memory:" })).toBe(false)
 })

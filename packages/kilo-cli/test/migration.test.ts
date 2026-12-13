@@ -214,9 +214,10 @@ test("kilocode.migration answers through the Kilo host for any Location", async 
             expect(inventory.sessions.count).toBe(6)
             // Free space moves between two calls; everything else is the same answer.
             expect({ ...(await rpc.inspect({}, there)), freeBytes: 0 }).toEqual({ ...inventory, freeBytes: 0 })
+            // The contract's errors reach the client by name, with their data.
             await expect(
-              rpc.start({ choices: { sessions: { kind: "all" }, backup: true } }, here),
-            ).rejects.toMatchObject({ type: "failed", data: { code: "unavailable" } })
+              rpc.start({ choices: { sessions: { kind: "all" }, backup: true, exclude: ["sessions"] } }, here),
+            ).rejects.toMatchObject({ type: "invalid_choice" })
             await expect(rpc.resume({}, here)).rejects.toMatchObject({ type: "not_resumable" })
             await expect(rpc.report({}, here)).rejects.toMatchObject({ type: "not_ready" })
             expect(existsSync(path.join(Global.Path.data, KiloMigrationRpc.InstallFile))).toBe(false)

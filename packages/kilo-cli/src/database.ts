@@ -39,24 +39,45 @@ export const memory = ":memory:"
 /**
  * Sets OPENCODE_DB to the store the server opens and returns it: the Kilo database file, or `:memory:` while that file
  * may hold Kilo v1 data the user has not moved to v2 (see the file comment). `KILO_DB` (copied to OPENCODE_DB by ./env)
- * wins, and a child process keeps the store of its parent. `KILO_DISABLE_CHANNEL_DB` puts every channel in `kilo.db`.
+ * wins, and a child process keeps another store its parent named. An inherited default store, or an in-memory store the
+ * gate gave the parent, goes through the gate again. `KILO_DISABLE_CHANNEL_DB` puts every channel in `kilo.db`.
  */
 export async function select(
   env: Record<string, string | undefined>,
   input = { data: Global.Path.data, channel },
 ): Promise<string> {
-  if (env.OPENCODE_DB === memory) return memory
+  if (env.OPENCODE_DB === memory && env[HELD] !== "1") return memory
+  const file = storeFile(env, input)
   // A store named by `KILO_DB` is refused when it is a Kilo v1 store: the server would migrate it in place, and only
-  // the move to v2 converts the v1 store.
-  if (env.OPENCODE_DB) {
+  // the move to v2 converts the v1 store. The default store, which a child inherits from the process that selected it
+  // (a service started by the CLI), goes through the store gate again instead: the move may have opened it since.
+  if (env.OPENCODE_DB && env.OPENCODE_DB !== memory && path.resolve(env.OPENCODE_DB) !== path.resolve(file)) {
     await refuseV1Store(env.OPENCODE_DB)
     return env.OPENCODE_DB
   }
-  const file = storeFile(env, input)
   const held = await hold(file, input.data)
   if (held) console.error(`kilo: ${held} This run keeps its sessions in memory, so they are gone when it stops.`)
   env.OPENCODE_DB = held ? memory : file
+  if (held) env[HELD] = "1"
+  else delete env[HELD]
   return env.OPENCODE_DB
+}
+
+/**
+ * Set beside OPENCODE_DB when the store gate gave the in-memory store, so a child that inherits it applies the gate
+ * again, and a server knows it must start again on the store once the move opens it (./migration/restart).
+ */
+const HELD = "KILO_STORE_HELD"
+
+/** Whether the store gate keeps this process in memory because the session store is not open to it yet. */
+export function held(env: Record<string, string | undefined>) {
+  return env.OPENCODE_DB === memory && env[HELD] === "1"
+}
+
+/** Whether `v2-install.json` in `data` opens the session store: the user confirmed the move and any backup passed. */
+export function opens(data: string) {
+  const install = readInstall(data)
+  return install.kind !== "missing" && confirmed(install) === "open"
 }
 
 /**

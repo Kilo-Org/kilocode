@@ -293,9 +293,12 @@ test("refuses before the move is confirmed and past its backup, and kilo.db, its
 })
 
 // Upstream starts its own V1 conversion with every server, over every session and with no backup. The host turns it off
-// (`v1Migration: false`), so a server on a confirmed store opens it and converts nothing until the engine runs.
+// (`v1Migration: false`), so a server on a confirmed store opens it and converts nothing until the engine runs. A move
+// that failed during the conversion keeps the store open and the Kilo runner waiting for `resume` (./migration/move),
+// so anything converted here would be upstream's.
 test("a server the host starts on a confirmed store converts nothing by itself", async () => {
-  const box = await confirmed({ state: "converting" })
+  const box = await confirmed()
+  await record(box.paths.data, "failed", "converting")
   using backend = fixture()
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("XDG_") && !/^(OPENCODE|KILO2?)_/.test(key)),

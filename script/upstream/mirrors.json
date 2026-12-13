@@ -30,7 +30,8 @@
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",
         "The app transform applies upstream's `transform` first, wraps the result with `RemoteHttp.transform`, and wraps that with `MigrationGate.transform` (`./migration/gate.ts`), outermost, so the gate holds from the first request on, also while plugins load.",
         "Upstream modules import from `@opencode/cli/*`; `./remote/http` and `./migration/gate` are Kilo's.",
-        "The server always starts with `v1Migration: false`: only the Kilo migration engine (`./migration/engine.ts`) converts a Kilo v1 store, with the user's choices."
+        "The server always starts with `v1Migration: false`: only the Kilo migration engine (`./migration/engine.ts`) converts a Kilo v1 store, with the user's choices.",
+        "`run` starts the server again when `MigrationRestart.requested` resolves (`./migration/restart.ts`), after `KiloDatabase.select` chose the store again, on the port and with the password of the first start; the restart prints no second address, password or TUI lease line."
       ]
     },
     "packages/cli/src/acp/agent.ts": {

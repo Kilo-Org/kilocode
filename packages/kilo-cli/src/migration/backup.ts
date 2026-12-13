@@ -130,7 +130,18 @@ export async function run(input: Input): Promise<Result> {
   }
 }
 
-async function refuseHolders(store: string) {
+/**
+ * What `start` checks before it confirms a move with a backup: no other program has the store open, and the backup
+ * fits on the disk. The backup checks both again when it runs.
+ */
+export async function precheck(input: Input) {
+  await refuseHolders(input.store)
+  const plan = await measure(input)
+  await ensureSpace(input, plan.storeBytes, plan.plainBytes)
+}
+
+/** Refuses with `v1_running` while another process has the store or its WAL open. */
+export async function refuseHolders(store: string) {
   const holders = await MigrationHolders.find(storeFiles(store))
   if (holders.length === 0) return
   const names = holders.map((holder) => `${holder.command || "unknown"} (${holder.pid})`)
