@@ -312,7 +312,7 @@ export function managedAccount(
           // The only identity a reconnect may attach without asking is one this store already published after a
           // verified profile exchange; anything else waits for the user's confirmation below.
           const prior = reconnect ? store.verifiedSubject() : null
-          const { grant, validated } = await enroll(
+          const { result, policy } = await enroll(
             store,
             oauth,
             flow === "device" ? "device" : "browser",
@@ -374,6 +374,7 @@ export function managedAccount(
             },
             false,
           )
+          const { grant, validated } = result
           const { profile, expiresAt } = validated
           if (state !== owner) {
             await revokeAccount(store, oauth, AbortSignal.timeout(40_000))
@@ -382,10 +383,11 @@ export function managedAccount(
           // A verified managed publish retires a leftover legacy credential; the old value is never used.
           if (legacyKiloPresent()) removeLegacyKiloAuth()
           const version = store.version()
-          const projection = project(profile, projectedVersion(version))
+          const organization = policy?.org
+          const projection = project(profile, projectedVersion(version, organization), organization)
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
-          cached = preference ? undefined : { lease: { version, grant, oauth }, projection, expiresAt }
-          published = preference ? undefined : { version }
+          cached = preference ? undefined : { lease: { version, grant, oauth, organization, policy }, projection, expiresAt }
+          published = preference ? undefined : { version, organization }
           state = {
             phase: "idle",
             settled: {
