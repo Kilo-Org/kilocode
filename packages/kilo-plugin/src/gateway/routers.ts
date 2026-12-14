@@ -195,7 +195,7 @@ export interface HandlerInput {
 }
 
 // The `routers.*` methods of the `kilocode.gateway` RPC: the Cloud routes in the resolved Gateway account scope.
-export function handlers(input: HandlerInput): Pick<Methods, RouterMethod | "auth.logout"> {
+export function handlers(input: HandlerInput): Pick<Methods, RouterMethod | keyof typeof GatewayRefusal.legacyAccountHandlers> {
   const call = <A>(context: RouterContext, run: (account: KiloCustomRouter.Account) => Effect.Effect<A, Error>) =>
     Effect.gen(function* () {
       const account = input.account()

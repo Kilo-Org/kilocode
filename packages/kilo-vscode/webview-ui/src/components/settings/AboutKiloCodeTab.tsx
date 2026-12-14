@@ -4,6 +4,8 @@ import { showToast } from "@kilocode/kilo-ui/toast"
 import { createSignal, type Component } from "solid-js"
 import { useLanguage } from "../../context/language"
 import { useVSCode } from "../../context/vscode"
+import { useV2 } from "../../v2/client"
+import { createSessionSyncDenial } from "../../v2/session-sync-policy"
 import type { SettingsData } from "../../v2/settings"
 import { useSettingsConfig } from "../../v2/settings-config"
 import { buildExport, MAX_IMPORT_SIZE, parseImport } from "./settings-io"
@@ -24,6 +26,7 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
   const language = useLanguage()
   const vscode = useVSCode()
   const config = useSettingsConfig()
+  const syncDenial = createSessionSyncDenial(useV2())
   const open = (url: string) => props.settings.open(url)
   const post = (message: unknown) => vscode.postMessage(message as never)
 
@@ -143,6 +146,13 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
   }
 
   const syncDescription = () => {
+    const denial = syncDenial()
+    if (denial) {
+      const organization = denial.organizationName?.trim()
+      return organization
+        ? language.t("settings.aboutKiloCode.sessionSync.orgDenied", { organization })
+        : language.t("settings.aboutKiloCode.sessionSync.orgDeniedUnnamed")
+    }
     if (config.path("global") === undefined) return language.t("common.loading")
     const enabled = config.sessionSync()
     if (enabled === undefined) return language.t("settings.aboutKiloCode.sessionSync.unavailable")

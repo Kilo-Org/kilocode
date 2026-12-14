@@ -155,6 +155,39 @@ describe("KiloGatewayPlugin profile and authStatus RPCs", () => {
 })
 
 describe("KiloManagedGatewayPlugin authStatus RPC", () => {
+  it.effect("exposes only the selected organization's sync policy, or null when the read fails", () =>
+    Effect.gen(function* () {
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      const policy = { organizationID: "selected", organizationName: "Fixture", denied: true }
+      let available = true
+      const unexpected = () => {
+        throw new Error("Unexpected managed account operation")
+      }
+      yield* KiloManagedGatewayPlugin.effect(host).pipe(
+        Effect.provideService(ManagedAccount, {
+          status: async () => ({ state: "signed_in", version: "fixture-version", displayName: "Fixture" }),
+          organization: async () => policy.organizationID,
+          sessionSyncPolicy: async () => {
+            if (!available) throw new Error("invalid_scope")
+            return policy
+          },
+          authorize: unexpected,
+          reconnect: unexpected,
+          profile: unexpected,
+          balance: unexpected,
+          gatewayBase: () => "http://127.0.0.1:1/api/v1",
+          authorizeGateway: unexpected,
+          logout: unexpected,
+        }),
+      )
+      const client = (yield* Rpc.Service).client(KiloGatewayRpc.Definition)
+      expect(yield* client.sessionSyncPolicy({})).toEqual(policy)
+      available = false
+      expect(yield* client.sessionSyncPolicy({})).toBeNull()
+    }),
+  )
+
   it.effect("takes the managed snapshot after a delayed legacy presence read", () =>
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>()

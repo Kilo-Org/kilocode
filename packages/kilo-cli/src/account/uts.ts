@@ -60,6 +60,7 @@ const CLIENT = "kilo-cli"
 const HTTP_TIMEOUT = 10_000
 export const PROFILE_SCOPE = "kilo-api:profile.read"
 export const POLICY_SCOPE = "kilo-api:permission-policy.read"
+const ORGANIZATIONS_SCOPE = "kilo-api:organizations.read"
 const PROFILE_AUDIENCE = "kilo-api"
 const GATEWAY_SCOPE = "kilo-gateway:inference"
 const GATEWAY_AUDIENCE = "kilo-gateway"
@@ -70,12 +71,12 @@ const AUTO_ROUTING_GRANT_SCOPE = [
   AUTO_ROUTING_WRITE_SCOPE,
   ...Object.values(AUTO_ROUTING_WORKER_SCOPES),
 ].join(" ")
-const GRANT_SCOPE = `${PROFILE_SCOPE} ${GATEWAY_SCOPE} ${AUTO_ROUTING_GRANT_SCOPE}`
+const GRANT_SCOPE = `${PROFILE_SCOPE} ${ORGANIZATIONS_SCOPE} ${GATEWAY_SCOPE} ${AUTO_ROUTING_GRANT_SCOPE}`
 const ORGANIZATION_HEADER = "X-KILOCODE-ORGANIZATIONID"
 const profileTarget = { scope: PROFILE_SCOPE, audience: PROFILE_AUDIENCE }
 const gatewayTarget = { scope: GATEWAY_SCOPE, audience: GATEWAY_AUDIENCE }
 const policyTarget = { scope: POLICY_SCOPE, audience: PROFILE_AUDIENCE }
-const POLICY_GRANT_SCOPE = `${POLICY_SCOPE} ${PROFILE_SCOPE}`
+const POLICY_GRANT_SCOPE = `${POLICY_SCOPE} ${PROFILE_SCOPE} ${ORGANIZATIONS_SCOPE}`
 const autoRoutingTargets: Record<AutoRoutingPurpose, { scope: string; audience: string }> = {
   read: { scope: AUTO_ROUTING_READ_SCOPE, audience: AUTO_ROUTING_AUDIENCE },
   write: { scope: AUTO_ROUTING_WRITE_SCOPE, audience: AUTO_ROUTING_AUDIENCE },
@@ -149,6 +150,7 @@ const Access = z.object({
     PROFILE_SCOPE,
     GATEWAY_SCOPE,
     POLICY_SCOPE,
+    ORGANIZATIONS_SCOPE,
     AUTO_ROUTING_READ_SCOPE,
     AUTO_ROUTING_WRITE_SCOPE,
     AUTO_ROUTING_WORKER_SCOPES.decide,
@@ -552,7 +554,7 @@ export function client(
     if (response.status !== 200) throw new AccountError("Kilo did not acknowledge revocation")
   }
 
-  type Destination = "" | "/balance" | "gateway" | "policy" | "org-balance" | AutoRoutingPurpose
+  type Destination = "" | "/balance" | "gateway" | "policy" | "org-balance" | "session-sync-policy" | AutoRoutingPurpose
   type OrgTarget = { id: string; param: boolean }
   const destinationTargets: Record<Destination, { scope: string; audience: string }> = {
     "": profileTarget,
@@ -560,6 +562,7 @@ export function client(
     gateway: gatewayTarget,
     policy: policyTarget,
     "org-balance": profileTarget,
+    "session-sync-policy": { scope: ORGANIZATIONS_SCOPE, audience: PROFILE_AUDIENCE },
     ...autoRoutingTargets,
   }
   const autoRoutingDestinations: Record<AutoRoutingPurpose, true> = {
@@ -602,8 +605,7 @@ export function client(
 
   async function mint(grant: Grant, path: Destination, signal: AbortSignal, org?: OrgTarget): Promise<Mint> {
     const target = destinationTargets[path]
-    const bound =
-      path === "policy" ? PolicyGrant.safeParse(grant).data?.org : path === "org-balance" ? org?.id : undefined
+    const bound = path === "policy" ? PolicyGrant.safeParse(grant).data?.org : org?.id
     if ((path === "policy" || path === "org-balance") && bound === undefined)
       throw new AccountError("Unexpected Kilo organization grant")
     const fields: Record<string, string> = {
@@ -718,7 +720,8 @@ export function client(
     }
   }
 
-  const { profile, profileSession, balance } = createProfileReads({
+  const { profile, profileSession, balance, sessionSyncPolicy } = createProfileReads({
+    api: where.api,
     profile: where.profile,
     timeout: HTTP_TIMEOUT,
     send: (url, init) => request(url, { ...init, ...secureFetch } satisfies BunFetchRequestInit),
@@ -935,6 +938,7 @@ export function client(
     profile,
     profileSession,
     balance,
+    sessionSyncPolicy,
     models,
     authorizeGateway,
     gateway,

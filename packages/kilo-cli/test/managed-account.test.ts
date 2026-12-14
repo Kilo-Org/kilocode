@@ -1983,3 +1983,32 @@ test("policyToken forwards { fresh: true } to bypass the cached bearer", async (
   expect((await account.policyToken(signal, { fresh: true })).access).toBe("fresh-token")
   expect(seen).toEqual([undefined, true])
 })
+
+test("a local session policy read skips personal accounts and discards a superseded organization", async () => {
+  const store = new MemoryStore()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  const started = deferred()
+  const release = deferred()
+  const account = createManagedAccount(localTo(store, {
+    ...fakeClient().oauth,
+    async sessionSyncPolicy(primary, selected, _signal, check) {
+      expect(primary).toEqual(grant)
+      expect(selected.org).toBe(org)
+      await check()
+      started.resolve()
+      await release.promise
+      await check()
+      return { organizationID: org, denied: true }
+    },
+  }))
+  expect(await account.sessionSyncPolicy(signal)).toBeNull()
+  store.seed({ phase: "active", grant, policy: { ...grant, org } })
+  const pending = account.sessionSyncPolicy(signal)
+  await started.promise
+  store.seed({ phase: "active", grant: grantFor("another-user") })
+  release.resolve()
+  await expect(pending).rejects.toMatchObject({ reason: "account_busy" })
+  expect(store.writes).toEqual([])
+})

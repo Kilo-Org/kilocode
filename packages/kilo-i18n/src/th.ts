@@ -5,6 +5,10 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.off":
     "เซสชันใหม่และการอัปเดตจากอุปกรณ์นี้จะไม่ซิงค์กับ Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.unavailable": "ไม่พร้อมใช้งาน",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "การซิงค์ของ {{organization}} ปิดอยู่ องค์กรของคุณไม่อนุญาตให้ซิงค์เซสชันในเครื่องกับ Kilo Cloud",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "องค์กรของคุณไม่อนุญาตให้ซิงค์เซสชันในเครื่องกับ Kilo Cloud",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "สำหรับสถิติการใช้งานเพิ่มเติม โปรดใช้ ",

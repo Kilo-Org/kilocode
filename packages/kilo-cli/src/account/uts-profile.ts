@@ -6,6 +6,12 @@ const Profile = z.object({
   user: z.object({ id: z.string(), email: z.string(), name: z.string().nullable() }),
 })
 const Balance = z.object({ balance: z.number(), isDepleted: z.boolean() })
+const Organization = z.object({
+  id: z.uuid(),
+  name: z.string().optional(),
+  settings: z.object({ localSessionSync: z.enum(["allow", "deny"]).optional() }),
+})
+const MemberResponse = z.object({ result: z.object({ data: Organization }) })
 
 class OrgBalanceMismatch extends Error {}
 
@@ -15,12 +21,13 @@ type Mint = { access: string; refresh: string; sub: string; sid: string; expires
 type Org = { id: string; param: boolean }
 
 export type ProfileDeps = {
+  api: string
   profile: string
   timeout: number
   send: (url: string, init: RequestInit) => Promise<Response>
   token: (
     grant: Grant,
-    path: "" | "/balance" | "org-balance",
+    path: "" | "/balance" | "org-balance" | "session-sync-policy",
     signal: AbortSignal,
     org?: Org,
   ) => Promise<Mint>
@@ -131,5 +138,40 @@ export function createProfileReads(deps: ProfileDeps) {
     return { ...checked(Balance, await json(response)), scope: "organization" as const }
   }
 
-  return { profile, profileSession, balance }
+  async function sessionSyncPolicy(grant: Grant, policy: Policy, signal: AbortSignal, check: () => Promise<void>) {
+    if (policy.sub !== grant.sub) return null
+    // A silent selection shares the primary grant. The member procedure verifies its live membership;
+    // the REST receiver instead requires an org-bound token from the interactive (SSO) grant.
+    const bound = policy.refresh !== grant.refresh
+    const token = await deps.token(
+      bound ? policy : grant,
+      "session-sync-policy",
+      signal,
+      bound ? { id: policy.org, param: false } : undefined,
+    )
+    const path = bound ? `/api/organizations/${encodeURIComponent(policy.org)}` : "/api/trpc/organizations.withMembers"
+    const url = new URL(path, deps.api)
+    if (!bound) url.searchParams.set("input", JSON.stringify({ organizationId: policy.org }))
+    await check()
+    const response = await deps.send(url.href, {
+      headers: { Authorization: `Bearer ${token.access}` },
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(deps.timeout)]),
+    })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined)
+      return null
+    }
+    const body = await json(response)
+    const organization = bound ? checked(Organization, body) : checked(MemberResponse, body).result.data
+    await check()
+    if (organization.id !== policy.org) return null
+    return {
+      organizationID: organization.id,
+      ...(organization.name ? { organizationName: organization.name } : {}),
+      denied: organization.settings.localSessionSync === "deny",
+    }
+  }
+
+  return { profile, profileSession, balance, sessionSyncPolicy }
 }

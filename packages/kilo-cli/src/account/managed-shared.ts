@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
+import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import {
   AccountError,
   client,
@@ -144,6 +145,7 @@ export type ManagedAccount = {
   statusSnapshot(signal?: AbortSignal): Promise<ManagedStatusSnapshot>
   profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
+  sessionSyncPolicy(signal: AbortSignal): Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
   /** The pinned Kilo API origin a managed bearer may target (never a configured or environment server). */
   managedApiBase(): string
@@ -264,6 +266,12 @@ export interface AccountClient {
     beforeSend?: () => void | Promise<void>,
     policy?: PolicyGrant & { silent?: boolean },
   ): Promise<ManagedBalance>
+  sessionSyncPolicy?(
+    grant: Grant,
+    policy: PolicyGrant,
+    signal: AbortSignal,
+    check: () => Promise<void>,
+  ): Promise<KiloGatewayRpc.SessionSyncPolicy>
   authorizeGateway(
     grant: Grant,
     request: Request,

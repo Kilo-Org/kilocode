@@ -5,6 +5,10 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.off":
     "Nye sessioner og ændringer fra denne enhed bliver ikke synkroniseret med Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Utilgængelig",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Synkronisering er slået fra for {{organization}}. Din organisation tillader ikke, at lokale sessioner synkroniseres med Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Din organisation tillader ikke, at lokale sessioner synkroniseres med Kilo Cloud.",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "For flere brugsstatistikker, brug ",

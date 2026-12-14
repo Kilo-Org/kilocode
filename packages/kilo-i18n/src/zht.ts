@@ -5,6 +5,10 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.off":
     "此裝置上的新工作階段和更新不會同步至 Kilo Cloud。",
   "settings.aboutKiloCode.sessionSync.unavailable": "無法使用",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "「{{organization}}」的同步功能已關閉。你的組織不允許將本機工作階段同步至 Kilo Cloud。",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "你的組織不允許將本機工作階段同步至 Kilo Cloud。",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "如需更多使用統計資訊，請",
