@@ -35,7 +35,6 @@ export function createRevertFile(
   function revertFor(id: string | undefined, context: string | undefined, source: string, file: string) {
     if (!id || !context) return
     const data = key(projectId?.(), id)
-    release?.(data, file)
     setFiles((prev) => {
       const set = new Set(prev[data] ?? [])
       set.add(file)
@@ -55,7 +54,7 @@ export function createRevertFile(
   }
 
   function onResult(ev: AgentManagerRevertWorktreeFileResultMessage) {
-    const data = key(ev.projectId, ev.sessionId)
+    const data = key(ev.projectId || projectId?.(), ev.sessionId)
     setFiles((prev) => {
       const set = new Set(prev[data] ?? [])
       set.delete(ev.file)
@@ -64,6 +63,8 @@ export function createRevertFile(
       else next[data] = set
       return next
     })
+    if (ev.status === "success") release?.(data, ev.file)
+    if (ev.projectId && ev.projectId !== projectId?.()) return
     if (ev.status === "success") {
       showToast({ variant: "success", title: t("agentManager.diff.revertSuccess"), description: ev.file })
     } else {

@@ -48,6 +48,22 @@ export function observeViewerScheme(getHost: () => HTMLElement | undefined) {
   return () => monitor.disconnect()
 }
 
+// Treat two empty arrays as equal so unannotated viewers never rerender redundantly,
+// while letting any newly constructed non-empty array rerender (some callers reuse
+// annotation metadata objects and mutate fields in place).
+export function sameAnnotations<A>(prev: readonly A[], next: readonly A[]) {
+  return prev === next || (prev.length === 0 && next.length === 0)
+}
+
+export function scrollParent(el: HTMLElement): HTMLElement | undefined {
+  let parent = el.parentElement
+  while (parent) {
+    const style = getComputedStyle(parent)
+    if (style.overflowY === "auto" || style.overflowY === "scroll") return parent
+    parent = parent.parentElement
+  }
+}
+
 export function notifyShadowReady(opts: {
   state: ReadyWatcher
   container: HTMLElement

@@ -47,14 +47,16 @@ export function createAppDirectories(opts: {
     return [...new Set([base, selected].filter((dir): dir is string => !!dir))]
   }
 
-  /** Stores that must stay alive: expanded project roots, the selected worktree and open worktree tabs. */
+  /** Stores that must stay alive: expanded project roots and their worktrees, the selected worktree, and open worktree tabs. */
   const retained = () => {
-    const expanded = opts.projects()
+    const expanded = opts
+      .projects()
       .filter((project) => project.expanded || project.active || project.pinned)
-      .flatMap((project) => [project.root])
+      .flatMap((project) => [project.root, ...opts.store(project.id).worktrees().map((worktree) => worktree.path)])
     const selection = opts.selection()
     const selected = selection && selection !== "local" ? worktreePath(selection) : undefined
-    const open = opts.openTabs()
+    const open = opts
+      .openTabs()
       .filter((id) => !id.startsWith("terminal") && !id.startsWith("pending"))
       .flatMap((id) => opts.managedSessions().filter((session) => session.id === id))
       .flatMap((session) => (session.worktreeId ? [worktreePath(session.worktreeId)] : []))

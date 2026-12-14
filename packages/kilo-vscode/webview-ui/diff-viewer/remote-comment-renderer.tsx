@@ -71,6 +71,7 @@ export interface RemoteCommentController {
 
 interface Options {
   key: () => string | undefined
+  replyScope?: () => string | undefined
   comments: () => PRComment[] | undefined
   target?: (comment: PRComment) => PRTarget | undefined
   applySuggestions?: () => boolean
@@ -248,6 +249,7 @@ export function createRemoteCommentController(options: Options): RemoteCommentCo
         worktreeId={target()?.worktreeId}
         prNumber={target()?.prNumber}
         prUrl={target()?.prUrl}
+        reviewScope={options.replyScope?.()}
         applySuggestions={options.applySuggestions?.()}
         comment={comment()}
         resolved={props.item.pending()?.resolved ?? comment().resolved}

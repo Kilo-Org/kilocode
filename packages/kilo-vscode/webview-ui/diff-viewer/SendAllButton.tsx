@@ -12,6 +12,7 @@ interface Props {
   /** PR number when a publishable PR is available. */
   githubNumber?: number
   pending: boolean
+  editing?: boolean
   onSendChat: () => void
   onSendGithub: () => void
   keybind: string
@@ -38,7 +39,7 @@ export const SendAllButton: Component<Props> = (props) => {
         data-action="send-all-chat"
         variant="primary"
         size="small"
-        disabled={props.pending}
+        disabled={props.pending || props.editing}
         onClick={props.onSendChat}
       >
         {chatLabel()}
@@ -54,7 +55,7 @@ export const SendAllButton: Component<Props> = (props) => {
             data-action="send-all-github"
             variant="secondary"
             size="small"
-            disabled={props.pending || props.githubCount === 0}
+            disabled={props.pending || props.editing || props.githubCount === 0}
             aria-busy={props.pending}
             onClick={props.onSendGithub}
           >

@@ -3,6 +3,8 @@
 // second click and made Tab skip the field. These assertions pin the v1 placement and the field's own focus.
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
+import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { dict } from "@kilocode/kilo-i18n/en"
 
 const window = new Window({ url: "http://localhost" })
 // The webview message guard compares the event origin with the window origin, and happy-dom's Window does not
@@ -39,9 +41,12 @@ Object.assign(globalThis, {
   cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
   getComputedStyle: window.getComputedStyle.bind(window),
 })
+const writes: unknown[] = []
 Object.assign(globalThis, {
   acquireVsCodeApi: () => ({
-    postMessage: () => undefined,
+    postMessage: (message: { type: string }) => {
+      if (message.type === "configWrite") writes.push(message)
+    },
     getState: () => undefined,
     setState: () => undefined,
   }),
@@ -55,6 +60,10 @@ const { LanguageProvider } = await import("../../webview-ui/src/context/language
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
 const { SettingsConfigProvider } = await import("../../webview-ui/src/v2/settings-config")
 const { default: Settings } = await import("../../webview-ui/src/components/settings/Settings")
+const { events } = await import("../../webview-ui/src/v2/events")
+const { post } = await import("../../webview-ui/src/utils/webview-message")
+const event = events()
+let policy = Promise.withResolvers<KiloGatewayRpc.SessionSyncPolicy>()
 
 // The data layer the settings shell reads: the config resource and the connection status. The active tab is About,
 // which only reads the connection and the versions, so the rest of the settings handle stays empty.
@@ -65,8 +74,19 @@ const scope = {
   version: "0.0.0",
   extensionVersion: "0.0.0",
   open: () => undefined,
-  api: { rpc: () => ({ settings: async () => ({ enabled: true, source: "default" }) }) },
-  data: { location: { config: { list: () => [], sync: async () => undefined } }, on: () => () => {} },
+  api: {
+    rpc: () => ({
+      settings: async () => ({ enabled: true, source: "default" }),
+      sessionSyncPolicy: () => policy.promise,
+    }),
+  },
+  data: {
+    location: {
+      default: () => ({ directory: "/canonical/settings" }),
+      config: { list: () => [], sync: async () => undefined },
+    },
+    on: event.on,
+  },
 } as never
 
 const settings = {
@@ -94,6 +114,12 @@ const dispose = render(
   ),
   root,
 )
+
+if (process.argv[2] === "policy-on" || process.argv[2] === "policy-off") {
+  await sessionSync(process.argv[2] === "policy-on")
+  await cleanup()
+  process.exit(0)
+}
 
 const input = root.querySelector<HTMLInputElement>('[data-component="settings-search"] input')!
 const box = root.querySelector<HTMLElement>('[data-slot="settings-search-box"]')!
@@ -145,7 +171,7 @@ assert.equal(document.activeElement, input, "the clear button returns focus to t
 
 // Tab moves on from the field to the next stop of the rail. happy-dom does not run sequential focus navigation, so
 // this walks the tabbable elements in document order: the header actions, the field, then the selected tab.
-const tabbable = [...root.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]')].filter(
+const tabbable = [...root.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], [tabindex]")].filter(
   (element) => element.tabIndex >= 0 && !element.hasAttribute("disabled"),
 )
 const index = tabbable.indexOf(input)
@@ -156,7 +182,74 @@ assert.equal(tabbable[index + 1], trigger, "Tab leaves the field for the selecte
 const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
 input.dispatchEvent(tab)
 assert.equal(tab.defaultPrevented, false, "the search does not swallow Tab")
+// Exercise the real About card with the host's saved global preference and delayed reads from the Gateway.
+async function sessionSync(enabled: boolean) {
+  await wait(0)
+  post(
+    {
+      type: "configLoaded",
+      global: { path: "/settings/kilo2.json", text: JSON.stringify({ session_sync: enabled }) },
+      project: { path: "/project/kilo2.json", text: "{}" },
+      sessionSync: enabled,
+    },
+    window,
+  )
+  const description = () => root.querySelector("#session-sync-description")?.textContent
+  const toggle = root.querySelector<HTMLInputElement>('[role="switch"][aria-describedby="session-sync-description"]')!
+  const personal =
+    dict[enabled ? "settings.aboutKiloCode.sessionSync.description" : "settings.aboutKiloCode.sessionSync.off"]
+  assert.equal(description(), personal)
+  const acme = { organizationID: "acme", organizationName: "Acme", denied: true }
+  policy.resolve(acme)
+  await policy.promise
+  assert.equal(
+    description(),
+    "Sync is off for Acme. Your organization doesn’t allow local sessions to sync to Kilo Cloud.",
+  )
+  assert.ok(root.querySelector(".session-sync-policy-notice"))
+  assert.match(toggle.labels?.[0]?.textContent ?? "", /Your preference/)
+  assert.equal(toggle.checked, enabled)
+  assert.equal(toggle.disabled, false)
 
-dispose()
-root.remove()
-await window.happyDOM.close()
+  function switchOrganization(organizationID: string | null) {
+    policy = Promise.withResolvers<KiloGatewayRpc.SessionSyncPolicy>()
+    event.emit({ type: "rpc.kilocode.gateway.organization", data: { organizationID } } as never)
+    assert.equal(description(), personal)
+    return policy
+  }
+  const old = switchOrganization("acme")
+  switchOrganization("other").resolve({ organizationID: "other", denied: false })
+  await policy.promise
+  old.resolve(acme)
+  await old.promise
+  assert.equal(description(), personal, "a late denial cannot replace the new organization's status")
+  switchOrganization("unnamed").resolve({ organizationID: "unnamed", denied: true })
+  await policy.promise
+  assert.equal(description(), "Your organization doesn’t allow local sessions to sync to Kilo Cloud.")
+  switchOrganization("unavailable").reject(new Error("network unavailable"))
+  await policy.promise.catch(() => {})
+  assert.equal(description(), personal)
+  switchOrganization("acme").resolve(acme)
+  await policy.promise
+  switchOrganization(null).resolve(null)
+  await policy.promise
+  assert.equal(description(), personal, "Personal has no organization restriction")
+  switchOrganization("acme").resolve(acme)
+  await policy.promise
+  policy = Promise.withResolvers<KiloGatewayRpc.SessionSyncPolicy>()
+  event.emit({ type: "provider.updated", location: { directory: "/canonical/settings" }, data: {} } as never)
+  assert.equal(description(), personal, "sign-out on the canonical path immediately clears the old policy")
+  policy.resolve(null)
+  await policy.promise
+  assert.equal(toggle.checked, enabled)
+  assert.equal(toggle.disabled, false)
+  assert.deepEqual(writes, [], "policy reads never edit the personal preference")
+}
+
+await cleanup()
+
+async function cleanup() {
+  dispose()
+  root.remove()
+  await window.happyDOM.close()
+}

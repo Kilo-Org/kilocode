@@ -192,7 +192,7 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
     transport(async (request) => {
       if (request.url === issuer + "/device_authorization") {
         const form = new URLSearchParams(await request.text())
-        expect(form.get("scope")).toBe(`${policyScope} kilo-api:profile.read`)
+        expect(form.get("scope")).toBe(`${policyScope} kilo-api:profile.read kilo-api:organizations.read`)
         expect(form.get("org")).toBe(org)
         return Response.json({
           device_code: "fixture-device-code",
@@ -205,7 +205,7 @@ test("acquirePolicy falls back to the device flow when the loopback browser cann
       expect(request.url).toBe(issuer + "/token")
       const fields = new URLSearchParams(await request.text())
       expect(fields.get("grant_type")).toBe("urn:ietf:params:oauth:grant-type:device_code")
-      // The device fallback redeems the initial access token for policyScope alone (the grant retains both scopes).
+      // The grant retains the consented scopes, but the initial access token is only for permission policy.
       expect(fields.get("scope")).toBe(policyScope)
       return scopedToken({ scope: policyScope, org, sid: primary.sid, sub: primary.sub, refresh: primaryGrant.refresh })
     }),

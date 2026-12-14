@@ -99,16 +99,8 @@ import { createWorktreeActivity } from "./project/session-busy"
 import { switchProject } from "./project/switch"
 import { createProjectStateHandlers } from "./project/state-handlers"
 import { ownsParent as ownsParentSession, isCurrent } from "./project/message-ownership"
-import { routeReview } from "./project/review-routing"
-import {
-  reviewComments as readReviewComments,
-  reviewOpen as isReviewOpen,
-  createReviewComments,
-  createReviewState,
-  pruneReviewState,
-  setReviewComments,
-  setReviewOpen,
-} from "./project/review-state"
+import { appendReviewToPrompt, routeReview } from "./project/review-routing"
+import { reviewOpen as isReviewOpen, pruneReviewState, setReviewOpen } from "./project/review-state"
 import { applyRunStatus } from "./project/run-status"
 import { defaultBase as projectDefaultBase } from "./project/default-base"
 import { createModeRouter } from "./mode-router"
@@ -161,16 +153,13 @@ import { createApplyToLocal } from "./apply-to-local"
 import { applyTabOrder } from "./tab-order"
 import { createWorktreeDiffs, diffDataKey, wireDiffId } from "./worktree-diffs"
 import { createReviewComposers } from "./review-composers"
-import type { ReviewComment } from "../diff-viewer/review-comments"
 import type { PRComment } from "./pr/pr-types"
 import {
   APPEND_REVIEW_COMMENTS,
-  takeReviewCommentsForPromptBatch,
   type AppendReviewCommentsDetail,
 } from "../diff-viewer/review-annotations"
 import { ReviewCommentActionsContext, type ReviewCommentActions } from "../src/components/chat/review-actions"
 import { openPRComment } from "../src/utils/pr-review"
-import { formatReviewCommentsMarkdown, type ReviewCommentEntry } from "../../src/shared/review-comments"
 import { injectedMetadata } from "../../src/shared/injected-prompt"
 import { createMarkdownRender } from "./review-preferences"
 import { buildShortcutCategories } from "./shortcuts"
@@ -389,7 +378,7 @@ const AgentManagerContent: Component = () => {
     if (!pr) return undefined
     return { pr, selected, wt: worktrees().find((item) => item.id === selected) }
   })
-  const diffs = createWorktreeDiffs(vscode, activeProjectId)
+  const diffs = createWorktreeDiffs(vscode, currentProjectId)
   const diffDatas = diffs.diffDatas
   const diffLoading = diffs.diffLoading
   const setDiffLoading = diffs.setDiffLoading
@@ -401,23 +390,21 @@ const AgentManagerContent: Component = () => {
     setReviewActive(false)
     panels.open(SidePanel.Terminal)
   }
-  const composers = createReviewComposers(activeProjectId)
+  const workspace = (window as { KILO_AGENT_MANAGER_WORKSPACE?: string }).KILO_AGENT_MANAGER_WORKSPACE ?? ""
+  const composers = createReviewComposers(currentProjectId, workspace)
+  const resetReviewSource = (ctx: string, project = currentProjectId()) => {
+    composers.resetSource(ctx, project)
+    diffs.drop(diffDataKey(project, `${ctx}#branch`))
+  }
   createEffect(
     on(projectList, (next, previous) => {
       const ids = new Set(next.map((project) => project.id))
       previous
         ?.filter((project) => !ids.has(project.id))
-        .forEach((project) => {
-          composers.clearProject(project.id)
-          documentInspector.clearProject(project.id)
-        })
+        .forEach((project) => documentInspector.clearProject(project.id))
     }),
   )
-  const reviewState = createReviewState()
-  const reviewOpenByContext = reviewState.open
-  const setReviewOpenByContext = reviewState.setOpen
-  const reviewCommentsByContext = reviewState.comments
-  const setReviewCommentsByContext = reviewState.setComments
+  const [reviewOpenByContext, setReviewOpenByContext] = createSignal<Record<string, boolean>>({})
   const setSharedDiffStyle = (style: "unified" | "split") => {
     if (diffStyle() === style) return
     setDiffStyle(style)
@@ -772,17 +759,12 @@ const AgentManagerContent: Component = () => {
     })
   })
   createEffect(() => {
+    if (!worktreesLoaded()) return
     const ids = new Set(worktrees().map((wt) => wt.id))
-    composers.prune(ids)
     const selected = selection()
     documentInspector.prune(currentProjectId() ?? "single", new Set([...ids, "local", ...(selected ? [selected] : [])]))
     untrack(() => diffs.prune(ids))
     setReviewOpenByContext((prev) => {
-      const next = pruneReviewState(prev, currentProjectId() ?? "single", ids)
-      if (Object.keys(next).length === Object.keys(prev).length) return prev
-      return next
-    })
-    setReviewCommentsByContext((prev) => {
       const next = pruneReviewState(prev, currentProjectId() ?? "single", ids)
       if (Object.keys(next).length === Object.keys(prev).length) return prev
       return next
@@ -1197,16 +1179,6 @@ const AgentManagerContent: Component = () => {
   let promptReviewAppend: ReviewAppendHandler | undefined
   // The same composer's browser reference list; an element picked in the browser panel joins it.
   let promptReference: ReferenceHandler | undefined
-  const appendToPrompt = (text: string, autoSend: boolean) => {
-    promptAppend?.(text, autoSend)
-    requestChatFocus(true)
-  }
-  const appendCommentsToPrompt = (comments: ReviewCommentEntry[], autoSend: boolean) => {
-    // A composer without review-comment support still gets the batch as markdown text.
-    if (promptReviewAppend) promptReviewAppend(comments, autoSend)
-    else appendToPrompt(formatReviewCommentsMarkdown(comments), autoSend)
-    requestChatFocus(true)
-  }
   // Review comment rows open files and PR threads through the surface that owns those panels.
   const reviewCommentActions: ReviewCommentActions = {
     showInDiff: (comment, sessionID) => openPRComment(comment, sessionID ?? sessions.currentSessionID()),
@@ -1740,9 +1712,9 @@ const AgentManagerContent: Component = () => {
     session: activeDiffSession,
     panelOpen: diffOpen,
     reviewActive,
-    composers,
+    resetSource: resetReviewSource,
     vscode,
-    project: activeProjectId,
+    project: currentProjectId,
   })
   const diffScopeId = review.id
   const openTurnChanges = (sessionID: string, turnID: string) => {
@@ -1752,7 +1724,10 @@ const AgentManagerContent: Component = () => {
     review.openTurn(turnID)
     panels.open(SidePanel.Diff)
   }
-  const reviewSelection = createReviewComments(reviewCommentsByContext, setReviewCommentsByContext, currentProjectId, diffScopeId)
+  const reviewSourceKey = createMemo(() => {
+    const id = diffScopeId()
+    return id && diffDataKey(currentProjectId(), id)
+  })
   const frozenDiffControls = (active: () => boolean) => {
     const controls = freezeValue(active, review.controls)
     return <DiffScopeControls {...controls()} compact />
@@ -1760,7 +1735,7 @@ const AgentManagerContent: Component = () => {
   const diffScopeControls = (compact: boolean) => <DiffScopeControls {...review.controls()} compact={compact} />
   const remote = createPRReview({
     context: diffCtx,
-    project: activeProjectId,
+    project: currentProjectId,
     current: () => sessions.currentSessionID() ?? activePendingId(),
     sessions: sessions.sessions,
     managed: managedSessions,
@@ -1775,7 +1750,7 @@ const AgentManagerContent: Component = () => {
   const prDiffComments = createPRDiffCommentState({
     post: to,
     onMessage: onHostMessage,
-    project: activeProjectId,
+    project: currentProjectId,
     statuses: prStatuses,
   })
   createEffect(() => {
@@ -1789,14 +1764,14 @@ const AgentManagerContent: Component = () => {
     const id = review.id()
     if ((panelOpen || active) && id) {
       untrack(() => diffs.retain(id))
-      to({ type: "agentManager.startDiffWatch", projectId: activeProjectId(), ...wireDiffId(id) })
+      to({ type: "agentManager.startDiffWatch", projectId: currentProjectId(), ...wireDiffId(id) })
       return
     }
     setDiffLoading(false)
-    to({ type: "agentManager.stopDiffWatch", projectId: activeProjectId() })
+    to({ type: "agentManager.stopDiffWatch", projectId: currentProjectId() })
   })
   onCleanup(() => {
-    if (diffOpen() || reviewActive()) to({ type: "agentManager.stopDiffWatch", projectId: activeProjectId() })
+    if (diffOpen() || reviewActive()) to({ type: "agentManager.stopDiffWatch", projectId: currentProjectId() })
   })
   const openReviewTab = () => {
     const sel = selection()
@@ -1813,14 +1788,14 @@ const AgentManagerContent: Component = () => {
     if (focus) tabFocus.restore()
   }
   const reviewDiffs = createMemo(() => {
-    const key = diffScopeId()
+    const key = reviewSourceKey()
     if (!key) return []
-    return diffDatas()[diffDataKey(activeProjectId(), key)] ?? []
+    return diffDatas()[key] ?? []
   })
   const diffNotice = createMemo(() => {
-    const key = diffScopeId()
+    const key = reviewSourceKey()
     if (!key) return undefined
-    return diffNotices()[diffDataKey(activeProjectId(), key)]
+    return diffNotices()[key]
   })
   const requestDiffFile = (file: string) => {
     const id = diffScopeId()
@@ -1829,7 +1804,7 @@ const AgentManagerContent: Component = () => {
   }
   const diffFileLoadingForCurrent = createMemo(() => diffs.diffFileLoadingFor(diffScopeId))
   const diffLoadingForCurrent = createMemo(() => diffs.diffLoadingFor(diffScopeId))
-  const revertCtl = createRevertFile(diffScopeId, diffCtx, () => review.scope(), vscode, showToast, t, activeProjectId, (key, file) => composers.get(key).release(file))
+  const revertCtl = createRevertFile(diffScopeId, diffCtx, review.scope, vscode, showToast, t, currentProjectId, composers.release)
   createEffect(() => diffOpen() && setDiffMounted(true))
   const handleShowKeyboardShortcuts = () => {
     const categories = buildShortcutCategories(kb(), t)
@@ -2205,9 +2180,7 @@ const AgentManagerContent: Component = () => {
 
     const reviewCommentsEvent = (event: Event) => {
       const detail = (event as CustomEvent<AppendReviewCommentsDetail>).detail
-      const comments = takeReviewCommentsForPromptBatch(detail)
-      if (!comments) return
-      appendCommentsToPrompt(comments, detail.autoSend)
+      if (appendReviewToPrompt(detail, promptReviewAppend, promptAppend)) requestChatFocus(true)
     }
     window.addEventListener(APPEND_REVIEW_COMMENTS, reviewCommentsEvent)
     // These host messages are shared with the sidebar protocol, not the Agent Manager message union.
@@ -2314,7 +2287,7 @@ const AgentManagerContent: Component = () => {
         onCreate={(projectId) => createWorktreeNow(undefined, projectId)}
         onSelect={activateSelection}
         onOpenComments={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
-        resetReview={composers.resetSource}
+        resetReview={resetReviewSource}
         onOpenPR={(projectId, worktreeId) => comments.open({ projectId, worktreeId })}
         bindings={kb()}
         t={t}
@@ -2507,16 +2480,12 @@ const AgentManagerContent: Component = () => {
           <DiffPanelCache
             current={diffScopeId}
             context={diffCtx}
-            project={activeProjectId}
+            project={currentProjectId}
             active={() => diffOpen() && !history() && !reviewActive()}
             data={diffDatas}
             loading={(key) => diffs.diffLoadingFor(() => key)}
             loadingFiles={(key) => diffs.diffFileLoadingFor(() => key)}
-            notice={(key) => diffNotices()[diffDataKey(activeProjectId(), key)]}
-            comments={(key) => readReviewComments(reviewCommentsByContext(), currentProjectId() ?? "single", key)}
-            setComments={(key, value) =>
-              setReviewCommentsByContext((prev) => setReviewComments(prev, currentProjectId() ?? "single", key, value))
-            }
+            notice={(key) => diffNotices()[diffDataKey(currentProjectId(), key)]}
             remoteComments={remote.comments}
             remoteTarget={remote.target}
             prTarget={prDiffComments.target}
@@ -2524,7 +2493,7 @@ const AgentManagerContent: Component = () => {
             prLoading={prDiffComments.loading}
             prError={prDiffComments.error}
             focusedComment={remote.focus}
-            composer={composers.get}
+            review={composers.mount}
             lead={frozenDiffControls}
             canRevert={scopeCapabilities(review.scope()).revert}
             diffStyle={diffStyle()}
@@ -2543,7 +2512,6 @@ const AgentManagerContent: Component = () => {
             revertingFiles={revertCtl.revertingFor}
             activeTerminalId={terms.activeId()}
             contexts={() => new Set(worktrees().map((wt) => wt.id))}
-            onEvict={(key) => composers.drop(key)}
           />
           <Show when={sidePanel() === SidePanel.PR && activePR()}>
             <PRPanelHost
@@ -2616,16 +2584,17 @@ const AgentManagerContent: Component = () => {
     </Show>
   )
 
-  const renderReview = () => (
-    <Show when={reviewOpen()}>
+  const renderReviewSource = (key: string) => {
+    const source = composers.mount(key)
+    return (
       <div class="am-review-host" style={{ display: reviewActive() && !terms.activeId() ? undefined : "none" }}>
         <FullScreenDiffView
           diffs={reviewDiffs()}
           loading={diffLoadingForCurrent()}
           loadingFiles={diffFileLoadingForCurrent()}
           sessionId={activeDiffSession()}
-          sessionKey={`${activeProjectId() ?? "single"}\0${diffScopeId() ?? ""}`}
-          projectId={activeProjectId()}
+          sessionKey={key}
+          projectId={currentProjectId()}
           worktreeId={diffCtx()}
           prTarget={prDiffComments.target(diffCtx())}
           prSnapshot={prDiffComments.snapshot(diffCtx())}
@@ -2635,12 +2604,11 @@ const AgentManagerContent: Component = () => {
           lead={diffScopeControls(false)}
           canRevert={scopeCapabilities(review.scope()).revert}
           canComment={scopeCapabilities(review.scope()).comments}
-          comments={reviewSelection.comments()}
+          canPublish={reviewSourceKey() === key}
+          source={source}
           remoteComments={remote.comments()}
           remoteTarget={(comment: PRComment) => remote.target(diffCtx(), comment)}
           focusedComment={reviewActive() ? remote.focus(diffScopeId()) : undefined}
-          onCommentsChange={reviewSelection.set}
-          composer={composers.get(`${activeProjectId() ?? "single"}\0${diffScopeId() ?? ""}`)}
           onSendAll={closeReviewTab}
           diffStyle={diffStyle()}
           onDiffStyleChange={setSharedDiffStyle}
@@ -2658,7 +2626,10 @@ const AgentManagerContent: Component = () => {
           onClose={() => closeReviewTab()}
         />
       </div>
-    </Show>
+    )
+  }
+  const renderReview = () => (
+    <Show when={reviewOpen() && reviewSourceKey()} keyed>{renderReviewSource}</Show>
   )
 
   const renderDetail = () => (

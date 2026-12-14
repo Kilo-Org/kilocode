@@ -8,6 +8,7 @@ export function PRCommentBody(props: {
   target?: PRTarget
   suggestion?: boolean
   published?: PRTarget
+  draftKey?: (action: "edit", id: string) => string
 }) {
   return (
     <Show
@@ -25,6 +26,7 @@ export function PRCommentBody(props: {
     >
       <PRCommentForm
         action="edit"
+        draftKey={props.draftKey?.("edit", props.comment.id!)}
         {...props.target!}
         commentId={props.comment.id!}
         body={props.comment.body}

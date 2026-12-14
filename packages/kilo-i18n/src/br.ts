@@ -2,9 +2,14 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sincronizar sessões com o Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Faça backup das suas conversas, veja-as no celular ou continue com o Cloud Agent. Com o controle Remote ativado, você também pode interagir com uma sessão em andamento no computador pelo celular ou navegador.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Sua preferência",
   "settings.aboutKiloCode.sessionSync.off":
     "Novas sessões e alterações neste dispositivo não serão sincronizadas com o Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Indisponível",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "A sincronização está desativada para {{organization}}. Sua organização não permite sincronizar sessões locais com o Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Sua organização não permite sincronizar sessões locais com o Kilo Cloud.",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Para mais estatísticas de uso, utilize ",
