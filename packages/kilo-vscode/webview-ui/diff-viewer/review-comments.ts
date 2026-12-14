@@ -57,6 +57,13 @@ export function hasReviewRange(diff: WorktreeFileDiff, side: ReviewComment["side
   return to <= lineCount(side === "deletions" ? diff.before : diff.after)
 }
 
+export function reviewSelectionText(diff: WorktreeFileDiff, side: ReviewComment["side"], start: number, end: number) {
+  const patch = diff.patch
+    ? parsePatch(diff.patch, undefined, { side: side === "deletions" ? "LEFT" : "RIGHT", start, end })
+    : undefined
+  return patch?.source ?? extractLines(side === "deletions" ? diff.before : diff.after, start, end)
+}
+
 export function sanitizeReviewComments(comments: ReviewComment[], diffs: WorktreeFileDiff[]): ReviewComment[] {
   const map = new Map(diffs.map((diff) => [diff.file, diff]))
   return comments.filter((comment) => {

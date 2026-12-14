@@ -9,16 +9,12 @@ import { useLanguage } from "../src/context/language"
 import { getVSCodeAPI, useVSCode } from "../src/context/vscode"
 import type { WebviewMessage } from "../src/types/messages"
 import type { PRComment } from "../agent-manager/pr/pr-types"
-import { createDiffCommentForms } from "../agent-manager/pr/diff-comment-forms"
-import {
-  APPEND_REVIEW_COMMENTS,
-  type AppendReviewCommentsDetail,
-} from "./review-annotations"
+import { APPEND_REVIEW_COMMENTS, type AppendReviewCommentsDetail } from "./review-annotations"
 import type { BranchInfo, DiffViewerNotice, WorktreeFileDiff } from "../src/types/messages/agent-manager"
 import type { DiffSourceCapabilities, DiffSourceDescriptor } from "../../src/diff/sources/types"
 import type { PRTarget } from "../../src/shared/pr-comment-actions"
 import { createPRFiles, samePR } from "./pr-files"
-import type { ReviewComment } from "./review-comments"
+import { createReviewSources, viewerReviewKey } from "./review-storage"
 import { DiffPickerHeader } from "./DiffPickerHeader"
 import { BaseBranchPicker } from "./BaseBranchPicker"
 
@@ -34,7 +30,7 @@ export const DiffViewerApp: Component = () => {
   const { t } = useLanguage()
   const [diffs, setDiffs] = createSignal<WorktreeFileDiff[]>([])
   const [loading, setLoading] = createSignal(true)
-  const [comments, setComments] = createSignal<ReviewComment[]>([])
+  const reviews = createReviewSources()
   const [context, setContext] = createSignal("")
   const [remote, setRemote] = createSignal<PRComment[]>([])
   const [target, setTarget] = createSignal<PRTarget>()
@@ -58,7 +54,7 @@ export const DiffViewerApp: Component = () => {
   const [isAuto, setIsAuto] = createSignal(true)
   const [currentBranch, setCurrentBranch] = createSignal<string | undefined>(undefined)
   const [branchesLoading, setBranchesLoading] = createSignal(false)
-  const [prMode, setPRMode] = createSignal(false)
+  const [selectedPR, setSelectedPR] = createSignal(vscode.getState<{ diffViewerPR?: string }>()?.diffViewerPR)
   const pr = createPRFiles({ post, failed: () => t("diffViewer.comment.loadFailed") })
   const prSnapshot = pr.snapshot
   const prLoading = pr.loading
@@ -68,24 +64,21 @@ export const DiffViewerApp: Component = () => {
     const snapshot = prSnapshot()
     return snapshot ? createPRDiffs(snapshot) : []
   })
-  const activeDiffs = () => (prMode() ? prDiffs() : diffs())
-  const activeLoading = () => (prMode() ? prLoading() : loading())
-  const noLoadingFiles = new Set<string>()
-  const activeLoadingFiles = () => (prMode() ? noLoadingFiles : loadingFiles())
-  const forms = createDiffCommentForms({
-    target,
-    snapshot: prSnapshot,
-    diffs: activeDiffs,
-    worktree: () => "diff",
-    canPublish: () => prMode(),
-  })
-
   const isWorkspaceSource = () => {
     const id = currentSourceId()
     if (!id) return false
     const desc = availableSources().find((d) => d.id === id)
     return desc?.type === "workspace"
   }
+  const prKey = createMemo(() =>
+    isWorkspaceSource() && target() ? viewerReviewKey(context(), currentSourceId(), target()) : undefined,
+  )
+  const prMode = () => !!prKey() && selectedPR() === prKey()
+  const reviewKey = createMemo(() => viewerReviewKey(context(), currentSourceId(), prMode() ? target() : undefined))
+  const activeDiffs = () => (prMode() ? prDiffs() : diffs())
+  const activeLoading = () => (prMode() ? prLoading() : loading())
+  const noLoadingFiles = new Set<string>()
+  const activeLoadingFiles = () => (prMode() ? noLoadingFiles : loadingFiles())
 
   const markReverting = (file: string, active: boolean) => {
     setReverting((prev) => {
@@ -121,24 +114,11 @@ export const DiffViewerApp: Component = () => {
     }
   }
 
-  // Clear all PR-specific state so a new source, target, or request starts clean.
-  const resetPR = () => {
-    pr.reset()
-    setPRMode(false)
-  }
-
-  const requestPRFiles = (next: PRTarget | undefined) => {
-    if (!next) return resetPR()
-    pr.request(next)
-  }
-
   const togglePRMode = () => {
-    if (!prSnapshot()) {
-      requestPRFiles(target())
-      return
-    }
-    setComments([])
-    setPRMode((value) => !value)
+    if (!prMode() && !prSnapshot()) pr.request(target())
+    const next = prMode() ? undefined : prKey()
+    setSelectedPR(next)
+    vscode.setState({ ...vscode.getState<Record<string, unknown>>(), diffViewerPR: next })
   }
 
   const resetContext = (key: string) => {
@@ -146,7 +126,8 @@ export const DiffViewerApp: Component = () => {
     batch(() => {
       setContext(key)
       setDiffs([])
-      setComments([])
+      setCurrentSourceId(undefined)
+      setAvailableSources([])
       setRemote([])
       setTarget(undefined)
       setThreads([])
@@ -160,25 +141,19 @@ export const DiffViewerApp: Component = () => {
       setCurrentBase(undefined)
       setCurrentBranch(undefined)
       setIsAuto(true)
-      resetPR()
+      pr.reset()
     })
   }
 
   const applyPRComments = (msg: DiffViewerMessage) => {
-    // Only clear local comments when the PR identity changes. Ref-only refreshes (a push or rebase) must keep
-    // unsent comments.
     const changed = !samePR(target(), msg.target as PRTarget | undefined)
     batch(() => {
       setRemote((msg.comments as PRComment[]) ?? [])
       setTarget(msg.target as PRTarget | undefined)
       setThreads((msg.threads as string[]) ?? [])
-      if (changed) {
-        setComments([])
-        setDiffStyle(savedDiffStyle() ?? "unified")
-        setPRMode(false)
-      }
+      if (changed) setDiffStyle(savedDiffStyle() ?? "unified")
+      pr.request(msg.target as PRTarget | undefined)
     })
-    requestPRFiles(msg.target as PRTarget | undefined)
   }
 
   const handlers: Record<string, (msg: DiffViewerMessage) => void> = {
@@ -245,12 +220,10 @@ export const DiffViewerApp: Component = () => {
   createEffect(
     on(currentSourceId, (id, prev) => {
       if (prev === undefined || id === prev) return
-      setComments([])
       setDiffStyle(savedDiffStyle() ?? "unified")
       setReverting(new Set<string>())
       setNotice(undefined)
       pr.clearError()
-      setPRMode(false)
     }),
   )
 
@@ -336,13 +309,23 @@ export const DiffViewerApp: Component = () => {
           }
         />
       </Show>
+      <Show keyed when={reviewKey()}>
+        {renderReview}
+      </Show>
+    </div>
+  )
+
+  function renderReview(key: string) {
+    const source = reviews.mount(key)
+    return (
       <FullScreenDiffView
         diffs={activeDiffs()}
         loading={activeLoading()}
         loadingFiles={activeLoadingFiles()}
         notice={notice()}
         onRequestDiff={prMode() ? undefined : requestDiffFile}
-        sessionKey={`${context()}\0${currentSourceId() ?? "local"}\0${prMode() ? "pr" : "local"}`}
+        sessionKey={key}
+        replyScope={context()}
         worktreeId="diff"
         projectId={isWorkspaceSource() ? target()?.projectId : undefined}
         prTarget={isWorkspaceSource() ? target() : undefined}
@@ -353,11 +336,9 @@ export const DiffViewerApp: Component = () => {
         remoteTarget={(comment) => (threads().includes(comment.threadId) ? target() : undefined)}
         applySuggestions={false}
         focusedComment={focus()}
-        comments={comments()}
-        onCommentsChange={setComments}
+        source={source}
         onSendAll={() => {}}
-        commentForm={forms.mount}
-        commentsGithub={forms.github}
+        canPublish={reviewKey() === key && prMode()}
         diffStyle={diffStyle()}
         onDiffStyleChange={(style) => {
           setDiffStyle(style)
@@ -384,6 +365,6 @@ export const DiffViewerApp: Component = () => {
           post({ type: "diffViewer.close" })
         }}
       />
-    </div>
-  )
+    )
+  }
 }

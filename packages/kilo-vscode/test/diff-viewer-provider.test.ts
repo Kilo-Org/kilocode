@@ -29,7 +29,7 @@ const server = { get: async () => ({ url: "http://127.0.0.1:1", authorization: "
 // The provider's own message entry point and outgoing post, reached without a real webview panel.
 type Internals = { onMessage(msg: Record<string, unknown>): boolean; post?: (message: unknown) => void }
 
-function harness() {
+function harness(sources = catalog) {
   const contexts: PanelContext[] = []
   const sent: Array<[ReviewCommentEntry[], boolean]> = []
   const provider = new DiffViewerProvider(
@@ -37,7 +37,7 @@ function harness() {
       context,
       server,
       directory: "/repo",
-      catalog,
+      catalog: sources,
       onComments: (comments, autoSend) => sent.push([comments, autoSend]),
     },
     {
@@ -107,6 +107,29 @@ describe("DiffViewerProvider restore", () => {
     const panel = fakePanel()
     h.provider.deserializePanel(panel as unknown as vscode.WebviewPanel, { sidebarSide: "left" })
     expect(panel.disposed).toBe(true)
+  })
+
+  it("restores the selected source and base rather than the original default", async () => {
+    const descriptor = { id: "staged", capabilities: {} }
+    const h = harness({
+      ...catalog,
+      listAvailable: () => [descriptor],
+      build: () => ({ descriptor, fetch: async () => ({ diffs: [], stopPolling: true }) }),
+    } as unknown as DiffSourceCatalog)
+    const panel = fakePanel()
+    h.provider.deserializePanel(panel as unknown as vscode.WebviewPanel, {
+      diffViewer: { initialSourceId: "workspace" },
+    })
+    h.internals.onMessage({ type: "selectSource", id: "staged" })
+    h.internals.onMessage({ type: "diffViewer.setBaseBranch", branch: "release" })
+    await tick()
+
+    const pushed = panel.posts.filter((message) => message.type === "diffViewer.context")
+    expect(restoredContext({ diffViewer: pushed.at(-1)?.restore })).toMatchObject({
+      initialSourceId: "staged",
+      baseBranchOverride: "release",
+    })
+    h.provider.dispose()
   })
 
   it("keeps the panel that is already open in this window", () => {

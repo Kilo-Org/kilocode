@@ -49,6 +49,53 @@ const { renderTab } = await import("../../webview-ui/agent-manager/tab-rendering
 const { createTerminalState } = await import("../../webview-ui/agent-manager/terminal/state")
 
 const terms = createTerminalState(() => "local")
+const root = document.createElement("div")
+document.body.append(root)
+
+if (process.argv[2] !== "selection") {
+  const { renderSideTerminalLayer } = await import("../../webview-ui/agent-manager/terminal/render")
+  const { dict } = await import("../../webview-ui/agent-manager/i18n/en")
+  // Invalid WASM bytes exercise both the streaming and fallback loaders without network access.
+  Object.assign(window, { KILO_GHOSTTY_WASM_URI: "data:application/wasm;base64,AAAA" })
+  terms.add(null, {
+    id: "terminal:side",
+    title: "Terminal 1",
+    font: { fontFamily: "monospace", fontSize: 12 },
+    placement: "side",
+  })
+  terms.setSideActive("local", "terminal:side")
+  let mounted = false
+  const status = new Promise<string | null>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`No terminal recovery message: ${root.innerHTML}`)), 3000)
+    const observer = new MutationObserver((records) => {
+      // The failed WASM load can remove the host in the same delivery as its insertion.
+      mounted ||= records.some((record) =>
+        Array.from(record.addedNodes).some((node) => node instanceof Element && node.matches(".am-terminal-host")),
+      )
+      const message = root.querySelector('.am-terminal-slot-visible [role="status"]')
+      if (!message) return
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(message.textContent)
+    })
+    observer.observe(root, { subtree: true, childList: true })
+  })
+  const dispose = render(
+    () => (
+      <VSCodeProvider>
+        <LanguageProvider>
+          {renderSideTerminalLayer({ state: terms, contextKey: terms.sideKey, visible: () => true })}
+        </LanguageProvider>
+      </VSCodeProvider>
+    ),
+    root,
+  )
+  assert.equal(await status, dict["agentManager.terminal.errorTitle"])
+  assert.equal(mounted, process.argv[2] === "wasm", "only the WASM failure reaches the terminal host")
+  dispose()
+  process.exit(0)
+}
+
 terms.add(null, {
   id: "terminal:one",
   title: "Terminal",
@@ -89,8 +136,6 @@ const deps = {
   reviewTooltip: "Review",
 } as never
 
-const root = document.createElement("div")
-document.body.append(root)
 render(
   () => (
     <VSCodeProvider>

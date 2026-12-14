@@ -2,9 +2,14 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "مزامنة الجلسات مع Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "احتفظ بنسخة احتياطية من محادثاتك واعرضها على هاتفك أو تابع العمل مع Cloud Agent. عند تفعيل التحكم Remote، يمكنك أيضًا التفاعل مع جلسة جارية على حاسوبك من الهاتف أو المتصفح.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "تفضيلك",
   "settings.aboutKiloCode.sessionSync.off":
     "لن تتم مزامنة الجلسات الجديدة والتحديثات من هذا الجهاز مع Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "غير متوفر",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "المزامنة متوقفة في {{organization}}. لا تسمح مؤسستك بمزامنة الجلسات المحلية مع Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "لا تسمح مؤسستك بمزامنة الجلسات المحلية مع Kilo Cloud.",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "للحصول على المزيد من إحصائيات الاستخدام، استخدم ",

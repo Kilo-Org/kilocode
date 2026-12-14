@@ -1,7 +1,6 @@
 import { useLanguage } from "../src/context/language"
 import { createDiffCommentForms } from "../agent-manager/pr/diff-comment-forms"
 import { createReviewView, type ReviewViewProps } from "./review-controller"
-import type { ReviewComposer } from "./review-annotations"
 import { notice, reviewSendAllKeybind } from "./review-setup"
 import type { WorktreeFileDiff } from "../src/types/messages/agent-manager"
 import type { PRDiffSnapshot, PRTarget } from "../../src/shared/pr-comment-actions"
@@ -17,22 +16,18 @@ interface SurfaceProps extends ReviewViewProps {
 export function createReviewSurface(
   props: SurfaceProps,
   root: () => HTMLDivElement | undefined,
-  overrides?: { diffs?: () => WorktreeFileDiff[]; composer?: () => ReviewComposer },
+  diffs: () => WorktreeFileDiff[] = () => props.diffs,
 ) {
   const { t } = useLanguage()
-  const diffs = overrides?.diffs ?? (() => props.diffs)
   const forms = createDiffCommentForms({
     target: () => props.prTarget,
     snapshot: () => props.prSnapshot,
+    canPublish: () => props.canPublish !== false,
     diffs,
+    hold: props.source.hold,
     worktree: () => props.worktreeId ?? props.sessionId ?? "diff",
   })
-  const view = createReviewView(props, root, {
-    diffs,
-    composer: overrides?.composer,
-    commentForm: props.commentForm ?? forms.mount,
-    commentsGithub: props.commentsGithub ?? forms.github,
-  })
+  const view = createReviewView(props, root, diffs, forms)
   return {
     t,
     noticeText: () => notice(t, props.notice),

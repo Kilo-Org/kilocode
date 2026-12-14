@@ -267,6 +267,7 @@ test(
       uts: { state: "signed_out", version: null },
     })
     expect(await gateway.rpc.models({}, gateway.options)).toEqual([])
+    expect(await gateway.rpc.sessionSyncPolicy({}, gateway.options)).toBeNull()
     await expect(gateway.rpc.profile({}, gateway.options)).rejects.toMatchObject({
       type: "unauthorized",
       message: "Not signed in to the Kilo personal account.",

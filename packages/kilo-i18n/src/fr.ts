@@ -2,9 +2,14 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Synchroniser les sessions avec Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sauvegardez vos conversations, consultez-les sur votre téléphone ou poursuivez-les avec Cloud Agent. Si le contrôle Remote est activé, vous pouvez aussi intervenir dans une session en cours sur votre ordinateur depuis votre téléphone ou votre navigateur.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Votre préférence",
   "settings.aboutKiloCode.sessionSync.off":
     "Les nouvelles sessions et les modifications sur cet appareil ne seront pas synchronisées avec Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Indisponible",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "La synchronisation est désactivée pour {{organization}}. Votre organisation ne permet pas de synchroniser les sessions locales avec Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Votre organisation ne permet pas de synchroniser les sessions locales avec Kilo Cloud.",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Pour plus de statistiques d'utilisation, utilisez ",

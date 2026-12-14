@@ -3045,7 +3045,8 @@ body.am-wt-dragging-active * {
   font-size: var(--font-size-base);
 }
 
-.am-annotation-draft {
+.am-annotation-draft,
+.am-annotation-recovered {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
@@ -3060,6 +3061,10 @@ body.am-wt-dragging-active * {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.am-annotation-recovered > h3 {
+  margin: 0;
 }
 
 .am-annotation-draft[data-mounted] {

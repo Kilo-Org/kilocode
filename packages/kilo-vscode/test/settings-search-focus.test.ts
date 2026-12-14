@@ -9,8 +9,8 @@ import { createSolidPlugin } from "../script/solid-cache"
 const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
-describe("settings search focus", () => {
-  test("the search field keeps the focus at the top of the rail", async () => {
+describe("settings panel", () => {
+  async function run(scenario: string) {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),
@@ -48,10 +48,20 @@ describe("settings search focus", () => {
     const file = path.join(root, `.settings-search-focus-${crypto.randomUUID()}.mjs`)
     await Bun.write(file, result.outputFiles[0]!.contents)
     try {
-      const child = Bun.spawnSync([process.execPath, file], { cwd: webview, stdout: "pipe", stderr: "pipe" })
+      const child = Bun.spawnSync([process.execPath, file, scenario], {
+        cwd: webview,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
       expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
     } finally {
       unlinkSync(file)
     }
-  }, 30_000)
+  }
+  test("the search field keeps the focus at the top of the rail", () => run("focus"), 30_000)
+  test.each(["on", "off"])(
+    "organization changes and sign-out preserve sync %s",
+    (value) => run(`policy-${value}`),
+    30_000,
+  )
 })

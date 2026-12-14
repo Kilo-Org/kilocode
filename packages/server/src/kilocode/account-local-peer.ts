@@ -66,6 +66,7 @@ const LOCAL_ACCOUNT_RPC_METHODS: Record<string, true> = {
   "auth.logout": true,
   "auth.retryLegacyCleanup": true,
   profile: true,
+  sessionSyncPolicy: true,
   balance: true,
   kiloPass: true,
   byok: true,
@@ -88,4 +89,3 @@ const LOCAL_ACCOUNT_RPC_METHODS: Record<string, true> = {
 export function requiresLocalAccountPeer(rpcID: string, method: string): boolean {
   return rpcID === "kilocode.gateway" && LOCAL_ACCOUNT_RPC_METHODS[method] === true
 }
-
