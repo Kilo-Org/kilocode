@@ -35,6 +35,7 @@ import {
   mintManagedGateway,
   orderedManagedMethods,
   personalBlock,
+  registerCatalog,
   snapshotStatus,
   transient,
   type ManagedAccountController,
@@ -344,11 +345,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       return yield* reuseFresh(catalog)
     })
 
-    const discover = yield* Effect.cachedWithTTL(
+    const [discover, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid),
       "1 second",
     )
-
+    const invalidatePeers = yield* registerCatalog(account, invalidate.pipe(Effect.andThen(dropCatalog)))
     // A config change can flip the privacy decision or image generation without changing the account. Reapply those
     // flags to the catalog this owner already has; never fetch here, so the policy path stays free of catalog reads.
     const revalidate = Effect.gen(function* () {
@@ -869,6 +870,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
               ))
             const notifyCommitted = Effect.gen(function* () {
               eligibility = undefined
+              yield* invalidatePeers
               if (emitOrganization) yield* emitOrganization(input.organizationID).pipe(Effect.ignore)
               yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
             })

@@ -1,10 +1,11 @@
 import { describe, expect, setSystemTime } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
+import { accountVersion, lookup } from "@opencode/core/kilocode/managed-gateway-transport"
+import { Model } from "@opencode/core/model"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { Integration } from "@opencode/core/integration"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
 import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
@@ -244,6 +245,42 @@ function withSite<S extends { readonly server: { stop(force?: boolean): unknown 
 }
 
 describe("managed organizations", () => {
+  it.live("the first request in a warm worktree uses the organization selected in another location", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { directory } = yield* site.start
+        const models = yield* Model.Service
+        const ref = Model.Ref.make({ providerID: Provider.ID.make("kilo"), id: Model.ID.make(model.id) })
+        const read = models.get(ref.providerID, ref.id)
+        expect(accountVersion((yield* read)?.settings)).toBe("v-personal")
+        yield* models.available()
+        const catalogLoads = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const before = catalogLoads()
+        yield* site.start.pipe(
+          Effect.tap((other) => Effect.sync(() => expect(other.directory).not.toBe(directory))),
+          Effect.flatMap(({ rpc }) => rpc["organization.set"]({ organizationID: orgB })),
+          Effect.provide(Layer.fresh(PluginTestLayer)),
+        )
+        // Only the switching location loads its initial and selected catalogs. The worktree stays idle.
+        expect(catalogLoads() - before).toBe(2)
+        const prepare = lookup({ directory }, ref.providerID)
+        if (!prepare) throw new Error("Missing worktree transport")
+        // A warm picker hit bypasses explicit discovery in SessionRunnerModel.select.
+        const available = yield* models.available()
+        const selected = available.find((item) => item.providerID === ref.providerID && item.id === ref.id) ?? (yield* read)
+        yield* prepare(
+          { ref, outboundModelID: model.id, accountVersion: accountVersion(selected?.settings) },
+          new Request(`${site.server.url.origin}/api/v1/chat/completions`, {
+            method: "POST",
+            body: JSON.stringify({ model: model.id }),
+          }),
+        )
+        expect(accountVersion(selected?.settings)).toBe(`v-${orgB}`)
+        expect(catalogLoads() - before).toBe(3)
+      }),
+    ),
+  )
+
   it.live("profile and authStatus report the real organizations and selection", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {
