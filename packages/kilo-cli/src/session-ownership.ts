@@ -32,16 +32,20 @@ const make = Effect.gen(function* () {
   const file = main.file
   const atomic = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     db.transaction(() => effect, { behavior: "immediate" }).pipe(retryLockTimeout, Effect.orDie)
+  // Acquire under the writer lock, but reuse the same handle if the boot transaction retries.
+  const allocateOnce = yield* Effect.cached(
+    Effect.acquireRelease(
+      Effect.sync(() => allocate(file)),
+      (owner) => Effect.sync(() => owner.handle.close()),
+    ),
+  )
   const slot = yield* atomic(
     Effect.gen(function* () {
       yield* db.run(`CREATE TABLE IF NOT EXISTS _kilo_session_owner (
           session_id TEXT PRIMARY KEY, slot INTEGER NOT NULL, reserved INTEGER NOT NULL)`)
       yield* db.run(`CREATE TABLE IF NOT EXISTS _kilo_job_owner (
           notification_id TEXT PRIMARY KEY REFERENCES job(notification_id) ON DELETE CASCADE, slot INTEGER NOT NULL)`)
-      const owner = yield* Effect.acquireRelease(
-        Effect.sync(() => allocate(file)),
-        (owner) => Effect.sync(() => owner.handle.close()),
-      )
+      const owner = yield* allocateOnce
       yield* remove(db, owner.slot)
       // This connection's job inserts include foreground-to-background transitions and
       // settlement outbox rows. Tag them atomically, even when their session is idle.
@@ -60,12 +64,23 @@ const make = Effect.gen(function* () {
   })
   // A local wake racing the startup snapshot must wait for accounting and tool repair.
   const gate = yield* Semaphore.make(1)
+  // Exhausted, cancelled and intentionally parked children never enter the coordinator.
+  // Retry abandoned cleanup at the next sweep or admission before adopting a reservation.
+  const cleanup = (id?: Session.ID) =>
+    db.run(sql`DELETE FROM _kilo_session_owner WHERE slot = ${slot}
+    ${id ? sql`AND session_id = ${id}` : sql`AND reserved = 1`}
+    AND (reserved = 0 OR (
+      NOT EXISTS (SELECT 1 FROM session_v2 WHERE id = _kilo_session_owner.session_id AND time_suspended IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM job WHERE child_session_id = _kilo_session_owner.session_id AND status = 'running')
+    ))`)
   const reserve: SessionExecution.Ownership["reserve"] = (jobs, target) =>
     Effect.gen(function* () {
       yield* gate.takeScoped(1)
+      yield* Effect.addFinalizer(() => cleanup().pipe(retryLockTimeout, Effect.orDie))
       const filter = target ? sql`AND id = ${target}` : sql``
-      const reservations = yield* atomic(
+      return yield* atomic(
         Effect.gen(function* () {
+          yield* cleanup()
           const slots = yield* db.all<{ slot: number }>(
             "SELECT slot FROM _kilo_session_owner UNION SELECT slot FROM _kilo_job_owner",
           )
@@ -93,12 +108,6 @@ const make = Effect.gen(function* () {
           return { pending, suspended }
         }),
       )
-      // Exhausted, cancelled and intentionally parked children do not enter the coordinator.
-      const cleanup = db.run(sql`DELETE FROM _kilo_session_owner WHERE slot = ${slot} AND reserved = 1
-        AND NOT EXISTS (SELECT 1 FROM session_v2 WHERE id = _kilo_session_owner.session_id AND time_suspended IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM job WHERE child_session_id = _kilo_session_owner.session_id AND status = 'running')`)
-      yield* Effect.addFinalizer(() => cleanup.pipe(retryLockTimeout, Effect.orDie))
-      return reservations
     })
 
   let recover: ((id: Session.ID) => Effect.Effect<void>) | undefined
@@ -108,6 +117,9 @@ const make = Effect.gen(function* () {
   const take = (id: Session.ID, force: boolean, joined: boolean) =>
     atomic(
       Effect.gen(function* () {
+        // The local coordinator only starts a successor after settlement. An active
+        // row for this same slot can only be left over from a failed release.
+        yield* cleanup(id)
         if (yield* adopt(id)) return "reserved" as const
         const pending = yield* db.get(sql`SELECT 1 FROM session_inbox WHERE session_id = ${id}`)
         if (!force && !pending) return "done" as const
@@ -147,6 +159,8 @@ const make = Effect.gen(function* () {
           Effect.ensuring(release.pipe(retryLockTimeout, Effect.orDie)),
         )
       }),
+    ).pipe(
+      Effect.tapDefect((error) => Effect.logError("Failed to coordinate session execution", { sessionID: id, error })),
     )
   return {
     guard,
@@ -157,6 +171,8 @@ const make = Effect.gen(function* () {
   } satisfies SessionExecution.Ownership
 })
 
+// Provide this exact layer object to both nodes. Effect memoizes it once per server
+// graph, so job tagging and execution use the same slot, gate and recovery callback.
 const ownership = Layer.effect(SessionExecution.Ownership, make)
 
 // Keep the server's lock until both the coordinator and all background jobs stop.

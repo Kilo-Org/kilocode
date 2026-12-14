@@ -33,6 +33,11 @@
           "owner": "kilo-cli",
           "reason": "One-time copy of an earlier build's database file before the server starts. It counts sessions in the candidate files read-only to pick the copy source; Database.Service does not exist yet and would run migrations on the old file. The copy itself opens the source through packages/kilo-cli/src/sqlite-readonly.ts. Remove with the legacy copy."
         },
+        "packages/kilo-cli/src/server-slot.ts": {
+          "count": 1,
+          "owner": "kilo-cli",
+          "reason": "Empty lock files only. A separate SQLite connection holds a process-lifetime writer lock without blocking the session database or migrating the lock file. All session and job ownership records use core Database.Service."
+        },
         "packages/kilo-cli/src/sqlite-readonly.ts": {
           "count": 2,
           "owner": "kilo-cli",

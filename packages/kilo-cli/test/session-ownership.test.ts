@@ -9,6 +9,22 @@ import { boot, child, idle, parent, seed } from "./fixtures/session-owner"
 
 const it = testEffect(Layer.empty)
 
+it.live("a failed release cannot wedge a subsequent start on the same server", () =>
+  Effect.gen(function* () {
+    const root = (yield* tmpdirScoped()).path
+    const runs: string[] = []
+    const host = yield* boot(root, (id) => Effect.sync(() => void runs.push(id)))
+    yield* seed(root, host)
+    yield* host.db.run(`CREATE TEMP TRIGGER fail_release BEFORE DELETE ON _kilo_session_owner
+      BEGIN SELECT RAISE(ABORT, 'simulated release failure'); END`)
+    expect(Exit.isFailure(yield* Effect.exit(host.execution.resume(parent)))).toBe(true)
+    yield* host.db.run("DROP TRIGGER fail_release")
+    yield* host.execution.resume(parent)
+    expect(runs).toEqual([parent, parent])
+    expect(yield* host.store.listSuspended()).toEqual([])
+  }),
+)
+
 it.live("a peer retries a late inbox wake after settlement while unrelated sessions can run", () =>
   Effect.gen(function* () {
     const root = (yield* tmpdirScoped()).path

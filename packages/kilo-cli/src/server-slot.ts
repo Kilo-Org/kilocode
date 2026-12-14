@@ -17,8 +17,10 @@ export function lock(file: string, slot: number) {
 }
 
 export function allocate(file: string) {
-  for (let slot = 0; ; slot++) {
+  // Fail closed rather than holding the main writer indefinitely on a broken filesystem.
+  for (let slot = 0; slot < 256; slot++) {
     const handle = lock(file, slot)
     if (handle) return { slot, handle }
   }
+  throw new Error("No free session ownership slot")
 }

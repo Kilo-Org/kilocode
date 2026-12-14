@@ -13,7 +13,7 @@ const schedulePrefix = "flow-schedule:v1:"
 
 // One initial prompt per run session, even if a scheduler handoff dispatches the occurrence twice.
 export function runPrompt(sessionID: Session.ID, text: string) {
-  return { sessionID, id: SessionMessage.ID.make(`msg_${sessionID.slice(4)}`), text }
+  return { sessionID, id: SessionMessage.ID.make(`msg_${sessionID}`), text }
 }
 
 /** The native automation row that fires a Flow. Its hook prompt is descriptive only: the scheduler never admits it. */
