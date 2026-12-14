@@ -65,6 +65,7 @@ import { KiloGatewayErrors } from "./gateway-errors"
 import { KiloGatewayModel } from "./gateway-model"
 import { KiloPluginNpm } from "./plugin-npm"
 import { KiloSessionRevert } from "./session-revert"
+import { SessionOwnership } from "./session-ownership"
 import { KiloSessionTitle } from "./session-title"
 import { KiloSmallModel } from "./small-model"
 import { SessionSync } from "./session-sync"
@@ -205,6 +206,7 @@ export function schedulingEnabled(overrides: string | undefined) {
  * `.kilo2`, worktree boundary).
  */
 export const overrides: LayerNode.Replacements = [
+  ...SessionOwnership.overrides,
   terminalActivityPty,
   KiloWorkflowDelivery.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),

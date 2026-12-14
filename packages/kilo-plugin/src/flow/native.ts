@@ -1,6 +1,7 @@
 import { Automation } from "@opencode/core/automation"
 import type { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
 import type { Session } from "@opencode/schema/session"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { durationMillis } from "@opencode/schema/automation"
 import { parseAt } from "@opencode/schema/kilocode/schedule"
 import { DateTime, Effect, Option } from "effect"
@@ -9,6 +10,11 @@ import { automationID } from "../schedule-id"
 export { automationID }
 
 const schedulePrefix = "flow-schedule:v1:"
+
+// One initial prompt per run session, even if a scheduler handoff dispatches the occurrence twice.
+export function runPrompt(sessionID: Session.ID, text: string) {
+  return { sessionID, id: SessionMessage.ID.make(`msg_${sessionID.slice(4)}`), text }
+}
 
 /** The native automation row that fires a Flow. Its hook prompt is descriptive only: the scheduler never admits it. */
 export function backingSchedule(record: KiloFlowRpc.Record, sessionID: Session.ID): Automation.ServiceCreateInput {

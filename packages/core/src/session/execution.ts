@@ -1,6 +1,6 @@
 export * as SessionExecution from "./execution.js"
 
-import { Cause, Context, Effect, Exit, Layer } from "effect"
+import { Cause, Context, Effect, Exit, Layer, type Scope } from "effect" // kilocode_change(session) seam - recovery scope
 import { Bus } from "../bus.js"
 import { CodeModeJob } from "../codemode/job.js"
 import { Database } from "../database/database.js"
@@ -19,6 +19,7 @@ import { SessionSynthetic } from "./synthetic.js"
 import { toSessionError } from "./to-session-error.js"
 
 export interface Interface {
+  readonly ownership?: Ownership // kilocode_change(session) seam - reserve before restart side effects
   /** Snapshots active execution owned by this process. */
   readonly active: Effect.Effect<ReadonlySet<SessionSchema.ID>>
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
@@ -46,6 +47,31 @@ export interface Interface {
 
 /** Routes execution from a Session ID to its selected instance's runner. */
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionExecution") {}
+
+// kilocode_change start - session seam: hosts sharing storage can fence both execution and startup recovery.
+export interface Ownership {
+  readonly guard: <E>(
+    id: SessionSchema.ID,
+    force: boolean,
+    run: (forced: boolean) => Effect.Effect<void, E>,
+  ) => Effect.Effect<void, E>
+  readonly register: (recover: (id: SessionSchema.ID) => Effect.Effect<void>) => void
+  readonly reserve: (
+    jobs: Job.Interface,
+    target?: SessionSchema.ID,
+  ) => Effect.Effect<
+    {
+      pending: readonly Job.Background[]
+      suspended: ReadonlySet<SessionSchema.ID>
+    },
+    never,
+    Scope.Scope
+  >
+}
+export const Ownership = Context.Reference<Ownership | undefined>("@opencode/SessionExecution/Ownership", {
+  defaultValue: () => undefined,
+})
+// kilocode_change end
 
 type InterruptReason = "user" | "shutdown"
 
@@ -133,7 +159,9 @@ export const layer = Layer.effect(
         Reloaded: (result) => drain(sessionID, result.at, promotable),
       })
     })
+    const ownership = yield* Ownership // kilocode_change(session) seam - optional host policy
     const coordinator = yield* SessionRunCoordinator.make<SessionSchema.ID, SessionRunner.RunError, InterruptReason>({
+      guard: ownership?.guard, // kilocode_change(session) seam - includes internal wakes
       started: (sessionID) =>
         reportLifecycle(
           sessionID,
@@ -178,6 +206,7 @@ export const layer = Layer.effect(
 
     interruption = coordinator.interruption
     return Service.of({
+      ownership, // kilocode_change(session) seam - same owner as the coordinator
       active: coordinator.active,
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>

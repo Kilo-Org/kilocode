@@ -405,7 +405,7 @@ export const layer = (options?: Options) =>
           return false
         }
 
-        if (yield* execution.isActive(recovery.childSessionID)) return false
+        if (!execution.ownership && (yield* execution.isActive(recovery.childSessionID))) return false // kilocode_change(session) seam - a reserved child may be waiting to start
         // prepareResume publishes Execution.Failed directly on the bus outside the
         // coordinator, so the settle hook never reports an exhausted child.
         if (!(yield* prepareResume(recovery.childSessionID))) {
@@ -425,10 +425,18 @@ export const layer = (options?: Options) =>
         readonly recovery: Extract<Job.Recovery, { kind: "subagent" }>
       }
 
-      return Service.of({
-        resumeSuspendedSessions: Effect.gen(function* () {
-          const active = yield* execution.active
-          const pending = yield* jobs.pendingBackground
+      // kilocode_change start - session seam: a direct start may reach an orphan before the next managed boot.
+      const sweep = (target?: SessionSchema.ID) =>
+        Effect.gen(function* () {
+          const reserved = yield* execution.ownership?.reserve(jobs, target) ?? Effect.succeed(undefined)
+          // A local contender may be queued behind the reservation. Only actual owners were excluded by reserve.
+          const active = reserved ? new Set<SessionSchema.ID>() : yield* execution.active
+          const pending = reserved?.pending ?? (yield* jobs.pendingBackground)
+          const claims = () =>
+            store
+              .listSuspended()
+              .pipe(Effect.map((ids) => (reserved ? ids.filter((id) => reserved.suspended.has(id)) : ids)))
+          // kilocode_change end
           const children = new Set(
             pending.flatMap((background) =>
               background.status === "running" && background.recovery.kind === "subagent"
@@ -436,19 +444,20 @@ export const layer = (options?: Options) =>
                 : [],
             ),
           )
-          yield* store.releaseOrphanedChildClaims()
+          if (!reserved) yield* store.releaseOrphanedChildClaims() // kilocode_change(session) seam - reserved sweep cleans only its own
           // Job.cancel persists the cancellation before interrupting the execution. A crash
           // in between leaves its claim behind. Settlement writes an error to the
           // outbox atomically with release; such an older report can coexist with a new claim.
           for (const { status, recovery, error } of pending) {
             if (status !== "cancelled" || recovery.kind !== "subagent" || error !== undefined) continue
+            if (reserved && !reserved.suspended.has(recovery.childSessionID)) continue // kilocode_change(session) seam - never clear a later claim
             if (!active.has(recovery.childSessionID) && !children.has(recovery.childSessionID)) {
               yield* store.release(recovery.childSessionID)
             }
           }
           // Early notices wait for recovery's accounting, including Sessions that exhaust their budget.
           const suspended = new Set(
-            [...(yield* store.listSuspended()), ...children].filter((sessionID) => !active.has(sessionID)),
+            [...(yield* claims()), ...children].filter((sessionID) => !active.has(sessionID)), // kilocode_change(session) seam
           )
           const state = { defer: true }
           const wakes = new Set<SessionSchema.ID>()
@@ -513,9 +522,9 @@ export const layer = (options?: Options) =>
 
           // A directly driven child can also settle and wake its parent. Account for every
           // claimed execution before starting any of them, leaving running jobs to SubagentJob.
-          const resumed = yield* execution.active
+          const resumed = reserved ? active : yield* execution.active // kilocode_change(session) seam - use the reserved snapshot
           const direct = yield* Effect.filter(
-            (yield* store.listSuspended()).filter((sessionID) => !resumed.has(sessionID) && !children.has(sessionID)),
+            (yield* claims()).filter((sessionID) => !resumed.has(sessionID) && !children.has(sessionID)), // kilocode_change(session) seam
             Effect.fnUntraced(function* (sessionID) {
               // Code Mode scripts do not suspend/resume yet, so an agent() child whose script died on restart has
               // nobody awaiting it; release its claim instead of reviving an orphan run.
@@ -532,7 +541,7 @@ export const layer = (options?: Options) =>
             direct,
             Effect.fnUntraced(function* (sessionID) {
               suspended.delete(sessionID)
-              yield* execution.resume(sessionID).pipe(Effect.ignore, Effect.forkIn(scope))
+              if (sessionID !== target) yield* execution.resume(sessionID).pipe(Effect.ignore, Effect.forkIn(scope)) // kilocode_change(session) seam - caller already started
             }),
             { concurrency: "unbounded", discard: true },
           )
@@ -548,8 +557,9 @@ export const layer = (options?: Options) =>
             }),
             { discard: true },
           )
-        }).pipe(Effect.scoped),
-      })
+        }).pipe(Effect.scoped) // kilocode_change(session) seam
+      execution.ownership?.register(sweep) // kilocode_change(session) seam - same recovery path for an early start
+      return Service.of({ resumeSuspendedSessions: sweep() }) // kilocode_change(session) seam
     }),
   )
 

@@ -57,6 +57,9 @@ type Execution<E, Reason> = {
  * ```
  */
 export const make = <Key, E, Reason = never>(options: {
+  // kilocode_change start - session seam: guard both lifecycle hooks; recovery can upgrade a wake to a forced resume.
+  readonly guard?: (key: Key, force: boolean, run: (forced: boolean) => Effect.Effect<void, E>) => Effect.Effect<void, E>
+  // kilocode_change end
   readonly drain: (key: Key, force: boolean, scope: Promotable) => Effect.Effect<void, E>
   /** Runs once when a process-local busy period begins, before its first drain. */
   readonly started?: (key: Key) => Effect.Effect<void>
@@ -93,15 +96,20 @@ export const make = <Key, E, Reason = never>(options: {
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
-      execution.owner = fork(
+      // kilocode_change start - session seam: joiners settle even if the guard declines to start.
+      const run = (forced: boolean) =>
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
-          Effect.andThen(loop(key, execution, force)),
+          Effect.andThen(loop(key, execution, forced)),
           Effect.onExit((exit) =>
             Effect.sync(() => {
               execution.owner = undefined
             }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
           ),
+        )
+      execution.owner = fork(
+        (options.guard?.(key, force, run) ?? run(force)).pipe(
+          // kilocode_change end
           Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
           Effect.exit,
           Effect.asVoid,

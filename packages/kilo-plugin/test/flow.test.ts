@@ -1305,6 +1305,39 @@ recording.live("lists, updates, and deletes Flows through the agent tools, appro
   }),
 )
 
+it.live("independent schedulers admit one prompt per occurrence", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const schedules = yield* Automation.Service
+    const fs = yield* FSUtil.Service
+    const admissions: SessionMessage.ID[] = []
+    // Independent storage views model both dispatchers reading before the first run record commits.
+    for (const next of [60_000, 60_000, 360_000]) {
+      const ctx = yield* PluginHost.make(plugins, `dispatcher-${admissions.length}`)
+      const backing = schedule({ id: "aut_admission", sessionID: session.id, next })
+      const flow = record("flw_admission", backing.id)
+      yield* ctx.storage.set(`flow:v1:${flow.id}`, JSON.stringify({
+        ...flow,
+        execution: { ...flow.execution, worktree: "reuse" },
+        context: { ...flow.context, directory: ctx.location.directory },
+      }))
+      const dispatcher: typeof ctx = {
+        ...ctx,
+        session: {
+          ...ctx.session,
+          prompt: (input) => ctx.session.prompt({ ...input, resume: false }).pipe(
+            Effect.tap((item) => Effect.sync(() => void admissions.push(item.id))),
+          ),
+        },
+      }
+      expect(yield* scheduled(dispatcher, schedules, backing, flow.id, { fs, locks: new Map(), changed: () => Effect.void })).toBe("fired")
+    }
+    expect(admissions).toHaveLength(3)
+    expect(admissions[0]).toBe(admissions[1])
+    expect(admissions[2]).not.toBe(admissions[0])
+  }),
+)
+
 it.live("pauses a scheduled Flow whose directory no longer exists instead of retrying it", () =>
   Effect.gen(function* () {
     backingSchedules.clear()

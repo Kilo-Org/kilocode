@@ -19,6 +19,7 @@ import {
   outcome,
   remaining,
   requireEnds,
+  runPrompt,
   scheduleKey,
   settledStatus,
   status,
@@ -1085,13 +1086,10 @@ function start(
       if (sessionResult._tag === "Failure") return yield* fail(sessionResult.failure)
 
       const started = Date.now()
-      const running: KiloFlowRpc.Run = {
-        ...admitting,
-        status: "running",
-        time: { ...admitting.time, updated: started, started },
-      }
+      const time = { ...admitting.time, updated: started, started }
+      const running: KiloFlowRpc.Run = { ...admitting, status: "running", time }
       yield* persistRun(ctx, running)
-      const prompted = yield* ctx.session.prompt({ sessionID: sessionResult.success.id, text: record.prompt }).pipe(
+      const prompted = yield* ctx.session.prompt(runPrompt(sessionResult.success.id, record.prompt)).pipe(
         Effect.onInterrupt(() => failRun(ctx, running, new Error("Flow start was interrupted")).pipe(Effect.asVoid)),
         Effect.result,
       )
