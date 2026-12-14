@@ -28,6 +28,53 @@ export namespace RipgrepBinary {
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
 
+  // kilocode_change start - Windows zip extraction prefers a reliable extractor and verifies its output.
+  // Windows PowerShell 5.1 can report success from Expand-Archive while writing nothing, so the expected
+  // executable is checked after every attempt and the next extractor runs when it is missing.
+  const EXTRACTORS = ["pwsh.exe", "tar", "powershell.exe"] as const
+
+  export function extractors(find: (name: string) => boolean) {
+    return EXTRACTORS.filter((name) => name === "powershell.exe" || find(name))
+  }
+
+  export function unzipArgs(name: string, archive: string, dir: string) {
+    if (name === "tar") return ["-xf", archive, "-C", dir]
+    const quote = (value: string) => value.replaceAll("'", "''")
+    return [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${quote(archive)}' -DestinationPath '${quote(dir)}' -Force`,
+    ]
+  }
+
+  export function unzip(opts: {
+    names: readonly string[]
+    archive: string
+    dir: string
+    run: (name: string, args: string[]) => Effect.Effect<{ stdout: string; stderr: string; code: number }, unknown>
+    made: Effect.Effect<boolean>
+  }): Effect.Effect<void, Error> {
+    return Effect.gen(function* () {
+      const failed: string[] = []
+      for (const name of opts.names) {
+        const result = yield* opts.run(name, unzipArgs(name, opts.archive, opts.dir)).pipe(
+          Effect.map((out) => ({
+            ok: out.code === 0,
+            detail: `${name} exited ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim()}` : ""}`,
+          })),
+          Effect.catch((err) =>
+            Effect.succeed({ ok: false, detail: `${name} failed: ${err instanceof Error ? err.message : String(err)}` }),
+          ),
+        )
+        if (result.ok && (yield* opts.made)) return
+        failed.push(result.ok ? `${name} exited 0 but wrote no ripgrep executable` : result.detail)
+      }
+      yield* Effect.fail(new Error(`failed to extract ripgrep archive; tried ${failed.join("; ")}`))
+    })
+  }
+  // kilocode_change end
+
   const layer = Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -54,20 +101,24 @@ export namespace RipgrepBinary {
         target: string,
       ) {
         const dir = yield* fs.makeTempDirectoryScoped({ directory: Global.Path.bin, prefix: "ripgrep-" })
+        // kilocode_change start - hoisted so zip extraction can verify each attempt wrote the executable
+        const extracted = path.join(
+          dir,
+          `ripgrep-${VERSION}-${config.platform}`,
+          process.platform === "win32" ? "rg.exe" : "rg",
+        )
+        // kilocode_change end
 
-        if (config.extension === "zip") {
-          const shell = (yield* Effect.sync(() => which("powershell.exe") ?? which("pwsh.exe"))) ?? "powershell.exe"
-          const result = yield* run(shell, [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${archive.replaceAll("'", "''")}' -DestinationPath '${dir.replaceAll("'", "''")}' -Force`,
-          ])
-          if (result.code !== 0)
-            throw new Error(
-              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
-            )
-        }
+        // kilocode_change start
+        if (config.extension === "zip")
+          yield* unzip({
+            names: extractors((name) => which(name) != null),
+            archive,
+            dir,
+            run: (name, args) => run(name, args),
+            made: fs.isFile(extracted).pipe(Effect.orDie),
+          })
+        // kilocode_change end
 
         if (config.extension === "tar.gz") {
           const result = yield* run("tar", ["-xzf", archive, "-C", dir])
@@ -77,11 +128,6 @@ export namespace RipgrepBinary {
             )
         }
 
-        const extracted = path.join(
-          dir,
-          `ripgrep-${VERSION}-${config.platform}`,
-          process.platform === "win32" ? "rg.exe" : "rg",
-        )
         if (!(yield* fs.isFile(extracted))) throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
 
         yield* fs.copyFile(extracted, target)
