@@ -140,7 +140,16 @@ const scope = {
     location: {
       integration: {
         sync: async () => undefined,
-        list: () => [{ id: "kilo", methods: [{ id: "device", type: "oauth", label: "Kilo" }], connections: [] }],
+        list: () => [
+          {
+            id: "kilo",
+            methods: [
+              { id: "loopback", type: "oauth", label: "Kilo Gateway (Browser Sign-In)" },
+              { id: "device", type: "oauth", label: "Kilo Gateway (Device Authorization)" },
+            ],
+            connections: [],
+          },
+        ],
       },
     },
   },

@@ -5,6 +5,7 @@
 // cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
+import type { IntegrationInfo } from "@opencode/client"
 import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
@@ -83,6 +84,19 @@ function eligible(status: KiloGatewayRpc.AuthStatus | undefined) {
 function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
   const managed = status?.uts
   return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
+}
+
+export function selectKiloOAuthMethod(
+  integrations: readonly Pick<IntegrationInfo, "id" | "methods">[] | undefined,
+  mode: DeviceMode,
+) {
+
+  const methods = integrations?.find((item) => item.id === KILO)?.methods
+  const device = methods?.find((item) => item.type === "oauth" && item.id === "device")
+  if (device?.type === "oauth") return device
+  if (mode !== "login") return undefined
+  const fallback = methods?.find((item) => item.type === "oauth")
+  return fallback?.type === "oauth" ? fallback : undefined
 }
 
 function isMissingAttempt(error: unknown, attemptID: string) {
@@ -685,11 +699,8 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
         else await refresh()
         return
       }
-      const method = v2.data.location.integration
-        .list()
-        ?.find((item) => item.id === KILO)
-        ?.methods.find((item) => item.type === "oauth" && (mode === "login" || item.id === "device"))
-      if (method?.type !== "oauth") throw new Error("Kilo Gateway sign-in is not available on this server.")
+      const method = selectKiloOAuthMethod(v2.data.location.integration.list(), mode)
+      if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
       const request = oauth.connect({
         integrationID: KILO,
         location,

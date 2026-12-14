@@ -1219,7 +1219,7 @@ function device(server: () => string) {
         return {
           mode: "auto" as const,
           url: code.verificationUrl,
-          instructions: `Enter code: ${code.code}`,
+          instructions: KiloDevice.instructions(code),
           expiresAt: (yield* Clock.currentTimeMillis) + code.expiresIn * 1000,
           callback: Effect.gen(function* () {
             // A new login keeps the team selected on the backend. It never inherits an organization from the v1

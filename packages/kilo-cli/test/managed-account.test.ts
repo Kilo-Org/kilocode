@@ -420,7 +420,7 @@ test("device authorization persists the acquired grant before the profile wait, 
   const entered = fake.holdProfile()
   const authorization = await account.authorize("device", signal)
   expect(authorization.url).toBe("https://uts.test/device")
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
   expect(await account.status(signal)).toEqual({ state: "pending" })
 
   fake.gates[0]!.resolve()
@@ -525,6 +525,8 @@ test("loopback authorization exposes only the public listener URL and publishes 
   const { store, fake, account } = setup()
   const authorization = await account.authorize("loopback", signal)
   expect(authorization.url).toBe("https://uts.test/authorize?state=fixture")
+  expect(authorization.instructions).toBe("Complete sign-in in your browser.")
+  expect(authorization.instructions).not.toContain(authorization.url)
   expect(authorization.instructions).not.toContain("code")
   expect(store.record?.phase).toBe("enrolling")
 
@@ -1488,7 +1490,8 @@ test("reconnect publishes only after the fresh profile matches the previously ve
   const { store, fake, account } = setup()
   store.accountId = "fixture-subject"
   const authorization = await account.reconnect({ flow: "device" }, signal)
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
+
   fake.gates[0]!.resolve()
   expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
