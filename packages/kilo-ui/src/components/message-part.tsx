@@ -54,6 +54,7 @@ import { readToolOpen, toolOpenKey } from "./tool-open-state"
 import { inputChanges, streamedTool, streamInterval, type ChangeCount } from "./tool-stream"
 import { busy, createSmoothText, createThrottledValue } from "./tool-utils"
 import { ToolImages } from "./tool-images"
+import { TodoCheckbox, hiddenTodos, isTodoView } from "./todo-part"
 import { Tooltip } from "./tooltip"
 
 export { ToolApprovalProvider, resolveToolApproval, ToolApprovalVisibilityProvider } from "./tool-approval"
@@ -1366,13 +1367,16 @@ ToolRegistry.register({
       return before || after ? { file: path(), before, after, additions: 0, deletions: 0 } : undefined
     }
     const canOpenDiff = () =>
-      !!props.actions?.openDiff && !!path() && (!!diff()?.patch || !!string(props.input.oldString) || !!string(props.input.newString))
+      !!props.actions?.openDiff &&
+      !!path() &&
+      (!!diff()?.patch || !!string(props.input.oldString) || !!string(props.input.newString))
     const openDiff = (event: MouseEvent) => {
       event.stopPropagation()
       const open = props.actions?.openDiff
       if (!canOpenDiff() || !open) return
       const file = diff()
-      if (file?.patch) return open({ file: path(), patch: file.patch, additions: file.additions, deletions: file.deletions })
+      if (file?.patch)
+        return open({ file: path(), patch: file.patch, additions: file.additions, deletions: file.deletions })
       const fallback = inputDiff()
       if (fallback) openFallbackDiff(fallback, path(), open)
     }
@@ -1733,60 +1737,13 @@ ToolRegistry.register({
   },
 })
 
-function TodoCheckbox(props: { checked: boolean; children: JSX.Element }) {
-  const id = createUniqueId()
-  const state = () => (props.checked ? "" : undefined)
-  return (
-    <div role="group" data-component="checkbox" data-readonly="" data-checked={state()}>
-      <input
-        type="checkbox"
-        id={`${id}-input`}
-        data-slot="checkbox-checkbox-input"
-        data-readonly=""
-        data-checked={state()}
-        checked={props.checked}
-        readOnly
-        aria-readonly="true"
-        aria-labelledby={`${id}-label`}
-        onChange={(event) => {
-          event.currentTarget.checked = props.checked
-        }}
-      />
-      <div data-slot="checkbox-checkbox-control" data-readonly="" data-checked={state()}>
-        <Show when={props.checked}>
-          <div data-slot="checkbox-checkbox-indicator" data-readonly="" data-checked="">
-            <svg viewBox="0 0 12 12" fill="none" width="10" height="10" xmlns="http://www.w3.org/2000/svg">
-              <path
-                d="M3 7.17905L5.02703 8.85135L9 3.5"
-                pathLength="1"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="square"
-              />
-            </svg>
-          </div>
-        </Show>
-      </div>
-      <div data-slot="checkbox-checkbox-content">
-        <label
-          id={`${id}-label`}
-          for={`${id}-input`}
-          data-slot="checkbox-checkbox-label"
-          data-readonly=""
-          data-checked={state()}
-        >
-          {props.children}
-        </label>
-      </div>
-    </div>
-  )
-}
-
 ToolRegistry.register({
   name: "todowrite",
   render(props) {
     const i18n = useI18n()
+    const view = () => (isTodoView(props.metadata.view) ? props.metadata.view : undefined)
     const todos = () => records(props.metadata.todos ?? props.input.todos)
+    const shown = () => view()?.todos ?? todos()
     return (
       <BasicTool
         {...props}
@@ -1803,20 +1760,31 @@ ToolRegistry.register({
           />
         }
       >
-        <Show when={todos().length}>
+        <Show when={shown().length}>
           <div data-component="todos">
-            <For each={todos()}>
+            <Show when={view()?.mode === "compact" && (view()?.hiddenBefore ?? 0) > 0}>
+              <div data-slot="message-part-todo-hidden">{hiddenTodos(i18n, "earlier", view()?.hiddenBefore ?? 0)}</div>
+            </Show>
+            <For each={shown()}>
               {(todo) => (
-                <TodoCheckbox checked={todo.status === "completed"}>
+                <TodoCheckbox
+                  checked={todo.status === "completed"}
+                  done={todo.done === true}
+                  started={todo.started === true}
+                >
                   <span
                     data-slot="message-part-todo-content"
                     data-completed={todo.status === "completed" ? "completed" : undefined}
+                    data-changed={todo.changed === true ? "changed" : undefined}
                   >
                     {string(todo.content)}
                   </span>
                 </TodoCheckbox>
               )}
             </For>
+            <Show when={view()?.mode === "compact" && (view()?.hiddenAfter ?? 0) > 0}>
+              <div data-slot="message-part-todo-hidden">{hiddenTodos(i18n, "later", view()?.hiddenAfter ?? 0)}</div>
+            </Show>
           </div>
         </Show>
       </BasicTool>

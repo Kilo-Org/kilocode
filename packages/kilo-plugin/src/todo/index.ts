@@ -1,7 +1,11 @@
 import { TodoTool } from "@opencode/core/tool/plugin/todo"
 import { define } from "@opencode/plugin/effect/plugin"
-import { Effect } from "effect"
+import type { SessionMessage } from "@opencode/schema/session-message"
+import { Effect, Option, Schema } from "effect"
 import DESCRIPTION from "./todowrite.txt"
+import { TodoView } from "./todo-view"
+
+const decodeTodos = Schema.decodeUnknownOption(Schema.Array(TodoTool.Info))
 
 /**
  * Kilo keeps the todo tool always available, as v1 did. The upstream tool is
@@ -22,8 +26,8 @@ export const KiloTodoPlugin = define({
           input: TodoTool.Input,
           output: TodoTool.Output,
           execute: (input, context) =>
-            ctx.permission
-              .assert({
+            Effect.gen(function* () {
+              yield* ctx.permission.assert({
                 action: TodoTool.name,
                 resources: ["*"],
                 save: ["*"],
@@ -31,15 +35,28 @@ export const KiloTodoPlugin = define({
                 agent: context.agent,
                 source: { type: "tool", messageID: context.messageID, id: context.id },
               })
-              .pipe(
-                Effect.as({
-                  output: { todos: input.todos },
-                  content: TodoTool.summarize(input.todos),
-                  metadata: { todos: input.todos },
-                }),
-              ),
+              const history = yield* ctx.session
+                .context({ sessionID: context.sessionID })
+                .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SessionMessage.Info>))
+              // kilo_port(tui:8fe2d4e7afa9)
+              const view = TodoView.calculate(previous(history), input.todos)
+              return {
+                output: { todos: input.todos },
+                content: TodoTool.summarize(input.todos),
+                metadata: { todos: input.todos, view },
+              }
+            }),
         })
       })
       .pipe(Effect.orDie)
   }),
 })
+
+function previous(messages: ReadonlyArray<SessionMessage.Info>): ReadonlyArray<TodoTool.Info> {
+  const part = messages
+    .toReversed()
+    .flatMap((message) => (message.type === "assistant" ? message.content.toReversed() : []))
+    .find((item) => item.type === "tool" && item.name === TodoTool.name && item.state.status === "completed")
+  if (!part || part.type !== "tool" || part.state.status !== "completed") return []
+  return Option.getOrElse(decodeTodos(part.state.metadata?.["todos"]), () => [])
+}
