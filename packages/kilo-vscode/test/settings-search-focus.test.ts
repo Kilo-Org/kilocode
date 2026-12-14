@@ -59,5 +59,9 @@ describe("settings panel", () => {
     }
   }
   test("the search field keeps the focus at the top of the rail", () => run("focus"), 30_000)
-  test("organization changes and sign-out preserve the personal sync switch", () => run("policy"), 30_000)
+  test.each(["on", "off"])(
+    "organization changes and sign-out preserve sync %s",
+    (value) => run(`policy-${value}`),
+    30_000,
+  )
 })

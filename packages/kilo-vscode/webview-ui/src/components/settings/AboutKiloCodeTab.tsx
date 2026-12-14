@@ -1,7 +1,7 @@
 import { Button } from "@kilocode/kilo-ui/button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { showToast } from "@kilocode/kilo-ui/toast"
-import { createSignal, type Component } from "solid-js"
+import { createSignal, Show, type Component } from "solid-js"
 import { useLanguage } from "../../context/language"
 import { useVSCode } from "../../context/vscode"
 import { useV2 } from "../../v2/client"
@@ -247,7 +247,7 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
       <div style={sectionStyle}>
         <SettingsRow
           title={language.t("settings.aboutKiloCode.sessionSync.title")}
-          description={syncDescription()}
+          description={syncDenial() ? undefined : syncDescription()}
           descriptionId="session-sync-description"
           last
         >
@@ -257,11 +257,20 @@ const AboutKiloCodeTab: Component<AboutKiloCodeTabProps> = (props) => {
             style={{ visibility: config.sessionSync() === undefined ? "hidden" : "visible" }}
             onChange={(enabled) => void config.set(["session_sync"], enabled, "global")}
             aria-describedby="session-sync-description"
-            hideLabel
+            hideLabel={!syncDenial()}
           >
-            {language.t("settings.aboutKiloCode.sessionSync.title")}
+            <span class={syncDenial() ? "sr-only" : undefined}>
+              {language.t("settings.aboutKiloCode.sessionSync.title")}
+            </span>
+            <Show when={syncDenial()}>{language.t("settings.aboutKiloCode.sessionSync.yourPreference")}</Show>
           </Switch>
         </SettingsRow>
+        <Show when={syncDenial()}>
+          <div id="session-sync-description" class="session-sync-policy-notice">
+            <Icon name="lock" size="small" />
+            <span>{syncDescription()}</span>
+          </div>
+        </Show>
       </div>
 
       {/* Telemetry */}

@@ -2,6 +2,7 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sinhroniziraj sesije s uslugom Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sačuvajte sigurnosnu kopiju razgovora, pregledajte ih na telefonu ili nastavite uz Cloud Agent. Ako uključite Remote kontrolu, možete koristiti telefon ili preglednik i za rad u aktivnoj sesiji na računaru.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Vaš izbor",
   "settings.aboutKiloCode.sessionSync.off":
     "Nove sesije i izmjene na ovom uređaju neće se sinhronizirati s uslugom Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Nedostupno",

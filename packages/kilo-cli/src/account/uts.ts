@@ -726,8 +726,8 @@ export function client(
     timeout: HTTP_TIMEOUT,
     send: (url, init) => request(url, { ...init, ...secureFetch } satisfies BunFetchRequestInit),
     token: (grant, path, signal, org) => accessToken(grant, path, signal, false, org),
-    evict: (grant, org, token) => {
-      const slot = key(grant, "org-balance", org)
+    evict: (grant, path, org, token) => {
+      const slot = key(grant, path, org)
       if (minted.get(slot) === token) minted.delete(slot)
     },
   })

@@ -19,6 +19,7 @@ type Grant = { sub: string; sid: string; refresh: string; key: string }
 type Policy = Grant & { org: string; silent?: boolean }
 type Mint = { access: string; refresh: string; sub: string; sid: string; expiresAt: number }
 type Org = { id: string; param: boolean }
+type OrgDestination = "org-balance" | "session-sync-policy"
 
 export type ProfileDeps = {
   api: string
@@ -27,11 +28,11 @@ export type ProfileDeps = {
   send: (url: string, init: RequestInit) => Promise<Response>
   token: (
     grant: Grant,
-    path: "" | "/balance" | "org-balance" | "session-sync-policy",
+    path: "" | "/balance" | OrgDestination,
     signal: AbortSignal,
     org?: Org,
   ) => Promise<Mint>
-  evict: (grant: Grant, org: string, token: Mint) => void
+  evict: (grant: Grant, path: OrgDestination, org: string | undefined, token: Mint) => void
 }
 
 // The pinned profile receiver reads: the personal profile and balance, plus the org-scoped balance read. The
@@ -127,7 +128,7 @@ export function createProfileReads(deps: ProfileDeps) {
       },
     )
     if (response.status === 401 || response.status === 403) {
-      deps.evict(source, policy.org, token)
+      deps.evict(source, "org-balance", policy.org, token)
       void response.body?.cancel().catch(() => undefined)
       return undefined
     }
@@ -143,12 +144,9 @@ export function createProfileReads(deps: ProfileDeps) {
     // A silent selection shares the primary grant. The member procedure verifies its live membership;
     // the REST receiver instead requires an org-bound token from the interactive (SSO) grant.
     const bound = policy.refresh !== grant.refresh
-    const token = await deps.token(
-      bound ? policy : grant,
-      "session-sync-policy",
-      signal,
-      bound ? { id: policy.org, param: false } : undefined,
-    )
+    const source = bound ? policy : grant
+    const org = bound ? { id: policy.org, param: false } : undefined
+    const token = await deps.token(source, "session-sync-policy", signal, org)
     const path = bound ? `/api/organizations/${encodeURIComponent(policy.org)}` : "/api/trpc/organizations.withMembers"
     const url = new URL(path, deps.api)
     if (!bound) url.searchParams.set("input", JSON.stringify({ organizationId: policy.org }))
@@ -159,6 +157,7 @@ export function createProfileReads(deps: ProfileDeps) {
       signal: AbortSignal.any([signal, AbortSignal.timeout(deps.timeout)]),
     })
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) deps.evict(source, "session-sync-policy", org?.id, token)
       void response.body?.cancel().catch(() => undefined)
       return null
     }

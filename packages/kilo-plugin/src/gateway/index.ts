@@ -47,6 +47,7 @@ import { GatewayOptions } from "./options.js"
 import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import { GatewayRefusal } from "./refusal.js"
 import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 
@@ -847,6 +848,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
 
     const registration = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
+        ...GatewayRefusal.legacyAccountHandlers,
         ...GatewayRouters.handlers({
           account: routerAccount,
           models: catalogModels,
@@ -870,8 +872,6 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               catalog.account?.server ?? server,
             ),
           ),
-        "auth.retryLegacyCleanup": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Kilo account cleanup needs a managed account")),
         profile: (_input, context) =>
           Effect.gen(function* () {
             // Device authorization stores the credential before the model catalog settles.

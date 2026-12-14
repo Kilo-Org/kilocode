@@ -2,6 +2,7 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Synkroniser sessioner med Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sikkerhedskopiér dine samtaler, se dem på telefonen, eller fortsæt med Cloud Agent. Med Remote-styring slået til kan du også arbejde videre i en aktiv session på computeren fra telefonen eller browseren.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Din indstilling",
   "settings.aboutKiloCode.sessionSync.off":
     "Nye sessioner og ændringer fra denne enhed bliver ikke synkroniseret med Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Utilgængelig",

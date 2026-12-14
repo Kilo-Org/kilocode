@@ -2,6 +2,7 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sincronizar sesiones con Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Guarda una copia de tus conversaciones, consúltalas en el teléfono o continúa con Cloud Agent. Si activas el control Remote, también puedes interactuar con una sesión de escritorio en curso desde el teléfono o el navegador.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Tu preferencia",
   "settings.aboutKiloCode.sessionSync.off":
     "Las sesiones nuevas y los cambios de este dispositivo no se sincronizarán con Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "No disponible",

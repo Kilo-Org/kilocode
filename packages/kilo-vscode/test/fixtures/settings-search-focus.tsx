@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
+import { dict } from "@kilocode/kilo-i18n/en"
 
 const window = new Window({ url: "http://localhost" })
 // The webview message guard compares the event origin with the window origin, and happy-dom's Window does not
@@ -79,7 +80,13 @@ const scope = {
       sessionSyncPolicy: () => policy.promise,
     }),
   },
-  data: { location: { config: { list: () => [], sync: async () => undefined } }, on: event.on },
+  data: {
+    location: {
+      default: () => ({ directory: "/canonical/settings" }),
+      config: { list: () => [], sync: async () => undefined },
+    },
+    on: event.on,
+  },
 } as never
 
 const settings = {
@@ -108,8 +115,8 @@ const dispose = render(
   root,
 )
 
-if (process.argv[2] === "policy") {
-  await sessionSync()
+if (process.argv[2] === "policy-on" || process.argv[2] === "policy-off") {
+  await sessionSync(process.argv[2] === "policy-on")
   await cleanup()
   process.exit(0)
 }
@@ -176,21 +183,22 @@ const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable
 input.dispatchEvent(tab)
 assert.equal(tab.defaultPrevented, false, "the search does not swallow Tab")
 // Exercise the real About card with the host's saved global preference and delayed reads from the Gateway.
-async function sessionSync() {
+async function sessionSync(enabled: boolean) {
   await wait(0)
   post(
     {
       type: "configLoaded",
-      global: { path: "/settings/kilo2.json", text: '{"session_sync":false}' },
+      global: { path: "/settings/kilo2.json", text: JSON.stringify({ session_sync: enabled }) },
       project: { path: "/project/kilo2.json", text: "{}" },
-      sessionSync: false,
+      sessionSync: enabled,
     },
     window,
   )
   const description = () => root.querySelector("#session-sync-description")?.textContent
   const toggle = root.querySelector<HTMLInputElement>('[role="switch"][aria-describedby="session-sync-description"]')!
-  const personalOff = "New sessions and updates from this device won’t sync to Kilo Cloud."
-  assert.equal(description(), personalOff)
+  const personal =
+    dict[enabled ? "settings.aboutKiloCode.sessionSync.description" : "settings.aboutKiloCode.sessionSync.off"]
+  assert.equal(description(), personal)
   const acme = { organizationID: "acme", organizationName: "Acme", denied: true }
   policy.resolve(acme)
   await policy.promise
@@ -198,13 +206,15 @@ async function sessionSync() {
     description(),
     "Sync is off for Acme. Your organization doesn’t allow local sessions to sync to Kilo Cloud.",
   )
-  assert.equal(toggle.checked, false)
+  assert.ok(root.querySelector(".session-sync-policy-notice"))
+  assert.match(toggle.labels?.[0]?.textContent ?? "", /Your preference/)
+  assert.equal(toggle.checked, enabled)
   assert.equal(toggle.disabled, false)
 
   function switchOrganization(organizationID: string | null) {
     policy = Promise.withResolvers<KiloGatewayRpc.SessionSyncPolicy>()
     event.emit({ type: "rpc.kilocode.gateway.organization", data: { organizationID } } as never)
-    assert.equal(description(), personalOff)
+    assert.equal(description(), personal)
     return policy
   }
   const old = switchOrganization("acme")
@@ -212,26 +222,26 @@ async function sessionSync() {
   await policy.promise
   old.resolve(acme)
   await old.promise
-  assert.equal(description(), personalOff, "a late denial cannot replace the new organization's status")
+  assert.equal(description(), personal, "a late denial cannot replace the new organization's status")
   switchOrganization("unnamed").resolve({ organizationID: "unnamed", denied: true })
   await policy.promise
   assert.equal(description(), "Your organization doesn’t allow local sessions to sync to Kilo Cloud.")
   switchOrganization("unavailable").reject(new Error("network unavailable"))
   await policy.promise.catch(() => {})
-  assert.equal(description(), personalOff)
+  assert.equal(description(), personal)
   switchOrganization("acme").resolve(acme)
   await policy.promise
   switchOrganization(null).resolve(null)
   await policy.promise
-  assert.equal(description(), personalOff, "Personal has no organization restriction")
+  assert.equal(description(), personal, "Personal has no organization restriction")
   switchOrganization("acme").resolve(acme)
   await policy.promise
   policy = Promise.withResolvers<KiloGatewayRpc.SessionSyncPolicy>()
-  event.emit({ type: "provider.updated", location: { directory: "/settings" }, data: {} } as never)
-  assert.equal(description(), personalOff, "sign-out immediately clears the old policy")
+  event.emit({ type: "provider.updated", location: { directory: "/canonical/settings" }, data: {} } as never)
+  assert.equal(description(), personal, "sign-out on the canonical path immediately clears the old policy")
   policy.resolve(null)
   await policy.promise
-  assert.equal(toggle.checked, false)
+  assert.equal(toggle.checked, enabled)
   assert.equal(toggle.disabled, false)
   assert.deepEqual(writes, [], "policy reads never edit the personal preference")
 }

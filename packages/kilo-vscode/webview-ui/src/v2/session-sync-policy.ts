@@ -26,7 +26,12 @@ export function createSessionSyncDenial(v2: V2) {
     onCleanup(v2.data.on(type, (event) => event.data.integrationID === "kilo" && refresh()))
   }
   for (const type of ["provider.updated", "plugin.updated"] as const) {
-    onCleanup(v2.data.on(type, (event) => (!event.location || event.location.directory === v2.directory) && refresh()))
+    onCleanup(
+      v2.data.on(
+        type,
+        (event) => (!event.location || event.location.directory === v2.data.location.default().directory) && refresh(),
+      ),
+    )
   }
   onCleanup(() => pending?.abort())
   return denial

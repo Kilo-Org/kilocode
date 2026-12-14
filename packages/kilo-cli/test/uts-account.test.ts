@@ -1487,8 +1487,10 @@ test.each(["primary", "interactive"])("local session policy uses the %s grant's 
   let settings: unknown = { localSessionSync: "deny" }
   let id = orgId
   let status = 200
+  let mints = 0
   const oauth = client("development", transport(async (request) => {
     if (request.url === issuer + "/token") {
+      mints++
       const fields = new URLSearchParams(await request.text())
       expect(fields.get("refresh_token")).toBe(selected.refresh)
       expect(fields.get("org")).toBeNull()
@@ -1525,8 +1527,16 @@ test.each(["primary", "interactive"])("local session policy uses the %s grant's 
   id = randomUUID()
   expect(await read()).toBeNull()
   id = orgId
-  status = 403
-  expect(await read()).toBeNull()
+  expect(mints).toBe(1)
+  for (const refusal of [401, 403]) {
+    const before = mints
+    status = refusal
+    expect(await read()).toBeNull()
+    expect(mints).toBe(before)
+    status = 200
+    expect(await read()).toEqual({ ...scope, denied: true })
+    expect(mints).toBe(before + 1)
+  }
 })
 
 test("policy read cannot reuse another scope, wrong org binding or an unconsented grant", async () => {
