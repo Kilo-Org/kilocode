@@ -12,15 +12,17 @@ import { CopyButton } from "./CopyButton"
 import { PRAvatar } from "./PRAvatar"
 import { prMarkdown, preview, githubUrl } from "./pr-comment-payload"
 import { PRCommentTime } from "./PRCommentTime"
-import type { PRComment, PRReaction, PRReactionContent } from "./pr-types"
+import type { PRComment, PRCommentReply, PRReaction, PRReactionContent } from "./pr-types"
 import { PRReactions } from "./PRReactions"
 import { PRCommentForm } from "./PRCommentForm"
+import { prDraftKey } from "./pr-form-storage"
 
 interface Props {
   projectId?: string
   worktreeId?: string
   prNumber?: number
   prUrl?: string
+  reviewScope?: string
   applySuggestions?: boolean
   comment: PRComment
   resolved: boolean
@@ -62,6 +64,10 @@ export function PRCommentCard(props: Props) {
   const eligible = () =>
     props.applySuggestions !== false && !props.comment.outdated && props.comment.side !== "deletions"
   const published = () => (eligible() ? target() : undefined)
+  const draftKey = (action: "reply" | "edit", id: string) => prDraftKey(target()!, action, id, props.reviewScope)
+  const Body = (item: { comment: PRCommentReply }) => (
+    <PRCommentBody comment={item.comment} target={target()} suggestion published={published()} draftKey={draftKey} />
+  )
   const location = () => {
     const file = props.comment.file
     if (!file) return ""
@@ -147,7 +153,7 @@ export function PRCommentCard(props: Props) {
 
       <Show when={props.open}>
         <Content>
-          <PRCommentBody comment={props.comment} target={target()} suggestion published={published()} />
+          <Body comment={props.comment} />
           <Show when={props.onReaction}>
             <div class="am-pr-comment-reactions" data-comment-id={props.comment.id}>
               <PRReactions
@@ -168,7 +174,7 @@ export function PRCommentCard(props: Props) {
                       <span class="am-pr-comment-author">{reply().author}</span>
                       <PRCommentTime time={reply().createdAt} />
                     </div>
-                    <PRCommentBody comment={reply()} target={target()} suggestion published={published()} />
+                    <Body comment={reply()} />
                     <Show when={reply().id && props.onReplyReaction}>
                       <div class="am-pr-comment-reactions" data-comment-id={reply().id}>
                         <PRReactions
@@ -187,7 +193,12 @@ export function PRCommentCard(props: Props) {
             )}
           </For>
           <Show when={target() && props.comment.threadId}>
-            <PRCommentForm action="reply" {...target()!} threadId={props.comment.threadId} />
+            <PRCommentForm
+              action="reply"
+              {...target()!}
+              threadId={props.comment.threadId}
+              draftKey={draftKey("reply", props.comment.threadId)}
+            />
           </Show>
           <Show when={props.error}>{(err) => <div class="am-pr-comment-error">{err()}</div>}</Show>
           <div class="am-pr-comment-actions am-pr-row">

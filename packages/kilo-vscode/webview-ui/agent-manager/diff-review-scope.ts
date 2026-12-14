@@ -28,7 +28,7 @@ export interface DiffReviewScopeOptions {
   /** Whether the full-screen review tab is active. */
   reviewActive: Accessor<boolean>
   /** Forget retained revisions when the user selects another base. */
-  composers?: { resetSource: (ctx: string) => void }
+  resetSource?: (ctx: string) => void
   vscode: VsCode
   project: Accessor<string | undefined>
 }
@@ -71,13 +71,7 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
   })
 
   // A turn belongs to one session of one context. Leave it when either changes.
-  createEffect(
-    on(
-      [opts.ctx, opts.session] as const,
-      () => setTurn(undefined),
-      { defer: true },
-    ),
-  )
+  createEffect(on([opts.key, opts.session] as const, () => setTurn(undefined), { defer: true }))
 
   // Fall back to Branch when the active session disappears (tab closed,
   // session deleted) while the Session scope is selected.
@@ -113,7 +107,7 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     const ctx = opts.ctx()
     if (!ctx) return
     const next = branch ?? autoBase()
-    if (next !== currentBase() || isAuto() !== (branch === undefined)) opts.composers?.resetSource(ctx)
+    if (next !== currentBase() || isAuto() !== (branch === undefined)) opts.resetSource?.(ctx)
     // Optimistic update; the extension echoes authoritative state back.
     setCurrentBase(branch ?? autoBase())
     setIsAuto(branch === undefined)
@@ -152,14 +146,13 @@ export function createDiffReviewScope(opts: DiffReviewScopeOptions) {
     isAuto: boolean
     currentBranch?: string
   }) => {
-    if (ev.sessionId === id()) {
-      setBranches(ev.branches)
-      setDefaultBranch(ev.defaultBranch)
-      setAutoBase(ev.autoBase)
-      setCurrentBase(ev.currentBase)
-      setIsAuto(ev.isAuto)
-      setCurrentBranch(ev.currentBranch)
-    }
+    if (ev.sessionId !== id()) return
+    setBranches(ev.branches)
+    setDefaultBranch(ev.defaultBranch)
+    setAutoBase(ev.autoBase)
+    setCurrentBase(ev.currentBase)
+    setIsAuto(ev.isAuto)
+    setCurrentBranch(ev.currentBranch)
     setLoading(false)
   }
 
