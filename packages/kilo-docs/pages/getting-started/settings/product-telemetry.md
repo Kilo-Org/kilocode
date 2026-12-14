@@ -13,7 +13,7 @@ This page covers product telemetry shared with Kilo. [OpenTelemetry export](#opt
 
 | Client | Where to disable product telemetry | Precedence |
 |---|---|---|
-| Standalone CLI | `KILO_TELEMETRY_LEVEL=off`, or `experimental.openTelemetry: false` in global Kilo config | The environment variable overrides global config. |
+| Standalone CLI | `KILO_TELEMETRY_LEVEL=off`, or `experimental.openTelemetry: false` in global Kilo config | Either one disables it. A global config opt-out wins: `KILO_TELEMETRY_LEVEL=all` cannot turn telemetry back on. |
 | VS Code | VS Code's **Telemetry: Telemetry Level** setting: any level other than **all** | VS Code's preference overrides the CLI controls for its managed Kilo backend. |
 | Kilo Desktop | **Settings > General > Privacy > Share usage analytics and crash reports** | Desktop's preference overrides the CLI controls for its embedded Kilo service. |
 | JetBrains | Not available; see [JetBrains](#jetbrains) | Product telemetry is currently always on in the plugin. |
@@ -70,7 +70,7 @@ The default Windows location is `%USERPROFILE%\.config\kilo\kilo.jsonc`. If you 
 
 Despite its name, `experimental.openTelemetry` controls the CLI's **product telemetry** default. Telemetry initialization reads global config, so putting this setting only in a project config, a custom `KILO_CONFIG` file, or `KILO_CONFIG_CONTENT` is not sufficient.
 
-`KILO_TELEMETRY_LEVEL` takes precedence: `off` disables product telemetry and `all` enables it even when global config says `false`. Leave the variable unset if you want global config to decide. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
+`KILO_TELEMETRY_LEVEL` can only turn product telemetry off. `off` disables it, and so does any value besides `all`, `on`, `true`, or `1`. It never overrides a global config opt-out: with `experimental.openTelemetry` set to `false`, `KILO_TELEMETRY_LEVEL=all` leaves telemetry off. Leave the variable unset if you want global config to decide. `DO_NOT_TRACK` is not a supported opt-out for this CLI.
 
 Restart existing CLI and server processes after changing the environment or config. If you attach to an already-running server, apply the setting to that server's environment or global config and restart it; changing only the attaching client's environment does not change the running server.
 
