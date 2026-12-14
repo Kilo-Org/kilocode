@@ -11,7 +11,7 @@ import {
   type ManagedOrganizationInteraction,
   type ManagedSetOrganizationResult,
 } from "./managed"
-import { printAccountStatus } from "./status"
+import { runAccountStatus } from "./status"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
@@ -126,6 +126,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     }
     const { dir, env } = accountLocation()
     const oauth = client(env)
+    if (action === "status") return await runAccountStatus({ dir, env, oauth, binary, signal })
     const database = action === "login" ? await selectLegacyDatabase() : undefined
     return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
@@ -137,7 +138,6 @@ export async function runAccount(args: string[], binary: string, services: Accou
       if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
       const active = record?.phase === "active" ? record : undefined
       if (!active) throw new AccountError("Not signed in to the Kilo personal account")
-      if (action === "status") return printAccountStatus(active, binary, oauth, signal)
       const payload = JSON.stringify(await readPayload(active))
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { fileKeyring } from "../src/account/file-store"
 import { formatAccountStatus, readAccountStatus } from "../src/account/status"
 import { withAccountStore } from "../src/account/store"
-import type { ClientContextResult, Grant, PolicyGrant } from "../src/account/uts"
+import { AccountError, type ClientContextResult, type Grant, type PolicyGrant } from "../src/account/uts"
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111"
 const LOCKED_ID = "22222222-2222-4222-8222-222222222222"
@@ -58,16 +58,16 @@ describe("formatAccountStatus", () => {
     ).toBe("Signed in to Kilo\nSelected account: Personal")
   })
 
-  test("shows the selected organization name and ID from the profile list", () => {
+  test("shows the selected organization name and ID from the profile list, preserving Unicode", () => {
     expect(
       formatAccountStatus({
         binary: "kilo2",
         selectedOrg: ORG_ID,
         context: availableContext({
-          organizations: [{ id: ORG_ID, name: "Anaconda", role: "member" }],
+          organizations: [{ id: ORG_ID, name: "Anaconda — Šćekić", role: "member" }],
         }),
       }),
-    ).toBe(`Signed in to Kilo\nSelected organization: Anaconda (${ORG_ID})`)
+    ).toBe(`Signed in to Kilo\nSelected organization: Anaconda — Šćekić (${ORG_ID})`)
   })
 
   test("resolves the selected organization name from a locked organization when omitted from profile", () => {
@@ -80,6 +80,44 @@ describe("formatAccountStatus", () => {
         }),
       }),
     ).toBe(`Signed in to Kilo\nSelected organization: Required Org (${LOCKED_ID})`)
+  })
+
+  test("strips terminal escapes, newlines, and control characters from both organization name sources", () => {
+    const profileOutput = formatAccountStatus({
+      binary: "kilo2",
+      selectedOrg: ORG_ID,
+      context: availableContext({
+        organizations: [
+          {
+            id: ORG_ID,
+            name: "\u001b[31mEvil\u001b[0m\r\nSigned in to: Fake\u001b]0;title\u0007\u0085Org",
+            role: "member",
+          },
+        ],
+      }),
+    })
+    expect(profileOutput).toBe(`Signed in to Kilo\nSelected organization: Evil Signed in to: FakeOrg (${ORG_ID})`)
+    expect(profileOutput.split("\n")).toHaveLength(2)
+
+    const lockedOutput = formatAccountStatus({
+      binary: "kilo2",
+      selectedOrg: LOCKED_ID,
+      context: availableContext({
+        locked: { id: LOCKED_ID, name: "\u001b[2JLocked\u2028Org\u0000", status: "available" },
+      }),
+    })
+    expect(lockedOutput).toBe(`Signed in to Kilo\nSelected organization: Locked Org (${LOCKED_ID})`)
+    expect(lockedOutput.split("\n")).toHaveLength(2)
+
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        selectedOrg: ORG_ID,
+        context: availableContext({
+          organizations: [{ id: ORG_ID, name: "\u001b[31m\r\n\u0007\u001b[0m", role: "member" }],
+        }),
+      }),
+    ).toBe(`Signed in to Kilo\nSelected organization: ${ORG_ID}`)
   })
 
   test("falls back to the selected organization ID when context is absent or has no name", () => {
@@ -108,30 +146,62 @@ describe("formatAccountStatus", () => {
     )
   })
 
-  test("names the required organization ID when locked and unselected", () => {
+  test("honors a required organization lock even when hasPersonalAccount is true", () => {
     expect(
       formatAccountStatus({
         binary: "kilo2",
         context: availableContext({
-          hasPersonalAccount: false,
+          hasPersonalAccount: true,
           locked: { id: LOCKED_ID, name: "Required Org", status: "available" },
         }),
       }),
     ).toBe(
-      `Signed in to Kilo\nSelected organization: none (personal account disabled; run \`kilo2 account select-organization ${LOCKED_ID}\`)`,
+      `Signed in to Kilo\nSelected organization: none (required organization: Required Org (${LOCKED_ID}); run \`kilo2 account select-organization ${LOCKED_ID}\`)`,
     )
-  })
 
-  test("reports blocked access when a locked organization is blocked and unselected", () => {
     expect(
       formatAccountStatus({
         binary: "kilo2",
         context: availableContext({
-          hasPersonalAccount: false,
+          hasPersonalAccount: true,
           locked: { id: LOCKED_ID, name: "Required Org", status: "access_blocked" },
         }),
       }),
     ).toBe("Signed in to Kilo\nSelected organization: none (access to the required Kilo organization is blocked)")
+  })
+
+  test("reports organization lock conflicts and locked_elsewhere instead of Personal", () => {
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        context: {
+          state: {
+            status: "conflict",
+            reason: "lock_conflict",
+            message: "More than one organization restricts this account.\nContact an admin.",
+          },
+          expiresAt: Date.now() + 60_000,
+        },
+      }),
+    ).toBe(
+      "Signed in to Kilo\nSelected organization: none (More than one organization restricts this account. Contact an admin.)",
+    )
+
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        context: {
+          state: {
+            status: "locked_elsewhere",
+            reason: "locked_elsewhere",
+            message: "This account is restricted to an organization not available here.",
+          },
+          expiresAt: Date.now() + 60_000,
+        },
+      }),
+    ).toBe(
+      "Signed in to Kilo\nSelected organization: none (This account is restricted to an organization not available here.)",
+    )
   })
 })
 
@@ -168,6 +238,60 @@ describe("readAccountStatus", () => {
     expect(output).toBe(`Signed in to Kilo\nSelected organization: ${ORG_ID}`)
   })
 
+  test("propagates issuer inactivity, credential_rejected, and identity/binding mismatches", async () => {
+    await expect(
+      readAccountStatus({
+        grant: sampleGrant,
+        selectedOrg: ORG_ID,
+        binary: "kilo2",
+        checkActive: async () => true,
+        readContext: async () => {
+          throw new AccountError("Kilo sign-in is inactive; run account logout before signing in again")
+        },
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Kilo sign-in is inactive; run kilo2 account logout before signing in again")
+
+    await expect(
+      readAccountStatus({
+        grant: sampleGrant,
+        selectedOrg: ORG_ID,
+        binary: "kilo2",
+        checkActive: async () => true,
+        readContext: async () => {
+          throw new AccountError("Unexpected Kilo profile identity")
+        },
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Unexpected Kilo profile identity")
+
+    await expect(
+      readAccountStatus({
+        grant: sampleGrant,
+        binary: "kilo2",
+        checkActive: async () => true,
+        readContext: async () => {
+          throw new AccountError("Unexpected Kilo grant binding")
+        },
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Unexpected Kilo grant binding")
+
+    await expect(
+      readAccountStatus({
+        grant: sampleGrant,
+        selectedOrg: ORG_ID,
+        binary: "kilo2",
+        checkActive: async () => true,
+        readContext: async () => ({
+          state: { status: "unavailable", reason: "credential_rejected", message: "rejected" },
+          expiresAt: Date.now() + 60_000,
+        }),
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow("Kilo sign-in is inactive; run kilo2 account logout before signing in again")
+  })
+
   test("propagates caller cancellation from readContext", async () => {
     const cancel = new AbortController()
     await expect(
@@ -195,7 +319,7 @@ afterAll(() => {
 const linux = test.skipIf(process.platform !== "linux")
 
 linux(
-  "CLI account status reports Personal, the selected organization, fallback ID, and disabled personal access",
+  "CLI account status reports Personal, the selected organization, fallback ID, disabled personal access, identity mismatch, and lock-free concurrency",
   async () => {
     const home = mkdtempSync(join(tmpdir(), "kilo2-account-status-"))
     homes.push(home)
@@ -214,6 +338,8 @@ linux(
     let active = true
     let personalDisabled = false
     let failProfile = false
+    let profileSubjectOverride: string | undefined
+    let profileGate: { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined
     let issuerUrl = ""
     let profileUrl = ""
 
@@ -223,6 +349,7 @@ linux(
       async fetch(req) {
         const path = new URL(req.url).pathname
         const form = new URLSearchParams(await req.text())
+        if (path === "/revoke") return new Response(null, { status: 200 })
         if (path === "/introspect") {
           if (!active || form.get("token") !== grant.refresh) return Response.json({ active: false })
           return Response.json({
@@ -261,12 +388,17 @@ linux(
     const profileServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch(req) {
+      async fetch(req) {
         if (failProfile) return new Response("unavailable", { status: 503 })
         const url = new URL(req.url)
         if (url.pathname === "/api/profile" && url.searchParams.get("client_context") === "v1") {
+          if (profileGate) {
+            const gate = profileGate
+            gate.entered.resolve()
+            await gate.release.promise
+          }
           return Response.json({
-            user: { id: sub, email: "fixture@example.invalid", name: "Fixture" },
+            user: { id: profileSubjectOverride ?? sub, email: "fixture@example.invalid", name: "Fixture" },
             organizations: [{ id: org, name: "Anaconda", role: "member" }],
             hasPersonalAccount: !personalDisabled,
             clientContext: {
@@ -285,8 +417,8 @@ linux(
     const storeDir = join(home, "data", "kilo2-uts")
     const keys = (env: string, handle: string) => fileKeyring(storeDir, env, handle)
     const entry = join(import.meta.dir, "../src/index.ts")
-    const runStatus = async () => {
-      const child = Bun.spawn([process.execPath, entry, "account", "status"], {
+    const runAccountCmd = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, entry, "account", ...args], {
         cwd: home,
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -326,7 +458,7 @@ linux(
         "file",
       )
 
-      const personal = await runStatus()
+      const personal = await runAccountCmd("status")
       expect(personal.exit).toBe(0)
       expect(personal.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
 
@@ -340,13 +472,13 @@ linux(
         "file",
       )
 
-      const selected = await runStatus()
+      const selected = await runAccountCmd("status")
       expect(selected.exit).toBe(0)
       expect(selected.stdout.trim()).toBe(`Signed in to Kilo\nSelected organization: Anaconda (${org})`)
       expect(selected.stdout).not.toContain("personal account")
 
       failProfile = true
-      const fallback = await runStatus()
+      const fallback = await runAccountCmd("status")
       expect(fallback.exit).toBe(0)
       expect(fallback.stdout.trim()).toBe(`Signed in to Kilo\nSelected organization: ${org}`)
       failProfile = false
@@ -361,17 +493,41 @@ linux(
         "file",
       )
       personalDisabled = true
-      const orgOnly = await runStatus()
+      const orgOnly = await runAccountCmd("status")
       expect(orgOnly.exit).toBe(0)
       expect(orgOnly.stdout.trim()).toContain("Signed in to Kilo\nSelected organization: none (personal account disabled; run `")
       expect(orgOnly.stdout.trim()).toContain("account select-organization <id>`)")
       personalDisabled = false
 
+      profileSubjectOverride = "foreign-subject"
+      const mismatched = await runAccountCmd("status")
+      expect(mismatched.exit).toBe(1)
+      expect(mismatched.stdout.trim()).toBe("")
+      expect(mismatched.stderr).toContain("Unexpected Kilo profile identity")
+      profileSubjectOverride = undefined
+
       active = false
-      const inactive = await runStatus()
+      const inactive = await runAccountCmd("status")
       expect(inactive.exit).toBe(1)
       expect(inactive.stderr).toContain("Kilo sign-in is inactive")
+      active = true
+
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      profileGate = { entered, release }
+      const pendingStatus = runAccountCmd("status")
+      await entered.promise
+      // Status releases the account-store lock before fetching profile metadata, so logout does not hit account_busy.
+      const logout = await runAccountCmd("logout")
+      release.resolve()
+      const staleStatus = await pendingStatus
+      expect(logout.exit).toBe(0)
+      expect(staleStatus.exit).toBe(1)
+      expect(staleStatus.stdout.trim()).toBe("")
+      expect(staleStatus.stderr).toContain("The Kilo account changed")
     } finally {
+      profileGate?.release.resolve()
+      profileGate = undefined
       issuerServer.stop(true)
       profileServer.stop(true)
     }
