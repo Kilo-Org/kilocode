@@ -123,6 +123,43 @@ describe.skipIf(!executable)("inline review drafts", () => {
     expect(await replyEdit.innerText()).toContain("edited published reply")
   }, 30_000)
 
+  test("a restored deletion draft shows the original code while its hunk is unavailable", async () => {
+    await page.goto("http://localhost/")
+    const load = page.locator('[data-action="load-files"]')
+    const line = page.locator('[data-slot="line-comment"]')
+    const original = "  const removed = '<old>'"
+    await load.click()
+    await page.locator('[data-slot="review-file-diff"] [data-line]').filter({ hasText: original.trim() }).click()
+    await line.locator("textarea").fill("Why remove this?")
+    expect(await line.locator("pre").count()).toBe(0)
+
+    await page.goto("http://localhost/#missing-hunk")
+    await page.reload()
+    expect(await line.locator("textarea").inputValue()).toBe("Why remove this?")
+    expect(await line.locator("pre").allTextContents()).toEqual([original])
+    await load.click()
+    await page.locator('[data-slot="review-file-diff"] [data-line]').filter({ hasText: "new line" }).waitFor()
+    expect(await line.locator("pre").textContent()).toBe(original)
+    expect(await line.locator("textarea").inputValue()).toBe("Why remove this?")
+    expect(await line.locator('[data-action="submit"]').isDisabled()).toBe(true)
+  }, 30_000)
+
+  test("Send All stays pending across Local changes and PR changes", async () => {
+    await page.goto("http://localhost/#changes")
+    const send = page.locator('[data-action="send-all-github"]')
+    await click("PR changes")
+    await send.click()
+    await click("Local changes")
+    expect(await send.count()).toBe(0)
+    await click("PR changes")
+    expect(await send.isDisabled()).toBe(true)
+    await send.evaluate((button: HTMLButtonElement) => button.click())
+    expect(await page.locator("output").innerText()).toBe("1")
+    await click("Accept request")
+    await send.waitFor({ state: "detached" })
+    expect(await page.locator('[data-action="send-all-chat"]').count()).toBe(0)
+  }, 30_000)
+
   test("route eviction preserves drafts, project isolation and late results", async () => {
     await page.goto("http://localhost/")
     const project = page.getByRole("combobox", { name: "Project" })

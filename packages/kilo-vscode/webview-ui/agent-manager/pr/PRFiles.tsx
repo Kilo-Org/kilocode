@@ -221,6 +221,11 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
                   end: anchor.endLine,
                 })}
               </p>
+              <Show when={!publishable() || state().file !== anchor.path}>
+                <pre style={{ overflow: "auto" }}>
+                  <code>{anchor.source}</code>
+                </pre>
+              </Show>
               <p>{t("agentManager.pr.review.keepDraft")}</p>
               <PRCommentForm
                 {...target()}

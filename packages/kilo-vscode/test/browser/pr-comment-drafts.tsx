@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onCleanup } from "solid-js"
+import { For, Show, createSignal, onCleanup, onMount } from "solid-js"
 import { render } from "solid-js/web"
 import type { PRCommentRequest } from "../../src/shared/pr-comment-actions"
 import { PRCommentForm } from "../../webview-ui/agent-manager/pr/PRCommentForm"
@@ -10,7 +10,8 @@ import {
   type AppendReviewCommentsDetail,
 } from "../../webview-ui/diff-viewer/review-annotations"
 import { FullScreenDiffView } from "../../webview-ui/diff-viewer/FullScreenDiffView"
-import { createReviewSources } from "../../webview-ui/diff-viewer/review-storage"
+import { DiffViewerApp } from "../../webview-ui/diff-viewer/DiffViewerApp"
+import { createReviewSources, viewerReviewKey } from "../../webview-ui/diff-viewer/review-storage"
 import { createPRDiffs } from "../../webview-ui/diff-viewer/pr-diff"
 import { post } from "../../webview-ui/src/utils/webview-message"
 import { WebviewShell } from "../../webview-ui/src/v2/shell"
@@ -27,10 +28,12 @@ const second = { ...first, text: "" }
 const pr = { prNumber: 7, prUrl: "https://github.com/fixture/repo/pull/7", closed: false }
 const hostId = crypto.randomUUID()
 let request: PRCommentRequest
+const [posts, setPosts] = createSignal(0)
 Object.assign(window, {
   KILO_AGENT_MANAGER_WORKSPACE: location.hash === "#other-workspace" ? "other-workspace" : "fixture",
   acquireVsCodeApi: () => ({
     postMessage: (value: PRCommentRequest) => {
+      if (value.type === "agentManager.createReviewComment") setPosts((count) => count + 1)
       if (value.type === "agentManager.createReviewComment" || value.type === "agentManager.mutateComment")
         request = value
       if (value.type === "agentManager.loadPRFiles")
@@ -42,7 +45,16 @@ Object.assign(window, {
             snapshot: {
               id: crypto.randomUUID(),
               head: "fixture-head",
-              files: [{ path: "a.ts", status: "added", patch: "@@ -0,0 +1 @@\n+const source = 1" }],
+              files: [
+                {
+                  path: "a.ts",
+                  status: "modified",
+                  patch:
+                    location.hash === "#missing-hunk"
+                      ? "@@ -8 +8 @@\n-other line\n+new line"
+                      : "@@ -1 +1 @@\n-  const removed = '<old>'\n+const source = 1",
+                },
+              ],
             },
           }),
         )
@@ -181,4 +193,34 @@ function RecoveryFixture() {
   )
 }
 
-render(location.hash === "#recovery" ? RecoveryFixture : Fixture, document.body)
+function ChangesFixture() {
+  const target = { ...pr, worktreeId: "diff" }
+  const source = createReviewSources().mount(viewerReviewKey("fixture", "workspace", target))
+  source.setComments([
+    {
+      id: "c1",
+      file: "a.ts",
+      side: "additions",
+      line: 1,
+      selectedText: "const source = 1",
+      comment: "saved",
+    },
+  ])
+  onMount(() => {
+    post({ type: "diffViewer.context", key: "fixture" })
+    post({ type: "setAvailableSources", currentId: "workspace", descriptors: [{ id: "workspace", type: "workspace" }] })
+    post({ type: "diffViewer.prComments", target })
+  })
+  return (
+    <WebviewShell>
+      <button onClick={() => post({ ...request, type: `${request.type}Result`, success: true })}>Accept request</button>
+      <output>{posts()}</output>
+      <DiffViewerApp />
+    </WebviewShell>
+  )
+}
+
+render(
+  location.hash === "#changes" ? ChangesFixture : location.hash === "#recovery" ? RecoveryFixture : Fixture,
+  document.body,
+)
