@@ -759,6 +759,7 @@ describe("PR signature", () => {
   it("changes when either captured PR ref changes", () => {
     const refs = { baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) }
     const before = signature({ ...pr, ...refs })
+    expect(signature({ ...pr, ...refs, baseRefName: "main" })).not.toBe(before)
     expect(signature({ ...pr, ...refs, baseRefOid: "c".repeat(40) })).not.toBe(before)
     expect(signature({ ...pr, ...refs, headRefOid: "c".repeat(40) })).not.toBe(before)
   })

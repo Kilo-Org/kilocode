@@ -421,6 +421,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "끝까지 도달했습니다!",
 
   "agentManager.documents.title": "문서",
+  "agentManager.documents.scratchpad": "공유 메모장",
+  "agentManager.documents.scratchpadEmpty": "메모장에 아직 파일이 없습니다.",
   "agentManager.documents.toggle": "문서 패널 전환",
   "agentManager.documents.tabs": "열린 문서",
   "agentManager.documents.empty": "채팅이나 diff에서 파일을 열어 여기에서 미리 보세요.",
@@ -544,4 +546,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "폴더 {{count}}개 삭제 ({{size}})",
   "agentManager.orphans.cancel": "취소",
   "agentManager.error.title": "Agent Manager 오류",
+  "agentManager.coordination.expand": "이 세션의 에이전트 표시",
+  "agentManager.coordination.collapse": "이 세션의 에이전트 숨기기",
+  "agentManager.coordination.working": "{{count}}개 작업 중",
+  "agentManager.coordination.merged": "{{count}}개 병합됨",
+  "agentManager.coordination.needsYou": "확인 필요",
+  "agentManager.coordination.freed": "Worktree가 해제되었습니다. 클릭하면 대화를 읽을 수 있습니다.",
 }

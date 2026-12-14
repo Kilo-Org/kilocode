@@ -10,6 +10,12 @@ import { SessionID } from "../session-id.js"
 // `@opencode/schema/kilocode/agent-manager`.
 const portable = Schema.toStandardSchemaV1
 
+/** Session metadata key holding the root session ID whose epic scratchpad folder this session shares. */
+export const SCRATCHPAD_METADATA_KEY = "kilocode.scratchpad"
+
+/** Only workers started in their own managed worktree join this root's Swarm board. */
+export const SWARM_METADATA_KEY = "kilocode.swarm"
+
 const ID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500))
 const Prompt = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100_000))
@@ -84,10 +90,25 @@ export const LocalSummary = Schema.Struct({
   git: optional(GitSummary),
 }).annotate({ identifier: "AgentManagerLocalSummary" })
 
+/** A session another session started whose worktree was freed: it stays listed under the session that started it. */
+export const FreedSummary = Schema.Struct({
+  id: SessionID,
+  name: Name,
+  parentSessionID: SessionID,
+  branch: Name,
+  pullRequest: optional(
+    Schema.Struct({
+      number: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      state: Schema.Literals(["open", "draft", "merged", "closed"]),
+    }),
+  ),
+}).annotate({ identifier: "AgentManagerFreedSummary" })
+
 export const Overview = Schema.Struct({
   sections: Schema.Array(SectionSummary).check(Schema.isMaxLength(100)),
   ungrouped: Schema.Array(WorktreeSummary).check(Schema.isMaxLength(100)),
   local: optional(LocalSummary),
+  freed: optional(Schema.Array(FreedSummary).check(Schema.isMaxLength(100))),
 }).annotate({ identifier: "AgentManagerOverview" })
 export type Overview = Schema.Schema.Type<typeof Overview>
 
@@ -135,7 +156,31 @@ export const AnswerRequest = Schema.Struct({
   answers: Answers,
 }).annotate({ identifier: "AgentManagerAnswerRequest" })
 
-export const Request = Schema.Union([OverviewRequest, PromptRequest, StopRequest, MoveRequest, AnswerRequest]).annotate({
+/** Frees the worktree of a session the caller started. Its conversation stays listed under the caller. */
+export const ReleaseRequest = Schema.Struct({
+  ...Base,
+  operation: Schema.Literal("release"),
+  targetSessionID: SessionID,
+  /** Discards uncommitted changes and commits that were never pushed instead of refusing. */
+  force: optional(Schema.Boolean),
+}).annotate({ identifier: "AgentManagerReleaseRequest" })
+
+/** Gives a session whose worktree was freed a new worktree from the latest base branch. */
+export const ReopenRequest = Schema.Struct({
+  ...Base,
+  operation: Schema.Literal("reopen"),
+  targetSessionID: SessionID,
+}).annotate({ identifier: "AgentManagerReopenRequest" })
+
+export const Request = Schema.Union([
+  OverviewRequest,
+  PromptRequest,
+  StopRequest,
+  MoveRequest,
+  AnswerRequest,
+  ReleaseRequest,
+  ReopenRequest,
+]).annotate({
   identifier: "AgentManagerRequest",
 })
 export type Request = Schema.Schema.Type<typeof Request>
@@ -171,7 +216,28 @@ export const AnswerResult = Schema.Struct({
   resolved: Schema.Literal(true),
 }).annotate({ identifier: "AgentManagerAnswerResult" })
 
-export const Result = Schema.Union([OverviewResult, PromptResult, StopResult, MoveResult, AnswerResult]).annotate({
+export const ReleaseResult = Schema.Struct({
+  operation: Schema.Literal("release"),
+  sessionID: SessionID,
+  released: Schema.Literal(true),
+}).annotate({ identifier: "AgentManagerReleaseResult" })
+
+export const ReopenResult = Schema.Struct({
+  operation: Schema.Literal("reopen"),
+  sessionID: SessionID,
+  worktreeID: ID,
+  branch: Name,
+}).annotate({ identifier: "AgentManagerReopenResult" })
+
+export const Result = Schema.Union([
+  OverviewResult,
+  PromptResult,
+  StopResult,
+  MoveResult,
+  AnswerResult,
+  ReleaseResult,
+  ReopenResult,
+]).annotate({
   identifier: "AgentManagerResult",
 })
 export type Result = Schema.Schema.Type<typeof Result>
@@ -272,6 +338,12 @@ export const Definition = Rpc.define({
       errors: {
         invalid_worktree: portable(Schema.Undefined),
       },
+    },
+    /** Removes the epic scratchpad folder of a session whose worktree was deleted. */
+    removeScratchpad: {
+      input: portable(Schema.Struct({ sessionID: SessionID })),
+      output: portable(Schema.Struct({ removed: Schema.Boolean })),
+      errors: {},
     },
   },
   events: {

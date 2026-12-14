@@ -4,6 +4,7 @@
  */
 
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../../../../src/shared/agent-documents"
 import type { BrowserElement } from "../../../../src/services/browser-automation"
 import type {
   AgentManagerMultiVersionProgressMessage,
@@ -11,6 +12,7 @@ import type {
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
 import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
+import type { FreedChild, ManagedSession } from "../../../../src/agent-manager/worktree-state-types"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
@@ -126,6 +128,8 @@ export interface WorktreeState extends WorktreeBase {
   sectionId?: string
   /** Pinned worktrees show at the top of the sidebar, above sections. */
   pinned?: boolean
+  /** The child session Agent Manager created this worktree for; it shows under that child's parent. */
+  ownerSessionId?: string
 }
 
 export interface SectionState {
@@ -160,11 +164,8 @@ export interface AgentManagerCaffeinationMessage extends CaffeinationState {
   type: "agentManager.caffeination"
 }
 
-export interface ManagedSessionState {
-  id: string
-  worktreeId: string | null
-  createdAt: string
-}
+export type ManagedSessionState = ManagedSession
+export type FreedChildState = FreedChild & { id: string }
 
 export interface BranchInfo {
   name: string
@@ -309,6 +310,7 @@ export interface AgentManagerStateMessage {
   terminals?: TerminalSnapshot
   worktrees: WorktreeState[]
   sessions: ManagedSessionState[]
+  freed?: FreedChildState[]
   sections?: SectionState[]
   staleWorktreeIds?: string[]
   /** Why each unhealthy worktree is unhealthy; healthy worktrees are omitted. */
@@ -515,19 +517,7 @@ export interface AgentManagerValidateFilesResultMessage {
   existing: string[]
 }
 
-/** One document preview for the Documents panel: the canonical path plus the content, or the read error. */
-export interface AgentManagerDocumentMessage {
-  type: "agentManager.document"
-  sessionId: string
-  contextKey?: string
-  file: string
-  requestedFile?: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
-}
+export type { AgentManagerDocumentMessage }
 
 export interface AgentManagerWorktreeDiffFileMessage {
   type: "agentManager.worktreeDiffFile"
@@ -780,6 +770,7 @@ export type AgentManagerExtensionMessage =
   | AgentManagerWorktreeDiffMessage
   | AgentManagerWorktreeDiffFileMessage
   | AgentManagerDocumentMessage
+  | ScratchpadMessage
   | AgentManagerValidateFilesResultMessage
   | AgentManagerWorktreeDiffLoadingMessage
   | AgentManagerWorktreeDiffNoticeMessage
@@ -1460,6 +1451,7 @@ export type AgentManagerWebviewMessage =
   | TerminalRequest
   | AgentManagerOpenFileRequest
   | AgentManagerRequestDocumentRequest
+  | ScratchpadRequest
   | AgentManagerValidateFilesRequest
   | AgentManagerCopyFilePathRequest
   | CreateMultiVersionRequest

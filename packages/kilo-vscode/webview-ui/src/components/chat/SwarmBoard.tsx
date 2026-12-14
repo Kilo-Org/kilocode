@@ -23,6 +23,7 @@ import {
   type JSX,
 } from "solid-js"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { Button } from "@kilocode/kilo-ui/button"
 import { BoardMessage } from "@kilocode/kilo-ui/board-message"
 import { createAutoScroll } from "@kilocode/kilo-ui/hooks"
@@ -37,6 +38,7 @@ import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
 import { useViewActive } from "../../v2/view-active"
 import { mergeBoard, usesBoard, type SwarmBoard } from "./swarm-board"
+import { linkedAgents } from "./linked-agents"
 
 /** Posts shown in the dock panel. Older posts are in the full board. */
 const RECENT = 5
@@ -51,6 +53,7 @@ function errorType(error: unknown) {
 
 export function useSwarmBoard(input: {
   session: Accessor<string | undefined>
+  hasWorkers: Accessor<boolean>
   open?: (sessionID: string, title?: string) => void
 }) {
   const v2 = useV2()
@@ -82,12 +85,25 @@ export function useSwarmBoard(input: {
   let epoch = 0
   const present = () => !!board()?.messages.length
   const scope = createMemo(() => input.session() ?? "")
-  const allowed = createMemo(() => {
-    const id = input.session()
-    if (!id || !enabled()) return false
-    const info = v2.data.session.get(id)
-    return !!info && !info.parentID
+  const info = createMemo(() => v2.data.session.get(scope()))
+  const matches = (id: string) => id === scope() || id === info()?.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
+  const owner = () => board()?.ownerSessionID ?? scope()
+  const canReset = () => owner() === scope()
+  const epic = createMemo(() => !canReset() || input.hasWorkers())
+  // The board uses "main" as an alias. In a worker's view the root is another navigable session.
+  const messages = createMemo(() => {
+    const rows = board()?.messages ?? []
+    if (!epic()) return rows
+    const linked = linkedAgents()
+    return rows.map((row) => ({
+      ...row,
+      from: !canReset() && row.from === "main" ? owner() : row.from,
+      to: !canReset() && row.to === "main" ? owner() : row.to,
+      fromLabel: linked?.name(row.from) || row.fromLabel,
+      toLabel: linked?.name(row.to) || row.toLabel,
+    }))
   })
+  const allowed = createMemo(() => enabled() && !!info() && !info()?.parentID)
   const used = createMemo(() => {
     const id = input.session()
     if (!id) return false
@@ -115,7 +131,7 @@ export function useSwarmBoard(input: {
       (next) => {
         if (current !== scope() || pending() !== expected) return
         setPending(undefined)
-        if (next.ownerSessionID !== sessionID) {
+        if (!matches(next.ownerSessionID)) {
           setError(language.t("task.swarm.failed"))
           return
         }
@@ -162,9 +178,9 @@ export function useSwarmBoard(input: {
     }
     void rpc.get({ sessionID, limit: 1 }, { location }).then(
       (next) => {
-        if (!settle() || next.ownerSessionID !== sessionID) return
+        if (!settle() || !matches(next.ownerSessionID)) return
         note(next)
-        if (!present() || !next.messages.length) setBoard(next)
+        if (!present() || !next.messages.length || owner() !== next.ownerSessionID) setBoard(next)
       },
       () => settle(),
     )
@@ -180,9 +196,10 @@ export function useSwarmBoard(input: {
 
   onCleanup(
     rpc.events.on("changed", (event) => {
-      if (!allowed() || event.data.sessionID !== input.session()) return
+      if (!allowed() || !matches(event.data.sessionID)) return
+      if (!viewActive() && epic()) return
+      if (open() || panel()) return request()
       peek()
-      if (open() || panel()) request()
     }),
   )
 
@@ -193,6 +210,12 @@ export function useSwarmBoard(input: {
   )
   // A config write reloads the documents on the server, which can turn Kilo Swarm on or off.
   onCleanup(v2.data.on("config.updated", () => readStatus()))
+  // A new worktree can connect before the board RPC is registered.
+  onCleanup(
+    v2.data.on("plugin.updated", () => {
+      if (!enabled() && viewActive()) readStatus()
+    }),
+  )
 
   createEffect(
     on(
@@ -213,8 +236,8 @@ export function useSwarmBoard(input: {
   )
 
   createEffect(
-    on([scope, allowed, v2.connection.status], () => {
-      if (v2.connection.status() === "connected" && !present()) peek()
+    on([scope, allowed, v2.connection.status, viewActive], () => {
+      if (viewActive() && v2.connection.status() === "connected" && (!present() || epic())) peek()
     }),
   )
 
@@ -227,7 +250,7 @@ export function useSwarmBoard(input: {
     if (reading()) mark()
   })
 
-  const shown = () => allowed() && (present() || used())
+  const shown = () => allowed() && (epic() || present() || used())
 
   const show = (content: () => JSX.Element, read = false) => {
     const current = scope()
@@ -261,7 +284,7 @@ export function useSwarmBoard(input: {
   const reset = () => {
     const current = board()
     const sessionID = input.session()
-    if (!current || !sessionID || pending()) return
+    if (!current || !sessionID || pending() || !canReset()) return
     const target = { scope: scope(), sessionID, revision: current.revision }
     setError(undefined)
     show(() => (
@@ -365,16 +388,18 @@ export function useSwarmBoard(input: {
                   }}
                 />
               </Tooltip>
-              <Tooltip value={language.t("task.swarm.reset")}>
-                <IconButton
-                  icon="trash"
-                  size="small"
-                  variant="ghost"
-                  aria-label={language.t("task.swarm.reset")}
-                  disabled={!!pending() || !present()}
-                  onClick={reset}
-                />
-              </Tooltip>
+              <Show when={canReset()}>
+                <Tooltip value={language.t("task.swarm.reset")}>
+                  <IconButton
+                    icon="trash"
+                    size="small"
+                    variant="ghost"
+                    aria-label={language.t("task.swarm.reset")}
+                    disabled={!!pending() || !present()}
+                    onClick={reset}
+                  />
+                </Tooltip>
+              </Show>
               <IconButton
                 icon="close-small"
                 size="small"
@@ -436,7 +461,7 @@ export function useSwarmBoard(input: {
               <Show when={!present() && !pending()}>
                 <div data-slot="board-message-note">{language.t("ui.messagePart.board.empty")}</div>
               </Show>
-              <For each={board()?.messages ?? []}>
+              <For each={messages()}>
                 {(message) => <BoardMessage {...message} onSessionClick={openAgent} />}
               </For>
             </div>
@@ -450,7 +475,8 @@ export function useSwarmBoard(input: {
     shown,
     present,
     unread: () => !!latest() && latest() !== seen(),
-    messages: () => board()?.messages ?? [],
+    messages,
+    canReset,
     busy: () => !!pending(),
     load: () => request(),
     panel: setPanel,
@@ -547,16 +573,18 @@ export const SwarmBoardButton: Component<{ state: SwarmBoardState; rule?: boolea
                   onClick={() => props.state.load()}
                 />
               </Tooltip>
-              <Tooltip value={language.t("task.swarm.reset")} placement="top">
-                <IconButton
-                  icon="trash"
-                  variant="ghost"
-                  size="small"
-                  aria-label={language.t("task.swarm.reset")}
-                  disabled={props.state.busy() || !props.state.present()}
-                  onClick={clear}
-                />
-              </Tooltip>
+              <Show when={props.state.canReset()}>
+                <Tooltip value={language.t("task.swarm.reset")} placement="top">
+                  <IconButton
+                    icon="trash"
+                    variant="ghost"
+                    size="small"
+                    aria-label={language.t("task.swarm.reset")}
+                    disabled={props.state.busy() || !props.state.present()}
+                    onClick={clear}
+                  />
+                </Tooltip>
+              </Show>
               <Tooltip value={language.t("task.swarm.open")} placement="top">
                 <IconButton
                   icon="square-arrow-top-right"

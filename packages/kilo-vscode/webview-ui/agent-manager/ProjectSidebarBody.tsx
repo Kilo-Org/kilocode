@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, type Component } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from "solid-js"
 import type { ModelRef } from "@opencode/client"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
@@ -24,6 +24,7 @@ import type { LanguageContextValue } from "../src/context/language"
 import { LocalActivity } from "../src/components/shared/ActivityIcon"
 import { label, type Activity } from "./v2/activity"
 import { useVSCode } from "../src/context/vscode"
+import { clearedAgents } from "../src/v2/cleared-agents"
 import { WorktreeBaseDialog } from "./WorktreeBaseDialog"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import SectionHeader from "./SectionHeader"
@@ -51,6 +52,10 @@ import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
 import { worktreeDropReference } from "./worktree-references"
 import { beginPromptMentionDrop, endPromptMentionDrop } from "../src/utils/prompt-mention-drop"
+import { useBridge } from "./v2/vscode"
+import { childTitle, families, freedRow, worktreePR } from "./coordination/children"
+import { useExpanded } from "./coordination/state"
+import { ChildRows, ChildSummary, type SidebarChild } from "./coordination/ChildRows"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
@@ -62,6 +67,7 @@ interface Props {
   busy: (id: string) => boolean
   blocked: (id: string) => boolean
   activityFor: (worktreeId: string | null) => Activity
+  sessionActivity: (id: string) => Activity
   stats?: Record<string, WorktreeGitStats>
   local?: LocalGitStats
   prs?: Record<string, PRStatus | null>
@@ -74,6 +80,7 @@ interface Props {
   t: LanguageContextValue["t"]
   onSelectLocal: (projectId: string) => void
   onSelectWorktree: (projectId: string, worktreeId: string) => void
+  onViewChild: (child: SidebarChild) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
   resetReview: (worktreeId: string, projectId: string) => void
   onOpenPR?: (projectId: string, worktreeId: string) => void
@@ -147,7 +154,11 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const active = () => props.selectedProject === props.project.id
   const runs = () => store.runStatuses()
   const sections = () => store.sections()
-  const worktrees = () => store.worktrees()
+  // The worktrees of a coordinating session's children render under its row, so they leave the normal list.
+  const family = createMemo(() => families(store.managedSessions(), store.worktrees(), store.freed(), store.pending()))
+  const pending = createMemo(() => store.pending().filter((item) => !item.parentSessionId))
+  const worktrees = () => store.worktrees().filter((wt) => !family().grouped.has(wt.id))
+  const expanded = useExpanded(useBridge())
   const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const order = () => store.worktreeOrder()
   const completion = createWorktreeCompletion(
@@ -156,7 +167,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     (wt) => wt.label || firstOrderedTitle(sessions(wt.id), store.tabOrder()[wt.id], wt.branch),
   )
   const sorted = completion.rows
-  const rows = createMemo(() => sidebarRows(sorted(), store.pending(), worktreeIds()))
+  const rows = createMemo(() => sidebarRows(sorted(), pending(), worktreeIds()))
   // Pinned members render in the pinned block, so the section body uses this list.
   const members = (sectionId: string) => sorted().filter((wt) => wt.sectionId === sectionId && !wt.pinned)
   // Membership keeps pinned members: pinning does not remove a worktree from its section.
@@ -170,7 +181,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     const ids = worktreeIds()
     return (
       sorted().filter((item) => item.groupId === groupId).length +
-      store.pending().filter((item) => item.groupId === groupId && (!item.worktreeId || !ids.has(item.worktreeId)))
+      pending().filter((item) => item.groupId === groupId && (!item.worktreeId || !ids.has(item.worktreeId)))
         .length
     )
   }
@@ -324,15 +335,87 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     if (wt.pinned) post({ type: "agentManager.setWorktreePinned", worktreeId: wt.id, pinned: false })
   }
 
+  const sessionCount = (id: string) => store.managedSessions().filter((session) => session.worktreeId === id).length
+  const children = (row: string | null): SidebarChild[] => [
+    ...(family().rows.get(row) ?? []).flatMap((id) => {
+      const wt = store.worktrees().find((item) => item.id === id)
+      if (!wt) return []
+      const session = store.managedSessions().find((item) => item.id === wt.ownerSessionId)
+      if (!session) return []
+      const child = {
+        worktree: wt,
+        sessions: sessionCount(id),
+        sessionId: session.id,
+        parentSessionId: session.parentSessionId,
+        createdAt: session.createdAt,
+        title: childTitle(props.sessions?.find((item) => item.id === session.id)?.title, wt),
+        activity: props.activityFor(id),
+        stats: props.stats?.[id],
+        runStatus: runs()[id],
+        stale: state()?.staleWorktreeIds?.includes(id),
+        health: state()?.worktreeHealth?.[id],
+        pr: worktreePR(wt, props.prs?.[id]),
+        active: active() && props.selection === id,
+      }
+      return [child]
+    }),
+    ...(family().starting.get(row) ?? []).map((item) => ({
+      title: item.label || item.branch || props.t("sidebar.session.progress.creating"),
+      activity: "busy" as const,
+      active: false,
+    })),
+    ...(family().freed.get(row) ?? []).flatMap((child) => {
+      const title = props.sessions?.find((entry) => entry.id === child.id)?.title
+      const item = freedRow(child, title, props.sessionActivity(child.id))
+      if (item.clearKey && clearedAgents(child.parentSessionId).includes(item.clearKey)) return []
+      return [{ ...item, createdAt: child.createdAt, active: false }]
+    }),
+  ]
+  const childGroup = (row: string | null) => {
+    const key = `${props.project.id}:${row ?? "local"}`
+    const items = createMemo(() => children(row))
+    const present = createMemo(() => items().length > 0)
+    // Reveal a newly selected worker, but let the user collapse it without leaving its chat.
+    const selected = createMemo(() => items().find((child) => child.active)?.sessionId)
+    const open = () => expanded.has(key)
+    createEffect(
+      on(selected, (id) => {
+        if (id && !open()) expanded.toggle(key)
+      }),
+    )
+    return {
+      present,
+      summary: () =>
+        present() ? (
+          <ChildSummary rows={items()} expanded={open()} onToggle={() => expanded.toggle(key)} t={props.t} />
+        ) : undefined,
+      rows: () => (
+        <Show when={present() && open()}>
+          <ChildRows
+            rows={items()}
+            project={props.project.id}
+            t={props.t}
+            onOpenPR={(id) => props.onOpenPR?.(props.project.id, id)}
+            onOpenComments={(id) => props.onOpenComments?.(props.project.id, id)}
+            onView={props.onViewChild}
+          />
+        </Show>
+      ),
+    }
+  }
+  const localGroup = childGroup(null)
+
   const renderWorktree = (worktree: WorktreeState, idx: () => number, list: () => { groupId?: string }[]) => {
     const label = () => firstOrderedTitle(sessions(worktree.id), store.tabOrder()[worktree.id], worktree.branch)
     const subtitle = () => (label() !== worktree.branch ? worktree.branch : undefined)
     const values = () => row(worktree.id)
+    const group = childGroup(worktree.id)
     const sortable = createSortable(scope("worktree", worktree.id))
     void sortable
     return (
       <div use:sortable class={`am-wt-sortable ${sortable.isActiveDraggable ? "am-wt-dragging" : ""}`}>
         <WorktreeItem
+          summary={group.summary()}
           completed={completion.completed(worktree.id)}
           onCompletionEnd={() => completion.release(worktree.id)}
           worktree={worktree}
@@ -355,7 +438,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           stats={props.stats?.[worktree.id]}
           shortcut={values().shortcut}
           navHint={values().navHint}
-          sessions={store.managedSessions().filter((session) => session.worktreeId === worktree.id).length}
+          sessions={sessionCount(worktree.id)}
           grouped={isGrouped(worktree)}
           groupStart={isGroupStart(worktree, idx(), list())}
           groupEnd={isGroupEnd(worktree, idx(), list())}
@@ -364,7 +447,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           renameValue={name()}
           closeKeybind={values().closeKeybind}
           openKeybind={values().openKeybind}
-          pr={props.prs?.[worktree.id] ?? undefined}
+          pr={worktreePR(worktree, props.prs?.[worktree.id])}
           runStatus={runs()[worktree.id]}
           sections={sections()}
           currentSectionId={worktree.sectionId}
@@ -421,6 +504,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           onOpenComments={() => props.onOpenComments?.(props.project.id, worktree.id)}
           onOpenPR={() => props.onOpenPR?.(props.project.id, worktree.id)}
         />
+        {group.rows()}
       </div>
     )
   }
@@ -440,7 +524,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
 
   return (
     <div class="am-project-body" data-project-body={props.project.id}>
-      <button
+      <div
         class="am-local-item"
         classList={{ "am-local-item-active": active() && props.selection === "local" }}
         data-sidebar-id={`${props.project.id}:local`}
@@ -448,12 +532,16 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       >
         <LocalActivity state={localState()} label={props.t(label(localState()))} />
         <div class="am-local-text">
-          <span class="am-local-label">{props.t("agentManager.local")}</span>
-          <Show when={props.local === undefined}>
-            <span class="am-local-branch-skeleton" />
-          </Show>
-          <Show when={props.local?.branch}>
-            <span class="am-local-branch">{props.local!.branch}</span>
+          <button type="button" class="am-local-label" title={props.local?.branch}>
+            {props.t("agentManager.local")}
+          </button>
+          <Show when={!localGroup.present()} fallback={localGroup.summary()}>
+            <Show when={props.local === undefined}>
+              <span class="am-local-branch-skeleton" />
+            </Show>
+            <Show when={props.local?.branch}>
+              <span class="am-local-branch">{props.local!.branch}</span>
+            </Show>
           </Show>
         </div>
         <div class="am-wt-actions-cell">
@@ -499,7 +587,8 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             </Show>
           </div>
         </div>
-      </button>
+      </div>
+      {localGroup.rows()}
 
       <div class="am-section">
         <div class="am-worktree-list">

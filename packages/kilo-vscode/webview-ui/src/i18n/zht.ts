@@ -917,6 +917,9 @@ export const dict = {
     "遠端視窗中無法使用語音輸入。請在本機視窗中開啟 Kilo 以使用麥克風。",
   "settings.models.speechToTextModel.title": "語音轉文字模型",
   "settings.models.speechToTextModel.description": "選擇用於語音輸入的 Kilo Gateway 轉錄模型。",
+  "settings.experimental.swarmWorktrees.title": "Swarm 工作樹",
+  "settings.experimental.swarmWorktrees.description":
+    "允許 Kilo 將任務委派給在各自 Git 工作樹中工作的代理程式，並追蹤其提取要求。",
   "settings.experimental.nativeNotebookTools.title": "原生筆記本工具",
   "settings.experimental.nativeNotebookTools.description": "啟用用於讀取、編輯和執行 VS Code 筆記本的實驗性工具",
   "settings.experimental.globIncludeIgnored.title": "搜尋被忽略的路徑",

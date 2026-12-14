@@ -6,8 +6,11 @@ import { OpenCode } from "@opencode/client"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { simpleGit } from "simple-git"
+import { createChildren } from "../src/agent-manager/coordination/release"
 import { ProjectContext } from "../src/agent-manager/project/context"
+import type { ProjectContexts } from "../src/agent-manager/project/contexts"
 import { pushProjectSessions } from "../src/agent-manager/project/init"
+import { ProjectScope } from "../src/agent-manager/project/scope"
 import {
   addSessionToLifecycleWorktree,
   closeLifecycleSession,
@@ -438,6 +441,133 @@ describe("Agent Manager worktree lifecycle", () => {
     expect(state.getWorktree(id)).toBeDefined()
   })
 
+  describe("delegated worktrees", () => {
+    const api = { sessionId: "api", caller: "parent" }
+    const parent = () => checkout().worktree
+    function worker(id: string, owner = "parent") {
+      const dir = path.join(root, id)
+      fs.mkdirSync(dir)
+      const wt = state.addWorktree({ branch: id, path: dir, parentBranch: "main" })
+      state.addSession(id, wt.id, owner)
+      state.ownWorktree(wt.id, id)
+      return wt
+    }
+
+    function children(work = { files: 0, commits: 0 }) {
+      return createChildren({
+        contexts: { values: () => [ctx].values(), active: () => ctx } as unknown as ProjectContexts,
+        projectScope: new ProjectScope(),
+        lifecycleHost: host,
+        gitOps: { unsaved: async () => work },
+        prBridge: { snapshot: () => new Map() },
+        panel: { visible: true },
+        quietSetup: 0,
+        syncWorktrees: async () => undefined,
+        pushState: () => undefined,
+      })
+    }
+
+    beforeEach(() => {
+      state.addSession("parent", parent().id)
+      client.session.list.mockImplementation(async ({ directory }: { directory: string }) => ({
+        data: state.getSessions().filter((s) => state.directoryFor(s.id) === directory),
+      }))
+    })
+
+    it("releases a merged worktree after the user leaves and reopens the same conversation", async () => {
+      await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
+      const wt = worker("api")
+      state.updateWorktreePR(wt.id, 9, "https://github.com/o/r/pull/9", "merged")
+      const agents = children({ files: 0, commits: 3 })
+      state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: wt.id })
+      expect(await agents.free({ sessionId: "api" })).toContain("open")
+      state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: parent().id })
+      expect(await agents.free({ sessionId: "api" })).toBeUndefined()
+      expect(client.session.move).toHaveBeenCalledWith({ sessionID: "api", directory: root })
+      expect(state.getWorktree(wt.id)).toBeUndefined()
+      expect(state.getFreed()).toMatchObject([{ id: "api", parentSessionId: "parent", prNumber: 9 }])
+      expect(await agents.reopen({ ...api, caller: "other" })).toContain("not a session you started")
+
+      client.session.active.mockResolvedValueOnce({ parent: { type: "running" } })
+      const deleting = deleteWorktree()
+      expect(await agents.reopen(api)).toContain("being deleted")
+      await deleting
+
+      const result = { path: path.join(root, "new"), branch: "new", parentBranch: "main", startPointSource: "local-branch" } as const
+      fs.mkdirSync(result.path)
+      host.createOnDisk = async () => ({ worktree: state.addWorktree(result), result })
+      client.session.get.mockResolvedValue({ id: "api", location: { directory: result.path } })
+      expect(await agents.reopen(api)).toMatchObject({ branch: "new" })
+      expect(state.getSession("api")?.parentSessionId).toBe("parent")
+      expect(state.findWorktreeByPath(result.path)?.ownerSessionId).toBe("api")
+      expect(state.getFreed()).toEqual([])
+    })
+
+    it("protects unpushed work and other active sessions even when stopping a worker", async () => {
+      const wt = worker("api")
+      const agents = children({ files: 2, commits: 1 })
+      expect(await agents.free(api)).toContain("2 uncommitted files and 1 commit")
+      expect(await agents.stop(api)).toContain("uncommitted")
+      state.addSession("user", wt.id)
+      client.session.active.mockResolvedValue({ user: { type: "running" } })
+      expect(await agents.free({ ...api, force: true })).toContain("another session")
+      expect(calls).not.toContain("disk")
+      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      expect(await agents.free({ ...api, force: true })).toBeUndefined()
+      expect(state.getFreed().map((child) => child.id)).toEqual(["api"])
+    })
+
+    it("only lets the parent tear down its own worker, never a guest's checkout", async () => {
+      const wt = worker("api")
+      state.addSession("guest", wt.id, "parent")
+      const agents = children()
+      for (const target of [{ ...api, caller: "other" }, { ...api, sessionId: "guest" }]) {
+        expect(await agents.free({ ...target, force: true })).toBeDefined()
+        expect(await agents.stop(target)).toBe(false)
+      }
+      expect(calls).not.toContain("disk")
+      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      expect(await agents.stop(api)).toBe(true)
+      expect(state.getWorktree(wt.id)).toBeUndefined()
+      expect(state.getFreed()).toEqual([])
+    })
+
+    it("checks all descendants first, then deletes deepest first without touching guest worktrees", async () => {
+      const lead = parent()
+      const child = worker("api")
+      state.addSession("resident", child.id)
+      const nested = worker("nested", "resident")
+      const other = worker("web")
+      const user = state.addWorktree({ branch: "user", path: path.join(root, "user"), parentBranch: "main" })
+      state.addSession("guest", user.id, "parent")
+      const separate = worker("separate", "guest")
+      const detach = ctx.worktreeManager().detachWorktree
+      client.session.active.mockResolvedValue({ web: { type: "running" } })
+      await deleteLifecycleWorktree(ctx, host, lead.id)
+      expect(detach).not.toHaveBeenCalled()
+
+      client.session.active.mockResolvedValue({})
+      host.clearRun = async (id) => id !== other.id
+      await deleteLifecycleWorktree(ctx, host, lead.id)
+      expect(state.getWorktree(lead.id)).toBeDefined()
+      expect(state.getWorktree(other.id)).toBeDefined()
+      host.clearRun = async () => true
+      await deleteLifecycleWorktree(ctx, host, lead.id)
+      expect(detach).toHaveBeenCalledTimes(4)
+      for (const [index, wt] of [nested, child, other, lead].entries())
+        expect(detach).toHaveBeenNthCalledWith(index + 1, wt.path, wt.branch)
+      expect(state.getWorktrees().map((wt) => wt.id)).toEqual([user.id, separate.id])
+    })
+
+    it.each([true, false])("only retains a stale parent's children when keeping its sessions (%s)", async (keep) => {
+      const lead = parent()
+      const wt = worker("api")
+      ctx.stale.add(lead.id)
+      await removeStaleLifecycleWorktree(ctx, host, lead.id, keep)
+      expect(Boolean(state.getWorktree(wt.id))).toBe(keep)
+    })
+  })
+
   it("refuses deletion when a filed session is running in a worktree subdirectory", async () => {
     const id = state.getWorktrees()[0]!.id
     state.addSession("nested", id)
@@ -539,7 +669,7 @@ describe("Agent Manager worktree lifecycle", () => {
       message: "Failed to delete worktree: directory busy",
     })
     expect(calls).toContain("stats:unskip")
-    expect(calls.at(-1)).toBe("pty:release")
+    expect(calls.slice(-2)).toEqual(["pty:release", "post:error"])
     expect(calls).not.toContain("post:agentManager.worktreeDeleted")
     expect(client.session.move).not.toHaveBeenCalled()
     expect(state.getWorktrees()).toHaveLength(1)

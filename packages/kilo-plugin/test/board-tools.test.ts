@@ -6,10 +6,12 @@ import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Session } from "@opencode/core/session"
 import type { AssertInput } from "@opencode/plugin/permission"
 import { Document } from "@opencode/schema/config"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import { SessionID } from "@opencode/schema/session-id"
 import { Tool } from "@opencode/schema/tool"
 import { DateTime, Effect, Exit, Queue, Schema, Scope, Stream } from "effect"
+import { withEnv } from "../../core/test/fixture/env"
 import { KiloBoard } from "../src/board"
 import { BoardContext } from "../src/board/context"
 import { BoardNotice } from "../src/board/notice"
@@ -88,6 +90,7 @@ async function boot(options: { enabled?: boolean } = {}) {
         projectID: member.projectID,
         title: member.title,
         agent: member.agent,
+        metadata: member.epic ? { [KiloAgentManagerRpc.SWARM_METADATA_KEY]: member.epic } : undefined,
         location: { directory: member.directory },
         time: { created: DateTime.makeUnsafe(member.created), updated: DateTime.makeUnsafe(member.created) },
       })
@@ -146,6 +149,31 @@ async function boot(options: { enabled?: boolean } = {}) {
 const content = (result: Tool.Result) => JSON.parse(result.content as string)
 
 describe("shared board tools", () => {
+  test("an existing Swarm admits a worktree and its subagent but excludes other projects and guests", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    await host.call("board_post", { to: "ALL", type: "INFO", body: "Existing plan" }, "ses_root")
+    host.board.add({ id: "ses_worker", epic: "ses_root", directory: "/worker" })
+    host.board.add({ id: "ses_nested", parentID: "ses_worker", directory: "/worker" })
+    host.board.add({ id: "ses_other", epic: "ses_root", projectID: "other", directory: "/other" })
+    host.board.add({ id: "ses_guest", directory: "/worker" })
+    const context = (sessionID: string) =>
+      host.trigger("session.context", { sessionID, tools: { board_read: {}, board_post: {} }, system: [], messages: [] })
+    expect((await context("ses_other")).tools).toEqual({})
+    expect((await context("ses_guest")).tools).toEqual({})
+    await context("ses_nested")
+    const board = content(await host.call("board_read", {}, "ses_nested"))
+    expect(board.messages).toMatchObject([{ body: "Existing plan" }])
+    expect(board.participants.map((member: { id: string }) => member.id).sort()).toEqual([
+      "main", "ses_child", "ses_nested", "ses_sibling", "ses_worker",
+    ])
+    await host.call("board_post", { to: "ses_child", type: "RESULT", body: "Ready" }, "ses_worker")
+    expect(content(await host.call("board_read", {}, "ses_child")).messages.at(-1)).toMatchObject({
+      from: "ses_worker", body: "Ready",
+    })
+  })
+
   test("registers both tools by default, with the descriptions and parameters", async () => {
     const host = await boot()
     const tools = host.tools()

@@ -1,0 +1,241 @@
+/* Agent coordination: the summary on a parent's card, child rows and shared PR badges. */
+
+/* Use the subtitle's space. As the sidebar narrows, give up avatars before the count or PR. */
+.am-coord-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  height: 18px;
+  box-sizing: border-box;
+  /* Use the card's vertical padding without growing the subtitle row. */
+  margin-block: -1px -3px;
+  padding: 0 6px 0 3px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--text-weak);
+  font: inherit;
+  font-size: var(--kilo-font-size-11);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.am-coord-summary[aria-expanded="true"] {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.am-coord-summary:hover {
+  color: var(--text-base);
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.am-coord-summary:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* Wrap whole avatars out of view instead of clipping the last glyph next to the PR badge. */
+.am-coord-faces {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  height: 12px;
+  min-width: 0;
+  overflow: hidden;
+  gap: 4px;
+}
+
+.am-coord-faces [data-component="agent-avatar"] {
+  flex: 0 1 12px;
+  min-width: 0;
+  width: 12px;
+  height: 12px;
+}
+
+.am-coord-count {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.am-worktree-item-active .am-coord-summary,
+.am-local-item-active .am-coord-summary {
+  color: inherit;
+}
+
+.am-wt-row2:has(.am-coord-summary) .am-run-badge-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-wt-row2:has(.am-coord-summary) .am-run-badge {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.am-local-item button.am-local-label,
+.am-coord-child button.am-worktree-branch,
+.am-coord-conversation,
+.am-pr-badge-main {
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: start;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.am-local-item:has(.am-coord-summary) .am-wt-actions-cell > .am-worktree-stats {
+  opacity: 1;
+  visibility: visible;
+}
+
+.am-local-item:has(.am-coord-summary) .am-wt-hover-actions {
+  right: calc(100% + 6px);
+}
+
+/* Center the guide under the parent's icon and the worker avatars under its title. */
+.am-coord-children {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+  row-gap: 2px;
+  margin: 2px 0 4px 13px;
+  padding-left: 2px;
+  border-left: 1px solid var(--border-base);
+}
+
+.am-local-item + .am-coord-children {
+  margin-left: 15px;
+  padding-left: 4px;
+}
+
+.am-coord-children > * {
+  grid-column: 1 / -1;
+}
+
+/* Share the merged header, or the last released row if there are no merged PRs. */
+.am-coord-children > :has(+ .agent-panel-clear) {
+  grid-column: 1;
+}
+
+.am-coord-children > .agent-panel-clear {
+  grid-column: 2;
+  align-self: center;
+}
+
+.am-coord-children-merged .am-coord-child:not(:hover, :focus-within, .am-worktree-item-active) {
+  opacity: 0.75;
+}
+
+.am-worktree-item.am-coord-child button.am-worktree-branch {
+  font-size: inherit;
+  /* Child rows have no hover actions to make room for. */
+  mask-image: none;
+}
+
+.am-worktree-item.am-coord-child .am-wt-icon {
+  align-self: stretch;
+  height: auto;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-block: 1px;
+}
+
+.am-coord-child .am-wt-icon [data-component="agent-avatar"] {
+  flex-basis: 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.am-coord-child .am-wt-icon [data-component="agent-avatar"] + [data-component="icon"] {
+  width: 12px;
+  height: 12px;
+}
+
+.am-coord-compact {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-base);
+  color: var(--text-base);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.am-coord-conversation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  font-size: inherit;
+}
+
+.am-coord-conversation:disabled {
+  cursor: default;
+  color: var(--text-weak);
+}
+
+.am-coord-compact:has(> button:enabled):not(.am-worktree-item-active):hover {
+  background: var(--surface-base-hover, rgba(127, 127, 127, 0.12));
+}
+
+/* A freed child has no worktree any more, so its row is quieter. */
+.am-coord-children > .am-coord-child-freed .am-coord-child-title {
+  color: var(--text-weak);
+}
+
+.am-coord-child-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-pr-badge-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font: inherit;
+  line-height: 1;
+}
+
+.am-pr-badge.am-coord-pr {
+  margin-left: 0;
+}
+
+/* The merged fold sits on the rows' grid: the merge icon in the icon column, the count where a title goes. */
+.am-coord-merged {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-weaker);
+  font: inherit;
+  font-size: var(--kilo-font-size-11);
+  text-align: left;
+  cursor: pointer;
+}
+
+.am-coord-merged:hover,
+.am-coord-merged[aria-expanded="true"] {
+  color: var(--text-weak);
+  background: var(--surface-base-hover, rgba(127, 127, 127, 0.12));
+}

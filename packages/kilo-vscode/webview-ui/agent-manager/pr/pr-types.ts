@@ -102,6 +102,7 @@ export interface PRStatus {
   viewerDidAuthor?: boolean
   id?: string
   number: number
+  baseRefName?: string
   baseRefOid?: string
   headRefOid?: string
   title: string
@@ -122,6 +123,8 @@ export interface PRStatus {
   }
   reviewers: PRReviewer[]
   unresolvedThreads?: number
+  /** Latest comment per unresolved thread, including on background worktrees. */
+  reviewActivity?: { id: string; bot: boolean }[]
   comments?: {
     total: number
     unresolved: number

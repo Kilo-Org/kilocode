@@ -7,9 +7,11 @@ import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
 import type { PRStatus } from "./types"
 import { initContextState } from "./project/init"
+import { pathKey } from "./project/paths"
 
 export interface OrchestrationBridgeDeps {
   connection: AgentManagerConnection
+  swarmWorktrees: () => boolean
   contexts: ProjectContexts
   projectScope: ProjectScope
   getRoot: () => string | undefined
@@ -22,31 +24,41 @@ export interface OrchestrationBridgeDeps {
   hasPanelSession: (id: string) => boolean
   closeSession: (id: string) => Promise<unknown>
   postSessionClosed: (id: string, projectId?: string) => void
+  prompted?: (sessionID: string, targetSessionID: string, reply: boolean) => void
+  release?: (input: { sessionID: string; caller: string; force: boolean }) => Promise<string | undefined>
+  stopChild?: (input: { sessionID: string; caller: string }) => Promise<boolean | string>
+  reopen?: (input: { sessionID: string; caller: string }) => Promise<{ worktreeId: string; branch: string } | string>
   log: (...args: unknown[]) => void
 }
 
 export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentManagerOrchestrationBridge {
+  // The backend can report a realpath while the worktree was filed through a symlink.
+  const project = (dir?: string) => {
+    if (!dir) return
+    const known = deps.contexts.byDirectory(dir)
+    if (known) return known
+    const key = pathKey(dir)
+    return [...deps.contexts.values()].find((ctx) => pathKey(ctx.root) === key || ctx.peekState()?.findWorktreeByPath(dir))
+  }
   return new AgentManagerOrchestrationBridge(deps.connection, {
-    root: (dir) => (dir ? deps.contexts.byDirectory(dir)?.root : undefined) ?? deps.getRoot(),
-    state: (dir) => (dir ? deps.contexts.byDirectory(dir)?.peekState() : undefined) ?? deps.getState(),
+    swarmWorktrees: deps.swarmWorktrees,
+    root: (dir) => project(dir)?.root ?? deps.getRoot(),
+    state: (dir) => project(dir)?.peekState() ?? deps.getState(),
     ready: async (dir) => {
-      const ctx = dir ? deps.contexts.byDirectory(dir) : undefined
+      const ctx = project(dir)
       if (ctx && ctx.id !== deps.contexts.active()?.id) {
         await initContextState(ctx, (...args) => deps.log(...args))
         return ctx.stateManager()
       }
       const ready = deps.getStateReady() ?? deps.initStateReady()
       await ready
-      return deps.getState()
+      return ctx ? ctx.peekState() : deps.getState()
     },
     stats: () => deps.getStats(),
     prs: () => deps.getPrs(),
-    push: (dir) => {
-      const ctx = dir ? deps.contexts.byDirectory(dir) : undefined
-      deps.pushState(ctx)
-    },
+    push: (dir) => deps.pushState(project(dir)),
     resolve: (id, dir) => {
-      const ctx = dir ? deps.contexts.byDirectory(dir) : undefined
+      const ctx = project(dir)
       const state = ctx?.peekState()
       if (state?.isSessionClosed(id)) return undefined
       const stored = state?.getSession(id)
@@ -57,7 +69,7 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
       return { id, worktreeId: live.worktreeId, createdAt: String(live.time.created) }
     },
     managed: (id, dir) => {
-      const ctx = dir ? deps.contexts.byDirectory(dir) : undefined
+      const ctx = project(dir)
       if (ctx) {
         const state = ctx.peekState()
         return !state?.isSessionClosed(id) && (!!state?.getSession(id) || ctx.hasLiveSession(id))
@@ -65,7 +77,7 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
       return deps.hasPanelSession(id) || !!deps.getState()?.getSession(id)
     },
     close: async (id, dir) => {
-      const ctx = dir ? deps.contexts.byDirectory(dir) : undefined
+      const ctx = project(dir)
       if (ctx) {
         const state = ctx.peekState()
         const stored = state?.getSession(id)
@@ -94,6 +106,10 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
       }
       return all
     },
+    prompted: deps.prompted,
+    release: deps.release,
+    stopChild: deps.stopChild,
+    reopen: deps.reopen,
     log: (...args) => deps.log(...args),
   })
 }

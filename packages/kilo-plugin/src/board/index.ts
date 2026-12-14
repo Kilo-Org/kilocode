@@ -5,10 +5,12 @@ import { Job } from "@opencode/core/job"
 import { Session } from "@opencode/core/session"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionContext } from "@opencode/plugin/effect/session"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import type { ListCursor } from "@opencode/schema/session"
 import { SessionID } from "@opencode/schema/session-id"
 import { DateTime, Effect, Option, Ref, Schema, Stream } from "effect"
+import { swarmWorktreesEnabled } from "../agent-manager/enabled"
 import { BoardContext } from "./context"
 import { BoardEnabled } from "./enabled"
 import { BoardNotice } from "./notice"
@@ -41,9 +43,11 @@ export const Plugin = define({
     const retrying = new Set<string>()
     const emit = yield* Ref.make<(event: KiloBoardRpc.Changed) => Effect.Effect<void>>(() => Effect.void)
 
+    const worktrees = swarmWorktreesEnabled()
     const member = (info: Effect.Success<ReturnType<typeof sessions.get>>): BoardStore.Member => ({
       id: info.id,
       ...(info.parentID ? { parentID: info.parentID } : {}),
+      epic: worktrees ? Option.getOrUndefined(decodeSessionID(info.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY])) : undefined,
       projectID: info.projectID,
       directory: info.location.directory,
       ...(info.title === undefined ? {} : { title: info.title }),
@@ -52,6 +56,7 @@ export const Plugin = define({
     })
 
     const store: BoardStore.Runtime = {
+      worktrees,
       storage: ctx.storage,
       session: (id) =>
         Option.match(decodeSessionID(id), {
@@ -113,6 +118,12 @@ export const Plugin = define({
     const registration = yield* ctx.rpc
       .register(KiloBoardRpc.Definition, {
         status: () => enabled.pipe(Effect.map((value) => ({ enabled: value }))),
+        removeEpic: (input) =>
+          Effect.gen(function* () {
+            const owner = yield* store.session(input.sessionID)
+            if (owner?.projectID === ctx.location.project.id) yield* BoardStore.removeEpic(ctx.storage, input.sessionID)
+            return {}
+          }),
         get: (input, context) =>
           BoardStore.observe(store, {
             sessionID: input.sessionID,
@@ -181,8 +192,9 @@ export const Plugin = define({
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
         yield* annotate(event)
+        let instructions = BoardContext.instructions
         if (state.visible && ("board_read" in event.tools || "board_post" in event.tools)) {
-          const audience = yield* BoardStore.availability(store, { sessionID: event.sessionID, to: "ALL" }).pipe(
+          const audience = yield* BoardStore.access(store, event.sessionID).pipe(
             Effect.tap(() => Effect.sync(() => probeFailed.delete(event.sessionID))),
             Effect.tapError((error) =>
               Effect.sync(() => {
@@ -205,13 +217,15 @@ export const Plugin = define({
           if (Option.isNone(audience)) {
             // A failed probe keeps the tools: a transient lookup error must not silently disable coordination.
             yield* Effect.logWarning("shared agent board audience unavailable", { "session.id": event.sessionID })
-          } else if (!audience.value.total) {
+          } else if (audience.value === "solo") {
             delete event.tools.board_post
             delete event.tools.board_read
             // Code Mode's shared catalog still lists the tools. State the session-specific constraint.
             event.system.push({ type: "text", text: BoardContext.solo })
-          } else if (BoardStore.cannotPost(audience.value)) {
+          } else if (audience.value === "readOnly") {
             delete event.tools.board_post
+          } else if (audience.value === "epic") {
+            instructions = BoardContext.epic
           }
         }
         if (!state.visible || !("board_read" in event.tools)) {
@@ -219,7 +233,7 @@ export const Plugin = define({
           return
         }
         exposed.add(event.sessionID)
-        event.system.push({ type: "text", text: "board_post" in event.tools ? BoardContext.instructions : BoardContext.readOnly })
+        event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
       }),
     )
     yield* ctx.session.hook("compaction", annotate)
@@ -249,6 +263,7 @@ export const Plugin = define({
             retrying.delete(event.data.sessionID)
             probeFailed.delete(event.data.sessionID)
             notifier.forget(event.data.sessionID)
+            yield* BoardStore.removeEpic(ctx.storage, event.data.sessionID)
             const markers = yield* flagged(event.data.sessionID)
             yield* Effect.forEach(markers.keys(), (id) => ctx.storage.remove(`notice/${event.data.sessionID}/${id}`), {
               discard: true,

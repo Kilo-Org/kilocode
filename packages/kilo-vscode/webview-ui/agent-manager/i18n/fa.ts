@@ -425,6 +425,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "به انتها رسیدید!",
 
   "agentManager.documents.title": "اسناد",
+  "agentManager.documents.scratchpad": "دفترچه یادداشت مشترک",
+  "agentManager.documents.scratchpadEmpty": "هنوز فایلی در دفترچه یادداشت نیست.",
   "agentManager.documents.toggle": "نمایش/پنهان کردن پنل اسناد",
   "agentManager.documents.tabs": "اسناد باز",
   "agentManager.documents.empty": "برای پیش‌نمایش فایل در اینجا، آن را از چت یا diff باز کنید.",
@@ -551,4 +553,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "حذف {{count}} پوشه ({{size}})",
   "agentManager.orphans.cancel": "لغو",
   "agentManager.error.title": "خطای Agent Manager",
+  "agentManager.coordination.expand": "نمایش عامل‌های آن",
+  "agentManager.coordination.collapse": "پنهان کردن عامل‌های آن",
+  "agentManager.coordination.working": "{{count}} در حال کار",
+  "agentManager.coordination.merged": "{{count}} ادغام‌شده",
+  "agentManager.coordination.needsYou": "به شما نیاز دارد",
+  "agentManager.coordination.freed": "Worktree آزاد شد. برای خواندن گفتگو کلیک کنید.",
 }

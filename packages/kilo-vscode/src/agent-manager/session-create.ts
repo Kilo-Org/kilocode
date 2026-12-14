@@ -10,12 +10,14 @@ export const PLATFORM_METADATA = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agen
  */
 export function sessionCreateBody(input: {
   directory: string
+  title?: string
   metadata?: Record<string, JsonValue>
   agent?: string
   model?: { providerID: string; modelID: string; variant?: string }
 }) {
   return {
     location: { directory: input.directory },
+    ...(input.title ? { title: input.title } : {}),
     metadata: { ...input.metadata, ...PLATFORM_METADATA },
     ...(input.agent ? { agent: input.agent } : {}),
     ...(input.model

@@ -1,6 +1,8 @@
 import { describe, expect } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { SystemPart } from "@opencode/ai/effect"
+import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeInstructions } from "@opencode/core/codemode/instructions"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { Integration } from "@opencode/core/integration"
@@ -83,6 +85,8 @@ function gateway<A, E, R>(body: Effect.Effect<A, E, R>) {
           KILOCODE_TOKEN: undefined,
           KILO_AUTH_CONTENT: undefined,
           KILO_ORG_ID: undefined,
+          KILO_AGENT_MANAGER_HOST: "1",
+          KILO_SWARM_WORKTREES: "1",
         },
         () => body,
       )
@@ -177,14 +181,33 @@ describe("Kilo delegation", () => {
         ] as const) {
           yield* config.setEntries([new Document({ type: "document", info: new KiloConfigPolicy.Info({ subagent_delegation: mode }) })])
           const request = yield* hooks.trigger("session", "context", {
-            sessionID: session.id, agent: code, model, messages: [], system: [], options: {}, tools: { subagent: tool },
+            sessionID: session.id, agent: code, model, messages: [], system: [], options: {}, tools: { subagent: tool, agent_manager: tool },
           })
           expect(request.system.at(-1)?.text).toContain(expected)
+          expect(request.system.at(-1)?.text.includes("swarm-worktrees")).toBe(mode !== "only_when_asked")
         }
       }),
     ),
   )
   const tool = { description: "Tool", input: { type: "object" } } as const
+
+  it.live("routes PRs only when Code Mode offers agent_manager, even in a partial catalog", () =>
+    gateway(Effect.gen(function* () {
+      const host = yield* start()
+      const session = yield* host.session.create({ title: "Worktree routing" })
+      const hooks = yield* PluginHooks.Service
+      for (const [name, flag] of [["agent_manager_models", "1"], ["agent_manager", undefined], ["agent_manager", "1"]] as const) {
+        const catalog = CodeModeCatalog.summarize({ tools: [{ type: "tool", name, description: "", signature: "" }] }, { budget: 0 })
+        const text = CodeModeInstructions.render(catalog)
+        const instructions = [{ key: "core/codemode", text }]
+        const request = yield* withEnv({ KILO_SWARM_WORKTREES: flag }, () => hooks.trigger("session", "context", {
+          sessionID: session.id, agent: code, model, tools: { execute: tool, subagent: tool }, messages: [], options: {},
+          system: [SystemPart.make("BASE"), { ...SystemPart.make(text), metadata: { experimental: { instructions } } }],
+        }))
+        expect(request.system.at(-1)?.text.includes("swarm-worktrees")).toBe(name === "agent_manager" && !!flag)
+      }
+    })),
+  )
 
   it.live("keeps project guidance and points Code Mode callers to the workflow skill", () =>
     gateway(Effect.gen(function* () {

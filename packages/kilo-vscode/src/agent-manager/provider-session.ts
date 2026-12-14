@@ -57,7 +57,9 @@ export async function createSessionInWorktree(
       host.log("Worktree preparation failed:", err),
     )
     const metadata = await boot?.metadata()
-    const created = await client.session.create(sessionCreateBody({ directory: worktreePath, model, agent, metadata }))
+    const created = await client.session.create(
+      sessionCreateBody({ directory: worktreePath, model, agent, metadata, title: boot?.title }),
+    )
     timing?.mark("session")
     return created
   } catch (error) {

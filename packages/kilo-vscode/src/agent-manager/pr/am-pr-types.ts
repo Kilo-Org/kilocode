@@ -114,6 +114,7 @@ export interface GhTimelineItem {
 export interface PRResult {
   id?: string
   number: number
+  baseRefName?: string
   baseRefOid?: string
   headRefOid?: string
   /** Commit that merged the PR into its base, for merged PRs only. */

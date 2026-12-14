@@ -431,6 +431,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Du hast das Ende erreicht!",
 
   "agentManager.documents.title": "Dokumente",
+  "agentManager.documents.scratchpad": "Gemeinsamer Notizblock",
+  "agentManager.documents.scratchpadEmpty": "Der Notizblock enthält noch keine Dateien.",
   "agentManager.documents.toggle": "Dokumentenbereich ein-/ausblenden",
   "agentManager.documents.tabs": "Geöffnete Dokumente",
   "agentManager.documents.empty": "Öffnen Sie eine Datei im Chat oder im Diff, um sie hier in der Vorschau anzuzeigen.",
@@ -560,4 +562,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "{{count}} Ordner löschen ({{size}})",
   "agentManager.orphans.cancel": "Abbrechen",
   "agentManager.error.title": "Agent-Manager-Fehler",
+  "agentManager.coordination.expand": "Agenten der Sitzung anzeigen",
+  "agentManager.coordination.collapse": "Agenten der Sitzung ausblenden",
+  "agentManager.coordination.working": "{{count}} arbeiten",
+  "agentManager.coordination.merged": "{{count}} gemergt",
+  "agentManager.coordination.needsYou": "Braucht dich",
+  "agentManager.coordination.freed": "Worktree freigegeben. Klicken Sie, um die Konversation zu lesen.",
 }

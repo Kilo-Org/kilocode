@@ -418,6 +418,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "لقد وصلت إلى النهاية!",
 
   "agentManager.documents.title": "المستندات",
+  "agentManager.documents.scratchpad": "المفكرة المشتركة",
+  "agentManager.documents.scratchpadEmpty": "لا توجد ملفات في المفكرة بعد.",
   "agentManager.documents.toggle": "إظهار/إخفاء لوحة المستندات",
   "agentManager.documents.tabs": "المستندات المفتوحة",
   "agentManager.documents.empty": "افتح ملفًا من الدردشة أو diff لمعاينته هنا.",
@@ -542,4 +544,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "حذف {{count}} مجلد ({{size}})",
   "agentManager.orphans.cancel": "إلغاء",
   "agentManager.error.title": "خطأ في Agent Manager",
+  "agentManager.coordination.expand": "إظهار وكلائها",
+  "agentManager.coordination.collapse": "إخفاء وكلائها",
+  "agentManager.coordination.working": "{{count}} قيد العمل",
+  "agentManager.coordination.merged": "{{count}} مدموج",
+  "agentManager.coordination.needsYou": "يحتاج إليك",
+  "agentManager.coordination.freed": "تم تحرير Worktree. انقر لقراءة محادثته.",
 }

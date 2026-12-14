@@ -102,6 +102,7 @@ export interface ProviderHostsSource {
   openWorktreeFile(id: string, file: string, line?: number, column?: number): Promise<void>
   copyFilePath(id: string, file: string): Promise<void>
   readDocument(sessionId: string, file: string, contextKey?: string): Promise<void>
+  readonly scratchpad: MessageHost["scratchpad"]
   validateFiles(id: string, sessionId: string, paths: string[]): Promise<void>
   runKey(id: string): string
   trackOpenSessions(ids: string[]): void
@@ -157,6 +158,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     openWorktreeFile: (id, file, line, column) => p.openWorktreeFile(id, file, line, column),
     copyFilePath: (id, file) => p.copyFilePath(id, file),
     readDocument: (sessionId, file, contextKey) => p.readDocument(sessionId, file, contextKey),
+    scratchpad: p.scratchpad,
     validateFiles: (id, sessionId, paths) => p.validateFiles(id, sessionId, paths),
     runKey: (id) => p.runKey(id),
     view: (ids) => p.connection.view(ids),

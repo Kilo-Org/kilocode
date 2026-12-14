@@ -3,6 +3,7 @@ import type { AgentManagerSidebarTarget } from "../src/types/messages/agent-mana
 import type { ProjectStore } from "./project/store"
 import { LOCAL, nextSelectionAfterDelete } from "./navigate"
 import { buildSidebarOrder, buildTopLevelItems, sortWorktrees } from "./section-helpers"
+import { families } from "./coordination/children"
 
 const CONFIRM_MS = 2500
 
@@ -37,8 +38,15 @@ export function createWorktreeDelete(opts: {
 
   const select = (projectId: string, id: string) => {
     const store = opts.store(projectId)
-    if (!store || opts.project() !== projectId || opts.selection() !== id) return
-    const sorted = sortWorktrees(store.worktrees(), store.worktreeOrder())
+    if (!store) return
+    const family = families(store.managedSessions(), store.worktrees())
+    const owned = new Set(family.rows.get(id) ?? [])
+    const selected = opts.selection()
+    if (opts.project() !== projectId || (selected !== id && (!selected || !owned.has(selected)))) return
+    const sorted = sortWorktrees(
+      store.worktrees().filter((wt) => !family.grouped.has(wt.id)),
+      store.worktreeOrder(),
+    )
     const sections = store.sections()
     const top = buildTopLevelItems(
       sections,

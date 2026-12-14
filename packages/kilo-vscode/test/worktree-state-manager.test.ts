@@ -169,6 +169,25 @@ describe("WorktreeStateManager", () => {
       expect(s.worktreeId).toBeNull()
     })
 
+    it("restores owned worktrees and released conversations under the same parent", async () => {
+      manager.addSession("lead", null)
+      const api = manager.addWorktree({ branch: "api", path: "/tmp/api", parentBranch: "main" })
+      const web = manager.addWorktree({ branch: "web", path: "/tmp/web", parentBranch: "main" })
+      for (const wt of [api, web]) {
+        manager.addSession(wt.branch, wt.id, "lead")
+        manager.ownWorktree(wt.id, wt.branch)
+      }
+      manager.addSession("guest", api.id, "lead")
+      manager.updateWorktreePR(api.id, 9, "https://github.com/o/r/pull/9", "merged")
+      manager.freeWorktree(api.id)
+      await manager.flush()
+      const reopened = new WorktreeStateManager(root, () => {})
+      await reopened.load()
+      expect(reopened.getWorktrees()).toMatchObject([{ id: web.id, ownerSessionId: "web" }])
+      expect(reopened.getSession("web")?.parentSessionId).toBe("lead")
+      expect(reopened.getFreed()).toMatchObject([{ id: "api", parentSessionId: "lead", prNumber: 9, prState: "merged" }])
+    })
+
     it("drops obsolete session prefs while loading state", async () => {
       const file = path.join(root, ".kilo2", "agent-manager.json")
       fs.writeFileSync(

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeTool } from "@opencode/core/codemode/tool"
 import type { AssertInput } from "@opencode/plugin/permission"
 import { Agent } from "@opencode/schema/agent"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
@@ -69,6 +71,9 @@ function answer(input: ManagerInput): KiloAgentManagerRpc.Result {
   if (input.operation === "stop") return { operation: "stop", sessionID: input.targetSessionID, stopped: true }
   if (input.operation === "move")
     return { operation: "move", sessionID: input.targetSessionID, sectionID: input.sectionID, moved: true }
+  if (input.operation === "release") return { operation: "release", sessionID: input.targetSessionID, released: true }
+  if (input.operation === "reopen")
+    return { operation: "reopen", sessionID: input.targetSessionID, worktreeID: "wt-reopened", branch: "fix/auth-2" }
   return {
     operation: "answer",
     sessionID: input.targetSessionID,
@@ -135,7 +140,7 @@ function makeRuntime(
         events.push(event)
       }),
   }
-  return { ...makeTools(runtime), requests, permissions, events }
+  return { ...makeTools(runtime, true), requests, permissions, events }
 }
 
 type Validation = { value: Record<string, unknown> } | { issues: ReadonlyArray<{ message?: string }> }
@@ -166,10 +171,23 @@ function publish(subject: ReturnType<typeof makeRuntime>, task: TaskInput) {
 }
 
 describe("agent_manager tool", () => {
-  test("tells models to start sessions only on explicit user intent", () => {
-    const subject = makeRuntime()
-    expect(subject.agentManager.description).toContain("Start sessions only when the user explicitly asks")
-    expect(subject.agentManager.description).toContain("Never start them on your own")
+  test("keeps explicit worktrees but hides and rejects Swarm actions by default", async () => {
+    const tool = makeTools({} as never).agentManager
+    expect(tool.description).not.toContain("swarm-worktrees")
+    expect(JSON.stringify(definition(tool).inputSchema)).not.toMatch(/release"|reopen|new PRs/)
+    const input = tool.input["~standard"]
+    expect((await input.validate({ mode: "worktree", tasks: [{ prompt: "Fix" }] })).issues).toBeUndefined()
+    expect((await input.validate({ action: "release", sessionID: "ses_worker" })).issues).toBeDefined()
+  })
+
+  test("routes natural PR requests in the first line shown by Code Mode", () => {
+    const tool = makeRuntime().agentManager
+    const catalog = CodeModeTool.catalog({ tools: new Map([[tool.name, tool]]) })
+    const listing = CodeModeCatalog.summarize(catalog).namespaces[0]?.entries[0]?.line
+    expect(listing).toContain("start a couple of PRs")
+    expect(listing).toContain("swarm-worktrees")
+    expect(listing).toContain('mode: "worktree"')
+    expect(listing).toContain("cancelled")
   })
 
   test("advertises one flat object schema with every field nullable", () => {
@@ -182,7 +200,7 @@ describe("agent_manager tool", () => {
     expect(schema.allOf).toBeUndefined()
     const action = schema.properties?.action
     expect(action?.anyOf?.[0]).toEqual(
-      expect.objectContaining({ enum: ["list", "prompt", "stop", "move", "answer"] }),
+      expect.objectContaining({ enum: ["list", "prompt", "stop", "move", "answer", "release", "reopen"] }),
     )
     expect(action?.description).toContain("Use list first")
     expect(action?.description).toContain("Never edit")
@@ -207,6 +225,7 @@ describe("agent_manager tool", () => {
       "sectionID",
       "questionID",
       "answers",
+      "force",
     ])
     expect(schema.required).toEqual(Object.keys(schema.properties ?? {}))
 
@@ -346,6 +365,7 @@ describe("agent_manager tool", () => {
   test("keeps session ID validation local", async () => {
     expect("value" in (await validate({ action: "stop", sessionID: "ses_target" }))).toBe(true)
     expect("issues" in (await validate({ action: "stop", sessionID: "invalid" }))).toBe(true)
+    expect("issues" in (await validate({ action: "release", sessionID: "ses_target", force: "yes" }))).toBe(true)
   })
 
   test("validates provider selectors at the task level", async () => {
@@ -410,8 +430,7 @@ describe("agent_manager tool", () => {
       },
     ])
     expect(JSON.parse(result.output!)).toEqual({
-      instructions:
-        "This overview is the source of truth. Use sections[].id as sectionID and sessions[].id/session.id as sessionID for action=move. Do not edit agent-manager.json.",
+      instructions: expect.stringMatching(/action=move.*action=reopen.*Do not edit agent-manager\.json/),
       sections: [],
       ungrouped: [
         {
@@ -504,6 +523,31 @@ describe("agent_manager tool", () => {
 
     expect(subject.permissions.map((item) => item.resources[0])).toEqual(["stop", "move", "answer"])
     expect(subject.requests.map((item) => item.operation)).toEqual(["stop", "move", "answer"])
+  })
+
+  test("requires explicit force to discard local work and reopens the same session", async () => {
+    const subject = makeRuntime()
+    const sessionID = SessionID.make("ses_target")
+    await Effect.runPromise(subject.agentManager.execute({ action: "release", sessionID }, ctx))
+    await Effect.runPromise(subject.agentManager.execute({ action: "release", sessionID, force: true }, ctx))
+    const result = await Effect.runPromise(subject.agentManager.execute({ action: "reopen", sessionID }, ctx))
+    const target = { sessionID: ctx.sessionID, targetSessionID: sessionID }
+    expect(subject.requests).toStrictEqual([
+      { ...target, operation: "release" },
+      { ...target, operation: "release", force: true },
+      { ...target, operation: "reopen" },
+    ])
+    expect(subject.permissions.map((item) => item.resources)).toEqual([["release"], ["release"], ["reopen"]])
+    expect(result.metadata).toMatchObject({ sessionID, worktreeID: "wt-reopened", branch: "fix/auth-2" })
+  })
+
+  test("a rejected permission stops a release before the host sees it", async () => {
+    const subject = makeRuntime({ deny: true })
+    const exit = await Effect.runPromiseExit(
+      subject.agentManager.execute({ action: "release", sessionID: SessionID.make("ses_target"), force: true }, ctx),
+    )
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Tool.Error)
+    expect(subject.requests).toEqual([])
   })
 
   test("inherits the invoking model and variant when omitted", async () => {

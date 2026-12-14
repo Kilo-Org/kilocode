@@ -5,7 +5,7 @@ import { Effect, Result } from "effect"
 import { resolvePath } from "@opencode/core/file-access"
 import { assertMutablePath, MESSAGE } from "./protection"
 
-const MUTATION_TOOLS = new Set(["patch", "edit", "write"])
+export const MUTATION_TOOLS = new Set(["patch", "edit", "write"])
 
 /**
  * Rejects a mutation of the Agent Manager state file before the tool runs. The guard lives on a tool hook so the

@@ -410,6 +410,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "你已经到末尾了！",
 
   "agentManager.documents.title": "文档",
+  "agentManager.documents.scratchpad": "共享记事本",
+  "agentManager.documents.scratchpadEmpty": "记事本中还没有文件。",
   "agentManager.documents.toggle": "切换文档面板",
   "agentManager.documents.tabs": "打开的文档",
   "agentManager.documents.empty": "从聊天或 diff 中打开文件，即可在此处预览。",
@@ -531,4 +533,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "删除 {{count}} 个文件夹 ({{size}})",
   "agentManager.orphans.cancel": "取消",
   "agentManager.error.title": "Agent Manager 错误",
+  "agentManager.coordination.expand": "显示其代理",
+  "agentManager.coordination.collapse": "隐藏其代理",
+  "agentManager.coordination.working": "{{count}} 个进行中",
+  "agentManager.coordination.merged": "已合并 {{count}}",
+  "agentManager.coordination.needsYou": "需要你",
+  "agentManager.coordination.freed": "Worktree 已释放。点击可阅读对话。",
 }

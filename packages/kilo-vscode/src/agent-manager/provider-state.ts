@@ -216,6 +216,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     projectId: target.id,
     worktrees,
     sessions: state.getSessions(),
+    freed: state.getFreed(),
     sections: state.getSections(),
     staleWorktreeIds: active ? staleForState(p.staleIds, worktrees) : [],
     ...healthPayload(target.report, worktrees),

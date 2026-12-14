@@ -37,6 +37,7 @@ function fakeState() {
   return {
     getWorktrees: () => worktrees,
     getSessions: () => [],
+    getFreed: () => [],
     getSections: () => [],
     getTabOrder: () => [],
     getPinnedTabs: () => [],

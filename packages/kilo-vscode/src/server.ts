@@ -55,6 +55,7 @@ const PASSWORDS = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "KILO_SERVER
  * not owned, so an inherited value passes through as in v1.
  */
 const MANAGED = [
+  "KILO_SWARM_WORKTREES",
   "KILO_DISABLE_CLAUDE_CODE",
   "OPENCODE_DISABLE_CLAUDE_CODE",
   // This window's organization is the extension's to set from the workspace choice (`workspaceOrganizationEnv`);
@@ -132,6 +133,7 @@ export function environment(base: NodeJS.ProcessEnv, extra: Record<string, strin
  */
 export function settingsEnvironment(values: {
   claudeCodeCompat: boolean
+  swarmWorktrees?: boolean
   extraCaCerts: string
   editor: string
 }): Record<string, string> {
@@ -140,6 +142,7 @@ export function settingsEnvironment(values: {
     // v1 `services/cli-backend/server-manager.ts` reported the editor as `${vscode.env.appName} ${vscode.version}`,
     // which the Gateway stores as `X-KILOCODE-EDITORNAME`.
     KILOCODE_EDITOR_NAME: values.editor,
+    ...(values.swarmWorktrees ? { KILO_SWARM_WORKTREES: "1" } : {}),
     ...(values.claudeCodeCompat ? {} : { KILO_DISABLE_CLAUDE_CODE: "true" }),
     ...(extraCaCerts.length > 0 ? { NODE_EXTRA_CA_CERTS: extraCaCerts } : {}),
   }

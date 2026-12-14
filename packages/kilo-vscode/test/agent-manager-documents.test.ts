@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
+import { syncScratchpad } from "../webview-ui/agent-manager/documents/scratchpad"
 import {
   createDocumentInspector,
   documentPath,
@@ -7,7 +8,7 @@ import {
   type DocumentTransport,
 } from "../webview-ui/documents/state"
 
-function setup() {
+function setup(epicSession?: () => string | undefined) {
   const [project, setProject] = createSignal<string | undefined>("project-a")
   const [selection, setSelection] = createSignal<string | null>("wt-a")
   const [open, setOpen] = createSignal(false)
@@ -39,11 +40,99 @@ function setup() {
     open,
     () => setOpen(true),
     () => setOpen(false),
+    epicSession,
   )
   return { inspector, project, setProject, selection, setSelection, open, setOpen, sent, opened, copied, watched }
 }
 
 describe("document inspector", () => {
+  it("reuses the scratchpad preview until pinned, retaining regular tabs and ignoring stale reads", () => {
+    const state = setup(() => "ses_parent")
+    const docs = state.inspector.documents
+    state.inspector.toggle()
+    syncScratchpad(
+      state.inspector,
+      {
+        type: "agentManager.scratchpad",
+        sessionId: "ses_parent",
+        directory: "/pad",
+        files: ["AGENTS.md", "plan.md", "notes.json", "image.png"],
+      },
+      true,
+    )
+    expect(docs.tabs()).toMatchObject([{ file: "/pad/plan.md", preview: true }])
+    state.inspector.open("README.md", "ses_parent", 42)
+    docs.preview("/pad/notes.json")
+    docs.onMessage({ ...state.sent[0]!, content: "late plan" })
+    expect(docs.document("/pad/plan.md")).toBeUndefined()
+    expect(docs.tabs().map((tab) => tab.file)).toEqual(["/pad/notes.json", "README.md"])
+
+    docs.pin(docs.active()!)
+    docs.preview("/pad/image.png")
+    const requests = state.sent.length
+    docs.preview("/pad/notes.json")
+    expect(state.sent).toHaveLength(requests)
+    expect(docs.active()).toBe(docs.tabs()[0]!.id)
+    docs.preview("/pad/plan.md")
+    expect(docs.tabs()).toMatchObject([
+      { file: "/pad/notes.json", preview: false },
+      { file: "README.md", line: 42 },
+      { file: "/pad/plan.md", preview: true },
+    ])
+    expect(docs.document("/pad/image.png")).toBeUndefined()
+  })
+
+  it("keeps a preview opened explicitly from chat and isolates previews across epic sessions", () => {
+    const [session, setSession] = createSignal("ses_parent")
+    const state = setup(session)
+    const docs = state.inspector.documents
+    docs.preview("/pad/shared.md")
+    state.inspector.open("/pad/shared.md", session(), 8)
+    docs.preview("/pad/second.md")
+    const parent = docs.active()
+    setSession("ses_worker")
+    docs.preview("/pad/shared.md")
+    expect(docs.tabs()).toMatchObject([{ file: "/pad/shared.md", preview: true }])
+    setSession("ses_parent")
+    expect(docs.active()).toBe(parent)
+    expect(docs.tabs()).toMatchObject([
+      { file: "/pad/shared.md", line: 8, preview: false },
+      { file: "/pad/second.md", preview: true },
+    ])
+  })
+
+  it("opens the first scratchpad file once, refreshes edits and isolates sessions sharing a worktree", () => {
+    const [session, setSession] = createSignal<string | undefined>("ses_parent")
+    const state = setup(session)
+    const inspector = state.inspector
+    const docs = inspector.documents
+    const list = {
+      type: "agentManager.scratchpad" as const,
+      sessionId: "ses_parent",
+      directory: "/scratch/parent",
+      files: ["AGENTS.md", "notes.md"],
+    }
+    expect(inspector.available()).toBe(true)
+    syncScratchpad(inspector, list, true)
+    expect(state.sent).toHaveLength(0)
+    inspector.toggle()
+    syncScratchpad(inspector, list, true)
+    expect(state.sent[0]).toMatchObject({ sessionId: "ses_parent", file: "/scratch/parent/AGENTS.md" })
+    inspector.open("README.md")
+    const tab = docs.active()
+    syncScratchpad(inspector, { ...list, changed: ["AGENTS.md"] }, false)
+    expect(state.sent.at(-1)).toEqual(state.sent[0])
+    expect(docs.active()).toBe(tab)
+    setSession(undefined)
+    expect(docs.tabs()).toEqual([])
+    setSession("ses_parent")
+    syncScratchpad(inspector, { ...list, files: ["notes.md"] }, false)
+    expect(docs.tabs().map((item) => item.file)).toEqual(["README.md"])
+    docs.close(tab!)
+    syncScratchpad(inspector, list, false)
+    expect(docs.tabs()).toHaveLength(0)
+  })
+
   it("opens a document tab and requests the file for its worktree", () => {
     const state = setup()
     expect(state.inspector.available()).toBe(false)

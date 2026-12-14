@@ -1,0 +1,386 @@
+import { afterEach, beforeEach, expect, jest, test } from "bun:test"
+import { setImmediate } from "node:timers/promises"
+import type { OpenCodeEvent } from "@opencode/client"
+import { AgentUpdates, type Child } from "../src/agent-manager/coordination/updates"
+import type { PRStatus } from "../src/agent-manager/types"
+import { epicMessages } from "../src/shared/epic-messages"
+
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
+
+// Let async message reads and worktree cleanup settle before advancing to the next batch.
+async function advance(ms: number) {
+  jest.advanceTimersByTime(ms)
+  await setImmediate()
+}
+
+function setup(failures = 0) {
+  const children: Child[] = ["api", "web"].map((name) => ({
+    name, sessionId: `ses_${name}`, parentSessionId: "ses_parent", worktreeId: name,
+  }))
+  const prompts: { sessionID: string; text: string; metadata: unknown }[] = []
+  const attempts: string[] = []
+  const prs = new Map<string, PRStatus>()
+  const freed: string[] = []
+  let dispatch: (event: OpenCodeEvent) => void
+  const updates = new AgentUpdates({
+    children: () => children,
+    prs: () => prs,
+    onEvent: (listener) => {
+      dispatch = listener
+      return () => undefined
+    },
+    client: async () => ({
+      session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
+        attempts.push(input.id)
+        if (attempts.length <= failures) throw new Error("offline")
+        prompts.push(input)
+      } },
+      message: { list: async ({ sessionID }: { sessionID: string }) => ({
+        data: [{ type: "assistant", content: [{ type: "text", text: `**Done** ${sessionID}` }] }],
+      }) },
+    }) as never,
+    free: async (child) => {
+      freed.push(child.sessionId)
+      child.worktreeId = undefined
+      return undefined
+    },
+    timing: { settle: 10, wait: 50, poll: 100, wake: 300, batch: 500, review: 2_000, retry: 500 },
+    log: () => undefined,
+  })
+  const emit = (type: string, sessionID: string, data = {}) =>
+    dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
+  return { updates, prompts, attempts, children, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+}
+
+test("two workers finishing together wake only their parent, once, with separate messages", async () => {
+  using t = setup()
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toMatchObject([{ sessionID: "ses_parent", text: expect.stringContaining('<background-result kind="agent-manager" event="update">') }])
+  const messages = epicMessages(t.prompts[0]!.metadata)
+  expect(messages).toMatchObject([
+    { from: "ses_api", body: "**Done** ses_api", event: false },
+    { from: "ses_web", body: "**Done** ses_web", event: false },
+  ])
+  // If any row is unreadable, display the original prompt rather than dropping part of the update.
+  expect(epicMessages({ "kilo.epicMessages": [messages![0], null] })).toBeUndefined()
+})
+
+test("a reply to the parent replaces the completion, but not a subsequent execution error", async () => {
+  using t = setup()
+  for (const result of ["succeeded", "failed"]) {
+    t.updates.prompted("ses_parent", "ses_api")
+    t.updates.prompted("ses_api", "ses_parent", true)
+    t.emit(`session.execution.${result}`, "ses_api")
+    await advance(10)
+    await advance(300)
+  }
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("stopped with an error")
+})
+
+test("user takeover silences a worker until its parent delegates again", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.emit("permission.asked", "ses_api", { id: "per_1" })
+  await advance(50)
+  t.updates.userPrompted("ses_api")
+  t.updates.prompted("ses_other", "ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toEqual([])
+
+  t.updates.prompted("ses_parent", "ses_api")
+  t.emit("session.execution.failed", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts[0]?.text).toContain("stopped with an error")
+})
+
+test("reports a sustained permission wait once and ignores quickly answered requests", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.emit("permission.asked", "ses_api", { id: "per_1" })
+  t.emit("permission.replied", "ses_api", { requestID: "per_1" })
+  await advance(400)
+  expect(t.prompts).toEqual([])
+  t.emit("permission.asked", "ses_api", { id: "per_2" })
+  t.emit("permission.asked", "ses_api", { id: "per_3" })
+  await advance(400)
+  expect(epicMessages(t.prompts[0]!.metadata)).toMatchObject([{ from: "ses_api", event: true }])
+  expect(t.prompts[0]!.text).toContain("waits for the user")
+})
+
+test("retries queued completions without repeating a wait that was answered while offline", async () => {
+  using t = setup(1)
+  t.updates.delegated("ses_api")
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.succeeded", "ses_api")
+  t.emit("permission.asked", "ses_web", { id: "per_1" })
+  await advance(50)
+  await advance(300)
+  t.emit("permission.replied", "ses_web", { requestID: "per_1" })
+  await advance(500)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done")
+  expect(t.prompts[0].text).not.toContain("waits for the user")
+})
+
+const pr: PRStatus = {
+  number: 12, title: "API", url: "https://github.com/acme/app/pull/12", state: "open",
+  checks: { status: "pending", total: 1, passed: 0, failed: 0, pending: 1, checks: [] },
+  review: null, reviewers: [], additions: 1, deletions: 0, files: 1,
+}
+const failed: PRStatus["checks"] = {
+  status: "failure", total: 1, passed: 0, failed: 1, pending: 0, checks: [{ name: "unit", status: "failure" }],
+}
+const green: PRStatus = {
+  ...pr, unresolvedThreads: 0,
+  checks: { status: "success", total: 1, passed: 1, failed: 0, pending: 0, checks: [{ name: "unit", status: "success" }] },
+}
+const clean: NonNullable<PRStatus["merge"]> = {
+  mergeable: "mergeable", state: "clean", auto: null, methods: ["merge"], method: "merge", canWrite: true, autoAllowed: false,
+}
+
+test("retries undelivered readiness once with the same inbox ID and drops recovered failures", async () => {
+  using t = setup(2)
+  t.updates.delegated("ses_api")
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(600)
+  t.prs.set("api", green)
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(100)
+  await advance(500)
+  expect(t.prompts).toEqual([])
+  await advance(500)
+  await advance(1200)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("ready for final review")
+  expect(t.attempts).toHaveLength(3)
+  expect(t.attempts[2]).toMatch(/^msg_/)
+  expect(t.attempts[2]).toBe(t.attempts[1])
+})
+
+test("retargeting at identical SHAs rechecks readiness, but ordinary base pushes stay quiet", async () => {
+  using t = setup()
+  const stacked = { ...green, baseRefName: "api", baseRefOid: "base", headRefOid: "cli", merge: clean }
+  t.prs.set("web", stacked)
+  await advance(100) // existing green PR on startup
+  const retargeted = { ...stacked, baseRefName: "main" }
+  t.prs.set("web", { ...retargeted, checks: pr.checks })
+  await advance(800)
+  expect(t.prompts).toEqual([])
+  t.prs.set("web", retargeted)
+  await advance(800)
+  expect(t.prompts[0]?.text).toContain("ready to merge: #12")
+  t.prs.set("web", { ...retargeted, baseRefOid: "next" })
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+})
+
+test("green protected PRs report review readiness, then one merge notice after the last approval", async () => {
+  using t = setup()
+  for (const name of ["api", "web"]) {
+    t.updates.delegated(`ses_${name}`)
+    t.prs.set(name, pr)
+    t.emit("session.execution.succeeded", `ses_${name}`)
+  }
+  await advance(100)
+  const waiting: PRStatus = { ...green, review: "pending", merge: { ...clean, state: "blocked" } }
+  t.prs.set("api", waiting)
+  t.prs.set("web", { ...waiting, number: 13 })
+  await advance(800)
+  expect(t.prompts[0]?.text).toContain("Approval required: #12, #13")
+  expect(t.prompts[0]?.text).not.toContain("ready to merge")
+  t.prs.set("api", { ...green, review: "approved", merge: clean })
+  await advance(800)
+  expect(t.prompts).toHaveLength(1)
+  t.prs.set("web", { ...green, number: 13, review: "approved", merge: clean })
+  await advance(1400)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1]?.text).toContain("ready to merge: #12, #13")
+})
+
+test("batches actionable CI and review changes without waking for routine polls", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.prs.set("api", pr)
+  await advance(500)
+  expect(t.prompts).toEqual([])
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(100)
+  t.prs.set("api", { ...pr, checks: failed, review: "changes_requested", unresolvedThreads: 2 })
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  const message = t.prompts[0]!.text
+  expect(message.match(/PR #12/g)).toHaveLength(1)
+  expect(message).toContain("CI failed")
+  expect(message).toContain("Changes were requested")
+  expect(message).toContain("2 unresolved review threads")
+})
+
+test("rechecks idle workers, batches shared failures, and drops recoveries and unchanged reruns", async () => {
+  using t = setup()
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.started", id)
+  }
+  t.prs.set("api", { ...pr, checks: failed })
+  t.prs.set("web", { ...pr, number: 13, checks: failed })
+  await advance(800)
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(200)
+  t.emit("session.execution.succeeded", "ses_web")
+  await advance(350)
+  expect(t.prompts).toEqual([])
+  await advance(200)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text.match(/CI failed: unit/g)).toHaveLength(2)
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13, headRefOid: "next", checks: failed })
+  await advance(200)
+  t.prs.set("api", { ...pr, checks: failed })
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(900)
+  expect(t.prompts).toHaveLength(1)
+})
+
+test("delivers a draft without waiting for CI and supervises it once opened", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.prs.set("api", { ...pr, state: "draft" })
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(350)
+  expect(t.prompts[0].text).toContain("Done")
+  t.prs.set("api", { ...pr, state: "draft", checks: failed })
+  await advance(700)
+  expect(t.prompts).toHaveLength(1)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(700)
+  expect(t.prompts[1].text).toContain("CI failed: unit")
+})
+
+test("pending completions wait for one all-ready update, including review resolution", async () => {
+  using t = setup()
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(800)
+  t.prs.set("api", { ...green, review: "approved" })
+  await advance(700)
+  expect(t.prompts).toEqual([])
+  t.prs.set("web", { ...green, number: 13, unresolvedThreads: 1 })
+  await advance(700)
+  expect(t.prompts[0].text).toContain("1 unresolved review thread")
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(1800)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("ready for final review: #12, #13")
+  t.prs.set("api", pr)
+  await advance(700)
+  t.prs.set("api", green)
+  await advance(700)
+  expect(t.prompts).toHaveLength(2)
+})
+
+test("one wake for a worker that resolved its review before finishing and then merged cleanly", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  const resolved = { ...green, headRefOid: "fixed", reviewers: [{ login: "reviewer", state: "commented" as const }] }
+  t.prs.set("api", resolved)
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(1400)
+  expect(t.prompts[0].text).toContain("ready for final review")
+  t.prs.set("api", { ...resolved, state: "merged" })
+  await advance(100)
+  await advance(400)
+  expect(t.freed).toEqual(["ses_api"])
+  expect(t.prompts).toHaveLength(1)
+})
+
+test("a failure just before an all-ready notice still collects sibling failures", async () => {
+  using t = setup()
+  for (const name of ["api", "web"]) {
+    t.updates.delegated(`ses_${name}`)
+    t.emit("session.execution.succeeded", `ses_${name}`)
+    t.prs.set(name, { ...green, number: name === "api" ? 12 : 13 })
+  }
+  await advance(10)
+  await advance(500)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(200)
+  t.prs.set("web", { ...pr, number: 13, checks: failed })
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text.match(/CI failed: unit/g)).toHaveLength(2)
+})
+
+test("waits for bot review, detects replies at the same count and respects user takeover", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  const pending: PRStatus = {
+    ...pr, checks: { ...pr.checks, checks: [{ name: "Kilo Code Review", status: "pending" }] },
+    reviewers: [{ login: "kilo-code-bot", state: "commented" }],
+    unresolvedThreads: 1, reviewActivity: [{ id: "first", bot: true }],
+  }
+  t.prs.set("api", pending)
+  await advance(1100)
+  expect(t.prompts).toEqual([])
+  t.prs.set("api", { ...pending, checks: green.checks })
+  await advance(700)
+  expect(t.prompts).toHaveLength(1)
+  t.prs.set("api", { ...pending, reviewActivity: [{ id: "reply", bot: false }] })
+  await advance(700)
+  expect(t.prompts).toHaveLength(2)
+  t.prs.set("api", { ...pending, reviewActivity: [{ id: "second", bot: true }] })
+  await advance(2700)
+  expect(t.prompts).toHaveLength(3)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(100)
+  t.updates.userPrompted("ses_api")
+  await advance(900)
+  expect(t.prompts).toHaveLength(3)
+})
+
+test("a merge supersedes pending CI and reports release of the right worktree", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(100)
+  t.prs.set("api", { ...pr, state: "merged" })
+  await advance(100)
+  await advance(400)
+  expect(t.freed).toEqual(["ses_api"])
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0]!.text).toContain("worktree was freed")
+  expect(t.prompts[0]!.text).not.toContain("CI failed")
+})
+
+test("restart cleans up existing merges silently and unlinked workers stop sending updates", async () => {
+  using t = setup()
+  t.prs.set("api", { ...pr, checks: failed })
+  t.prs.set("web", { ...pr, number: 7, state: "merged" })
+  await advance(100)
+  await advance(400)
+  expect(t.freed).toEqual(["ses_web"])
+  expect(t.prompts).toEqual([])
+  t.prs.set("api", { ...pr, review: "approved" })
+  await advance(100)
+  t.children.shift()
+  t.prs.set("api", { ...pr, state: "merged" })
+  await advance(400)
+  expect(t.freed).toEqual(["ses_web"])
+  expect(t.prompts).toEqual([])
+})

@@ -1,10 +1,10 @@
 /**
- * Typed message contracts for the Agent Manager extension ↔ webview boundary.
- *
- * These types must stay in sync with webview-ui/src/types/messages.ts.
+ * Typed message contracts for the Agent Manager extension ↔ webview boundary, kept in sync with
+ * webview-ui/src/types/messages.ts so onMessage() and postToWebview() are type-checked.
  */
 
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
+import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../shared/agent-documents"
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
@@ -21,7 +21,7 @@ import type {
   BrowserViewport,
 } from "../shared/browser-stream"
 import type { DiffImage } from "../diff/types"
-import type { Worktree, ManagedSession, Section } from "./WorktreeStateManager"
+import type { FreedChild, ManagedSession, Section, Worktree } from "./WorktreeStateManager"
 import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
 import type { ApplyConflict } from "./GitOps"
 import type { BranchListItem, WorktreeSetupErrorCode } from "./git-import"
@@ -175,6 +175,7 @@ interface StateMessage {
   terminals?: TerminalSnapshot
   worktrees: Worktree[]
   sessions: ManagedSession[]
+  freed?: Array<FreedChild & { id: string }>
   sections?: Section[]
   staleWorktreeIds?: string[]
   /** Why each unhealthy worktree is unhealthy; healthy worktrees are omitted. */
@@ -438,20 +439,6 @@ interface ValidateFilesResultMessage {
   existing: string[]
 }
 
-/** One document read for the Documents panel: the canonical path plus the preview, or the read error. */
-interface DocumentMessage {
-  type: "agentManager.document"
-  sessionId: string
-  contextKey?: string
-  file: string
-  requestedFile?: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
-}
-
 interface RevertWorktreeFileResultMessage {
   type: "agentManager.revertWorktreeFileResult"
   projectId?: string
@@ -597,7 +584,8 @@ export type AgentManagerOutMessage =
   | WorktreeDiffNoticeMessage
   | WorktreeDiffMessage
   | WorktreeDiffFileMessage
-  | DocumentMessage
+  | AgentManagerDocumentMessage
+  | ScratchpadMessage
   | ValidateFilesResultMessage
   | RevertWorktreeFileResultMessage
   | DiffBranchesMessage
@@ -1396,6 +1384,7 @@ export type AgentManagerInMessage =
   | OpenFileIn
   | CopyFilePathIn
   | RequestDocumentIn
+  | ScratchpadRequest
   | ValidateFilesIn
   | GenericOpenFileIn
   | PreviewImageIn

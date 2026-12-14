@@ -1,4 +1,4 @@
-import { createSignal, type Accessor } from "solid-js"
+import { batch, createSignal, type Accessor } from "solid-js"
 import type { ReviewComment } from "../diff-viewer/review-comments"
 
 export interface DocumentMessage {
@@ -17,6 +17,7 @@ export interface DocumentMessage {
 export interface DocumentTab {
   id: string
   file: string
+  preview?: boolean
   sessionId?: string
   line?: number
   column?: number
@@ -75,20 +76,40 @@ export function createDocuments(
     send(sessionId, file, contextKey)
   }
 
-  const open = (file: string, sessionId = session() ?? "", line?: number, column?: number) => {
+  const show = (file: string, sessionId: string, preview: boolean, line?: number, column?: number) => {
     const ctx = current()
     if (!ctx || !file) return
-    setTabs((prev) => {
-      const list = prev[ctx] ?? []
-      const id = key(ctx, file)
-      if (list.some((tab) => tab.id === id)) {
-        return { ...prev, [ctx]: list.map((tab) => (tab.id === id ? { ...tab, sessionId, line, column } : tab)) }
-      }
-      return { ...prev, [ctx]: [...list, { id, file, sessionId, line, column }] }
+    // The tab strip uses the ID in attribute selectors. Keep the cache separator and paths out of CSS.
+    const id = encodeURIComponent(key(ctx, file))
+    const tabs = list()
+    const existing = tabs.find((tab) => tab.id === id)
+    if (existing && preview) {
+      select(id)
+      return true
+    }
+    const replace = existing ?? (preview ? tabs.find((tab) => tab.preview) : undefined)
+    const tab = { id, file, sessionId, line, column, preview }
+    batch(() => {
+      if (replace && !existing) drop(ctx, [replace.file])
+      setTabs((prev) => ({
+        ...prev,
+        [ctx]: replace ? tabs.map((item) => (item === replace ? tab : item)) : [...tabs, tab],
+      }))
+      setActive((prev) => ({ ...prev, [ctx]: id }))
+      request(file, sessionId)
     })
-    setActive((prev) => ({ ...prev, [ctx]: key(ctx, file) }))
-    request(file, sessionId)
     return true
+  }
+
+  const open = (file: string, sessionId = session() ?? "", line?: number, column?: number) =>
+    show(file, sessionId, false, line, column)
+  const preview = (file: string, sessionId = session() ?? "") => show(file, sessionId, true)
+
+  const pin = (id: string) => {
+    const ctx = current()
+    const tabs = list()
+    if (!tabs.some((tab) => tab.id === id && tab.preview)) return
+    setTabs((prev) => ({ ...prev, [ctx]: tabs.map((tab) => (tab.id === id ? { ...tab, preview: false } : tab)) }))
   }
 
   const select = (id: string) => {
@@ -175,6 +196,8 @@ export function createDocuments(
     active: selected,
     document,
     open,
+    preview,
+    pin,
     select,
     close,
     closeOthers,
@@ -217,25 +240,31 @@ export function createDocumentInspector(
   isOpen: Accessor<boolean>,
   openPanel: () => void,
   closePanel: () => void,
+  epicSession?: Accessor<string | undefined>,
 ) {
-  const scope = () => `${project() ?? "single"}:${context() ?? ""}`
-  const documents = createDocuments(scope, context, transport.send)
+  // Local and worktree tabs can host unrelated sessions. Keep scratchpad previews and their comments with the reader.
+  const scope = () => {
+    const session = epicSession?.()
+    return `${project() ?? "single"}:${context() ?? ""}${session ? `:${session}` : ""}`
+  }
+  const reader = () => epicSession?.() ?? context()
+  const documents = createDocuments(scope, reader, transport.send)
   const comments = createDocumentComments(scope)
   const open = (file?: string, sessionId?: string, line?: number, column?: number) => {
     if (!file) {
       openPanel()
       return true
     }
-    const sid = sessionId ?? context()
+    const sid = sessionId ?? reader()
     if (!sid || !documents.open(file, sid, line, column)) return false
     openPanel()
     return true
   }
-  const openFile = (file: string, line?: number, column?: number, sessionId = context()) => {
+  const openFile = (file: string, line?: number, column?: number, sessionId = reader()) => {
     if (!sessionId) return false
     return transport.openFile(file, sessionId, line, column)
   }
-  const copyPath = (file: string, sessionId = context()) => {
+  const copyPath = (file: string, sessionId = reader()) => {
     if (!sessionId) return false
     return transport.copyPath(file, sessionId)
   }
@@ -245,15 +274,12 @@ export function createDocumentInspector(
     })
     return off
   }
-  // The toolbar button is a way back to already-open documents, not a way to open an empty panel: documents arrive
-  // from a file reference or a diff row. Tabs are keyed per worktree, so this hides itself on a worktree with none,
-  // and stays visible while the panel is open so it can still be toggled shut.
-  const available = () => documents.tabs().length > 0 || isOpen()
+  const available = () => !!epicSession?.() || documents.tabs().length > 0 || isOpen()
   const toggle = () => (isOpen() ? closePanel() : open())
   /** Drop documents and comments for worktrees this project no longer has. */
   const prune = (project: string, ids: ReadonlySet<string>) => {
     const prefix = `${project}:`
-    const keep = (scope: string) => !scope.startsWith(prefix) || ids.has(scope.slice(prefix.length))
+    const keep = (scope: string) => !scope.startsWith(prefix) || ids.has(scope.slice(prefix.length).split(":")[0]!)
     documents.prune(keep)
     comments.prune(keep)
   }

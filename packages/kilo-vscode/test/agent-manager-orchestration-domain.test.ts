@@ -74,6 +74,10 @@ describe("Agent Manager orchestration domain", () => {
     state.addSession("ses_second_b", second.id)
     state.addSession("ses_local", null)
     state.setTabOrder(second.id, ["ses_second_b", "ses_second_a"])
+    const done = state.addWorktree({ branch: "help", path: path.join(root, "help"), parentBranch: "main" })
+    state.addSession("ses_help", done.id, "ses_local")
+    state.updateWorktreePR(done.id, 13, "https://example.com/pr/13", "merged")
+    state.freeWorktree(done.id)
 
     const titles = new Map([
       ["ses_first", "First session"],
@@ -188,6 +192,9 @@ describe("Agent Manager orchestration domain", () => {
         sessions: [expect.objectContaining({ id: "ses_local", activity: "idle", attention: ["permission"] })],
       }),
     )
+    expect(result.freed).toMatchObject([
+      { id: "ses_help", parentSessionID: "ses_local", branch: "help", pullRequest: { number: 13, state: "merged" } },
+    ])
     expect(JSON.stringify(result)).not.toContain(root)
     expect(JSON.stringify(result)).not.toContain("items")
     expect(get).toHaveBeenCalledTimes(4)
@@ -208,6 +215,7 @@ describe("Agent Manager orchestration domain", () => {
     })
     expect(filtered.ungrouped).toEqual([])
     expect(filtered.local).toBeUndefined()
+    expect(filtered.freed).toBeUndefined()
     expect(filtered.sections[0]?.worktrees[0]?.sessions).toBeUndefined()
     expect(String(filtered.sections[0]?.worktrees[0]?.session?.id)).toBe("ses_second_b")
   })

@@ -224,6 +224,15 @@ export class GitOps {
     })
   }
 
+  /** Work in a checkout that exists nowhere else: changed or untracked files, and commits on no remote branch. */
+  async unsaved(cwd: string): Promise<{ files: number; commits: number }> {
+    const [status, commits] = await Promise.all([
+      this.raw(["status", "--porcelain"], cwd),
+      this.raw(["rev-list", "--count", "HEAD", "--not", "--remotes"], cwd),
+    ])
+    return { files: status.split("\n").filter((line) => line.trim()).length, commits: Number(commits.trim()) || 0 }
+  }
+
   /** Return the name of the currently checked-out branch, or `"HEAD"` if detached. */
   async currentBranch(cwd: string): Promise<string> {
     return this.raw(["rev-parse", "--abbrev-ref", "HEAD"], cwd).catch(() => "")

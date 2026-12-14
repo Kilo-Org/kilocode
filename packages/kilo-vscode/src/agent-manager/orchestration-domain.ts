@@ -54,10 +54,19 @@ export interface WorktreeSummary {
   pullRequest?: PullRequestSummary
 }
 
+export interface FreedSummary {
+  id: SessionID
+  name: string
+  parentSessionID: SessionID
+  branch: string
+  pullRequest?: { number: number; state: "open" | "draft" | "merged" | "closed" }
+}
+
 export interface Overview {
   sections: Array<{ id: string; name: string; worktrees: WorktreeSummary[] }>
   ungrouped: WorktreeSummary[]
   local?: { branch?: string; sessions: SessionSummary[]; git?: GitSummary }
+  freed?: FreedSummary[]
 }
 
 export class OrchestrationError extends Error {
@@ -311,7 +320,27 @@ function grouped(
           ...(input.stats.local?.branch ? { branch: input.stats.local.branch } : {}),
           ...(input.stats.local ? { git: git(input.stats.local) } : {}),
         }
-  return { sections, ungrouped, ...(local ? { local } : {}) }
+  const idle = !input.filter?.states?.length || input.filter.states.includes("idle")
+  const freed = selected || !idle ? [] : freedSummaries(input)
+  return { sections, ungrouped, ...(local ? { local } : {}), ...(freed.length > 0 ? { freed } : {}) }
+}
+
+/** The children whose worktrees were freed, by the name the sidebar shows, with the pull request they had. */
+function freedSummaries(input: OverviewInput): FreedSummary[] {
+  return input.state
+    .getFreed()
+    .slice(0, 100)
+    .map((child) => {
+      const state = child.prState
+      const known = state === "open" || state === "draft" || state === "merged" || state === "closed"
+      return {
+        id: SessionID.make(child.id),
+        name: (input.titles.get(child.id) ?? child.label ?? child.branch).slice(0, 500),
+        parentSessionID: SessionID.make(child.parentSessionId),
+        branch: child.branch.slice(0, 500),
+        ...(child.prNumber !== undefined && known ? { pullRequest: { number: child.prNumber, state } } : {}),
+      }
+    })
 }
 
 export async function overview(input: OverviewInput): Promise<Overview> {
@@ -361,7 +390,8 @@ async function locate(input: Target): Promise<Located> {
   if (!(await sameManagedDirectory(info.location.directory, dir))) {
     throw new OrchestrationError("cross_workspace", "The managed session belongs to a different workspace directory")
   }
-  return { dir, name: info.title?.trim() || input.sessionID }
+  // Blockers are scoped to the server's Location, even when the caller used a filesystem alias.
+  return { dir: info.location.directory, name: info.title?.trim() || input.sessionID }
 }
 
 function truncate(value: string, max: number): string {
@@ -435,8 +465,15 @@ export async function prompt(input: {
   variant?: string
   agent?: string
   metadata?: { [key: string]: JsonValue }
+  synthetic?: boolean
+  description?: string
 }): Promise<void> {
   if (input.signal?.aborted) return
+  if (input.state.getFreedChild(input.sessionID))
+    throw new OrchestrationError(
+      "unavailable_session",
+      `The worktree of session ${input.sessionID} was freed. Give it a new one with agent_manager action "reopen" first.`,
+    )
   const target = await locate(input)
   const blocker = await blocked(input, target.dir, target.name, input.questions)
   if (blocker) throw new OrchestrationError("unavailable_session", blocker)
@@ -452,11 +489,13 @@ export async function prompt(input: {
         variant: input.variant ?? "default",
       },
     })
-  await input.client.session.prompt({
+  const message = {
     sessionID: input.sessionID,
     text: input.text,
     ...(input.metadata ? { metadata: input.metadata } : {}),
-  })
+  }
+  if (input.synthetic) await input.client.session.synthetic({ ...message, description: input.description })
+  else await input.client.session.prompt(message)
 }
 
 export async function answer(input: {

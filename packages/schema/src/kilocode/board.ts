@@ -56,6 +56,11 @@ export const Definition = Rpc.define({
       input: portable(Schema.Struct({})),
       output: portable(Schema.Struct({ enabled: Schema.Boolean })),
     },
+    /** Remove a deleted epic's history alongside its scratchpad. Never clears a worker's shared board. */
+    removeEpic: {
+      input: portable(Schema.Struct({ sessionID: SessionID })),
+      output: portable(Schema.Struct({})),
+    },
     /** Read the board of the main session. A read never creates a board. */
     get: {
       input: portable(

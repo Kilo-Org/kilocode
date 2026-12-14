@@ -423,6 +423,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "最後まで到達しました！",
 
   "agentManager.documents.title": "ドキュメント",
+  "agentManager.documents.scratchpad": "共有メモ帳",
+  "agentManager.documents.scratchpadEmpty": "メモ帳にはまだファイルがありません。",
   "agentManager.documents.toggle": "ドキュメントパネルを切り替え",
   "agentManager.documents.tabs": "開いているドキュメント",
   "agentManager.documents.empty": "チャットまたは diff からファイルを開くと、ここでプレビューできます。",
@@ -552,4 +554,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "{{count}} 個のフォルダーを削除 ({{size}})",
   "agentManager.orphans.cancel": "キャンセル",
   "agentManager.error.title": "Agent Manager エラー",
+  "agentManager.coordination.expand": "このセッションのエージェントを表示",
+  "agentManager.coordination.collapse": "このセッションのエージェントを非表示",
+  "agentManager.coordination.working": "{{count}} 件が作業中",
+  "agentManager.coordination.merged": "{{count}} 件マージ済み",
+  "agentManager.coordination.needsYou": "対応が必要",
+  "agentManager.coordination.freed": "Worktree を解放しました。クリックすると会話を閲覧できます。",
 }

@@ -69,6 +69,7 @@ import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
 import { keybindingsMessage } from "./format-keybinding"
 import { documentExists, readDocument } from "../documents/document-reader"
+import { ScratchpadDocuments, scratchpadDirectory } from "./coordination/scratchpad"
 import { resolveImageDirectory } from "./save-image-directory"
 import {
   createSessionRoots,
@@ -112,16 +113,19 @@ import {
   waitForReady,
   type ProviderApiHost,
 } from "./provider-api"
-import { parseToolRequest, startFromTool } from "./tool-start"
+import { parseToolRequest } from "./tool-start"
 import { createSessionInWorktree, type ProviderSessionHost } from "./provider-session"
 import type { Timing } from "./creation-timing"
 import type { CreationBoot } from "./provider-lifecycle"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 import type { ToolRequest } from "./tool-start"
 import type { SetupScriptService } from "./SetupScriptService"
-import { PLATFORM_METADATA } from "./session-create"
+import { startTool, type ToolDepsSource } from "./tool-deps"
+import { createUpdates } from "./coordination/setup"
+import type { AgentUpdates } from "./coordination/updates"
+import { createChildren } from "./coordination/release"
 
-export class AgentManagerProvider implements Disposable, ProviderHostsSource, ProviderStateHost, ProviderApiHost {
+export class AgentManagerProvider implements Disposable, ToolDepsSource, ProviderStateHost, ProviderApiHost {
   public panel: PanelContext | undefined
   public readonly outputChannel: OutputHandle
   public readonly contexts: ProjectContexts
@@ -139,6 +143,9 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   public readonly projectPollers: ProjectPollers
   public readonly prBridge: ReturnType<typeof createPollers>["pr"]
   public readonly orchestration: AgentManagerOrchestrationBridge
+  public updates?: AgentUpdates
+  /** Frees and reopens the worktrees of the sessions a session started. */
+  public readonly childWorktrees = createChildren(this)
   public readonly gitOps: GitOps
   public readonly diffs: WorktreeDiffController
   public readonly diffCatalog: DiffSourceCatalog
@@ -165,6 +172,11 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   private readonly busyTracker: ReturnType<typeof watchBusySessions>
   public visibleSession: string | null = null
   public readonly sessionRoots: SessionRoots
+  public readonly scratchpad = new ScratchpadDocuments(
+    (message) => this.postToWebview(message),
+    (directory) => this.host.revealInOS(directory),
+    (error) => this.log("Scratchpad:", error),
+  )
   public readonly caffeination: CaffeinationService
   readonly settings: ProjectWiring["settings"]
 
@@ -339,6 +351,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     this.projectPollers = pollers.projects
     this.orchestration = createOrchestrationBridge({
       connection: this.connection,
+      swarmWorktrees: () => !!this.updates,
       contexts: this.contexts,
       projectScope: this.projectScope,
       getRoot: () => this.getRoot(),
@@ -352,12 +365,18 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       closeSession: (id) => this.onCloseSession(id),
       postSessionClosed: (id, projectId) =>
         this.postToWebview({ type: "agentManager.sessionClosed", sessionId: id, projectId }),
+      prompted: (sessionID, target, reply) => this.updates?.prompted(sessionID, target, reply),
+      release: (input) =>
+        this.childWorktrees.free({ sessionId: input.sessionID, caller: input.caller, force: input.force }),
+      stopChild: (input) => this.childWorktrees.stop({ sessionId: input.sessionID, caller: input.caller }),
+      reopen: (input) => this.childWorktrees.reopen({ sessionId: input.sessionID, caller: input.caller }),
       log: (...args) => this.log(...args),
     })
-    this.unsubTool = this.connection.onEvent(
+    const stopTool = this.connection.onEvent(
       (event) => this.onToolEvent(event),
       (event) => event.type === "rpc.kilocode.agent-manager.start",
     )
+    this.unsubTool = () => (stopTool(), this.updates?.dispose())
     this.activity = createWorktreeActivity({
       connection: this.connection,
       paths: () =>
@@ -457,6 +476,12 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     this.outputChannel.appendLine(`${new Date().toISOString()} ${formatLog(args)}`)
   }
 
+  public setSwarmWorktrees(enabled: boolean): void {
+    if (enabled === !!this.updates) return
+    this.updates?.dispose()
+    this.updates = enabled ? createUpdates(this) : undefined
+  }
+
   public browserAutomation(): boolean {
     return this.host.browserAutomation()
   }
@@ -497,6 +522,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     }
     // Sockets of the previous webview instance cannot be reached by this one.
     this.relay.reset()
+    this.scratchpad.dispose()
     this.panel = panel
     this.browser.attach(panel)
     void this.statsPoller
@@ -517,6 +543,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       keys?.dispose()
       if (this.panel !== panel) return
       this.log("Panel disposed")
+      this.scratchpad.dispose()
       const ids = new Set(this.panelSessions)
       if (this.visibleSession) ids.add(this.visibleSession)
       const busy = [...ids].filter((id) => this.busySessions.has(id))
@@ -593,6 +620,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
       return
     }
     if (this.browser.handle(message as unknown as AgentManagerInMessage)) return
+    if (message.type === "agentManager.promptSent") this.updates?.userPrompted(String(message.sessionId))
     if (this.prBridge.handleMessage(message)) return
     if (this.relay.handle(message as unknown as AgentManagerInMessage)) return
     await handleMessage(message as unknown as AgentManagerInMessage, this.messageHost)
@@ -780,55 +808,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   }
 
   public async startToolRequest(req: ToolRequest): Promise<void> {
-    const client = this.connection.current()
-    await startFromTool(
-      {
-        getClient: () => {
-          if (!client) throw new Error("Not connected to CLI backend")
-          return client
-        },
-        getRoot: () => this.getRoot(),
-        // The request runs inside its owning project's scope when the caller directory matched one.
-        getProjectId: () => this.projectScope.current()?.id ?? this.contexts.active()?.id,
-        getState: () => this.getStateManager(),
-        getPanel: () => this.panel,
-        openPanel: (preserveFocus) => this.openPanel(preserveFocus),
-        waitReady: (context) => this.waitForStateReady(context),
-        createWorktree: (opts) => this.createWorktreeOnDisk(opts),
-        claimRequest: (id) => this.claimToolRequest(id),
-        cleanupWorktree: async (wid, dir) => {
-          const release = await this.acquirePtyCleanup(dir)
-          try {
-            await this.getWorktreeManager()?.removeWorktree(dir)
-            this.getStateManager()?.removeWorktree(wid)
-            await this.syncWorktrees()
-            this.pushState()
-          } finally {
-            release()
-          }
-        },
-        hasScript: () => this.getSetupScriptService()?.hasScript() ?? false,
-        setup: (dir, branch, id) => this.runSetupScriptForWorktree(dir, branch, id),
-        createSessionInWorktree: (dir, branch, id, _source, boot, timing, model, agent) =>
-          this.createSessionInWorktree(dir, branch, id, timing, model, agent, boot),
-        sessionMetadata: async () => PLATFORM_METADATA,
-        registerWorktreeSession: (sid, dir) => this.registerWorktreeSession(sid, dir),
-        notifyReady: (sid, result, wid) => this.notifyWorktreeReady(sid, result, wid, true),
-        push: () => this.pushState(),
-        post: (message) => this.postToWebview(message as AgentManagerOutMessage),
-        log: (...args) => this.log(...args),
-        error: (message) => this.host.showError(message),
-      },
-      req,
-    )
-  }
-
-  public claimToolRequest(id: string): boolean {
-    if (this.toolRequests.has(id)) return false
-    const oldest = this.toolRequests.size >= 100 ? this.toolRequests.values().next().value : undefined
-    if (oldest) this.toolRequests.delete(oldest)
-    this.toolRequests.add(id)
-    return true
+    await startTool(this, req)
   }
 
   public async onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void> {
@@ -884,9 +864,9 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   public async onPromoteSession(sessionId: string): Promise<null> {
     const ctx = this.context
     if (!ctx) return null
-    const result = await promoteLifecycleSession(ctx, this.lifecycleHost, sessionId)
+    await promoteLifecycleSession(ctx, this.lifecycleHost, sessionId)
     await this.syncWorktrees()
-    return result
+    return null
   }
 
   public async onAddSessionToWorktree(worktreeId: string, sessionId?: string): Promise<null> {
@@ -1148,23 +1128,30 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
     const root = await resolveSessionRoot(this.fileLookup(sessionId))
     // An unresolved session is not "every path missing": let the client timeout treat it as unknown.
     if (!root) return
-    const existing = paths.filter((file) => documentExists(root, file))
+    const scratchpad = scratchpadDirectory(this.getStateManager(), sessionId)
+    const existing = paths.filter((file) => documentExists(root, file, scratchpad))
     this.postToWebview({ type: "agentManager.validateFilesResult", id, existing })
   }
 
   public async readDocument(sessionId: string, file: string, contextKey?: string): Promise<void> {
     await this.waitForStateReady("readDocument")
     const root = await resolveSessionRoot(this.fileLookup(sessionId))
-    const result = root ? readDocument(root, file) : { error: "The document context is no longer available." }
+    const result = root
+      ? readDocument(root, file, scratchpadDirectory(this.getStateManager(), sessionId))
+      : { error: "The document context is no longer available." }
     this.postToWebview({ type: "agentManager.document", sessionId, file, requestedFile: file, contextKey, ...result })
   }
 
+  /** Coordinated children start while the user stays with their parent: their worktree setup must not take the selection. */
+  public quietSetup = 0
+
   public postToWebview(message: AgentManagerOutMessage): void {
-    if (message.type !== "agentManager.worktreeSetup" || message.projectId) {
+    if (message.type !== "agentManager.worktreeSetup") {
       this.panel?.postMessage(message)
       return
     }
-    this.panel?.postMessage({ ...message, projectId: this.context?.id })
+    const quiet = this.quietSetup > 0 ? { background: true } : {}
+    this.panel?.postMessage({ ...message, projectId: message.projectId ?? this.context?.id, ...quiet })
   }
 
   public api(): ProviderApiHost {
@@ -1274,6 +1261,7 @@ export class AgentManagerProvider implements Disposable, ProviderHostsSource, Pr
   }
 
   public async dispose(): Promise<void> {
+    this.scratchpad.dispose()
     this.unsubAutoApprove()
     this.relay.dispose()
     await Promise.all([this.browser.dispose(), this.shutdown()])

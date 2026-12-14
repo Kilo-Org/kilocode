@@ -115,7 +115,7 @@ const Prompt = Schema.Struct({
   replyTo: Schema.optional(
     Schema.NullOr(ReplyTo).annotate({
       description:
-        "Optional request ID from a peer-agent prompt. Use it only when replying to the session that sent the request.",
+        "Null for new instructions and follow-ups. Only use the request ID to answer a peer request from this exact session.",
     }),
   ),
 })
@@ -162,13 +162,29 @@ const Answer = Schema.Struct({
   answers: Answers,
 })
 
-const Action = Schema.Literals(["list", "prompt", "stop", "move", "answer"])
+const Release = Schema.Struct({
+  action: Schema.Literal("release").annotate({
+    description: "Free the worktree of a session you started. Its conversation stays listed under you.",
+  }),
+  sessionID: SessionID,
+  force: Schema.optional(Schema.NullOr(Schema.Boolean)),
+})
+
+const Reopen = Schema.Struct({
+  action: Schema.Literal("reopen").annotate({
+    description: "Give a session you started whose worktree was freed a new worktree from the latest base branch.",
+  }),
+  sessionID: SessionID,
+})
+
+const actions = ["list", "prompt", "stop", "move", "answer"] as const
+const actionHint = "Use list first to discover IDs and assignments. Use move only after list, once per worktree. Never edit agent-manager.json for these operations. Send null when starting sessions with mode and tasks."
 
 export const StartParams = Start
 export const TaskParams = Task
 export const ModeParams = Mode
 
-export const Params = Schema.Union([
+export const IndependentParams = Schema.Union([
   Schema.Struct({
     ...Start.fields,
     tasks: Schema.Union([Start.fields.tasks, Schema.fromJsonString(Start.fields.tasks)]),
@@ -194,32 +210,29 @@ export const Params = Schema.Union([
   Move,
   Answer,
 ])
+export const Params = Schema.Union([...IndependentParams.members, Release, Reopen])
 export type Params = Schema.Schema.Type<typeof Params>
 
 // Anthropic rejects a top-level anyOf/oneOf/allOf, so the advertised schema stays one flat object while `Params`
 // keeps the real per-operation validation. Strict structured outputs require a value for every property, so every
 // field is nullable: null says the field is not part of the selected operation.
-export const WireParams = Schema.Struct({
+export const IndependentWire = Schema.Struct({
   mode: Schema.NullOr(Mode).annotate({
-    description:
-      "Start sessions only. Use worktree for isolated git worktrees, or local for same-directory Agent Manager sessions. Send null whenever action is set.",
+    description: "Use worktree for isolated git worktrees, local for same-directory sessions. Send null whenever action is set.",
   }),
   versions: Schema.NullOr(Schema.Boolean).annotate({
     description:
       "Set true only when tasks are alternative versions of the same work to compare. Omit or false for independent sessions.",
   }),
   tasks: Schema.NullOr(Start.fields.tasks).annotate({
-    description: "Start sessions only. Agent Manager sessions to start. Send null whenever action is set.",
+    description: "Agent Manager sessions to start. Send null whenever action is set.",
   }),
   worktreeID: Schema.NullOr(WorktreeID),
-  action: Schema.NullOr(Action).annotate({
-    description:
-      "Use list first to discover IDs and assignments. Use move only after list, once per worktree. Never edit agent-manager.json for these operations. Send null when starting sessions with mode and tasks, otherwise the action is used instead of the start request.",
-  }),
+  action: Schema.NullOr(Schema.Literals(actions)).annotate({ description: actionHint }),
   filter: Schema.NullOr(Filter),
   sessionID: Schema.NullOr(Schema.String).annotate({
     description:
-      "For prompt, stop, move, and answer: a session ID returned by action=list (IDs start with ses_). Send null for every other operation.",
+      "For actions targeting a session, use a session ID returned by action=list (IDs start with ses_). Otherwise send null.",
   }),
   prompt: Schema.NullOr(Schema.String).annotate({
     description:
@@ -227,11 +240,26 @@ export const WireParams = Schema.Struct({
   }),
   replyTo: Schema.NullOr(ReplyTo).annotate({
     description:
-      "For prompt replies: the request ID included by Agent Manager in the peer-agent request. Send null otherwise.",
+      "Send null for new instructions and follow-ups. Only use a request ID when answering a peer request from this exact session.",
   }),
   sectionID: SectionID,
   questionID: Schema.NullOr(Schema.String),
   answers: Schema.NullOr(Answers),
+})
+
+export const WireParams = Schema.Struct({
+  ...IndependentWire.fields,
+  mode: Schema.NullOr(Mode).annotate({
+    description: "Use worktree for new PRs or isolated branches, local for same-directory sessions. Send null whenever action is set.",
+  }),
+  tasks: Schema.NullOr(Start.fields.tasks).annotate({
+    description: "Sessions to start, one task per independent branch or PR. Send null whenever action is set.",
+  }),
+  action: Schema.NullOr(Schema.Literals([...actions, "release", "reopen"])).annotate({ description: actionHint }),
+  force: Schema.NullOr(Schema.Boolean).annotate({
+    description:
+      "For release: true stops the child if it works and discards its uncommitted changes and unpushed commits instead of refusing. Send null otherwise.",
+  }),
 })
 
 export type WireParams = Schema.Schema.Type<typeof WireParams>
