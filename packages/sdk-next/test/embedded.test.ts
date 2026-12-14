@@ -8,7 +8,10 @@ import type { OpenCodeEvent } from "../src"
 
 // kilocode_change start - use a signed-out host for real session admission
 const env = new Map<string, string | undefined>()
+const disableModelsFetch = Flag.KILO_DISABLE_MODELS_FETCH
 beforeAll(() => {
+  // Cold hosts otherwise wait for models.dev before they can deliver session notifications.
+  Flag.KILO_DISABLE_MODELS_FETCH = true
   for (const key of ["KILO_AUTH_CONTENT", "KILO_API_KEY", "KILO_ORG_ID"]) {
     env.set(key, process.env[key])
     delete process.env[key]
@@ -16,6 +19,7 @@ beforeAll(() => {
   process.env.KILO_AUTH_CONTENT = "{}"
 })
 afterAll(() => {
+  Flag.KILO_DISABLE_MODELS_FETCH = disableModelsFetch
   for (const [key, value] of env) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
