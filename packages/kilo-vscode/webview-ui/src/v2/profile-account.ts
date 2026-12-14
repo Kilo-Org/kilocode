@@ -39,11 +39,15 @@ function nonterminal(auth: KiloGatewayRpc.AuthStatus) {
 
 type AccountRead =
   | { ok: true; value: KiloGatewayRpc.AuthStatus }
-  | { ok: false; outcome: Extract<ProfileRead, { kind: "unavailable" | "reconnect" | "signedOut" }> }
+  | { ok: false; outcome: Extract<ProfileRead, { kind: "unavailable" | "reconnect" | "signedOut" | "expired" }> }
 
 async function readAccount(rpc: ProfileRpc): Promise<AccountRead> {
   try {
     const value = await rpc.authStatus()
+    // An inactive managed grant was rejected by the issuer (expired or revoked), not a transient outage.
+    if (value.uts?.state === "failed" && value.uts.reason === "inactive") {
+      return { ok: false, outcome: { kind: "expired" } }
+    }
     // A managed pending/failed status (for example a revocation still pending) reports authenticated:false
     // without being a confirmed sign-out: the account may still exist, so the read is unavailable, not signed out.
     if (nonterminal(value)) return { ok: false, outcome: { kind: "unavailable" } }
@@ -123,6 +127,7 @@ async function readManagedProfile(
   status: KiloGatewayRpc.ManagedAuthStatus,
 ): Promise<ProfileRead | undefined> {
   if (status.state === "signed_out") return status.version === null ? { kind: "signedOut" } : { kind: "unavailable" }
+  if (status.state === "failed" && status.reason === "inactive") return { kind: "expired" }
   if (status.state !== "signed_in") return { kind: "unavailable" }
   // A cleanup-pending grant has not published the version that fences its snapshot yet.
   if (typeof status.version !== "string")
@@ -146,6 +151,7 @@ function fenceSnapshot(
   balance: KiloGatewayRpc.Balance | null,
 ): ProfileRead | undefined {
   if (latest?.state === "signed_out" && latest.version === null) return { kind: "signedOut" }
+  if (latest?.state === "failed" && latest.reason === "inactive") return { kind: "expired" }
   if (latest?.state !== "signed_in" || typeof latest.version !== "string") return { kind: "unavailable" }
   if (latest.version !== version) return undefined
   if (typeof profile?.accountVersion !== "string" || (balance && typeof balance.accountVersion !== "string"))

@@ -86,6 +86,10 @@ function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
   return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
+function managedInactive(status: KiloGatewayRpc.AuthStatus | undefined) {
+  return status?.uts?.state === "failed" && status.uts.reason === "inactive"
+}
+
 export function selectKiloOAuthMethod(
   integrations: readonly Pick<IntegrationInfo, "id" | "methods">[] | undefined,
   mode: DeviceMode,
@@ -698,6 +702,12 @@ export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWor
         if (mayReconnect) updateOffer(current)
         else await refresh()
         return
+      }
+      if (mode === "login" && managedInactive(current)) {
+        // Clear the dead local grant before starting a new login so managed enrollment does not fail with
+        // already_signed_in while ProfileView has no logout button visible.
+        await rpc["auth.logout"]({}, { location })
+        if (auth() !== phase) return
       }
       const method = selectKiloOAuthMethod(v2.data.location.integration.list(), mode)
       if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
