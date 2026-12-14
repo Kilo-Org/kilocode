@@ -40,7 +40,7 @@ import {
   type ProfileSession,
   type StoredAccountRecord,
 } from "./managed-shared"
-import { createOrganizationActions } from "./managed-organization"
+import { createOrganizationActions, loginRecord } from "./managed-organization"
 import { createGatewayActions } from "./managed-gateway"
 import { createWindowScope } from "./managed-window"
 import { OrganizationAccessBlockedError } from "./uts-loopback"
@@ -292,13 +292,20 @@ export function createManagedAccount(
       if (input.expected !== undefined && acquired.sub !== input.expected)
         throw new ManagedAccountError("account_mismatch")
       if (!input.reconnect && (await legacyPresent?.())) throw new ManagedAccountError("account_mismatch")
-      const handle = await store.write({ phase: "active", grant: acquired }, input.signal, legacyCleanup)
+      const login = await loginRecord(oauth, acquired, input.signal)
+      const handle = await store.write(login, input.signal, legacyCleanup)
       // The publish is durable before its old-item cleanup finishes, so re-check cancellation
       // after the write: a cancel that won during cleanup must still transition to revoking.
       input.signal.throwIfAborted()
-      // A new sign-in starts unscoped: in window scope its organization resolves on the next read, gated by overlay.
       scope.drop()
-      cached = { oauth, grant: acquired, handle, accountVersion: scope.version(handle, undefined), session }
+      cached = {
+        oauth,
+        grant: acquired,
+        policy: login.policy,
+        handle,
+        accountVersion: scope.version(handle, login.policy),
+        session,
+      }
       return { kind: "published" as const, displayName, handle }
     } catch (error) {
       await discard(store, oauth, { grant, durable, enrolling })
@@ -398,11 +405,19 @@ export function createManagedAccount(
           if (meta.revoking || record?.phase !== "verifying" || record.grant.refresh !== awarded.grant.refresh)
             throw new ManagedAccountError("account_busy")
           // Before the store commits its pointer and verified subject together, Cancel wins. After that, sign out.
-          const published = await store.write({ phase: "active", grant: awarded.grant }, signal, awarded.legacyCleanup)
+          const login = await loginRecord(oauth, awarded.grant, signal)
+          const published = await store.write(login, signal, awarded.legacyCleanup)
           if (attempt === awarded) {
             scope.drop()
-            const accountVersion = scope.version(published, undefined)
-            cached = { oauth, grant: awarded.grant, handle: published, accountVersion, session: awarded.session }
+            const accountVersion = scope.version(published, login.policy)
+            cached = {
+              oauth,
+              grant: awarded.grant,
+              policy: login.policy,
+              handle: published,
+              accountVersion,
+              session: awarded.session,
+            }
             attempt = { kind: "idle" }
           }
           return published

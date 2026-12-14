@@ -415,6 +415,53 @@ function setup(log: string[] = []) {
   return { store, fake, account }
 }
 
+test.each([
+  { personal: true, selected: true, consent: false, applied: true },
+  { personal: false, selected: false, consent: false, applied: true },
+  { personal: true, selected: false, consent: false, applied: false },
+  { personal: false, selected: true, consent: true, applied: false },
+  { personal: true, selected: true, consent: false, denied: true, applied: false },
+])(
+  "managed login adopts only silent organization defaults: %o",
+  async ({ personal, selected, consent, denied, applied }) => {
+    const { store, fake } = setup()
+    const org = fake.client.contextOrg
+    const account = createManagedAccount(
+      localTo(store, {
+        ...fake.oauth,
+        policy: denied
+          ? async () => {
+              throw new AccountError("Policy denied")
+            }
+          : undefined,
+        async organizations(grant, signal) {
+          const context = await fake.oauth.organizations!(grant, signal)
+          if (context.state.status !== "available" || !context.profile) throw new Error("Missing fixture context")
+          return {
+            ...context,
+            state: { ...context.state, hasPersonalAccount: personal },
+            profile: {
+              ...context.profile,
+              hasPersonalAccount: personal,
+              selectedOrganizationId: selected ? org : "stale",
+            },
+          }
+        },
+        async silentPolicy(id, grant) {
+          return consent ? undefined : { ...grant, org: id }
+        },
+      }),
+    )
+    const authorization = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await authorization.complete()
+    if (store.record?.phase !== "active") throw new Error("Expected active account")
+    expect(store.record.policy?.org).toBe(applied ? org : undefined)
+    expect((await account.statusSnapshot(signal)).organizationID).toBe(applied ? org : null)
+    expect(fake.issuedPolicies).toHaveLength(0)
+  },
+)
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()
