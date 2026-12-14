@@ -244,4 +244,78 @@ export const dict = {
   "session.btw.empty": "Yanıt döndürülmedi.",
   "session.btw.copy": "Yanıtı kopyala",
   "session.btw.dismiss": "Kapat",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Geçiş tamamlanana kadar Kilo v1'i veya başka bir Kilo uygulamasını (VS Code, Kilo Desktop, JetBrains, başka bir terminal) başlatmayın.",
+  "migration.warning.update":
+    "Diğer Kilo uygulamalarınızı güncelleyin: geçiş başladığında Kilo v1 uygulamaları bu makinede çalışmayı durdurur.",
+  "migration.warning.leftInBackup": "Geride bıraktığınız oturumlar yalnızca yedekte kalır.",
+  "migration.warning.leftLost": "Yedek olmadan, geride bıraktığınız oturumlar kaybolur.",
+  "migration.warning.noBackup": "Yedek olmadan Kilo v1'e geri dönemezsiniz.",
+  "migration.restore.backup": "Kilo v1'e geri dönmek için {{readme}} dosyasındaki veya {{url}} adresindeki adımları izleyin.",
+  "migration.restore.web": "Kilo v1'e geri dönmek için {{url}} adresindeki adımları izleyin.",
+  "migration.step.backing_up": "Yedekleniyor",
+  "migration.step.restarting": "Kilo sunucusu yeniden başlatılıyor",
+  "migration.step.converting": "Oturumlar dönüştürülüyor",
+  "migration.step.cleaning": "Temizleniyor",
+  "migration.failed": "Kilo v2'ye geçiş \"{{step}}\" adımında durdu: {{message}}",
+  "migration.notResumable": "Bu hatadan sonra devam edilemez.",
+  "migration.done": "Bu makine Kilo v2'ye geçti.",
+  "migration.report.sessions": "Taşınan oturumlar: {{moved}} · geride bırakılan: {{left}} · atlanan: {{skipped}}",
+  "migration.report.skipped": "{{session}} atlandı: {{reason}}",
+  "migration.report.backup": "Yedek: {{path}} ({{size}})",
+  "migration.report.noBackup": "Yedek alınmadı.",
+  "migration.items.converted": "Dönüştürülen: {{items}}",
+  "migration.items.carried": "Olduğu gibi aktarılan: {{items}}",
+  "migration.items.dropped": "Aktarılmayan, yerinde bırakılan: {{items}}",
+  "migration.items.excluded": "Hariç tutulan: {{items}}",
+  "migration.items.failed": "Başarısız olan: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Bu makinedeki Kilo v1 verilerini, karşılama ekranlarındaki seçeneklerle Kilo sunucusu üzerinden Kilo v2'ye taşı",
+  "cli.migrate.flag.sessions":
+    "Aktarılacak oturumlar: all, none veya yakın bir dönemde kullanılan oturumlar; örneğin 14d, 2w, 36h ya da 2026-10-27 gibi bir tarihten bu yana",
+  "cli.migrate.flag.backup": "Önce Kilo v1 verilerini yedekle; --no-backup yedek almaz",
+  "cli.migrate.flag.yes": "Sormadan onayla; --sessions ile --backup veya --no-backup gerektirir",
+  "cli.migrate.noData": "Bu makinede taşınacak Kilo v1 verisi yok.",
+  "cli.migrate.found.title": "Bu makinedeki Kilo v1 verileri",
+  "cli.migrate.found.sessions": "Oturumlar: {{count}}, {{oldest}} ile {{newest}} arası ({{size}})",
+  "cli.migrate.found.noSessions": "Oturumlar: yok",
+  "cli.migrate.found.carry": "Ayarlar ve yetenekler olduğu gibi aktarılır.",
+  "cli.migrate.found.convert": "Dönüştürülecek: {{items}}",
+  "cli.migrate.ask.sessions": "Kilo v2 hangi oturumları aktarsın?",
+  "cli.migrate.ask.sessions.all": "Tüm oturumlar ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Son 2 haftada kullanılan oturumlar ({{count}})",
+  "cli.migrate.ask.sessions.month": "Son 30 günde kullanılan oturumlar ({{count}})",
+  "cli.migrate.ask.sessions.period": "Başka bir dönem…",
+  "cli.migrate.ask.sessions.none": "Hiçbir oturum",
+  "cli.migrate.ask.period": "Dönem: 14d, 2w veya 36h gibi bir süre ya da 2026-10-27 gibi bir tarih",
+  "cli.migrate.ask.backup": "Önce Kilo v1 verileriniz yedeklensin mi? {{size}} gerekiyor, {{free}} boş alan var.",
+  "cli.migrate.ask.ready": "Bu makine Kilo v2'ye taşınmaya hazır mı?",
+  "cli.migrate.ask.resume": "Geçişe devam edilsin mi?",
+  "cli.migrate.notReady": "Hiçbir şey değişmedi. Hazır olduğunuzda {{command}} komutunu çalıştırın.",
+  "cli.migrate.needsTerminal":
+    "{{command}} sorularını sormak için bir terminale ihtiyaç duyar. Terminal yoksa --yes seçeneğini --sessions ile --backup veya --no-backup ile birlikte verin.",
+  "cli.migrate.needsSessions": "--yes için --sessions gerekir: all, none veya 14d gibi bir dönem.",
+  "cli.migrate.needsBackup": "--yes için --backup veya --no-backup gerekir.",
+  "cli.migrate.invalidPeriod":
+    "Geçersiz --sessions değeri \"{{value}}\": all, none, 14d, 2w veya 36h gibi bir süre ya da 2026-10-27 gibi geçmiş bir tarih kullanın.",
+  "cli.migrate.started": "Kilo v2'ye geçiş başladı.",
+  "cli.migrate.running": "Kilo v2'ye geçiş zaten sürüyor. Buradan takip ediliyor.",
+  "cli.migrate.resuming": "Kilo v2'ye geçişe devam ediliyor.",
+  "cli.migrate.progress.bytes": "{{step}}: %{{percent}} ({{done}} / {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "Devam etmek için {{command}}, sormadan devam etmek için {{yes}} komutunu çalıştırın.",
+  "cli.migrate.error.invalidChoice": "Kilo sunucusu seçimleri reddetti: {{message}}",
+  "cli.migrate.error.space": "Yedek için yeterli boş disk alanı yok: {{required}} gerekiyor, {{available}} boş alan var.",
+  "cli.migrate.error.running":
+    "Kilo v1 oturum deposunu açık tutan şu programlardan çıkın, ardından {{command}} komutunu yeniden çalıştırın:",
+  "cli.migrate.error.unavailable":
+    "Kilo sunucusu Kilo v2'ye geçiş isteğine yanıt vermiyor. Sunucunun Kilo'nun bu sürümünü çalıştırdığını denetleyip yeniden deneyin.",
+  "cli.migrate.error.lost":
+    "Kilo sunucusuyla bağlantı kesildi. Geçiş, bir Kilo sunucusu çalıştığı sürece devam eder; ne durumda olduğunu görmek için {{command}} komutunu çalıştırın.",
+  "cli.migrate.error.failed": "Kilo sunucusu bunu yapamadı: {{message}}",
 }

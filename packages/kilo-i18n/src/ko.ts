@@ -235,4 +235,78 @@ export const dict = {
   "session.btw.empty": "반환된 답변이 없습니다.",
   "session.btw.copy": "답변 복사",
   "session.btw.dismiss": "닫기",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "이전이 끝날 때까지 Kilo v1이나 다른 Kilo 앱(VS Code, Kilo Desktop, JetBrains, 다른 터미널)을 시작하지 마세요.",
+  "migration.warning.update":
+    "다른 Kilo 앱을 업데이트하세요. 이전이 시작되면 이 컴퓨터에서 Kilo v1 앱이 더 이상 작동하지 않습니다.",
+  "migration.warning.leftInBackup": "가져오지 않는 세션은 백업에만 남습니다.",
+  "migration.warning.leftLost": "백업이 없으면 가져오지 않는 세션은 사라집니다.",
+  "migration.warning.noBackup": "백업이 없으면 Kilo v1로 돌아갈 수 없습니다.",
+  "migration.restore.backup": "Kilo v1로 돌아가려면 {{readme}} 또는 {{url}}의 단계를 따르세요.",
+  "migration.restore.web": "Kilo v1로 돌아가려면 {{url}}의 단계를 따르세요.",
+  "migration.step.backing_up": "백업 중",
+  "migration.step.restarting": "Kilo 서버 다시 시작 중",
+  "migration.step.converting": "세션 변환 중",
+  "migration.step.cleaning": "정리 중",
+  "migration.failed": "Kilo v2로의 이전이 \"{{step}}\" 단계에서 중지되었습니다: {{message}}",
+  "migration.notResumable": "이 실패는 재개할 수 없습니다.",
+  "migration.done": "이 컴퓨터가 Kilo v2로 이전되었습니다.",
+  "migration.report.sessions": "이전된 세션: {{moved}} · 남겨 둔 세션: {{left}} · 건너뜀: {{skipped}}",
+  "migration.report.skipped": "{{session}} 건너뜀: {{reason}}",
+  "migration.report.backup": "백업: {{path}} ({{size}})",
+  "migration.report.noBackup": "백업을 만들지 않았습니다.",
+  "migration.items.converted": "변환됨: {{items}}",
+  "migration.items.carried": "그대로 옮김: {{items}}",
+  "migration.items.dropped": "옮기지 않고 그대로 둠: {{items}}",
+  "migration.items.excluded": "제외됨: {{items}}",
+  "migration.items.failed": "실패: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "시작 화면과 같은 선택지로 Kilo 서버를 통해 이 컴퓨터의 Kilo v1 데이터를 Kilo v2로 이전합니다",
+  "cli.migrate.flag.sessions":
+    "가져올 세션: all, none 또는 최근 기간(예: 14d, 2w, 36h)이나 특정 날짜(예: 2026-10-27) 이후에 사용한 세션",
+  "cli.migrate.flag.backup": "먼저 Kilo v1 데이터를 백업합니다. --no-backup을 지정하면 백업하지 않습니다",
+  "cli.migrate.flag.yes": "묻지 않고 확인합니다. --sessions와 --backup 또는 --no-backup이 필요합니다",
+  "cli.migrate.noData": "이 컴퓨터에는 이전할 Kilo v1 데이터가 없습니다.",
+  "cli.migrate.found.title": "이 컴퓨터의 Kilo v1 데이터",
+  "cli.migrate.found.sessions": "세션: {{count}}개, {{oldest}}부터 {{newest}}까지 ({{size}})",
+  "cli.migrate.found.noSessions": "세션: 없음",
+  "cli.migrate.found.carry": "설정과 스킬은 그대로 옮겨집니다.",
+  "cli.migrate.found.convert": "변환할 항목: {{items}}",
+  "cli.migrate.ask.sessions": "Kilo v2로 어떤 세션을 가져올까요?",
+  "cli.migrate.ask.sessions.all": "모든 세션({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "최근 2주 동안 사용한 세션({{count}})",
+  "cli.migrate.ask.sessions.month": "최근 30일 동안 사용한 세션({{count}})",
+  "cli.migrate.ask.sessions.period": "다른 기간…",
+  "cli.migrate.ask.sessions.none": "세션 없음",
+  "cli.migrate.ask.period": "기간: 14d, 2w, 36h 같은 기간 또는 2026-10-27 같은 날짜",
+  "cli.migrate.ask.backup": "먼저 Kilo v1 데이터를 백업할까요? 필요한 공간: {{size}}, 사용 가능한 공간: {{free}}.",
+  "cli.migrate.ask.ready": "이 컴퓨터를 Kilo v2로 이전할 준비가 되었나요?",
+  "cli.migrate.ask.resume": "이전을 재개할까요?",
+  "cli.migrate.notReady": "아무것도 변경되지 않았습니다. 준비되면 {{command}}을(를) 실행하세요.",
+  "cli.migrate.needsTerminal":
+    "{{command}}에서 질문하려면 터미널이 필요합니다. 터미널이 없으면 --yes와 함께 --sessions 및 --backup 또는 --no-backup을 전달하세요.",
+  "cli.migrate.needsSessions": "--yes에는 --sessions가 필요합니다: all, none 또는 14d 같은 기간.",
+  "cli.migrate.needsBackup": "--yes에는 --backup 또는 --no-backup이 필요합니다.",
+  "cli.migrate.invalidPeriod":
+    "잘못된 --sessions 값 \"{{value}}\": all, none, 14d, 2w, 36h 같은 기간 또는 2026-10-27 같은 지난 날짜를 사용하세요.",
+  "cli.migrate.started": "Kilo v2로의 이전이 시작되었습니다.",
+  "cli.migrate.running": "Kilo v2로의 이전이 이미 진행 중입니다. 여기에서 진행 상황을 표시합니다.",
+  "cli.migrate.resuming": "Kilo v2로의 이전을 재개하는 중입니다.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{total}} 중 {{done}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "재개하려면 {{command}}을(를), 묻지 않고 재개하려면 {{yes}}을(를) 실행하세요.",
+  "cli.migrate.error.invalidChoice": "Kilo 서버가 선택을 거부했습니다: {{message}}",
+  "cli.migrate.error.space":
+    "백업할 디스크 공간이 부족합니다. 필요한 공간: {{required}}, 사용 가능한 공간: {{available}}.",
+  "cli.migrate.error.running": "Kilo v1 세션 저장소를 열고 있는 다음 프로그램을 종료한 후 {{command}}을(를) 다시 실행하세요:",
+  "cli.migrate.error.unavailable":
+    "Kilo 서버가 Kilo v2로의 이전 요청에 응답하지 않습니다. 서버가 이 버전의 Kilo를 실행 중인지 확인한 후 다시 시도하세요.",
+  "cli.migrate.error.lost":
+    "Kilo 서버와의 연결이 끊어졌습니다. 이전은 Kilo 서버가 실행될 때마다 계속 진행됩니다. 진행 상황을 확인하려면 {{command}}을(를) 실행하세요.",
+  "cli.migrate.error.failed": "Kilo 서버에서 작업을 수행하지 못했습니다: {{message}}",
 }

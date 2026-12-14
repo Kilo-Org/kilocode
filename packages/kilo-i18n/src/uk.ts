@@ -244,4 +244,79 @@ export const dict = {
   "session.btw.empty": "Відповідь не отримано.",
   "session.btw.copy": "Копіювати відповідь",
   "session.btw.dismiss": "Закрити",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Не запускайте Kilo v1 чи будь-яку іншу програму Kilo (VS Code, Kilo Desktop, JetBrains, інший термінал), доки перехід не завершиться.",
+  "migration.warning.update":
+    "Оновіть інші програми Kilo: щойно почнеться перехід, програми Kilo v1 на цьому комп’ютері перестануть працювати.",
+  "migration.warning.leftInBackup": "Сесії, які ви не перенесете, залишаться лише в резервній копії.",
+  "migration.warning.leftLost": "Без резервної копії сесії, які ви не перенесете, буде втрачено.",
+  "migration.warning.noBackup": "Без резервної копії ви не зможете повернутися до Kilo v1.",
+  "migration.restore.backup": "Щоб повернутися до Kilo v1, виконайте кроки з {{readme}} або за адресою {{url}}.",
+  "migration.restore.web": "Щоб повернутися до Kilo v1, виконайте кроки за адресою {{url}}.",
+  "migration.step.backing_up": "Резервне копіювання",
+  "migration.step.restarting": "Перезапуск сервера Kilo",
+  "migration.step.converting": "Перетворення сесій",
+  "migration.step.cleaning": "Очищення",
+  "migration.failed": "Перехід на Kilo v2 зупинився на кроці «{{step}}»: {{message}}",
+  "migration.notResumable": "Після цієї помилки продовжити неможливо.",
+  "migration.done": "Цей комп’ютер перейшов на Kilo v2.",
+  "migration.report.sessions": "Перенесено сесій: {{moved}} · не перенесено: {{left}} · пропущено: {{skipped}}",
+  "migration.report.skipped": "Пропущено {{session}}: {{reason}}",
+  "migration.report.backup": "Резервна копія: {{path}} ({{size}})",
+  "migration.report.noBackup": "Резервну копію не створено.",
+  "migration.items.converted": "Перетворено: {{items}}",
+  "migration.items.carried": "Перенесено без змін: {{items}}",
+  "migration.items.dropped": "Не перенесено, залишено на місці: {{items}}",
+  "migration.items.excluded": "Виключено: {{items}}",
+  "migration.items.failed": "Не вдалося: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Перенести дані Kilo v1 з цього комп’ютера до Kilo v2 через сервер Kilo з тими самими варіантами, що й на вітальних екранах",
+  "cli.migrate.flag.sessions":
+    "Сесії для перенесення: all, none або сесії, використані за нещодавній період, наприклад 14d, 2w, 36h, чи від дати, наприклад 2026-10-27",
+  "cli.migrate.flag.backup": "Спершу створити резервну копію даних Kilo v1; --no-backup вимикає резервне копіювання",
+  "cli.migrate.flag.yes": "Підтвердити без запитань; потрібні --sessions і --backup або --no-backup",
+  "cli.migrate.noData": "На цьому комп’ютері немає даних Kilo v1 для перенесення.",
+  "cli.migrate.found.title": "Дані Kilo v1 на цьому комп’ютері",
+  "cli.migrate.found.sessions": "Сесії: {{count}}, з {{oldest}} по {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Сесії: немає",
+  "cli.migrate.found.carry": "Налаштування та навички буде перенесено без змін.",
+  "cli.migrate.found.convert": "Буде перетворено: {{items}}",
+  "cli.migrate.ask.sessions": "Які сесії має перенести Kilo v2?",
+  "cli.migrate.ask.sessions.all": "Усі сесії ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Сесії, використані за останні 2 тижні ({{count}})",
+  "cli.migrate.ask.sessions.month": "Сесії, використані за останні 30 днів ({{count}})",
+  "cli.migrate.ask.sessions.period": "Інший період…",
+  "cli.migrate.ask.sessions.none": "Без сесій",
+  "cli.migrate.ask.period": "Період: тривалість, наприклад 14d, 2w або 36h, чи дата, наприклад 2026-10-27",
+  "cli.migrate.ask.backup": "Спершу створити резервну копію даних Kilo v1? Для неї потрібно {{size}}, вільно {{free}}.",
+  "cli.migrate.ask.ready": "Готові перевести цей комп’ютер на Kilo v2?",
+  "cli.migrate.ask.resume": "Продовжити перехід?",
+  "cli.migrate.notReady": "Нічого не змінено. Виконайте {{command}}, коли будете готові.",
+  "cli.migrate.needsTerminal":
+    "{{command}} потребує термінала, щоб ставити запитання. Без нього передайте --yes разом із --sessions і --backup або --no-backup.",
+  "cli.migrate.needsSessions": "--yes потребує --sessions: all, none або період, наприклад 14d.",
+  "cli.migrate.needsBackup": "--yes потребує --backup або --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Недійсне значення --sessions «{{value}}»: використайте all, none, тривалість, наприклад 14d, 2w або 36h, чи минулу дату, наприклад 2026-10-27.",
+  "cli.migrate.started": "Перехід на Kilo v2 розпочато.",
+  "cli.migrate.running": "Перехід на Kilo v2 уже триває. Його перебіг показано тут.",
+  "cli.migrate.resuming": "Продовження переходу на Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{done}} з {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "Виконайте {{command}}, щоб продовжити, або {{yes}}, щоб продовжити без запитань.",
+  "cli.migrate.error.invalidChoice": "Сервер Kilo відхилив вибрані варіанти: {{message}}",
+  "cli.migrate.error.space":
+    "Недостатньо вільного місця на диску для резервної копії: потрібно {{required}}, вільно {{available}}.",
+  "cli.migrate.error.running":
+    "Закрийте ці програми, у яких відкрито сховище сесій Kilo v1, а потім знову виконайте {{command}}:",
+  "cli.migrate.error.unavailable":
+    "Сервер Kilo не відповідає на запит переходу на Kilo v2. Переконайтеся, що на ньому працює ця версія Kilo, і спробуйте ще раз.",
+  "cli.migrate.error.lost":
+    "Втрачено з’єднання із сервером Kilo. Перехід продовжуватиметься щоразу, коли працює сервер Kilo; виконайте {{command}}, щоб дізнатися, на якому він етапі.",
+  "cli.migrate.error.failed": "Серверу Kilo не вдалося це зробити: {{message}}",
 }

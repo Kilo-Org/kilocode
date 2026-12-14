@@ -248,4 +248,82 @@ export const dict = {
   "session.btw.empty": "Aucune réponse n'a été renvoyée.",
   "session.btw.copy": "Copier la réponse",
   "session.btw.dismiss": "Ignorer",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Ne lancez pas Kilo v1 ni aucune autre application Kilo (VS Code, Kilo Desktop, JetBrains, un autre terminal) tant que le passage n'est pas terminé.",
+  "migration.warning.update":
+    "Mettez à jour vos autres applications Kilo : dès que le passage commence, les applications Kilo v1 cessent de fonctionner sur cet appareil.",
+  "migration.warning.leftInBackup": "Les sessions que vous laissez de côté ne seront conservées que dans la sauvegarde.",
+  "migration.warning.leftLost": "Sans sauvegarde, les sessions que vous laissez de côté sont perdues.",
+  "migration.warning.noBackup": "Sans sauvegarde, vous ne pourrez pas revenir à Kilo v1.",
+  "migration.restore.backup": "Pour revenir à Kilo v1, suivez les étapes décrites dans {{readme}} ou sur {{url}}.",
+  "migration.restore.web": "Pour revenir à Kilo v1, suivez les étapes décrites sur {{url}}.",
+  "migration.step.backing_up": "Sauvegarde",
+  "migration.step.restarting": "Redémarrage du serveur Kilo",
+  "migration.step.converting": "Conversion des sessions",
+  "migration.step.cleaning": "Nettoyage",
+  "migration.failed": "Le passage à Kilo v2 s'est arrêté à l'étape « {{step}} » : {{message}}",
+  "migration.notResumable": "Impossible de reprendre après cet échec.",
+  "migration.done": "Cet appareil est passé à Kilo v2.",
+  "migration.report.sessions":
+    "Sessions transférées : {{moved}} · laissées de côté : {{left}} · ignorées : {{skipped}}",
+  "migration.report.skipped": "{{session}} ignorée : {{reason}}",
+  "migration.report.backup": "Sauvegarde : {{path}} ({{size}})",
+  "migration.report.noBackup": "Aucune sauvegarde n'a été effectuée.",
+  "migration.items.converted": "Convertis : {{items}}",
+  "migration.items.carried": "Repris tels quels : {{items}}",
+  "migration.items.dropped": "Non transférés, laissés en place : {{items}}",
+  "migration.items.excluded": "Exclus : {{items}}",
+  "migration.items.failed": "Échecs : {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Transférer les données Kilo v1 de cet appareil vers Kilo v2 via le serveur Kilo, avec les mêmes choix que dans les écrans d'accueil",
+  "cli.migrate.flag.sessions":
+    "Sessions à transférer : all, none, ou les sessions utilisées sur une période récente, par exemple 14d, 2w, 36h, ou depuis une date comme 2026-10-27",
+  "cli.migrate.flag.backup": "Sauvegarder d'abord les données Kilo v1 ; --no-backup n'effectue aucune sauvegarde",
+  "cli.migrate.flag.yes": "Confirmer sans demander ; nécessite --sessions et --backup ou --no-backup",
+  "cli.migrate.noData": "Cet appareil ne contient aucune donnée Kilo v1 à transférer.",
+  "cli.migrate.found.title": "Données Kilo v1 sur cet appareil",
+  "cli.migrate.found.sessions": "Sessions : {{count}}, de {{oldest}} à {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Sessions : aucune",
+  "cli.migrate.found.carry": "Les paramètres et les compétences sont repris tels quels.",
+  "cli.migrate.found.convert": "À convertir : {{items}}",
+  "cli.migrate.ask.sessions": "Quelles sessions Kilo v2 doit-il transférer ?",
+  "cli.migrate.ask.sessions.all": "Toutes les sessions ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Sessions utilisées ces 2 dernières semaines ({{count}})",
+  "cli.migrate.ask.sessions.month": "Sessions utilisées ces 30 derniers jours ({{count}})",
+  "cli.migrate.ask.sessions.period": "Autre période…",
+  "cli.migrate.ask.sessions.none": "Aucune session",
+  "cli.migrate.ask.period": "Période : une durée comme 14d, 2w ou 36h, ou une date comme 2026-10-27",
+  "cli.migrate.ask.backup":
+    "Sauvegarder d'abord vos données Kilo v1 ? Espace nécessaire : {{size}}, espace disponible : {{free}}.",
+  "cli.migrate.ask.ready": "Faire passer cet appareil à Kilo v2 maintenant ?",
+  "cli.migrate.ask.resume": "Reprendre le passage à Kilo v2 ?",
+  "cli.migrate.notReady": "Rien n'a été modifié. Exécutez {{command}} quand vous le souhaitez.",
+  "cli.migrate.needsTerminal":
+    "{{command}} a besoin d'un terminal pour poser ses questions. Sans terminal, passez --yes avec --sessions et --backup ou --no-backup.",
+  "cli.migrate.needsSessions": "--yes nécessite --sessions : all, none ou une période comme 14d.",
+  "cli.migrate.needsBackup": "--yes nécessite --backup ou --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Valeur de --sessions non valide « {{value}} » : utilisez all, none, une durée comme 14d, 2w ou 36h, ou une date passée comme 2026-10-27.",
+  "cli.migrate.started": "Le passage à Kilo v2 a commencé.",
+  "cli.migrate.running": "Le passage à Kilo v2 est déjà en cours. Sa progression s'affiche ici.",
+  "cli.migrate.resuming": "Reprise du passage à Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}} : {{percent}} % ({{done}} sur {{total}})",
+  "cli.migrate.progress.sessions": "{{step}} : {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint":
+    "Exécutez {{command}} pour le reprendre, ou {{yes}} pour le reprendre sans confirmation.",
+  "cli.migrate.error.invalidChoice": "Le serveur Kilo a refusé les choix : {{message}}",
+  "cli.migrate.error.space":
+    "Espace disque insuffisant pour la sauvegarde : {{required}} nécessaires, {{available}} disponibles.",
+  "cli.migrate.error.running":
+    "Quittez ces programmes, qui ont ouvert le stockage des sessions Kilo v1, puis exécutez à nouveau {{command}} :",
+  "cli.migrate.error.unavailable":
+    "Le serveur Kilo ne répond pas à la demande de passage à Kilo v2. Vérifiez qu'il exécute cette version de Kilo, puis réessayez.",
+  "cli.migrate.error.lost":
+    "Connexion au serveur Kilo perdue. Le passage se poursuit dès qu'un serveur Kilo est en cours d'exécution ; exécutez {{command}} pour voir où il en est.",
+  "cli.migrate.error.failed": "Le serveur Kilo n'a pas pu effectuer l'opération : {{message}}",
 }

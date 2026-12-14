@@ -240,4 +240,79 @@ export const dict = {
   "session.btw.empty": "回答が返されませんでした。",
   "session.btw.copy": "回答をコピー",
   "session.btw.dismiss": "閉じる",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "移行が完了するまで、Kilo v1 やその他の Kilo アプリ（VS Code、Kilo Desktop、JetBrains、別のターミナル）を起動しないでください。",
+  "migration.warning.update":
+    "他の Kilo アプリを更新してください。移行を開始すると、このマシンでは Kilo v1 アプリが動作しなくなります。",
+  "migration.warning.leftInBackup": "移行しないセッションは、バックアップにのみ残ります。",
+  "migration.warning.leftLost": "バックアップがない場合、移行しないセッションは失われます。",
+  "migration.warning.noBackup": "バックアップがない場合、Kilo v1 に戻すことはできません。",
+  "migration.restore.backup": "Kilo v1 に戻すには、{{readme}} または {{url}} の手順に従ってください。",
+  "migration.restore.web": "Kilo v1 に戻すには、{{url}} の手順に従ってください。",
+  "migration.step.backing_up": "バックアップ中",
+  "migration.step.restarting": "Kilo サーバーを再起動中",
+  "migration.step.converting": "セッションを変換中",
+  "migration.step.cleaning": "クリーンアップ中",
+  "migration.failed": "Kilo v2 への移行はステップ「{{step}}」で停止しました: {{message}}",
+  "migration.notResumable": "この失敗からは再開できません。",
+  "migration.done": "このマシンは Kilo v2 に移行しました。",
+  "migration.report.sessions": "移行したセッション: {{moved}} · 残したセッション: {{left}} · スキップ: {{skipped}}",
+  "migration.report.skipped": "{{session}} をスキップしました: {{reason}}",
+  "migration.report.backup": "バックアップ: {{path}}（{{size}}）",
+  "migration.report.noBackup": "バックアップは作成されませんでした。",
+  "migration.items.converted": "変換済み: {{items}}",
+  "migration.items.carried": "そのまま引き継ぎ: {{items}}",
+  "migration.items.dropped": "引き継がず、元の場所に残したもの: {{items}}",
+  "migration.items.excluded": "除外: {{items}}",
+  "migration.items.failed": "失敗: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "ようこそ画面と同じ選択肢で、Kilo サーバーを介してこのマシンの Kilo v1 データを Kilo v2 に移行します",
+  "cli.migrate.flag.sessions":
+    "引き継ぐセッション: all、none、または最近の期間に使用したセッション（14d、2w、36h など）や特定の日付以降に使用したセッション（2026-10-27 など）",
+  "cli.migrate.flag.backup": "先に Kilo v1 データをバックアップします。--no-backup を指定するとバックアップを作成しません",
+  "cli.migrate.flag.yes": "確認せずに実行します。--sessions と、--backup または --no-backup が必要です",
+  "cli.migrate.noData": "このマシンには移行する Kilo v1 データがありません。",
+  "cli.migrate.found.title": "このマシン上の Kilo v1 データ",
+  "cli.migrate.found.sessions": "セッション: {{count}} 件、{{oldest}} から {{newest}} まで（{{size}}）",
+  "cli.migrate.found.noSessions": "セッション: なし",
+  "cli.migrate.found.carry": "設定とスキルはそのまま引き継がれます。",
+  "cli.migrate.found.convert": "変換対象: {{items}}",
+  "cli.migrate.ask.sessions": "Kilo v2 にどのセッションを引き継ぎますか？",
+  "cli.migrate.ask.sessions.all": "すべてのセッション（{{count}}）",
+  "cli.migrate.ask.sessions.twoWeeks": "過去 2 週間に使用したセッション（{{count}}）",
+  "cli.migrate.ask.sessions.month": "過去 30 日間に使用したセッション（{{count}}）",
+  "cli.migrate.ask.sessions.period": "別の期間…",
+  "cli.migrate.ask.sessions.none": "セッションなし",
+  "cli.migrate.ask.period": "期間: 14d、2w、36h などの長さ、または 2026-10-27 などの日付",
+  "cli.migrate.ask.backup": "先に Kilo v1 データをバックアップしますか？{{size}} が必要で、空き容量は {{free}} です。",
+  "cli.migrate.ask.ready": "このマシンを Kilo v2 に移行する準備はできましたか？",
+  "cli.migrate.ask.resume": "移行を再開しますか？",
+  "cli.migrate.notReady": "何も変更されていません。準備ができたら {{command}} を実行してください。",
+  "cli.migrate.needsTerminal":
+    "{{command}} が質問するにはターミナルが必要です。ターミナルがない場合は、--yes に加えて --sessions と、--backup または --no-backup を指定してください。",
+  "cli.migrate.needsSessions": "--yes には --sessions が必要です: all、none、または 14d などの期間。",
+  "cli.migrate.needsBackup": "--yes には --backup または --no-backup が必要です。",
+  "cli.migrate.invalidPeriod":
+    "--sessions の値「{{value}}」は無効です: all、none、14d、2w、36h などの長さ、または 2026-10-27 などの過去の日付を指定してください。",
+  "cli.migrate.started": "Kilo v2 への移行を開始しました。",
+  "cli.migrate.running": "Kilo v2 への移行はすでに実行中です。ここで進行状況を表示します。",
+  "cli.migrate.resuming": "Kilo v2 への移行を再開しています。",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}%（{{done}} / {{total}}）",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "再開するには {{command}} を、確認せずに再開するには {{yes}} を実行してください。",
+  "cli.migrate.error.invalidChoice": "Kilo サーバーが選択内容を拒否しました: {{message}}",
+  "cli.migrate.error.space":
+    "バックアップに必要な空きディスク容量が不足しています: {{required}} が必要ですが、空き容量は {{available}} です。",
+  "cli.migrate.error.running":
+    "Kilo v1 のセッションストアを開いている次のプログラムを終了してから、{{command}} をもう一度実行してください:",
+  "cli.migrate.error.unavailable":
+    "Kilo サーバーが Kilo v2 への移行に応答しません。サーバーがこのバージョンの Kilo を実行していることを確認してから、もう一度お試しください。",
+  "cli.migrate.error.lost":
+    "Kilo サーバーとの接続が切断されました。移行は Kilo サーバーが実行されていれば続行されます。{{command}} を実行して進行状況を確認してください。",
+  "cli.migrate.error.failed": "Kilo サーバーで処理を完了できませんでした: {{message}}",
 }

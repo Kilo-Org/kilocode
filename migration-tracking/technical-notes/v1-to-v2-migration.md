@@ -262,6 +262,38 @@ host's `server-process.ts` mirror, outside the routes, so it holds from the firs
   so the gate tells a caller without the password nothing about the machine.
 - A machine without v1 data starts and serves normally (test: `packages/kilo-cli/test/migration-gate.test.ts`).
 
+## `kilo migrate` (step 11)
+
+The terminal and script client of the move. It reaches a server like every other command (the background service,
+`--standalone` or `--server`) and only calls the `kilocode.migration` RPC: `status`, `inspect`, `start`, `status`
+until the move ends, then `report`, or `resume` after a failure. The server does the work; the command decides nothing
+the server could. Code: `packages/kilo-cli/src/migrate/` (`flow.ts` is the flow over an injected API and terminal,
+`run.ts` the real client and terminal, `choice.ts` the `--sessions` value).
+
+- **Choices as flags** (Decisions, 2026-12-11 and 2026-12-14): `--sessions all|none|<period>` (a duration such as `14d`,
+  `2w`, `36h`, or a past date, sent as `since` with the start of the period), `--backup` or `--no-backup`, and `--yes`.
+  With `--yes` both `--sessions` and a backup flag are required, so a script never skips the backup by leaving a flag
+  out. Without `--yes` it asks in the terminal; without a terminal it refuses and says to pass `--yes`.
+- **Questions**: what `inspect` found (sessions with dates and size, what is converted, carried and dropped), which
+  sessions (all, the last 2 weeks and 30 days with the counts `inspect` gives for each window, another period, none),
+  the backup with its size and the free space, then "Ready?". "Not ready" or a cancelled question changes nothing.
+- **Warnings**, the same as the welcome screens: sessions left behind live only in the backup (or are lost without
+  one); without a backup there is no way back to v1; update the other Kilo apps; and don't start Kilo v1 or any other
+  Kilo app until the move is done, printed again when the move starts or resumes.
+- **Following the move**: `status` about twice a second, one progress line per change (bytes while backing up,
+  sessions while converting). A dropped connection (the server starts again on `kilo.db`), a 503 and `rpc.unavailable`
+  (the migration plugin of the Location isn't loaded yet) are asked again for up to two minutes, so the command waits;
+  the server never does (AGENTS.md, "Plugin Loading").
+- **The report**: sessions moved, left behind and skipped with reasons, the items by result, the backup, and the restore
+  steps: the backup's `README.txt` with this machine's paths, and the restore page.
+- **A failed move**: the step and the error, then "Resume the move?" (or `--yes` resumes); declining, or no terminal,
+  prints how to resume and the restore steps. A move that is already running is followed to its report; one another
+  client started first too.
+- Copy: `migration.*` (shared with the welcome screens) and `cli.migrate.*` in `packages/kilo-i18n`, every locale.
+- Tests: `packages/kilo-cli/test/migrate.test.ts` (the flow against a scripted server: every branch, retries through
+  the restart, refusals) and `migrate-cli.test.ts` (the real command on throwaway machines: a move with `--yes`, the
+  refusals without a terminal with the v1 files byte for byte, a failed backup resumed with `--yes`, no v1 data).
+
 ## What the engine reuses from upstream
 
 | Upstream piece | Use |
@@ -534,5 +566,6 @@ which works offline and without any Kilo app (step 8).
 | 8 | the backup and its README (see "The backup") |
 | 9 | the engine mirror and the boot option seam (done; see "The conversion (step 9)") |
 | 10 | `start`, `resume`, `report`, the restart, the background run, events, the install record updates |
+| 11 | `kilo migrate` (done; see "`kilo migrate` (step 11)") |
 | 18 | the full item list behind `Inventory.items` and `Report.items` (done; see "Kilo-specific v1 files and assets") |
 | 19 | cleanup and `Report.removed` |

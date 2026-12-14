@@ -247,4 +247,80 @@ export const dict = {
   "session.btw.empty": "Nije vraćen nijedan odgovor.",
   "session.btw.copy": "Kopiraj odgovor",
   "session.btw.dismiss": "Odbaci",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Ne pokrećite Kilo v1 niti bilo koju drugu Kilo aplikaciju (VS Code, Kilo Desktop, JetBrains, drugi terminal) dok prelazak ne završi.",
+  "migration.warning.update":
+    "Ažurirajte ostale Kilo aplikacije: čim prelazak počne, Kilo v1 aplikacije prestaju raditi na ovom računaru.",
+  "migration.warning.leftInBackup": "Sesije koje ne prenesete ostat će samo u sigurnosnoj kopiji.",
+  "migration.warning.leftLost": "Bez sigurnosne kopije, sesije koje ne prenesete bit će izgubljene.",
+  "migration.warning.noBackup": "Bez sigurnosne kopije ne možete se vratiti na Kilo v1.",
+  "migration.restore.backup": "Da se vratite na Kilo v1, slijedite korake u {{readme}} ili na {{url}}.",
+  "migration.restore.web": "Da se vratite na Kilo v1, slijedite korake na {{url}}.",
+  "migration.step.backing_up": "Pravljenje sigurnosne kopije",
+  "migration.step.restarting": "Ponovno pokretanje Kilo servera",
+  "migration.step.converting": "Pretvaranje sesija",
+  "migration.step.cleaning": "Čišćenje",
+  "migration.failed": "Prelazak na Kilo v2 zaustavio se u koraku \"{{step}}\": {{message}}",
+  "migration.notResumable": "Nakon ove greške nije moguće nastaviti.",
+  "migration.done": "Ovaj računar je prešao na Kilo v2.",
+  "migration.report.sessions": "Prenesene sesije: {{moved}} · ostavljene: {{left}} · preskočene: {{skipped}}",
+  "migration.report.skipped": "Preskočena sesija {{session}}: {{reason}}",
+  "migration.report.backup": "Sigurnosna kopija: {{path}} ({{size}})",
+  "migration.report.noBackup": "Sigurnosna kopija nije napravljena.",
+  "migration.items.converted": "Pretvoreno: {{items}}",
+  "migration.items.carried": "Preneseno bez izmjena: {{items}}",
+  "migration.items.dropped": "Nije preneseno, ostavljeno na mjestu: {{items}}",
+  "migration.items.excluded": "Izostavljeno: {{items}}",
+  "migration.items.failed": "Nije uspjelo: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Prenesi Kilo v1 podatke s ovog računara na Kilo v2 putem Kilo servera, s istim izborima kao na ekranima dobrodošlice",
+  "cli.migrate.flag.sessions":
+    "Sesije za prenos: all, none ili sesije korištene u nedavnom periodu, npr. 14d, 2w, 36h, ili od datuma kao što je 2026-10-27",
+  "cli.migrate.flag.backup": "Prvo napravi sigurnosnu kopiju Kilo v1 podataka; --no-backup ne pravi sigurnosnu kopiju",
+  "cli.migrate.flag.yes": "Potvrdi bez pitanja; zahtijeva --sessions i --backup ili --no-backup",
+  "cli.migrate.noData": "Na ovom računaru nema Kilo v1 podataka za prenos.",
+  "cli.migrate.found.title": "Kilo v1 podaci na ovom računaru",
+  "cli.migrate.found.sessions": "Sesije: {{count}}, od {{oldest}} do {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Sesije: nema",
+  "cli.migrate.found.carry": "Postavke i vještine prenose se bez izmjena.",
+  "cli.migrate.found.convert": "Za pretvaranje: {{items}}",
+  "cli.migrate.ask.sessions": "Koje sesije Kilo v2 treba prenijeti?",
+  "cli.migrate.ask.sessions.all": "Sve sesije ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Sesije korištene u posljednje 2 sedmice ({{count}})",
+  "cli.migrate.ask.sessions.month": "Sesije korištene u posljednjih 30 dana ({{count}})",
+  "cli.migrate.ask.sessions.period": "Drugi period…",
+  "cli.migrate.ask.sessions.none": "Bez sesija",
+  "cli.migrate.ask.period": "Period: trajanje kao što je 14d, 2w ili 36h, ili datum kao što je 2026-10-27",
+  "cli.migrate.ask.backup":
+    "Želite li prvo napraviti sigurnosnu kopiju Kilo v1 podataka? Potrebno je {{size}}, a slobodno je {{free}}.",
+  "cli.migrate.ask.ready": "Spremni ste da prebacite ovaj računar na Kilo v2?",
+  "cli.migrate.ask.resume": "Nastaviti prelazak?",
+  "cli.migrate.notReady": "Ništa nije promijenjeno. Pokrenite {{command}} kada budete spremni.",
+  "cli.migrate.needsTerminal":
+    "{{command}} treba terminal da bi postavio pitanja. Bez njega proslijedite --yes uz --sessions i --backup ili --no-backup.",
+  "cli.migrate.needsSessions": "--yes zahtijeva --sessions: all, none ili period kao što je 14d.",
+  "cli.migrate.needsBackup": "--yes zahtijeva --backup ili --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Nevažeća vrijednost za --sessions \"{{value}}\": koristite all, none, trajanje kao što je 14d, 2w ili 36h, ili prošli datum kao što je 2026-10-27.",
+  "cli.migrate.started": "Prelazak na Kilo v2 je započeo.",
+  "cli.migrate.running": "Prelazak na Kilo v2 je već u toku. Ovdje se prati njegov napredak.",
+  "cli.migrate.resuming": "Nastavlja se prelazak na Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{done}} od {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "Pokrenite {{command}} da ga nastavite ili {{yes}} da nastavite bez pitanja.",
+  "cli.migrate.error.invalidChoice": "Kilo server je odbio izbore: {{message}}",
+  "cli.migrate.error.space":
+    "Nema dovoljno slobodnog prostora na disku za sigurnosnu kopiju: potrebno je {{required}}, a slobodno je {{available}}.",
+  "cli.migrate.error.running":
+    "Zatvorite ove programe, koji imaju otvorenu Kilo v1 pohranu sesija, a zatim ponovo pokrenite {{command}}:",
+  "cli.migrate.error.unavailable":
+    "Kilo server ne odgovara na prelazak na Kilo v2. Provjerite da li pokreće ovu verziju Kilo, pa pokušajte ponovo.",
+  "cli.migrate.error.lost":
+    "Veza s Kilo serverom je izgubljena. Prelazak se nastavlja kad god je Kilo server pokrenut; pokrenite {{command}} da vidite dokle je stigao.",
+  "cli.migrate.error.failed": "Kilo server to nije mogao uraditi: {{message}}",
 }

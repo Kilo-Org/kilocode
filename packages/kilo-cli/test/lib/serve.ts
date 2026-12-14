@@ -12,7 +12,11 @@ type Box = {
 
 const password = "secret"
 
-export async function serveStdio(box: Box, extra: Record<string, string> = {}) {
+/**
+ * The environment of a Kilo process on `box`: its XDG folders and home, a fixture Kilo backend, the server password, and
+ * none of this process's Kilo, OpenCode or XDG variables. Dispose the backend when done.
+ */
+export async function machineEnv(box: Box, extra: Record<string, string> = {}) {
   const backend = fixture()
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("XDG_") && !/^(OPENCODE|KILO2?)_/.test(key)),
@@ -36,6 +40,11 @@ export async function serveStdio(box: Box, extra: Record<string, string> = {}) {
     OPENCODE_SERVER_PASSWORD: password,
     ...extra,
   }
+  return { env, backend }
+}
+
+export async function serveStdio(box: Box, extra: Record<string, string> = {}) {
+  const { env, backend } = await machineEnv(box, extra)
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../../src/index.ts"), "serve", "--stdio"], {
     cwd: path.join(import.meta.dir, "../.."),
     env,

@@ -242,4 +242,79 @@ export const dict = {
   "session.btw.empty": "Ingen svar ble returnert.",
   "session.btw.copy": "Kopier svar",
   "session.btw.dismiss": "Avvis",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Ikke start Kilo v1 eller noen annen Kilo-app (VS Code, Kilo Desktop, JetBrains, en annen terminal) før flyttingen er ferdig.",
+  "migration.warning.update":
+    "Oppdater de andre Kilo-appene dine: Når flyttingen starter, slutter Kilo v1-apper å fungere på denne maskinen.",
+  "migration.warning.leftInBackup": "Økter du legger igjen, finnes bare i sikkerhetskopien.",
+  "migration.warning.leftLost": "Uten sikkerhetskopi går øktene du legger igjen, tapt.",
+  "migration.warning.noBackup": "Uten sikkerhetskopi kan du ikke gå tilbake til Kilo v1.",
+  "migration.restore.backup": "For å gå tilbake til Kilo v1 følger du trinnene i {{readme}} eller på {{url}}.",
+  "migration.restore.web": "For å gå tilbake til Kilo v1 følger du trinnene på {{url}}.",
+  "migration.step.backing_up": "Sikkerhetskopierer",
+  "migration.step.restarting": "Starter Kilo-serveren på nytt",
+  "migration.step.converting": "Konverterer økter",
+  "migration.step.cleaning": "Rydder opp",
+  "migration.failed": "Flyttingen til Kilo v2 stoppet ved trinnet \"{{step}}\": {{message}}",
+  "migration.notResumable": "Denne feilen kan ikke gjenopptas.",
+  "migration.done": "Denne maskinen er flyttet til Kilo v2.",
+  "migration.report.sessions": "Økter flyttet: {{moved}} · lagt igjen: {{left}} · hoppet over: {{skipped}}",
+  "migration.report.skipped": "Hoppet over {{session}}: {{reason}}",
+  "migration.report.backup": "Sikkerhetskopi: {{path}} ({{size}})",
+  "migration.report.noBackup": "Ingen sikkerhetskopi ble laget.",
+  "migration.items.converted": "Konvertert: {{items}}",
+  "migration.items.carried": "Overført som de er: {{items}}",
+  "migration.items.dropped": "Ikke overført, lagt igjen der de er: {{items}}",
+  "migration.items.excluded": "Utelatt: {{items}}",
+  "migration.items.failed": "Mislyktes: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "Flytt denne maskinens Kilo v1-data til Kilo v2 via Kilo-serveren, med de samme valgene som velkomstskjermene",
+  "cli.migrate.flag.sessions":
+    "Økter som skal overføres: all, none eller øktene som er brukt i en nylig periode, for eksempel 14d, 2w, 36h, eller siden en dato som 2026-10-27",
+  "cli.migrate.flag.backup": "Sikkerhetskopier Kilo v1-dataene først; --no-backup lager ingen sikkerhetskopi",
+  "cli.migrate.flag.yes": "Bekreft uten å spørre; krever --sessions og --backup eller --no-backup",
+  "cli.migrate.noData": "Denne maskinen har ingen Kilo v1-data å flytte.",
+  "cli.migrate.found.title": "Kilo v1-data på denne maskinen",
+  "cli.migrate.found.sessions": "Økter: {{count}}, fra {{oldest}} til {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Økter: ingen",
+  "cli.migrate.found.carry": "Innstillinger og ferdigheter overføres som de er.",
+  "cli.migrate.found.convert": "Skal konverteres: {{items}}",
+  "cli.migrate.ask.sessions": "Hvilke økter skal Kilo v2 overføre?",
+  "cli.migrate.ask.sessions.all": "Alle økter ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Økter brukt de siste 2 ukene ({{count}})",
+  "cli.migrate.ask.sessions.month": "Økter brukt de siste 30 dagene ({{count}})",
+  "cli.migrate.ask.sessions.period": "En annen periode…",
+  "cli.migrate.ask.sessions.none": "Ingen økter",
+  "cli.migrate.ask.period": "Periode: en varighet som 14d, 2w eller 36h, eller en dato som 2026-10-27",
+  "cli.migrate.ask.backup": "Sikkerhetskopiere Kilo v1-dataene dine først? Det krever {{size}}, og {{free}} er ledig.",
+  "cli.migrate.ask.ready": "Klar til å flytte denne maskinen til Kilo v2?",
+  "cli.migrate.ask.resume": "Gjenoppta flyttingen?",
+  "cli.migrate.notReady": "Ingenting ble endret. Kjør {{command}} når du er klar.",
+  "cli.migrate.needsTerminal":
+    "{{command}} trenger en terminal for å stille spørsmålene sine. Uten en må du angi --yes med --sessions og --backup eller --no-backup.",
+  "cli.migrate.needsSessions": "--yes krever --sessions: all, none eller en periode som 14d.",
+  "cli.migrate.needsBackup": "--yes krever --backup eller --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Ugyldig verdi for --sessions \"{{value}}\": bruk all, none, en varighet som 14d, 2w eller 36h, eller en tidligere dato som 2026-10-27.",
+  "cli.migrate.started": "Flyttingen til Kilo v2 har startet.",
+  "cli.migrate.running": "Flyttingen til Kilo v2 kjører allerede. Følger den her.",
+  "cli.migrate.resuming": "Gjenopptar flyttingen til Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{done}} av {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "Kjør {{command}} for å gjenoppta den, eller {{yes}} for å gjenoppta uten å spørre.",
+  "cli.migrate.error.invalidChoice": "Kilo-serveren avviste valgene: {{message}}",
+  "cli.migrate.error.space":
+    "Ikke nok ledig diskplass til sikkerhetskopien: Den krever {{required}}, og {{available}} er ledig.",
+  "cli.migrate.error.running":
+    "Avslutt disse programmene, som har Kilo v1-øktlageret åpent, og kjør deretter {{command}} på nytt:",
+  "cli.migrate.error.unavailable":
+    "Kilo-serveren svarer ikke på flyttingen til Kilo v2. Kontroller at den kjører denne versjonen av Kilo, og prøv igjen.",
+  "cli.migrate.error.lost":
+    "Mistet forbindelsen til Kilo-serveren. Flyttingen fortsetter når en Kilo-server kjører; kjør {{command}} for å se hvor langt den har kommet.",
+  "cli.migrate.error.failed": "Kilo-serveren klarte ikke å gjennomføre det: {{message}}",
 }

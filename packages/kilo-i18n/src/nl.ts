@@ -247,4 +247,80 @@ export const dict = {
   "session.btw.empty": "Er is geen antwoord teruggegeven.",
   "session.btw.copy": "Antwoord kopiëren",
   "session.btw.dismiss": "Negeren",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "Start Kilo v1 of een andere Kilo-app (VS Code, Kilo Desktop, JetBrains, een andere terminal) pas als de overstap klaar is.",
+  "migration.warning.update":
+    "Werk je andere Kilo-apps bij: zodra de overstap begint, werken apps van Kilo v1 niet meer op dit apparaat.",
+  "migration.warning.leftInBackup": "Sessies die je achterlaat, staan alleen nog in de back-up.",
+  "migration.warning.leftLost": "Zonder back-up gaan de sessies die je achterlaat verloren.",
+  "migration.warning.noBackup": "Zonder back-up kun je niet terug naar Kilo v1.",
+  "migration.restore.backup": "Volg de stappen in {{readme}} of op {{url}} om terug te gaan naar Kilo v1.",
+  "migration.restore.web": "Volg de stappen op {{url}} om terug te gaan naar Kilo v1.",
+  "migration.step.backing_up": "Back-up maken",
+  "migration.step.restarting": "Kilo-server opnieuw starten",
+  "migration.step.converting": "Sessies converteren",
+  "migration.step.cleaning": "Opruimen",
+  "migration.failed": "De overstap naar Kilo v2 is gestopt bij de stap \"{{step}}\": {{message}}",
+  "migration.notResumable": "Na deze fout kan niet worden hervat.",
+  "migration.done": "Dit apparaat is overgestapt naar Kilo v2.",
+  "migration.report.sessions": "Sessies overgezet: {{moved}} · achtergelaten: {{left}} · overgeslagen: {{skipped}}",
+  "migration.report.skipped": "{{session}} overgeslagen: {{reason}}",
+  "migration.report.backup": "Back-up: {{path}} ({{size}})",
+  "migration.report.noBackup": "Er is geen back-up gemaakt.",
+  "migration.items.converted": "Geconverteerd: {{items}}",
+  "migration.items.carried": "Ongewijzigd overgenomen: {{items}}",
+  "migration.items.dropped": "Niet meegenomen, blijven waar ze zijn: {{items}}",
+  "migration.items.excluded": "Weggelaten: {{items}}",
+  "migration.items.failed": "Mislukt: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "De gegevens van Kilo v1 op dit apparaat via de Kilo-server overzetten naar Kilo v2, met dezelfde keuzes als in de welkomstschermen",
+  "cli.migrate.flag.sessions":
+    "Mee te nemen sessies: all, none of de sessies die in een recente periode zijn gebruikt, zoals 14d, 2w, 36h, of sinds een datum zoals 2026-10-27",
+  "cli.migrate.flag.backup": "Eerst een back-up maken van de gegevens van Kilo v1; --no-backup maakt geen back-up",
+  "cli.migrate.flag.yes": "Bevestigen zonder te vragen; vereist --sessions en --backup of --no-backup",
+  "cli.migrate.noData": "Dit apparaat heeft geen gegevens van Kilo v1 om over te zetten.",
+  "cli.migrate.found.title": "Gegevens van Kilo v1 op dit apparaat",
+  "cli.migrate.found.sessions": "Sessies: {{count}}, van {{oldest}} tot {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "Sessies: geen",
+  "cli.migrate.found.carry": "Instellingen en skills worden ongewijzigd overgenomen.",
+  "cli.migrate.found.convert": "Te converteren: {{items}}",
+  "cli.migrate.ask.sessions": "Welke sessies moet Kilo v2 meenemen?",
+  "cli.migrate.ask.sessions.all": "Alle sessies ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "Sessies gebruikt in de afgelopen 2 weken ({{count}})",
+  "cli.migrate.ask.sessions.month": "Sessies gebruikt in de afgelopen 30 dagen ({{count}})",
+  "cli.migrate.ask.sessions.period": "Andere periode…",
+  "cli.migrate.ask.sessions.none": "Geen sessies",
+  "cli.migrate.ask.period": "Periode: een duur zoals 14d, 2w of 36h, of een datum zoals 2026-10-27",
+  "cli.migrate.ask.backup":
+    "Eerst een back-up maken van je gegevens van Kilo v1? Daarvoor is {{size}} nodig en er is {{free}} vrij.",
+  "cli.migrate.ask.ready": "Klaar om dit apparaat over te zetten naar Kilo v2?",
+  "cli.migrate.ask.resume": "De overstap hervatten?",
+  "cli.migrate.notReady": "Er is niets gewijzigd. Voer {{command}} uit wanneer je er klaar voor bent.",
+  "cli.migrate.needsTerminal":
+    "{{command}} heeft een terminal nodig om vragen te stellen. Geef zonder terminal --yes mee met --sessions en --backup of --no-backup.",
+  "cli.migrate.needsSessions": "--yes vereist --sessions: all, none of een periode zoals 14d.",
+  "cli.migrate.needsBackup": "--yes vereist --backup of --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "Ongeldige waarde voor --sessions \"{{value}}\": gebruik all, none, een duur zoals 14d, 2w of 36h, of een datum in het verleden zoals 2026-10-27.",
+  "cli.migrate.started": "De overstap naar Kilo v2 is gestart.",
+  "cli.migrate.running": "De overstap naar Kilo v2 is al bezig. De voortgang wordt hier weergegeven.",
+  "cli.migrate.resuming": "De overstap naar Kilo v2 wordt hervat.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{done}} van {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "Voer {{command}} uit om de overstap te hervatten, of {{yes}} om te hervatten zonder te vragen.",
+  "cli.migrate.error.invalidChoice": "De Kilo-server heeft de keuzes geweigerd: {{message}}",
+  "cli.migrate.error.space":
+    "Onvoldoende vrije schijfruimte voor de back-up: er is {{required}} nodig en er is {{available}} vrij.",
+  "cli.migrate.error.running":
+    "Sluit deze programma's, die de sessieopslag van Kilo v1 geopend hebben, en voer {{command}} daarna opnieuw uit:",
+  "cli.migrate.error.unavailable":
+    "De Kilo-server reageert niet op de overstap naar Kilo v2. Controleer of deze versie van Kilo erop draait en probeer het opnieuw.",
+  "cli.migrate.error.lost":
+    "De verbinding met de Kilo-server is verbroken. De overstap gaat verder zodra er een Kilo-server draait; voer {{command}} uit om te zien hoe ver deze is.",
+  "cli.migrate.error.failed": "De Kilo-server kon dit niet uitvoeren: {{message}}",
 }

@@ -235,4 +235,78 @@ export const dict = {
   "session.btw.empty": "لم تُرجَع أي إجابة.",
   "session.btw.copy": "نسخ الإجابة",
   "session.btw.dismiss": "رفض",
+
+  // The move to Kilo v2: shared by `kilo migrate` and the welcome screens.
+  "migration.warning.clients":
+    "لا تشغّل Kilo v1 أو أي تطبيق Kilo آخر (VS Code أو Kilo Desktop أو JetBrains أو طرفية أخرى) حتى يكتمل الانتقال.",
+  "migration.warning.update": "حدّث تطبيقات Kilo الأخرى: بمجرد بدء الانتقال، تتوقف تطبيقات Kilo v1 عن العمل على هذا الجهاز.",
+  "migration.warning.leftInBackup": "الجلسات التي لا تنقلها ستبقى في النسخة الاحتياطية فقط.",
+  "migration.warning.leftLost": "بدون نسخة احتياطية، ستُفقد الجلسات التي لا تنقلها.",
+  "migration.warning.noBackup": "بدون نسخة احتياطية، لن تتمكن من العودة إلى Kilo v1.",
+  "migration.restore.backup": "للعودة إلى Kilo v1، اتبع الخطوات الواردة في {{readme}} أو على {{url}}.",
+  "migration.restore.web": "للعودة إلى Kilo v1، اتبع الخطوات على {{url}}.",
+  "migration.step.backing_up": "إنشاء نسخة احتياطية",
+  "migration.step.restarting": "إعادة تشغيل خادم Kilo",
+  "migration.step.converting": "تحويل الجلسات",
+  "migration.step.cleaning": "التنظيف",
+  "migration.failed": "توقف الانتقال إلى Kilo v2 عند الخطوة \"{{step}}\": {{message}}",
+  "migration.notResumable": "لا يمكن الاستئناف بعد هذا الفشل.",
+  "migration.done": "انتقل هذا الجهاز إلى Kilo v2.",
+  "migration.report.sessions": "الجلسات المنقولة: {{moved}} · المتروكة: {{left}} · المتخطاة: {{skipped}}",
+  "migration.report.skipped": "تم تخطي {{session}}: {{reason}}",
+  "migration.report.backup": "النسخة الاحتياطية: {{path}} ({{size}})",
+  "migration.report.noBackup": "لم تُنشأ أي نسخة احتياطية.",
+  "migration.items.converted": "المحوَّلة: {{items}}",
+  "migration.items.carried": "المنقولة كما هي: {{items}}",
+  "migration.items.dropped": "غير المنقولة، تُركت في مكانها: {{items}}",
+  "migration.items.excluded": "المستبعدة: {{items}}",
+  "migration.items.failed": "الفاشلة: {{items}}",
+
+  // `kilo migrate`
+  "cli.migrate.description":
+    "نقل بيانات Kilo v1 على هذا الجهاز إلى Kilo v2 عبر خادم Kilo، بالخيارات نفسها الموجودة في شاشات الترحيب",
+  "cli.migrate.flag.sessions":
+    "الجلسات المراد نقلها: all أو none أو الجلسات المستخدمة في فترة حديثة، مثل 14d أو 2w أو 36h أو منذ تاريخ مثل 2026-10-27",
+  "cli.migrate.flag.backup": "إنشاء نسخة احتياطية من بيانات Kilo v1 أولًا؛ --no-backup لا ينشئ نسخة احتياطية",
+  "cli.migrate.flag.yes": "التأكيد دون سؤال؛ يتطلب --sessions و--backup أو --no-backup",
+  "cli.migrate.noData": "لا توجد على هذا الجهاز بيانات Kilo v1 لنقلها.",
+  "cli.migrate.found.title": "بيانات Kilo v1 على هذا الجهاز",
+  "cli.migrate.found.sessions": "الجلسات: {{count}}، من {{oldest}} إلى {{newest}} ({{size}})",
+  "cli.migrate.found.noSessions": "الجلسات: لا توجد",
+  "cli.migrate.found.carry": "تُنقل الإعدادات والمهارات كما هي.",
+  "cli.migrate.found.convert": "للتحويل: {{items}}",
+  "cli.migrate.ask.sessions": "ما الجلسات التي يجب أن ينقلها Kilo v2؟",
+  "cli.migrate.ask.sessions.all": "كل الجلسات ({{count}})",
+  "cli.migrate.ask.sessions.twoWeeks": "الجلسات المستخدمة في آخر أسبوعين ({{count}})",
+  "cli.migrate.ask.sessions.month": "الجلسات المستخدمة في آخر 30 يومًا ({{count}})",
+  "cli.migrate.ask.sessions.period": "فترة أخرى…",
+  "cli.migrate.ask.sessions.none": "بدون جلسات",
+  "cli.migrate.ask.period": "الفترة: مدة مثل 14d أو 2w أو 36h، أو تاريخ مثل 2026-10-27",
+  "cli.migrate.ask.backup": "هل تريد إنشاء نسخة احتياطية من بيانات Kilo v1 أولًا؟ تحتاج إلى {{size}}، والمساحة الحرة {{free}}.",
+  "cli.migrate.ask.ready": "هل أنت مستعد لنقل هذا الجهاز إلى Kilo v2؟",
+  "cli.migrate.ask.resume": "هل تريد استئناف الانتقال؟",
+  "cli.migrate.notReady": "لم يتغير شيء. شغّل {{command}} عندما تكون مستعدًا.",
+  "cli.migrate.needsTerminal":
+    "يحتاج {{command}} إلى طرفية لطرح أسئلته. بدونها، مرّر --yes مع --sessions و--backup أو --no-backup.",
+  "cli.migrate.needsSessions": "يتطلب --yes الخيار --sessions: all أو none أو فترة مثل 14d.",
+  "cli.migrate.needsBackup": "يتطلب --yes الخيار --backup أو --no-backup.",
+  "cli.migrate.invalidPeriod":
+    "قيمة --sessions غير صالحة \"{{value}}\": استخدم all أو none أو مدة مثل 14d أو 2w أو 36h، أو تاريخًا سابقًا مثل 2026-10-27.",
+  "cli.migrate.started": "بدأ الانتقال إلى Kilo v2.",
+  "cli.migrate.running": "الانتقال إلى Kilo v2 قيد التشغيل بالفعل. تجري متابعته هنا.",
+  "cli.migrate.resuming": "جارٍ استئناف الانتقال إلى Kilo v2.",
+  "cli.migrate.progress.bytes": "{{step}}: {{percent}}% ({{done}} من {{total}})",
+  "cli.migrate.progress.sessions": "{{step}}: {{done}} / {{total}}",
+  "cli.migrate.progress.step": "{{step}}…",
+  "cli.migrate.resume.hint": "شغّل {{command}} لاستئنافه، أو {{yes}} لاستئنافه دون سؤال.",
+  "cli.migrate.error.invalidChoice": "رفض خادم Kilo الخيارات: {{message}}",
+  "cli.migrate.error.space":
+    "لا توجد مساحة حرة كافية على القرص للنسخة الاحتياطية: تحتاج إلى {{required}}، والمساحة الحرة {{available}}.",
+  "cli.migrate.error.running":
+    "أغلق هذه البرامج التي تفتح مخزن جلسات Kilo v1، ثم شغّل {{command}} مرة أخرى:",
+  "cli.migrate.error.unavailable":
+    "لا يستجيب خادم Kilo لطلب الانتقال إلى Kilo v2. تحقق من أنه يشغّل هذا الإصدار من Kilo، ثم أعد المحاولة.",
+  "cli.migrate.error.lost":
+    "انقطع الاتصال بخادم Kilo. يستمر الانتقال كلما كان خادم Kilo قيد التشغيل؛ شغّل {{command}} لمعرفة المرحلة التي وصل إليها.",
+  "cli.migrate.error.failed": "تعذّر على خادم Kilo تنفيذ ذلك: {{message}}",
 }
