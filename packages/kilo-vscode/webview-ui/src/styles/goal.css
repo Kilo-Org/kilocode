@@ -144,6 +144,35 @@ body.vscode-reduce-motion .session-goal-menu {
   margin-top: 2px;
 }
 
+.vscode-session-notice-details {
+  width: 100%;
+  min-width: 0;
+}
+
+.vscode-session-notice-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vscode-session-notice-content {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-weak-base);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised-base);
+  color: var(--vscode-foreground);
+  overflow-x: auto;
+}
+
 /* Goal mode labels the send button, so it needs room for the text next to its icon. */
 .prompt-goal-start[data-component="icon-button"] {
   width: auto;

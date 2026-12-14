@@ -99,6 +99,24 @@ describe("completion notices", () => {
       ...turn(),
       message("msg_goal", "synthetic", { text: "Goal paused", description: "Goal paused", metadata: { source: "goal" } }),
     ])
-    expect(rows.filter((row) => row.type === "notice")).toHaveLength(1)
+    const notices = rows.filter((row) => row.type === "notice")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.markdown).toBeUndefined()
+  })
+
+  test("a review graph notice preserves expandable Markdown metadata while keeping empty model text", () => {
+    const markdown = "```mermaid\nflowchart TD\n  H1[\"H1 auth.ts:1-3\"]\n```\n\n### B1 · 1 file · 1 hunk"
+    const rows = transcriptRows([
+      ...turn(),
+      message("msg_review_graph", "synthetic", {
+        text: "",
+        description: "Running /review: 1 file(s), 1 hunk(s) across 1 batch(es)...",
+        metadata: { source: "kilo.review.graph", uiOnly: true, markdown },
+      }),
+    ])
+    const notices = rows.filter((row) => row.type === "notice")
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.text).toBe("Running /review: 1 file(s), 1 hunk(s) across 1 batch(es)...")
+    expect(notices[0]!.markdown).toBe(markdown)
   })
 })

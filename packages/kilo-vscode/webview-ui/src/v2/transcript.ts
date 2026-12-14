@@ -40,11 +40,13 @@ export interface TranscriptErrorRow extends TranscriptRowBase {
   error: SessionStructuredError
 }
 
-/** Synthetic input with a description, such as the kickoff of a `/goal`, shown as one notice line. */
+/** Synthetic input with a description, such as the kickoff of a `/goal` or `/review`, shown as one notice line. */
 export interface TranscriptNoticeRow extends TranscriptRowBase {
   type: "notice"
   message: SessionMessageSynthetic
   text: string
+  /** Optional expandable Markdown body (e.g. a review change graph with Mermaid), rendered on toggle. */
+  markdown?: string
 }
 
 export type TranscriptRow = TranscriptUserRow | TranscriptAssistantRow | TranscriptErrorRow | TranscriptNoticeRow
@@ -190,6 +192,8 @@ function buildRows(messages: readonly SessionMessageInfo[]) {
 function noticeRow(message: SessionMessageInfo, range: MessageTurnRange | undefined) {
   if (!range || message.type !== "synthetic" || !message.description) return undefined
   if (message.metadata?.source === "subagent") return undefined
+  const rawMarkdown = message.metadata?.markdown
+  const markdown = typeof rawMarkdown === "string" && rawMarkdown.trim() ? rawMarkdown : undefined
   // The TUI shows a described synthetic message as one notice; one without a description stays hidden.
   return {
     type: "notice" as const,
@@ -198,6 +202,7 @@ function noticeRow(message: SessionMessageInfo, range: MessageTurnRange | undefi
     userTurn: range.userTurn,
     message,
     text: message.description,
+    ...(markdown ? { markdown } : {}),
   }
 }
 

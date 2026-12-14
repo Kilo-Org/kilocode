@@ -26,6 +26,7 @@ import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Flag } from "@opencode/core/flag"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { KiloConfigDiscovery } from "@opencode/core/kilocode/config/discovery"
+import { KiloQuietChild } from "@opencode/core/kilocode/session/quiet-child"
 import * as ManagedGatewayTransport from "@opencode/core/kilocode/managed-gateway-transport"
 import { KiloWorkflowDelivery } from "@opencode/core/kilocode/session/workflow-delivery"
 import { RetentionRemoval } from "@opencode/core/kilocode/session/retention-removal"
@@ -44,6 +45,7 @@ import { Automation } from "@opencode/core/automation"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { Plugin } from "@opencode/core/plugin"
 import { Session } from "@opencode/core/session"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionTitle } from "@opencode/core/session/title"
@@ -97,6 +99,7 @@ type HostServices =
   | KiloSessionSync.Service
   | KiloRemote.Service
   | BrowserHub.Service
+  | SessionInbox.Service
   | SessionStore.Service
   | Scope.Scope
 
@@ -117,6 +120,7 @@ const pluginLayer = Layer.unwrap(
           KiloSessionSync.Service,
           KiloRemote.Service,
           BrowserHub.Service,
+          SessionInbox.Service,
           SessionStore.Service,
         )(yield* Effect.context<Exclude<HostServices, Scope.Scope>>())
         const timed = (id: string, effect: Effect.Effect<void, never, Scope.Scope>) =>
@@ -185,6 +189,7 @@ const plugins = makeGlobalNode({
     SessionSync.node,
     Remote.node,
     KiloBrowserHub.node,
+    SessionInbox.node,
     SessionStore.node,
   ],
 })
@@ -207,6 +212,7 @@ export function schedulingEnabled(overrides: string | undefined) {
 export const overrides: LayerNode.Replacements = [
   terminalActivityPty,
   KiloWorkflowDelivery.override,
+  KiloQuietChild.override,
   LayerNodePlatform.llmClient.replace(LayerNodePlatform.llmClient.mapLayer(KiloGatewayErrors.layer)),
   ModelResolver.node.replace(KiloGatewayModel.resolverNode),
   SessionRunnerModel.node.replace(KiloGatewayModel.node),

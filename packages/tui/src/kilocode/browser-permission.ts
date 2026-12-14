@@ -1,7 +1,7 @@
 // The TUI permission prompt for the browser tools. A `browser` request is one class on one origin
 // (`navigate:https://example.com`), a `browser_sensitive` request one step on one origin with the browser's reason; the
 // prompt names both in plain words, so a read, a click and a navigation never look alike.
-import { browserCopy } from "./browser-copy"
+import { kiloCopy } from "./copy"
 
 type Source = { action: string; resources: ReadonlyArray<unknown>; metadata?: unknown }
 
@@ -52,10 +52,10 @@ export function browserPermissionPresentation(source: Source) {
     const reason = text(metadata.reason)
     return {
       icon: "◎",
-      title: browserCopy("browser.permission.sensitive.title", { origin }),
+      title: kiloCopy("browser.permission.sensitive.title", { origin }),
       lines: [
-        ...(reason ? [browserCopy("browser.permission.sensitive.reason", { reason })] : []),
-        browserCopy("browser.permission.sensitive.once"),
+        ...(reason ? [kiloCopy("browser.permission.sensitive.reason", { reason })] : []),
+        kiloCopy("browser.permission.sensitive.once"),
       ],
     }
   }
@@ -64,10 +64,10 @@ export function browserPermissionPresentation(source: Source) {
   if (!named) return
   return {
     icon: "◎",
-    title: browserCopy(TITLE[named.kind], { origin: named.origin }),
+    title: kiloCopy(TITLE[named.kind], { origin: named.origin }),
     lines: [
-      browserCopy(DETAIL[named.kind], { origin: named.origin }),
-      ...(named.frame ? [browserCopy("browser.permission.frame")] : []),
+      kiloCopy(DETAIL[named.kind], { origin: named.origin }),
+      ...(named.frame ? [kiloCopy("browser.permission.frame")] : []),
     ],
   }
 }

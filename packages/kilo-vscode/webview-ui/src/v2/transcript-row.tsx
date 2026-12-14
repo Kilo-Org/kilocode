@@ -1,5 +1,7 @@
-import type { ToolActions, UserMessagePending } from "@kilocode/kilo-ui/message-part"
+import { Collapsible } from "@kilocode/kilo-ui/collapsible"
 import { Icon } from "@kilocode/kilo-ui/icon"
+import { Markdown } from "@kilocode/kilo-ui/markdown"
+import type { ToolActions, UserMessagePending } from "@kilocode/kilo-ui/message-part"
 import { Match, Show, Switch } from "solid-js"
 import type { TimelineHighlight } from "../utils/timeline/highlight"
 import { AssistantMessage, ErrorCard } from "./assistant"
@@ -88,7 +90,19 @@ export function TranscriptRowView(props: {
               <Show when={row().message.metadata?.source === "goal"}>
                 <Icon name="target" size="small" />
               </Show>
-              <span>{row().text}</span>
+              <Show when={row().markdown} fallback={<span>{row().text}</span>}>
+                {(markdown) => (
+                  <Collapsible variant="ghost" class="vscode-session-notice-details">
+                    <Collapsible.Trigger class="vscode-session-notice-trigger">
+                      <span>{row().text}</span>
+                      <Collapsible.Arrow />
+                    </Collapsible.Trigger>
+                    <Collapsible.Content class="vscode-session-notice-content">
+                      <Markdown text={markdown()} cacheKey={row().key} />
+                    </Collapsible.Content>
+                  </Collapsible>
+                )}
+              </Show>
             </div>
           )}
         </Match>

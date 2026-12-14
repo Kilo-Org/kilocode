@@ -276,8 +276,8 @@ describe("KiloAgentPlugin", () => {
       const base = { ref: "origin/v2", source: "reflog" } as const
       const resolved = { branch: "feature", base, files: [], size: { lines: 0, files: 0, tier: "small" } } as const
       const prompts = [
-        generatePrompt({ args: { effort: "normal", guidance: "" }, scope: { target: "branch", ...resolved } }),
-        generatePrompt({ args: { effort: "normal", guidance: "" }, scope: { target: "worktree", ...resolved } }),
+        generatePrompt({ guidance: "" }, { target: "branch", ...resolved }),
+        generatePrompt({ guidance: "" }, { target: "worktree", ...resolved }),
       ]
       const commands = prompts.flatMap((text) => [...text.matchAll(/`(git [^`]*)`/g)].map(([, command]) => command))
       // Every documented command must work under the review subagent's policy, and the branch and worktree reads

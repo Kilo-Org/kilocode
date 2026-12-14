@@ -8,8 +8,9 @@ import { auth, github } from "../src/review/github"
 import { generatePrompt } from "../src/review/prompt"
 import { loadLocal, loadPullRequest, loadSplit } from "../src/review/snapshot"
 import type { Args } from "../src/review/args"
+import { removeTempDir } from "./review-test-fs"
 
-const args: Args = { effort: "normal", guidance: "" }
+const args: Args = { guidance: "" }
 
 // The fixture fakes `gh`/`git` with `#!/bin/sh` scripts on a `:`-joined PATH, which Windows cannot run.
 test.skipIf(process.platform === "win32")("gh auth preflight classifies missing and usable independently of the repository remote", async () => {
@@ -28,7 +29,7 @@ printf '%s\\n' '{"hosts":{"github.com":[{"state":"error"}],"github.enterprise.te
     await writeFile(gh, "#!/bin/sh\nprintf secret >&2\nexit 1\n")
     expect(await Effect.runPromise(auth(dir, dir))).toBe("ok")
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await removeTempDir(dir)
   }
 })
 
@@ -77,7 +78,7 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     })
     const local = await Effect.runPromise(loadLocal(repo, env))
     expect(local).toEqual({ upstream: "fork/feature", ahead: 1, behind: 0 })
-    const prompt = generatePrompt({ args, scope: { target: "staged", context: { ...local, pullRequest } } })
+    const prompt = generatePrompt(args, { target: "staged", context: { ...local, pullRequest } })
     expect(prompt).toContain("target: staged")
     expect(prompt).toContain("ahead 1, behind 0")
     expect(prompt).toContain("base release/2")
@@ -105,9 +106,9 @@ test.skipIf(process.platform === "win32")("repository validates PR object IDs an
     await chmod(path.join(bin, "git"), 0o755)
     const failed = await Effect.runPromise(loadLocal(repo, env))
     expect(failed.upstream).toBeUndefined()
-    expect(generatePrompt({ args, scope: { target: "staged", context: failed } })).toContain("Upstream: unknown")
+    expect(generatePrompt(args, { target: "staged", context: failed })).toContain("Upstream: unknown")
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await removeTempDir(dir)
   }
 }, 20_000)
 
@@ -133,6 +134,6 @@ test("a staged edit undone in the working tree is split, before and after the fi
     expect(await Effect.runPromise(loadSplit(repo))).toEqual(["f.txt"])
     expect(await Effect.runPromise(loadSplit(path.join(repo, "missing")))).toBeUndefined()
   } finally {
-    await rm(repo, { recursive: true, force: true })
+    await removeTempDir(repo)
   }
 })

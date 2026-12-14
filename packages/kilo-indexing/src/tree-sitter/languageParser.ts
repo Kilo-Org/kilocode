@@ -1,6 +1,7 @@
 import * as path from "path"
 import { existsSync } from "fs"
-import type { Parser as ParserT, Language as LanguageT, Query as QueryT } from "web-tree-sitter"
+import { Schema } from "effect"
+import type { Parser as ParserT, Query as QueryT } from "web-tree-sitter"
 import {
   javascriptQuery,
   typescriptQuery,
@@ -23,6 +24,7 @@ import {
   tomlQuery,
   vueQuery,
   luaQuery,
+  scalaQuery,
   systemrdlQuery,
   tlaPlusQuery,
   zigQuery,
@@ -134,6 +136,52 @@ Sources:
 - https://github.com/tree-sitter/tree-sitter/blob/master/lib/binding_web/README.md
 - https://github.com/Gregoor/tree-sitter-wasms/blob/main/README.md
 */
+const GRAMMAR_SPECS = {
+  js: { language: "javascript", query: javascriptQuery },
+  jsx: { language: "javascript", query: javascriptQuery },
+  json: { language: "javascript", query: javascriptQuery },
+  ts: { language: "typescript", query: typescriptQuery },
+  tsx: { language: "tsx", query: tsxQuery },
+  py: { language: "python", query: pythonQuery },
+  rs: { language: "rust", query: rustQuery },
+  go: { language: "go", query: goQuery },
+  cpp: { language: "cpp", query: cppQuery },
+  hpp: { language: "cpp", query: cppQuery },
+  c: { language: "c", query: cQuery },
+  h: { language: "c", query: cQuery },
+  cs: { language: "c_sharp", query: csharpQuery },
+  rb: { language: "ruby", query: rubyQuery },
+  java: { language: "java", query: javaQuery },
+  php: { language: "php", query: phpQuery },
+  swift: { language: "swift", query: swiftQuery },
+  kt: { language: "kotlin", query: kotlinQuery },
+  kts: { language: "kotlin", query: kotlinQuery },
+  css: { language: "css", query: cssQuery },
+  html: { language: "html", query: htmlQuery },
+  htm: { language: "html", query: htmlQuery },
+  ml: { language: "ocaml", query: ocamlQuery },
+  mli: { language: "ocaml", query: ocamlQuery },
+  scala: { language: "scala", query: scalaQuery },
+  sol: { language: "solidity", query: solidityQuery },
+  toml: { language: "toml", query: tomlQuery },
+  vue: { language: "vue", query: vueQuery },
+  lua: { language: "lua", query: luaQuery },
+  rdl: { language: "systemrdl", query: systemrdlQuery },
+  tla: { language: "tlaplus", query: tlaPlusQuery },
+  zig: { language: "zig", query: zigQuery },
+  ejs: { language: "embedded_template", query: embeddedTemplateQuery },
+  erb: { language: "embedded_template", query: embeddedTemplateQuery },
+  el: { language: "elisp", query: elispQuery },
+  ex: { language: "elixir", query: elixirQuery },
+  exs: { language: "elixir", query: elixirQuery },
+} as const satisfies Record<string, { readonly language: string; readonly query: string }>
+
+export const SupportedGrammarExtension = Schema.Literals(
+  Object.keys(GRAMMAR_SPECS) as (keyof typeof GRAMMAR_SPECS)[],
+).annotate({ identifier: "TreeSitter.SupportedGrammarExtension" })
+export type SupportedGrammarExtension = typeof SupportedGrammarExtension.Type
+export const isSupportedGrammarExtension = Schema.is(SupportedGrammarExtension)
+
 export async function loadRequiredLanguageParsers(filesToParse: string[], sourceDirectory?: string) {
   const { Parser, Query } = require("web-tree-sitter")
 
@@ -160,139 +208,14 @@ export async function loadRequiredLanguageParsers(filesToParse: string[], source
   const parsers: LanguageParser = {}
 
   for (const ext of extensionsToLoad) {
-    let language: LanguageT
-    let query: QueryT
-    let parserKey = ext
+    if (!isSupportedGrammarExtension(ext)) throw new Error(`Unsupported language: ${ext}`)
+    const spec = GRAMMAR_SPECS[ext]
 
-    switch (ext) {
-      case "js":
-      case "jsx":
-      case "json":
-        language = await loadLanguage("javascript", sourceDirectory)
-        query = new Query(language, javascriptQuery)
-        break
-      case "ts":
-        language = await loadLanguage("typescript", sourceDirectory)
-        query = new Query(language, typescriptQuery)
-        break
-      case "tsx":
-        language = await loadLanguage("tsx", sourceDirectory)
-        query = new Query(language, tsxQuery)
-        break
-      case "py":
-        language = await loadLanguage("python", sourceDirectory)
-        query = new Query(language, pythonQuery)
-        break
-      case "rs":
-        language = await loadLanguage("rust", sourceDirectory)
-        query = new Query(language, rustQuery)
-        break
-      case "go":
-        language = await loadLanguage("go", sourceDirectory)
-        query = new Query(language, goQuery)
-        break
-      case "cpp":
-      case "hpp":
-        language = await loadLanguage("cpp", sourceDirectory)
-        query = new Query(language, cppQuery)
-        break
-      case "c":
-      case "h":
-        language = await loadLanguage("c", sourceDirectory)
-        query = new Query(language, cQuery)
-        break
-      case "cs":
-        language = await loadLanguage("c_sharp", sourceDirectory)
-        query = new Query(language, csharpQuery)
-        break
-      case "rb":
-        language = await loadLanguage("ruby", sourceDirectory)
-        query = new Query(language, rubyQuery)
-        break
-      case "java":
-        language = await loadLanguage("java", sourceDirectory)
-        query = new Query(language, javaQuery)
-        break
-      case "php":
-        language = await loadLanguage("php", sourceDirectory)
-        query = new Query(language, phpQuery)
-        break
-      case "swift":
-        language = await loadLanguage("swift", sourceDirectory)
-        query = new Query(language, swiftQuery)
-        break
-      case "kt":
-      case "kts":
-        language = await loadLanguage("kotlin", sourceDirectory)
-        query = new Query(language, kotlinQuery)
-        break
-      case "css":
-        language = await loadLanguage("css", sourceDirectory)
-        query = new Query(language, cssQuery)
-        break
-      case "html":
-        language = await loadLanguage("html", sourceDirectory)
-        query = new Query(language, htmlQuery)
-        break
-      case "ml":
-      case "mli":
-        language = await loadLanguage("ocaml", sourceDirectory)
-        query = new Query(language, ocamlQuery)
-        break
-      case "scala":
-        language = await loadLanguage("scala", sourceDirectory)
-        query = new Query(language, luaQuery) // COMPAT: Uses Lua query until Scala is implemented
-        break
-      case "sol":
-        language = await loadLanguage("solidity", sourceDirectory)
-        query = new Query(language, solidityQuery)
-        break
-      case "toml":
-        language = await loadLanguage("toml", sourceDirectory)
-        query = new Query(language, tomlQuery)
-        break
-      case "vue":
-        language = await loadLanguage("vue", sourceDirectory)
-        query = new Query(language, vueQuery)
-        break
-      case "lua":
-        language = await loadLanguage("lua", sourceDirectory)
-        query = new Query(language, luaQuery)
-        break
-      case "rdl":
-        language = await loadLanguage("systemrdl", sourceDirectory)
-        query = new Query(language, systemrdlQuery)
-        break
-      case "tla":
-        language = await loadLanguage("tlaplus", sourceDirectory)
-        query = new Query(language, tlaPlusQuery)
-        break
-      case "zig":
-        language = await loadLanguage("zig", sourceDirectory)
-        query = new Query(language, zigQuery)
-        break
-      case "ejs":
-      case "erb":
-        parserKey = "embedded_template"
-        language = await loadLanguage("embedded_template", sourceDirectory)
-        query = new Query(language, embeddedTemplateQuery)
-        break
-      case "el":
-        language = await loadLanguage("elisp", sourceDirectory)
-        query = new Query(language, elispQuery)
-        break
-      case "ex":
-      case "exs":
-        language = await loadLanguage("elixir", sourceDirectory)
-        query = new Query(language, elixirQuery)
-        break
-      default:
-        throw new Error(`Unsupported language: ${ext}`)
-    }
-
+    const language = await loadLanguage(spec.language, sourceDirectory)
+    const query = new Query(language, spec.query)
     const parser = new Parser()
     parser.setLanguage(language)
-    parsers[parserKey] = { parser, query }
+    parsers[ext] = { parser, query }
   }
 
   return parsers

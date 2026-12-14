@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 210,
-    "markedLines": 5372,
+    "files": 211,
+    "markedLines": 5388,
     "unmarkedLines": 900,
     "deletedFiles": 0
   },
@@ -744,7 +744,11 @@
     },
     "packages/core/src/session/execution.ts": {
       "rung": 3,
-      "seam": "`SessionExecution.interrupt` does not stop the execution when the interruption carries `steer` and a compaction is durably running, so a steered prompt can never cancel a checkpoint. The checkpoint is all-or-nothing and its summary may already be paid for; the admitted prompt is delivered at the boundary after the compaction. An interruption without the flag still cancels one. No plugin hook reaches interruption, and upstream never sets the flag. Rung 1 cannot do this: a Kilo RPC can read the Session context and then call interrupt, but that is check-then-act across awaits, and the gap is exactly when a steer is sent, right after a response ends and automatic compaction opens. No plugin hook runs before interruption; plugins only observe it afterwards, so only the interruption itself can decide atomically. A host mirror of SessionExecution would duplicate the coordinator, the write-ahead claim and restart recovery for this one row read."
+      "seam": "`SessionExecution.interrupt` does not stop the execution when the interruption carries `steer` and a compaction is durably running, so a steered prompt can never cancel a checkpoint. The checkpoint is all-or-nothing and its summary may already be paid for; the admitted prompt is delivered at the boundary after the compaction. An interruption without the flag still cancels one. No plugin hook reaches interruption, and upstream never sets the flag. Rung 1 cannot do this: a Kilo RPC can read the Session context and then call interrupt, but that is check-then-act across awaits, and the gap is exactly when a steer is sent, right after a response ends and automatic compaction opens. No plugin hook runs before interruption; plugins only observe it afterwards, so only the interruption itself can decide atomically. A host mirror of SessionExecution would duplicate the coordinator, the write-ahead claim and restart recovery for this one row read. A second generic seam (+4 marked lines): `SessionExecution.layer` reads an optional `SubagentReport.Policy` service (wired via `SubagentReport.policyNode` in `node.deps`) and passes its `isQuiet` predicate into `SubagentReport.make`. Without a host replacement the policy is empty and upstream subagent reporting is unchanged."
+    },
+    "packages/core/src/session/execution/subagent-report.ts": {
+      "rung": 3,
+      "seam": "Optional host policy (`SubagentReport.Policy` and `SubagentReport.policyNode`, +12 marked lines) allowing an embedding host to mark harness-coordinated child sessions as quiet so `SubagentReport.prepare` skips automatic parent inbox delivery and parent LLM wakeups while keeping `parentID` intact for history filtering, usage rollups, cascade deletion and subagent views. No plugin hook reaches `SubagentReport.prepare`, `Session.create` has no quiet-child flag, and omitting `parentID` turns subagents into root sessions. Without a host replacement `Policy` is empty (`isQuiet` unset) and upstream behavior and defaults are unchanged; no Kilo value or import lives here."
     },
     "packages/core/src/session/session.ts": {
       "rung": 3,
