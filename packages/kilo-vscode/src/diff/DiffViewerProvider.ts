@@ -389,8 +389,12 @@ export class DiffViewerProvider implements vscode.Disposable, ChangesTab {
   private readonly messageHandlers: Record<string, (msg: Record<string, unknown>) => void> = {
     webviewReady: () => this.onWebviewReady(),
     selectSource: (msg) => {
-      if (typeof msg.id !== "string") return
+      if (typeof msg.id !== "string" || !this.ctx) return
+      if (!this.input.catalog.listAvailable(this.ctx).some((source) => source.id === msg.id)) return
       this.focusPending = false
+      this.ctx = { ...this.ctx, initialSourceId: msg.id }
+      this.controller?.setContext(this.ctx)
+      this.sendContext(this.ctx)
       void this.activate(msg.id, this.openGeneration, false)
     },
     "diffViewer.sendComments": (msg) => {
@@ -428,6 +432,7 @@ export class DiffViewerProvider implements vscode.Disposable, ChangesTab {
         this.openGeneration += 1
         this.ctx = { ...this.ctx, baseBranchOverride: branch }
         this.controller?.setContext(this.ctx)
+        this.sendContext(this.ctx)
         this.sendComments()
       }
       void this.controller?.reactivate()
@@ -525,7 +530,7 @@ export class DiffViewerProvider implements vscode.Disposable, ChangesTab {
       this.resetView()
       this.send({ type: "diffViewer.prComments", comments: [] })
     }
-    this.send({ type: "diffViewer.context", key: this.contextKey(this.ctx), restore: restorable(this.ctx) })
+    this.sendContext(this.ctx)
     this.send({ type: "diffViewer.initialFile", file: this.ctx.initialFile })
     if (this.ctx.initialMarkdown !== undefined)
       this.send({ type: "diffViewer.initialMarkdown", render: this.ctx.initialMarkdown })
@@ -533,7 +538,17 @@ export class DiffViewerProvider implements vscode.Disposable, ChangesTab {
   }
 
   private contextKey(ctx: PanelContext): string {
-    return JSON.stringify([ctx.sessionId ?? "", ctx.dir ?? ctx.workspaceRoot ?? ""])
+    const workspace = vscode.workspace.workspaceFolders?.[0]?.uri
+    return JSON.stringify([
+      workspace?.scheme,
+      workspace?.authority,
+      ctx.sessionId ?? "",
+      ctx.dir ?? ctx.workspaceRoot ?? "",
+    ])
+  }
+
+  private sendContext(ctx: PanelContext): void {
+    this.send({ type: "diffViewer.context", key: this.contextKey(ctx), restore: restorable(ctx) })
   }
 
   private sendComments(): void {

@@ -142,6 +142,7 @@ export interface ManagedAccountController {
   readonly statusSnapshot?: (signal?: AbortSignal) => Promise<ManagedStatusSnapshot>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
+  readonly sessionSyncPolicy?: (signal: AbortSignal) => Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
   /**
    * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal
@@ -596,6 +597,23 @@ export const ACCOUNT_CHANGED =
 
 export const CATALOG_FRESHNESS_MS = 5 * 60_000
 export const CATALOG_RETRY_MS = 30_000
+
+// Locations in one window share a controller but publish independent model catalogs. Evict sibling
+// catalogs on commit so the next selection discovers the new identity without fetching for idle worktrees.
+const catalogs = new WeakMap<ManagedAccountController, Set<Effect.Effect<void>>>()
+
+export const registerCatalog = Effect.fnUntraced(function* (
+  account: ManagedAccountController,
+  invalidate: Effect.Effect<void>,
+) {
+  const peers = catalogs.get(account) ?? new Set<Effect.Effect<void>>()
+  catalogs.set(account, peers)
+  peers.add(invalidate)
+  yield* Effect.addFinalizer(() => Effect.sync(() => peers.delete(invalidate)))
+  return Effect.suspend(() =>
+    Effect.forEach(peers, (drop) => (drop === invalidate ? Effect.void : drop), { discard: true }),
+  )
+})
 
 export function transient(failure: KiloGatewayRpc.CatalogFailure) {
   if (failure.kind === "network") return true

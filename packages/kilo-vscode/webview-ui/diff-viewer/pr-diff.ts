@@ -54,8 +54,10 @@ export function canCommentOnPRLine(
   side: Side,
   start: number,
   end: number,
+  selectedText?: string,
 ): boolean {
   const patch = snapshot?.files.find((item) => item.path === file)?.patch
   if (!patch) return false
-  return parsePatch(patch, undefined, { side, start, end }) !== undefined
+  const range = parsePatch(patch, undefined, { side, start, end })
+  return !!range && (selectedText === undefined || range.source === selectedText)
 }

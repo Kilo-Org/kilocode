@@ -2,9 +2,8 @@ import { getOwner, runWithOwner, type Accessor } from "solid-js"
 import { render as mount } from "solid-js/web"
 import { PRCommentForm } from "./PRCommentForm"
 import { useBridge } from "../v2/vscode"
-import { extractLines } from "../../diff-viewer/review-comments"
+import { reviewSelectionText } from "../../diff-viewer/review-comments"
 import { createCommentsGithub, resolveGithubContext, side } from "../../diff-viewer/comments-github"
-import { parsePatch } from "../../../src/shared/pr-patch"
 import type { CommentFormMount } from "../../diff-viewer/review-annotations"
 import type { WorktreeFileDiff } from "../../src/types/messages/agent-manager"
 import type { PRDiffSnapshot, PRTarget } from "../../../src/shared/pr-comment-actions"
@@ -14,6 +13,7 @@ interface Options {
   snapshot: Accessor<PRDiffSnapshot | undefined>
   diffs: Accessor<WorktreeFileDiff[]>
   worktree: Accessor<string>
+  hold: () => () => void
   /** Gate GitHub publication, for example when only a local diff source is shown. */
   canPublish?: Accessor<boolean>
 }
@@ -31,12 +31,8 @@ export function createDiffCommentForms(opts: Options) {
 
   const mountDraft: CommentFormMount = (host, meta, actions) => {
     const diff = opts.diffs().find((item) => item.file === meta.file)
-    const content = meta.side === "deletions" ? (diff?.before ?? "") : (diff?.after ?? "")
     const end = meta.endLine ?? meta.line
-    const selected =
-      (diff?.patch
-        ? parsePatch(diff.patch, undefined, { side: side(meta.side), start: meta.line, end })?.source
-        : undefined) ?? extractLines(content, meta.line, end)
+    const selected = meta.selectedText ?? (diff ? reviewSelectionText(diff, meta.side, meta.line, end) : "")
     const context = () => {
       if (opts.canPublish?.() === false) return
       return resolveGithubContext({
@@ -47,6 +43,7 @@ export function createDiffCommentForms(opts: Options) {
         start: meta.line,
         end,
         patch: diff?.patch,
+        selectedText: selected,
       })
     }
     const attach = () =>
@@ -55,6 +52,8 @@ export function createDiffCommentForms(opts: Options) {
           <PRCommentForm
             inline
             action="diff"
+            annotation={meta}
+            hold={opts.hold}
             worktreeId={opts.worktree()}
             projectId={opts.target()?.projectId}
             file={meta.file}

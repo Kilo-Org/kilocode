@@ -466,6 +466,7 @@ test("backs off pending, slowdown and explicit temporary device responses; uses 
       if (request.url.endsWith("/device_authorization")) {
         expect(new URLSearchParams(await request.text()).get("scope")?.split(" ")).toEqual([
           scope,
+          "kilo-api:organizations.read",
           "kilo-gateway:inference",
           "kilo-api:auto-routing.read",
           "kilo-api:auto-routing.write",
@@ -1318,7 +1319,7 @@ test("acquirePolicy authorizes the org over loopback PKCE and journals through r
   )
   const authorize = await auth.promise
   expect(authorize.searchParams.get("org")).toBe(orgId)
-  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read kilo-api:profile.read")
+  expect(authorize.searchParams.get("scope")).toBe("kilo-api:permission-policy.read kilo-api:profile.read kilo-api:organizations.read")
   const callback = new URL(authorize.searchParams.get("redirect_uri") ?? "")
   callback.searchParams.set("code", "policy_code")
   callback.searchParams.set("state", authorize.searchParams.get("state") ?? "")
@@ -1478,6 +1479,81 @@ test("balance with a silent org policy mints an org-scoped profile token and rea
   expect(await oauth.balance(grant, signal)).toEqual({ balance: 7, isDepleted: false, scope: "personal" })
   expect(mints).toBe(2)
   expect(receivers).toEqual([orgURL, orgURL, "http://localhost:3000/api/profile/balance"])
+})
+
+test.each(["primary", "interactive"])("local session policy uses the %s grant's member receiver", async (mode) => {
+  const interactive = mode === "interactive"
+  const selected = interactive ? policyGrant : { ...grant, org: orgId }
+  let settings: unknown = { localSessionSync: "deny" }
+  let id = orgId
+  let status = 200
+  let mints = 0
+  const oauth = client("development", transport(async (request) => {
+    if (request.url === issuer + "/token") {
+      mints++
+      const fields = new URLSearchParams(await request.text())
+      expect(fields.get("refresh_token")).toBe(selected.refresh)
+      expect(fields.get("org")).toBeNull()
+      expect(fields.get("scope")).toBe("kilo-api:organizations.read")
+      expect(fields.get("resource")).toBe("urn:kilo:service:kilo-api")
+      return scopedTokens({
+        scope: "kilo-api:organizations.read",
+        audience: "kilo-api",
+        sid: selected.sid,
+        org: interactive ? orgId : undefined,
+      })
+    }
+    const url = new URL(request.url)
+    expect(url.origin).toBe("http://localhost:3000")
+    expect(url.pathname).toBe(interactive ? `/api/organizations/${orgId}` : "/api/trpc/organizations.withMembers")
+    expect(url.searchParams.get("input")).toBe(interactive ? null : JSON.stringify({ organizationId: orgId }))
+    expect(request.method).toBe("GET")
+    expect(request.redirect).toBe("error")
+    expect(request.headers.get("authorization")).toStartWith("Bearer eyJ")
+    expect(request.headers.get("X-KILOCODE-ORGANIZATIONID")).toBeNull()
+    const organization = { id, name: "Fixture", settings, members: ["private"] }
+    return Response.json(interactive ? organization : { result: { data: organization } }, { status })
+  }))
+  const read = () => oauth.sessionSyncPolicy(grant, selected, signal, async () => {})
+  const scope = { organizationID: orgId, organizationName: "Fixture" }
+  expect(await read()).toEqual({ ...scope, denied: true })
+  settings = { localSessionSync: "allow" }
+  expect(await read()).toEqual({ ...scope, denied: false })
+  settings = {}
+  expect(await read()).toEqual({ ...scope, denied: false })
+  settings = { localSessionSync: false }
+  await expect(read()).rejects.toThrow("Invalid response from Kilo")
+  settings = { localSessionSync: "deny" }
+  id = randomUUID()
+  expect(await read()).toBeNull()
+  id = orgId
+  expect(mints).toBe(1)
+  for (const refusal of [401, 403]) {
+    const before = mints
+    status = refusal
+    expect(await read()).toBeNull()
+    expect(mints).toBe(before)
+    status = 200
+    expect(await read()).toEqual({ ...scope, denied: true })
+    expect(mints).toBe(before + 1)
+  }
+})
+
+test("policy read cannot reuse another scope, wrong org binding or an unconsented grant", async () => {
+  const silent = { ...grant, org: orgId }
+  for (const response of [
+    () => tokens(),
+    () => scopedTokens({ scope: "kilo-api:organizations.read", audience: "kilo-api", org: orgId }),
+    () => failure("invalid_scope", 400),
+  ]) {
+    const requests: string[] = []
+    const oauth = client("development", transport((request) => {
+      requests.push(request.url)
+      return response()
+    }))
+    await expect(oauth.sessionSyncPolicy(grant, silent, signal, async () => {})).rejects.toThrow()
+    expect(requests).toEqual([issuer + "/token"])
+  }
 })
 
 test("balance with an interactive org policy mints profile.read from the policy refresh without org", async () => {

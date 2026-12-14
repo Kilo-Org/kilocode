@@ -17,7 +17,7 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && (inputs.oidc_check &&
 # It also publishes the preview VS Code extension (`kilocode.kilo-code-v2`) to the VS Code Marketplace and Open VSX
 # as a pre-release. The id is separate from v1 (`kilocode.kilo-code`), so users can install both side by side. The
 # extension uses a plain `0.1.<run number>` version because the Marketplace does not accept semver pre-release
-# versions. The macOS executables are signed with the Kilo Developer ID (`sign-macos`) when the `release-v2`
+# versions. The macOS executables are signed with the Kilo Developer ID (`sign-macos`) when the `release-v2-macos`
 # environment holds APPLE_SIGNING_CERTIFICATE. Windows binary signing and SBOM evidence are deferred for the preview.
 #
 # npm trusted publishing (OIDC) must trust this workflow file for `@kilocode/cli`, each `@kilocode/cli-<target>`
@@ -264,14 +264,15 @@ jobs:
 
   # Signs the three macOS kilo2 executables inside the npm tarballs before anything tests, packages or publishes them,
   # then replaces the archive and records its digest and inventory. The signing certificate lives only in the
-  # `release-v2` environment, which accepts only the `v2` branch, so pull requests and forks never reach it. Without
-  # the certificate the job warns and keeps the unsigned build, whose CLI then uses the file credential store.
+  # `release-v2-macos` environment, which accepts only the `v2` branch and requires no manual approval, so pull requests
+  # and forks never reach it and a publish run needs only one approval on `release-v2`. Without the certificate the job
+  # warns and keeps the unsigned build, whose CLI then uses the file credential store.
   sign-macos:
     name: sign macOS CLI
     needs: build
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
     runs-on: blacksmith-6vcpu-macos-15
-    environment: release-v2
+    environment: release-v2-macos
     timeout-minutes: 20
     steps:
       - name: Checkout repository
@@ -301,7 +302,7 @@ jobs:
           KILO_VERSION: ${{ needs.build.outputs.version }}
         run: |
           if [ -z "$APPLE_SIGNING_CERTIFICATE" ]; then
-            echo "::warning::release-v2 has no APPLE_SIGNING_CERTIFICATE; the macOS executables stay unsigned."
+            echo "::warning::release-v2-macos has no APPLE_SIGNING_CERTIFICATE; the macOS executables stay unsigned."
             exit 0
           fi
           bash .github/release/import-certificate.sh
@@ -341,12 +342,22 @@ jobs:
 
   publish:
     name: publish to npm
+    # Wait for `package-vscode` so all three `release-v2` publish jobs enter the approval gate together and clear in
+    # one approval; a failed VSIX build still allows npm publishing.
     needs:
       - build
       - sign-macos
       - smoke
       - smoke-windows
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
+      - package-vscode
+    if: >-
+      ${{ !cancelled() &&
+      needs.build.result == 'success' &&
+      needs.sign-macos.result == 'success' &&
+      needs.smoke.result == 'success' &&
+      needs.smoke-windows.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/v2' }}
     runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 30
@@ -406,12 +417,22 @@ jobs:
   # Separate from the CLI publish, so a problem with one does not block the other. A rerun publishes only what is missing.
   publish-client:
     name: publish client packages to npm
+    # Wait for `package-vscode` so all three `release-v2` publish jobs enter the approval gate together and clear in
+    # one approval; a failed VSIX build still allows npm publishing.
     needs:
       - build
       - sign-macos
       - smoke
       - smoke-windows
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
+      - package-vscode
+    if: >-
+      ${{ !cancelled() &&
+      needs.build.result == 'success' &&
+      needs.sign-macos.result == 'success' &&
+      needs.smoke.result == 'success' &&
+      needs.smoke-windows.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/v2' }}
     runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 20
@@ -555,7 +576,7 @@ jobs:
       - smoke
       - smoke-windows
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 20
     concurrency:
@@ -634,7 +655,7 @@ jobs:
   oidc-check:
     name: check Marketplace trusted publishing
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 5
     permissions:

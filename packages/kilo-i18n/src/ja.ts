@@ -2,9 +2,14 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "セッションを Kilo Cloud と同期",
   "settings.aboutKiloCode.sessionSync.description":
     "会話をバックアップして、スマートフォンで確認したり、Cloud Agent で続きを進めたりできます。Remote コントロールを有効にすると、スマートフォンやブラウザーから実行中のデスクトップセッションを操作することもできます。",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "個人の設定",
   "settings.aboutKiloCode.sessionSync.off":
     "このデバイスの新しいセッションや変更は Kilo Cloud に同期されません。",
   "settings.aboutKiloCode.sessionSync.unavailable": "利用できません",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "「{{organization}}」では同期がオフになっています。所属組織では、ローカルセッションを Kilo Cloud と同期することは許可されていません。",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "所属組織では、ローカルセッションを Kilo Cloud と同期することは許可されていません。",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "詳細な使用統計については、",

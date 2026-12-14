@@ -41,7 +41,7 @@ import { FileIcon } from "./file-icon"
 import { Icon, type IconProps } from "./icon"
 import { IconButton } from "./icon-button"
 import { ImagePreview } from "./image-preview"
-import { Markdown } from "./markdown"
+import { Markdown, openMarkdownWebLink } from "./markdown"
 import { buildHighlightedTextSegments, type HighlightSegment } from "./message-highlight"
 import { ReasoningContent } from "./reasoning-content"
 import type { ReasoningDisplay } from "./reasoning-open"
@@ -390,10 +390,7 @@ function TextContent(props: {
       openValidated(file.path, file.line, file.column)
       return
     }
-    if (!props.open || !/^https?:\/\//i.test(href)) return
-    claim(event)
-    // Shift-click asks for the system browser even when the host routes links into the Integrated Browser.
-    props.open(href, event.shiftKey)
+    if (props.open) openMarkdownWebLink(event, props.open)
   }
   return (
     <Show when={text()}>

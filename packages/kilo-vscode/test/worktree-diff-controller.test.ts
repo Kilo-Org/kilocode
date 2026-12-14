@@ -18,6 +18,7 @@ type Opts = {
   git?: GitOps
   trees?: Record<string, { id: string; path: string; parentBranch: string; remote: string; diffBase?: string }>
   diffs?: (id: string, ctx: PanelContext) => DiffFile[]
+  revert?: () => Promise<{ ok: boolean; message: string }>
   watch?: typeof watchWorktreeDiff
   project?: () => string
 }
@@ -35,6 +36,7 @@ function make(opts: Opts = {}) {
       builds.push({ id, ctx })
       return {
         descriptor: { id, type: "workspace", group: "Git", capabilities: { revert: true, comments: true } },
+        revert: opts.revert,
         async fetch() {
           await opts.fetch?.(++fetches)
           return { diffs: opts.diffs?.(id, ctx) ?? [] }
@@ -86,6 +88,28 @@ function byType(items: unknown[], type: string) {
 }
 
 describe("WorktreeDiffController.setVisible", () => {
+  it("reports a completed revert to the review that started it after switching projects", async () => {
+    let project = "p"
+    const result = Promise.withResolvers<{ ok: boolean; message: string }>()
+    const { controller, posted } = make({ project: () => project, revert: () => result.promise })
+    try {
+      await controller.request("w1#branch")
+      const reverting = controller.revert("w1#branch", "review.ts")
+      project = "q"
+      await controller.request("w1#branch")
+      result.resolve({ ok: true, message: "Reverted" })
+      await reverting
+      expect(byType(posted, "agentManager.revertWorktreeFileResult").at(-1)).toMatchObject({
+        projectId: "p",
+        sessionId: "w1#branch",
+        file: "review.ts",
+        status: "success",
+      })
+    } finally {
+      controller.stop()
+    }
+  })
+
   it("invalidates only the current project/worktree and reloads a hidden cache on reveal", async () => {
     let project = "a"
     let fetches = 0

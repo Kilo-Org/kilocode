@@ -39,13 +39,14 @@ export function resolveGithubContext(opts: {
   start: number
   end: number
   patch?: string
+  selectedText?: string
 }): GithubContext | undefined {
   if (!opts.target || !opts.snapshot) return
   const mapped = side(opts.side)
   const allowed =
     !!opts.patch &&
     !!parsePatch(opts.patch, undefined, { side: mapped, start: opts.start, end: opts.end }) &&
-    canCommentOnPRLine(opts.snapshot, opts.file, mapped, opts.start, opts.end)
+    canCommentOnPRLine(opts.snapshot, opts.file, mapped, opts.start, opts.end, opts.selectedText)
   return {
     prNumber: opts.target.prNumber,
     prUrl: opts.target.prUrl,
@@ -73,7 +74,8 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
       file: comment.file,
       side: comment.side,
       start: comment.line,
-      end: comment.line,
+      end: endLine(comment),
+      selectedText: comment.selectedText,
       patch: diff?.patch,
     })
   }
@@ -100,7 +102,7 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
         path: comment.file,
         side: side(comment.side),
         startLine: comment.line,
-        endLine: comment.line,
+        endLine: endLine(comment),
         body: comment.comment,
       },
       opts.post,
@@ -110,6 +112,10 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
   }
 
   return { resolve, send }
+}
+
+function endLine(comment: ReviewComment) {
+  return comment.line + comment.selectedText.split("\n").length - 1
 }
 
 /**
