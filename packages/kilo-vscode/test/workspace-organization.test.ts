@@ -162,7 +162,7 @@ describe("watchWorkspaceOrganization", () => {
     watcher.dispose()
   })
 
-  test("notifies once when a legacy account is detected while signed out or inactive", async () => {
+  test("notifies once when a legacy account is detected while signed out", async () => {
     const state = memory()
     const reads: unknown[] = [
       {
@@ -171,6 +171,45 @@ describe("watchWorkspaceOrganization", () => {
         organizationID: null,
         server: "managed",
         uts: { state: "signed_out", version: null },
+      },
+      {
+        authenticated: false,
+        legacyAccount: true,
+        organizationID: null,
+        server: "managed",
+        uts: { state: "signed_out", version: null },
+      },
+    ]
+    let notices = 0
+    const fake = connection()
+    const watcher = watchWorkspaceOrganization({
+      state,
+      connection: fake.value as never,
+      status: async () => reads.shift(),
+      log: () => {},
+      onLegacyAccount: () => {
+        notices++
+      },
+    })
+    await state.wrote(WORKSPACE_ORGANIZATION_KEY)
+    expect(notices).toBe(1)
+
+    fake.emit({ type: "provider.updated", data: {} })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(notices).toBe(1)
+    watcher.dispose()
+  })
+
+  test("notifies once when a legacy account is first detected in an inactive UTS state", async () => {
+    const state = memory()
+    const reads: unknown[] = [
+      {
+        authenticated: false,
+        legacyAccount: true,
+        organizationID: null,
+        server: "managed",
+        uts: { state: "failed", reason: "inactive" },
       },
       {
         authenticated: false,
@@ -191,7 +230,8 @@ describe("watchWorkspaceOrganization", () => {
         notices++
       },
     })
-    await state.wrote(WORKSPACE_ORGANIZATION_KEY)
+    await Promise.resolve()
+    await Promise.resolve()
     expect(notices).toBe(1)
 
     fake.emit({ type: "provider.updated", data: {} })

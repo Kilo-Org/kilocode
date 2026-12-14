@@ -456,6 +456,25 @@ describe("profile sign-in cancellation", () => {
       expect(site.connectCalls()).toBe(1)
       expect(profile.auth()).toMatchObject({ status: "pending", attemptID: "attempt-1" })
     }))
+
+  it("clears an inactive managed grant on a legacy account and surfaces the guided reconnect offer", () =>
+    run(async (profile, site) => {
+      site.account.legacy = true
+      site.account.managed = { state: "failed", reason: "inactive" }
+      profile.refresh()
+      await flush()
+      expect(profile.data()).toBeNull()
+      expect(profile.status()).toBe("expired")
+      expect(profile.offer()).toBeUndefined()
+
+      profile.login()
+      await flush()
+      expect(site.logoutCalls()).toBe(1)
+      expect(site.connectCalls()).toBe(0)
+      expect(profile.auth().status).toBe("idle")
+      expect(profile.status()).toBe("reconnect")
+      expect(profile.offer()).toBeDefined()
+    }))
 })
 
 function missingAttempt(attemptID: string) {

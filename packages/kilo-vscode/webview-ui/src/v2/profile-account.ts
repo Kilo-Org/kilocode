@@ -251,6 +251,32 @@ export function accountAction(
   return held ? "clear" : "hold"
 }
 
+export function eligible(status: KiloGatewayRpc.AuthStatus | undefined) {
+  if (status?.legacyAccount !== true) return false
+  const managed = status.uts
+  if (managed?.state === "signed_out") return managed.version === null
+  if (managed?.state !== "failed") return false
+  switch (managed.reason) {
+    case "account_mismatch":
+    case "cancelled":
+    case "denied":
+    case "expired":
+    case "rate_limited":
+      return true
+    default:
+      return false
+  }
+}
+
+export function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
+  const managed = status?.uts
+  return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
+}
+
+export function managedInactive(status: KiloGatewayRpc.AuthStatus | undefined) {
+  return status?.uts?.state === "failed" && status.uts.reason === "inactive"
+}
+
 function managedAction(
   managed: ManagedStatus,
   shown: { profile: { accountVersion?: string }; cleanupPending?: boolean } | null,
