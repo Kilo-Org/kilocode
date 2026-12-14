@@ -2,8 +2,15 @@ import { AccountContextError } from "../permission/account-context-wire"
 import { loginFlow, openAccountBrowser } from "./browser"
 import { z } from "zod"
 import { AccountError } from "./uts"
-import { enroll, localAccount, revokeAccount, selectPolicyOrganization, verifyOrganizationSelection } from "./local"
-import { readAccountStatus } from "./status"
+import {
+  enroll,
+  localAccount,
+  localAccountVersion,
+  revokeAccount,
+  selectPolicyOrganization,
+  verifyOrganizationSelection,
+} from "./local"
+import { runAccountStatus } from "./status"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -53,6 +60,9 @@ export async function runAccount(args: string[], binary: string): Promise<number
       console.log(org ? "Selected Kilo organization " + org : "Selected Kilo personal account")
       return 0
     }
+    if (action === "status") {
+      return await runAccountStatus({ run: localAccount, readVersion: localAccountVersion, binary, signal })
+    }
     return await localAccount(async (store, oauth) => {
       if (action === "logout") {
         const result = await revokeAccount(store, oauth, signal)
@@ -91,22 +101,8 @@ export async function runAccount(args: string[], binary: string): Promise<number
           "Kilo sign-out is pending; run " + binary + " account logout again",
           "revocation_pending",
         )
-      const active = record?.phase === "active" ? record : undefined
-      if (!active) throw new AccountError("Not signed in to the Kilo personal account")
-      const grant = active.grant
-      if (action === "status") {
-        console.log(
-          await readAccountStatus({
-            grant,
-            selectedOrg: active.policy?.org,
-            binary,
-            checkActive: oauth.status,
-            readContext: oauth.organizations,
-            signal,
-          }),
-        )
-        return 0
-      }
+      const grant = record?.phase === "active" ? record.grant : undefined
+      if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
       const payload = JSON.stringify((await oauth.profile(grant, signal)).profile)
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
