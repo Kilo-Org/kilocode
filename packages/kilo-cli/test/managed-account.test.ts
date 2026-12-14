@@ -415,6 +415,106 @@ function setup(log: string[] = []) {
   return { store, fake, account }
 }
 
+test.each([
+  { personal: true, selected: true, consent: false, applied: true },
+  { personal: false, selected: false, consent: false, applied: true },
+  { personal: true, selected: false, consent: false, applied: false },
+  { personal: false, selected: true, consent: true, applied: false },
+  { personal: true, selected: true, consent: false, denied: true, applied: false },
+  { personal: true, selected: true, consent: false, unavailable: true, applied: false },
+])(
+  "managed login adopts only silent organization defaults: %o",
+  async ({ personal, selected, consent, denied, unavailable, applied }) => {
+    const { store, fake } = setup()
+    const org = fake.client.contextOrg
+    const account = createManagedAccount(
+      localTo(store, {
+        ...fake.oauth,
+        policy: denied
+          ? async () => {
+              throw new AccountError("Policy denied")
+            }
+          : undefined,
+        async organizations(grant, signal) {
+          if (unavailable) throw new AccountError("Context unavailable")
+          const context = await fake.oauth.organizations!(grant, signal)
+          if (context.state.status !== "available" || !context.profile) throw new Error("Missing fixture context")
+          return {
+            ...context,
+            state: { ...context.state, hasPersonalAccount: personal },
+            profile: {
+              ...context.profile,
+              hasPersonalAccount: personal,
+              selectedOrganizationId: selected ? org : "stale",
+            },
+          }
+        },
+        async silentPolicy(id, grant) {
+          return consent ? undefined : { ...grant, org: id }
+        },
+      }),
+    )
+    const authorization = await account.authorize("device", signal)
+    fake.gates[0]!.resolve()
+    await authorization.complete()
+    if (store.record?.phase !== "active") throw new Error("Expected active account")
+    expect(store.record.policy?.org).toBe(applied ? org : undefined)
+    expect((await account.statusSnapshot(signal)).organizationID).toBe(applied ? org : null)
+    expect(fake.issuedPolicies).toHaveLength(0)
+  },
+)
+
+test("confirmed reconnect honors the locked organization over a different profile selection", async () => {
+  const { store, fake } = setup()
+  const locked = randomUUID()
+  const selected = fake.client.contextOrg
+  const mints: string[] = []
+  const account = createManagedAccount(
+    localTo(store, {
+      ...fake.oauth,
+      policy: undefined,
+      async organizations(grant, signal) {
+        const context = await fake.oauth.organizations!(grant, signal)
+        if (context.state.status !== "available" || !context.profile) throw new Error("Missing fixture context")
+        return {
+          ...context,
+          state: {
+            ...context.state,
+            organizations: [...context.state.organizations, { id: locked, managed: true }],
+            lockedOrganizationId: locked,
+            lockedOrganization: { name: "Required", status: "available" },
+          },
+          profile: { ...context.profile, selectedOrganizationId: selected },
+        }
+      },
+      async silentPolicy(org, grant) {
+        mints.push(org)
+        return { ...grant, org }
+      },
+    }),
+  )
+  const auth = await account.reconnect({ flow: "device" }, signal)
+  fake.gates[0]!.resolve()
+  await auth.complete()
+  expect(mints).toEqual([])
+  await auth.confirm!()
+  expect(mints).toEqual([locked])
+  expect((await account.statusSnapshot(signal)).organizationID).toBe(locked)
+})
+
+test("unexpected organization lookup errors abort publication and revoke the new grant", async () => {
+  const { account, fake, store } = setup()
+  fake.oauth.silentPolicy = async () => undefined
+  fake.oauth.organizations = async () => {
+    throw new TypeError("Unexpected profile shape")
+  }
+  const auth = await account.authorize("device", signal)
+  fake.gates[0]!.resolve()
+  await expect(auth.complete()).rejects.toMatchObject({ reason: "unavailable" })
+  expect(store.record).toBeUndefined()
+  expect(fake.revoked).toEqual([fake.grants[0]!.refresh])
+})
+
 test("device authorization persists the acquired grant before the profile wait, then publishes it", async () => {
   const { store, fake, account } = setup()
   const entered = fake.holdProfile()
