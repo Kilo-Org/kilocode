@@ -79,9 +79,10 @@ function createStoredReview(key: string, storage: Storage | undefined, evict: ()
       users++
       return () => {
         if (--users) return
-        composer.reset()
         flush()
-        if (!writeError()) evict()
+        if (writeError() !== undefined) return
+        composer.reset()
+        evict()
       }
     },
     /** Keep the revision a pending review was written against. */

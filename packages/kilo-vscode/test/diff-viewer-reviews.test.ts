@@ -57,7 +57,7 @@ describe("standalone diff reviews", () => {
     expect(storage.length).toBe(0)
   })
 
-  it("keeps the only copy in memory when storage is full and retries on the next change", () => {
+  it("keeps the draft and its diff revision when storage is full and releases the revision after a successful retry", () => {
     let full = true
     const storage = new Storage()
     const write = storage.setItem
@@ -69,16 +69,20 @@ describe("standalone diff reviews", () => {
     })
     const sources = createReviewSources(undefined, storage)
     const view = createRoot((close) => ({ close, source: sources.mount("full") }))
-    view.source.composer.draft = { ...draft }
+    const revision = { file: draft.file, before: "removed lines", after: "", additions: 0, deletions: 1 }
+    view.source.diffs([revision])
+    view.source.composer.draft = { ...draft, line: 1, endLine: 1, selectedText: revision.before }
     view.close()
     expect(sources.get("full")?.writeError()).toBe("Quota exceeded")
     const next = createRoot((close) => ({ close, source: sources.mount("full") }))
     expect(next.source.composer.draft?.text).toBe(draft.text)
+    expect(next.source.diffs([])).toEqual([revision])
     full = false
     next.source.composer.changed()
     expect(next.source.writeError()).toBeUndefined()
     next.close()
     expect(sources.get("full")).toBeUndefined()
+    expect(next.source.diffs([])).toEqual([])
     expect(sources.mount("full").composer.draft?.text).toBe(draft.text)
   })
 
