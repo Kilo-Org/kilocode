@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import {
   isTargetFresh,
+  pruneRetired,
   snapshotDirectories,
   stampFiles,
   stampOutputs,
@@ -116,20 +117,29 @@ describe("incremental build helpers", () => {
       ])
       const webview = await import(entry)
       const now = Date.now()
-      const hour = 60 * 60 * 1000
+      const day = 24 * 60 * 60 * 1000
       const second = await syncOutputFiles(dist, first, [outputFile(entry, "v2")], now)
-      const third = await syncOutputFiles(dist, second, [outputFile(entry, "v3")], now + 23 * hour)
+      expect(existsSync(`${tab}.map`)).toBe(false)
+      const third = await syncOutputFiles(dist, second, [outputFile(entry, "v3")], now + 3 * day)
       expect((await webview.open()).title).toBe("fish")
       expect(await readFile(asset, "utf8")).toBe("font")
-      expect(existsSync(`${tab}.map`)).toBe(false)
       expect(Object.keys(third.outputs)).toEqual(["agent-manager.js"])
 
       // Reverting a change may bring a retired file back into the current build.
-      const fourth = await syncOutputFiles(dist, third, [outputFile(entry, "v4"), font], now + 24 * hour)
+      const fourth = await syncOutputFiles(dist, third, [outputFile(entry, "v4"), font], now + 7 * day)
       expect(existsSync(tab)).toBe(false)
       expect(existsSync(shared)).toBe(false)
       expect(existsSync(asset)).toBe(true)
+      expect(fourth.outputs["assets/font-OLD.woff"]).toBeDefined()
       expect(fourth.retired).toEqual({})
+
+      const fifth = await syncOutputFiles(dist, fourth, [outputFile(entry, "v5")], now + 8 * day)
+      expect(fifth.retired["assets/font-OLD.woff"]).toBe(now + 15 * day)
+      expect(await pruneRetired(dist, fifth.retired, now + 14 * day)).toBe(false)
+      expect(existsSync(asset)).toBe(true)
+      expect(await pruneRetired(dist, fifth.retired, now + 15 * day)).toBe(true)
+      expect(existsSync(asset)).toBe(false)
+      expect(fifth.retired).toEqual({})
     } finally {
       await rm(dist, { recursive: true, force: true })
     }

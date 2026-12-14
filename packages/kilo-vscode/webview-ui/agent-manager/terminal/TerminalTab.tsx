@@ -165,6 +165,7 @@ export const TerminalTab: Component<Props> = (props) => {
     else {
       void loadGhostty().then(attach, (error: unknown) => {
         if (closed) return
+        msgSub()
         log("Failed to load libghostty WASM", error)
         setLoadFailed(true)
       })

@@ -149,8 +149,16 @@ export function collectRelativeFiles(rootDir: string, prefix = ""): string[] {
 }
 
 // Open webviews keep their entry module across rebuilds. A first dynamic import can still need
-// the old chunk, its shared imports and assets long after a newer entry was written.
-const retention = 24 * 60 * 60 * 1000
+// the old chunk, its shared imports and assets after a weekend away from a dev window.
+const retention = 7 * 24 * 60 * 60 * 1000
+
+/** Drop expired files even on a no-op build. Return whether the saved state needs updating. */
+export async function pruneRetired(dist: string, retired: Record<string, number>, now = Date.now()) {
+  const expired = Object.keys(retired).filter((rel) => retired[rel]! <= now)
+  await Promise.all(expired.map((rel) => rm(path.join(dist, rel), { force: true })))
+  for (const rel of expired) delete retired[rel]
+  return expired.length > 0
+}
 
 export async function syncOutputFiles(
   dist: string,
@@ -175,7 +183,8 @@ export async function syncOutputFiles(
       mkdir(path.dirname(file.path), { recursive: true }).then(async () => {
         await writeFile(file.path, file.contents)
         const stamp = statFile(file.path)
-        if (stamp) outputs[rel] = [stamp[0], stamp[1], stamp[2], stamp[3], hash]
+        if (!stamp) throw new Error(`Could not stat written webview output: ${file.path}`)
+        outputs[rel] = [stamp[0], stamp[1], stamp[2], stamp[3], hash]
       }),
     )
   }
@@ -187,13 +196,7 @@ export async function syncOutputFiles(
     retired[rel] = runtime && !rel.endsWith(".map") ? now + retention : now
   }
 
-  await Promise.all(
-    Object.entries(retired).map(async ([rel, expiry]) => {
-      if (expiry > now) return
-      await rm(path.join(dist, rel), { force: true })
-      delete retired[rel]
-    }),
-  )
+  await pruneRetired(dist, retired, now)
   return { outputs, retired }
 }
 

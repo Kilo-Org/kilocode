@@ -12,6 +12,7 @@ import {
   isTargetFresh,
   listDirFiles,
   markStateDirReady,
+  pruneRetired,
   readTargetState,
   snapshotDirectories,
   stampFiles,
@@ -89,7 +90,10 @@ export async function buildExtension(options: BuildOptions = {}) {
     task: (previous: TargetState | undefined) => Promise<{ state: TargetState; inputs?: string[] }>,
   ) => {
     const previous = incremental ? readTargetState(stateDir, name) : undefined
-    if (incremental && isTargetFresh(previous, dist)) return
+    if (previous && isTargetFresh(previous, dist)) {
+      if (previous.retired && (await pruneRetired(dist, previous.retired))) updated.push([name, previous])
+      return
+    }
     rebuilt.push(name)
     const result = await task(previous)
     updated.push([name, result.state])
