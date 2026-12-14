@@ -3,6 +3,7 @@ import { loginFlow, openAccountBrowser } from "./browser"
 import { z } from "zod"
 import { AccountError } from "./uts"
 import { enroll, localAccount, revokeAccount, selectPolicyOrganization, verifyOrganizationSelection } from "./local"
+import { readAccountStatus } from "./status"
 
 export async function runAccount(args: string[], binary: string): Promise<number> {
   const [command, action, option, ...rest] = args
@@ -90,12 +91,20 @@ export async function runAccount(args: string[], binary: string): Promise<number
           "Kilo sign-out is pending; run " + binary + " account logout again",
           "revocation_pending",
         )
-      const grant = record?.phase === "active" ? record.grant : undefined
-      if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
+      const active = record?.phase === "active" ? record : undefined
+      if (!active) throw new AccountError("Not signed in to the Kilo personal account")
+      const grant = active.grant
       if (action === "status") {
-        if (!(await oauth.status(grant, signal)))
-          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
-        console.log("Signed in to the Kilo personal account")
+        console.log(
+          await readAccountStatus({
+            grant,
+            selectedOrg: active.policy?.org,
+            binary,
+            checkActive: oauth.status,
+            readContext: oauth.organizations,
+            signal,
+          }),
+        )
         return 0
       }
       const payload = JSON.stringify((await oauth.profile(grant, signal)).profile)

@@ -434,6 +434,53 @@ linux("account personal refuses extra arguments", async () => {
   expect(rejected.stderr).toContain("Usage:")
 })
 
+linux("account status reports the selected organization and returns to Personal after switching back", async () => {
+  const dir = home("kilo-cli-status-org-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+
+  const initial = await run(dir, ["account", "status"])
+  expect(initial.exit).toBe(0)
+  expect(initial.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
+
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh =
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+
+  const selected = await run(dir, ["account", "status"])
+  expect(selected.exit).toBe(0)
+  expect(selected.stdout.trim()).toBe(`Signed in to Kilo\nSelected organization: Synthetic Org (${org})`)
+  expect(selected.stdout).not.toContain("personal account")
+
+  expect((await run(dir, ["account", "personal"])).exit).toBe(0)
+  const restored = await run(dir, ["account", "status"])
+  expect(restored.exit).toBe(0)
+  expect(restored.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
+
+  try {
+    personalDisabled = true
+    const orgOnly = await run(dir, ["account", "status"])
+    expect(orgOnly.exit).toBe(0)
+    expect(orgOnly.stdout.trim()).toBe(
+      "Signed in to Kilo\nSelected organization: none (personal account disabled; run `kilo account select-organization <id>`)",
+    )
+  } finally {
+    personalDisabled = false
+  }
+}, 120_000)
+
 async function prepareOrganizationDevice(dir: string) {
   expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
   const storeDir = join(dir, "data", "kilo-uts")
@@ -615,6 +662,7 @@ linux(
     expect(login.stderr).not.toContain("Approve the Kilo account")
     const status = await run(dir, ["account", "status"])
     expect(status.exit).toBe(0)
+    expect(status.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
     const profile = await run(dir, ["account", "profile"])
     expect(profile.exit).toBe(0)
     expect(JSON.parse(profile.stdout).email).toContain("@example.invalid")
