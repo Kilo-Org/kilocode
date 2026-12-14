@@ -103,8 +103,10 @@ export function createReviewController(props: Props) {
     props.preserveScroll(() => {
       const current = props.source.comments()
       const original = composer.edit?.comment
-      if (original?.id === id && !current.some((item) => item.id === id))
-        props.source.setComments([...current, { ...original, comment: text }])
+      // Older records may contain only an edit, with no saved comment. Recover
+      // that text as a new local comment only when the user explicitly saves.
+      if (original?.id === id && !current.some((comment) => comment.id === id))
+        props.source.setComments([...current, { ...original, id: crypto.randomUUID(), comment: text }])
       else
         props.source.setComments(
           current.map((comment) => (comment.id === id ? { ...comment, comment: text } : comment)),
@@ -123,7 +125,7 @@ export function createReviewController(props: Props) {
   }
 
   const setEditState = (id: string | null) => {
-    if (id && editing()) return
+    if (id && (editing() || props.source.sending())) return
     const comment = props.source.comments().find((item) => item.id === id)
     props.preserveScroll(() => {
       composer.edit = comment
@@ -133,15 +135,18 @@ export function createReviewController(props: Props) {
     if (id === null) props.focus()
   }
 
-  const saved = createMemo(() =>
-    props.source.comments().map(
-      (comment): AnnotationMeta => ({
-        type: "comment",
-        comment,
-        file: comment.file,
-        side: comment.side,
-        line: comment.line,
-      }),
+  // Saved annotation buttons are native DOM; rebuild them when their disabled state changes.
+  const saved = createMemo(
+    on([props.source.comments, editing, props.source.sending], ([comments]) =>
+      comments.map(
+        (comment): AnnotationMeta => ({
+          type: "comment",
+          comment,
+          file: comment.file,
+          side: comment.side,
+          line: comment.line,
+        }),
+      ),
     ),
   )
   const annotations = createMemo(() => {
@@ -160,6 +165,7 @@ export function createReviewController(props: Props) {
       track: lifecycle.track,
       diffs: props.diffs(),
       editing: editing(),
+      sending: props.source.sending(),
       setEditing: setEditState,
       addComment,
       sendComment,
@@ -191,13 +197,12 @@ export function createReviewController(props: Props) {
 
   const sendAllToChat = () => {
     const comments = props.source.comments()
-    if (comments.length === 0) return
+    if (comments.length === 0 || editing() || props.source.sending()) return
     if (!sendReviewComments(comments, props.activeTerminalId())) return
     props.preserveScroll(() => props.source.setComments([]))
     props.onSendAll?.()
   }
 
-  const [sendAllPending, setSendAllPending] = createSignal(false)
   const [sendAllError, setSendAllError] = createSignal<string>()
 
   const githubComments = () => {
@@ -213,11 +218,12 @@ export function createReviewController(props: Props) {
 
   const sendAllToGithub = async () => {
     const github = props.commentsGithub
-    if (sendAllPending()) return
+    if (props.source.sending() || editing()) return
     const pending = githubComments()
     if (pending.length === 0) return
+    const release = props.source.hold()
+    props.source.setSending(true)
     props.onSendClick?.()
-    setSendAllPending(true)
     setSendAllError(undefined)
     const { posted, failure } = await postAllGithub(pending, github)
     if (posted.length > 0) {
@@ -226,7 +232,8 @@ export function createReviewController(props: Props) {
         props.source.setComments(props.source.comments().filter((comment) => sent.get(comment.id) !== comment.comment)),
       )
     }
-    setSendAllPending(false)
+    props.source.setSending(false)
+    release()
     if (failure !== undefined || posted.length < pending.length) {
       setSendAllError(
         props.label("agentManager.review.sendAllToGithubFailed", {
@@ -259,7 +266,7 @@ export function createReviewController(props: Props) {
     sendAllClick,
     sendAllGithubCount,
     sendAllGithubAvailable,
-    sendAllPending,
+    sendAllPending: props.source.sending,
     sendAllError,
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { canCommentOnPRLine, createPRDiffs } from "../webview-ui/diff-viewer/pr-diff"
+import { createCommentsGithub } from "../webview-ui/diff-viewer/comments-github"
 import type { PRDiffSnapshot } from "../src/shared/pr-comment-actions"
 
 const patch = ["@@ -1,3 +1,4 @@", " one", "-two", "+updated", "+another", " three", ""].join("\n")
@@ -42,6 +43,29 @@ describe("PR diff adapter", () => {
   it("only lets a retained draft publish when its selected text still matches the PR range", () => {
     expect(canCommentOnPRLine(snapshot, "src/file.ts", "RIGHT", 2, 3, "updated\nanother")).toBe(true)
     expect(canCommentOnPRLine(snapshot, "src/file.ts", "RIGHT", 2, 3, "old\nanother")).toBe(false)
+  })
+
+  it("checks the original multiline selection again before posting a saved comment", async () => {
+    const github = createCommentsGithub({
+      target: () => ({ worktreeId: "local", prUrl: "https://github.com/example/repo/pull/1", prNumber: 1 }),
+      snapshot: () => snapshot,
+      diffs: () => createPRDiffs(snapshot),
+      post: () => {
+        throw new Error("A changed range must not be posted")
+      },
+    })
+    const comment = {
+      id: "c",
+      file: "src/file.ts",
+      side: "additions",
+      line: 2,
+      comment: "why?",
+      selectedText: "updated\nanother",
+    } as const
+    expect(github.resolve(comment)?.closed).toBe(false)
+    const changed = { ...comment, selectedText: "updated\nreplaced" }
+    expect(github.resolve(changed)?.closed).toBe(true)
+    expect(await github.send(changed)).toEqual({ success: false })
   })
 
   it("accepts a line when GitHub rewrites a control-character escape in its patch", () => {

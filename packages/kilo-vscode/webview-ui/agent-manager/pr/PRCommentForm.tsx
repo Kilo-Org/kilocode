@@ -20,6 +20,7 @@ interface Draft {
   open: boolean
   pending?: string
   error?: string
+  unsaved?: boolean
   preview?: boolean
   destination?: "local" | "github"
   sent?: "reply" | "create" | "edit" | "delete" | "line" | "review"
@@ -30,6 +31,8 @@ type Props = {
   projectId?: string
   worktreeId: string
   inline?: boolean
+  /** Keep this draft's owner alive until an asynchronous submission settles. */
+  hold?: () => () => void
 } & (
   | (PRTarget & { action: "reply"; threadId: string; draftKey: string })
   | { action: "create"; prNumber: number; prUrl: string }
@@ -134,10 +137,10 @@ function namedDraft(props: Exclude<Props, { action: "diff" | "line" }>): FormDra
       return drafts[key] ?? initial
     },
     patch: (value) => {
-      setDrafts(key, (prev) => ({ ...(prev ?? initial), ...value }))
-      if (!storedKey) return
-      if (edit && value.open === false) writePRDraft(storedKey, null)
-      else if (value.body !== undefined) writePRDraft(storedKey, edit ? value.body : value.body || null)
+      const body = edit && value.open === false ? null : value.body
+      const persisted =
+        storedKey && body !== undefined ? { unsaved: !writePRDraft(storedKey, edit ? body : body || null) } : undefined
+      setDrafts(key, (prev) => ({ ...(prev ?? initial), ...value, ...persisted }))
     },
   }
 }
@@ -272,14 +275,14 @@ export function PRCommentForm(props: Props) {
     }
     const id = draft()
     const success = props.onGithubSuccess
+    const release = props.hold?.()
     patch({ pending: requestId, error: undefined, sent: undefined })
     reviewRequest(message, vscode.postMessage, (result) => {
       if (result.success) {
         patch({ body: "", open: false, preview: false, pending: undefined, sent: "line" }, id)
         success()
-        return
-      }
-      patch({ pending: undefined, error: result.error || t("common.requestFailed") }, id)
+      } else patch({ pending: undefined, error: result.error || t("common.requestFailed") }, id)
+      release?.()
     })
   }
 
@@ -334,6 +337,7 @@ export function PRCommentForm(props: Props) {
       }
     })()
     const success = props.action === "line" || props.action === "review" ? props.onSuccess : undefined
+    const release = props.hold?.()
     patch({ pending: requestId, error: undefined, sent: undefined })
     reviewRequest(message, vscode.postMessage, (result) => {
       patch(
@@ -350,6 +354,7 @@ export function PRCommentForm(props: Props) {
         id,
       )
       if (result.success) success?.()
+      release?.()
     })
   }
 
@@ -706,6 +711,11 @@ export function PRCommentForm(props: Props) {
       <Show when={props.inline && props.action === "line" && props.closed}>
         <div class="am-pr-comment-error" role="status">
           {t("diffViewer.comment.unavailable")}
+        </div>
+      </Show>
+      <Show when={state().unsaved}>
+        <div class="am-pr-comment-error" role="alert">
+          {t("settings.saveBar.unsavedChanges")}
         </div>
       </Show>
       <Show when={(!compact() || expanded()) && state().error}>

@@ -254,6 +254,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
               githubCount={sendAllGithubCount()}
               githubNumber={sendAllGithubAvailable() ? props.prTarget?.prNumber : undefined}
               pending={sendAllPending()}
+              editing={!!props.source.composer.edit}
               onSendChat={sendAllClick}
               onSendGithub={sendAllToGithub}
               keybind={sendAllKeybind()}
@@ -269,6 +270,10 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
         </div>
       </div>
       <DiffViewerNotice text={props.prError} role="alert" />
+      <DiffViewerNotice
+        text={props.source.writeError() && `${t("settings.saveBar.unsavedChanges")}: ${props.source.writeError()}`}
+        role="alert"
+      />
 
       {/* Body: file tree + diff viewer */}
       <div class="am-review-body">

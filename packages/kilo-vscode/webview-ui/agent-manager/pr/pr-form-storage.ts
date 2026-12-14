@@ -41,14 +41,16 @@ export function writePRDraft(key: string, value: string | null) {
   try {
     if (value === null) localStorage.removeItem(key)
     else localStorage.setItem(key, value)
+    return true
   } catch (error) {
     console.warn("[Kilo] Could not persist PR comment draft", error)
+    return false
   }
 }
 
 export function restoreLineDraft(key: string): PRLineDraft | undefined {
   const raw = readPRDraft(key)
-  if (!raw) return
+  if (raw === null) return
   try {
     const draft: PRLineDraft = JSON.parse(raw)
     if (
@@ -66,4 +68,5 @@ export function restoreLineDraft(key: string): PRLineDraft | undefined {
   } catch (error) {
     console.warn("[Kilo] Could not read PR line draft", error)
   }
+  writePRDraft(key, null)
 }

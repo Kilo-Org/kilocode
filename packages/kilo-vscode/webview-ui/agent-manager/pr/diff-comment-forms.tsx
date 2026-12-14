@@ -13,6 +13,7 @@ interface Options {
   snapshot: Accessor<PRDiffSnapshot | undefined>
   diffs: Accessor<WorktreeFileDiff[]>
   worktree: Accessor<string>
+  hold: () => () => void
   /** Gate GitHub publication, for example when only a local diff source is shown. */
   canPublish?: Accessor<boolean>
 }
@@ -52,6 +53,7 @@ export function createDiffCommentForms(opts: Options) {
             inline
             action="diff"
             annotation={meta}
+            hold={opts.hold}
             worktreeId={opts.worktree()}
             projectId={opts.target()?.projectId}
             file={meta.file}

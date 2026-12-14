@@ -24,6 +24,7 @@ export function createReviewSurface(
     snapshot: () => props.prSnapshot,
     canPublish: () => props.canPublish !== false,
     diffs,
+    hold: props.source.hold,
     worktree: () => props.worktreeId ?? props.sessionId ?? "diff",
   })
   const view = createReviewView(props, root, diffs, forms)

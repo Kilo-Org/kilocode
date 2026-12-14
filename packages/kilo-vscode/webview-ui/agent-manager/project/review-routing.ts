@@ -62,7 +62,8 @@ export function routeReview(
     case "agentManager.applyWorktreeDiffResult":
       return dispatch(msg, handlers.apply)
     case "agentManager.revertWorktreeFileResult":
-      return dispatch(msg, handlers.revert)
+      handlers.revert(msg)
+      return "handled"
     default:
       return "unhandled"
   }

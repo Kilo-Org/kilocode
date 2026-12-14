@@ -393,12 +393,24 @@ describe("buildFileAnnotations composer metadata", () => {
       [diff("a.ts", "", "a")],
       [diff("a.ts", "", "a\nreplacement")],
       [{ ...original, summarized: true }],
+      [{ ...original, kind: "image" as const }],
     ]) {
       expect(locateAnnotations([draft], files).outside[0]).toBe(draft)
     }
     const restored = locateAnnotations([draft], [original])
     expect(restored.outside).toEqual([])
     expect(restored.inline.get("a.ts")?.[0]?.metadata).toBe(draft)
+  })
+
+  it("uses the saved selection on the deletion side for comments and edits", () => {
+    const saved = comment({ file: "a.ts", line: 1, side: "deletions", selectedText: "old\nline" })
+    const meta: AnnotationMeta = { type: "comment", file: saved.file, side: saved.side, line: 1, comment: saved }
+    for (const annotation of [meta, { ...meta, editing: true, text: "work in progress" }]) {
+      expect(locateAnnotations([annotation], [diff("a.ts", "old\nline", "replacement")]).outside).toEqual([])
+      expect(locateAnnotations([annotation], [diff("a.ts", "changed\nline", "old\nline")]).outside).toEqual([
+        annotation,
+      ])
+    }
   })
 
   it("preserves unfinished draft text when an annotation is rebuilt", () => {

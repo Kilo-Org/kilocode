@@ -69,31 +69,41 @@ describe("project review routing", () => {
     })
   })
 
-  it.each(Object.entries(messages))("routes %s by applied state throughout a project switch", (route, msg) => {
+  it("settles reverts for the originating project even after switching away", () => {
     const result = recorder()
-    const active = "b"
-    let applied: string | undefined
-    const current = () => applied
-    const previous = { ...msg, projectId: "a" }
-    const next = { ...msg, projectId: active }
-
-    expect(routeReview(next, current, result.handlers)).toBe("stale")
-    applied = "a"
-    expect(routeReview(next, current, result.handlers)).toBe("stale")
-    expect(result.calls).toEqual([])
-    expect(routeReview(previous, current, result.handlers)).toBe("handled")
-    expect(result.calls).toEqual([{ route, msg: previous }])
-    expect(result.calls.at(0)?.msg).toBe(previous)
-
-    applied = active
-    expect(routeReview(next, current, result.handlers)).toBe("handled")
-    expect(routeReview(previous, current, result.handlers)).toBe("stale")
-    expect(result.calls).toEqual([
-      { route, msg: previous },
-      { route, msg: next },
-    ])
-    expect(result.calls.at(1)?.msg).toBe(next)
+    const msg = { ...messages.revert, projectId: "a" }
+    expect(routeReview(msg, () => "b", result.handlers)).toBe("handled")
+    expect(result.calls).toEqual([{ route: "revert", msg }])
   })
+
+  it.each(Object.entries(messages).filter(([route]) => route !== "revert"))(
+    "routes %s by applied state throughout a project switch",
+    (route, msg) => {
+      const result = recorder()
+      const active = "b"
+      let applied: string | undefined
+      const current = () => applied
+      const previous = { ...msg, projectId: "a" }
+      const next = { ...msg, projectId: active }
+
+      expect(routeReview(next, current, result.handlers)).toBe("stale")
+      applied = "a"
+      expect(routeReview(next, current, result.handlers)).toBe("stale")
+      expect(result.calls).toEqual([])
+      expect(routeReview(previous, current, result.handlers)).toBe("handled")
+      expect(result.calls).toEqual([{ route, msg: previous }])
+      expect(result.calls.at(0)?.msg).toBe(previous)
+
+      applied = active
+      expect(routeReview(next, current, result.handlers)).toBe("handled")
+      expect(routeReview(previous, current, result.handlers)).toBe("stale")
+      expect(result.calls).toEqual([
+        { route, msg: previous },
+        { route, msg: next },
+      ])
+      expect(result.calls.at(1)?.msg).toBe(next)
+    },
+  )
 
   it.each([undefined, "a"])("keeps legacy unqualified messages with applied project %j", (project) => {
     for (const [route, msg] of Object.entries(messages)) {

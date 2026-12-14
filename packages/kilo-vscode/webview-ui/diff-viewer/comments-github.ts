@@ -74,7 +74,8 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
       file: comment.file,
       side: comment.side,
       start: comment.line,
-      end: comment.line,
+      end: endLine(comment),
+      selectedText: comment.selectedText,
       patch: diff?.patch,
     })
   }
@@ -101,7 +102,7 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
         path: comment.file,
         side: side(comment.side),
         startLine: comment.line,
-        endLine: comment.line,
+        endLine: endLine(comment),
         body: comment.comment,
       },
       opts.post,
@@ -111,6 +112,10 @@ export function createCommentsGithub(opts: Options): CommentsGithub {
   }
 
   return { resolve, send }
+}
+
+function endLine(comment: ReviewComment) {
+  return comment.line + comment.selectedText.split("\n").length - 1
 }
 
 /**

@@ -13,18 +13,24 @@ import { prDraftKey, restoreLineDraft, writePRDraft, type PRLineDraft } from "./
 import { reviewRequest } from "./pr-review-request"
 import { canCommentOnPRLine } from "../../diff-viewer/pr-diff"
 
-type State = { snapshot?: PRDiffSnapshot; pending?: boolean; error?: string; file?: string; anchor?: PRLineDraft }
+type State = {
+  snapshot?: PRDiffSnapshot
+  pending?: boolean
+  submitting?: boolean
+  unsaved?: boolean
+  error?: string
+  file?: string
+  anchor?: PRLineDraft
+}
 const MAX_ROUTES = 4
 const [states, setStates] = createSignal(new Map<string, State>())
 const virtualized = typeof Document !== "undefined" && typeof globalThis.innerHeight === "number"
 
 function trim(next: Map<string, State>, active: string) {
   if (next.size <= MAX_ROUTES) return
-  const cached = [...next].filter(([id, value]) => id !== active && !value.pending && (!value.anchor || value.snapshot))
-  for (const [id, value] of cached.slice(0, Math.max(0, cached.length - MAX_ROUTES + 1))) {
-    // Keep the live form (including a pending submission), not a whole PR's patches.
-    if (value.anchor) next.set(id, { anchor: value.anchor })
-    else next.delete(id)
+  for (const [id, value] of next) {
+    if (next.size <= MAX_ROUTES) break
+    if (id !== active && !value.pending && !value.submitting && !value.unsaved) next.delete(id)
   }
 }
 
@@ -37,7 +43,7 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
   const drop = (id: string) =>
     setStates((prev) => {
       const value = prev.get(id)
-      if (!value || value.anchor) return prev
+      if (!value || value.anchor || value.submitting || value.unsaved) return prev
       const next = new Map(prev)
       if (value.pending) {
         next.set(id, { pending: true })
@@ -125,8 +131,7 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
       source: selected,
       body: "",
     }
-    patch({ anchor })
-    writePRDraft(key(), JSON.stringify(anchor))
+    patch({ anchor, unsaved: !writePRDraft(key(), JSON.stringify(anchor)) })
     requestAnimationFrame(() => {
       if (!composer?.isConnected) return
       composer.scrollIntoView({ block: "nearest" })
@@ -136,6 +141,9 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
   return (
     <section class="am-pr-review" data-component="pr-files">
       <h3>{t("agentManager.pr.review.files")}</h3>
+      <Show when={state().unsaved}>
+        <p role="alert">{t("settings.saveBar.unsavedChanges")}</p>
+      </Show>
       <Show when={state().snapshot}>
         <p>{t("agentManager.pr.review.reloadNote")}</p>
       </Show>
@@ -201,8 +209,7 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
           const id = key()
           const clear = () => {
             if (states().get(id)?.anchor !== anchor) return
-            writePRDraft(id, null)
-            patch({ anchor: undefined }, id)
+            patch({ anchor: undefined, unsaved: !writePRDraft(id, null) }, id)
           }
           return (
             <div ref={composer} data-slot="line-comment">
@@ -219,11 +226,16 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
                 {...target()}
                 anchor={anchor}
                 action="line"
+                hold={() => {
+                  patch({ submitting: true }, id)
+                  return () => patch({ submitting: false }, id)
+                }}
                 snapshotId={state().snapshot?.id ?? ""}
                 closed={props.closed || state().pending || !publishable()}
                 onBodyChange={(body) => {
                   anchor.body = body
-                  writePRDraft(id, JSON.stringify(anchor))
+                  const unsaved = !writePRDraft(id, JSON.stringify(anchor))
+                  if (unsaved !== !!states().get(id)?.unsaved) patch({ unsaved }, id)
                 }}
                 onCancel={clear}
                 onSuccess={() => {

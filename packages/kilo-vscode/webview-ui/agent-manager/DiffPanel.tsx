@@ -174,6 +174,10 @@ export const DiffPanel: Component<DiffPanelProps> = (props) => {
         </div>
       </div>
       <DiffViewerNotice text={props.prError} role="alert" />
+      <DiffViewerNotice
+        text={props.source.writeError() && `${t("settings.saveBar.unsavedChanges")}: ${props.source.writeError()}`}
+        role="alert"
+      />
 
       <DiffViewerNotice text={noticeText()} role="status" />
 
@@ -266,6 +270,7 @@ export const DiffPanel: Component<DiffPanelProps> = (props) => {
               githubCount={sendAllGithubCount()}
               githubNumber={sendAllGithubAvailable() ? props.prTarget?.prNumber : undefined}
               pending={sendAllPending()}
+              editing={!!props.source.composer.edit}
               onSendChat={sendAllClick}
               onSendGithub={sendAllToGithub}
               keybind={sendAllKeybind()}

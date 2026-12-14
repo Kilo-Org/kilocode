@@ -1,4 +1,4 @@
-import { For, Show, untrack } from "solid-js"
+import { createUniqueId, For, Show, untrack } from "solid-js"
 import type { DiffLineAnnotation } from "@pierre/diffs"
 import type { AnnotationMeta } from "./review-annotations"
 
@@ -9,17 +9,20 @@ export function UnanchoredReview(props: {
 }) {
   return (
     <For each={props.annotations}>
-      {(meta) => (
-        <div class="am-annotation am-annotation-draft">
-          <div class="am-annotation-header">
-            {meta.file}:{meta.line}
-          </div>
-          <Show when={meta.selectedText ?? meta.comment?.selectedText}>
-            {(text) => <pre style={{ overflow: "auto" }}>{text()}</pre>}
-          </Show>
-          {untrack(() => props.render({ side: meta.side, lineNumber: meta.line, metadata: meta }))}
-        </div>
-      )}
+      {(meta) => {
+        const heading = createUniqueId()
+        return (
+          <section class="am-annotation am-annotation-recovered" aria-labelledby={heading}>
+            <h3 class="am-annotation-header" id={heading}>
+              {meta.file}:{meta.line}
+            </h3>
+            <Show when={meta.selectedText ?? meta.comment?.selectedText}>
+              {(text) => <pre style={{ overflow: "auto" }}>{text()}</pre>}
+            </Show>
+            {untrack(() => props.render({ side: meta.side, lineNumber: meta.line, metadata: meta }))}
+          </section>
+        )
+      }}
     </For>
   )
 }

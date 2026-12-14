@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Storage } from "happy-dom"
+import { createRoot } from "solid-js"
 import type { PRTarget } from "../src/shared/pr-comment-actions"
 import type { AnnotationMeta } from "../webview-ui/diff-viewer/review-annotations"
 import type { ReviewComment } from "../webview-ui/diff-viewer/review-comments"
@@ -32,6 +33,69 @@ const pr: PRTarget = {
 }
 
 describe("standalone diff reviews", () => {
+  it("salvages valid legacy records, drops corrupt editors and only writes the editor on input", () => {
+    const storage = new Storage()
+    const key = "kilo.inline-review.v1:scope"
+    storage.setItem(
+      key,
+      JSON.stringify({ comments: [null, comment, {}], composer: { draft, edit: { type: "comment" } } }),
+    )
+    const source = createReviewSources(undefined, storage).mount("scope")
+    expect(source.comments()).toEqual([comment])
+    expect(source.composer.edit).toBeNull()
+    expect(source.composer.draft).toEqual(draft)
+    expect(JSON.parse(storage.getItem(key)!)).toEqual({ comments: [comment] })
+    storage.setItem(key, '"untouched sentinel"')
+    source.composer.draft!.text = "still typing"
+    source.composer.changed()
+    expect(storage.getItem(key)).toBe('"untouched sentinel"')
+    expect(JSON.parse(storage.getItem(key + ":editor")!).draft.text).toBe("still typing")
+    storage.setItem(key + ":editor", JSON.stringify({ draft: { ...draft, side: null }, edit: [] }))
+    const clean = createReviewSources(undefined, storage).mount("scope")
+    expect(clean.comments()).toEqual([])
+    expect(clean.composer.draft).toBeNull()
+    expect(storage.length).toBe(0)
+  })
+
+  it("keeps the only copy in memory when storage is full and retries on the next change", () => {
+    let full = true
+    const storage = new Storage()
+    const write = storage.setItem
+    Object.defineProperty(storage, "setItem", {
+      value(key: string, value: string) {
+        if (full) throw new Error("Quota exceeded")
+        write(key, value)
+      },
+    })
+    const sources = createReviewSources(undefined, storage)
+    const view = createRoot((close) => ({ close, source: sources.mount("full") }))
+    view.source.composer.draft = { ...draft }
+    view.close()
+    expect(sources.get("full")?.writeError()).toBe("Quota exceeded")
+    const next = createRoot((close) => ({ close, source: sources.mount("full") }))
+    expect(next.source.composer.draft?.text).toBe(draft.text)
+    full = false
+    next.source.composer.changed()
+    expect(next.source.writeError()).toBeUndefined()
+    next.close()
+    expect(sources.get("full")).toBeUndefined()
+    expect(sources.mount("full").composer.draft?.text).toBe(draft.text)
+  })
+
+  it("holds the original source for a late reply, then releases it after the last view and send close", () => {
+    const sources = createReviewSources(undefined, new Storage())
+    const view = createRoot((close) => ({ close, source: sources.mount("a") }))
+    const finish = view.source.hold()
+    view.source.composer.draft = { ...draft }
+    view.close()
+    const returned = createRoot((close) => ({ close, source: sources.mount("a") }))
+    expect(returned.source).toBe(view.source)
+    view.source.composer.draft = null
+    finish()
+    expect(returned.source.composer.draft).toBeNull()
+    returned.close()
+    expect(sources.get("a")).toBeUndefined()
+  })
   it("restores a draft, pending comments and an edit after the panel reopens", () => {
     const storage = new Storage()
     const open = () => createReviewSources(undefined, storage)

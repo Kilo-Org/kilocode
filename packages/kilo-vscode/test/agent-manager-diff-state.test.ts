@@ -95,7 +95,9 @@ describe("createReviewedDiffRetention", () => {
   })
 
   it("keeps the reviewed revision when a revert fails, and releases it after a successful revert", () => {
-    const manager = createReviewComposers(() => "p", "workspace")
+    let active = "p"
+    const manager = createReviewComposers(() => active, "workspace")
+    const notices: string[] = []
     const scope = "local#branch"
     const { source } = mount(manager, `p\0${scope}`)
     const original = diff({ summarized: false, after: "selected" })
@@ -106,9 +108,9 @@ describe("createReviewedDiffRetention", () => {
       () => "local",
       () => "branch",
       { postMessage() {} },
-      () => {},
+      (toast) => notices.push(toast.variant),
       (key) => key,
-      () => "p",
+      () => active,
       manager.release,
     )
     const event = {
@@ -122,7 +124,12 @@ describe("createReviewedDiffRetention", () => {
     revert.onResult({ ...event, status: "error" })
     expect(source.composer.retain([changed], files)).toEqual([original])
     revert.revert(original.file)
+    expect(revert.revertingFor(scope).has(original.file)).toBe(true)
+    active = "other"
     revert.onResult({ ...event, status: "success" })
+    active = "p"
+    expect(revert.revertingFor(scope).has(original.file)).toBe(false)
+    expect(notices).toEqual(["error"])
     expect(source.composer.retain([changed], files)).toEqual([changed])
   })
 
@@ -166,8 +173,11 @@ describe("createReviewedDiffRetention", () => {
     value.composer.changed()
     value.diffs([revision])
     full.close()
-    expect(mount(manager, key).source).toBe(value)
-    expect(value.diffs([])).toEqual([revision])
+    expect(value.diffs([])).toEqual([])
+    const remount = mount(manager, key)
+    expect(remount.source).not.toBe(value)
+    expect(remount.source.composer.draft?.text).toBe("unsent")
+    remount.close()
 
     const reopened = open()
     const panel = mount(reopened, key)

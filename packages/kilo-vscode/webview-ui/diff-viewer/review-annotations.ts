@@ -137,6 +137,7 @@ interface AnnotationHandlers {
   track?: (meta: AnnotationMeta, host: HTMLElement, dispose: () => void) => void
   diffs: WorktreeFileDiff[]
   editing: string | null
+  sending?: boolean
   setEditing: (id: string | null) => void
   addComment: (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => void
   sendComment: (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => boolean
@@ -210,10 +211,11 @@ function makeIcon(pathData: string): SVGSVGElement {
   return svg
 }
 
-function makeActionButton(title: string, icon: SVGSVGElement, action: () => void): HTMLButtonElement {
+function makeActionButton(title: string, icon: SVGSVGElement, action: () => void, disabled = false): HTMLButtonElement {
   const button = document.createElement("button")
   button.className = "am-annotation-icon-btn"
   button.title = title
+  button.disabled = disabled
   button.appendChild(icon)
   button.addEventListener("click", (event) => {
     event.stopPropagation()
@@ -575,10 +577,15 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
   actions.className = "am-annotation-comment-actions"
 
   actions.appendChild(
-    makeActionButton(handlers.labels.sendToChat, makeIcon("M1 1l14 7-14 7V9l10-1L1 7z"), () => {
-      if (!sendReviewComments([comment], handlers.activeTerminalId())) return
-      handlers.deleteComment(comment.id)
-    }),
+    makeActionButton(
+      handlers.labels.sendToChat,
+      makeIcon("M1 1l14 7-14 7V9l10-1L1 7z"),
+      () => {
+        if (!sendReviewComments([comment], handlers.activeTerminalId())) return
+        handlers.deleteComment(comment.id)
+      },
+      handlers.sending,
+    ),
   )
 
   actions.appendChild(
@@ -586,6 +593,7 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
       handlers.labels.edit,
       makeIcon("M13.2 1.1l1.7 1.7-1.1 1.1-1.7-1.7zM1 11.5V13.2h1.7l7.8-7.8-1.7-1.7z"),
       () => handlers.setEditing(comment.id),
+      !!handlers.editing || handlers.sending,
     ),
   )
 
@@ -596,6 +604,7 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
         "M8 1a7 7 0 100 14A7 7 0 008 1zm3.1 9.3l-.8.8L8 8.8l-2.3 2.3-.8-.8L7.2 8 4.9 5.7l.8-.8L8 7.2l2.3-2.3.8.8L8.8 8z",
       ),
       () => handlers.deleteComment(comment.id),
+      handlers.sending,
     ),
   )
 
