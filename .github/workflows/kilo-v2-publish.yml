@@ -576,7 +576,7 @@ jobs:
       - smoke
       - smoke-windows
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v2'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 20
     concurrency:
@@ -655,7 +655,7 @@ jobs:
   oidc-check:
     name: check Marketplace trusted publishing
     if: inputs.oidc_check && github.repository == 'Kilo-Org/kilocode'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-v2
     timeout-minutes: 5
     permissions:
