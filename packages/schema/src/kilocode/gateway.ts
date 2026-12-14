@@ -39,6 +39,17 @@ export const Profile = Schema.Struct({
 
 export type Profile = typeof Profile.Type
 
+/** The selected organization's local session sync setting. Null means no verified organization policy. */
+export const SessionSyncPolicy = Schema.NullOr(
+  Schema.Struct({
+    organizationID: Schema.String,
+    organizationName: optional(Schema.String),
+    denied: Schema.Boolean,
+  }),
+)
+
+export type SessionSyncPolicy = typeof SessionSyncPolicy.Type
+
 // The account mode served by the CLI's opt-in token issuer (`KILO_CLI_TOKEN_ISSUER=uts`): the sign-in lives in the
 // Linux Secret Service grant store, so it is not a Gateway credential. Additive: a client that ignores `uts` still
 // reads `authenticated`, and the top-level fields keep their old shape (no organization, a placeholder `server`).
@@ -392,6 +403,11 @@ export const Definition = Rpc.define({
     profile: {
       input: portable(Schema.Struct({})),
       output: portable(Profile),
+      errors: Failure,
+    },
+    sessionSyncPolicy: {
+      input: portable(Schema.Struct({})),
+      output: portable(SessionSyncPolicy),
       errors: Failure,
     },
     balance: {

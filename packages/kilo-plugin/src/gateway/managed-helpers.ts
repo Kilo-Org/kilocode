@@ -142,6 +142,7 @@ export interface ManagedAccountController {
   readonly statusSnapshot?: (signal?: AbortSignal) => Promise<ManagedStatusSnapshot>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
+  readonly sessionSyncPolicy?: (signal: AbortSignal) => Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
   /**
    * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal

@@ -834,6 +834,10 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
               ...(balance.accountVersion === undefined ? {} : { accountVersion: balance.accountVersion }),
             }
           }),
+        sessionSyncPolicy: () =>
+          Effect.tryPromise((signal) => account.sessionSyncPolicy?.(signal) ?? Promise.resolve(null)).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
         kiloPass: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         byok: (_input, context) =>

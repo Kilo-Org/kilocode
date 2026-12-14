@@ -729,6 +729,31 @@ export function createManagedAccount(
     }
   }
 
+  async function sessionSyncPolicy(signal: AbortSignal) {
+    try {
+      const owner = activeOwner(signal)
+      const version = generation
+      const live = await local.handle()
+      if (live.revoking || live.handle === null) return null
+      const account = cachedFor(live) ?? (await active(signal, owner, version))
+      assertOwner(owner, version)
+      const { grant, policy, oauth, handle } = account
+      if (!policy || !oauth.sessionSyncPolicy) return null
+      const check = async () => {
+        await durableFence(handle, owner, version)
+        // An in-window organization switch changes the account version without changing the durable handle.
+        if (overlay(account)?.accountVersion !== account.accountVersion) throw new ManagedAccountError("account_busy")
+      }
+      return await oauth.sessionSyncPolicy(grant, policy, signal, check).catch(async (error: unknown) => {
+        // An interactive organization's refresh can be refused while the primary grant is still valid.
+        if (policy.refresh === grant.refresh) await evictInactive(error, oauth, grant.refresh, handle)
+        throw error
+      })
+    } catch (error) {
+      throw normalize(error, signal)
+    }
+  }
+
   // D312: the only resumable half of a reconnect. It removes the exact persisted legacy row(s) without touching or
   // re-enrolling the managed grant, and it runs only while this store holds a verified active account.
   async function retryLegacyCleanup(signal: AbortSignal): Promise<void> {
@@ -926,6 +951,7 @@ export function createManagedAccount(
     statusSnapshot: (signal?: AbortSignal) => statusSnapshot(signal ?? AbortSignal.timeout(30_000)),
     profile,
     balance,
+    sessionSyncPolicy,
     gatewayBase: () => gatewayBaseURL(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedApiBase: () => managedApiBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
     managedAutoRoutingBase: () => managedAutoRoutingBase(environment(process.env.KILO_CLI_UTS_ENVIRONMENT)),
