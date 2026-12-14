@@ -203,6 +203,48 @@ describe("formatAccountStatus", () => {
     )
     expect(elsewhereOutput).not.toContain("raw server detail")
   })
+
+  test("does not claim Personal when account context is unavailable", () => {
+    expect(formatAccountStatus({ binary: "kilo2" })).toBe(
+      "Signed in to Kilo\nSelected organization: none (account context unavailable)",
+    )
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        context: {
+          state: { status: "unavailable", reason: "context_unavailable", message: "down" },
+          expiresAt: Date.now() + 60_000,
+        },
+      }),
+    ).toBe("Signed in to Kilo\nSelected organization: none (account context unavailable)")
+  })
+
+  test("surfaces a required or blocked lock when a stale organization is saved", () => {
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        selectedOrg: ORG_ID,
+        context: availableContext({
+          organizations: [{ id: ORG_ID, name: "Old Org", role: "member" }],
+          locked: { id: LOCKED_ID, name: "Required Org", status: "available" },
+        }),
+      }),
+    ).toBe(
+      `Signed in to Kilo\nSelected organization: Old Org (${ORG_ID}) (required organization: Required Org (${LOCKED_ID}); run \`kilo2 account select-organization ${LOCKED_ID}\`)`,
+    )
+
+    expect(
+      formatAccountStatus({
+        binary: "kilo2",
+        selectedOrg: LOCKED_ID,
+        context: availableContext({
+          locked: { id: LOCKED_ID, name: "Required Org", status: "access_blocked" },
+        }),
+      }),
+    ).toBe(
+      `Signed in to Kilo\nSelected organization: ${LOCKED_ID} (access to the required Kilo organization is blocked)`,
+    )
+  })
 })
 
 describe("readAccountStatus", () => {
@@ -277,12 +319,13 @@ describe("readAccountStatus", () => {
       }),
     ).rejects.toThrow("Unexpected Kilo grant binding")
 
+    let checks = 0
     await expect(
       readAccountStatus({
         grant: sampleGrant,
         selectedOrg: ORG_ID,
         binary: "kilo2",
-        checkActive: async () => true,
+        checkActive: async () => ++checks === 1,
         readContext: async () => ({
           state: { status: "unavailable", reason: "credential_rejected", message: "rejected" },
           expiresAt: Date.now() + 60_000,
@@ -290,6 +333,20 @@ describe("readAccountStatus", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow("Kilo sign-in is inactive; run kilo2 account logout before signing in again")
+    expect(checks).toBe(2)
+
+    const stillActive = await readAccountStatus({
+      grant: sampleGrant,
+      selectedOrg: ORG_ID,
+      binary: "kilo2",
+      checkActive: async () => true,
+      readContext: async () => ({
+        state: { status: "unavailable", reason: "credential_rejected", message: "rejected" },
+        expiresAt: Date.now() + 60_000,
+      }),
+      signal: new AbortController().signal,
+    })
+    expect(stillActive).toBe(`Signed in to Kilo\nSelected organization: ${ORG_ID}`)
   })
 
   test("propagates caller cancellation from readContext", async () => {
@@ -516,7 +573,11 @@ linux(
       const release = Promise.withResolvers<void>()
       profileGate = { entered, release }
       const pendingStatus = runAccountCmd("status")
-      await entered.promise
+      const reachedGate = await Promise.race([
+        entered.promise.then(() => true),
+        pendingStatus.then(() => false),
+      ])
+      expect(reachedGate).toBe(true)
       // Status releases the account-store lock before fetching profile metadata, so logout does not hit account_busy.
       const logout = await runAccountCmd("logout")
       release.resolve()

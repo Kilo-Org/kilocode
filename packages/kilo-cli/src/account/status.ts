@@ -4,8 +4,9 @@ import { accountMetadata, withAccountStore } from "./store"
 const STATUS_CONTEXT_TIMEOUT = 10_000
 
 /**
- * Strip terminal escape sequences and control characters so server-supplied display text cannot
- * inject extra status lines or alter terminal state, while keeping ordinary Unicode intact.
+ * Strip terminal escape sequences, control characters, and Unicode bidi formatting controls so
+ * server-supplied display text cannot inject lines, alter terminal state, or reorder adjacent text,
+ * while keeping ordinary Unicode intact.
  */
 function sanitizeDisplayText(value: string): string {
   return value
@@ -14,6 +15,11 @@ function sanitizeDisplayText(value: string): string {
     .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/\s+/g, " ")
     .trim()
+}
+
+function formatOrgLabel(id: string, rawName: string | undefined): string {
+  const name = rawName ? sanitizeDisplayText(rawName) : ""
+  return name ? `${name} (${id})` : id
 }
 
 function organizationName(org: string, context: ClientContextResult | undefined): string | undefined {
@@ -31,6 +37,31 @@ function organizationName(org: string, context: ClientContextResult | undefined)
   return sanitizeDisplayText(raw) || undefined
 }
 
+function formatSelectedStatus(
+  binary: string,
+  selectedOrg: string,
+  context: ClientContextResult | undefined,
+): string {
+  const label = formatOrgLabel(selectedOrg, organizationName(selectedOrg, context))
+  const state = context?.state
+  if (state?.status === "conflict") {
+    return `Signed in to Kilo\nSelected organization: ${label} (multiple organizations restrict this account; contact an organization administrator)`
+  }
+  if (state?.status === "locked_elsewhere") {
+    return `Signed in to Kilo\nSelected organization: ${label} (this account is restricted to an organization not available here)`
+  }
+  if (state?.status === "available" && state.lockedOrganizationId) {
+    if (state.lockedOrganization.status === "access_blocked") {
+      return `Signed in to Kilo\nSelected organization: ${label} (access to the required Kilo organization is blocked)`
+    }
+    if (state.lockedOrganizationId !== selectedOrg) {
+      const required = formatOrgLabel(state.lockedOrganizationId, state.lockedOrganization.name)
+      return `Signed in to Kilo\nSelected organization: ${label} (required organization: ${required}; run \`${binary} account select-organization ${state.lockedOrganizationId}\`)`
+    }
+  }
+  return `Signed in to Kilo\nSelected organization: ${label}`
+}
+
 function formatUnselectedStatus(binary: string, context: ClientContextResult | undefined): string {
   const state = context?.state
   if (state?.status === "conflict") {
@@ -44,16 +75,15 @@ function formatUnselectedStatus(binary: string, context: ClientContextResult | u
       if (state.lockedOrganization.status === "access_blocked") {
         return "Signed in to Kilo\nSelected organization: none (access to the required Kilo organization is blocked)"
       }
-      const lockedId = state.lockedOrganizationId
-      const lockedName = sanitizeDisplayText(state.lockedOrganization.name)
-      const label = lockedName ? `${lockedName} (${lockedId})` : lockedId
-      return `Signed in to Kilo\nSelected organization: none (required organization: ${label}; run \`${binary} account select-organization ${lockedId}\`)`
+      const required = formatOrgLabel(state.lockedOrganizationId, state.lockedOrganization.name)
+      return `Signed in to Kilo\nSelected organization: none (required organization: ${required}; run \`${binary} account select-organization ${state.lockedOrganizationId}\`)`
     }
     if (!state.hasPersonalAccount) {
       return `Signed in to Kilo\nSelected organization: none (personal account disabled; run \`${binary} account select-organization <id>\`)`
     }
+    return "Signed in to Kilo\nSelected account: Personal"
   }
-  return "Signed in to Kilo\nSelected account: Personal"
+  return "Signed in to Kilo\nSelected organization: none (account context unavailable)"
 }
 
 export function formatAccountStatus(input: {
@@ -62,11 +92,7 @@ export function formatAccountStatus(input: {
   readonly context?: ClientContextResult
 }): string {
   const { binary, selectedOrg, context } = input
-  if (selectedOrg) {
-    const name = organizationName(selectedOrg, context)
-    const label = name ? `${name} (${selectedOrg})` : selectedOrg
-    return `Signed in to Kilo\nSelected organization: ${label}`
-  }
+  if (selectedOrg) return formatSelectedStatus(binary, selectedOrg, context)
   return formatUnselectedStatus(binary, context)
 }
 
@@ -98,7 +124,7 @@ export async function readAccountStatus<TGrant extends Grant>(input: {
     }
   }
   if (context?.state.status === "unavailable" && context.state.reason === "credential_rejected") {
-    throw inactiveError()
+    if (!(await checkActive(grant, signal))) throw inactiveError()
   }
   return formatAccountStatus({ binary, selectedOrg, context })
 }
