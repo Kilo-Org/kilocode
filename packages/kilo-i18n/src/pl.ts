@@ -328,5 +328,27 @@ export const dict = {
   "cli.migrate.error.lost":
     "Utracono połączenie z serwerem Kilo. Migracja jest kontynuowana, gdy tylko działa serwer Kilo; uruchom {{command}}, aby sprawdzić jej stan.",
   "cli.migrate.error.failed": "Serwer Kilo nie mógł tego wykonać: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Witamy w Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 znalazło dane Kilo v1 na tym komputerze. Kilo przeniesie je jeden raz, po potwierdzeniu, i do czasu zakończenia będzie obsługiwać wyłącznie migrację.",
+  "tui.migration.checking": "Sprawdzanie stanu migracji…",
+  "tui.migration.waiting": "Inne okno Kilo przygotowuje migrację. To okno śledzi jej przebieg.",
+  "tui.migration.away": "Oczekiwanie na serwer Kilo…",
+  "tui.migration.backup.yes": "Najpierw utwórz kopię zapasową",
+  "tui.migration.backup.no": "Nie twórz kopii zapasowej",
+  "tui.migration.start": "Rozpocznij migrację",
+  "tui.migration.notReady": "Jeszcze nie, zamknij Kilo",
+  "tui.migration.running": "Przenoszenie tego komputera do Kilo v2",
+  "tui.migration.quitHint":
+    "Jeśli zamkniesz Kilo, migracja będzie kontynuowana przy następnym uruchomieniu serwera Kilo.",
+  "tui.migration.resume": "Wznów migrację",
+  "tui.migration.quit": "Zamknij Kilo",
+  "tui.migration.continue": "Przejdź do Kilo",
+  "tui.migration.error.running":
+    "Zamknij te programy, które mają otwarty magazyn sesji Kilo v1, a następnie spróbuj ponownie:",
+  "tui.migration.error.lost": "Nie można połączyć się z serwerem Kilo. Spróbuj ponownie.",
+  "tui.migration.hint": "↑↓ wybierz · enter potwierdź · esc wstecz · ctrl+c zakończ",
+  "tui.migration.hint.continue": "enter kontynuuj · ctrl+c zakończ",
   "cli.import.v1.moved": "Polecenie kilo import v1 już nie istnieje. Aby przenieść dane Kilo v1 z tego komputera do Kilo v2, uruchom {{command}}.",
 }

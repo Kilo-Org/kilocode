@@ -323,5 +323,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo sunucusuyla bağlantı kesildi. Geçiş, bir Kilo sunucusu çalıştığı sürece devam eder; ne durumda olduğunu görmek için {{command}} komutunu çalıştırın.",
   "cli.migrate.error.failed": "Kilo sunucusu bunu yapamadı: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Kilo v2'ye hoş geldiniz",
+  "tui.migration.intro":
+    "Kilo v2 bu makinede Kilo v1 verileri buldu. Kilo, siz onayladıktan sonra bunları bir kez taşır ve geçiş tamamlanana kadar yalnızca geçişle ilgilenir.",
+  "tui.migration.checking": "Geçişin durumu kontrol ediliyor…",
+  "tui.migration.waiting": "Başka bir Kilo penceresi geçişi hazırlıyor. Bu pencere onu takip ediyor.",
+  "tui.migration.away": "Kilo sunucusu bekleniyor…",
+  "tui.migration.backup.yes": "Önce yedek al",
+  "tui.migration.backup.no": "Yedek alma",
+  "tui.migration.start": "Geçişi başlat",
+  "tui.migration.notReady": "Hazır değilim, Kilo'dan çık",
+  "tui.migration.running": "Bu makine Kilo v2'ye taşınıyor",
+  "tui.migration.quitHint": "Çıkarsanız geçiş, bir Kilo sunucusu bir sonraki çalıştığında devam eder.",
+  "tui.migration.resume": "Geçişe devam et",
+  "tui.migration.quit": "Kilo'dan çık",
+  "tui.migration.continue": "Kilo'ya devam et",
+  "tui.migration.error.running": "Kilo v1 oturum deposunu açık tutan şu programlardan çıkın, ardından yeniden deneyin:",
+  "tui.migration.error.lost": "Kilo sunucusuna ulaşılamadı. Yeniden deneyin.",
+  "tui.migration.hint": "↑↓ seç · enter onayla · esc geri · ctrl+c çık",
+  "tui.migration.hint.continue": "enter devam et · ctrl+c çık",
   "cli.import.v1.moved": "kilo import v1 artık yok. Bu makinedeki Kilo v1 verilerini Kilo v2'ye taşımak için {{command}} komutunu çalıştırın.",
 }

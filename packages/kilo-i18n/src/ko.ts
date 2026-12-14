@@ -314,5 +314,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo 서버와의 연결이 끊어졌습니다. 이전은 Kilo 서버가 실행될 때마다 계속 진행됩니다. 진행 상황을 확인하려면 {{command}}을(를) 실행하세요.",
   "cli.migrate.error.failed": "Kilo 서버에서 작업을 수행하지 못했습니다: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Kilo v2에 오신 것을 환영합니다",
+  "tui.migration.intro":
+    "Kilo v2가 이 컴퓨터에서 Kilo v1 데이터를 찾았습니다. Kilo는 확인 후 데이터를 한 번만 이전하며, 완료될 때까지 이전 작업만 처리합니다.",
+  "tui.migration.checking": "이전 진행 상황을 확인하는 중…",
+  "tui.migration.waiting": "다른 Kilo 창에서 이전을 준비하고 있습니다. 이 창에서 진행 상황을 따라갑니다.",
+  "tui.migration.away": "Kilo 서버를 기다리는 중…",
+  "tui.migration.backup.yes": "먼저 백업하기",
+  "tui.migration.backup.no": "백업하지 않기",
+  "tui.migration.start": "이전 시작",
+  "tui.migration.notReady": "준비되지 않음, Kilo 종료",
+  "tui.migration.running": "이 컴퓨터를 Kilo v2로 이전하는 중",
+  "tui.migration.quitHint": "종료해도 다음에 Kilo 서버가 실행될 때 이전이 계속 진행됩니다.",
+  "tui.migration.resume": "이전 재개",
+  "tui.migration.quit": "Kilo 종료",
+  "tui.migration.continue": "Kilo로 계속",
+  "tui.migration.error.running": "Kilo v1 세션 저장소를 열고 있는 다음 프로그램을 종료한 후 다시 시도하세요:",
+  "tui.migration.error.lost": "Kilo 서버에 연결할 수 없습니다. 다시 시도하세요.",
+  "tui.migration.hint": "↑↓ 선택 · enter 확인 · esc 뒤로 · ctrl+c 종료",
+  "tui.migration.hint.continue": "enter 계속 · ctrl+c 종료",
   "cli.import.v1.moved": "kilo import v1 명령은 더 이상 없습니다. 이 컴퓨터의 Kilo v1 데이터를 Kilo v2로 이전하려면 {{command}}을(를) 실행하세요.",
 }

@@ -324,5 +324,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Втрачено з’єднання із сервером Kilo. Перехід продовжуватиметься щоразу, коли працює сервер Kilo; виконайте {{command}}, щоб дізнатися, на якому він етапі.",
   "cli.migrate.error.failed": "Серверу Kilo не вдалося це зробити: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Ласкаво просимо до Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 знайшов дані Kilo v1 на цьому комп’ютері. Kilo перенесе їх один раз після вашого підтвердження і до завершення займатиметься лише переходом.",
+  "tui.migration.checking": "Перевірка стану переходу…",
+  "tui.migration.waiting": "Інше вікно Kilo готує перехід. Це вікно стежить за ним.",
+  "tui.migration.away": "Очікування сервера Kilo…",
+  "tui.migration.backup.yes": "Спершу створити резервну копію",
+  "tui.migration.backup.no": "Не створювати резервну копію",
+  "tui.migration.start": "Почати перехід",
+  "tui.migration.notReady": "Не зараз, вийти з Kilo",
+  "tui.migration.running": "Перехід цього комп’ютера на Kilo v2",
+  "tui.migration.quitHint": "Якщо вийти, перехід продовжиться під час наступного запуску сервера Kilo.",
+  "tui.migration.resume": "Продовжити перехід",
+  "tui.migration.quit": "Вийти з Kilo",
+  "tui.migration.continue": "Продовжити в Kilo",
+  "tui.migration.error.running":
+    "Закрийте ці програми, у яких відкрито сховище сесій Kilo v1, а потім спробуйте ще раз:",
+  "tui.migration.error.lost": "Не вдалося зв’язатися із сервером Kilo. Спробуйте ще раз.",
+  "tui.migration.hint": "↑↓ вибрати · enter підтвердити · esc назад · ctrl+c вийти",
+  "tui.migration.hint.continue": "enter продовжити · ctrl+c вийти",
   "cli.import.v1.moved": "Команди kilo import v1 більше немає. Щоб перенести дані Kilo v1 з цього комп’ютера до Kilo v2, виконайте {{command}}.",
 }

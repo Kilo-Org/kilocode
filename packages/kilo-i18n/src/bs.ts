@@ -328,5 +328,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Veza s Kilo serverom je izgubljena. Prelazak se nastavlja kad god je Kilo server pokrenut; pokrenite {{command}} da vidite dokle je stigao.",
   "cli.migrate.error.failed": "Kilo server to nije mogao uraditi: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Dobro došli u Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 je pronašao Kilo v1 podatke na ovom računaru. Kilo ih prebacuje jednom, nakon što potvrdite, i do završetka služi samo prelasku.",
+  "tui.migration.checking": "Provjera dokle je stigao prelazak…",
+  "tui.migration.waiting": "Drugi Kilo prozor priprema prelazak. Ovaj prozor ga prati.",
+  "tui.migration.away": "Čekanje na Kilo server…",
+  "tui.migration.backup.yes": "Prvo napravi sigurnosnu kopiju",
+  "tui.migration.backup.no": "Ne pravi sigurnosnu kopiju",
+  "tui.migration.start": "Započni prelazak",
+  "tui.migration.notReady": "Još ne, zatvori Kilo",
+  "tui.migration.running": "Prebacivanje ovog računara na Kilo v2",
+  "tui.migration.quitHint": "Ako zatvorite Kilo, prelazak se nastavlja sljedeći put kada se pokrene Kilo server.",
+  "tui.migration.resume": "Nastavi prelazak",
+  "tui.migration.quit": "Zatvori Kilo",
+  "tui.migration.continue": "Nastavi u Kilo",
+  "tui.migration.error.running":
+    "Zatvorite ove programe, koji imaju otvorenu Kilo v1 pohranu sesija, a zatim pokušajte ponovo:",
+  "tui.migration.error.lost": "Nije moguće doći do Kilo servera. Pokušajte ponovo.",
+  "tui.migration.hint": "↑↓ odaberi · enter potvrdi · esc nazad · ctrl+c izlaz",
+  "tui.migration.hint.continue": "enter nastavi · ctrl+c izlaz",
   "cli.import.v1.moved": "kilo import v1 više ne postoji. Da prenesete Kilo v1 podatke s ovog računara na Kilo v2, pokrenite {{command}}.",
 }

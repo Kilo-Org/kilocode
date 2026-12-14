@@ -327,5 +327,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Se perdió la conexión con el servidor de Kilo. La migración continúa siempre que haya un servidor de Kilo en ejecución; ejecuta {{command}} para ver en qué punto está.",
   "cli.migrate.error.failed": "El servidor de Kilo no pudo hacerlo: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Te damos la bienvenida a Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 ha encontrado datos de Kilo v1 en este dispositivo. Kilo los migra una sola vez, después de que lo confirmes, y solo atiende la migración hasta que termine.",
+  "tui.migration.checking": "Comprobando en qué punto está la migración…",
+  "tui.migration.waiting": "Otra ventana de Kilo está preparando la migración. Esta ventana la sigue.",
+  "tui.migration.away": "Esperando al servidor de Kilo…",
+  "tui.migration.backup.yes": "Hacer primero una copia de seguridad",
+  "tui.migration.backup.no": "No hacer copia de seguridad",
+  "tui.migration.start": "Iniciar la migración",
+  "tui.migration.notReady": "Todavía no, salir de Kilo",
+  "tui.migration.running": "Migrando este dispositivo a Kilo v2",
+  "tui.migration.quitHint": "Si sales, la migración continuará la próxima vez que se ejecute un servidor de Kilo.",
+  "tui.migration.resume": "Reanudar la migración",
+  "tui.migration.quit": "Salir de Kilo",
+  "tui.migration.continue": "Continuar a Kilo",
+  "tui.migration.error.running":
+    "Cierra estos programas, que tienen abierto el almacén de sesiones de Kilo v1, y vuelve a intentarlo:",
+  "tui.migration.error.lost": "No se pudo conectar con el servidor de Kilo. Vuelve a intentarlo.",
+  "tui.migration.hint": "↑↓ elegir · enter confirmar · esc volver · ctrl+c salir",
+  "tui.migration.hint.continue": "enter continuar · ctrl+c salir",
   "cli.import.v1.moved": "kilo import v1 ya no existe. Para migrar los datos de Kilo v1 de este dispositivo a Kilo v2, ejecuta {{command}}.",
 }

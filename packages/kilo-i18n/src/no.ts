@@ -322,5 +322,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Mistet forbindelsen til Kilo-serveren. Flyttingen fortsetter når en Kilo-server kjører; kjør {{command}} for å se hvor langt den har kommet.",
   "cli.migrate.error.failed": "Kilo-serveren klarte ikke å gjennomføre det: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Velkommen til Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 fant Kilo v1-data på denne maskinen. Kilo flytter dem én gang etter at du har bekreftet, og håndterer bare flyttingen til den er ferdig.",
+  "tui.migration.checking": "Sjekker hvor langt flyttingen har kommet…",
+  "tui.migration.waiting": "Et annet Kilo-vindu klargjør flyttingen. Dette vinduet følger den.",
+  "tui.migration.away": "Venter på Kilo-serveren…",
+  "tui.migration.backup.yes": "Lag en sikkerhetskopi først",
+  "tui.migration.backup.no": "Ikke lag sikkerhetskopi",
+  "tui.migration.start": "Start flyttingen",
+  "tui.migration.notReady": "Ikke klar, avslutt Kilo",
+  "tui.migration.running": "Flytter denne maskinen til Kilo v2",
+  "tui.migration.quitHint": "Hvis du avslutter, fortsetter flyttingen neste gang en Kilo-server kjører.",
+  "tui.migration.resume": "Gjenoppta flyttingen",
+  "tui.migration.quit": "Avslutt Kilo",
+  "tui.migration.continue": "Fortsett til Kilo",
+  "tui.migration.error.running":
+    "Avslutt disse programmene, som har Kilo v1-øktlageret åpent, og prøv deretter på nytt:",
+  "tui.migration.error.lost": "Fikk ikke kontakt med Kilo-serveren. Prøv på nytt.",
+  "tui.migration.hint": "↑↓ velg · enter bekreft · esc tilbake · ctrl+c avslutt",
+  "tui.migration.hint.continue": "enter fortsett · ctrl+c avslutt",
   "cli.import.v1.moved": "kilo import v1 finnes ikke lenger. Kjør {{command}} for å flytte Kilo v1-dataene på denne maskinen til Kilo v2.",
 }

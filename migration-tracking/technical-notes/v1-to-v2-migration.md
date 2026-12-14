@@ -300,6 +300,32 @@ the server could. Code: `packages/kilo-cli/src/migrate/` (`flow.ts` is the flow 
   the restart, refusals) and `migrate-cli.test.ts` (the real command on throwaway machines: a move with `--yes`, the
   refusals without a terminal with the v1 files byte for byte, a failed backup resumed with `--yes`, no v1 data).
 
+## The TUI welcome (step 12)
+
+On a machine with v1 data the gate refuses every call but the move, and the TUI resolves its workspace (`file.list`,
+then `location.get`) and mounts its data providers before any plugin or dialog runs, so before step 12 it exited at
+startup with `UnexpectedStatus: 503`. The welcome is therefore not a plugin dialog (Decision, 2026-12-14):
+
+- **Startup check** (`packages/tui/src/kilocode/migration/api.ts`, called from `kilocode/interactive-startup.ts`): when
+  the workspace call fails with a 503, the TUI asks `kilocode.migration/status` (asking again while the plugin isn't
+  loaded). If the move isn't done, the TUI starts in the folder it was opened in and shows the welcome; any other
+  failure stays the startup error it was. A machine without v1 data makes no extra call.
+- **Placement**: one marked wrapper in `app.tsx` (`KiloMigrationWelcome`, rung 4) around `PermissionProvider`, so the
+  data providers, the app, its prompt and its prompt history mount only after the user continues from the report.
+  Nothing reads or rewrites v2's prompt history before the move (Findings, 2026-12-13), and upstream's
+  `MigrationOverlay`, which lives inside the app, is never shown during the move. The gate's allow list is unchanged.
+- **One window asks** (`flow.ts`): the questions are behind a Flock lease (`<state>/locks`, heartbeat, held while the
+  questions are open). Other windows say another Kilo window is setting up the move, follow the status, show the
+  progress once it starts, and take over the questions if that window closes.
+- **Screens** (`welcome.tsx`): what `inspect` found; which sessions (all, the last 2 weeks and 30 days with counts,
+  none); the backup with its size and the free space; the warnings and "Start the move" or "Not ready, quit Kilo"; the
+  progress with a bar, across the restart onto `kilo.db` ("Waiting for the Kilo server…"); the report with the restore
+  steps and "Continue to Kilo"; a failure with resume and the restore steps; `start`'s refusals. The screen scrolls and
+  keeps its bottom (the question and its choices) in view on short terminals.
+- Copy: `tui.migration.*` plus the shared `migration.*` and `cli.migrate.*` keys, every locale. Story:
+  `OPENCODE_STORY=kilo-migration` (`kilocode/migration/story.tsx`), one key per state. Tests:
+  `packages/tui/test/kilocode/migration-welcome.test.tsx`.
+
 ## What the engine reuses from upstream
 
 | Upstream piece | Use |
@@ -573,5 +599,6 @@ which works offline and without any Kilo app (step 8).
 | 9 | the engine mirror and the boot option seam (done; see "The conversion (step 9)") |
 | 10 | `start`, `resume`, `report`, the restart, the background run, events, the install record updates |
 | 11 | `kilo migrate` (done; see "`kilo migrate` (step 11)") |
+| 12 | the TUI welcome (done; see "The TUI welcome (step 12)") |
 | 18 | the full item list behind `Inventory.items` and `Report.items` (done; see "Kilo-specific v1 files and assets") |
 | 19 | cleanup and `Report.removed` |

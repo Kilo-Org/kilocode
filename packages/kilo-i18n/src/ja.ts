@@ -320,5 +320,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo サーバーとの接続が切断されました。移行は Kilo サーバーが実行されていれば続行されます。{{command}} を実行して進行状況を確認してください。",
   "cli.migrate.error.failed": "Kilo サーバーで処理を完了できませんでした: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Kilo v2 へようこそ",
+  "tui.migration.intro":
+    "Kilo v2 はこのマシンで Kilo v1 のデータを見つけました。確認後に Kilo がデータを一度だけ移行し、完了するまでは移行のみを処理します。",
+  "tui.migration.checking": "移行の状況を確認しています…",
+  "tui.migration.waiting": "別の Kilo ウィンドウで移行を準備しています。このウィンドウはその進行状況を表示します。",
+  "tui.migration.away": "Kilo サーバーを待機しています…",
+  "tui.migration.backup.yes": "先にバックアップを作成",
+  "tui.migration.backup.no": "バックアップを作成しない",
+  "tui.migration.start": "移行を開始",
+  "tui.migration.notReady": "準備ができていないので Kilo を終了",
+  "tui.migration.running": "このマシンを Kilo v2 に移行しています",
+  "tui.migration.quitHint": "終了しても、次に Kilo サーバーが実行されたときに移行は続行されます。",
+  "tui.migration.resume": "移行を再開",
+  "tui.migration.quit": "Kilo を終了",
+  "tui.migration.continue": "Kilo に進む",
+  "tui.migration.error.running":
+    "Kilo v1 のセッションストアを開いている次のプログラムを終了してから、もう一度お試しください:",
+  "tui.migration.error.lost": "Kilo サーバーに接続できませんでした。もう一度お試しください。",
+  "tui.migration.hint": "↑↓ 選択 · enter 確定 · esc 戻る · ctrl+c 終了",
+  "tui.migration.hint.continue": "enter 続行 · ctrl+c 終了",
   "cli.import.v1.moved": "kilo import v1 は廃止されました。このマシンの Kilo v1 データを Kilo v2 に移行するには、{{command}} を実行してください。",
 }

@@ -3,6 +3,7 @@ import { Effect, Fiber } from "effect"
 import type { CliRenderer, ThemeMode } from "@opentui/core"
 import type { TuiInput } from "../app"
 import { isLocationNotFoundError } from "@opencode/client"
+import { MigrationApi } from "./migration/api"
 
 export * as InteractiveStartup from "./interactive-startup"
 
@@ -18,8 +19,28 @@ export function transport(fetch: typeof globalThis.fetch, wait?: (signal?: Abort
   }) as typeof fetch
 }
 
-export function workspace<A extends { directory: string }, E>(input: TuiInput, locate: Effect.Effect<A, E>) {
+export function workspace<A extends { directory: string }, E>(input: TuiInput, found: Effect.Effect<A, E>) {
   return Effect.gen(function* () {
+    // On a machine that still has to move to Kilo v2, the server refuses everything but the move: start in the
+    // folder the TUI was opened in, and show the welcome (./migration) instead of the app until the move is done.
+    const [migration, setMigration] = createSignal(false)
+    const locate = found.pipe(
+      Effect.map((location) => ({ directory: location.directory })),
+      Effect.catch((error) =>
+        Effect.promise(() =>
+          MigrationApi.required({ error, endpoint: input.server.endpoint, directory: process.cwd() }),
+        ).pipe(
+          Effect.flatMap((required) =>
+            required
+              ? Effect.sync(() => {
+                  setMigration(true)
+                  return { directory: process.cwd() }
+                })
+              : Effect.fail(error),
+          ),
+        ),
+      ),
+    )
     const local =
       process.env.OPENCODE_TUI_OVERLAP_STARTUP === "1" &&
       input.server.local &&
@@ -50,6 +71,7 @@ export function workspace<A extends { directory: string }, E>(input: TuiInput, l
     const [directory, setDirectory] = createSignal(pending ? process.cwd() : (yield* locate).directory)
     return {
       directory,
+      migration,
       confirmed: early ? confirmed : undefined,
       untilExit: (exit: Effect.Effect<void>) =>
         pending

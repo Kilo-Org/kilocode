@@ -330,5 +330,27 @@ export const dict = {
   "cli.migrate.error.lost":
     "Die Verbindung zum Kilo-Server wurde unterbrochen. Der Umstieg wird fortgesetzt, sobald ein Kilo-Server läuft; führen Sie {{command}} aus, um den aktuellen Stand zu sehen.",
   "cli.migrate.error.failed": "Der Kilo-Server konnte den Vorgang nicht ausführen: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Willkommen bei Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 hat Daten von Kilo v1 auf diesem Gerät gefunden. Kilo überträgt sie einmalig nach Ihrer Bestätigung und bedient bis zum Abschluss nur den Umstieg.",
+  "tui.migration.checking": "Stand des Umstiegs wird geprüft…",
+  "tui.migration.waiting": "Ein anderes Kilo-Fenster bereitet den Umstieg vor. Dieses Fenster folgt ihm.",
+  "tui.migration.away": "Warten auf den Kilo-Server…",
+  "tui.migration.backup.yes": "Zuerst eine Sicherung erstellen",
+  "tui.migration.backup.no": "Keine Sicherung erstellen",
+  "tui.migration.start": "Umstieg starten",
+  "tui.migration.notReady": "Noch nicht bereit, Kilo beenden",
+  "tui.migration.running": "Dieses Gerät wird auf Kilo v2 umgestellt",
+  "tui.migration.quitHint":
+    "Wenn Sie Kilo beenden, wird der Umstieg fortgesetzt, sobald das nächste Mal ein Kilo-Server läuft.",
+  "tui.migration.resume": "Umstieg fortsetzen",
+  "tui.migration.quit": "Kilo beenden",
+  "tui.migration.continue": "Weiter zu Kilo",
+  "tui.migration.error.running":
+    "Beenden Sie diese Programme, die den Sitzungsspeicher von Kilo v1 geöffnet haben, und versuchen Sie es dann erneut:",
+  "tui.migration.error.lost": "Der Kilo-Server ist nicht erreichbar. Versuchen Sie es erneut.",
+  "tui.migration.hint": "↑↓ auswählen · enter bestätigen · esc zurück · ctrl+c beenden",
+  "tui.migration.hint.continue": "enter weiter · ctrl+c beenden",
   "cli.import.v1.moved": "kilo import v1 gibt es nicht mehr. Um die Daten von Kilo v1 auf diesem Gerät auf Kilo v2 zu übertragen, führen Sie {{command}} aus.",
 }

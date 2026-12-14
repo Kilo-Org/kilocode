@@ -301,5 +301,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "与 Kilo 服务器的连接已断开。只要有 Kilo 服务器在运行，迁移就会继续；运行 {{command}} 查看进度。",
   "cli.migrate.error.failed": "Kilo 服务器无法完成此操作：{{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "欢迎使用 Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 在此计算机上发现了 Kilo v1 数据。确认后，Kilo 会迁移这些数据一次，并在完成前仅处理迁移。",
+  "tui.migration.checking": "正在检查迁移进度…",
+  "tui.migration.waiting": "另一个 Kilo 窗口正在准备迁移，此窗口将同步显示其进度。",
+  "tui.migration.away": "正在等待 Kilo 服务器…",
+  "tui.migration.backup.yes": "先创建备份",
+  "tui.migration.backup.no": "不创建备份",
+  "tui.migration.start": "开始迁移",
+  "tui.migration.notReady": "尚未准备好，退出 Kilo",
+  "tui.migration.running": "正在将此计算机迁移到 Kilo v2",
+  "tui.migration.quitHint": "如果退出，迁移将在下次运行 Kilo 服务器时继续。",
+  "tui.migration.resume": "继续迁移",
+  "tui.migration.quit": "退出 Kilo",
+  "tui.migration.continue": "继续使用 Kilo",
+  "tui.migration.error.running": "请退出以下打开了 Kilo v1 会话存储的程序，然后重试：",
+  "tui.migration.error.lost": "无法连接到 Kilo 服务器。请重试。",
+  "tui.migration.hint": "↑↓ 选择 · enter 确认 · esc 返回 · ctrl+c 退出",
+  "tui.migration.hint.continue": "enter 继续 · ctrl+c 退出",
   "cli.import.v1.moved": "kilo import v1 已不再提供。要将此计算机上的 Kilo v1 数据迁移到 Kilo v2，请运行 {{command}}。",
 }

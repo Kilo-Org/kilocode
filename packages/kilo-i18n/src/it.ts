@@ -326,5 +326,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "Connessione al server Kilo persa. La migrazione prosegue quando è in esecuzione un server Kilo; esegui {{command}} per vedere a che punto è.",
   "cli.migrate.error.failed": "Il server Kilo non è riuscito a completare l'operazione: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Ti diamo il benvenuto in Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 ha trovato dati di Kilo v1 su questo dispositivo. Kilo li migra una sola volta, dopo la tua conferma, e fino al termine si occupa solo della migrazione.",
+  "tui.migration.checking": "Verifica dello stato della migrazione…",
+  "tui.migration.waiting": "Un'altra finestra di Kilo sta preparando la migrazione. Questa finestra la segue.",
+  "tui.migration.away": "In attesa del server Kilo…",
+  "tui.migration.backup.yes": "Esegui prima il backup",
+  "tui.migration.backup.no": "Non eseguire il backup",
+  "tui.migration.start": "Avvia la migrazione",
+  "tui.migration.notReady": "Non ancora, esci da Kilo",
+  "tui.migration.running": "Migrazione di questo dispositivo a Kilo v2",
+  "tui.migration.quitHint": "Se esci, la migrazione prosegue la prossima volta che è in esecuzione un server Kilo.",
+  "tui.migration.resume": "Riprendi la migrazione",
+  "tui.migration.quit": "Esci da Kilo",
+  "tui.migration.continue": "Continua su Kilo",
+  "tui.migration.error.running":
+    "Chiudi questi programmi, che hanno aperto l'archivio delle sessioni di Kilo v1, quindi riprova:",
+  "tui.migration.error.lost": "Impossibile raggiungere il server Kilo. Riprova.",
+  "tui.migration.hint": "↑↓ scegli · enter conferma · esc indietro · ctrl+c esci",
+  "tui.migration.hint.continue": "enter continua · ctrl+c esci",
   "cli.import.v1.moved": "kilo import v1 non esiste più. Per trasferire i dati di Kilo v1 di questo dispositivo a Kilo v2, esegui {{command}}.",
 }

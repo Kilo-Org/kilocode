@@ -315,5 +315,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "การเชื่อมต่อกับเซิร์ฟเวอร์ Kilo ขาดหาย การย้ายจะดำเนินต่อเมื่อใดก็ตามที่เซิร์ฟเวอร์ Kilo ทำงาน เรียกใช้ {{command}} เพื่อดูว่าดำเนินไปถึงไหนแล้ว",
   "cli.migrate.error.failed": "เซิร์ฟเวอร์ Kilo ทำสิ่งนี้ไม่ได้: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "ยินดีต้อนรับสู่ Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 พบข้อมูล Kilo v1 บนเครื่องนี้ Kilo จะย้ายข้อมูลเพียงครั้งเดียวหลังจากที่คุณยืนยัน และจะทำงานเฉพาะการย้ายจนกว่าจะเสร็จสิ้น",
+  "tui.migration.checking": "กำลังตรวจสอบความคืบหน้าของการย้าย…",
+  "tui.migration.waiting": "หน้าต่าง Kilo อื่นกำลังเตรียมการย้าย หน้าต่างนี้จะติดตามความคืบหน้า",
+  "tui.migration.away": "กำลังรอเซิร์ฟเวอร์ Kilo…",
+  "tui.migration.backup.yes": "สำรองข้อมูลก่อน",
+  "tui.migration.backup.no": "ไม่สำรองข้อมูล",
+  "tui.migration.start": "เริ่มการย้าย",
+  "tui.migration.notReady": "ยังไม่พร้อม ออกจาก Kilo",
+  "tui.migration.running": "กำลังย้ายเครื่องนี้ไปยัง Kilo v2",
+  "tui.migration.quitHint": "หากคุณออก การย้ายจะดำเนินต่อในครั้งถัดไปที่เซิร์ฟเวอร์ Kilo ทำงาน",
+  "tui.migration.resume": "ดำเนินการย้ายต่อ",
+  "tui.migration.quit": "ออกจาก Kilo",
+  "tui.migration.continue": "ดำเนินการต่อไปยัง Kilo",
+  "tui.migration.error.running": "ปิดโปรแกรมเหล่านี้ที่เปิดที่เก็บเซสชันของ Kilo v1 อยู่ แล้วลองอีกครั้ง:",
+  "tui.migration.error.lost": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Kilo ได้ โปรดลองอีกครั้ง",
+  "tui.migration.hint": "↑↓ เลือก · enter ยืนยัน · esc ย้อนกลับ · ctrl+c ออก",
+  "tui.migration.hint.continue": "enter ดำเนินการต่อ · ctrl+c ออก",
   "cli.import.v1.moved": "ไม่มีคำสั่ง kilo import v1 แล้ว หากต้องการย้ายข้อมูล Kilo v1 ของเครื่องนี้ไปยัง Kilo v2 ให้เรียกใช้ {{command}}",
 }

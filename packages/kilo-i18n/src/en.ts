@@ -347,5 +347,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "Lost the connection to the Kilo server. The move carries on whenever a Kilo server runs; run {{command}} to see where it stands.",
   "cli.migrate.error.failed": "The Kilo server couldn't do it: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Welcome to Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 found Kilo v1 data on this machine. Kilo moves it once, after you confirm, and serves only the move until it is done.",
+  "tui.migration.checking": "Checking where the move stands…",
+  "tui.migration.waiting": "Another Kilo window is setting up the move. This window follows it.",
+  "tui.migration.away": "Waiting for the Kilo server…",
+  "tui.migration.backup.yes": "Make a backup first",
+  "tui.migration.backup.no": "Don't make a backup",
+  "tui.migration.start": "Start the move",
+  "tui.migration.notReady": "Not ready, quit Kilo",
+  "tui.migration.running": "Moving this machine to Kilo v2",
+  "tui.migration.quitHint": "If you quit, the move carries on the next time a Kilo server runs.",
+  "tui.migration.resume": "Resume the move",
+  "tui.migration.quit": "Quit Kilo",
+  "tui.migration.continue": "Continue to Kilo",
+  "tui.migration.error.running": "Quit these programs, which have the Kilo v1 session store open, then try again:",
+  "tui.migration.error.lost": "Couldn't reach the Kilo server. Try again.",
+  "tui.migration.hint": "↑↓ choose · enter confirm · esc back · ctrl+c quit",
+  "tui.migration.hint.continue": "enter continue · ctrl+c quit",
   "cli.import.v1.moved": "kilo import v1 no longer exists. To move this machine's Kilo v1 data to Kilo v2, run {{command}}.",
 }

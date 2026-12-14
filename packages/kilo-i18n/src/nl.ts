@@ -328,5 +328,26 @@ export const dict = {
   "cli.migrate.error.lost":
     "De verbinding met de Kilo-server is verbroken. De overstap gaat verder zodra er een Kilo-server draait; voer {{command}} uit om te zien hoe ver deze is.",
   "cli.migrate.error.failed": "De Kilo-server kon dit niet uitvoeren: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "Welkom bij Kilo v2",
+  "tui.migration.intro":
+    "Kilo v2 heeft gegevens van Kilo v1 op dit apparaat gevonden. Kilo zet ze één keer over nadat je dat bevestigt, en doet niets anders tot de overstap klaar is.",
+  "tui.migration.checking": "Controleren hoe ver de overstap is…",
+  "tui.migration.waiting": "Een ander Kilo-venster bereidt de overstap voor. Dit venster volgt het.",
+  "tui.migration.away": "Wachten op de Kilo-server…",
+  "tui.migration.backup.yes": "Eerst een back-up maken",
+  "tui.migration.backup.no": "Geen back-up maken",
+  "tui.migration.start": "Overstap starten",
+  "tui.migration.notReady": "Nog niet klaar, Kilo afsluiten",
+  "tui.migration.running": "Dit apparaat wordt overgezet naar Kilo v2",
+  "tui.migration.quitHint": "Als je afsluit, gaat de overstap verder zodra er weer een Kilo-server draait.",
+  "tui.migration.resume": "Overstap hervatten",
+  "tui.migration.quit": "Kilo afsluiten",
+  "tui.migration.continue": "Doorgaan naar Kilo",
+  "tui.migration.error.running":
+    "Sluit deze programma's, die de sessieopslag van Kilo v1 geopend hebben, en probeer het daarna opnieuw:",
+  "tui.migration.error.lost": "Kan de Kilo-server niet bereiken. Probeer het opnieuw.",
+  "tui.migration.hint": "↑↓ kiezen · enter bevestigen · esc terug · ctrl+c afsluiten",
+  "tui.migration.hint.continue": "enter doorgaan · ctrl+c afsluiten",
   "cli.import.v1.moved": "kilo import v1 bestaat niet meer. Voer {{command}} uit om de gegevens van Kilo v1 op dit apparaat over te zetten naar Kilo v2.",
 }

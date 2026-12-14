@@ -314,5 +314,25 @@ export const dict = {
   "cli.migrate.error.lost":
     "انقطع الاتصال بخادم Kilo. يستمر الانتقال كلما كان خادم Kilo قيد التشغيل؛ شغّل {{command}} لمعرفة المرحلة التي وصل إليها.",
   "cli.migrate.error.failed": "تعذّر على خادم Kilo تنفيذ ذلك: {{message}}",
+  // The TUI's move to Kilo v2 (the welcome, progress and report screens).
+  "tui.migration.title": "مرحبًا بك في Kilo v2",
+  "tui.migration.intro":
+    "عثر Kilo v2 على بيانات Kilo v1 على هذا الجهاز. ينقلها Kilo مرة واحدة بعد تأكيدك، ولا يخدم سوى الانتقال حتى يكتمل.",
+  "tui.migration.checking": "جارٍ التحقق من المرحلة التي وصل إليها الانتقال…",
+  "tui.migration.waiting": "نافذة Kilo أخرى تُعدّ الانتقال. تتابعه هذه النافذة.",
+  "tui.migration.away": "في انتظار خادم Kilo…",
+  "tui.migration.backup.yes": "إنشاء نسخة احتياطية أولًا",
+  "tui.migration.backup.no": "عدم إنشاء نسخة احتياطية",
+  "tui.migration.start": "بدء الانتقال",
+  "tui.migration.notReady": "لست مستعدًا، إنهاء Kilo",
+  "tui.migration.running": "جارٍ نقل هذا الجهاز إلى Kilo v2",
+  "tui.migration.quitHint": "إذا أنهيت Kilo، فسيستمر الانتقال في المرة القادمة التي يعمل فيها خادم Kilo.",
+  "tui.migration.resume": "استئناف الانتقال",
+  "tui.migration.quit": "إنهاء Kilo",
+  "tui.migration.continue": "المتابعة إلى Kilo",
+  "tui.migration.error.running": "أغلق هذه البرامج التي تفتح مخزن جلسات Kilo v1، ثم أعد المحاولة:",
+  "tui.migration.error.lost": "تعذّر الوصول إلى خادم Kilo. أعد المحاولة.",
+  "tui.migration.hint": "↑↓ اختيار · enter تأكيد · esc رجوع · ctrl+c إنهاء",
+  "tui.migration.hint.continue": "enter متابعة · ctrl+c إنهاء",
   "cli.import.v1.moved": "لم يعد الأمر kilo import v1 موجودًا. لنقل بيانات Kilo v1 على هذا الجهاز إلى Kilo v2، شغّل {{command}}.",
 }

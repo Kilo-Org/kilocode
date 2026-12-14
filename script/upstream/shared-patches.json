@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 211,
-    "markedLines": 5383,
+    "files": 212,
+    "markedLines": 5388,
     "unmarkedLines": 1068,
     "deletedFiles": 0
   },
@@ -490,9 +490,13 @@
       "rung": 3,
       "seam": "Declare the `home.bottom` slot path in the public `SlotMap`, so a TUI plugin can render below the home prompt, as the v1 `home_bottom` slot allowed (Kilo Gateway news uses it). The v2 home screen publishes only `home.footer` and `home.footer.status`; a `before`/`after` claim on those places content at the bottom of the screen, not below the prompt. Also declare `app.header` for plugin status above the main view; existing slots are below the view or inside the session composer/sidebar, so none can supply a process-wide header indicator. Rungs 1 and 2 cannot add a slot path: `SlotMap` is the closed public type of the plugin API. Two generic lines with no Kilo value."
     },
+    "packages/tui/src/feature-plugins/system/storybook/index.tsx": {
+      "rung": 4,
+      "seam": "Register the Kilo v2 welcome story (`tui/src/kilocode/migration/story.tsx`) in the static story list, as AGENTS.md (TUI Stories) asks for a story of each dialog state. The list is a module-level array with no registration hook, and the storybook plugin is not reachable from the host; the marked lines only import and list the Kilo-owned story."
+    },
     "packages/tui/src/app.tsx": {
       "rung": 4,
-      "seam": "The optional `app.header` slot above the main view and session tabs remains a generic rung-3 seam. Existing slots cannot place a process-wide status indicator there; without a claim it renders nothing. The Kilo launch-prompt provider is rung 4: only App holds the original --prompt object above the keyed session views. A server plugin, host override or TUI slot cannot bind that draft to its session across route remounts."
+      "seam": "The optional `app.header` slot above the main view and session tabs remains a generic rung-3 seam. Existing slots cannot place a process-wide status indicator there; without a claim it renders nothing. The Kilo launch-prompt provider is rung 4: only App holds the original --prompt object above the keyed session views. A server plugin, host override or TUI slot cannot bind that draft to its session across route remounts. The Kilo migration welcome is rung 4: on a machine that still has to move to Kilo v2, the server refuses every call but the move, and App resolves its workspace and mounts the data providers before any plugin or dialog runs; one marked wrapper around PermissionProvider (with its import) shows `tui/src/kilocode/migration/welcome.tsx` instead of the data-loading tree until the move is done, so nothing reads or rewrites v2 state (prompt history) before it. No slot or plugin runs above those providers."
     },
     "packages/tui/src/mini/runtime.lifecycle.ts": {
       "rung": 4,
