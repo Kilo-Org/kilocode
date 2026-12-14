@@ -102,9 +102,14 @@ test("independent embedded hosts do not share live notifications", async () => {
     })
     await Effect.runPromise(Effect.scoped(program))
   } finally {
-    process.chdir(previousCwd) // kilocode_change - release temp dir handle before Windows cleanup
-    Flag.KILO_DB = database
-    await cleanup(directory) // kilocode_change
+    // kilocode_change start - restore cwd before Windows cleanup while still resetting DB and temp dir if chdir fails
+    try {
+      process.chdir(previousCwd)
+    } finally {
+      Flag.KILO_DB = database
+      await cleanup(directory)
+    }
+    // kilocode_change end
   }
 }, 30_000) // kilocode_change - match test:ci timeout for dual cold embedded hosts
 
@@ -130,8 +135,13 @@ test("embedded client is available as a Layer service", async () => {
 
     expect(created.id).toBe(sessionID)
   } finally {
-    process.chdir(previousCwd) // kilocode_change - release temp dir handle before Windows cleanup
-    Flag.KILO_DB = database
-    await cleanup(directory) // kilocode_change
+    // kilocode_change start - restore cwd before Windows cleanup while still resetting DB and temp dir if chdir fails
+    try {
+      process.chdir(previousCwd)
+    } finally {
+      Flag.KILO_DB = database
+      await cleanup(directory)
+    }
+    // kilocode_change end
   }
 }, 30_000) // kilocode_change - allow cold embedded host startup on slower CI runners
