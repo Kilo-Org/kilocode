@@ -30,7 +30,7 @@ async function select(dir: string, env: Record<string, string | undefined> = {})
 /** A store with the tables of a Kilo v1 `kilo.db`. */
 function v1(file: string) {
   const db = new Database(file)
-  for (const table of ["session", "message", "part", "project", "kilo_am_project"])
+  for (const table of ["session", "message", "part", "project", "kilo_board"])
     db.run(`CREATE TABLE ${table} (id TEXT)`)
   db.run("INSERT INTO session VALUES ('ses_v1')")
   db.close()
@@ -294,4 +294,34 @@ test("an inherited default store goes through the store gate again, and so does 
   await expect(select(dir, { OPENCODE_DB: path.join(unconfirmed, "kilo.db") })).rejects.toThrow("Kilo v1 session store")
   // An in-memory store the gate didn't choose stays as it is.
   expect(KiloDatabase.held({ OPENCODE_DB: ":memory:" })).toBe(false)
+})
+
+// A store named by `KILO_DB` reaches `select` as OPENCODE_DB. The server would migrate it in place, so a Kilo v1 store is
+// refused, and nothing reads it as a normal store.
+test("a Kilo v1 store named by KILO_DB is refused, and stays byte for byte", async () => {
+  const dir = await data()
+  const target = path.join(dir, "custom.db")
+  v1(target)
+  const before = await Bun.file(target).bytes()
+  await expect(KiloDatabase.refuseV1Store(target)).rejects.toThrow("Kilo v1 session store")
+  await expect(select(dir, { OPENCODE_DB: target })).rejects.toThrow("Kilo v1 session store")
+  expect(await Bun.file(target).bytes()).toEqual(before)
+  expect((await readdir(dir)).filter((name) => name.startsWith("custom.db"))).toEqual(["custom.db"])
+})
+
+test("a store without the tables only Kilo v1 creates is not refused as KILO_DB, and an unreadable one is", async () => {
+  const dir = await data()
+  // An older upstream store, or a v1 store from before its own tables: the server may open it.
+  const upstream = path.join(dir, "upstream.db")
+  const db = new Database(upstream)
+  for (const table of ["session", "message", "part", "project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+  db.close()
+  await expect(KiloDatabase.refuseV1Store(upstream)).resolves.toBeUndefined()
+  expect((await select(dir, { OPENCODE_DB: upstream })).store).toBe(upstream)
+  // A missing file is a new store.
+  await expect(KiloDatabase.refuseV1Store(path.join(dir, "new.db"))).resolves.toBeUndefined()
+  // A file the guard can't read could be a v1 store, so the start stops.
+  const garbage = path.join(dir, "garbage.db")
+  await Bun.write(garbage, "not a database")
+  await expect(KiloDatabase.refuseV1Store(garbage)).rejects.toThrow("could not be read")
 })

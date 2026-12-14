@@ -315,4 +315,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Forbindelsen til Kilo-serveren blev afbrudt. Flytningen fortsætter, når en Kilo-server kører; kør {{command}} for at se, hvor langt den er nået.",
   "cli.migrate.error.failed": "Kilo-serveren kunne ikke gennemføre det: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 findes ikke længere. Kør {{command}} for at flytte denne maskines Kilo v1-data til Kilo v2.",
 }

@@ -317,4 +317,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Mistet forbindelsen til Kilo-serveren. Flyttingen fortsetter når en Kilo-server kjører; kjør {{command}} for å se hvor langt den har kommet.",
   "cli.migrate.error.failed": "Kilo-serveren klarte ikke å gjennomføre det: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 finnes ikke lenger. Kjør {{command}} for å flytte Kilo v1-dataene på denne maskinen til Kilo v2.",
 }

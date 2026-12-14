@@ -295,4 +295,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "與 Kilo 伺服器的連線已中斷。只要有 Kilo 伺服器在執行，遷移就會繼續；執行 {{command}} 查看進度。",
   "cli.migrate.error.failed": "Kilo 伺服器無法完成此操作：{{message}}",
+  "cli.import.v1.moved": "kilo import v1 已不再提供。若要將這台電腦上的 Kilo v1 資料遷移到 Kilo v2，請執行 {{command}}。",
 }

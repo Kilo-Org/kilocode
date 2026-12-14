@@ -79,8 +79,8 @@ The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, g
   `session` row, its `message` rows and its `part` rows (indexed by `session_id`). It never names `event` or
   `event_sequence`. `oldest` is the earliest creation, `newest` the latest update. The scan is cached per version of the
   store (size and mtime of the store and its WAL), so the welcome screens can ask for several windows cheaply.
-- **Window.** `since` picks the sessions updated at or after it, with the whole tree each belongs to, the same rule as
-  `import v1 --since`.
+- **Window.** `since` picks the sessions updated at or after it, with the whole tree each belongs to, the same rule
+  `kilo migrate --sessions <period>` sends.
 - **Items.** `sessions` (convert), `settings` (`kilo.json`, `kilo.jsonc` in the global config folder; carry) and
   `skills` (`SKILL.md` files and flat `*.md` files under `skill/` and `skills/`; carry), each only when found, then
   every Kilo-specific item of step 18's list that is found (see "Kilo-specific v1 files and assets").
@@ -290,6 +290,12 @@ the server could. Code: `packages/kilo-cli/src/migrate/` (`flow.ts` is the flow 
   prints how to resume and the restore steps. A move that is already running is followed to its report; one another
   client started first too.
 - Copy: `migration.*` (shared with the welcome screens) and `cli.migrate.*` in `packages/kilo-i18n`, every locale.
+- **The old import is gone**: `kilo import v1`, which copied and converted a v1 store inside the CLI process
+  (`src/import/`, `importV1`/`mergeV1` in `database.ts`, the conversion in `v1-store.ts`, `v1-migration.ts`), was
+  removed. What it did now runs on the server: the window rule in `MigrationInventory.window`, the Kilo steps in the
+  engine (step 9), the store guards in `v1-store.ts` (only `inspect` and `holdsV2Store`, with the three tables Kilo v1
+  really creates). `kilo import v1` stays as a hidden command that refuses and points to `kilo migrate`, because VS
+  Code's startup offer (`packages/kilo-vscode/src/import-v1.ts`) still runs it; step 13 removes both.
 - Tests: `packages/kilo-cli/test/migrate.test.ts` (the flow against a scripted server: every branch, retries through
   the restart, refusals) and `migrate-cli.test.ts` (the real command on throwaway machines: a move with `--yes`, the
   refusals without a terminal with the v1 files byte for byte, a failed backup resumed with `--yes`, no v1 data).
@@ -395,7 +401,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `kilo_board`, `kilo_board_message` | Kilo Swarm boards of a main session and its subagents | migration `20260828074139_kilocode_board`, `core/src/kilocode/board/sql.ts` | nothing reads them; v2's board lives in the board plugin's key/value storage, the `kv` rows `plugin:<hex id>:board/<root>/...` of the same store (`packages/kilo-plugin/src/board/store.ts:10-15`, `packages/core/src/plugin/host.ts:699-707`) | open question, step 21 (convert into the plugin's rows, or drop); item `boards`, `drop` today |
 | `kilo_continuation_intent` | idempotency records of "continue in Kilo Cloud", kept 30 days | migration `20261028192305_kilocode_continuation_intent`, `opencode/src/kilocode/session-hosting/continuation.ts:54` | v2 has no cloud continuation | dropped, named in the report; item `continuation-intents` |
 | `kilo_session_billing` | each session's billing scope (organization pin); created at first use, not by a migration | `opencode/src/kilocode/session/execution.ts:16-49` | v2 has no billing pin | open question, step 21 (behavior change for organizations); item `session-billing`, `drop` today |
-| `kilo_am_project`, `kilo_am_section`, `kilo_am_tab`, `kilo_am_worktree`, `kilo_subscription` | none | no v1 code or release creates them (`git log -S` on `origin/main` and every branch finds them only in v2's `kiloV1Tables`, `packages/kilo-cli/src/v1-store.ts:122-131`, added in fb741ae239 on 2026-11-10; the kilo2 development stores were plain v2 stores and never had them either) | listed in the old import's store guard, harmlessly | none needed; the guard list goes with the old import (step 11) |
+| `kilo_am_project`, `kilo_am_section`, `kilo_am_tab`, `kilo_am_worktree`, `kilo_subscription` | none | no v1 code or release creates them (`git log -S` on `origin/main` and every branch finds them only in v2's `kiloV1Tables`, `packages/kilo-cli/src/v1-store.ts:122-131`, added in fb741ae239 on 2026-11-10; the kilo2 development stores were plain v2 stores and never had them either) | were listed in the old import's store guard, harmlessly | none needed; step 11 removed them with the old import |
 | upstream's `todo`, `permission`, `session_share`, `project_directory`, `session_input`, `session_message`, `session_context_epoch`, `workspace`, `account`, `account_state`, `control_account`, `credential`, `data_migration` | upstream state | `core/src/database/migration/*` | v2's own schema migrations on open; `credential` gets `auth.json` | upstream; step 19 removes the v1 tables |
 | `event`, `event_sequence` | the v1 event journal | `core/src/event/sql.ts` | cleared by the engine; never read in bulk | upstream rule, the engine's journal step (step 9) |
 | indexes `recall_part_search_idx`, `recall_message_role_idx`, `part_session_step_finish_idx`, `message_session_time_created_id_idx` | Kilo indexes on v1 tables, no data | `core/src/kilocode/session/recall-*.ts`, `core/src/session/sql.ts:84-113` | go with the v1 tables | step 19 |

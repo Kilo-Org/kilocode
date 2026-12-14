@@ -309,4 +309,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "انقطع الاتصال بخادم Kilo. يستمر الانتقال كلما كان خادم Kilo قيد التشغيل؛ شغّل {{command}} لمعرفة المرحلة التي وصل إليها.",
   "cli.migrate.error.failed": "تعذّر على خادم Kilo تنفيذ ذلك: {{message}}",
+  "cli.import.v1.moved": "لم يعد الأمر kilo import v1 موجودًا. لنقل بيانات Kilo v1 على هذا الجهاز إلى Kilo v2، شغّل {{command}}.",
 }

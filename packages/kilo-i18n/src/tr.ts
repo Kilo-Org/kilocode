@@ -318,4 +318,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo sunucusuyla bağlantı kesildi. Geçiş, bir Kilo sunucusu çalıştığı sürece devam eder; ne durumda olduğunu görmek için {{command}} komutunu çalıştırın.",
   "cli.migrate.error.failed": "Kilo sunucusu bunu yapamadı: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 artık yok. Bu makinedeki Kilo v1 verilerini Kilo v2'ye taşımak için {{command}} komutunu çalıştırın.",
 }

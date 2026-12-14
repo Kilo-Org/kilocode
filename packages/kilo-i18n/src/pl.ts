@@ -323,4 +323,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Utracono połączenie z serwerem Kilo. Migracja jest kontynuowana, gdy tylko działa serwer Kilo; uruchom {{command}}, aby sprawdzić jej stan.",
   "cli.migrate.error.failed": "Serwer Kilo nie mógł tego wykonać: {{message}}",
+  "cli.import.v1.moved": "Polecenie kilo import v1 już nie istnieje. Aby przenieść dane Kilo v1 z tego komputera do Kilo v2, uruchom {{command}}.",
 }

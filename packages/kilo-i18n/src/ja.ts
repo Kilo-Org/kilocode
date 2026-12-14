@@ -315,4 +315,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo サーバーとの接続が切断されました。移行は Kilo サーバーが実行されていれば続行されます。{{command}} を実行して進行状況を確認してください。",
   "cli.migrate.error.failed": "Kilo サーバーで処理を完了できませんでした: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 は廃止されました。このマシンの Kilo v1 データを Kilo v2 に移行するには、{{command}} を実行してください。",
 }

@@ -4,6 +4,7 @@ import { fixture } from "@kilocode/gateway-core/testing"
 import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { MigrateCopy } from "../src/migrate/copy"
 
 const entry = path.join(import.meta.dir, "../src/index.ts")
 
@@ -139,7 +140,7 @@ test("on a machine with Kilo v1 data the host keeps kilo.db and auth.json byte f
     await mkdir(config, { recursive: true })
     const store = path.join(data, "kilo.db")
     const db = new Database(store)
-    for (const table of ["session", "message", "part", "project", "event", "kilo_am_project"])
+    for (const table of ["session", "message", "part", "project", "event", "kilo_board"])
       db.run(`CREATE TABLE ${table} (id TEXT, data TEXT)`)
     db.run("INSERT INTO session VALUES ('ses_v1', '{}')")
     db.close()
@@ -200,7 +201,7 @@ test("KILO_DB names the store and refuses a Kilo v1 store; earlier build files s
 
     const v1 = path.join(root, "v1.db")
     const db = new Database(v1)
-    for (const table of ["session", "message", "part", "project", "kilo_am_project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+    for (const table of ["session", "message", "part", "project", "kilo_board"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
     db.close()
     const before = await Bun.file(v1).bytes()
     const refused = Bun.spawn([process.execPath, entry, "debug", "paths"], {
@@ -219,21 +220,21 @@ test("KILO_DB names the store and refuses a Kilo v1 store; earlier build files s
   }
 }, 60_000)
 
-// `import v1` without `--from` names the shared kilo.db. Before the move the server has no store to import into, and
-// the command stops without touching the v1 store; it never reads a store outside the selected data directory.
-test("import v1 stops before the move, and the v1 store stays byte for byte", async () => {
+// `import v1` no longer imports: it only points to `kilo migrate`, which moves the store through the server. VS Code's
+// startup offer still runs it with its old flags until Plan step 13, so those parse and get the same message.
+test("import v1 refuses and points to kilo migrate, and the v1 store stays byte for byte", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-import-")))
   try {
     const data = path.join(root, ".local/share/kilo")
     await mkdir(data, { recursive: true })
     const store = path.join(data, "kilo.db")
     const db = new Database(store)
-    for (const table of ["session", "message", "part", "project", "kilo_am_project"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
+    for (const table of ["session", "message", "part", "project", "kilo_board"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
     db.close()
     const before = await Bun.file(store).bytes()
     const env = environment(root, { KILO_DISABLE_CHANNEL_DB: "1" })
     await mkdir(env.TMPDIR, { recursive: true })
-    const child = Bun.spawn([process.execPath, entry, "import", "v1"], {
+    const child = Bun.spawn([process.execPath, entry, "import", "v1", "--since", "14d", "--config"], {
       cwd: path.dirname(import.meta.dir),
       env,
       stdout: "pipe",
@@ -241,7 +242,7 @@ test("import v1 stops before the move, and the v1 store stays byte for byte", as
     })
     const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
     expect(code).toBe(1)
-    expect(stderr).toContain(`${store} has not moved to Kilo v2 yet`)
+    expect(stderr).toContain(MigrateCopy.text("cli.import.v1.moved", { command: "kilo migrate" }))
     expect(await Bun.file(store).bytes()).toEqual(before)
     expect((await readdir(data)).filter((name) => name.startsWith("kilo"))).toEqual(["kilo.db"])
   } finally {

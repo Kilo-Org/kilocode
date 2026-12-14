@@ -310,4 +310,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "การเชื่อมต่อกับเซิร์ฟเวอร์ Kilo ขาดหาย การย้ายจะดำเนินต่อเมื่อใดก็ตามที่เซิร์ฟเวอร์ Kilo ทำงาน เรียกใช้ {{command}} เพื่อดูว่าดำเนินไปถึงไหนแล้ว",
   "cli.migrate.error.failed": "เซิร์ฟเวอร์ Kilo ทำสิ่งนี้ไม่ได้: {{message}}",
+  "cli.import.v1.moved": "ไม่มีคำสั่ง kilo import v1 แล้ว หากต้องการย้ายข้อมูล Kilo v1 ของเครื่องนี้ไปยัง Kilo v2 ให้เรียกใช้ {{command}}",
 }

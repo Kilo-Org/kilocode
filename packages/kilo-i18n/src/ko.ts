@@ -309,4 +309,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Kilo 서버와의 연결이 끊어졌습니다. 이전은 Kilo 서버가 실행될 때마다 계속 진행됩니다. 진행 상황을 확인하려면 {{command}}을(를) 실행하세요.",
   "cli.migrate.error.failed": "Kilo 서버에서 작업을 수행하지 못했습니다: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 명령은 더 이상 없습니다. 이 컴퓨터의 Kilo v1 데이터를 Kilo v2로 이전하려면 {{command}}을(를) 실행하세요.",
 }

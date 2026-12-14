@@ -323,4 +323,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Veza s Kilo serverom je izgubljena. Prelazak se nastavlja kad god je Kilo server pokrenut; pokrenite {{command}} da vidite dokle je stigao.",
   "cli.migrate.error.failed": "Kilo server to nije mogao uraditi: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 više ne postoji. Da prenesete Kilo v1 podatke s ovog računara na Kilo v2, pokrenite {{command}}.",
 }

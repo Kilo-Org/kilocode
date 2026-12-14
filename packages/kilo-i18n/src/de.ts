@@ -325,4 +325,5 @@ export const dict = {
   "cli.migrate.error.lost":
     "Die Verbindung zum Kilo-Server wurde unterbrochen. Der Umstieg wird fortgesetzt, sobald ein Kilo-Server läuft; führen Sie {{command}} aus, um den aktuellen Stand zu sehen.",
   "cli.migrate.error.failed": "Der Kilo-Server konnte den Vorgang nicht ausführen: {{message}}",
+  "cli.import.v1.moved": "kilo import v1 gibt es nicht mehr. Um die Daten von Kilo v1 auf diesem Gerät auf Kilo v2 zu übertragen, führen Sie {{command}} aus.",
 }
