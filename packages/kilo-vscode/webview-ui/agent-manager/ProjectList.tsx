@@ -183,16 +183,15 @@ export const ProjectList: Component<Props> = (props) => {
     return result
   })
   const expanded = createExpanded(vscode)
-  createEffect((ready: boolean) => {
+  createEffect(() => {
     const projects = new Set(props.projects.map((project) => project.id))
-    // The catalog starts empty, and a collapsed project may not have sent its worktrees yet.
-    if (!ready && !projects.size) return false
+    // The catalog can be empty during a refresh, and collapsed projects may not have sent their worktrees yet.
+    if (!projects.size) return
     const loaded = catalogs()
     expanded.prune(
       (project, row) => projects.has(project) && (row === "local" || (loaded.get(project)?.byId.has(row) ?? true)),
     )
-    return true
-  }, false)
+  })
   const search = createMemo(() => {
     const items: SidebarSearchItem[] = []
     for (const project of props.projects) {

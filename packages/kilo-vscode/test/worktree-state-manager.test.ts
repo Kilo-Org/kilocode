@@ -178,6 +178,10 @@ describe("WorktreeStateManager", () => {
         manager.ownWorktree(wt.id, wt.branch)
       }
       manager.addSession("guest", api.id, "lead")
+      const nested = manager.addWorktree({ branch: "nested", path: "/tmp/nested", parentBranch: "api" })
+      manager.addSession("nested", nested.id, "api")
+      manager.ownWorktree(nested.id, "nested")
+      manager.freeWorktree(nested.id)
       manager.updateWorktreePR(api.id, 9, "https://github.com/o/r/pull/9", "merged")
       manager.freeWorktree(api.id)
       await manager.flush()
@@ -185,7 +189,10 @@ describe("WorktreeStateManager", () => {
       await reopened.load()
       expect(reopened.getWorktrees()).toMatchObject([{ id: web.id, ownerSessionId: "web" }])
       expect(reopened.getSession("web")?.parentSessionId).toBe("lead")
-      expect(reopened.getFreed()).toMatchObject([{ id: "api", parentSessionId: "lead", prNumber: 9, prState: "merged" }])
+      expect(reopened.getFreed()).toMatchObject([
+        { id: "nested", parentSessionId: "lead", branch: "nested" },
+        { id: "api", parentSessionId: "lead", prNumber: 9, prState: "merged" },
+      ])
     })
 
     it("ignores malformed freed children without losing the parent or its other children", async () => {

@@ -29,14 +29,18 @@ export function createUpdates(p: Source): AgentUpdates {
 function inventory(contexts: ProjectContexts) {
   const children: Child[] = []
   const retained = new Set<string>()
+  let loading = false
   for (const ctx of contexts.values()) {
+    // Cold projects may never open. Only an in-flight load can temporarily present an empty state.
+    if (ctx.lifecycle === "initializing") loading = true
     const state = ctx.peekState()
     if (!state) continue
     // Closing a tab can temporarily hide the link without removing the worker's checkout.
     for (const wt of state.getWorktrees()) {
       if (!wt.ownerSessionId) continue
-      retained.add(wt.ownerSessionId)
       const session = state.getSession(wt.ownerSessionId)
+      if (!session && !state.isSessionClosed(wt.ownerSessionId)) continue
+      retained.add(wt.ownerSessionId)
       if (!session?.parentSessionId) continue
       retained.add(session.parentSessionId)
       if (session.worktreeId !== wt.id || !ownedLink(state, session)) continue
@@ -55,5 +59,5 @@ function inventory(contexts: ProjectContexts) {
       children.push({ sessionId: child.id, parentSessionId: child.parentSessionId, name: child.label ?? child.branch })
     }
   }
-  return { children, retained }
+  return { children, retained: loading ? undefined : retained }
 }

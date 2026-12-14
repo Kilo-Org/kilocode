@@ -17,8 +17,8 @@ export interface Child {
 }
 
 export interface UpdateDeps {
-  /** Deliverable links, plus the sessions still owned even when a link is temporarily unavailable. */
-  inventory: () => { children: Child[]; retained: ReadonlySet<string> }
+  /** Deliverable links, plus all owned sessions when project loading has settled. */
+  inventory: () => { children: Child[]; retained: ReadonlySet<string> | undefined }
   /** PR status by worktree ID, as the PR poller last saw it. */
   prs: () => Map<string, PRStatus>
   refresh?: (worktreeId: string) => Promise<void>
@@ -50,10 +50,11 @@ type Update = {
   line: string
   body: string
   event: boolean
+  members?: string[]
   acknowledge?: () => void
 }
 
-type Retry = { id: string; text: string }
+type Retry = { id: string; text: string; members: string[] }
 
 const FINISHED = new Set(["session.execution.succeeded", "session.execution.failed"])
 
@@ -212,21 +213,32 @@ export class AgentUpdates {
   private poll(): void {
     const inventory = this.deps.inventory()
     // PR snapshots and visible links can both disappear temporarily. Only ownership ends supervision.
-    const tracked = [this.expecting, this.busy, this.seen, this.due, this.takenOver, this.asks, this.reported, this.freeing]
-    for (const state of tracked) {
-      for (const id of state.keys()) if (!inventory.retained.has(id)) state.delete(id)
+    const retained = inventory.retained
+    if (retained) {
+      const tracked = [this.expecting, this.busy, this.seen, this.takenOver, this.asks, this.reported, this.freeing]
+      for (const state of tracked) {
+        for (const id of state.keys()) if (!retained.has(id)) state.delete(id)
+      }
+      // A closed worker tab retains its owner ID but no longer supplies its parent's ID.
+      for (const [parent, batch] of this.due) {
+        if (!retained.has(parent) && !batch.retry?.members.some((id) => retained.has(id))) this.due.delete(parent)
+      }
     }
     const prs = this.deps.prs()
     const children = inventory.children.filter((child) => child.worktreeId)
     for (const [parent, group] of Map.groupBy(children, (child) => child.parentSessionId)) {
-      // An empty snapshot during a project switch is not evidence that the failed delivery is obsolete.
-      if (this.due.get(parent)?.retry && group.every((child) => !prs.has(child.worktreeId!))) continue
-      void this.supervise(parent, group, prs)
+      // Recomputing a partial retry would replace its inbox ID even if the original delivery landed.
+      const missing = this.due.get(parent)?.retry?.members.some((id) => {
+        const child = inventory.children.find((item) => item.sessionId === id)
+        if (!child) return retained?.has(id) !== false
+        return child.parentSessionId === parent && !!child.worktreeId && !prs.has(child.worktreeId)
+      })
+      void this.supervise(parent, group, prs, missing)
     }
   }
 
   /** Recompute the batch from current snapshots, so a recovery or a new assignment cancels stale alerts. */
-  private async supervise(parent: string, group: Child[], prs: Map<string, PRStatus>) {
+  private async supervise(parent: string, group: Child[], prs: Map<string, PRStatus>, missing = false) {
     const due = this.due.get(parent)
     if (due?.sending) return
     const updates: Update[] = []
@@ -236,6 +248,7 @@ export class AgentUpdates {
       const update = this.observe(child, pr)
       if (update) updates.push(update)
     }
+    if (missing) return
     const summary = updates.length ? undefined : this.readySummary(group, prs)
     if (!summary && !updates.length) return this.due.delete(parent)
     // A failure replacing a pending all-ready notice needs its own window to collect sibling failures.
@@ -277,7 +290,7 @@ export class AgentUpdates {
     const acknowledge = () => {
       for (const item of open) item.pr.announced = item.stage
     }
-    return { child: first.child, line, body, event: true, acknowledge }
+    return { child: first.child, members: open.map((item) => item.child.sessionId), line, body, event: true, acknowledge }
   }
 
   private observe(child: Child, pr: PRStatus): Update | undefined {
@@ -344,8 +357,8 @@ export class AgentUpdates {
     if (!this.timers.has(parent)) this.schedule(parent)
   }
 
-  private schedule(parent: string, retry?: Retry) {
-    const delay = retry ? (this.deps.timing?.retry ?? 60_000) : (this.deps.timing?.wake ?? 3_000)
+  private schedule(parent: string, retry?: Retry, hidden = false) {
+    const delay = retry || hidden ? (this.deps.timing?.retry ?? 60_000) : (this.deps.timing?.wake ?? 3_000)
     this.timers.set(parent, setTimeout(() => void this.flush(parent, retry), delay))
   }
 
@@ -357,7 +370,7 @@ export class AgentUpdates {
     for (const [key, item] of batch) {
       const id = item.child.sessionId
       if (linked.get(id) === parent) snapshot.set(key, item)
-      else if (linked.has(id) || !inventory.retained.has(id)) batch.delete(key)
+      else if (linked.has(id) || inventory.retained?.has(id) === false) batch.delete(key)
     }
     const failed = snapshot.size ? await this.send(parent, [...snapshot.values()], retry) : retry
     if (!this.timers.delete(parent)) return // disposed during delivery
@@ -365,7 +378,7 @@ export class AgentUpdates {
     if (!failed) {
       for (const [key, item] of snapshot) if (batch.get(key) === item) batch.delete(key)
     }
-    if (batch.size) return this.schedule(parent, failed)
+    if (batch.size) return this.schedule(parent, failed, !snapshot.size)
     this.pending.delete(parent)
   }
 
@@ -390,7 +403,7 @@ export class AgentUpdates {
         },
         (error: unknown) => {
           this.deps.log("Agent update failed:", error)
-          return { id, text }
+          return { id, text, members: updates.flatMap((item) => item.members ?? item.child.sessionId) }
         },
       )
   }

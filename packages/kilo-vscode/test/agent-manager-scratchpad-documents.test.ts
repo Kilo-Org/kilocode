@@ -100,7 +100,9 @@ test("canonicalizes both the profile and absolute editor links before checking s
     expect(editorPath(input.state, "ses_other", note)).toBeUndefined()
     expect(editorPath(input.state, "ses_other", link)).toBeUndefined()
     expect(editorPath(input.state, "ses_child", link)).toBe(note)
+    expect(editorPath(input.state, "ses_other", path.join(alias, "missing", "new.md"))).toBeUndefined()
     const ordinary = path.join(input.repo, "ordinary.md")
+    expect(editorPath(input.state, "ses_other", ordinary)).toBe(ordinary)
     writeFileSync(ordinary, "project notes")
     expect(editorPath(input.state, "ses_other", ordinary)).toBe(ordinary)
   } finally {

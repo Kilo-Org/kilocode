@@ -74,6 +74,9 @@ const project = {
   initialized: true,
   missing: false,
 }
+const [projects, setProjects] = createSignal([
+  project, { ...project, id: "cold", active: false, expanded: false, initialized: false, pinned: false },
+])
 const url = "https://github.com/acme/app/pull/42"
 const parent = { id: "lead", createdAt, worktreeId: "parent" }
 const state: AgentManagerStateMessage = {
@@ -172,7 +175,7 @@ function Sidebar() {
   const { t } = useLanguage()
   return (
     <ProjectList
-      projects={[project, { ...project, id: "cold", active: false, expanded: false, initialized: false, pinned: false }]}
+      projects={projects()}
       store={() => store}
       states={{ p: state }}
       stats={{
@@ -348,6 +351,7 @@ store.setPrStatuses({ child })
 assert.equal(document.querySelector(".am-coord-child"), null)
 deletion.select("p", "parent")
 assert.equal(actions.at(-1), "select:solo")
+setProjects([])
 assert.deepEqual(saved.childrenExpanded, ["p:local", "cold:parent"])
 assert.equal(saved.other, "keep")
 assert.deepEqual(errors, [])

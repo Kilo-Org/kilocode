@@ -379,15 +379,32 @@ async function prepareTeardown(host: LifecycleHost, worktree: Worktree, managed:
     const active = await client.session.active()
     const checked = await inspectWorktree(client, worktree, managed, active, opts)
     if ("error" in checked) return checked.error
-    // Panel-close aborts are best effort. A worker may still be writing, so require a successful
-    // interrupt before checking Git and refuse deletion if it fails.
-    if (opts.interrupt) await Promise.all(checked.retained.map((sessionID) => client.session.interrupt({ sessionID })))
+    if (opts.interrupt) {
+      await Promise.all(checked.retained.map((sessionID) => client.session.interrupt({ sessionID })))
+      // Interrupt only acknowledges the request. Finalizers can still write to the checkout.
+      const deadline = Date.now() + 2_000
+      while (await stillRunning(client, checked.retained)) {
+        if (Date.now() >= deadline) return BUSY
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+    }
     const kept = (await opts.check?.(worktree)) ?? opts.keepOpen?.()
     return kept ?? { client, retained: checked.retained }
   } catch (error) {
     host.log(`Failed to verify worktree deletion safety: ${error}`)
     return "Cannot verify worktree sessions before deletion"
   }
+}
+
+async function stillRunning(client: OpenCodeClient, sessions: string[]) {
+  const active = await client.session.active()
+  return sessions.some((id) => Object.hasOwn(active, id))
+}
+
+async function beforeDetach(client: OpenCodeClient, sessions: string[], worktree: Worktree, opts: Teardown) {
+  // Stopping run scripts and PTYs can change files or allow a queued prompt to start.
+  if ((opts.check || opts.interrupt) && (await stillRunning(client, sessions))) return BUSY
+  return (await opts.check?.(worktree)) ?? opts.keepOpen?.()
 }
 
 /**
@@ -440,10 +457,10 @@ export async function teardownWorktree(
     return `Failed to stop worktree processes: ${getErrorMessage(error)}`
   }
   try {
-    const open = opts.keepOpen?.()
-    if (open) {
+    const kept = await beforeDetach(prepared.client, prepared.retained, worktree, opts)
+    if (kept) {
       host.unskipStats(worktreeId)
-      return open
+      return kept
     }
     // The rename is the point of no return. Git bookkeeping (prune, branch delete) finishes under
     // the git lock afterwards so a pool refill in progress cannot block the deletion; the manager

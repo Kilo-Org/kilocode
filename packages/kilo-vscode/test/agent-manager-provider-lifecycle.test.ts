@@ -539,11 +539,35 @@ describe("Agent Manager worktree lifecycle", () => {
       const wt = worker("api")
       const work = { files: 0, commits: 0 }
       const agents = children(work)
-      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      const active = { api: { type: "running" } }
+      client.session.active.mockResolvedValueOnce(active)
       client.session.interrupt.mockRejectedValueOnce(new Error("offline"))
       expect(await agents.stop(api)).toContain("Cannot verify")
-      client.session.interrupt.mockImplementationOnce(async () => { work.files++ })
+      client.session.active.mockResolvedValueOnce(active).mockResolvedValueOnce(active).mockImplementationOnce(async () => {
+        work.files++
+        return {}
+      })
       expect(await agents.stop(api)).toContain("1 uncommitted file")
+      expect(calls).not.toContain("disk")
+      expect(state.getWorktree(wt.id)).toBeDefined()
+    })
+
+    it("keeps an edit or a new execution arriving during PTY cleanup", async () => {
+      const wt = worker("api")
+      const work = { files: 0, commits: 0 }
+      const agents = children(work)
+      host.acquirePtyCleanup = async () => {
+        work.files++
+        return () => calls.push("pty:release")
+      }
+      expect(await agents.stop(api)).toContain("1 uncommitted file")
+      work.files = 0
+      host.acquirePtyCleanup = async () => {
+        client.session.active.mockResolvedValue({ api: { type: "running" } })
+        return () => calls.push("pty:release")
+      }
+      expect(await agents.free(api)).toContain("active")
+      expect(calls.filter((call) => call === "pty:release")).toHaveLength(2)
       expect(calls).not.toContain("disk")
       expect(state.getWorktree(wt.id)).toBeDefined()
     })
@@ -580,10 +604,10 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(await agents.free(api)).toContain("2 uncommitted files and 1 commit")
       expect(await agents.stop(api)).toContain("uncommitted")
       state.addSession("user", wt.id)
-      client.session.active.mockResolvedValue({ user: { type: "running" } })
+      client.session.active.mockResolvedValueOnce({ user: { type: "running" } })
       expect(await agents.free({ ...api, force: true })).toContain("another session")
       expect(calls).not.toContain("disk")
-      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      client.session.active.mockResolvedValueOnce({ api: { type: "running" } })
       expect(await agents.free({ ...api, force: true })).toBeUndefined()
       expect(state.getFreed().map((child) => child.id)).toEqual(["api"])
     })
@@ -597,7 +621,7 @@ describe("Agent Manager worktree lifecycle", () => {
         expect(await agents.stop(target)).toBe(false)
       }
       expect(calls).not.toContain("disk")
-      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      client.session.active.mockResolvedValueOnce({ api: { type: "running" } })
       expect(await agents.stop(api)).toBe(true)
       expect(state.getWorktree(wt.id)).toBeUndefined()
       expect(state.getFreed()).toEqual([])

@@ -67,10 +67,12 @@ test("indexes skill prefixes and bounds both frontmatter and body summaries", ()
   )
   fs.writeFileSync(path.join(skills, "flat.md"), "f".repeat(500))
   fs.writeFileSync(path.join(skills, "large.md"), `${"# heading\n".repeat(5000)}hidden summary`)
+  fs.writeFileSync(path.join(skills, "long.md"), `---\ndescription: ${"d".repeat(9000)}\n---\nBody`)
   const index = Scratchpad.discoverSkills(path.dirname(skills))
   expect(index).toMatchObject([
     { name: `${"n".repeat(63)}…`, description: `${"d".repeat(199)}…` },
     { name: "flat", description: `${"f".repeat(199)}…` },
     { name: "large", description: "Epic-specific skill." },
+    { name: "long", description: "Epic-specific skill." },
   ])
 })

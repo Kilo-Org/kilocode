@@ -33,12 +33,29 @@ export function editorPath(state: WorktreeStateManager | undefined, sessionId: s
   const base = baseDir()
   const direct = isInsideWorktree(base, path.resolve(file))
   const root = real(base)
-  const target = root && real(file)
-  if (!root || !target) return direct ? undefined : file
+  if (!root) return direct ? undefined : file
+  const target = real(file)
+  if (!target) return direct || missingInScratchpad(root, file) ? undefined : file
   if (!direct && !isInsideWorktree(root, target)) return file
   const dir = scratchpadDirectory(state, sessionId)
   if (!dir || !isInsideWorktree(path.join(root, path.basename(dir)), target)) return
   if (lstatSync(target, { throwIfNoEntry: false })?.isFile()) return target
+}
+
+// Preserve ordinary missing file links, but don't pass through an alias into a scratchpad or a dangling link.
+function missingInScratchpad(root: string, file: string): boolean {
+  try {
+    let current = file
+    while (!lstatSync(current, { throwIfNoEntry: false })) {
+      const parent = path.dirname(current)
+      if (parent === current) return true
+      current = parent
+    }
+    const ancestor = realpathSync.native(current)
+    return isInsideWorktree(root, ancestor)
+  } catch {
+    return true
+  }
 }
 
 function real(file: string) {

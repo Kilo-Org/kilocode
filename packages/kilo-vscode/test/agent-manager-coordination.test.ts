@@ -23,11 +23,14 @@ function setup(failures = 0) {
   const prs = new Map<string, PRStatus>()
   const freed: string[] = []
   const hidden = new Set<string>()
+  const project = { loading: false }
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
     inventory: () => ({
       children: children.filter((item) => !hidden.has(item.sessionId)),
-      retained: new Set(children.flatMap((item) => [item.sessionId, item.parentSessionId])),
+      retained: project.loading ? undefined : new Set(children.flatMap((item) =>
+        hidden.has(item.sessionId) ? [item.sessionId] : [item.sessionId, item.parentSessionId],
+      )),
     }),
     prs: () => prs,
     onEvent: (listener) => {
@@ -54,7 +57,7 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, project, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
@@ -192,18 +195,42 @@ test("a freed worker's merge notice survives a temporarily hidden link with its 
   expect(t.attempts[1]).toBe(t.attempts[0])
 })
 
-test("a missing PR snapshot does not discard the retry ID of an undelivered alert", async () => {
+test("a sibling snapshot cannot replace an alert's retry ID while its worker or PR is missing", async () => {
   using t = setup(1)
   t.updates.delegated("ses_api")
   t.prs.set("api", { ...pr, checks: failed })
   await advance(600)
-  t.prs.clear()
+  t.prs.set("web", { ...pr, number: 13 })
+  t.prs.delete("api")
   await advance(500)
   expect(t.attempts).toHaveLength(1)
   t.prs.set("api", { ...pr, checks: failed })
+  t.hidden.add("ses_api")
+  t.prs.set("web", { ...pr, number: 13, state: "merged" })
+  await advance(500)
+  expect(t.freed).toEqual(["ses_web"])
+  t.children.pop()
+  await advance(100)
+  t.hidden.clear()
   await advance(100)
   expect(t.prompts[0]?.text).toContain("CI failed: unit")
   expect(t.attempts[1]).toBe(t.attempts[0])
+})
+
+test("a completion hidden during reload backs off and survives an incomplete inventory", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  t.project.loading = true
+  t.hidden.add("ses_api")
+  await advance(300)
+  t.project.loading = false
+  t.hidden.clear()
+  await advance(300)
+  expect(t.attempts).toEqual([])
+  await advance(200)
+  expect(t.prompts[0]?.text).toContain("Done")
 })
 
 test("retries undelivered readiness once with the same inbox ID and drops recovered failures", async () => {

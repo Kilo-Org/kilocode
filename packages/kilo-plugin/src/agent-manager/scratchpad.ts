@@ -328,7 +328,7 @@ function shorten(value: string, limit: number) {
 
 function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
-  if (!match) return { body: raw }
+  if (!match) return { body: /^---\r?\n/.test(raw) ? "" : raw }
   let name: string | undefined
   let description: string | undefined
   for (const line of match[1]!.split(/\r?\n/)) {

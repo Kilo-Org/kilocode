@@ -135,7 +135,11 @@ export class WorktreeStateManager {
 
   private pruneFreed(parents: ReadonlySet<string>): void {
     for (const [id, child] of this.freed) {
-      if (parents.has(child.parentSessionId)) this.freed.delete(id)
+      if (!parents.has(child.parentSessionId)) continue
+      // When the parent itself was released, keep its released children under the surviving coordinator.
+      const parent = this.freed.get(child.parentSessionId)
+      if (parent) child.parentSessionId = parent.parentSessionId
+      else this.freed.delete(id)
     }
   }
 
@@ -319,7 +323,6 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  /** Remove a worktree like removeWorktree, but keep the children filed under it listed under their parents as freed. */
   freeWorktree(id: string): void {
     const wt = this.worktrees.get(id)
     if (!wt) return
@@ -344,7 +347,6 @@ export class WorktreeStateManager {
     const removed = this.worktrees.delete(id)
     if (!removed) return []
 
-    // Collect and remove all sessions belonging to this worktree
     const orphaned: ManagedSession[] = []
     for (const s of this.sessions.values()) {
       if (s.worktreeId === id) {
@@ -358,10 +360,8 @@ export class WorktreeStateManager {
     }
     if (orphaned.length > 0) this.pruneFreed(new Set(orphaned.map((s) => s.id)))
 
-    // Clean up tab order for this worktree
     delete this.tabOrder[id]
     delete this.pinnedTabs[id]
-
     this.setNormalizedWorktreeOrder(this.worktreeOrder.filter((item) => item !== id))
 
     this.log(`Removed worktree ${id}, removed ${orphaned.length} sessions`)
