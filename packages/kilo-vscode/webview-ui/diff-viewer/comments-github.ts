@@ -39,13 +39,14 @@ export function resolveGithubContext(opts: {
   start: number
   end: number
   patch?: string
+  selectedText?: string
 }): GithubContext | undefined {
   if (!opts.target || !opts.snapshot) return
   const mapped = side(opts.side)
   const allowed =
     !!opts.patch &&
     !!parsePatch(opts.patch, undefined, { side: mapped, start: opts.start, end: opts.end }) &&
-    canCommentOnPRLine(opts.snapshot, opts.file, mapped, opts.start, opts.end)
+    canCommentOnPRLine(opts.snapshot, opts.file, mapped, opts.start, opts.end, opts.selectedText)
   return {
     prNumber: opts.target.prNumber,
     prUrl: opts.target.prUrl,

@@ -45,6 +45,7 @@ export class WorktreeDiffController {
   private generation = 0
   private watcher: AbortController | undefined
   private localBase: string | undefined
+  private readonly sourceOwners = new WeakMap<DiffSource, string | undefined>()
 
   /** Directory of the active diff source: its session's worktree, or the context worktree. */
   public activeDirectory(): string | undefined {
@@ -103,7 +104,7 @@ export class WorktreeDiffController {
         }),
         revertFileResult: (source, file, result) => ({
           type: "agentManager.revertWorktreeFileResult",
-          projectId: this.owner,
+          projectId: source && this.sourceOwners.get(source),
           sessionId: source?.descriptor.id ?? "",
           file,
           status: result.ok ? "success" : "error",
@@ -193,9 +194,10 @@ export class WorktreeDiffController {
 
   public async revert(id: string, file: string): Promise<void> {
     if (!file) return
-    if (this.controller.currentId !== id) {
+    const owner = this.ctx.projectId?.()
+    if (this.controller.currentId !== id || this.owner !== owner) {
       const result = await this.revertFile(id, file)
-      this.postRevertResult(id, file, result)
+      this.postRevertResult(owner, id, file, result)
       return
     }
     await this.controller.revertFile(file)
@@ -362,10 +364,12 @@ export class WorktreeDiffController {
   private source(id: string, panelCtx: PanelContext): DiffSource {
     const { ctx, scope, sessionId, turnId } = parseDiffId(id)
     const built = this.ctx.catalog.build(scopeToSourceId(scope, ctx, sessionId, turnId), panelCtx)
-    return {
+    const source = {
       ...built,
       descriptor: { ...built.descriptor, id },
     }
+    this.sourceOwners.set(source, this.owner)
+    return source
   }
 
   private async revertFile(id: string, file: string): Promise<{ ok: boolean; message: string }> {
@@ -388,10 +392,15 @@ export class WorktreeDiffController {
     }
   }
 
-  private postRevertResult(sessionId: string, file: string, result: { ok: boolean; message: string }): void {
+  private postRevertResult(
+    projectId: string | undefined,
+    sessionId: string,
+    file: string,
+    result: { ok: boolean; message: string },
+  ): void {
     this.ctx.post({
       type: "agentManager.revertWorktreeFileResult",
-      projectId: this.owner,
+      projectId,
       sessionId,
       file,
       status: result.ok ? "success" : "error",

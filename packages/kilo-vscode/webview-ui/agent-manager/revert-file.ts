@@ -35,7 +35,6 @@ export function createRevertFile(
   function revertFor(id: string | undefined, context: string | undefined, source: string, file: string) {
     if (!id || !context) return
     const data = key(projectId?.(), id)
-    release?.(data, file)
     setFiles((prev) => {
       const set = new Set(prev[data] ?? [])
       set.add(file)
@@ -65,6 +64,7 @@ export function createRevertFile(
       return next
     })
     if (ev.status === "success") {
+      release?.(data, ev.file)
       showToast({ variant: "success", title: t("agentManager.diff.revertSuccess"), description: ev.file })
     } else {
       showToast({ variant: "error", title: t("agentManager.diff.revertError"), description: ev.message })

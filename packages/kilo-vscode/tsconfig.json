@@ -23,6 +23,7 @@
   "exclude": [
     "src/shared",
     "test/browser/edit-handoff.tsx",
+    "test/browser/pr-comment-drafts.tsx",
     "test/browser/sidebar-search.tsx",
     "test/browser/swarm-avatar-colors.tsx",
     "test/browser/virtua-prepend.tsx",

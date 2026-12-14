@@ -21,6 +21,7 @@ import "./pr/pr-panel.css"
 import "../diff-viewer/remote-comments.css"
 import { RemoteCommentsOutside } from "../diff-viewer/remote-comment-renderer"
 import { ReviewDiffItem } from "../diff-viewer/ReviewDiffItem"
+import { UnanchoredReview } from "../diff-viewer/UnanchoredReview"
 import { type ReviewViewProps } from "../diff-viewer/review-controller"
 import { focusDiff, pageDiff } from "../diff-viewer/review-scroll"
 import { SendAllButton } from "../diff-viewer/SendAllButton"
@@ -188,6 +189,7 @@ export const DiffPanel: Component<DiffPanelProps> = (props) => {
           aria-label={t("agentManager.hoverCard.changes")}
           ref={setScroller}
         >
+          <UnanchoredReview annotations={review.outside()} render={review.buildAnnotation} />
           <Show when={props.loading && props.diffs.length === 0}>
             <div class="am-diff-loading">
               <span>{t("session.review.loadingChanges")}</span>
@@ -248,7 +250,7 @@ export const DiffPanel: Component<DiffPanelProps> = (props) => {
         </div>
       </div>
 
-      <Show when={props.diffs.length > 0}>
+      <Show when={props.active !== false}>
         <Show when={comments().length > 0}>
           <div class="am-diff-comments-footer">
             <span class="am-diff-comments-count">

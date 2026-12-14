@@ -1,7 +1,7 @@
 // The Agent Manager editor panel: the webview loads the agent-manager bundle and talks to the server through the
 // same relay as the sidebar. Agent Manager messages go to the provider; the standard webview messages (clipboard,
 // tool files, display settings, cost alerts) are handled by the shared webview wiring.
-import { Uri, ViewColumn, commands, window, type ExtensionContext, type WebviewPanel } from "vscode"
+import { Uri, ViewColumn, commands, window, workspace, type ExtensionContext, type WebviewPanel } from "vscode"
 import { composerState, wire } from "../chat"
 import { promptKeybindings, promptSelection, watchPromptContext } from "../prompt-keybindings"
 import type { ToHost, ToWebview } from "../protocol"
@@ -71,6 +71,8 @@ export function createPanel(input: {
       onSpeechAuthChange: input.onSpeechAuthChange,
       onMessage: ready,
       globals: {
+        KILO_AGENT_MANAGER_WORKSPACE:
+          (workspace.workspaceFile ?? workspace.workspaceFolders?.[0]?.uri)?.toString() ?? input.directory,
         KILO_AGENT_MANAGER_INTRO_DISMISSED: input.context.globalState.get<boolean>(INTRO) === true,
         KILO_GHOSTTY_WASM_URI: panel.webview.asWebviewUri(Uri.joinPath(root, "dist", "ghostty-vt.wasm")).toString(),
       },

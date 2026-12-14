@@ -8,6 +8,8 @@ import {
   type ReviewComment,
 } from "../webview-ui/diff-viewer/review-comments"
 import { markdownCommentBlocks } from "../webview-ui/diff-viewer/markdown-comment-ranges"
+import { locateAnnotations } from "../webview-ui/diff-viewer/review-locations"
+import type { AnnotationMeta } from "../webview-ui/diff-viewer/review-annotations"
 import {
   buildFileAnnotations,
   clearReviewComposer,
@@ -375,6 +377,30 @@ describe("markdownCommentBlocks", () => {
 // ── buildFileAnnotations composer metadata ─────────────────────────────────
 
 describe("buildFileAnnotations composer metadata", () => {
+  it("keeps the original editor available when its hunk or file disappears, then reattaches it", () => {
+    const original = diff("a.ts", "", "a\nb\nc")
+    const draft: AnnotationMeta = {
+      type: "draft",
+      comment: null,
+      file: "a.ts",
+      line: 2,
+      side: "additions",
+      text: "still writing",
+      selectedText: "b",
+    }
+    for (const files of [
+      [],
+      [diff("a.ts", "", "a")],
+      [diff("a.ts", "", "a\nreplacement")],
+      [{ ...original, summarized: true }],
+    ]) {
+      expect(locateAnnotations([draft], files).outside[0]).toBe(draft)
+    }
+    const restored = locateAnnotations([draft], [original])
+    expect(restored.outside).toEqual([])
+    expect(restored.inline.get("a.ts")?.[0]?.metadata).toBe(draft)
+  })
+
   it("preserves unfinished draft text when an annotation is rebuilt", () => {
     const draft = { file: "a.ts", side: "additions" as const, line: 2 }
     const first = buildFileAnnotations("a.ts", [], null, draft, null, null)

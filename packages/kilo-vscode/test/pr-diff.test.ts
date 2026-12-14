@@ -39,6 +39,11 @@ describe("PR diff adapter", () => {
     expect(createPRDiffs({ ...snapshot, files: [{ path: "image.png", status: "modified" }] })).toEqual([])
   })
 
+  it("only lets a retained draft publish when its selected text still matches the PR range", () => {
+    expect(canCommentOnPRLine(snapshot, "src/file.ts", "RIGHT", 2, 3, "updated\nanother")).toBe(true)
+    expect(canCommentOnPRLine(snapshot, "src/file.ts", "RIGHT", 2, 3, "old\nanother")).toBe(false)
+  })
+
   it("accepts a line when GitHub rewrites a control-character escape in its patch", () => {
     // GitHub reports `\^@` where git reports the literal `\u0000` escape.
     const api = "@@ -1,2 +1,2 @@\n context\n-return key(a, b)\n+return `${a}\\^@${b}`"

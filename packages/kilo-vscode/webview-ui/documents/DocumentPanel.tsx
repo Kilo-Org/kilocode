@@ -168,11 +168,12 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
       [{ id: `doc-${++nextId}-${Date.now()}`, file: path, side, line, comment: text, selectedText }],
       props.activeTerminalId,
     )
-    if (!sent) return
+    if (!sent) return false
     setDraft(null)
     draftMeta = null
     composer.draft = null
     focusRoot()
+    return true
   }
   const updateComment = (id: string, text: string) => {
     updateComments(props.comments.map((item) => (item.id === id ? { ...item, comment: text } : item)))

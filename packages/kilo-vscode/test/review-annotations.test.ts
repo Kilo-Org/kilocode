@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test"
 import { Window } from "happy-dom"
 import {
   buildReviewAnnotation,
+  createReviewComposer,
   type AnnotationLabels,
   type AnnotationMeta,
   type CommentFormActions,
   type CommentFormMount,
+  type ReviewComposerState,
 } from "../webview-ui/diff-viewer/review-annotations"
 
 const labels: AnnotationLabels = {
@@ -72,8 +74,15 @@ const diffs = [
   },
 ]
 
-function build(opts: { mount?: CommentFormMount; destination?: "local" | "github" } = {}) {
-  const meta = annotation()
+function build(
+  opts: {
+    meta?: AnnotationMeta
+    changed?: () => void
+    mount?: CommentFormMount
+    destination?: "local" | "github"
+  } = {},
+) {
+  const meta = opts.meta ?? annotation()
   if (opts.destination) meta.destination = opts.destination
   const added: string[] = []
   const sent: string[] = []
@@ -85,10 +94,14 @@ function build(opts: { mount?: CommentFormMount; destination?: "local" | "github
     { side: "additions", lineNumber: 2, metadata: meta },
     {
       diffs,
+      changed: opts.changed,
       editing: null,
       setEditing: () => {},
       addComment: (_file, _side, _line, text) => added.push(text),
-      sendComment: (_file, _side, _line, text) => sent.push(text),
+      sendComment: (_file, _side, _line, text) => {
+        sent.push(text)
+        return true
+      },
       updateComment: () => {},
       deleteComment: () => {},
       cancelDraft: () => cancelled++,
@@ -115,6 +128,40 @@ function mountField() {
 }
 
 describe("review annotation draft", () => {
+  it("writes each input to its owner and restores body, anchor and destination after reload", () => {
+    setup()
+    let saved: ReviewComposerState | undefined
+    const owner = createReviewComposer(undefined, (state) => {
+      saved = structuredClone(state)
+    })
+    owner.draft = annotation()
+    const input = build({ meta: owner.draft, changed: owner.changed, destination: "github" }).root!.querySelector(
+      "textarea",
+    )!
+    input.value = "  unfinished\nsecond line"
+    input.dispatchEvent(new window.Event("input"))
+    const restored = createReviewComposer(saved)
+    expect(restored.draft).toEqual({ ...annotation(), text: input.value, destination: "github" })
+    expect(build({ meta: restored.draft! }).root!.querySelector("textarea")!.value).toBe(input.value)
+    owner.draft = null
+    expect(saved?.draft).toBeNull()
+  })
+
+  it("retains the selection when a refreshed diff replaces the active textarea", () => {
+    setup()
+    const meta = { ...annotation(), text: "select this word" }
+    const first = build({ meta }).root!
+    document.body.append(first)
+    flushFrames()
+    const field = first.querySelector("textarea")!
+    field.setSelectionRange(7, 11)
+    field.dispatchEvent(new window.Event("select"))
+    const next = build({ meta }).root!
+    first.replaceWith(next)
+    flushFrames()
+    expect(next.querySelector("textarea")?.selectionStart).toBe(7)
+    expect(next.querySelector("textarea")?.selectionEnd).toBe(11)
+  })
   it("mounts one form and forwards save, send, destination, success, and cancel", () => {
     setup()
     let actions: CommentFormActions | undefined

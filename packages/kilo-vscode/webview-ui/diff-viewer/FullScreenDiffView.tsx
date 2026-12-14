@@ -28,11 +28,12 @@ import { VirtualDiffList } from "./VirtualDiffList"
 import { createDiffViewport } from "./diff-requests"
 import { RemoteCommentsOutside } from "./remote-comment-renderer"
 import { ReviewDiffItem } from "./ReviewDiffItem"
+import { UnanchoredReview } from "./UnanchoredReview"
 import { type ReviewViewProps } from "./review-controller"
 import { focusDiff, pageDiff } from "./review-scroll"
 import { createReviewSurface } from "./review-surface"
-import { createReviewComposer } from "./review-annotations"
 import { SendAllButton } from "./SendAllButton"
+import type { WorktreeFileDiff } from "../src/types/messages/agent-manager"
 import type { PRDiffSnapshot, PRTarget } from "../../src/shared/pr-comment-actions"
 
 type DiffStyle = "unified" | "split"
@@ -62,14 +63,10 @@ interface FullScreenDiffViewProps extends ReviewViewProps {
 export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) => {
   let rootRef: HTMLDivElement | undefined
   // Keep a pending review on the revision that supplied its selected text.
-  const localComposer = createReviewComposer()
-  const composer = () => props.composer ?? localComposer
-  const diffs = createMemo(() => {
-    const files = new Set(props.comments.map((comment) => comment.file))
-    const draft = composer().draft
-    if (draft) files.add(draft.file)
-    return composer().retain(props.diffs, files)
-  })
+  const diffs = createMemo<WorktreeFileDiff[]>(
+    (previous) => (props.active === false ? previous : props.source.diffs(props.diffs)),
+    props.diffs,
+  )
   const {
     t,
     noticeText,
@@ -97,7 +94,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
     sendAllGithubAvailable,
     sendAllPending,
     sendAllError,
-  } = createReviewSurface(props, () => rootRef, { diffs, composer })
+  } = createReviewSurface(props, () => rootRef, diffs)
 
   const [manualActiveFile, setManualActiveFile] = createSignal<Record<string, string | null>>({})
   const activeFile = createMemo(() => {
@@ -307,6 +304,7 @@ export const FullScreenDiffView: Component<FullScreenDiffViewProps> = (props) =>
             ref={setScroller}
           >
             <DiffViewerNotice text={noticeText()} role="status" />
+            <UnanchoredReview annotations={review.outside()} render={review.buildAnnotation} />
 
             <Show when={props.loading && diffs().length === 0}>
               <div class="am-diff-loading">

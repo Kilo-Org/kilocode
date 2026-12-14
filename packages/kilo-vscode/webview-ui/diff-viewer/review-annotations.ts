@@ -1,5 +1,5 @@
 import type { AnnotationSide, DiffLineAnnotation } from "@pierre/diffs"
-import { createSignal } from "solid-js"
+import { createSignal, untrack } from "solid-js"
 import type { ReviewCommentEntry, WorktreeFileDiff } from "../src/types/messages/agent-manager"
 import { createReviewedDiffRetention } from "./diff-state"
 import { extractLines, formatReviewCommentsMarkdown, type ReviewComment } from "./review-comments"
@@ -24,7 +24,7 @@ export interface CommentFormActions {
   body: string
   onBodyChange: (body: string) => void
   onSave: (body: string, selectedText: string) => void
-  onSend: (body: string, selectedText: string) => void
+  onSend: (body: string, selectedText: string) => boolean
   onGithubSuccess: () => void
   onCancel: () => void
   onDestination: (value: "local" | "github") => void
@@ -62,14 +62,20 @@ export interface AnnotationMeta {
   endLine?: number
   editing?: boolean
   text?: string
+  selectedText?: string
   destination?: "local" | "github"
 }
 
 export type ReviewDraft = Pick<AnnotationMeta, "file" | "side" | "line" | "endLine">
 
-export interface ReviewComposer {
+export interface ReviewComposerState {
   draft: AnnotationMeta | null
   edit: AnnotationMeta | null
+}
+
+export interface ReviewComposer extends ReviewComposerState {
+  /** Persist an in-place input change without rebuilding the annotation DOM. */
+  changed: () => void
   /** The revision a pending comment or draft was written against. */
   retain: (live: WorktreeFileDiff[], files: Set<string>) => WorktreeFileDiff[]
   /** Stop retaining a reverted file until live data drops it. */
@@ -78,17 +84,30 @@ export interface ReviewComposer {
   reset: () => void
 }
 
-export function createReviewComposer(): ReviewComposer {
-  const [draft, setDraft] = createSignal<AnnotationMeta | null>(null)
+export function createReviewComposer(
+  initial?: ReviewComposerState,
+  save?: (value: ReviewComposerState) => void,
+): ReviewComposer {
+  const [draft, setDraft] = createSignal(initial?.draft ?? null)
+  const [edit, setEdit] = createSignal(initial?.edit ?? null)
   const retention = createReviewedDiffRetention()
+  const changed = () => untrack(() => save?.({ draft: draft(), edit: edit() }))
   return {
     get draft() {
       return draft()
     },
     set draft(value) {
       setDraft(value)
+      changed()
     },
-    edit: null,
+    get edit() {
+      return edit()
+    },
+    set edit(value) {
+      setEdit(value)
+      changed()
+    },
+    changed,
     retain: (live, files) => retention.retain("review", live, files),
     release: (file) => retention.release("review", file),
     reset: () => retention.clear("review"),
@@ -114,12 +133,13 @@ export function reviewComposerEdit(composer: ReviewComposer): string | null {
 }
 
 interface AnnotationHandlers {
+  changed?: () => void
   track?: (meta: AnnotationMeta, host: HTMLElement, dispose: () => void) => void
   diffs: WorktreeFileDiff[]
   editing: string | null
   setEditing: (id: string | null) => void
   addComment: (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => void
-  sendComment: (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => void
+  sendComment: (file: string, side: AnnotationSide, line: number, text: string, selectedText: string) => boolean
   updateComment: (id: string, text: string) => void
   deleteComment: (id: string) => void
   cancelDraft: () => void
@@ -131,16 +151,34 @@ interface AnnotationHandlers {
   activeTerminalId: () => string | undefined
 }
 
-function focusWhenConnected(el: HTMLElement): () => void {
+// Annotation nodes are disposable (Pierre may replace them during a refresh).
+const selections = new WeakMap<
+  AnnotationMeta,
+  { start: number; end: number; direction: "forward" | "backward" | "none" }
+>()
+
+function focusWhenConnected(el: HTMLTextAreaElement, meta: AnnotationMeta): () => void {
+  const focus = () => {
+    const position = selections.get(meta)
+    el.focus({ preventScroll: true })
+    if (position) el.setSelectionRange(position.start, position.end, position.direction)
+  }
+  const remember = () => {
+    selections.set(meta, { start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection })
+  }
+  el.addEventListener("input", remember)
+  el.addEventListener("select", remember)
+  el.addEventListener("keyup", remember)
+  el.addEventListener("pointerup", remember)
   if (el.isConnected) {
-    el.focus()
+    focus()
     return () => {}
   }
   let attempts = 0
   let frame = 0
   const tick = () => {
     if (el.isConnected) {
-      el.focus()
+      focus()
       return
     }
     attempts += 1
@@ -151,10 +189,11 @@ function focusWhenConnected(el: HTMLElement): () => void {
 }
 
 // Keep composer text off the disposable annotation DOM without making each keystroke reactive.
-function trackText(meta: AnnotationMeta, textarea: HTMLTextAreaElement, fallback = ""): void {
+function trackText(meta: AnnotationMeta, textarea: HTMLTextAreaElement, changed?: () => void, fallback = ""): void {
   textarea.value = meta.text ?? fallback
   textarea.addEventListener("input", () => {
     meta.text = textarea.value
+    changed?.()
   })
 }
 
@@ -329,13 +368,14 @@ export function buildReviewAnnotation(
         const field = host.querySelector<HTMLTextAreaElement>("textarea")
         if (!field) return
         unfocus?.()
-        unfocus = focusWhenConnected(field)
+        unfocus = focusWhenConnected(field, meta)
       }
 
       dispose = handlers.mount(host, meta, {
         body: meta.text ?? "",
         onBodyChange: (body) => {
           meta.text = body
+          handlers.changed?.()
         },
         onSave: (body, selected) => handlers.addComment(meta.file, meta.side, meta.line, body.trim(), selected),
         onSend: (body, selected) => handlers.sendComment(meta.file, meta.side, meta.line, body.trim(), selected),
@@ -343,6 +383,7 @@ export function buildReviewAnnotation(
         onCancel: handlers.cancelDraft,
         onDestination: (value) => {
           meta.destination = value
+          handlers.changed?.()
           handlers.onDestination?.(value)
         },
       })
@@ -365,7 +406,7 @@ export function buildReviewAnnotation(
     textarea.className = "am-annotation-textarea"
     textarea.rows = 3
     textarea.placeholder = handlers.labels.placeholder
-    trackText(meta, textarea)
+    trackText(meta, textarea, handlers.changed)
 
     const actions = document.createElement("div")
     actions.className = "am-annotation-actions"
@@ -396,7 +437,7 @@ export function buildReviewAnnotation(
     wrapper.appendChild(textarea)
     wrapper.appendChild(actions)
 
-    focusWhenConnected(textarea)
+    focusWhenConnected(textarea, meta)
     update()
 
     const submit = () => {
@@ -433,6 +474,7 @@ export function buildReviewAnnotation(
     })
 
     textarea.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === "Escape") {
         event.preventDefault()
         handlers.cancelDraft()
@@ -465,7 +507,7 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
     const textarea = document.createElement("textarea")
     textarea.className = "am-annotation-textarea"
     textarea.rows = 3
-    trackText(meta, textarea, comment.comment)
+    trackText(meta, textarea, handlers.changed, comment.comment)
 
     const actions = document.createElement("div")
     actions.className = "am-annotation-actions"
@@ -484,7 +526,7 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
     wrapper.appendChild(textarea)
     wrapper.appendChild(actions)
 
-    focusWhenConnected(textarea)
+    focusWhenConnected(textarea, meta)
 
     cancelButton.addEventListener("click", (event) => {
       event.stopPropagation()
@@ -503,6 +545,7 @@ function buildSavedAnnotation(meta: AnnotationMeta, handlers: AnnotationHandlers
     })
 
     textarea.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === "Escape") {
         event.preventDefault()
         handlers.setEditing(null)

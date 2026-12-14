@@ -9,20 +9,22 @@ import { parsePatch } from "../../../src/shared/pr-patch"
 import { useLanguage } from "../../src/context/language"
 import { useBridge } from "../v2/vscode"
 import { PRCommentForm } from "./PRCommentForm"
+import { prDraftKey, restoreLineDraft, writePRDraft, type PRLineDraft } from "./pr-form-storage"
 import { reviewRequest } from "./pr-review-request"
+import { canCommentOnPRLine } from "../../diff-viewer/pr-diff"
 
-type Anchor = { path: string; side: "LEFT" | "RIGHT"; startLine: number; endLine: number; source?: string }
-type State = { snapshot?: PRDiffSnapshot; pending?: boolean; error?: string; file?: string; anchor?: Anchor }
+type State = { snapshot?: PRDiffSnapshot; pending?: boolean; error?: string; file?: string; anchor?: PRLineDraft }
 const MAX_ROUTES = 4
 const [states, setStates] = createSignal(new Map<string, State>())
 const virtualized = typeof Document !== "undefined" && typeof globalThis.innerHeight === "number"
 
 function trim(next: Map<string, State>, active: string) {
   if (next.size <= MAX_ROUTES) return
-  for (const [id, value] of next) {
-    if (next.size <= MAX_ROUTES) return
-    if (id === active || value.pending) continue
-    next.delete(id)
+  const cached = [...next].filter(([id, value]) => id !== active && !value.pending && (!value.anchor || value.snapshot))
+  for (const [id, value] of cached.slice(0, Math.max(0, cached.length - MAX_ROUTES + 1))) {
+    // Keep the live form (including a pending submission), not a whole PR's patches.
+    if (value.anchor) next.set(id, { anchor: value.anchor })
+    else next.delete(id)
   }
 }
 
@@ -30,12 +32,12 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
   const { t } = useLanguage()
   const vscode = useBridge()
   let composer: HTMLDivElement | undefined
-  const key = () => JSON.stringify([props.projectId, props.worktreeId, props.prNumber, props.prUrl])
+  const key = createMemo(() => prDraftKey(props, "line"))
   const state = () => states().get(key()) ?? {}
   const drop = (id: string) =>
     setStates((prev) => {
       const value = prev.get(id)
-      if (!value) return prev
+      if (!value || value.anchor) return prev
       const next = new Map(prev)
       if (value.pending) {
         next.set(id, { pending: true })
@@ -56,6 +58,9 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
   createEffect(
     on(key, (id, previous) => {
       if (previous && previous !== id) drop(previous)
+      if (states().has(id)) return
+      const anchor = restoreLineDraft(id)
+      if (anchor) patch({ anchor })
     }),
   )
   const target = (): PRTarget => ({
@@ -70,8 +75,17 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
     if (!item?.patch || !parsePatch(item.patch)) return
     return normalizeHunk(item.path, item.patch)
   })
+  const publishable = createMemo(() => {
+    const anchor = state().anchor
+    const snapshot = state().snapshot
+    return (
+      !!anchor &&
+      snapshot?.head === anchor.head &&
+      canCommentOnPRLine(snapshot, anchor.path, anchor.side, anchor.startLine, anchor.endLine, anchor.source)
+    )
+  })
   function load() {
-    if (state().pending || state().anchor) return
+    if (state().pending) return
     const id = key()
     patch({ pending: true, error: undefined })
     reviewRequest(
@@ -81,7 +95,11 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
         if (result.type !== "agentManager.loadPRFilesResult") return
         patch(
           result.success && result.snapshot
-            ? { pending: false, snapshot: result.snapshot, file: result.snapshot.files.at(0)?.path }
+            ? {
+                pending: false,
+                snapshot: result.snapshot,
+                file: states().get(id)?.anchor?.path ?? result.snapshot.files.at(0)?.path,
+              }
             : { pending: false, error: result.error || t("common.requestFailed") },
           id,
         )
@@ -98,15 +116,17 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
     const end = Math.max(range.start, range.end)
     const selected = parsePatch(file()!.patch!, undefined, { side, start, end })?.source
     if (selected === undefined) return
-    patch({
-      anchor: {
-        path: file()!.path,
-        side,
-        startLine: start,
-        endLine: end,
-        source: side === "RIGHT" ? selected : undefined,
-      },
-    })
+    const anchor: PRLineDraft = {
+      head: state().snapshot!.head,
+      path: file()!.path,
+      side,
+      startLine: start,
+      endLine: end,
+      source: selected,
+      body: "",
+    }
+    patch({ anchor })
+    writePRDraft(key(), JSON.stringify(anchor))
     requestAnimationFrame(() => {
       if (!composer?.isConnected) return
       composer.scrollIntoView({ block: "nearest" })
@@ -124,7 +144,7 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
         class="am-pr-review-load"
         variant="secondary"
         size="small"
-        disabled={state().pending || !!state().anchor}
+        disabled={state().pending}
         onClick={load}
       >
         <Show when={state().pending}>
@@ -173,53 +193,66 @@ export function PRFiles(props: PRTarget & { own?: boolean; closed?: boolean; onR
                 </div>
               )}
             </Show>
-            <Show when={state().anchor}>
-              {(anchor) => (
-                <div ref={composer} data-slot="line-comment">
-                  <p>
-                    {t("agentManager.pr.review.anchor", {
-                      path: anchor().path,
-                      side: t(
-                        anchor().side === "LEFT" ? "agentManager.pr.review.left" : "agentManager.pr.review.right",
-                      ),
-                      start: anchor().startLine,
-                      end: anchor().endLine,
-                    })}
-                  </p>
-                  <p>{t("agentManager.pr.review.keepDraft")}</p>
-                  <PRCommentForm
-                    {...target()}
-                    {...anchor()}
-                    action="line"
-                    snapshotId={snapshot().id}
-                    closed={props.closed}
-                    onCancel={() => patch({ anchor: undefined })}
-                    onSuccess={(() => {
-                      const id = key()
-                      const refresh = props.onRefresh
-                      return () => {
-                        patch({ anchor: undefined }, id)
-                        refresh()
-                      }
-                    })()}
-                  />
-                </div>
-              )}
-            </Show>
-            <Show when={!props.closed} fallback={<p>{t("agentManager.pr.review.closed")}</p>}>
-              <h3>{t("agentManager.pr.review.title")}</h3>
+          </>
+        )}
+      </Show>
+      <Show keyed when={state().anchor}>
+        {(anchor) => {
+          const id = key()
+          const clear = () => {
+            if (states().get(id)?.anchor !== anchor) return
+            writePRDraft(id, null)
+            patch({ anchor: undefined }, id)
+          }
+          return (
+            <div ref={composer} data-slot="line-comment">
+              <p>
+                {t("agentManager.pr.review.anchor", {
+                  path: anchor.path,
+                  side: t(anchor.side === "LEFT" ? "agentManager.pr.review.left" : "agentManager.pr.review.right"),
+                  start: anchor.startLine,
+                  end: anchor.endLine,
+                })}
+              </p>
+              <p>{t("agentManager.pr.review.keepDraft")}</p>
               <PRCommentForm
                 {...target()}
-                action="review"
-                snapshotId={snapshot().id}
-                blocked={!!state().anchor || !!state().pending}
-                head={snapshot().head}
-                own={props.own}
-                closed={props.closed}
-                onSuccess={props.onRefresh}
+                anchor={anchor}
+                action="line"
+                snapshotId={state().snapshot?.id ?? ""}
+                closed={props.closed || state().pending || !publishable()}
+                onBodyChange={(body) => {
+                  anchor.body = body
+                  writePRDraft(id, JSON.stringify(anchor))
+                }}
+                onCancel={clear}
+                onSuccess={() => {
+                  clear()
+                  if (key() === id) props.onRefresh()
+                }}
               />
-            </Show>
-          </>
+              <Show when={state().snapshot && !publishable()}>
+                <p>{t("diffViewer.comment.unavailable")}</p>
+              </Show>
+            </div>
+          )
+        }}
+      </Show>
+      <Show when={state().snapshot}>
+        {(snapshot) => (
+          <Show when={!props.closed} fallback={<p>{t("agentManager.pr.review.closed")}</p>}>
+            <h3>{t("agentManager.pr.review.title")}</h3>
+            <PRCommentForm
+              {...target()}
+              action="review"
+              snapshotId={snapshot().id}
+              blocked={!!state().anchor || !!state().pending}
+              head={snapshot().head}
+              own={props.own}
+              closed={props.closed}
+              onSuccess={props.onRefresh}
+            />
+          </Show>
         )}
       </Show>
     </section>

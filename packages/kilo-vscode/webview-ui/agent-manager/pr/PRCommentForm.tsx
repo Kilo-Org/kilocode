@@ -11,6 +11,8 @@ import { useLanguage } from "../../src/context/language"
 import { useBridge } from "../v2/vscode"
 import { PRCommentMarkdown } from "./PRCommentMarkdown"
 import type { PRCommentRequest, PRTarget } from "../../../src/shared/pr-comment-actions"
+import type { AnnotationMeta } from "../../diff-viewer/review-annotations"
+import { readPRDraft, writePRDraft, type PRLineDraft } from "./pr-form-storage"
 import { reviewRequest } from "./pr-review-request"
 
 interface Draft {
@@ -29,12 +31,11 @@ type Props = {
   worktreeId: string
   inline?: boolean
 } & (
-  | { action: "reply"; threadId: string }
+  | (PRTarget & { action: "reply"; threadId: string; draftKey: string })
   | { action: "create"; prNumber: number; prUrl: string }
   | {
       action: "diff"
-      worktreeId: string
-      projectId?: string
+      annotation: AnnotationMeta
       file: string
       side: "LEFT" | "RIGHT"
       startLine: number
@@ -51,20 +52,15 @@ type Props = {
       onBodyChange?: (body: string) => void
       onDestinationChange?: (value: "local" | "github") => void
       onSave: (body: string, selectedText: string) => void
-      onSendKilo: (body: string, selectedText: string) => void
+      onSendKilo: (body: string, selectedText: string) => boolean
       onGithubSuccess: () => void
       onCancel: () => void
     }
   | (PRTarget & {
       action: "line"
       snapshotId: string
-      path: string
-      side: "LEFT" | "RIGHT"
-      startLine: number
-      endLine: number
-      initialBody?: string
-      onBodyChange?: (body: string) => void
-      source?: string
+      anchor: PRLineDraft
+      onBodyChange: (body: string) => void
       closed?: boolean
       onCancel: () => void
       onSuccess: () => void
@@ -80,6 +76,7 @@ type Props = {
     })
   | {
       action: "edit"
+      draftKey?: string
       prNumber: number
       prUrl: string
       commentId: string
@@ -94,6 +91,57 @@ type Props = {
 // Keep drafts and in-flight replies across thread collapse and panel remounts.
 const [drafts, setDrafts] = createStore<Record<string, Draft | undefined>>({})
 const blank: Draft = { body: "", open: false }
+interface FormDraft {
+  readonly state: Draft
+  patch: (value: Partial<Draft>) => void
+}
+const inlineDrafts = new WeakMap<AnnotationMeta | PRLineDraft, FormDraft>()
+
+function formDraft(props: Props): FormDraft {
+  if (props.action === "diff" || props.action === "line") {
+    // The annotation outlives disposable DOM and PR snapshots. A second draft at
+    // the same line still gets its own body, destination and in-flight request.
+    const owner = props.action === "diff" ? props.annotation : props.anchor
+    const cached = inlineDrafts.get(owner)
+    if (cached) return cached
+    const body = props.action === "diff" ? (props.initialBody ?? "") : props.anchor.body
+    const [state, patch] = createStore<Draft>({ ...blank, body })
+    const draft = { state, patch }
+    inlineDrafts.set(owner, draft)
+    return draft
+  }
+  return namedDraft(props)
+}
+
+function namedDraft(props: Exclude<Props, { action: "diff" | "line" }>): FormDraft {
+  const edit = props.action === "edit"
+  const storedKey = props.action === "edit" || props.action === "reply" ? props.draftKey : undefined
+  const key =
+    storedKey ??
+    JSON.stringify([
+      props.projectId,
+      props.worktreeId,
+      props.action,
+      props.prUrl,
+      props.action === "edit" ? props.commentId : undefined,
+      props.action === "review" ? props.head : undefined,
+    ])
+  const body = storedKey ? readPRDraft(storedKey) : null
+  // An existing edit entry, even an empty string, represents an open editor.
+  const initial = body === null ? blank : { body, open: edit }
+  return {
+    get state() {
+      return drafts[key] ?? initial
+    },
+    patch: (value) => {
+      setDrafts(key, (prev) => ({ ...(prev ?? initial), ...value }))
+      if (!storedKey) return
+      if (edit && value.open === false) writePRDraft(storedKey, null)
+      else if (value.body !== undefined) writePRDraft(storedKey, edit ? value.body : value.body || null)
+    },
+  }
+}
+
 const decisions = [
   { event: "COMMENT", action: "review-comment", label: "agentManager.pr.review.comment" },
   { event: "APPROVE", action: "review-approve", label: "agentManager.pr.review.approve" },
@@ -109,36 +157,20 @@ export function PRCommentForm(props: Props) {
   // The discriminated union does not narrow inside JSX callbacks, so read the
   // diff-only fields through accessors that keep TypeScript happy.
   const github = () => (props.action === "diff" ? props.github : undefined)
-  const key = createMemo(() =>
-    JSON.stringify([
-      props.projectId,
-      props.worktreeId,
-      props.action,
-      props.action === "reply" ? props.threadId : props.action === "diff" ? props.file : props.prUrl,
-      props.action === "edit" ? props.commentId : undefined,
-      props.action === "diff" ? [props.file, props.side, props.startLine, props.endLine] : undefined,
-      props.action === "diff" ? [props.github?.prNumber, props.github?.snapshotId] : undefined,
-      props.action === "line" ? [props.snapshotId, props.path, props.side, props.startLine, props.endLine] : undefined,
-      props.action === "review" ? [props.snapshotId, props.head] : undefined,
-    ]),
-  )
+  const draft = createMemo(() => formDraft(props))
+  const state = () => draft().state
+  const patch = (value: Partial<Draft>, owner = draft()) => owner.patch(value)
   const destination = () => {
     if (props.action !== "diff") return "local" as const
-    return drafts[key()]?.destination ?? props.destination
+    return state().destination ?? props.destination
   }
-  const state = () =>
-    drafts[key()] ??
-    ((props.action === "line" || props.action === "diff") && props.initialBody
-      ? { ...blank, body: props.initialBody }
-      : blank)
-  const [collapsed, setCollapsed] = createSignal<string>()
+  const [collapsed, setCollapsed] = createSignal<FormDraft>()
   const compact = () => props.action === "reply" || props.action === "create"
   const cancellable = () => props.action === "edit" || props.action === "diff" || compact()
   const expanded = () =>
-    !!state().pending || state().open || (collapsed() !== key() && !!(state().body || state().error))
+    !!state().pending || state().open || (collapsed() !== draft() && !!(state().body || state().error))
   const placeholder = () =>
     t(props.action === "reply" ? "agentManager.pr.comment.replyPlaceholder" : "agentManager.pr.comment.placeholder")
-  const patch = (value: Partial<Draft>, id = key()) => setDrafts(id, (prev) => ({ ...(prev ?? blank), ...value }))
   const label = () =>
     props.action === "reply"
       ? t("agentManager.pr.comment.reply")
@@ -156,7 +188,7 @@ export function PRCommentForm(props: Props) {
   const suggestion = () =>
     props.action === "reply" ||
     (props.action === "edit" && props.suggestion) ||
-    (props.action === "line" && props.side === "RIGHT" && props.source !== undefined)
+    (props.action === "line" && props.anchor.side === "RIGHT")
   const published = () =>
     props.action === "edit" && props.published ? { ...props.published, commentId: props.commentId } : undefined
   const own = () => props.action === "review" && props.own
@@ -166,13 +198,15 @@ export function PRCommentForm(props: Props) {
     const body = editor.value
     const start = editor.selectionStart ?? body.length
     const end = editor.selectionEnd ?? start
-    const code = props.action === "line" ? (props.source ?? "") : body.slice(start, end)
+    const code = props.action === "line" ? props.anchor.source : body.slice(start, end)
     const fence = "`".repeat(Math.max(3, ...Array.from(code.matchAll(/`+/g), (match) => match[0].length + 1)))
     const before = body.slice(0, start)
     const after = body.slice(end)
     const prefix = `${before && !before.endsWith("\n") ? "\n" : ""}${fence}suggestion\n`
     const suffix = `${code.endsWith("\n") ? "" : "\n"}${fence}${after.startsWith("\n") ? "" : "\n"}`
-    patch({ body: before + prefix + code + suffix + after, preview: false, sent: undefined })
+    const next = before + prefix + code + suffix + after
+    patch({ body: next, preview: false, sent: undefined })
+    if (props.action === "line") props.onBodyChange(next)
     editor.focus()
     editor.setSelectionRange(start + prefix.length, start + prefix.length + code.length)
   }
@@ -183,7 +217,7 @@ export function PRCommentForm(props: Props) {
       open: true,
       sent: undefined,
       preview: false,
-      ...(props.action === "edit" && (!drafts[key()] || state().sent) ? { body: props.body } : {}),
+      ...(props.action === "edit" && (props.draftKey || state() === blank || state().sent) ? { body: props.body } : {}),
     })
     queueMicrotask(() => editor?.focus())
   }
@@ -195,20 +229,26 @@ export function PRCommentForm(props: Props) {
       props.onCancel()
       return
     }
-    setCollapsed(key())
+    if (props.action === "edit" && props.draftKey) {
+      patch({ open: false, body: "", error: undefined, preview: false })
+      return
+    }
+    setCollapsed(draft())
     patch({ open: false })
   }
 
   function sendKilo() {
     if (props.action !== "diff" || !ready()) return
-    props.onSendKilo(state().body, props.selectedText)
-    patch({ body: "", open: false, preview: false, sent: "line" })
+    const id = draft()
+    if (props.onSendKilo(state().body, props.selectedText))
+      patch({ body: "", open: false, preview: false, sent: "line" }, id)
   }
 
   function saveLocal() {
     if (props.action !== "diff" || !ready()) return
+    const id = draft()
     props.onSave(state().body, props.selectedText)
-    patch({ body: "", open: false, preview: false, sent: "line" })
+    patch({ body: "", open: false, preview: false, sent: "line" }, id)
   }
 
   function sendGithub() {
@@ -230,15 +270,16 @@ export function PRCommentForm(props: Props) {
       endLine: props.endLine,
       body: state().body,
     }
+    const id = draft()
+    const success = props.onGithubSuccess
     patch({ pending: requestId, error: undefined, sent: undefined })
     reviewRequest(message, vscode.postMessage, (result) => {
-      patch({ pending: undefined })
       if (result.success) {
-        patch({ body: "", open: false, preview: false, sent: "line" })
-        props.onGithubSuccess()
+        patch({ body: "", open: false, preview: false, pending: undefined, sent: "line" }, id)
+        success()
         return
       }
-      patch({ error: result.error || "failed" })
+      patch({ pending: undefined, error: result.error || t("common.requestFailed") }, id)
     })
   }
 
@@ -256,7 +297,7 @@ export function PRCommentForm(props: Props) {
         : !ready()
     )
       return
-    const id = key()
+    const id = draft()
     const requestId = crypto.randomUUID()
     const route = { projectId: props.projectId, worktreeId: props.worktreeId }
     const operation = deleting ? "delete" : props.action
@@ -269,10 +310,10 @@ export function PRCommentForm(props: Props) {
           ...target,
           type: "agentManager.createReviewComment",
           snapshotId: props.snapshotId,
-          path: props.path,
-          side: props.side,
-          startLine: props.startLine,
-          endLine: props.endLine,
+          path: props.anchor.path,
+          side: props.anchor.side,
+          startLine: props.anchor.startLine,
+          endLine: props.anchor.endLine,
           body,
         }
       if (props.action === "review")
