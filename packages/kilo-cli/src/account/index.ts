@@ -11,6 +11,7 @@ import {
   type ManagedOrganizationInteraction,
   type ManagedSetOrganizationResult,
 } from "./managed"
+import { runAccountStatus } from "./status"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
@@ -125,6 +126,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
     }
     const { dir, env } = accountLocation()
     const oauth = client(env)
+    if (action === "status") return await runAccountStatus({ dir, env, oauth, binary, signal })
     const database = action === "login" ? await selectLegacyDatabase() : undefined
     return await withAccountStore(dir, env, async (store) => {
       const record = await store.read(signal)
@@ -134,27 +136,19 @@ export async function runAccount(args: string[], binary: string, services: Accou
       if (record?.phase === "revoking" || (!record && (await store.metadata()).revoking))
         throw new AccountError("Kilo sign-out is pending; run " + binary + " account logout again")
       if (action === "login") return record?.phase === "active" ? alreadySignedIn(record.grant) : signIn()
-      const grant = record?.phase === "active" ? record.grant : undefined
-      if (!grant) throw new AccountError("Not signed in to the Kilo personal account")
-      if (action === "status") return checkStatus(grant)
-      const payload = JSON.stringify(await readPayload(grant))
+      const active = record?.phase === "active" ? record : undefined
+      if (!active) throw new AccountError("Not signed in to the Kilo personal account")
+      const payload = JSON.stringify(await readPayload(active))
       const written = Promise.withResolvers<void>()
       process.stdout.write(payload + "\n", (error) => (error ? written.reject(error) : written.resolve()))
       await written.promise
       return 0
 
-      async function checkStatus(activeGrant: Grant) {
-        if (!(await oauth.status(activeGrant, signal)))
-          throw new AccountError("Kilo sign-in is inactive; run " + binary + " account logout before signing in again")
-        console.log("Signed in to the Kilo personal account")
-        return 0
-      }
-
-      async function readPayload(activeGrant: Grant) {
-        const selectedOrg = record?.phase === "active" ? record.policy?.org : undefined
-        if (action === "balance") return oauth.balance(activeGrant, signal)
-        if (action === "models") return oauth.models(activeGrant, signal, selectedOrg)
-        return oauth.profile(activeGrant, signal)
+      async function readPayload(current: { grant: Grant; policy?: PolicyGrant }) {
+        const selectedOrg = current.policy?.org
+        if (action === "balance") return oauth.balance(current.grant, signal)
+        if (action === "models") return oauth.models(current.grant, signal, selectedOrg)
+        return oauth.profile(current.grant, signal)
       }
 
       async function signOut() {
