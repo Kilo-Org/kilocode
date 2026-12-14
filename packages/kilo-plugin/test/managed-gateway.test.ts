@@ -698,7 +698,7 @@ it.live("hides a configured alias to a training model and repairs the rejected d
               }),
             }),
           ]
-          const { modelsReady } = yield* site.start
+          const { modelsReady, rpc } = yield* site.start
           yield* modelsReady
           const models = yield* ModelService.Service
           expect(yield* models.get(kilo, Model.ID.make("fixture/training"))).toBeUndefined()
@@ -708,6 +708,18 @@ it.live("hides a configured alias to a training model and repairs the rejected d
           ).toEqual([Model.ID.make(storeFixture.id)])
           const selected = yield* models.default()
           expect(`${selected?.providerID}/${selected?.id}`).toBe(`kilo/${storeFixture.id}`)
+
+          // A new account's catalog can change the decision for the same alias without a config change.
+          site.state.version = "version-two"
+          site.state.payload = [storeFixture, { ...storeFixture, id: "fixture/training", mayTrainOnYourPrompts: false }]
+          yield* rpc.models({})
+          expect((yield* models.default())?.id).toBe(Model.ID.make("fixture/alias"))
+
+          site.state.version = "version-three"
+          site.state.payload = undefined
+          yield* rpc.models({})
+          expect((yield* models.all()).some((model) => model.id === "fixture/alias")).toBe(false)
+          expect((yield* models.default())?.id).toBe(Model.ID.make(storeFixture.id))
         }),
       ),
     ({ server }) => Effect.sync(() => server.stop(true)),

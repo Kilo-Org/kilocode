@@ -64,23 +64,17 @@ export const KiloGatewayPolicyPlugin = define({
       return rules
     }
 
-    const reload = Effect.gen(function* () {
+    const load = Effect.gen(function* () {
       const policy = yield* KiloConfigPolicy.get(config.value)
       hide = policy.hide_prompt_training_models
-      if (managed) {
-        // Reapply against the owner's snapshot; it alone refreshes the catalog.
-        yield* ctx.model.reload()
-        return
-      }
+      if (managed) return
       if (GatewayPrivacy.dataCollection(hide) !== "deny") {
         legacy = undefined
-        yield* ctx.model.reload()
         return
       }
       const read = yield* gateway.models({}).pipe(Effect.option)
       if (Option.isNone(read)) {
         legacy = undefined
-        yield* ctx.model.reload()
         return
       }
       const models = read.value
@@ -90,14 +84,14 @@ export const KiloGatewayPolicyPlugin = define({
         hidden: new Set(models.filter((model) => !visible(model)).map((model) => model.id)),
         recommended: models.find((model) => model.recommended)?.id,
       }
-      yield* ctx.model.reload()
     })
-    yield* ctx.event.subscribe().pipe(
-      Stream.filter((event) => event.type === "config.updated" || event.type === "provider.updated"),
-      Stream.runForEach(() => reload),
+    // Provider changes already replay model transforms against the new managed snapshot. Only the legacy
+    // transport needs to fetch fresh rules on provider.updated. Registration itself applies the initial rules.
+    yield* ctx.event.subscribe({ types: managed ? ["config.updated"] : ["config.updated", "provider.updated"] }).pipe(
+      Stream.runForEach(() => load.pipe(Effect.andThen(ctx.model.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )
-    yield* reload
+    yield* load
     yield* ctx.model.transform((editor) => {
       const current = managed ? managedRules() : legacy
       if (!current) return
