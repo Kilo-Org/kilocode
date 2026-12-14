@@ -3,4 +3,4 @@
 "kilo-code": patch
 ---
 
-Surface expired/revoked managed UTS sessions in VS Code ProfileView, clear inactive local grants before starting a new sign-in so re-login does not hit `already_signed_in`, and update CLI/TUI signed-out prompts to reference `kilo account login`.
+VS Code now shows your Kilo login as expired or revoked instead of "Not logged in" when a managed session ends, signing in again works without a manual sign-out first, and CLI/TUI signed-out prompts now reference `kilo account login`.

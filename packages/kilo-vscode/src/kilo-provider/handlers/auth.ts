@@ -90,6 +90,7 @@ function loginStart(ctx: AuthContext) {
     generation: ctx.accountGeneration?.() ?? 0,
     signOuts: ctx.signedOutCount?.() ?? 0,
     signOutRequest: ctx.signOutSerial?.() ?? 0,
+    signOutEpoch: ctx.signOutEpoch?.() ?? 0,
     cliVersion: ctx.cliAccountVersion?.(),
   }
 }
@@ -198,6 +199,7 @@ export async function handleLogin(
       claimed ?? start.generation,
       start.signOuts,
       start.signOutRequest,
+      start.signOutEpoch,
       claimed !== undefined,
       retriedInactive,
     )
@@ -573,10 +575,39 @@ async function publishCommitted(
  * recovery read is bounded to that case (and to failures after this flow's own commit); an ordinary refusal —
  * rate limited, denied, a rejected callback — never reads the profile it did not create.
  */
-async function clearInactiveGrant(client: KiloClient): Promise<boolean> {
-  if (!client.kilo.authStatus) return false
+function ownsInactiveRecovery(
+  ctx: AuthContext,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOuts: number,
+  signOutEpoch: number,
+): boolean {
+  return (
+    attempt === getAttempt() &&
+    ctx.ownsBackend?.() !== false &&
+    ctx.accountCurrent?.(generation) !== false &&
+    (ctx.signedOutCount?.() ?? 0) === signOuts &&
+    (ctx.signOutEpoch?.() ?? 0) === signOutEpoch &&
+    ctx.accountPhase?.().kind !== "signing-out"
+  )
+}
+
+async function clearInactiveGrant(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOuts: number,
+  signOutEpoch: number,
+): Promise<boolean> {
+  const owned = () => ownsInactiveRecovery(ctx, attempt, getAttempt, generation, signOuts, signOutEpoch)
+  if (!client.kilo.authStatus || !owned()) return false
   const status = await client.kilo.authStatus().catch(() => undefined)
-  if (!inactiveLogin(status?.data)) return false
+  if (!inactiveLogin(status?.data) || !owned()) return false
+  await ctx.awaitSignOuts?.()
+  if (!owned()) return false
   return client.auth.remove({ providerID: "kilo" }, { throwOnError: true }).then(
     () => true,
     () => false,
@@ -592,6 +623,7 @@ async function failLogin(
   generation: number,
   signOuts: number,
   signOutRequest: number,
+  signOutEpoch: number,
   committedHere: boolean,
   retriedInactive: boolean,
 ): Promise<void> {
@@ -612,10 +644,16 @@ async function failLogin(
   }
   // An inactive stored grant rejects authorize with already_signed_in while profile() returns no data. Clear the
   // dead grant once and retry login so users on the expired ProfileView are never trapped without a Logout button.
-  if (!committedHere && !retriedInactive && duplicate && (await clearInactiveGrant(client))) {
-    if (attempt !== getAttempt()) return
+  if (
+    !committedHere &&
+    !retriedInactive &&
+    duplicate &&
+    (await clearInactiveGrant(ctx, client, attempt, getAttempt, generation, signOuts, signOutEpoch))
+  ) {
+    if (!ownsInactiveRecovery(ctx, attempt, getAttempt, generation, signOuts, signOutEpoch)) return
     return handleLogin(ctx, attempt, getAttempt, true)
   }
+  if (attempt !== getAttempt()) return
   const seconds = retryDelay(error)
   const failure: DeviceAuthFailedMessage =
     seconds === undefined
