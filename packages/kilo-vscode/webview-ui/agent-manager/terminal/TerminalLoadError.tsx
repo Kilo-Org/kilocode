@@ -4,7 +4,7 @@ export function TerminalLoadError() {
   const { t } = useLanguage()
   return (
     <div class="am-terminal-recovery" role="status">
-      {t("agentManager.terminal.loadError")}
+      {t("agentManager.terminal.errorTitle")}
     </div>
   )
 }

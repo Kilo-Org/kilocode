@@ -63,11 +63,11 @@ describe("terminal tab rendering", () => {
     run("selection")
   })
 
-  test("a failed Ghostty WASM load shows reload instructions", () => {
+  test("a failed Ghostty WASM load shows the terminal error status", () => {
     run("wasm")
   })
 
-  test("a missing lazy renderer chunk shows reload instructions", () => {
+  test("a missing lazy renderer chunk shows the terminal error status", () => {
     const chunk = readdirSync(dir).find((name) => /^TerminalTab-.*\.js$/.test(name))
     if (!chunk) throw new Error("Missing TerminalTab test bundle")
     const target = path.join(dir, chunk)

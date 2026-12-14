@@ -90,7 +90,7 @@ if (process.argv[2] !== "selection") {
     ),
     root,
   )
-  assert.equal(await status, dict["agentManager.terminal.loadError"])
+  assert.equal(await status, dict["agentManager.terminal.errorTitle"])
   assert.equal(mounted, process.argv[2] === "wasm", "only the WASM failure reaches the terminal host")
   dispose()
   process.exit(0)
