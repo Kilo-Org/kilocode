@@ -235,4 +235,11 @@ export const dict = {
   "session.btw.empty": "لم تُرجَع أي إجابة.",
   "session.btw.copy": "نسخ الإجابة",
   "session.btw.dismiss": "رفض",
+
+  // Flow cost summary
+  "flow.cost.total": "إجمالي التكلفة",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "مرات التشغيل المتاحة",
+  "flow.cost.included": "يشمل الوكلاء الفرعيين. لا تُحتسب الجلسات المحذوفة.",
+  "flow.cost.unavailable": "تكاليف Flows غير متاحة",
 }

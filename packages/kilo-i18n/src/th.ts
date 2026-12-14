@@ -238,4 +238,11 @@ export const dict = {
   "session.btw.empty": "ไม่มีคำตอบที่ส่งกลับมา",
   "session.btw.copy": "คัดลอกคำตอบ",
   "session.btw.dismiss": "ปิด",
+
+  // Flow cost summary
+  "flow.cost.total": "ค่าใช้จ่ายทั้งหมด",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "การรันที่ใช้ได้",
+  "flow.cost.included": "รวมซับเอเจนต์ด้วย ไม่รวมเซสชันที่ลบแล้ว",
+  "flow.cost.unavailable": "ไม่มีข้อมูลค่าใช้จ่ายของ Flows",
 }

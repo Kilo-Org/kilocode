@@ -244,4 +244,11 @@ export const dict = {
   "session.btw.empty": "Yanıt döndürülmedi.",
   "session.btw.copy": "Yanıtı kopyala",
   "session.btw.dismiss": "Kapat",
+
+  // Flow cost summary
+  "flow.cost.total": "Toplam maliyet",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Kullanılabilir çalıştırmalar",
+  "flow.cost.included": "Alt ajanlar dahildir. Silinen oturumlar hesaba katılmaz.",
+  "flow.cost.unavailable": "Flows maliyetleri kullanılamıyor",
 }

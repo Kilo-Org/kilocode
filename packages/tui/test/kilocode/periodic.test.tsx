@@ -6,6 +6,7 @@ import { Project } from "@opencode/schema/project"
 import { Session } from "@opencode/schema/session"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { RGBA } from "@opentui/core"
+import { ManualClock } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { Schema } from "effect"
 import PeriodicPlugin, { FlowsDialog } from "../../src/kilocode/periodic"
@@ -123,6 +124,7 @@ const output = (flows: readonly KiloFlowRpc.Info[] = [], warnings: readonly Kilo
 type Method = "list" | "create" | "update" | "runs" | "run" | "pause" | "resume" | "remove"
 type Handlers = {
   list?: () => Promise<KiloFlowRpc.ListOutput>
+  costs?: () => Promise<{ flows: readonly KiloFlowRpc.Cost[] }>
   create?: (input: KiloFlowRpc.CreateInput) => Promise<KiloFlowRpc.Info>
   update?: (input: KiloFlowRpc.UpdateInput) => Promise<KiloFlowRpc.Info>
   runs?: (input: KiloFlowRpc.ControlInput) => Promise<KiloFlowRpc.RunsOutput>
@@ -147,11 +149,13 @@ function context(
       confirm?: boolean
     }
     onListCall?: (options: { signal?: AbortSignal } | undefined) => void
+    sessionExists?: (sessionID: string) => boolean
     message?: string
     wakeups?: (scheduleID: string) => string | undefined
   } = {},
 ) {
   const calls: { method: Method; input: unknown }[] = []
+  const costCalls: { location: { directory: string }; signal: AbortSignal }[] = []
   const wakeupCalls: { method: "list" | "prompts"; input: unknown }[] = []
   const toasts: { variant: string; title?: string; message: string }[] = []
   const cleared: boolean[] = []
@@ -178,6 +182,10 @@ function context(
     list: (_input: unknown, options?: { signal?: AbortSignal }) => {
       settings.onListCall?.(options)
       return record("list", {}, handlers.list ?? (() => Promise.resolve(output([active]))))
+    },
+    costs: (_input: unknown, options: (typeof costCalls)[number]) => {
+      costCalls.push(options)
+      return handlers.costs?.() ?? Promise.resolve({ flows: [] })
     },
     create: (input: KiloFlowRpc.CreateInput) =>
       record("create", input, () => (handlers.create ?? (() => Promise.resolve(active)))(input)),
@@ -221,6 +229,10 @@ function context(
       rpc: (definition: { id: string }) => (definition.id === "kilocode.wakeup" ? wakeupRpc : rpc),
       location: { get: () => Promise.resolve({ project: { id: "proj_tui" } }) },
       session: {
+        get: async ({ sessionID }: { sessionID: string }) => {
+          if (settings.sessionExists?.(sessionID) === false) throw new Error("Session not found")
+          return { id: sessionID }
+        },
         list: () =>
           Promise.resolve({
             data: [
@@ -309,6 +321,7 @@ function context(
   return {
     context: fake as unknown as PeriodicContext,
     calls,
+    costCalls,
     wakeupCalls,
     toasts,
     cleared,
@@ -648,7 +661,7 @@ test("opens Flow details with its history and focuses a run Session", async () =
     expect(frame).toContain("Succeeded")
     command(commands, "down,j").run()
     await app.waitForFrame((frame) => frame.includes("› Running"))
-    command(commands, "return").run()
+    await command(commands, "return").run()
     expect(fake.cleared).toEqual([true])
     expect(fake.focused).toEqual(["ses_flow_run"])
     expect(fake.destinations).toEqual([])
@@ -684,7 +697,7 @@ test("falls back to Session navigation when tabs are unavailable", async () => {
     await app.waitForFrame((frame) => frame.includes("Navigation"))
     command(commands, "return").run()
     await app.waitForFrame((frame) => frame.includes("View session"))
-    command(commands, "v").run()
+    await command(commands, "v").run()
     expect(fake.destinations).toEqual([{ type: "session", sessionID: "ses_flow_run" }])
   } finally {
     app.renderer.destroy()
@@ -981,7 +994,7 @@ test("keeps the latest real run when a manual run is skipped", async () => {
     expect(frame).toContain("Running")
     expect(frame).toContain("View session")
     expect(frame).not.toContain("Latest run Skipped")
-    command(commands, "v").run()
+    await command(commands, "v").run()
     expect(fake.focused).toEqual(["ses_flow_run"])
   } finally {
     app.renderer.destroy()
@@ -1017,6 +1030,7 @@ test("labels agent tasks, internal schedules and native prompts as read-only", a
     expect(enabled(command(commands, "r"))).toBeFalse()
     expect(enabled(command(commands, "e"))).toBeFalse()
     expect(enabled(command(commands, "d"))).toBeFalse()
+    expect(fake.costCalls).toEqual([])
   } finally {
     app.renderer.destroy()
   }
@@ -1125,17 +1139,140 @@ test("refreshes the open dialog on changed events for its project only", async (
   const app = await testRender(() => <FlowsDialog context={fake.context} />, { width: 88, height: 24 })
   try {
     app.renderer.start()
-    await app.waitForFrame((frame) => frame.includes("Live"))
+    await app.waitForFrame((frame) => frame.includes("Live") && fake.costCalls.length === 1)
     const before = fake.methods().length
     fake.emit({ projectID: Project.ID.make("proj_other"), kind: "run" })
     await Bun.sleep(5)
     expect(fake.methods().length).toBe(before)
+    expect(fake.costCalls).toHaveLength(1)
     fake.emit({ projectID: Project.ID.make("proj_tui"), flowID: KiloFlowRpc.ID.make("flw_live"), kind: "run" })
-    await app.waitForFrame(() => fake.methods().length > before)
+    await app.waitForFrame(() => fake.methods().length > before && fake.costCalls.length === 2)
     expect(fake.methods().filter((method) => method === "list").length).toBe(2)
   } finally {
     app.renderer.destroy()
   }
+})
+
+test("shows managed Flow totals and retained run costs without inventing costs for missing sessions", async () => {
+  const commands: KeymapCommand[] = []
+  const id = "flw_cost"
+  const deleted = run(id, "failed", "flr_deleted", "ses_deleted")
+  const live = run(id, "succeeded", "flr_live", "ses_live")
+  const free = run(id, "interrupted", "flr_free", "ses_free")
+  const skipped = { ...run(id, "skipped", "flr_skipped"), sessionID: undefined }
+  const managed = { ...flow({ id, name: "Review Flow", status: "active", managed: true }), latestRun: deleted }
+  const fake = context({
+    commands,
+    sessionExists: (sessionID) => sessionID !== "ses_deleted",
+    handlers: {
+      list: () =>
+        Promise.resolve(output([managed, flow({ id: "sch_native", name: "Native schedule", status: "active" })])),
+      runs: () => Promise.resolve({ runs: [deleted, live, free, skipped], warnings: [] }),
+      costs: async () => ({
+        flows: [
+          {
+            flowID: KiloFlowRpc.ID.make(id),
+            name: managed.name,
+            active: false,
+            count: 23,
+            cost: 12.3,
+            runs: [
+              { sessionID: Session.ID.make("ses_live"), cost: 0.71, created: 3 },
+              { sessionID: Session.ID.make("ses_free"), cost: 0, created: 2 },
+              { sessionID: Session.ID.make("ses_pruned"), cost: 3.25, created: 1 },
+            ],
+          },
+        ],
+      }),
+    },
+  })
+  const app = await testRender(() => <FlowsDialog context={fake.context} />, { width: 62, height: 34 })
+  try {
+    app.renderer.start()
+    await app.waitForFrame((frame) => frame.includes("$12.30"))
+    const list = app.captureCharFrame().split("\n")
+    expect(list.find((line) => line.includes("Review Flow"))).toContain("$12.30")
+    expect(list.find((line) => line.includes("Native schedule"))).not.toContain("$")
+    expect(fake.costCalls[0]?.location).toEqual({ directory: "/workspace" })
+    command(commands, "return").run()
+    await app.waitForFrame((frame) => frame.includes("Periodic / Review Flow") && frame.includes("$0.71"))
+    const details = app.captureCharFrame().split("\n")
+    expect(details.find((line) => line.includes("Periodic / Review Flow"))).toContain("$12.30")
+    expect(details.find((line) => line.includes("Succeeded"))).toContain("$0.71")
+    expect(details.find((line) => line.includes("Interrupted"))).toContain("$0.00")
+    expect(details.find((line) => line.includes("Failed") && !line.includes("Latest run"))).not.toContain("$")
+    expect(details.find((line) => line.includes("Skipped"))).not.toContain("$")
+    expect(app.captureCharFrame()).not.toContain("$3.25")
+
+    // Both the latest-run shortcut and a stale retained history record must leave the dialog open.
+    await command(commands, "v").run()
+    await app.waitForFrame((frame) => frame.includes("This run has no session."))
+    command(commands, "down,j").run()
+    await command(commands, "return").run()
+    expect(fake.cleared).toEqual([])
+    expect(fake.focused).toEqual([])
+    command(commands, "down,j").run()
+    await command(commands, "return").run()
+    expect(fake.focused).toEqual(["ses_live"])
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("polls costs only during execution, refreshes on reload, and tolerates unavailable costs", async () => {
+  const clock = new ManualClock()
+  const commands: KeymapCommand[] = []
+  const managed = flow({ id: "flw_live", name: "Live Flow", status: "active", run: "running" })
+  const phases = [
+    { cost: 0.5, active: true },
+    { cost: 1.5, active: false },
+    { cost: 2.5, active: false },
+  ]
+  const fake = context({
+    commands,
+    handlers: {
+      list: () => Promise.resolve(output([managed])),
+      costs: async () => {
+        const phase = phases.shift()
+        if (!phase) throw new Error("Costs unavailable")
+        return {
+          flows: [{ ...phase, flowID: KiloFlowRpc.ID.make("flw_live"), name: managed.name, count: 1, runs: [] }],
+        }
+      },
+    },
+  })
+  const app = await testRender(() => <FlowsDialog context={fake.context} />, { width: 48, height: 24, clock })
+  try {
+    await app.waitFor(() => fake.costCalls.length === 1)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("$0.50")
+    clock.advance(5_000)
+    await app.waitFor(() => fake.costCalls.length === 2)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("$1.50")
+    expect(fake.methods()).toEqual(["list"])
+    clock.advance(10_000)
+    expect(fake.costCalls).toHaveLength(2)
+
+    command(commands, "ctrl+r").run()
+    await app.waitFor(() => fake.costCalls.length === 3)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("$2.50")
+    command(commands, "r").run()
+    await app.waitFor(() => fake.costCalls.length === 4)
+    await app.renderOnce()
+    expect(app.captureCharFrame()).not.toContain("$")
+    expect(app.captureCharFrame()).toContain("Live Flow")
+
+    command(commands, "return").run()
+    await app.renderOnce()
+    expect(app.captureCharFrame()).toContain("View session")
+    await command(commands, "v").run()
+    expect(fake.focused).toEqual(["ses_flow_run"])
+  } finally {
+    app.renderer.destroy()
+  }
+  expect(fake.costCalls.at(-1)?.signal.aborted).toBeTrue()
 })
 
 test("creates a Flow from the current session through the wizard", async () => {

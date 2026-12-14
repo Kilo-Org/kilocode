@@ -23,6 +23,7 @@
   "exclude": [
     "src/shared",
     "test/browser/edit-handoff.tsx",
+    "test/browser/flow-costs.tsx",
     "test/browser/sidebar-search.tsx",
     "test/browser/swarm-avatar-colors.tsx",
     "test/fixtures/agent-stack-render.tsx",

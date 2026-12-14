@@ -248,4 +248,11 @@ export const dict = {
   "session.btw.empty": "Aucune réponse n'a été renvoyée.",
   "session.btw.copy": "Copier la réponse",
   "session.btw.dismiss": "Ignorer",
+
+  // Flow cost summary
+  "flow.cost.total": "Coût total",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Exécutions disponibles",
+  "flow.cost.included": "Inclut les sous-agents. Les sessions supprimées sont exclues.",
+  "flow.cost.unavailable": "Coûts de Flows indisponibles",
 }

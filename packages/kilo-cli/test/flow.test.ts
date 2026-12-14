@@ -379,6 +379,15 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
                 ...permissions.map((permission) => ({ ...permission, effect: "allow" })),
               ],
             })
+            const costs = await rpc.costs({ sourceSessionID: first.id }, { location: { directory: nested } })
+            expect(costs.flows).toContainEqual(
+              expect.objectContaining({
+                flowID,
+                count: 1,
+                runs: [expect.objectContaining({ sessionID: execution.sessionID, cost: expect.any(Number) })],
+              }),
+            )
+            expect(await rpc.costs({ sourceSessionID: first.id }, { location: { directory: projects[1]! } })).toEqual({ flows: [] })
             const withRun = await rpc.list({}, { location: { directory: nested } })
             expect(withRun.flows).toContainEqual(
               expect.objectContaining({

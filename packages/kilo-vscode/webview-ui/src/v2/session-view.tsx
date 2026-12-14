@@ -641,6 +641,8 @@ export function SessionView(props: {
                 sessionID={id}
                 readonly={props.readOnly}
                 searchCommand={props.searchCommand}
+                // The read-only viewer can follow runs in worktrees that Agent Manager doesn't own.
+                onOpenSession={props.actions.openSubagent ?? props.actions.openSession}
                 onCompact={() => compact(id)}
               />
             )}

@@ -2,6 +2,7 @@ import path from "node:path"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { Plugin } from "@opencode/plugin/effect"
 import { Automation } from "@opencode/core/automation"
+import { Database } from "@opencode/core/database/database"
 import type { Agent } from "@opencode/schema/agent"
 import { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
 import type { Model } from "@opencode/schema/model"
@@ -11,6 +12,8 @@ import type { SessionEvent } from "@opencode/schema/session-event"
 import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Cause, DateTime, Effect, Option, Ref, Schema, Semaphore, Stream } from "effect"
+import { flowCosts } from "./costs"
+import { scan } from "./storage"
 import {
   automationID,
   backingSchedule,
@@ -73,6 +76,7 @@ export const KiloFlowPlugin = define({
   id: "kilocode.flow",
   effect: Effect.fn(function* (ctx) {
     const schedules = yield* Automation.Service
+    const database = yield* Database.Service
     const publish = yield* Ref.make<(event: KiloFlowRpc.Changed) => Effect.Effect<void>>(() => Effect.void)
     const runtime = {
       fs: yield* FSUtil.Service,
@@ -148,6 +152,12 @@ export const KiloFlowPlugin = define({
       )
     const registration = yield* ctx.rpc
       .register(KiloFlowRpc.Definition, {
+        costs: (input, context) =>
+          Effect.gen(function* () {
+            const stored = yield* records(ctx)
+            if (stored.error) return yield* Effect.fail(new Error("Couldn't read managed Flow definitions"))
+            return yield* flowCosts(database.db, ctx.location.project.id, stored.records, input.sourceSessionID)
+          }).pipe(Effect.mapError((error) => context.error("failed", error.message))),
         list: () => list(ctx, schedules, ctx.location.project.id, runtime.fs),
         create: (input, context) =>
           create(ctx, schedules, input, ctx.location.project.id, runtime).pipe(
@@ -1323,26 +1333,6 @@ function unmanaged(schedule: Automation.Info, session: Session.Info | undefined)
   }
 }
 
-type Entry = { readonly key: string; readonly value: Schema.Json }
-
-/** Pages through a storage prefix. A failed or defective scan keeps the entries already read and reports why. */
-function scan(ctx: Plugin.Context, from: string) {
-  const entries: Entry[] = []
-  return Effect.gen(function* () {
-    let after: string | undefined
-    do {
-      const page = yield* ctx.storage.scan({ prefix: from, after })
-      entries.push(...page.entries)
-      after = page.next
-    } while (after !== undefined)
-    return { entries, error: undefined as string | undefined }
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed({ entries, error: Cause.pretty(cause) }),
-    ),
-  )
-}
-
 function records(ctx: Plugin.Context) {
   return Effect.gen(function* () {
     const page = yield* scan(ctx, prefix)
@@ -1355,7 +1345,7 @@ function records(ctx: Plugin.Context) {
       if (decoded.record) found.push(decoded.record)
       if (decoded.warning) warnings.push({ warning: decoded.warning, projectID: owner(entry.value) })
     })
-    return { records: found, warnings }
+    return { records: found, warnings, error: page.error }
   })
 }
 

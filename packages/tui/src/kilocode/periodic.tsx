@@ -8,6 +8,8 @@ import { TextAttributes, type Renderable, type ScrollBoxRenderable } from "@open
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { errorMessage } from "../util/error"
+import { CostAmount, createFlowCosts } from "./periodic-costs"
+import { date, RunRow, summary } from "./periodic-runs"
 import {
   capitalize,
   createFlow,
@@ -71,6 +73,7 @@ export function FlowsDialog(props: {
   let active: AbortController | undefined
   let queued = false
   let mutation: AbortController | undefined
+  let navigation: AbortController | undefined
   let history: AbortController | undefined
   let timer: ReturnType<typeof setInterval> | undefined
   let scroll: ScrollBoxRenderable | undefined
@@ -78,7 +81,10 @@ export function FlowsDialog(props: {
   const theme = () => props.context.theme.surface("dialog")
   const dimensions = useTerminalDimensions()
   const flows = createMemo(() => [...(result()?.flows ?? [])].sort(compare))
+  const managed = createMemo(() => flows().some((flow) => flow.reference.type === "managed"))
+  const costs = createFlowCosts((signal) => rpc.costs({}, { location, signal }), managed)
   const detail = createMemo(() => flows().find((flow) => key(flow) === detailKey()))
+  const detailCost = createMemo(() => costs.forFlow(detail()))
   const warning = createMemo(() => (!stale() ? result()?.warnings[0] : undefined))
   const run = createMemo(() => runs()?.find((item) => item.id === selectedRun()))
   const banners = createMemo(() => Number(stale()) + Number(notice() !== undefined) + Number(warning() !== undefined))
@@ -165,16 +171,30 @@ export function FlowsDialog(props: {
 
   function back() {
     history?.abort()
+    navigation?.abort()
     setNotice()
     setDetailKey()
     setSelectedRun()
     setRuns()
   }
 
-  function open(sessionID: string | undefined, missing: string) {
+  async function open(sessionID: string | undefined, missing: string) {
     if (!sessionID) {
       setNotice({ message: missing, variant: "info" })
       return
+    }
+    const current = detail()
+    if (current?.reference.type === "managed") {
+      // A retained run record may outlive its Session, including when the cost lookup is unavailable.
+      navigation?.abort()
+      navigation = new AbortController()
+      const signal = AbortSignal.any([mounted.signal, navigation.signal])
+      const session = await props.context.client.session.get({ sessionID }, { signal }).catch(() => undefined)
+      if (signal.aborted || detailKey() !== key(current)) return
+      if (!session) {
+        setNotice({ message: "This run has no session.", variant: "info" })
+        return
+      }
     }
     props.context.ui.dialog.clear()
     focus(props.context, sessionID)
@@ -229,6 +249,7 @@ export function FlowsDialog(props: {
       (signal) => rpc.run({ flowID }, { location, signal }),
       (started) => {
         loadRuns(flow)
+        void costs.refresh()
         if (started.status === "skipped") {
           setNotice({ message: `Skipped ${flow.name}: another run is active.`, variant: "info" })
           return
@@ -275,6 +296,7 @@ export function FlowsDialog(props: {
     const request = new AbortController()
     active = request
     if (!result()) setLoading(true)
+    void costs.refresh()
     const signal = AbortSignal.any([mounted.signal, request.signal])
     await rpc
       .list({}, { location, signal })
@@ -286,8 +308,10 @@ export function FlowsDialog(props: {
       .then(
         (next) => {
           if (signal.aborted) return
-          props.onManaged?.(next.flows.some((flow) => flow.reference.type === "managed"))
+          const hadManaged = managed()
           replace(next)
+          props.onManaged?.(managed())
+          if (!hadManaged) void costs.refresh()
           select()
           setError("")
           setStale(false)
@@ -519,6 +543,7 @@ export function FlowsDialog(props: {
         >
           {detail() ? `Periodic / ${detail()?.name}` : "Periodic"}
         </text>
+        <CostAmount value={detailCost()?.cost} fg={theme().text.muted} />
         <text fg={theme().text.muted} flexShrink={0}>
           {detail() ? "esc back" : "esc close"}
         </text>
@@ -581,6 +606,8 @@ export function FlowsDialog(props: {
                 return (
                   <box
                     width="100%"
+                    flexDirection="row"
+                    gap={1}
                     paddingLeft={1}
                     paddingRight={1}
                     backgroundColor={active() ? theme().background.action.primary.focused : undefined}
@@ -588,7 +615,7 @@ export function FlowsDialog(props: {
                     onMouseOver={() => setSelected(index())}
                     onMouseUp={() => showDetail(flow)}
                   >
-                    <text wrapMode="none" truncate minWidth={0} fg={foreground()}>
+                    <text flexGrow={1} flexShrink={1} wrapMode="none" truncate minWidth={0} fg={foreground()}>
                       <span style={{ fg: foreground() }}>
                         {active() ? "›" : " "} {flow.name}
                       </span>
@@ -611,6 +638,7 @@ export function FlowsDialog(props: {
                       </Show>
                       <Show when={kind(flow)}>{(value) => <span style={{ fg: secondary() }}>{` · ${value()}`}</span>}</Show>
                     </text>
+                    <CostAmount value={costs.forFlow(flow)?.cost} fg={secondary()} />
                   </box>
                 )
               }}
@@ -748,45 +776,17 @@ export function FlowsDialog(props: {
                       <text fg={theme().text.muted}>No runs yet.</text>
                     </Show>
                     <For each={runs() ?? []}>
-                      {(item) => {
-                        const active = () => item.id === selectedRun()
-                        const foreground = () => (active() ? theme().text.action.primary.focused : theme().text.base)
-                        const secondary = () => (active() ? theme().text.action.primary.focused : theme().text.muted)
-                        return (
-                          <box
-                            ref={(element: Renderable) => runRows.set(item.id, element)}
-                            width="100%"
-                            paddingLeft={1}
-                            paddingRight={1}
-                            backgroundColor={active() ? theme().background.action.primary.focused : undefined}
-                            onMouseOver={() => setSelectedRun(item.id)}
-                            onMouseUp={() => open(item.sessionID, "This run has no session.")}
-                          >
-                            <text wrapMode="none" truncate minWidth={0} fg={foreground()}>
-                              <span style={{ fg: foreground() }}>{active() ? "› " : "  "}</span>
-                              <span style={{ fg: active() ? foreground() : runColor(item.status, theme()) }}>
-                                {capitalize(item.status)}
-                              </span>
-                              <span style={{ fg: secondary() }}>{` · ${runTime(item)}`}</span>
-                              <Show when={place(item)}>
-                                {(value) => <span style={{ fg: secondary() }}>{` · ${value()}`}</span>}
-                              </Show>
-                            </text>
-                            <Show when={item.error}>
-                              {(message) => (
-                                <text
-                                  wrapMode="none"
-                                  truncate
-                                  minWidth={0}
-                                  fg={active() ? foreground() : theme().text.feedback.error.base}
-                                >
-                                  {`  ${summary(message())}`}
-                                </text>
-                              )}
-                            </Show>
-                          </box>
-                        )
-                      }}
+                      {(item) => (
+                        <RunRow
+                          run={item}
+                          cost={detailCost()?.runs.find((entry) => entry.sessionID === item.sessionID)?.cost}
+                          selected={item.id === selectedRun()}
+                          theme={theme()}
+                          ref={(element) => runRows.set(item.id, element)}
+                          onSelect={() => setSelectedRun(item.id)}
+                          onOpen={() => void open(item.sessionID, "This run has no session.")}
+                        />
+                      )}
                     </For>
                     <Show when={runs() !== undefined && !runsError()}>
                       <text fg={theme().text.muted} wrapMode="word" marginTop={1}>
@@ -1007,36 +1007,10 @@ function ends(flow: KiloFlowRpc.Info) {
   return capitalize(parts.join(" · "))
 }
 
-function date(value: number) {
-  return new Date(value).toLocaleString()
-}
-
-function runTime(run: KiloFlowRpc.Run) {
-  const start = run.time.started ?? run.time.created
-  const completed = run.time.completed
-  if (completed === undefined || run.status === "skipped") return date(start)
-  const sameDay = new Date(start).toDateString() === new Date(completed).toDateString()
-  return `${date(start)} → ${sameDay ? new Date(completed).toLocaleTimeString() : date(completed)}`
-}
-
-function place(run: KiloFlowRpc.Run) {
-  if (run.status === "skipped") return undefined
-  const directory = run.directory ?? run.worktreeDirectory
-  if (run.worktree === "new") return directory ? `worktree ${directory}` : "new worktree"
-  return directory
-}
-
 function statusColor(value: KiloFlowRpc.Status, theme: Plugin.Context["theme"]) {
   if (value === "error") return theme.text.feedback.error.base
   if (value === "paused") return theme.text.feedback.warning.base
   if (value === "completed") return theme.text.feedback.success.base
-  return theme.text.feedback.info.base
-}
-
-function runColor(value: KiloFlowRpc.RunStatus, theme: Plugin.Context["theme"]) {
-  if (value === "failed" || value === "interrupted") return theme.text.feedback.error.base
-  if (value === "succeeded") return theme.text.feedback.success.base
-  if (value === "skipped") return theme.text.muted
   return theme.text.feedback.info.base
 }
 
@@ -1047,10 +1021,6 @@ function execution(value: KiloFlowRpc.Execution) {
 
 function healthMessage(value: KiloFlowRpc.Health) {
   if (value.status === "error") return value.message
-}
-
-function summary(value: string) {
-  return value.split("\n", 1)[0]
 }
 
 export default Plugin.define({

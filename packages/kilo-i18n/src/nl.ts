@@ -247,4 +247,11 @@ export const dict = {
   "session.btw.empty": "Er is geen antwoord teruggegeven.",
   "session.btw.copy": "Antwoord kopiëren",
   "session.btw.dismiss": "Negeren",
+
+  // Flow cost summary
+  "flow.cost.total": "Totale kosten",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Beschikbare uitvoeringen",
+  "flow.cost.included": "Inclusief subagents. Verwijderde sessies worden niet meegerekend.",
+  "flow.cost.unavailable": "Kosten van Flows niet beschikbaar",
 }

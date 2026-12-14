@@ -224,4 +224,11 @@ export const dict = {
   "session.btw.empty": "未傳回任何回答。",
   "session.btw.copy": "複製回答",
   "session.btw.dismiss": "忽略",
+
+  // Flow cost summary
+  "flow.cost.total": "總費用",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "可用執行次數",
+  "flow.cost.included": "包含子代理。已刪除的工作階段不列入計算。",
+  "flow.cost.unavailable": "無法取得 Flows 費用資料",
 }

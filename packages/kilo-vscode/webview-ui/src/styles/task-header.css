@@ -1,3 +1,79 @@
+.task-cost-trigger {
+  align-items: center;
+  gap: 4px;
+  color: var(--text-strong);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.task-cost-trigger:hover,
+.task-cost-trigger[aria-expanded="true"],
+.task-cost-panel button:hover {
+  background: var(--surface-interactive-hover, var(--vscode-toolbar-hoverBackground));
+}
+
+[data-component="popover-content"].task-cost-panel {
+  width: min(320px, calc(100vw - 16px));
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  font-size: var(--kilo-font-size-13);
+  color: var(--text-base);
+
+  [data-slot="popover-body"] {
+    padding: 8px 12px 12px;
+  }
+
+  .task-cost-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding-block: 3px;
+    text-align: start;
+    font-variant-numeric: tabular-nums;
+
+    span:first-child {
+      overflow-wrap: anywhere;
+    }
+
+    span:last-child {
+      white-space: nowrap;
+    }
+  }
+
+  .task-cost-subtotal {
+    border-top: 1px solid var(--border-weak-base);
+    margin-top: 6px;
+    padding-top: 8px;
+    color: var(--text-strong);
+    font-weight: 500;
+  }
+
+  .task-cost-note {
+    color: var(--text-weak);
+    font-size: var(--kilo-font-size-12);
+    margin-bottom: 4px;
+  }
+
+  section {
+    margin-top: 10px;
+  }
+
+  [data-slot="popover-body"] button:enabled {
+    color: var(--text-interactive-base);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+  }
+}
+
+@media (max-width: 420px) {
+  .task-cost-trigger > span:first-child {
+    display: none;
+  }
+}
+
 /* ============================================
    Task Header Rename
    ============================================ */

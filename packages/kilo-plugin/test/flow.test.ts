@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { Agent } from "@opencode/core/agent"
+import { Database } from "@opencode/core/database/database"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
@@ -14,6 +15,7 @@ import path from "node:path"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { assemble, create, flowPermissions, list, permissionInstructions, scheduled, storedRecord, update } from "../src/flow"
 import { KiloFlowPlugin } from "../src/flow"
+import { flowCosts } from "../src/flow/costs"
 import { automationID, backingSchedule, endsError, legacyScheduleKey } from "../src/flow/native"
 import { validatePermissions } from "../src/flow/permissions"
 import { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
@@ -421,6 +423,44 @@ test("missing Sessions and malformed stored records are isolated", () => {
   })
   expect(storedRecord(`flow:v1:${legacy.id}`, JSON.stringify(legacy))).toEqual({ record: legacy })
 })
+
+it.live("prices available execution trees once, independently of run log retention and outcome", () =>
+  Effect.gen(function* () {
+    const database = yield* Database.Service
+    const sql = database.db.$client
+    const flow = record("flw_daily")
+    const other = record("flw_other")
+    const definitions = [flow, { ...other, execution: { ...other.execution, sourceSessionID: session.id } }]
+    const read = () => flowCosts(database.db, session.projectID, definitions, flow.execution.sourceSessionID)
+    yield* sql`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes)
+      VALUES (${session.projectID}, '/', 1, 1, '[]'), ('other', '/other', 1, 1, '[]')`
+    const count = KiloFlowRpc.retainedRuns + 1
+    yield* sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated, metadata, cost)
+      SELECT 'ses_flow_' || value, ${session.projectID}, 'test', '/', '0', value, value,
+        json_object('kilocode.flow', json_object('flowID', ${flow.id}, 'runID', 'flr_' || value)), 1
+      FROM json_each(${JSON.stringify(Array.from({ length: count }, (_, index) => index))})`
+    const root = Session.ID.make(`ses_flow_${count - 1}`)
+    const inherited = JSON.stringify({ "kilocode.flow": { flowID: flow.id, runID: `flr_${count - 1}` } })
+    yield* sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated,
+        parent_id, fork_session_id, metadata, cost, time_suspended)
+      VALUES ('ses_child', ${session.projectID}, 'c', '/', '0', 1, 1, ${root}, NULL, ${inherited}, 2, NULL),
+        ('ses_nested', ${session.projectID}, 'n', '/', '0', 1, 1, 'ses_child', NULL, NULL, 4, 1),
+        ('ses_fork', ${session.projectID}, 'f', '/', '0', 1, 1, NULL, ${root}, ${inherited}, 8, NULL),
+        ('ses_foreign', 'other', 'x', '/', '0', 1, 1, ${root}, NULL, NULL, 16, NULL)`
+    const result = yield* read()
+    expect(result.flows).toHaveLength(1)
+    expect(result.flows[0]).toMatchObject({ flowID: flow.id, cost: count + 6, active: true, count })
+    expect(result.flows[0]?.runs).toHaveLength(KiloFlowRpc.retainedRuns)
+    expect(result.flows[0]?.runs[0]).toEqual({ sessionID: root, created: count - 1, cost: 7 })
+    yield* sql`UPDATE session_v2 SET time_suspended = NULL, cost = 5 WHERE id = 'ses_nested'`
+    yield* sql`UPDATE session_v2 SET idle_outcome = 'interrupted' WHERE id = ${root}`
+    expect((yield* read()).flows[0]).toMatchObject({ cost: count + 7, active: false })
+    yield* sql`DELETE FROM session_v2 WHERE id = ${root}`
+    const remaining = (yield* read()).flows[0]
+    expect(remaining).toMatchObject({ cost: count - 1, count: count - 1 })
+    expect(remaining?.runs.some((item) => item.sessionID === root)).toBeFalse()
+  }),
+)
 
 it.live("fails a create with an unreadable limit before storing the Flow", () =>
   Effect.gen(function* () {

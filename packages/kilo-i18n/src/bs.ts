@@ -247,4 +247,11 @@ export const dict = {
   "session.btw.empty": "Nije vraćen nijedan odgovor.",
   "session.btw.copy": "Kopiraj odgovor",
   "session.btw.dismiss": "Odbaci",
+
+  // Flow cost summary
+  "flow.cost.total": "Ukupni trošak",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Dostupna pokretanja",
+  "flow.cost.included": "Uključuje podagente. Izbrisane sesije se ne računaju.",
+  "flow.cost.unavailable": "Troškovi za Flows nisu dostupni",
 }

@@ -244,4 +244,11 @@ export const dict = {
   "session.btw.empty": "Відповідь не отримано.",
   "session.btw.copy": "Копіювати відповідь",
   "session.btw.dismiss": "Закрити",
+
+  // Flow cost summary
+  "flow.cost.total": "Загальна вартість",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Доступні запуски",
+  "flow.cost.included": "Включає субагентів. Видалені сесії не враховуються.",
+  "flow.cost.unavailable": "Вартість Flows недоступна",
 }

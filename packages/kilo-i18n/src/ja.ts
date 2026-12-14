@@ -240,4 +240,11 @@ export const dict = {
   "session.btw.empty": "回答が返されませんでした。",
   "session.btw.copy": "回答をコピー",
   "session.btw.dismiss": "閉じる",
+
+  // Flow cost summary
+  "flow.cost.total": "合計コスト",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "利用可能な実行回数",
+  "flow.cost.included": "サブエージェントを含みます。削除されたセッションは除外されます。",
+  "flow.cost.unavailable": "Flows のコストを利用できません",
 }

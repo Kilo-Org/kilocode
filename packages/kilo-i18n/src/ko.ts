@@ -235,4 +235,11 @@ export const dict = {
   "session.btw.empty": "반환된 답변이 없습니다.",
   "session.btw.copy": "답변 복사",
   "session.btw.dismiss": "닫기",
+
+  // Flow cost summary
+  "flow.cost.total": "총 비용",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "사용 가능한 실행 횟수",
+  "flow.cost.included": "서브에이전트가 포함됩니다. 삭제된 세션은 제외됩니다.",
+  "flow.cost.unavailable": "Flows 비용을 사용할 수 없습니다",
 }

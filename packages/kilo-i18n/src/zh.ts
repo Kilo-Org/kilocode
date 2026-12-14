@@ -225,4 +225,11 @@ export const dict = {
   "session.btw.empty": "未返回任何回答。",
   "session.btw.copy": "复制回答",
   "session.btw.dismiss": "忽略",
+
+  // Flow cost summary
+  "flow.cost.total": "总费用",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "可用运行次数",
+  "flow.cost.included": "包含子代理。已删除的会话不计入。",
+  "flow.cost.unavailable": "Flows 费用不可用",
 }

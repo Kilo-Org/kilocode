@@ -15,6 +15,7 @@ import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../context/language"
 import { SessionRenameEditor } from "../shared/SessionRenameEditor"
 import { useV2 } from "../../v2/client"
+import { createFlowCosts } from "../../v2/flow-costs"
 import { visibleMessages } from "../../v2/revert"
 import { sessionMissing } from "../../v2/scope"
 import { setTaskTimelineVisible, taskTimelineVisible } from "../../v2/kilo-settings"
@@ -24,7 +25,6 @@ import { TranscriptSearchBar } from "../../v2/transcript-search-bar"
 import { focusPrompt } from "../../utils/tab-navigation"
 import {
   childLabels,
-  collapseCostBreakdown,
   costBreakdown,
   fetchSessionMessages,
   latestModel,
@@ -39,6 +39,7 @@ import {
   type ModelUsage,
 } from "../../v2/session-usage"
 import { TaskTimeline } from "./TaskTimeline"
+import { TaskCost } from "./TaskCost"
 import { ContextProgress } from "./ContextProgress"
 import { TaskUsage } from "./TaskUsage"
 import { renderable } from "../../utils/timeline/timeline-parts"
@@ -50,6 +51,7 @@ interface TaskHeaderProps {
   searchCommand?: boolean
   /** Compacts the session on the composer's selection. */
   onCompact: () => void
+  onOpenSession?: (id: string, title: string) => void
 }
 
 export const TaskHeader: Component<TaskHeaderProps> = (props) => {
@@ -67,8 +69,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   const busy = createMemo(() => v2.data.session.status(props.sessionID) === "running")
   const canCompact = createMemo(() => !busy() && messages().length > 0)
 
-  const money = createMemo(() => new Intl.NumberFormat(language.locale(), { style: "currency", currency: "USD" }))
-  const fmt = (n: number) => money().format(n)
+  const flowCosts = createFlowCosts(() => props.sessionID)
 
   // The viewed session plus its descendants. `family` returns session IDs, so resolve each one first.
   const members = createMemo(() => {
@@ -93,25 +94,6 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   )
 
   const total = createMemo(() => sumCost(members()))
-
-  const cost = createMemo(() => {
-    const value = total()
-    if (value === 0) return undefined
-    return fmt(value)
-  })
-
-  const costTooltip = createMemo(() => {
-    const items = breakdown()
-    if (items.length <= 1) return <span>{language.t("context.usage.sessionCost")}</span>
-    const collapsed = collapseCostBreakdown(items, (n) =>
-      language.t("context.usage.olderSessions", { count: String(n) }),
-    )
-    return (
-      <div style={{ "text-align": "left", "white-space": "nowrap" }}>
-        <For each={collapsed}>{(e) => <div>{`${e.label}: ${fmt(e.cost)}`}</div>}</For>
-      </div>
-    )
-  })
 
   const context = createMemo(() => {
     const { usage } = sessionUsage(messages(), models(), info()?.model)
@@ -331,7 +313,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   })
 
   return (
-    <Show when={hasMessages()}>
+    <Show when={hasMessages() || flowCosts.flows().length > 0}>
       <div data-component="task-header">
         <div data-slot="task-header-title">
           <Show
@@ -386,13 +368,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
           )}
         </Show>
         <div data-slot="task-header-stats">
-          <Show when={cost()}>
-            {(c) => (
-              <Tooltip value={costTooltip()} placement="bottom">
-                <span>{c()}</span>
-              </Tooltip>
-            )}
-          </Show>
+          <TaskCost session={total()} breakdown={breakdown()} source={flowCosts} onOpenSession={props.onOpenSession} />
           <Show when={context()}>
             {(ctx) => (
               <Tooltip

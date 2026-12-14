@@ -7,7 +7,7 @@ import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Project } from "../project.js"
 import { Rpc } from "../rpc.js"
-import { AbsolutePath, optional, PositiveInt, statics } from "../schema.js"
+import { AbsolutePath, NonNegativeInt, optional, PositiveInt, statics } from "../schema.js"
 import { SessionID } from "../session-id.js"
 
 const portable = Schema.toStandardSchemaV1
@@ -412,6 +412,18 @@ export const RunsOutput = Schema.Struct({
 }).annotate({ identifier: "KiloFlow.RunsOutput" })
 export type RunsOutput = typeof RunsOutput.Type
 
+/** USD across available execution trees, including those older than the retained run log. */
+export const Cost = Schema.Struct({
+  flowID: ID,
+  name: Schema.String,
+  cost: Schema.Finite,
+  count: NonNegativeInt,
+  active: Schema.Boolean,
+  /** Newest available execution sessions, capped at retainedRuns. */
+  runs: Schema.Array(Schema.Struct({ sessionID: SessionID, cost: Schema.Finite, created: Schema.Finite })),
+}).annotate({ identifier: "KiloFlow.Cost" })
+export interface Cost extends Schema.Schema.Type<typeof Cost> {}
+
 /** Published on every change to a managed Flow or one of its runs, so clients refresh instead of polling. */
 export const Changed = Schema.Struct({
   projectID: Project.ID,
@@ -423,6 +435,13 @@ export type Changed = typeof Changed.Type
 export const Definition = Rpc.define({
   id: "kilocode.flow",
   methods: {
+    costs: {
+      input: portable(Schema.Struct({ sourceSessionID: SessionID.pipe(optional) })),
+      output: portable(Schema.Struct({ flows: Schema.Array(Cost) })),
+      errors: { failed: portable(Schema.Undefined) },
+      description:
+        "Experimental: may change without compatibility guarantees. Summarizes managed Flow costs in this project, optionally for one source session.",
+    },
     list: {
       input: portable(Schema.Struct({})),
       output: portable(ListOutput),

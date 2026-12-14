@@ -240,4 +240,11 @@ export const dict = {
   "session.btw.empty": "Der blev ikke returneret noget svar.",
   "session.btw.copy": "Kopiér svar",
   "session.btw.dismiss": "Afvis",
+
+  // Flow cost summary
+  "flow.cost.total": "Samlede omkostninger",
+  "flow.cost.flows": "Flows",
+  "flow.cost.runs": "Tilgængelige kørsler",
+  "flow.cost.included": "Inkluderer underagenter. Slettede sessioner medregnes ikke.",
+  "flow.cost.unavailable": "Omkostninger for Flows er ikke tilgængelige",
 }
