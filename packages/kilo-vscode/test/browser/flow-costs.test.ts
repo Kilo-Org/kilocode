@@ -124,6 +124,17 @@ test.skipIf(!executable)(
       await panel.getByRole("button", { name: /\$0\.75/ }).click()
       expect(new URL(page.url()).hash).toBe("#ses_previous")
       await panel.waitFor({ state: "hidden" })
+
+      // An older service still knows about Flows but doesn't implement the cost method.
+      await page.route("**/api/rpc/kilocode.flow/costs*", (route) =>
+        route.fulfill({
+          status: 400,
+          json: { _tag: "RpcError", type: "rpc.method_not_found", message: "Unknown method" },
+        }),
+      )
+      await page.reload({ waitUntil: "networkidle" })
+      await page.getByText("$0.75", { exact: true }).waitFor()
+      expect(await total.count()).toBe(0)
     } finally {
       await browser.close()
     }

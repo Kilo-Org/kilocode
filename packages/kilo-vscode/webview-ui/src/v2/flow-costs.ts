@@ -64,7 +64,16 @@ export function createFlowCosts(session: () => string) {
       })
       .catch((error: unknown) => {
         if (signal.aborted) return
-        if (error && typeof error === "object" && "type" in error && error.type === "rpc.unavailable") return
+        if (
+          error &&
+          typeof error === "object" &&
+          "type" in error &&
+          (error.type === "rpc.unavailable" || error.type === "rpc.method_not_found")
+        ) {
+          setFlows([])
+          setFailed(false)
+          return
+        }
         setFailed(true)
         if (flows().some((flow) => flow.active)) timer = setTimeout(reload, 10_000)
       })

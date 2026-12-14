@@ -1082,7 +1082,9 @@ function start(
           agent,
           model,
           location: { directory: targetResult.success.directory },
-          metadata: { [metadataKey]: { flowID: record.id, runID: initial.id } },
+          metadata: {
+            [metadataKey]: { flowID: record.id, runID: initial.id, sourceSessionID: record.execution.sourceSessionID },
+          },
           permissions: [
             { action: "*", resource: "*", effect: "deny" },
             ...(record.permissions ?? []).map((permission) => ({ ...permission, effect: "allow" as const })),

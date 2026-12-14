@@ -452,6 +452,17 @@ it.live("prices available execution trees once, independently of run log retenti
     expect(result.flows[0]).toMatchObject({ flowID: flow.id, cost: count + 6, active: true, count })
     expect(result.flows[0]?.runs).toHaveLength(KiloFlowRpc.retainedRuns)
     expect(result.flows[0]?.runs[0]).toEqual({ sessionID: root, created: count - 1, cost: 7 })
+    // The viewed parent may not have loaded the subagent that actually created this Flow.
+    yield* sql`INSERT INTO session_v2 (id, project_id, slug, directory, version, time_created, time_updated, parent_id)
+      VALUES (${flow.execution.sourceSessionID}, ${session.projectID}, 'source', '/', '0', 1, 1, 'ses_parent')`
+    const parent = Session.ID.make("ses_parent")
+    expect(yield* flowCosts(database.db, session.projectID, definitions, parent)).toEqual(result)
+    // A newer execution carries the source even when the definition is gone. It also attributes its older siblings.
+    yield* sql`UPDATE session_v2 SET title = 'Weekly check',
+      metadata = json_set(metadata, '$."kilocode.flow".sourceSessionID', ${flow.execution.sourceSessionID}) WHERE id = ${root}`
+    const kept = yield* flowCosts(database.db, session.projectID, [], parent)
+    expect(kept.flows[0]).toMatchObject({ name: "Weekly check", cost: count + 6, count })
+    expect(yield* flowCosts(database.db, session.projectID, [], session.id)).toEqual({ flows: [] })
     yield* sql`UPDATE session_v2 SET time_suspended = NULL, cost = 5 WHERE id = 'ses_nested'`
     yield* sql`UPDATE session_v2 SET idle_outcome = 'interrupted' WHERE id = ${root}`
     expect((yield* read()).flows[0]).toMatchObject({ cost: count + 7, active: false })
@@ -1072,7 +1083,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
       title: "Flow: Nightly check",
       location: source.location,
       metadata: {
-        "kilocode.flow": { flowID: created.output.reference.flowID, runID: execution.output.id },
+        "kilocode.flow": { flowID: created.output.reference.flowID, runID: execution.output.id, sourceSessionID: source.id },
       },
       permissions,
     })

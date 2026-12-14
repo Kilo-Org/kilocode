@@ -440,7 +440,7 @@ export const Definition = Rpc.define({
       output: portable(Schema.Struct({ flows: Schema.Array(Cost) })),
       errors: { failed: portable(Schema.Undefined) },
       description:
-        "Experimental: may change without compatibility guarantees. Summarizes managed Flow costs in this project, optionally for one source session.",
+        "Experimental: may change without compatibility guarantees. Summarizes managed Flow costs in this project, optionally for one source session and its subagents.",
     },
     list: {
       input: portable(Schema.Struct({})),

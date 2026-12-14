@@ -387,7 +387,9 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
                 runs: [expect.objectContaining({ sessionID: execution.sessionID, cost: expect.any(Number) })],
               }),
             )
-            expect(await rpc.costs({ sourceSessionID: first.id }, { location: { directory: projects[1]! } })).toEqual({ flows: [] })
+            expect(await rpc.costs({ sourceSessionID: first.id }, { location: { directory: projects[1]! } })).toEqual({
+              flows: [],
+            })
             const withRun = await rpc.list({}, { location: { directory: nested } })
             expect(withRun.flows).toContainEqual(
               expect.objectContaining({
@@ -465,6 +467,8 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
               ),
             ).toEqual({ removedWorktrees: [root], keptWorktrees: [] })
             expect(await exists(root)).toBeFalse()
+            const kept = await rpc.costs({ sourceSessionID: first.id }, { location: { directory: nested } })
+            expect(kept.flows.find((flow) => flow.flowID === flowID)?.runs[0]?.sessionID).toBe(execution.sessionID)
             expect(
               (await rpc.list({}, { location: { directory: nested } })).flows.some(
                 (flow) => flow.reference.type === "managed" && flow.reference.flowID === flowID,
