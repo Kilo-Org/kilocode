@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode, type RpcClient } from "@opencode/client"
@@ -252,7 +253,12 @@ test(
       const context = yield* Effect.context<LocationServiceMap.Service>()
       const global = yield* Global.Service
       const workerDir = path.join(directory, "worker")
-      yield* Effect.promise(() => mkdir(workerDir))
+      // Separate non-Git directories are different projects and cannot share a board.
+      yield* Effect.promise(async () => {
+        await $`git init -q -b main ${directory}`.quiet()
+        await $`git -C ${directory} -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init`.quiet()
+        await $`git -C ${directory} worktree add -q -b worker ${workerDir}`.quiet()
+      })
       const participant = Effect.fnUntraced(function* (
         dir: string,
         options: { parentID?: Session.ID; metadata?: Record<string, string> } = {},
