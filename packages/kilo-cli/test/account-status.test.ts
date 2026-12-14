@@ -103,7 +103,7 @@ describe("formatAccountStatus", () => {
       binary: "kilo2",
       selectedOrg: LOCKED_ID,
       context: availableContext({
-        locked: { id: LOCKED_ID, name: "\u001b[2JLocked\u2028Org\u0000", status: "available" },
+        locked: { id: LOCKED_ID, name: "\u001b[2J\u202eLocked\u2028Org\u2066\u0000", status: "available" },
       }),
     })
     expect(lockedOutput).toBe(`Signed in to Kilo\nSelected organization: Locked Org (${LOCKED_ID})`)
@@ -170,38 +170,38 @@ describe("formatAccountStatus", () => {
     ).toBe("Signed in to Kilo\nSelected organization: none (access to the required Kilo organization is blocked)")
   })
 
-  test("reports organization lock conflicts and locked_elsewhere instead of Personal", () => {
-    expect(
-      formatAccountStatus({
-        binary: "kilo2",
-        context: {
-          state: {
-            status: "conflict",
-            reason: "lock_conflict",
-            message: "More than one organization restricts this account.\nContact an admin.",
-          },
-          expiresAt: Date.now() + 60_000,
+  test("reports fixed local copy for organization lock conflicts and locked_elsewhere instead of server error text", () => {
+    const conflictOutput = formatAccountStatus({
+      binary: "kilo2",
+      context: {
+        state: {
+          status: "conflict",
+          reason: "lock_conflict",
+          message: "raw server detail that must not be echoed",
         },
-      }),
-    ).toBe(
-      "Signed in to Kilo\nSelected organization: none (More than one organization restricts this account. Contact an admin.)",
+        expiresAt: Date.now() + 60_000,
+      },
+    })
+    expect(conflictOutput).toBe(
+      "Signed in to Kilo\nSelected organization: none (multiple organizations restrict this account; contact an organization administrator)",
     )
+    expect(conflictOutput).not.toContain("raw server detail")
 
-    expect(
-      formatAccountStatus({
-        binary: "kilo2",
-        context: {
-          state: {
-            status: "locked_elsewhere",
-            reason: "locked_elsewhere",
-            message: "This account is restricted to an organization not available here.",
-          },
-          expiresAt: Date.now() + 60_000,
+    const elsewhereOutput = formatAccountStatus({
+      binary: "kilo2",
+      context: {
+        state: {
+          status: "locked_elsewhere",
+          reason: "locked_elsewhere",
+          message: "raw server detail that must not be echoed",
         },
-      }),
-    ).toBe(
-      "Signed in to Kilo\nSelected organization: none (This account is restricted to an organization not available here.)",
+        expiresAt: Date.now() + 60_000,
+      },
+    })
+    expect(elsewhereOutput).toBe(
+      "Signed in to Kilo\nSelected organization: none (this account is restricted to an organization not available here)",
     )
+    expect(elsewhereOutput).not.toContain("raw server detail")
   })
 })
 
