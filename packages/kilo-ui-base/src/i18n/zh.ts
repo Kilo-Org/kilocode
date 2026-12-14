@@ -154,6 +154,8 @@ export const dict = {
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "补丁",
   "ui.tool.todos": "待办",
+  "ui.tool.todos.before": "已隐藏的前置待办事项: {{count}}",
+  "ui.tool.todos.after": "已隐藏的后续待办事项: {{count}}",
   "ui.tool.todos.read": "读取待办",
   "ui.tool.questions": "问题",
   "ui.tool.questions.numbered": "问题 {{number}}",

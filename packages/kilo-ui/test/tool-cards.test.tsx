@@ -19,6 +19,37 @@ afterEach(() => {
   mounted = []
 })
 
+test("compact todo updates show transition markers and retain the whole-list count", async () => {
+  const todos = ["Inspect", "Design", "Build", "Test", "Publish", "Review"].map((content, i) => ({
+    content,
+    status: i < 3 ? "completed" : i === 3 ? "in_progress" : "pending",
+  }))
+  const card = mountTool("todowrite", {
+    metadata: {
+      todos,
+      view: {
+        mode: "compact",
+        hiddenBefore: 1,
+        hiddenAfter: 1,
+        todos: [
+          todos[1],
+          { ...todos[2], done: true, changed: true },
+          { ...todos[3], started: true, changed: true },
+          todos[4],
+        ],
+      },
+    },
+    forceOpen: true,
+  })
+  mounted.push(card)
+  await waitFor(() => card.host.querySelector('[data-component="todos"]'))
+  expect(card.host.textContent).toContain("3/6")
+  expect(card.host.querySelectorAll('[data-slot="message-part-todo-hidden"]')).toHaveLength(2)
+  expect(card.host.querySelectorAll('[data-component="checkbox"]')).toHaveLength(4)
+  expect(card.host.querySelector("[data-done] [data-changed]")?.textContent).toBe("Build")
+  expect(card.host.querySelector("[data-started] [data-changed]")?.textContent).toBe("Test")
+})
+
 function openDiff() {
   const calls: ToolActionDiff[] = []
   return { calls, action: (diff: ToolActionDiff) => calls.push(diff) }

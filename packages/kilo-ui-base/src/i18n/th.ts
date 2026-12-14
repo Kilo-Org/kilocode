@@ -152,6 +152,8 @@ export const dict = {
   "ui.tool.shell": "เชลล์",
   "ui.tool.patch": "แพตช์",
   "ui.tool.todos": "รายการงาน",
+  "ui.tool.todos.before": "งานก่อนหน้าที่ซ่อนอยู่: {{count}}",
+  "ui.tool.todos.after": "งานถัดไปที่ซ่อนอยู่: {{count}}",
   "ui.tool.todos.read": "อ่านรายการงาน",
   "ui.tool.questions": "คำถาม",
   "ui.tool.questions.numbered": "คำถาม {{number}}",

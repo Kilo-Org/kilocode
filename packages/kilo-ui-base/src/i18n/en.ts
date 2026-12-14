@@ -190,6 +190,8 @@ export const dict: Record<string, string> = {
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
   "ui.tool.todos": "To-dos",
+  "ui.tool.todos.before": "Earlier to-dos hidden: {{count}}",
+  "ui.tool.todos.after": "Later to-dos hidden: {{count}}",
   "ui.tool.todos.read": "Read to-dos",
   "ui.tool.questions": "Questions",
   "ui.tool.questions.numbered": "Questions {{number}}",

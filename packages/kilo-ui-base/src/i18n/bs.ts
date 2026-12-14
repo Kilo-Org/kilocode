@@ -160,6 +160,8 @@ export const dict = {
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
   "ui.tool.todos": "Lista zadataka",
+  "ui.tool.todos.before": "Skrivene prethodne obaveze: {{count}}",
+  "ui.tool.todos.after": "Skrivene naredne obaveze: {{count}}",
   "ui.tool.todos.read": "Čitanje liste zadataka",
   "ui.tool.questions": "Pitanja",
   "ui.tool.questions.numbered": "Pitanja {{number}}",

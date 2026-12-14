@@ -168,6 +168,8 @@ export const dict: Record<string, string> = {
   "ui.tool.shell": "Оболонка",
   "ui.tool.patch": "Патч",
   "ui.tool.todos": "Завдання",
+  "ui.tool.todos.before": "Приховано попередніх завдань: {{count}}",
+  "ui.tool.todos.after": "Приховано наступних завдань: {{count}}",
   "ui.tool.todos.read": "Читати завдання",
   "ui.tool.questions": "Запитання",
   "ui.tool.questions.numbered": "Запитання {{number}}",

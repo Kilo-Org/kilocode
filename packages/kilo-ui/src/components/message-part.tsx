@@ -2,7 +2,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   For,
   Match,
   on,
@@ -27,6 +26,7 @@ import { checkFile, type ValidateFilesFn } from "../file-link-validator"
 import { useClipboard } from "../context/clipboard"
 import { useDialog } from "../context/dialog"
 import { useFileComponent } from "../context/file"
+import { TodoCheckbox } from "./todo-checkbox"
 import { useI18n, type UiI18n } from "../context/i18n"
 import { Accordion } from "./accordion"
 import { AgentAvatar, taskStatus } from "./agent-avatar"
@@ -1733,60 +1733,20 @@ ToolRegistry.register({
   },
 })
 
-function TodoCheckbox(props: { checked: boolean; children: JSX.Element }) {
-  const id = createUniqueId()
-  const state = () => (props.checked ? "" : undefined)
-  return (
-    <div role="group" data-component="checkbox" data-readonly="" data-checked={state()}>
-      <input
-        type="checkbox"
-        id={`${id}-input`}
-        data-slot="checkbox-checkbox-input"
-        data-readonly=""
-        data-checked={state()}
-        checked={props.checked}
-        readOnly
-        aria-readonly="true"
-        aria-labelledby={`${id}-label`}
-        onChange={(event) => {
-          event.currentTarget.checked = props.checked
-        }}
-      />
-      <div data-slot="checkbox-checkbox-control" data-readonly="" data-checked={state()}>
-        <Show when={props.checked}>
-          <div data-slot="checkbox-checkbox-indicator" data-readonly="" data-checked="">
-            <svg viewBox="0 0 12 12" fill="none" width="10" height="10" xmlns="http://www.w3.org/2000/svg">
-              <path
-                d="M3 7.17905L5.02703 8.85135L9 3.5"
-                pathLength="1"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="square"
-              />
-            </svg>
-          </div>
-        </Show>
-      </div>
-      <div data-slot="checkbox-checkbox-content">
-        <label
-          id={`${id}-label`}
-          for={`${id}-input`}
-          data-slot="checkbox-checkbox-label"
-          data-readonly=""
-          data-checked={state()}
-        >
-          {props.children}
-        </label>
-      </div>
-    </div>
-  )
-}
-
 ToolRegistry.register({
   name: "todowrite",
   render(props) {
     const i18n = useI18n()
-    const todos = () => records(props.metadata.todos ?? props.input.todos)
+    const todos = createMemo(() => records(props.metadata.todos ?? props.input.todos))
+    const view = createMemo(() => {
+      const value = props.metadata.view
+      if (!record(value) || !Array.isArray(value.todos)) return { items: todos(), before: 0, after: 0 }
+      return {
+        items: records(value.todos),
+        before: Number(value.hiddenBefore),
+        after: Number(value.hiddenAfter),
+      }
+    })
     return (
       <BasicTool
         {...props}
@@ -1805,18 +1765,29 @@ ToolRegistry.register({
       >
         <Show when={todos().length}>
           <div data-component="todos">
-            <For each={todos()}>
+            <Show when={view().before > 0}>
+              <div data-slot="message-part-todo-hidden">{i18n.t("ui.tool.todos.before", { count: view().before })}</div>
+            </Show>
+            <For each={view().items}>
               {(todo) => (
-                <TodoCheckbox checked={todo.status === "completed"}>
+                <TodoCheckbox
+                  checked={todo.status === "completed"}
+                  done={todo.done === true}
+                  started={todo.started === true}
+                >
                   <span
                     data-slot="message-part-todo-content"
                     data-completed={todo.status === "completed" ? "completed" : undefined}
+                    data-changed={todo.changed === true ? "changed" : undefined}
                   >
                     {string(todo.content)}
                   </span>
                 </TodoCheckbox>
               )}
             </For>
+            <Show when={view().after > 0}>
+              <div data-slot="message-part-todo-hidden">{i18n.t("ui.tool.todos.after", { count: view().after })}</div>
+            </Show>
           </div>
         </Show>
       </BasicTool>

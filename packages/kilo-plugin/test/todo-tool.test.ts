@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { SessionStore } from "@opencode/core/session/store"
+import { Effect, Layer } from "effect"
 import { KiloTodoPlugin } from "../src/todo"
 
 const todos = [
@@ -31,7 +32,9 @@ describe("KiloTodoPlugin", () => {
       permission: { assert: () => Effect.void },
     }
 
-    await Effect.runPromise(Effect.scoped(KiloTodoPlugin.effect(ctx as never)))
+    const history: unknown[] = []
+    const store = Layer.mock(SessionStore.Service, { messages: () => Effect.succeed(history as never[]) })
+    await Effect.runPromise(Effect.scoped(KiloTodoPlugin.effect(ctx as never)).pipe(Effect.provide(store)))
 
     expect(removed).toEqual(["todowrite"])
     expect(added).toHaveLength(1)
@@ -42,5 +45,42 @@ describe("KiloTodoPlugin", () => {
 
     const result = await Effect.runPromise(added[0]!.execute({ todos } as never, {} as never))
     expect(result.metadata?.todos).toEqual(todos)
+    expect(result.metadata).not.toHaveProperty("view")
+
+    const before = Array.from({ length: 8 }, (_, i) => ({
+      content: `Task ${i}`,
+      status: i === 3 ? "in_progress" : "pending",
+    }))
+    history.push({
+      type: "assistant",
+      content: [{ type: "tool", name: "todowrite", state: { status: "completed", metadata: { todos: before } } }],
+    })
+    const write = (todos: typeof before) => Effect.runPromise(added[0]!.execute({ todos } as never, {} as never))
+    const after = before
+      .with(3, { content: "Task 3", status: "completed" })
+      .with(4, { content: "Task 4", status: "in_progress" })
+    expect((await write(after)).metadata).toMatchObject({
+      todos: after,
+      view: {
+        mode: "compact",
+        hiddenBefore: 2,
+        hiddenAfter: 2,
+        changed: 2,
+        todos: [
+          after[2],
+          { ...after[3], changed: true, done: true },
+          { ...after[4], changed: true, started: true },
+          after[5],
+        ],
+      },
+    })
+    for (const list of [
+      before,
+      before.slice(1),
+      before.toReversed(),
+      before.map((item) => ({ ...item, status: "completed" })),
+    ]) {
+      expect((await write(list)).metadata).toMatchObject({ view: { mode: "full", todos: list } })
+    }
   })
 })

@@ -158,6 +158,8 @@ export const dict = {
   "ui.tool.shell": "Kabuk",
   "ui.tool.patch": "Yama",
   "ui.tool.todos": "Görevler",
+  "ui.tool.todos.before": "Gizlenen önceki görevler: {{count}}",
+  "ui.tool.todos.after": "Gizlenen sonraki görevler: {{count}}",
   "ui.tool.todos.read": "Görevleri oku",
   "ui.tool.questions": "Sorular",
   "ui.tool.questions.numbered": "Sorular {{number}}",

@@ -144,6 +144,8 @@ export const dict: Record<string, string> = {
   "ui.tool.shell": "Shell",
   "ui.tool.patch": "Patch",
   "ui.tool.todos": "Taken",
+  "ui.tool.todos.before": "Verborgen eerdere taken: {{count}}",
+  "ui.tool.todos.after": "Verborgen volgende taken: {{count}}",
   "ui.tool.todos.read": "Taken lezen",
   "ui.tool.questions": "Vragen",
   "ui.tool.questions.numbered": "Vragen {{number}}",

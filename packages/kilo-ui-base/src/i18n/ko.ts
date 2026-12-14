@@ -128,6 +128,8 @@ export const dict = {
   "ui.tool.shell": "셸",
   "ui.tool.patch": "패치",
   "ui.tool.todos": "할 일",
+  "ui.tool.todos.before": "숨겨진 이전 작업: {{count}}",
+  "ui.tool.todos.after": "숨겨진 이후 작업: {{count}}",
   "ui.tool.todos.read": "할 일 읽기",
   "ui.tool.questions": "질문",
   "ui.tool.questions.numbered": "질문 {{number}}",
