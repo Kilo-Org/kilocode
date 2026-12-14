@@ -1,6 +1,6 @@
-import { KiloPermissionPolicy } from "@kilocode/gateway-core"
+import { KiloPermissionPolicy, KiloProfile } from "@kilocode/gateway-core"
 import { setTimeout as sleep } from "node:timers/promises"
-import type { ClientContextResult, Grant, PolicyGrant } from "./uts"
+import { AccountError, type ClientContextResult, type Grant, type PolicyGrant } from "./uts"
 import { openAccountBrowser } from "./browser"
 import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
@@ -34,6 +34,39 @@ const policyOs =
 
 export type Enrollment = { readonly id: string; readonly managed: boolean }
 
+// Only a fresh login adopts the issuer default. An org needing SSO remains an explicit switch.
+export async function loginRecord(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
+  const policy = await loginPolicy(oauth, grant, signal).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (error instanceof AccountError || error instanceof ManagedAccountError) return undefined
+    throw error
+  })
+  signal.throwIfAborted()
+  return { phase: "active" as const, grant, policy }
+}
+
+async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
+  const resolve = oauth.organizations ?? oauth.clientContext
+  if (!resolve || !oauth.silentPolicy) return
+  const context = await resolve(grant, signal, true)
+  const { state, profile } = context
+  if (state.status !== "available") return
+  const org =
+    state.lockedOrganizationId ??
+    (profile &&
+      KiloProfile.defaultOrganizationID({
+        ...profile,
+        organizations: profile.organizations ?? [],
+        hasPersonalAccount: state.hasPersonalAccount,
+      }))
+  if (!org) return
+  const enrollment = verifyContext(context, org, signal)
+  const policy = await silentOrganizationPolicy(oauth, grant, org, signal)
+  if (!policy) return
+  await verifyPolicy(oauth, grant, policy, enrollment, signal)
+  return policy
+}
+
 // The enterprise verification of v1 `verifyOrganizationSelection`, enforced so neither the CLI nor the RPC can
 // leave a locked organization, select a disabled personal account, or publish a selection the issuer no longer
 // offers. The production client always resolves the issuer context; a driver without that read has no context
@@ -47,7 +80,10 @@ export async function verifySelection(
 ): Promise<Enrollment | undefined> {
   const resolve = oauth.organizations ?? oauth.clientContext
   if (!resolve) return undefined
-  const { state, profile, expiresAt } = await resolve(grant, sig, refresh)
+  return verifyContext(await resolve(grant, sig, refresh), org, sig)
+}
+
+function verifyContext({ state, profile, expiresAt }: ClientContextResult, org: string | null, sig: AbortSignal) {
   if (state.status !== "available")
     throw new ManagedAccountError(state.reason === "credential_rejected" ? "inactive" : "denied")
   if (Date.now() >= expiresAt) throw new ManagedAccountError("unavailable")
