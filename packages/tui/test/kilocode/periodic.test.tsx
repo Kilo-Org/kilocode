@@ -230,7 +230,7 @@ function context(
       location: { get: () => Promise.resolve({ project: { id: "proj_tui" } }) },
       session: {
         get: async ({ sessionID }: { sessionID: string }) => {
-          if (settings.sessionExists?.(sessionID) === false) throw new Error("Session not found")
+          if (settings.sessionExists?.(sessionID) === false) throw { _tag: "SessionNotFoundError", sessionID }
           return { id: sessionID }
         },
         list: () =>
@@ -1163,7 +1163,10 @@ test("shows managed Flow totals and retained run costs without inventing costs f
   const managed = { ...flow({ id, name: "Review Flow", status: "active", managed: true }), latestRun: deleted }
   const fake = context({
     commands,
-    sessionExists: (sessionID) => sessionID !== "ses_deleted",
+    sessionExists: (sessionID) => {
+      if (sessionID === "ses_free") throw new Error("Session service offline")
+      return sessionID !== "ses_deleted"
+    },
     handlers: {
       list: () =>
         Promise.resolve(output([managed, flow({ id: "sch_native", name: "Native schedule", status: "active" })])),
@@ -1202,6 +1205,7 @@ test("shows managed Flow totals and retained run costs without inventing costs f
     expect(details.find((line) => line.includes("Interrupted"))).toContain("$0.00")
     expect(details.find((line) => line.includes("Failed") && !line.includes("Latest run"))).not.toContain("$")
     expect(details.find((line) => line.includes("Skipped"))).not.toContain("$")
+    expect(app.captureCharFrame()).toContain("Available runs: 2/23")
     expect(app.captureCharFrame()).not.toContain("$3.25")
 
     // Both the latest-run shortcut and a stale retained history record must leave the dialog open.
@@ -1209,9 +1213,14 @@ test("shows managed Flow totals and retained run costs without inventing costs f
     await app.waitForFrame((frame) => frame.includes("This run has no session."))
     command(commands, "down,j").run()
     await command(commands, "return").run()
+    await app.waitForFrame((frame) => frame.includes("This run has no session."))
+    command(commands, "down,j").run()
+    command(commands, "down,j").run()
+    await command(commands, "return").run()
+    await app.waitForFrame((frame) => frame.includes("Session service offline"))
     expect(fake.cleared).toEqual([])
     expect(fake.focused).toEqual([])
-    command(commands, "down,j").run()
+    command(commands, "up,k").run()
     await command(commands, "return").run()
     expect(fake.focused).toEqual(["ses_live"])
   } finally {

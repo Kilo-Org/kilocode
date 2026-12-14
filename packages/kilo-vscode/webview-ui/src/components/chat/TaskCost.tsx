@@ -108,18 +108,30 @@ export function TaskCost(props: {
                 </div>
                 <Index each={flow().runs}>
                   {(run) => (
-                    <button
-                      class="task-cost-row"
-                      type="button"
-                      disabled={!props.onOpenSession}
-                      onClick={() => {
-                        setOpen(false)
-                        props.onOpenSession?.(run().sessionID, `${flow().name} · ${date().format(run().created)}`)
-                      }}
+                    <Show
+                      when={props.onOpenSession}
+                      fallback={
+                        <div class="task-cost-row">
+                          <span>{date().format(run().created)}</span>
+                          <span>{fmt(run().cost)}</span>
+                        </div>
+                      }
                     >
-                      <span>{date().format(run().created)}</span>
-                      <span>{fmt(run().cost)}</span>
-                    </button>
+                      {(openSession) => (
+                        <button
+                          class="task-cost-row"
+                          type="button"
+                          aria-label={`${flow().name} · ${date().format(run().created)} · ${fmt(run().cost)}`}
+                          onClick={() => {
+                            setOpen(false)
+                            openSession()(run().sessionID, `${flow().name} · ${date().format(run().created)}`)
+                          }}
+                        >
+                          <span>{date().format(run().created)}</span>
+                          <span>{fmt(run().cost)}</span>
+                        </button>
+                      )}
+                    </Show>
                   )}
                 </Index>
               </section>

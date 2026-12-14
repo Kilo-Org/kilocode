@@ -1,3 +1,4 @@
+import { dict } from "@kilocode/kilo-i18n/en"
 import type { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
 import type { ColorInput } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
@@ -61,6 +62,14 @@ export function createFlowCosts(
       if (flow?.reference.type === "managed") return costs().get(flow.reference.flowID)
     },
   }
+}
+
+export function costCoverage(cost?: KiloFlowRpc.Cost, runs?: readonly KiloFlowRpc.Run[]) {
+  if (!cost?.count || !runs) return
+  const retained = new Set(runs.map((run) => run.sessionID))
+  const shown = cost.runs.filter((run) => retained.has(run.sessionID)).length
+  if (shown === cost.count) return
+  return `${dict["flow.cost.runs"]}: ${shown}/${cost.count}`
 }
 
 export function CostAmount(props: { value?: number; fg: ColorInput }) {

@@ -1,6 +1,7 @@
 // `/periodic`: the managed Flows and the other schedules of the launch project, from the `kilocode.flow` RPC. The open
 // dialog refreshes on the RPC's `changed` events; creating, editing and repairing a Flow runs the wizard in
 // periodic-wizard.ts.
+import { isSessionNotFoundError } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
 import { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
 import { KiloWakeupRpc } from "@opencode/schema/kilocode/wakeup"
@@ -8,7 +9,7 @@ import { TextAttributes, type Renderable, type ScrollBoxRenderable } from "@open
 import { useTerminalDimensions } from "@opentui/solid"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { errorMessage } from "../util/error"
-import { CostAmount, createFlowCosts } from "./periodic-costs"
+import { CostAmount, costCoverage, createFlowCosts } from "./periodic-costs"
 import { date, RunRow, summary } from "./periodic-runs"
 import {
   capitalize,
@@ -189,10 +190,16 @@ export function FlowsDialog(props: {
       navigation?.abort()
       navigation = new AbortController()
       const signal = AbortSignal.any([mounted.signal, navigation.signal])
-      const session = await props.context.client.session.get({ sessionID }, { signal }).catch(() => undefined)
+      const failure = await props.context.client.session.get({ sessionID }, { signal }).then(
+        () => undefined,
+        (cause: unknown) =>
+          isSessionNotFoundError(cause)
+            ? { message: "This run has no session.", variant: "info" as const }
+            : { message: errorMessage(cause), variant: "error" as const },
+      )
       if (signal.aborted || detailKey() !== key(current)) return
-      if (!session) {
-        setNotice({ message: "This run has no session.", variant: "info" })
+      if (failure) {
+        setNotice(failure)
         return
       }
     }
@@ -753,7 +760,8 @@ export function FlowsDialog(props: {
                 <Show when={flow().reference.type === "managed"}>
                   <box marginTop={1}>
                     <text fg={theme().text.muted} wrapMode="none" truncate minWidth={0}>
-                      {(runs()?.length ?? 0) > 0 ? "Runs · ↑/↓ select · enter open session" : "Runs"}
+                      {costCoverage(detailCost(), runs()) ?? "Runs"}
+                      {(runs()?.length ?? 0) > 0 ? " · ↑/↓ select · enter open session" : ""}
                     </text>
                     <Show when={runsError()}>
                       {(message) => (

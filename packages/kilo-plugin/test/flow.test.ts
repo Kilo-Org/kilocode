@@ -458,7 +458,7 @@ it.live("prices available execution trees once, independently of run log retenti
     const parent = Session.ID.make("ses_parent")
     expect(yield* flowCosts(database.db, session.projectID, definitions, parent)).toEqual(result)
     // A newer execution carries the source even when the definition is gone. It also attributes its older siblings.
-    yield* sql`UPDATE session_v2 SET title = 'Weekly check',
+    yield* sql`UPDATE session_v2 SET title = 'Flow: Weekly check',
       metadata = json_set(metadata, '$."kilocode.flow".sourceSessionID', ${flow.execution.sourceSessionID}) WHERE id = ${root}`
     const kept = yield* flowCosts(database.db, session.projectID, [], parent)
     expect(kept.flows[0]).toMatchObject({ name: "Weekly check", cost: count + 6, count })
@@ -466,6 +466,14 @@ it.live("prices available execution trees once, independently of run log retenti
     yield* sql`UPDATE session_v2 SET time_suspended = NULL, cost = 5 WHERE id = 'ses_nested'`
     yield* sql`UPDATE session_v2 SET idle_outcome = 'interrupted' WHERE id = ${root}`
     expect((yield* read()).flows[0]).toMatchObject({ cost: count + 7, active: false })
+    for (const id of [root, "ses_nested"]) {
+      yield* sql`INSERT INTO session_inbox (id, session_id, type, payload, delivery, enqueued_seq, time_created)
+        VALUES ('pending', ${id}, 'user', '{}', 'queue', 1, 1)`
+      const inventory = yield* flowCosts(database.db, session.projectID, definitions)
+      expect(inventory.flows[0]).toMatchObject({ flowID: flow.id, cost: count + 7, active: true })
+      expect(inventory.flows[1]).toMatchObject({ flowID: other.id, cost: 0, count: 0, active: false, runs: [] })
+      yield* sql`DELETE FROM session_inbox WHERE id = 'pending'`
+    }
     yield* sql`DELETE FROM session_v2 WHERE id = ${root}`
     const remaining = (yield* read()).flows[0]
     expect(remaining).toMatchObject({ cost: count - 1, count: count - 1 })

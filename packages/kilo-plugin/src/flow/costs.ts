@@ -50,7 +50,8 @@ export const flowCosts = Effect.fn("KiloFlow.costs")(function* (
         time_suspended IS NOT NULL OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = roots.id)
       FROM roots WHERE flowID IN eligible
       UNION ALL
-      SELECT t.flowID, t.root, t.created, s.id, s.cost, s.time_suspended IS NOT NULL
+      SELECT t.flowID, t.root, t.created, s.id, s.cost,
+        s.time_suspended IS NOT NULL OR EXISTS (SELECT 1 FROM session_inbox WHERE session_id = s.id)
       FROM tree t JOIN session_v2 s INDEXED BY session_v2_parent_idx ON s.parent_id = t.id
       WHERE s.project_id = ${projectID} AND s.fork_session_id IS NULL
     ), runs AS (
@@ -72,7 +73,7 @@ export const flowCosts = Effect.fn("KiloFlow.costs")(function* (
     const summary = runs[0]
     return {
       flowID,
-      name: names.get(flowID) ?? summary?.title ?? flowID,
+      name: names.get(flowID) ?? summary?.title?.replace(/^Flow: /, "") ?? flowID,
       cost: summary?.total ?? 0,
       count: summary?.count ?? 0,
       active: summary?.active === 1,

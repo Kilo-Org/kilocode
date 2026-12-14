@@ -75,7 +75,8 @@ export function createFlowCosts(session: () => string) {
           return
         }
         setFailed(true)
-        if (flows().some((flow) => flow.active)) timer = setTimeout(reload, 10_000)
+        setFlows([])
+        timer = setTimeout(reload, 10_000)
       })
   })
   return { flows, failed, reload }

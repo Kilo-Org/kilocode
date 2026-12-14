@@ -313,7 +313,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   })
 
   return (
-    <Show when={hasMessages() || flowCosts.flows().length > 0}>
+    <Show when={hasMessages() || flowCosts.flows().length > 0 || flowCosts.failed()}>
       <div data-component="task-header">
         <div data-slot="task-header-title">
           <Show
