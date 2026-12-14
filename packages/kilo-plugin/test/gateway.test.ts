@@ -185,7 +185,8 @@ describe("KiloGatewayPlugin", () => {
             })
             const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
             expect(attempt.url).toBe(`${backend.url}/device-auth?code=ABCD-1234`)
-            expect(attempt.instructions).toBe("Enter code: ABCD-1234")
+            expect(attempt.instructions).toBe("Confirm code matches: ABCD-1234")
+
             const status = yield* eventually(
               integrations.oauth.status({ integrationID, attemptID: attempt.attemptID }),
               (status) => status.status !== "pending",
@@ -217,7 +218,47 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  it.live("displays user_code instead of the poll secret and never leaks the poll secret", () => {
+    const pollSecret = "WSed8HozsCHf4qWuOTd18rq-yIZ9Mo72yPa9sWJ5hEg"
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const backend = fixture()
+        backend.state.pending = 0
+        backend.state.code = pollSecret
+        backend.state.userCode = "NZYC-4FHF"
+        return backend
+      }),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url }, () =>
+          Effect.gen(function* () {
+            yield* addPlugin()
+            const integrations = yield* Integration.Service
+            const attempt = yield* integrations.oauth.connect({ integrationID, methodID })
+            expect(attempt.url).toBe(`${backend.url}/device-auth?code=NZYC-4FHF`)
+            expect(attempt.instructions).toBe("Confirm code matches: NZYC-4FHF")
+            expect(attempt.instructions).not.toContain(pollSecret)
+            const status = yield* eventually(
+              integrations.oauth.status({ integrationID, attemptID: attempt.attemptID }),
+              (status) => status.status !== "pending",
+            )
+            expect(status.status).toBe("complete")
+            expect(backend.requests.some((item) => item.path === `/api/device-auth/codes/${pollSecret}`)).toBe(true)
+
+            // Without `user_code` or `?code=`, instructions omit the code rather than falling back to the poll secret.
+            backend.state.userCode = null
+            const bare = yield* integrations.oauth.connect({ integrationID, methodID })
+            expect(bare.instructions).toBe("Open the link in your browser to authorize.")
+            expect(bare.instructions).not.toContain(pollSecret)
+            yield* integrations.oauth.cancel({ integrationID, attemptID: bare.attemptID })
+          }),
+
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    )
+  })
+
   it.live("serves only Gateway free models to the anonymous key when signed out and wipes models.dev", () =>
+
     Effect.acquireUseRelease(
       Effect.sync(() => fixture()),
       (backend) =>

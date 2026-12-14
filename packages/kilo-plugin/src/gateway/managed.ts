@@ -33,6 +33,7 @@ import {
   loadManagedCatalog,
   managedRouterAccount,
   mintManagedGateway,
+  orderedManagedMethods,
   personalBlock,
   snapshotStatus,
   transient,
@@ -643,9 +644,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       }) satisfies IntegrationOAuthMethodRegistration
 
     yield* ctx.integration.transform((editor) => {
-      editor.method.update(registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"))
-      editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
+      for (const item of orderedManagedMethods(
+        registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"),
+        registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"),
+      )) {
+        editor.method.update(item)
+      }
     })
+
 
     // A signed-out controller answers `inactive` and an expired Gateway grant answers `reauthorize_required`:
     // both are authorization failures with their own fixed message. A destination that refuses UTS is a typed
