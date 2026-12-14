@@ -83,3 +83,12 @@ export function throttleCause(error: unknown): number | undefined {
   if (!(error instanceof Error) || !(error.cause instanceof ManagedConnectThrottle)) return undefined
   return error.cause.seconds
 }
+
+/** Extracts a device confirmation code from OAuth instructions, or `""` for no-code browser sign-in prose. */
+export function confirmationCode(instructions: string | undefined): string {
+  const trimmed = instructions?.trim()
+  if (!trimmed) return ""
+  const matched = trimmed.match(/code(?:\s+matches)?:\s*(\S+)/i)?.[1]
+  if (matched) return matched
+  return /\s/.test(trimmed) ? "" : trimmed
+}

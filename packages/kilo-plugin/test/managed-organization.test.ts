@@ -1,10 +1,11 @@
 import { describe, expect, setSystemTime } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
+import { accountVersion, lookup } from "@opencode/core/kilocode/managed-gateway-transport"
+import { Model } from "@opencode/core/model"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Rpc } from "@opencode/core/rpc"
 import { Integration } from "@opencode/core/integration"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
 import { Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
@@ -85,6 +86,7 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
     version: "v-personal",
     org: null as string | null,
     locked: false,
+    rejected: false,
     signedIn: true,
     purposes: [] as string[],
     gatewayPaths: [] as string[],
@@ -163,9 +165,11 @@ function fixture(input?: { auth?: "authorize" | "reconnect" }) {
         { id: orgB, name: "Beta" },
       ],
       selectedOrganizationId: state.org,
-      hasPersonalAccount: !state.locked,
+      // The CLI driver reports no personal account for an unavailable (here: rejected) issuer context.
+      hasPersonalAccount: !state.locked && !state.rejected,
       lockedOrganizationId: state.locked ? orgA : null,
       ...(state.locked ? { lockedOrganization: { name: "Acme", status: "available" as const } } : {}),
+      ...(state.rejected ? { contextStatus: "credential_rejected" as const } : {}),
     }),
     setOrganization: async (org, signal, expectedVersion) => {
       state.expected = expectedVersion
@@ -241,6 +245,42 @@ function withSite<S extends { readonly server: { stop(force?: boolean): unknown 
 }
 
 describe("managed organizations", () => {
+  it.live("the first request in a warm worktree uses the organization selected in another location", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        const { directory } = yield* site.start
+        const models = yield* Model.Service
+        const ref = Model.Ref.make({ providerID: Provider.ID.make("kilo"), id: Model.ID.make(model.id) })
+        const read = models.get(ref.providerID, ref.id)
+        expect(accountVersion((yield* read)?.settings)).toBe("v-personal")
+        yield* models.available()
+        const catalogLoads = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const before = catalogLoads()
+        yield* site.start.pipe(
+          Effect.tap((other) => Effect.sync(() => expect(other.directory).not.toBe(directory))),
+          Effect.flatMap(({ rpc }) => rpc["organization.set"]({ organizationID: orgB })),
+          Effect.provide(Layer.fresh(PluginTestLayer)),
+        )
+        // Only the switching location loads its initial and selected catalogs. The worktree stays idle.
+        expect(catalogLoads() - before).toBe(2)
+        const prepare = lookup({ directory }, ref.providerID)
+        if (!prepare) throw new Error("Missing worktree transport")
+        // A warm picker hit bypasses explicit discovery in SessionRunnerModel.select.
+        const available = yield* models.available()
+        const selected = available.find((item) => item.providerID === ref.providerID && item.id === ref.id) ?? (yield* read)
+        yield* prepare(
+          { ref, outboundModelID: model.id, accountVersion: accountVersion(selected?.settings) },
+          new Request(`${site.server.url.origin}/api/v1/chat/completions`, {
+            method: "POST",
+            body: JSON.stringify({ model: model.id }),
+          }),
+        )
+        expect(accountVersion(selected?.settings)).toBe(`v-${orgB}`)
+        expect(catalogLoads() - before).toBe(3)
+      }),
+    ),
+  )
+
   it.live("profile and authStatus report the real organizations and selection", () =>
     withSite(fixture, (site) =>
       Effect.gen(function* () {
@@ -536,6 +576,44 @@ describe("managed organizations", () => {
           account: { organizationID: orgA },
         })
         expect(yield* rpc.models({})).not.toEqual([])
+      }),
+    ),
+  )
+
+  // #16995: a signed-in account that must select its organization is not a rejected credential.
+  it.live("a signed-in locked account without a selection asks for an organization, not a new sign-in", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.locked = true
+        const { rpc } = yield* site.start
+        const status = yield* rpc["catalog.status"]({})
+        expect(status).toEqual({ failure: { kind: "personal_unavailable" } })
+        expect(status.failure && KiloGatewayRpc.catalogFailureMessage(status.failure)).toBe(
+          "Select an organization to continue - use /teams",
+        )
+        expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
+          type: "failed",
+          message: "Select your organization to use Kilo Gateway.",
+          data: { kind: "personal_unavailable" },
+        })
+      }),
+    ),
+  )
+
+  it.live("a rejected issuer credential still asks for a new sign-in", () =>
+    withSite(fixture, (site) =>
+      Effect.gen(function* () {
+        site.state.rejected = true
+        const { rpc } = yield* site.start
+        const status = yield* rpc["catalog.status"]({})
+        expect(status).toEqual({ failure: { kind: "unauthorized" } })
+        expect(status.failure && KiloGatewayRpc.catalogFailureMessage(status.failure)).toBe(
+          "Credentials rejected - sign in again",
+        )
+        expect(yield* rpc.models({}).pipe(Effect.flip)).toMatchObject({
+          type: "failed",
+          message: "Kilo rejected your sign-in. Sign out of Kilo and sign in again.",
+        })
       }),
     ),
   )

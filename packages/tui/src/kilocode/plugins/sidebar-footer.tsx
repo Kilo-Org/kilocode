@@ -122,9 +122,11 @@ function View(props: { context: Plugin.Context }) {
     ])
       .then((result) => {
         if (id !== seq) return
+        const same = (result[0].accountVersion ?? undefined) === (result[1].accountVersion ?? undefined)
+        const matched = same && !(result[1].scope === "personal" && result[0].organizationID)
         // Show the wallet whenever authenticated. An empty or zero balance is real data, not "still loading".
         const next: State = {
-          balance: result[1].balance ?? undefined,
+          balance: matched ? (result[1].balance ?? undefined) : undefined,
           scope: scope(result[0].organizationID, result[0].organizations),
           pass: result[2] ?? null,
           privacy: result[3],

@@ -5,6 +5,7 @@
 // cause, so the prompt's model selector follows without extra work here.
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { ProviderUsage } from "@opencode/schema/kilocode/provider-usage"
+import type { IntegrationInfo } from "@opencode/client"
 import type { Integration } from "@opencode/schema"
 import { createSignal, onCleanup } from "solid-js"
 import { useV2, type V2 } from "./client"
@@ -85,6 +86,19 @@ function managedBusy(status: KiloGatewayRpc.AuthStatus | undefined) {
   return managed?.state === "pending" || (managed?.state === "failed" && managed.reason === "revocation_pending")
 }
 
+export function selectKiloOAuthMethod(
+  integrations: readonly Pick<IntegrationInfo, "id" | "methods">[] | undefined,
+  mode: DeviceMode,
+) {
+
+  const methods = integrations?.find((item) => item.id === KILO)?.methods
+  const device = methods?.find((item) => item.type === "oauth" && item.id === "device")
+  if (device?.type === "oauth") return device
+  if (mode !== "login") return undefined
+  const fallback = methods?.find((item) => item.type === "oauth")
+  return fallback?.type === "oauth" ? fallback : undefined
+}
+
 function isMissingAttempt(error: unknown, attemptID: string) {
   return (
     typeof error === "object" &&
@@ -103,7 +117,10 @@ export type DeviceAuthStatus = Extract<
   { status: "initiating" | "success" | "cancelled" | "error" | "pending" }
 >["status"]
 
-export function createProfile(v2: V2 = useV2()): Profile {
+/** Persists a committed organization switch for this workspace in the host; the panel supplies the host bridge. */
+export type PersistWorkspaceOrganization = (organizationID: string | null, organizationName?: string) => void
+
+export function createProfile(v2: V2 = useV2(), persistOrganization?: PersistWorkspaceOrganization): Profile {
   const location = { directory: v2.directory }
   const rpc = v2.api.rpc(KiloGatewayRpc.Definition)
   const usageRpc = v2.api.rpc(ProviderUsage.Definition)
@@ -682,11 +699,8 @@ export function createProfile(v2: V2 = useV2()): Profile {
         else await refresh()
         return
       }
-      const method = v2.data.location.integration
-        .list()
-        ?.find((item) => item.id === KILO)
-        ?.methods.find((item) => item.type === "oauth" && (mode === "login" || item.id === "device"))
-      if (method?.type !== "oauth") throw new Error("Kilo Gateway sign-in is not available on this server.")
+      const method = selectKiloOAuthMethod(v2.data.location.integration.list(), mode)
+      if (!method) throw new Error("Kilo Gateway sign-in is not available on this server.")
       const request = oauth.connect({
         integrationID: KILO,
         location,
@@ -733,6 +747,9 @@ export function createProfile(v2: V2 = useV2()): Profile {
         { location, signal: input.signal },
       )
     },
+    // A committed switch persists this workspace's organization in the host, so the next server start in this
+    // window resumes on it. A refusal never reaches here.
+    persist: persistOrganization,
     sync: async ({ committed, beforeVersion, target }) => {
       if (committed && statusRefreshEpoch > switchEpoch) {
         await activeRefresh

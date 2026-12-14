@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync } from "node:crypto"
+import type { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import {
   AccountError,
   client,
@@ -80,7 +81,7 @@ export type ManagedAuthorization = {
 }
 
 export type ManagedProfile = { email: string; name: string | null }
-export type ManagedBalance = { balance: number; isDepleted: boolean }
+export type ManagedBalance = { balance: number; isDepleted: boolean; scope?: "personal" | "organization" }
 export type ManagedOrganization = { id: string; name: string; role?: string; managed?: boolean }
 
 export type ManagedOrganizations = {
@@ -104,6 +105,12 @@ export type ManagedOrganizations = {
 export type ManagedOrganizationInteraction = {
   display?: Display
   open?: (url: string) => Promise<unknown>
+  /**
+   * `false` marks a caller that must never open a browser or device flow (startup, background sync, catalog
+   * reload): only the cached policy grant and the silent `/token` org mint may resolve the organization.
+   * Omitted means an explicit user action, which may fall back to interactive authorization.
+   */
+  interactive?: boolean
 }
 
 export type ManagedPolicyToken = {
@@ -138,6 +145,7 @@ export type ManagedAccount = {
   statusSnapshot(signal?: AbortSignal): Promise<ManagedStatusSnapshot>
   profile(signal: AbortSignal): Promise<ManagedProfile & { accountVersion: string }>
   balance(signal: AbortSignal): Promise<ManagedBalance & { accountVersion: string }>
+  sessionSyncPolicy(signal: AbortSignal): Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
   /** The pinned Kilo API origin a managed bearer may target (never a configured or environment server). */
   managedApiBase(): string
@@ -252,7 +260,18 @@ export interface AccountClient {
   status(grant: Grant, signal: AbortSignal): Promise<boolean>
   profile(grant: Grant, signal: AbortSignal): Promise<ManagedProfile>
   profileSession(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ProfileSession>
-  balance(grant: Grant, signal: AbortSignal, beforeSend?: () => void | Promise<void>): Promise<ManagedBalance>
+  balance(
+    grant: Grant,
+    signal: AbortSignal,
+    beforeSend?: () => void | Promise<void>,
+    policy?: PolicyGrant & { silent?: boolean },
+  ): Promise<ManagedBalance>
+  sessionSyncPolicy?(
+    grant: Grant,
+    policy: PolicyGrant,
+    signal: AbortSignal,
+    check: () => Promise<void>,
+  ): Promise<KiloGatewayRpc.SessionSyncPolicy>
   authorizeGateway(
     grant: Grant,
     request: Request,
@@ -270,16 +289,28 @@ export interface AccountClient {
     open: (url: string) => Promise<unknown>,
     signal: AbortSignal,
     receive: (policy: PolicyGrant, authorized: boolean) => Promise<void>,
+    deviceFallback?: boolean,
   ): Promise<PolicyGrant>
+  /**
+   * Mints an organization policy grant at `/token` from the primary grant, without any browser. The result reuses
+   * the primary refresh/sid/key and must never be journaled or revoked separately. `undefined` means the issuer
+   * needs interaction (SSO) or predates silent minting; a non-member throws `OrganizationAccessBlockedError`.
+   */
+  silentPolicy?(org: string, grant: Grant, signal: AbortSignal): Promise<PolicyGrant | undefined>
+  /**
+   * `silent` names a grant that shares the primary refresh (a silent org mint): its access token is always minted
+   * at `/token` with `org`, never by a plain refresh that would issue an org-less token. `fresh` skips any cached
+   * bearer.
+   */
   policy?(
     grant: PolicyGrant,
     signal: AbortSignal,
-    options?: { fresh?: boolean },
+    options?: { fresh?: boolean; silent?: boolean },
   ): Promise<{ access: string; expiresAt: number; origin: string }>
   policyToken?(
     grant: PolicyGrant,
     signal: AbortSignal,
-    options?: { fresh?: boolean },
+    options?: { fresh?: boolean; silent?: boolean },
   ): Promise<{ access: string; expiresAt: number; origin: string }>
   clientContext?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
   organizations?(grant: Grant, signal: AbortSignal, refresh?: boolean): Promise<ClientContextResult>
@@ -431,17 +462,24 @@ export async function discardEnrollment(
   if (held.enrolling) await store.clear(undefined, "enrollment_abandoned").catch(() => undefined)
 }
 
+/**
+ * Revokes journaled policy grants. A row whose refresh is the primary account grant's (an older build journaled a
+ * silent mint) is only acknowledged: revoking it would sign the account out.
+ */
 export async function revokePolicyGrants(
   pending: PolicyRevocations,
   oauth: AccountClient,
   signal: AbortSignal,
   acknowledge: (sid: string) => Promise<void>,
+  primary?: string,
 ) {
   let failed = pending.failed
   for (const { refresh, sid } of pending.grants) {
     try {
-      await oauth.revoke(refresh, signal)
-      oauth.forget(refresh)
+      if (refresh !== primary) {
+        await oauth.revoke(refresh, signal)
+        oauth.forget(refresh)
+      }
       await acknowledge(sid)
     } catch {
       failed = true
@@ -456,6 +494,7 @@ export async function revokeStoredPolicies(
   oauth: AccountClient,
   signal: AbortSignal,
   fallback?: PolicyGrant,
+  primary?: string,
 ) {
   const pending: PolicyRevocations = store.policyRevocations
     ? await store.policyRevocations(signal, { fallback })
@@ -464,7 +503,13 @@ export async function revokeStoredPolicies(
         recovery: "complete",
         failed: false,
       }
-  return revokePolicyGrants(pending, oauth, signal, async (sid) => {
-    await store.acknowledgePolicy?.(sid)
-  })
+  return revokePolicyGrants(
+    pending,
+    oauth,
+    signal,
+    async (sid) => {
+      await store.acknowledgePolicy?.(sid)
+    },
+    primary,
+  )
 }

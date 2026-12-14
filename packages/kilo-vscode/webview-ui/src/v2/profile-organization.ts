@@ -79,7 +79,22 @@ export type OrganizationSwitchHost = {
   signingOut: () => boolean
   disposed: () => boolean
   set: (input: { organizationID: string | null; accountVersion?: string; signal?: AbortSignal }) => Promise<unknown>
+  /**
+   * Persists the confirmed selection for this workspace, with the target organization's own name (never the name of
+   * the organization the view showed before). Called only after the switch committed.
+   */
+  persist?: (organizationID: string | null, organizationName?: string) => void
 }
+
+// The switched-to organization's name: its own entry in the listed organizations, or the shown profile's name only
+// once that profile already reports the target. The view can still show the previous organization's name here.
+function nameOf(data: ProfileData | null | undefined, organizationID: string | null) {
+  if (organizationID === null) return undefined
+  const listed = data?.profile.organizations.find((org) => org.id === organizationID)?.name?.trim()
+  if (listed) return listed
+  return data?.profile.organizationID === organizationID ? data.profile.organizationName : undefined
+}
+
 export type OrganizationSwitch = {
   state: () => OrgSwitchState
   reconcile: (next: ProfileData | null) => void
@@ -182,6 +197,10 @@ export function createOrganizationSwitch(host: OrganizationSwitchHost): Organiza
     }
     if (controller === mine) controller = undefined
     if (host.disposed() || id !== attempt) return
+    // The switch committed (success, or a committed refusal): persist this workspace's choice. A Deny or cancel
+    // never reaches here, so the saved selection — and this window's server — stay on the current organization.
+    if (refusal === undefined || committed(refusal))
+      host.persist?.(organizationID, nameOf(host.data(), organizationID))
     // `organization.set` has settled; leave the cancellable phase before running post-RPC reconciliation.
     setState({ kind: "reconciling", id, ...correlation })
     // Reuse any refresh `provider.updated` already started for this switch; otherwise refresh once so refusals

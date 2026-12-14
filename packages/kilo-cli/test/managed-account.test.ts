@@ -420,7 +420,7 @@ test("device authorization persists the acquired grant before the profile wait, 
   const entered = fake.holdProfile()
   const authorization = await account.authorize("device", signal)
   expect(authorization.url).toBe("https://uts.test/device")
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
   expect(await account.status(signal)).toEqual({ state: "pending" })
 
   fake.gates[0]!.resolve()
@@ -525,6 +525,8 @@ test("loopback authorization exposes only the public listener URL and publishes 
   const { store, fake, account } = setup()
   const authorization = await account.authorize("loopback", signal)
   expect(authorization.url).toBe("https://uts.test/authorize?state=fixture")
+  expect(authorization.instructions).toBe("Complete sign-in in your browser.")
+  expect(authorization.instructions).not.toContain(authorization.url)
   expect(authorization.instructions).not.toContain("code")
   expect(store.record?.phase).toBe("enrolling")
 
@@ -1488,7 +1490,8 @@ test("reconnect publishes only after the fresh profile matches the previously ve
   const { store, fake, account } = setup()
   store.accountId = "fixture-subject"
   const authorization = await account.reconnect({ flow: "device" }, signal)
-  expect(authorization.instructions).toContain("enter code: BCDF-GHJK")
+  expect(authorization.instructions).toBe("Enter code: BCDF-GHJK")
+
   fake.gates[0]!.resolve()
   expect(await authorization.complete()).toEqual({ displayName: "Fixture", accountVersion: expect.any(String) })
   expect(store.writes.map((record) => record.phase)).toEqual(["enrolling", "verifying", "active"])
@@ -1979,4 +1982,64 @@ test("policyToken forwards { fresh: true } to bypass the cached bearer", async (
   expect((await account.policyToken(signal)).access).toBe("cached-token")
   expect((await account.policyToken(signal, { fresh: true })).access).toBe("fresh-token")
   expect(seen).toEqual([undefined, true])
+})
+
+test("a local session policy read returns only the current organization's policy", async () => {
+  const store = new MemoryStore()
+  const grant = grantFor()
+  store.seed({ phase: "active", grant })
+  const org = randomUUID()
+  const started = deferred()
+  const release = deferred()
+  const account = createManagedAccount(localTo(store, {
+    ...fakeClient().oauth,
+    async sessionSyncPolicy(primary, selected, _signal, check) {
+      expect(primary).toEqual(grant)
+      expect(selected.org).toBe(org)
+      await check()
+      started.resolve()
+      await release.promise
+      await check()
+      return { organizationID: org, organizationName: "Fixture", denied: true }
+    },
+  }))
+  expect(await account.sessionSyncPolicy(signal)).toBeNull()
+  store.seed({ phase: "active", grant, policy: { ...grant, org } })
+  const pending = account.sessionSyncPolicy(signal)
+  await started.promise
+  store.seed({ phase: "active", grant: grantFor("another-user") })
+  release.resolve()
+  await expect(pending).rejects.toMatchObject({ reason: "account_busy" })
+  store.seed({ phase: "active", grant, policy: { ...grant, org } })
+  expect(await account.sessionSyncPolicy(signal)).toEqual({ organizationID: org, organizationName: "Fixture", denied: true })
+  expect(store.writes).toEqual([])
+})
+
+test.each(["primary", "interactive"])("invalid %s grant on a local session policy read evicts only that grant", async (mode) => {
+  const { store, fake, account } = setup()
+  const grant = { ...grantFor(), key: deviceKey() }
+  const policy = { ...(mode === "primary" ? grant : grantFor()), key: grant.key, org: randomUUID() }
+  store.seed({ phase: "active", grant, policy })
+  const mintedWith: string[] = []
+  fake.oauth.sessionSyncPolicy = createUtsClient("development", async (_url, init) => {
+    mintedWith.push(new URLSearchParams(String(init.body)).get("refresh_token") ?? "")
+    return Response.json({ error: "invalid_grant" }, { status: 400 })
+  }).sessionSyncPolicy
+
+  const warm = await account.status(signal)
+  expect(warm).toEqual(signedInFixture)
+  const error = await account.sessionSyncPolicy(signal).catch((failure: unknown) => failure)
+  expect(error).toBeInstanceOf(ManagedAccountError)
+  expect(error).toMatchObject({ reason: "inactive" })
+  expect(mintedWith).toEqual([policy.refresh])
+  if (mode === "interactive") {
+    expect(await account.status(signal)).toEqual(warm)
+    expect(fake.counts.profileSession).toBe(1)
+    expect(fake.counts.forget).toBe(0)
+    return
+  }
+  fake.client.profileError = new AccountError("Kilo sign-in is inactive")
+  expect(await account.status(signal)).toEqual({ state: "failed", reason: "inactive" })
+  expect(fake.counts.profileSession).toBe(2)
+  expect(fake.counts.forget).toBe(1)
 })

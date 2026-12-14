@@ -54,7 +54,14 @@ const PASSWORDS = ["OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "KILO_SERVER
  * setting, so drop it here and set it again in `extra`. The Claude Code `*_SKILLS` names and `NODE_EXTRA_CA_CERTS` are
  * not owned, so an inherited value passes through as in v1.
  */
-const MANAGED = ["KILO_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE"]
+const MANAGED = [
+  "KILO_DISABLE_CLAUDE_CODE",
+  "OPENCODE_DISABLE_CLAUDE_CODE",
+  // This window's organization is the extension's to set from the workspace choice (`workspaceOrganizationEnv`);
+  // an inherited value must not leak another window's or the shell's selection into this server.
+  "KILO_ORGANIZATION_SCOPE",
+  "KILO_ORGANIZATION_ID",
+]
 
 /**
  * The Integrated Browser and notebook endpoints are this host's private brokers. An inherited value would point

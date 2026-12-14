@@ -2,8 +2,8 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 210,
-    "markedLines": 5360,
-    "unmarkedLines": 900,
+    "markedLines": 5372,
+    "unmarkedLines": 1068,
     "deletedFiles": 0
   },
   "files": {
@@ -460,7 +460,7 @@
     },
     "packages/tui/src/component/dialog-integration.tsx": {
       "rung": 4,
-      "seam": "Prompt for Personal Account vs Team (`chooseKiloAccount`) after a Kilo Gateway login completes, before closing or chaining the integration dialog. `TuiPlugin` has no post-integration-connect hook. A genuine legacy Reconnect carries its own flag from `DialogIntegration` through `OAuthAuto`; that flag, the legacy-cleanup retry, and a publish marked `uts.reconnected` skip the picker, while the managed (UTS) server label does not (+2 marked lines). The legacy publish marks its own generation in `authStatus` (`uts.reconnected`), so a plain /connect on a legacy-only home keeps the confirmed account without a client-side preflight. The connect dialog also ranks and groups integrations with Kilo's v1 provider priority (`KILO_INTEGRATION_PRIORITY` in tui/src/kilocode/gateway.tsx: Kilo first under Popular, OpenCode Go and OpenCode Console under Services). `integrationOptions` takes the priority map as a parameter with upstream's map as the default (generic seam, so upstream's integration-options tests pass unchanged), and the dialog passes the Kilo map and uses it for the Popular group (rung 4). The map is a constant in the TUI process: no TUI plugin hook ranks integrations, and the host runs in the server process."
+      "seam": "Prompt for Personal Account vs Team (`chooseKiloAccount`) after a Kilo Gateway login completes, before closing or chaining the integration dialog. `TuiPlugin` has no post-integration-connect hook. A genuine legacy Reconnect carries its own flag from `DialogIntegration` through `OAuthAuto`; that flag, the legacy-cleanup retry, and a publish marked `uts.reconnected` skip the picker, while the managed (UTS) server label does not (+2 marked lines). The legacy publish marks its own generation in `authStatus` (`uts.reconnected`), so a plain /connect on a legacy-only home keeps the confirmed account without a client-side preflight. The connect dialog also ranks and groups integrations with Kilo's v1 provider priority (`KILO_INTEGRATION_PRIORITY` in tui/src/kilocode/gateway.tsx: Kilo first under Popular, OpenCode Go and OpenCode Console under Services). `integrationOptions` takes the priority map as a parameter with upstream's map as the default (generic seam, so upstream's integration-options tests pass unchanged), and the dialog passes the Kilo map and uses it for the Popular group (rung 4). The map is a constant in the TUI process: no TUI plugin hook ranks integrations, and the host runs in the server process. A /connect Kilo sign-in that the managed (UTS) account refuses because it is already signed in (`already_signed_in`) continues with `chooseKiloAccount` when the Kilo-owned `kiloSignedIn` (tui/src/kilocode/gateway.tsx) reads a signed-in account, instead of ending on the refusal (#16995). No TUI plugin hook sees a failed connect attempt; the exact 12-line growth raises only the markedLines budget from 5360 to 5372."
     },
     "packages/tui/src/component/dialog-model.tsx": {
       "rung": 4,
@@ -671,7 +671,7 @@
     },
     "patches/virtua@0.49.1.patch": {
       "rung": 4,
-      "seam": "Add `VirtualizerHandle.measure()` and clamp the rendered range to the data length in `virtua`. The v2 VS Code transcript uses `measure()` to re-pin the bottom in the same task when the last live turn is handed to the virtualizer, and the clamp prevents an out-of-range row when the virtual list shrinks. Set through `patchedDependencies` in the root package.json, so the patch applies from the root install. The same patch is on v1. No lower rung: the API lives inside the package and the transcript cannot re-pin before paint without it.",
+      "seam": "Add `VirtualizerHandle.measure()`, clamp the rendered range to the data length, shift `_prevRange`/`_frozenRange` during `ACTION_ITEMS_LENGTH_CHANGE` with `shift: true`, accumulate in-flight `_flushedJump` across consecutive jumps before `onScroll`, and sync clamped jumps in `virtua`. The v2 VS Code transcript uses `measure()` to re-pin the bottom in the same task when the last live turn is handed to the virtualizer, the clamp prevents an out-of-range row when the virtual list shrinks, and preserving shifted ranges and accumulated jumps prevents prepending older pages from unmounting and remounting visible inline diffs. Set through `patchedDependencies` in the root package.json, so the patch applies from the root install. No lower rung: the virtualizer store lives inside the package.",
       "unmarked": "Patch files are applied verbatim; a marker inside the diff would change the patched source. The same patch ships on v1."
     },
     "packages/schema/src/pty.ts": {

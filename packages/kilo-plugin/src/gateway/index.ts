@@ -46,6 +46,7 @@ import { GatewayOptions } from "./options.js"
 import { profileFailure, selectionFailure } from "./legacy-failure"
 import { GatewayPrompt } from "./prompt.js"
 import { GatewayRouters } from "./routers.js"
+import { GatewayRefusal } from "./refusal.js"
 import * as GatewayPrivacy from "./privacy"
 import { KiloSessionSync } from "../session-sync"
 
@@ -488,7 +489,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
       )
     })
 
-    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server, global.data)))
+    yield* ctx.integration.transform((editor) => editor.method.update(device(() => server)))
 
     // The first start (no stored catalog) and team scope, which fails closed, wait for the catalog, but only for
     // FIRST_CATALOG_WAIT: the server answers 503 when the plugins of a Location take longer than 5 seconds to
@@ -846,6 +847,7 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
 
     const registration = yield* ctx.rpc
       .register(KiloGatewayRpc.Definition, {
+        ...GatewayRefusal.legacyAccountHandlers,
         ...GatewayRouters.handlers({
           account: routerAccount,
           models: catalogModels,
@@ -869,8 +871,6 @@ export const KiloGatewayPlugin = define<Bus.Service | Global.Service | Scope.Sco
               catalog.account?.server ?? server,
             ),
           ),
-        "auth.retryLegacyCleanup": (_input, context) =>
-          Effect.fail(context.error("not_available_in_this_mode", "Kilo account cleanup needs a managed account")),
         profile: (_input, context) =>
           Effect.gen(function* () {
             // Device authorization stores the credential before the model catalog settles.
@@ -1199,7 +1199,7 @@ export function toImageModelInfo(source: KiloModels.Model, baseURL: string, head
   }
 }
 
-function device(server: () => string, data: string) {
+function device(server: () => string) {
   return {
     integrationID: id,
     method: { id: methodID, type: "oauth", label: "Kilo Gateway (Device Authorization)" },
@@ -1210,13 +1210,13 @@ function device(server: () => string, data: string) {
         return {
           mode: "auto" as const,
           url: code.verificationUrl,
-          instructions: `Enter code: ${code.code}`,
+          instructions: KiloDevice.instructions(code),
           expiresAt: (yield* Clock.currentTimeMillis) + code.expiresIn * 1000,
           callback: Effect.gen(function* () {
-            // A new login starts on the team of the Kilo v1 login on this machine when its profile allows it: the team
-            // selected on the backend can be an older one.
-            const preferred = yield* KiloAccount.v1Organization(data)
-            const login = yield* KiloDevice.login(base, code, { preferred })
+            // A new login keeps the team selected on the backend. It never inherits an organization from the v1
+            // login's `auth.json` on this machine: under managed UTS (or an explicit Personal selection) that
+            // file's team is another client's state, not this login's choice.
+            const login = yield* KiloDevice.login(base, code, {})
             // v1 reuses the token as the refresh token and has no refresh endpoint.
             return Credential.OAuth.make({
               type: "oauth",

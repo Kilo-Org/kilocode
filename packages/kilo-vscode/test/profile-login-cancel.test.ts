@@ -3,6 +3,7 @@ import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import type { Integration } from "@opencode/schema"
 import { createRoot } from "solid-js"
 import type { V2 } from "../webview-ui/src/v2/client"
+import { confirmationCode } from "../webview-ui/src/v2/oauth"
 import type { Profile } from "../webview-ui/src/v2/profile"
 
 // The real scope builds the page's data layer, which this store does not need: every test injects its own.
@@ -11,7 +12,7 @@ await mock.module("../webview-ui/src/v2/client", () => ({
     throw new Error("The profile store is built with an explicit scope in tests.")
   },
 }))
-const { createProfile } = await import("../webview-ui/src/v2/profile")
+const { createProfile, selectKiloOAuthMethod } = await import("../webview-ui/src/v2/profile")
 
 type Scope = {
   v2: V2
@@ -1402,5 +1403,37 @@ describe("profile managed cleanup", () => {
       connects: 0,
       pending: undefined,
     })
+  })
+})
+
+describe("selectKiloOAuthMethod", () => {
+  const kilo = (methods: Array<{ id: string; type: "oauth"; label: string }>) => [{ id: "kilo", methods }]
+
+  it("prefers device even when loopback is listed first", () => {
+    const list = kilo([
+      { id: "loopback", type: "oauth", label: "Kilo Gateway (Browser Sign-In)" },
+      { id: "device", type: "oauth", label: "Kilo Gateway (Device Authorization)" },
+    ])
+    expect(selectKiloOAuthMethod(list, "login")?.id).toBe("device")
+    expect(selectKiloOAuthMethod(list, "reconnect")?.id).toBe("device")
+  })
+
+  it("falls back to the first OAuth method on login only, and fails closed on reconnect when device is absent", () => {
+    const list = kilo([{ id: "custom-oauth", type: "oauth", label: "Custom" }])
+    expect(selectKiloOAuthMethod(list, "login")?.id).toBe("custom-oauth")
+    expect(selectKiloOAuthMethod(list, "reconnect")).toBeUndefined()
+  })
+})
+
+describe("confirmationCode", () => {
+  it("extracts device codes from standard and legacy instructions and hides browser sign-in prose", () => {
+    expect(confirmationCode("Enter code: BCDF-GHJK")).toBe("BCDF-GHJK")
+    expect(confirmationCode("Confirm code matches: NZYC-4FHF")).toBe("NZYC-4FHF")
+    expect(confirmationCode("Open https://auth.kilo.ai/device and enter code: BCDF-GHJK")).toBe("BCDF-GHJK")
+    expect(confirmationCode("ABCD-1234")).toBe("ABCD-1234")
+    expect(confirmationCode("Complete sign-in in your browser.")).toBe("")
+    expect(confirmationCode("Open the link in your browser to authorize.")).toBe("")
+    expect(confirmationCode("   ")).toBe("")
+    expect(confirmationCode(undefined)).toBe("")
   })
 })

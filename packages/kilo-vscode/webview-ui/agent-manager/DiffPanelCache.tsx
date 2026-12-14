@@ -11,8 +11,7 @@ import {
   type JSX,
 } from "solid-js"
 import type { WorktreeFileDiff } from "../src/types/messages/agent-manager"
-import type { ReviewComment } from "../diff-viewer/review-comments"
-import type { ReviewComposer } from "../diff-viewer/review-annotations"
+import type { SourceReview } from "../diff-viewer/review-storage"
 import type { PRComment } from "./pr/pr-types"
 import type { PRDiffSnapshot, PRTarget } from "../../src/shared/pr-comment-actions"
 import { DiffPanel } from "./DiffPanel"
@@ -26,7 +25,7 @@ const HOT_DIFF_SLOTS = 15
 interface Entry {
   key: string
   cacheKey: string
-  project: string
+  project?: string
   ctx: string
   used: number
   size?: { width: number; height: number }
@@ -37,13 +36,11 @@ interface Props {
   context: Accessor<string | undefined>
   project: Accessor<string | undefined>
   active: Accessor<boolean>
-  onEvict?: (key: string) => void
   contexts: Accessor<Set<string>>
   data: Accessor<Record<string, WorktreeFileDiff[]>>
   loading: (key: string) => boolean
   loadingFiles: (key: string) => Set<string>
   notice: (key: string) => string | undefined
-  comments: (ctx: string) => ReviewComment[]
   remoteComments?: (ctx: string) => PRComment[]
   remoteTarget?: (ctx: string, comment: PRComment) => PRTarget | undefined
   prTarget?: (ctx: string) => PRTarget | undefined
@@ -51,8 +48,7 @@ interface Props {
   prLoading?: (ctx: string) => boolean
   prError?: (ctx: string) => string | undefined
   focusedComment?: (key: string) => { id: string; file: string } | undefined
-  setComments: (ctx: string, comments: ReviewComment[]) => void
-  composer: (key: string) => ReviewComposer
+  review: (key: string) => SourceReview
   lead: (active: Accessor<boolean>) => JSX.Element
   canRevert: boolean
   diffStyle: "unified" | "split"
@@ -85,9 +81,10 @@ export const DiffPanelCache: Component<Props> = (props) => {
   let observedHost: HTMLElement | undefined
   let hostObserver: ResizeObserver | undefined
 
-  const activeKey = createMemo(() =>
-    props.active() && props.current() ? `${props.project() ?? "single"}\0${props.current()}` : undefined,
-  )
+  const activeKey = createMemo(() => {
+    const key = props.current()
+    return props.active() && key ? diffDataKey(props.project(), key) : undefined
+  })
   const activeEntry = createMemo(() => {
     const key = activeKey()
     return key ? entries().find((item) => item.cacheKey === key) : undefined
@@ -164,7 +161,6 @@ export const DiffPanelCache: Component<Props> = (props) => {
       const next = prev.filter((entry) => entry.ctx === "local" || contexts.has(entry.ctx))
       if (next.length === prev.length) return prev
       pruned = true
-      for (const item of prev) if (!next.includes(item)) props.onEvict?.(item.cacheKey)
       return next
     })
     if (pruned) scheduleColdDemotion()
@@ -174,17 +170,15 @@ export const DiffPanelCache: Component<Props> = (props) => {
     if (!props.active()) return
     const key = props.current()
     const ctx = props.context()
-    const project = props.project() ?? "single"
+    const project = props.project()
     if (!key || !ctx) return
-    const cacheKey = `${project}\0${key}`
+    const cacheKey = diffDataKey(project, key)
     setEntries((prev) => {
-      const prefix = `${project}\0`
-      const scoped = prev.filter((item) => item.cacheKey.startsWith(prefix))
+      const scoped = prev.filter((item) => item.project === project)
       const current = scoped.find((item) => item.cacheKey === cacheKey)
       if (current) {
         current.used = ++used
         if (scoped.length === prev.length) return prev
-        for (const item of prev) if (!scoped.includes(item)) props.onEvict?.(item.cacheKey)
         return scoped
       }
       const next = [
@@ -198,15 +192,9 @@ export const DiffPanelCache: Component<Props> = (props) => {
           size: hostSize.width > 0 && hostSize.height > 0 ? { ...hostSize } : undefined,
         },
       ]
-      if (next.length <= CACHE_SIZE) {
-        for (const item of prev) if (!next.includes(item)) props.onEvict?.(item.cacheKey)
-        return next
-      }
+      if (next.length <= CACHE_SIZE) return next
       const oldest = next.reduce((entry, item) => (item.used < entry.used ? item : entry))
-      const result = next.filter((item) => item !== oldest)
-      props.onEvict?.(oldest.cacheKey)
-      for (const item of prev) if (!result.includes(item)) props.onEvict?.(item.cacheKey)
-      return result
+      return next.filter((item) => item !== oldest)
     })
     if (untrack(coldKeys).has(cacheKey)) {
       const next = new Set(untrack(coldKeys))
@@ -219,10 +207,9 @@ export const DiffPanelCache: Component<Props> = (props) => {
   return (
     <For each={entries()}>
       {(entry) => {
-        const composer = props.composer(entry.cacheKey)
+        const review = props.review(entry.cacheKey)
         const active = createMemo(() => activeKey() === entry.cacheKey)
         const cold = createMemo(() => !active() && coldKeys().has(entry.cacheKey))
-        const entryProject = entry.project === "single" ? undefined : entry.project
         let slotEl: HTMLDivElement | undefined
 
         onMount(() => {
@@ -238,14 +225,12 @@ export const DiffPanelCache: Component<Props> = (props) => {
 
         // Freeze reactive inputs while hidden so switching worktrees or background
         // diff polls never trigger Solid reactive churn inside inactive diff panels.
-        const diffs = freezeValue(active, () => props.data()[diffDataKey(entryProject, entry.key)] ?? [])
         const loading = freezeValue(active, () => props.loading(entry.key))
         const loadingFiles = freezeValue(active, () => props.loadingFiles(entry.key))
         const notice = freezeValue(active, () => props.notice(entry.key))
         const canRevert = freezeValue(active, () => props.canRevert)
         const diffStyle = freezeValue(active, () => props.diffStyle)
         const markdownRender = freezeValue(active, () => props.markdownRender)
-        const comments = freezeValue(active, () => props.comments(entry.key))
         const remoteComments = freezeValue(active, () => props.remoteComments?.(entry.ctx))
         const prTarget = freezeValue(active, () => props.prTarget?.(entry.ctx))
         const prSnapshot = freezeValue(active, () => props.prSnapshot?.(entry.ctx))
@@ -256,11 +241,7 @@ export const DiffPanelCache: Component<Props> = (props) => {
 
         // A pending review keeps the revision that supplied its selected text, so a
         // live update below cannot discard an open comment or its draft.
-        const reviewDiffs = createMemo(() => {
-          const files = new Set(comments().map((comment) => comment.file))
-          if (composer.draft) files.add(composer.draft.file)
-          return composer.retain(diffs(), files)
-        })
+        const reviewDiffs = freezeValue(active, () => review.diffs(props.data()[entry.cacheKey] ?? []))
 
         return (
           <div
@@ -282,29 +263,26 @@ export const DiffPanelCache: Component<Props> = (props) => {
                 active={active()}
                 loadingFiles={loadingFiles()}
                 sessionKey={entry.cacheKey}
-                projectId={entryProject}
+                projectId={entry.project}
                 worktreeId={entry.ctx}
                 notice={notice()}
                 lead={props.lead(active)}
                 canRevert={canRevert()}
+                canPublish={entry.cacheKey === activeKey()}
                 diffStyle={diffStyle()}
                 onDiffStyleChange={props.onDiffStyleChange}
                 markdownRender={markdownRender()}
                 onMarkdownRenderChange={props.onMarkdownRenderChange}
-                comments={comments()}
+                source={review}
                 remoteComments={remoteComments()}
                 remoteTarget={(comment) =>
-                  entry.cacheKey === `${props.project() ?? "single"}\0${entry.key}`
-                    ? props.remoteTarget?.(entry.ctx, comment)
-                    : undefined
+                  entry.project === props.project() ? props.remoteTarget?.(entry.ctx, comment) : undefined
                 }
                 prTarget={prTarget()}
                 prSnapshot={prSnapshot()}
                 prLoading={prLoading()}
                 prError={prError()}
                 focusedComment={active() ? props.focusedComment?.(entry.key) : undefined}
-                onCommentsChange={(next) => props.setComments(entry.key, next)}
-                composer={composer}
                 onSendClick={props.onSendClick}
                 onClose={props.onClose}
                 onExpand={props.onExpand}

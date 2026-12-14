@@ -294,6 +294,35 @@ describe("profile panel auto-login", () => {
     panel.dispose()
   })
 
+  it("persists a confirmed workspace organization from the webview message", async () => {
+    const updates: [string, unknown][] = []
+    const recording = {
+      ...context,
+      workspaceState: {
+        get: () => undefined,
+        update: async (key: string, value: unknown) => {
+          updates.push([key, value])
+        },
+      },
+    } as unknown as vscode.ExtensionContext
+    const panel = profile({ context: recording, server: {} as Manager, directory: "/tmp/project" })
+    panel.open()
+    const org = "11111111-2222-3333-4444-555555555555"
+    state.created[0]!.receive({ type: "persistWorkspaceOrganization", organizationID: org, organizationName: "Acme" })
+    await Promise.resolve()
+    // The combined selection is the first, synchronous write of the handler.
+    const saved = () => updates.filter(([key]) => key === "kilo.v2.workspaceOrganization").map(([, value]) => value)
+    expect(saved()).toEqual([{ id: org, name: "Acme" }])
+    state.created[0]!.receive({ type: "persistWorkspaceOrganization", organizationID: null })
+    await Promise.resolve()
+    expect(saved()).toEqual([{ id: org, name: "Acme" }, { id: "personal" }])
+    // A malformed organization from the webview is refused before any write.
+    state.created[0]!.receive({ type: "persistWorkspaceOrganization", organizationID: "team-name" })
+    await Promise.resolve()
+    expect(saved()).toEqual([{ id: org, name: "Acme" }, { id: "personal" }])
+    panel.dispose()
+  })
+
   it("routes openProfile with and without login: true from both Sidebar and Agent Manager webviews", () => {
     for (const view of ["chat", "agentManager"] as const) {
       const panel = fakePanel()

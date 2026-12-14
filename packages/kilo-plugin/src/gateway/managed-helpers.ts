@@ -64,6 +64,7 @@ export interface ManagedProfile {
 export interface ManagedBalance {
   readonly balance: number | null
   readonly isDepleted: boolean
+  readonly scope?: "personal" | "organization"
   readonly accountVersion?: string
 }
 
@@ -141,6 +142,7 @@ export interface ManagedAccountController {
   readonly statusSnapshot?: (signal?: AbortSignal) => Promise<ManagedStatusSnapshot>
   profile(signal: AbortSignal): Promise<ManagedProfile>
   balance(signal: AbortSignal): Promise<ManagedBalance>
+  readonly sessionSyncPolicy?: (signal: AbortSignal) => Promise<KiloGatewayRpc.SessionSyncPolicy>
   gatewayBase(): string
   /**
    * Mints the bearer for exactly this request and returns the handle that evicts that exact mint. A late refusal
@@ -206,7 +208,7 @@ export function snapshotStatus(snapshot: ManagedStatusSnapshot): ManagedAccountS
  * Whether this issuer-context snapshot allows the personal account: the context verified as `available`, no
  * locked organization (in any status), and a personal account exists. Anything unprovable reads as not allowed.
  */
-export function personalAllowed(orgs: ManagedOrganizations): boolean {
+function personalAllowed(orgs: ManagedOrganizations): boolean {
   const state = orgs.context?.state
   if (state !== undefined) {
     if (state.status !== "available") return false
@@ -217,6 +219,38 @@ export function personalAllowed(orgs: ManagedOrganizations): boolean {
   if (orgs.lockedOrganizationId !== null) return false
   if (orgs.lockedOrganization !== undefined) return false
   return orgs.hasPersonalAccount === true
+}
+
+/**
+ * Why a signed-in account with no selected organization cannot use its personal account: the issuer rejected the
+ * credential (a new sign-in), the issuer context could not be read for this account version (a retry), or the
+ * account is locked, organization-only or personal-disabled (an organization selection, not a new sign-in).
+ */
+export type PersonalBlock = "rejected" | "unreadable" | "organization"
+
+/** The block of one issuer-context snapshot for this account version, or `null` when the personal account is usable. */
+export function personalBlock(found: ManagedOrganizations | undefined, version: string): PersonalBlock | null {
+  if (!found || found.accountVersion !== version) return "unreadable"
+  if (found.contextStatus === "credential_rejected") return "rejected"
+  if (found.contextStatus !== undefined && found.contextStatus !== "available") return "unreadable"
+  if (found.selectedOrganizationId === null && personalAllowed(found)) return null
+  return "organization"
+}
+
+/**
+ * The settled catalog failure of a blocked personal account and the remedy `models` reports. Only a rejected
+ * credential reads as `unauthorized` ("Credentials rejected - sign in again"); a signed-in account that must
+ * select an organization reads as `personal_unavailable`.
+ */
+export function blockedCatalog(block: PersonalBlock): { failure: KiloGatewayRpc.CatalogFailure; remedy: string } {
+  if (block === "rejected")
+    return {
+      failure: { kind: "unauthorized" },
+      remedy: "Kilo rejected your sign-in. Sign out of Kilo and sign in again.",
+    }
+  if (block === "unreadable")
+    return { failure: { kind: "network" }, remedy: "Could not verify your Kilo organizations. Try again." }
+  return { failure: { kind: "personal_unavailable" }, remedy: "Select your organization to use Kilo Gateway." }
 }
 
 /**
@@ -564,8 +598,48 @@ export const ACCOUNT_CHANGED =
 export const CATALOG_FRESHNESS_MS = 5 * 60_000
 export const CATALOG_RETRY_MS = 30_000
 
+// Locations in one window share a controller but publish independent model catalogs. Evict sibling
+// catalogs on commit so the next selection discovers the new identity without fetching for idle worktrees.
+const catalogs = new WeakMap<ManagedAccountController, Set<Effect.Effect<void>>>()
+
+export const registerCatalog = Effect.fnUntraced(function* (
+  account: ManagedAccountController,
+  invalidate: Effect.Effect<void>,
+) {
+  const peers = catalogs.get(account) ?? new Set<Effect.Effect<void>>()
+  catalogs.set(account, peers)
+  peers.add(invalidate)
+  yield* Effect.addFinalizer(() => Effect.sync(() => peers.delete(invalidate)))
+  return Effect.suspend(() =>
+    Effect.forEach(peers, (drop) => (drop === invalidate ? Effect.void : drop), { discard: true }),
+  )
+})
+
 export function transient(failure: KiloGatewayRpc.CatalogFailure) {
   if (failure.kind === "network") return true
   if (failure.kind === "http") return (failure.status ?? 0) >= 500
   return failure.kind === "unauthorized" && failure.status === 401
+}
+
+/** True when a local browser can reach a localhost OAuth callback (not SSH or headless Linux). */
+export function preferBrowserSignIn(
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return (
+    !env.SSH_CONNECTION &&
+    !env.SSH_CLIENT &&
+    !env.SSH_TTY &&
+    (platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY))
+  )
+}
+
+
+export function orderedManagedMethods<T>(
+  loopback: T,
+  device: T,
+  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): readonly [T, T] {
+  return preferBrowserSignIn(platform, env) ? [loopback, device] : [device, loopback]
 }

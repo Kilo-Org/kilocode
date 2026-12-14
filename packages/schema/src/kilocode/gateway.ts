@@ -39,6 +39,17 @@ export const Profile = Schema.Struct({
 
 export type Profile = typeof Profile.Type
 
+/** The selected organization's local session sync setting. Null means no verified organization policy. */
+export const SessionSyncPolicy = Schema.NullOr(
+  Schema.Struct({
+    organizationID: Schema.String,
+    organizationName: optional(Schema.String),
+    denied: Schema.Boolean,
+  }),
+)
+
+export type SessionSyncPolicy = typeof SessionSyncPolicy.Type
+
 // The account mode served by the CLI's opt-in token issuer (`KILO_CLI_TOKEN_ISSUER=uts`): the sign-in lives in the
 // Linux Secret Service grant store, so it is not a Gateway credential. Additive: a client that ignores `uts` still
 // reads `authenticated`, and the top-level fields keep their old shape (no organization, a placeholder `server`).
@@ -84,6 +95,7 @@ export type AuthStatus = typeof AuthStatus.Type
 export const Balance = Schema.Struct({
   balance: Schema.NullOr(Schema.Number),
   isDepleted: Schema.optional(Schema.Boolean),
+  scope: Schema.optional(Schema.Literals(["personal", "organization"])),
   /** Equality token for the managed grant used for this response; omitted if unavailable. */
   accountVersion: optional(Schema.String),
 })
@@ -277,8 +289,9 @@ export type ModelEntry = typeof ModelEntry.Type
 // Why the Kilo model catalog of the current scope failed to load. `unauthorized` and `http` carry the HTTP status when
 // the Kilo API answered. `unauthenticated`: a team is selected but no Kilo credential is available.
 // `organization_missing`: the account is no longer a member of the selected team. `scope_conflict`: the token is
-// scoped to another team than the selected one. `personal_unavailable`: the account has no personal account and no
-// team is selected.
+// scoped to another team than the selected one. `personal_unavailable`: the account is signed in, but has no usable
+// personal account (none, disabled, or locked to an organization) and no team is selected; it needs an organization
+// selection, not a new sign-in, so it never reads as `unauthorized`.
 export const CatalogFailure = Schema.Struct({
   kind: Schema.Literals([
     "unauthorized",
@@ -313,7 +326,7 @@ export function catalogFailureMessage(failure: CatalogFailure) {
     case "scope_conflict":
       return "Selected team conflicts with the Kilo token - use /teams"
     case "personal_unavailable":
-      return "No personal account - select a team with /teams"
+      return "Select an organization to continue - use /teams"
   }
 }
 
@@ -390,6 +403,11 @@ export const Definition = Rpc.define({
     profile: {
       input: portable(Schema.Struct({})),
       output: portable(Profile),
+      errors: Failure,
+    },
+    sessionSyncPolicy: {
+      input: portable(Schema.Struct({})),
+      output: portable(SessionSyncPolicy),
       errors: Failure,
     },
     balance: {

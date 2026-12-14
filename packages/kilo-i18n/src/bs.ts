@@ -2,9 +2,14 @@ export const dict = {
   "settings.aboutKiloCode.sessionSync.title": "Sinhroniziraj sesije s uslugom Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sačuvajte sigurnosnu kopiju razgovora, pregledajte ih na telefonu ili nastavite uz Cloud Agent. Ako uključite Remote kontrolu, možete koristiti telefon ili preglednik i za rad u aktivnoj sesiji na računaru.",
+  "settings.aboutKiloCode.sessionSync.yourPreference": "Vaš izbor",
   "settings.aboutKiloCode.sessionSync.off":
     "Nove sesije i izmjene na ovom uređaju neće se sinhronizirati s uslugom Kilo Cloud.",
   "settings.aboutKiloCode.sessionSync.unavailable": "Nedostupno",
+  "settings.aboutKiloCode.sessionSync.orgDenied":
+    "Sinhronizacija je isključena za organizaciju {{organization}}. Vaša organizacija ne dozvoljava sinhronizaciju lokalnih sesija s uslugom Kilo Cloud.",
+  "settings.aboutKiloCode.sessionSync.orgDeniedUnnamed":
+    "Vaša organizacija ne dozvoljava sinhronizaciju lokalnih sesija s uslugom Kilo Cloud.",
 
   // Kilo Gateway provider translations
   "provider.connect.kiloGateway.byok.prefix": "Za više statistika korištenja, koristite ",

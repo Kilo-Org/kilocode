@@ -24,6 +24,7 @@ import {
   UPSTREAM_REQUEST_HEADERS,
   authStatus,
   beginManagedAuthorization,
+  blockedCatalog,
   claimCatalogPublication,
   failedStatus,
   failureCode,
@@ -32,10 +33,13 @@ import {
   loadManagedCatalog,
   managedRouterAccount,
   mintManagedGateway,
-  personalAllowed,
+  orderedManagedMethods,
+  personalBlock,
+  registerCatalog,
   snapshotStatus,
   transient,
   type ManagedAccountController,
+  type PersonalBlock,
 } from "./managed-helpers"
 
 export { managedCatalogSnapshot } from "./managed-helpers"
@@ -146,23 +150,20 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     // is selected. A driver without `organizations` carries no such context and keeps serving (test fakes);
     // a driver that has it but cannot answer fails closed. The verdict is cached briefly per account version
     // because the catalog owner re-reads it on the inference path.
-    let eligibility: { version: string; allowed: boolean; checkedAt: number } | undefined
+    let eligibility: { version: string; block: PersonalBlock | null; checkedAt: number } | undefined
     const personalEligible = (version: string) =>
       Effect.gen(function* () {
         const list = account.organizations
         if (!list) return true
-        if (eligibility?.version === version && Date.now() - eligibility.checkedAt < 30_000) return eligibility.allowed
+        if (eligibility?.version === version && Date.now() - eligibility.checkedAt < 30_000)
+          return eligibility.block === null
         const found = yield* Effect.tryPromise({
           try: (signal) => list(undefined, signal),
           catch: (error) => error,
         }).pipe(Effect.option)
-        const allowed =
-          Option.isSome(found) &&
-          found.value.accountVersion === version &&
-          found.value.selectedOrganizationId === null &&
-          personalAllowed(found.value)
-        eligibility = { version, allowed, checkedAt: Date.now() }
-        return allowed
+        const block = personalBlock(Option.getOrUndefined(found), version)
+        eligibility = { version, block, checkedAt: Date.now() }
+        return block === null
       })
     const usablePersonal = (version: string, organizationID: string | null) =>
       organizationID !== null ? Effect.succeed(true) : personalEligible(version)
@@ -223,7 +224,9 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     }
 
     // The settled-empty paths of the catalog owner, kept out of `refreshCatalog` so its decision shape stays
-    // readable: signed out drops everything, a blocked personal account settles on its remedy failure.
+    // readable: signed out drops everything, a blocked personal account settles on its remedy failure. The block
+    // was just read by `usablePersonal`, so a signed-in account that must select an organization never reads as a
+    // rejected credential.
     const dropCatalog = Effect.gen(function* () {
       snapshot = undefined
       const changed = catalog !== undefined || pending !== undefined
@@ -236,10 +239,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
     const blockCatalog = Effect.gen(function* () {
       snapshot = undefined
       pending = undefined
-      const blocked: Catalog = {
-        failure: { kind: "unauthorized" },
-        remedy: "Select your organization to use Kilo Gateway.",
-      }
+      const blocked: Catalog = blockedCatalog(eligibility?.block ?? "organization")
       const changed = !(catalog && "failure" in catalog && catalog.remedy === blocked.remedy)
       catalog = blocked
       publish(undefined)
@@ -345,11 +345,11 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       return yield* reuseFresh(catalog)
     })
 
-    const discover = yield* Effect.cachedWithTTL(
+    const [discover, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       refreshCatalog().pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid),
       "1 second",
     )
-
+    const invalidatePeers = yield* registerCatalog(account, invalidate.pipe(Effect.andThen(dropCatalog)))
     // A config change can flip the privacy decision or image generation without changing the account. Reapply those
     // flags to the catalog this owner already has; never fetch here, so the policy path stays free of catalog reads.
     const revalidate = Effect.gen(function* () {
@@ -645,9 +645,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
       }) satisfies IntegrationOAuthMethodRegistration
 
     yield* ctx.integration.transform((editor) => {
-      editor.method.update(registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"))
-      editor.method.update(registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"))
+      for (const item of orderedManagedMethods(
+        registration(loopbackMethodID, "Kilo Gateway (Browser Sign-In)", "loopback"),
+        registration(deviceMethodID, "Kilo Gateway (Device Authorization)", "device"),
+      )) {
+        editor.method.update(item)
+      }
     })
+
 
     // A signed-out controller answers `inactive` and an expired Gateway grant answers `reauthorize_required`:
     // both are authorization failures with their own fixed message. A destination that refuses UTS is a typed
@@ -826,9 +831,14 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
             return {
               balance: balance.balance,
               isDepleted: balance.isDepleted,
+              ...(balance.scope === undefined ? {} : { scope: balance.scope }),
               ...(balance.accountVersion === undefined ? {} : { accountVersion: balance.accountVersion }),
             }
           }),
+        sessionSyncPolicy: () =>
+          Effect.tryPromise((signal) => account.sessionSyncPolicy?.(signal) ?? Promise.resolve(null)).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
         kiloPass: (_input, context) =>
           Effect.fail(context.error("not_available_in_this_mode", "Not available in the managed account mode")),
         byok: (_input, context) =>
@@ -860,6 +870,7 @@ export const KiloManagedGatewayPlugin = define<ManagedAccount | Global.Service |
               ))
             const notifyCommitted = Effect.gen(function* () {
               eligibility = undefined
+              yield* invalidatePeers
               if (emitOrganization) yield* emitOrganization(input.organizationID).pipe(Effect.ignore)
               yield* Effect.sync(() => KiloGatewayAccounts.changed(directory))
             })
