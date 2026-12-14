@@ -54,6 +54,8 @@
 
 .chat-messages-wrapper {
   position: relative;
+  /* Keep sticky tool headers below prompt menus. */
+  isolation: isolate;
   flex: 1;
   overflow: hidden;
   min-height: 0;
