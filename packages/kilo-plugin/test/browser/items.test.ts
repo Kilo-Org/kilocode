@@ -133,7 +133,7 @@ describe("browser call items", () => {
   })
 
   test("the refs of a drag pair are both considered", () => {
-    expect(BrowserItems.refs({ startTarget: "e1", endTarget: "f2e3" })).toEqual(["e1", "f2e3"])
+    expect(BrowserItems.refs("browser_drag", { startTarget: "e1", endTarget: "f2e3" })).toEqual(["e1", "f2e3"])
   })
 
   test("evaluate needs act, and the page asks when nothing is open yet", () => {

@@ -10,20 +10,30 @@ export namespace BrowserItems {
   /** The frame a targeted element lives in. `frame` is false for the main frame. */
   export type Element = { ref: string; origin: string; frame: boolean }
 
-  /** Every snapshot ref a tool argument targets. */
-  export function refs(args: Record<string, unknown>): string[] {
-    const result: string[] = []
-    if (typeof args.target === "string") result.push(args.target)
-    if (typeof args.startTarget === "string") result.push(args.startTarget)
-    if (typeof args.endTarget === "string") result.push(args.endTarget)
-    if (Array.isArray(args.fields)) {
-      for (const field of args.fields) {
-        if (typeof field === "object" && field !== null && "target" in field && typeof field.target === "string") {
-          result.push(field.target)
-        }
-      }
+  export function unresolved(ref?: string) {
+    const target = ref ? `Browser target ${JSON.stringify(ref)}` : "The browser target"
+    return new Error(
+      `${target} is missing, stale, or ambiguous. The action did not run. Take a fresh snapshot (browser_snapshot) and retry with a unique current target.`,
+    )
+  }
+
+  function required(value: unknown) {
+    if (typeof value !== "string" || !value.trim()) throw unresolved()
+    return value
+  }
+
+  /** Every element a call needs, including both ends of a drag and every field before a form fill. */
+  export function refs(tool: string, args: Record<string, unknown>): string[] {
+    if (tool === "browser_drag") return [required(args.startTarget), required(args.endTarget)]
+    if (tool === "browser_fill_form") {
+      if (!Array.isArray(args.fields)) throw unresolved()
+      return args.fields.map((field: unknown) =>
+        required(typeof field === "object" && field !== null && "target" in field ? field.target : undefined),
+      )
     }
-    return result
+    const targeted = ["browser_click", "browser_type", "browser_hover", "browser_drop", "browser_select_option"]
+    if (args.target === undefined && !targeted.includes(tool)) return []
+    return [required(args.target)]
   }
 
   /** The URLs a call would open: a navigation, or a new tab. */
