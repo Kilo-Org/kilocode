@@ -254,11 +254,15 @@ describe("managed organizations", () => {
         const read = models.get(ref.providerID, ref.id)
         expect(accountVersion((yield* read)?.settings)).toBe("v-personal")
         yield* models.available()
+        const catalogLoads = () => site.state.hits.filter((hit) => hit.path === "/api/v1/models").length
+        const before = catalogLoads()
         yield* site.start.pipe(
           Effect.tap((other) => Effect.sync(() => expect(other.directory).not.toBe(directory))),
           Effect.flatMap(({ rpc }) => rpc["organization.set"]({ organizationID: orgB })),
           Effect.provide(Layer.fresh(PluginTestLayer)),
         )
+        // Only the switching location loads its initial and selected catalogs. The worktree stays idle.
+        expect(catalogLoads() - before).toBe(2)
         const prepare = lookup({ directory }, ref.providerID)
         if (!prepare) throw new Error("Missing worktree transport")
         // A warm picker hit bypasses explicit discovery in SessionRunnerModel.select.
@@ -272,6 +276,7 @@ describe("managed organizations", () => {
           }),
         )
         expect(accountVersion(selected?.settings)).toBe(`v-${orgB}`)
+        expect(catalogLoads() - before).toBe(3)
       }),
     ),
   )
