@@ -269,6 +269,31 @@ Skills are re-scanned at the start of each new session. To pick up newly added o
 {% /tab %}
 {% /tabs %}
 
+### Large Skill Collections
+
+The agent sees a listing of every available skill in its system prompt: each skill's name, description, and file path. With thousands of installed skills, that listing can fill a large share of the model's context window.
+
+Kilo limits the listing to 100,000 characters by default. When the full listing is larger, Kilo shrinks it in steps until it fits:
+
+1. Omits skill file paths. Skills are loaded by name, so the agent does not need them.
+2. Shortens each description to its first sentence.
+3. Cuts descriptions further, at word boundaries.
+4. Lists skill names only.
+
+Every skill stays in the listing and stays loadable by name. Only the amount of detail per skill changes.
+
+To change the limit, set `skills.listing_budget` in `kilo.jsonc`:
+
+```jsonc
+{
+  "skills": {
+    "listing_budget": 200000,
+  },
+}
+```
+
+A larger budget gives the agent more detail for choosing a skill, at the cost of context space.
+
 ## SKILL.md Format
 
 The `SKILL.md` file uses YAML frontmatter followed by Markdown content containing the instructions:
