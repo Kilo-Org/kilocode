@@ -496,7 +496,11 @@ linux("account status reports the selected organization and returns to Personal 
     const release = Promise.withResolvers<void>()
     profileGate = { entered, release }
     const pendingStatus = run(dir, ["account", "status"])
-    await entered.promise
+    const reachedGate = await Promise.race([
+      entered.promise.then(() => true),
+      pendingStatus.then(() => false),
+    ])
+    expect(reachedGate).toBe(true)
     // Status releases the account-store lock before fetching profile metadata, so logout does not hit account_busy.
     const logout = await run(dir, ["account", "logout"])
     release.resolve()
