@@ -1,6 +1,6 @@
 import { KiloPermissionPolicy, KiloProfile } from "@kilocode/gateway-core"
 import { setTimeout as sleep } from "node:timers/promises"
-import type { ClientContextResult, Grant, PolicyGrant } from "./uts"
+import { AccountError, type ClientContextResult, type Grant, type PolicyGrant } from "./uts"
 import { openAccountBrowser } from "./browser"
 import type { AccountMetadata, PolicyRevocations } from "./store"
 import {
@@ -36,7 +36,11 @@ export type Enrollment = { readonly id: string; readonly managed: boolean }
 
 // Only a fresh login adopts the issuer default. An org needing SSO remains an explicit switch.
 export async function loginRecord(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
-  const policy = await loginPolicy(oauth, grant, signal).catch(() => undefined)
+  const policy = await loginPolicy(oauth, grant, signal).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (error instanceof AccountError || error instanceof ManagedAccountError) return undefined
+    throw error
+  })
   signal.throwIfAborted()
   return { phase: "active" as const, grant, policy }
 }
