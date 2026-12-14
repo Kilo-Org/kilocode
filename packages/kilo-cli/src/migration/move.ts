@@ -6,6 +6,7 @@
 //
 // One runner per machine: it holds `migration.lock` in the data folder for a whole pass. The other servers watch
 // `v2-install.json`, publish its changes as `status` events, and start again on `kilo.db` when it opens the store.
+// The steps' modules load when a step runs, not with the host: most servers never run a move.
 // Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Running the move (step 10)".
 export * as MigrationMove from "./move"
 
@@ -14,11 +15,10 @@ import { statSync } from "node:fs"
 import os from "node:os"
 import { KiloApp } from "../app"
 import { KiloDatabase } from "../database"
-import { MigrationBackup } from "./backup"
+import type { MigrationBackup } from "./backup"
 import type { MigrationEngine } from "./engine"
-import { MigrationExtras } from "./extras"
+import type { MigrationExtras } from "./extras"
 import { MigrationFailure } from "./failure"
-import { MigrationItems } from "./items"
 import { MigrationRecord } from "./record"
 
 type Migration = KiloMigrationRpc.InstallRecord["migration"]
@@ -91,6 +91,7 @@ export function make(ctx: Context) {
     const optional = new Set(inventory.items.filter((item) => item.optional).map((item) => item.id))
     const excluded = (choices.exclude ?? []).filter((id) => !optional.has(id))
     if (excluded.length > 0) throw invalid(`These items can't be left out: ${excluded.join(", ")}.`)
+    const { MigrationBackup } = await import("./backup")
     const target = MigrationBackup.target(data)
     if (choices.backup)
       await MigrationBackup.precheck({
@@ -203,6 +204,7 @@ export function make(ctx: Context) {
   }
 
   async function backingUp(migration: Migration) {
+    const { MigrationBackup } = await import("./backup")
     if (migration.backup?.state !== "passed") await ctx.backup()
     // The restart opens `kilo.db`: a Kilo v1 app that started during the backup must quit first.
     await MigrationBackup.refuseHolders(ctx.store)
@@ -250,8 +252,12 @@ export function make(ctx: Context) {
         (result) => ({ ok: true as const, result }),
         (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
       )
+    const [{ MigrationExtras }, { MigrationItems }, { MigrationInventory }] = await Promise.all([
+      import("./extras"),
+      import("./items"),
+      import("./inventory"),
+    ])
     // Found before the conversions add v2's own files beside v1's.
-    const { MigrationInventory } = await import("./inventory")
     const store = await MigrationInventory.scan(ctx.store)
     const found = await MigrationItems.detect({
       paths: ctx.paths,
