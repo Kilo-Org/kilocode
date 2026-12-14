@@ -12,7 +12,7 @@ function sanitizeDisplayText(value: string): string {
   return value
     .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g, "")
     .replace(/[\r\n\t\u2028\u2029]+/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/\s+/g, " ")
     .trim()
 }
@@ -34,11 +34,11 @@ function organizationName(org: string, context: ClientContextResult | undefined)
 
 function formatUnselectedStatus(binary: string, context: ClientContextResult | undefined): string {
   const state = context?.state
-  if (state?.status === "conflict" || state?.status === "locked_elsewhere") {
-    const detail = sanitizeDisplayText(state.message)
-    return detail
-      ? `Signed in to Kilo\nSelected organization: none (${detail})`
-      : "Signed in to Kilo\nSelected organization: none (organization restriction conflict)"
+  if (state?.status === "conflict") {
+    return "Signed in to Kilo\nSelected organization: none (multiple organizations restrict this account; contact an organization administrator)"
+  }
+  if (state?.status === "locked_elsewhere") {
+    return "Signed in to Kilo\nSelected organization: none (this account is restricted to an organization not available here)"
   }
   if (state?.status === "available") {
     if (state.lockedOrganizationId) {
@@ -137,9 +137,11 @@ export async function runAccountStatus(input: {
     readContext: snapshot.oauth.organizations,
     signal,
   })
+  signal.throwIfAborted()
   if (readVersion() !== snapshot.version) {
     throw new AccountError("The Kilo account changed; run " + binary + " account status again", "account_busy")
   }
+  signal.throwIfAborted()
   console.log(output)
   return 0
 }
