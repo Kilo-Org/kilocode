@@ -11,11 +11,14 @@ export * as MigrationMove from "./move"
 
 import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { statSync } from "node:fs"
+import os from "node:os"
 import { KiloApp } from "../app"
 import { KiloDatabase } from "../database"
 import { MigrationBackup } from "./backup"
 import type { MigrationEngine } from "./engine"
+import { MigrationExtras } from "./extras"
 import { MigrationFailure } from "./failure"
+import { MigrationItems } from "./items"
 import { MigrationRecord } from "./record"
 
 type Migration = KiloMigrationRpc.InstallRecord["migration"]
@@ -230,11 +233,52 @@ export function make(ctx: Context) {
       state: "done",
       completedAt: new Date().toISOString(),
       sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
-      items: [],
+      items: await items(migration),
       backup: migration.backup,
       removed: [],
     }
     await record((current) => ({ ...current, state: "done", progress: undefined, error: undefined, report }))
+  }
+
+  /**
+   * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras), and reports what
+   * the move did with each item. A file that fails to convert is reported as failed and doesn't stop the move: the sessions are in.
+   */
+  async function items(migration: Migration): Promise<KiloMigrationRpc.Report["items"]> {
+    const attempt = (run: () => Promise<MigrationExtras.Result | undefined>) =>
+      run().then(
+        (result) => ({ ok: true as const, result }),
+        (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
+      )
+    // Found before the conversions add v2's own files beside v1's.
+    const { MigrationInventory } = await import("./inventory")
+    const store = await MigrationInventory.scan(ctx.store)
+    const found = await MigrationItems.detect({
+      paths: ctx.paths,
+      home: ctx.paths.home ?? os.homedir(),
+      env: ctx.env,
+      store,
+    })
+    const history = await attempt(() => MigrationExtras.prompts(ctx.paths, "history"))
+    const stash = await attempt(() => MigrationExtras.prompts(ctx.paths, "stash"))
+    const tui = await attempt(() => MigrationExtras.tuiConfig(ctx.paths))
+    const extras: Record<string, Awaited<ReturnType<typeof attempt>>> = {
+      "prompt-history": history,
+      "prompt-stash": stash,
+      "tui-config": tui,
+      "tui-config-jsonc": tui,
+    }
+    const excluded = new Set(migration.choices?.exclude ?? [])
+    return found.map((item) => {
+      const base = { id: item.id, handling: item.handling, count: item.count }
+      if (excluded.has(item.id)) return { ...base, result: "excluded" as const }
+      if (item.handling === "carry") return { ...base, result: "carried" as const }
+      if (item.handling === "drop") return { ...base, result: "dropped" as const }
+      const extra = extras[item.id]
+      if (extra && !extra.ok) return { ...base, result: "failed" as const, detail: extra.detail }
+      const detail = extra?.ok ? extra.result?.detail : undefined
+      return { ...base, result: "converted" as const, ...(detail ? { detail } : {}) }
+    })
   }
 
   async function fail(during: KiloMigrationRpc.State, error: unknown) {

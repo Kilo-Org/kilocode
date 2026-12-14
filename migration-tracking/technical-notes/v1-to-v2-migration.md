@@ -203,7 +203,8 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   the same password, without a second address line. Clients see a dropped connection and reconnect. Each service asks
   at most once.
 - **The report** at `done`: sessions moved (chosen minus skipped), left behind (not chosen), skipped with their reasons
-  (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the backup, and `removed` (empty until step 19).
+  (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the items (see "The Kilo v1 files beside the
+  sessions (step 10)"), the backup, and `removed` (empty until step 19).
 - **Machines without v1 data.** At its start, a server writes `v2-install.json` with `no_v1_data` when there is no
   record and the store is missing or a v2 store (Decision, 2026-12-13), so Kilo v1 apps stop instead of running their
   migrations on the store v2 creates. Only for `kilo.db`: a channel build's own store says nothing about the v1 store.
@@ -212,6 +213,32 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   its first batch and finished by the next server with no session converted twice; a failure that waits for `resume`;
   the `no_v1_data` record; a real `serve --stdio` that runs the move through the API, starts again on `kilo.db` and
   serves the sessions).
+
+## The Kilo v1 files beside the sessions (step 10)
+
+`MigrationExtras` (`packages/kilo-cli/src/migration/extras.ts`) converts them at the end of `converting`, before the
+report. Each conversion can run again (a server that stops before `done` repeats it with the same result).
+
+- **Prompt history and stash.** The source is the file v1 used: `D/state/<file>` when it exists (v1's fallback state
+  folder is sticky once it exists, `origin/main:packages/core/src/kilocode/global.ts:38-51`), else `S/<file>`. Each v1
+  line becomes v2's: history `{ input, parts, mode }` becomes `{ text, files, agents, pasted, mode }`, stash
+  `{ input, parts, timestamp }` becomes `{ prompt, timestamp }`. A pasted text part (`source.text`) becomes a `pasted`
+  entry, a file part becomes a file with its URL as `uri`, `filename` as `name`, `source.text` as `mention` and
+  `source.path` as `path`, an agent part an agent with its mention. A text part without a source is the input itself
+  and is left out; an MCP resource attachment, which v2 prompts can't hold, is left out with its text kept in `text`.
+  Lines already in v2's format stay as they are; unreadable lines are left out and counted in the outcome's `detail`.
+  The result goes to v2's `S/<file>`, after the v1 lines any lines a v2 TUI wrote there before the move, the last 50
+  kept, as v2's TUI keeps. The backup copies `S/` and `D/state/` originals.
+- **Global TUI config.** `tui.json` with `tui.jsonc` merged over it (v1's order, objects merged deeply), and `kv.json`
+  from the folder v1 used, go through upstream's own conversion (`ConfigMigration.run`) in a scratch folder. The result
+  becomes `C/cli.json`; when `cli.json` exists (a v2 TUI may have run its own migration before the move), only the
+  settings it lacks are added, keeping its comments. The v1 files stay.
+- **Project TUI config** (`.kilo/tui.json(c)`) is dropped and named (Decision, 2026-12-13).
+- **`Report.items`** lists every catalog item found at the end of the session conversion, in catalog order, with its result: `carried`
+  and `dropped` from the catalog's handling, `converted` for `convert` items, `failed` with the error in `detail` when
+  one of the conversions above failed (the move still ends `done`: the sessions are in), `excluded` for items the user
+  left out. `count` is the item's count from detection, read before the conversions write v2's files.
+- Tests: `packages/kilo-cli/test/migration-extras.test.ts`, and the report test in `migration-move.test.ts`.
 
 ## The server gate (step 10)
 
@@ -358,13 +385,13 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `telemetry-id` | `D/telemetry-id` | machine id | `kilo-telemetry/src/identity.ts:42-51` | same path (`packages/kilo-gateway-core/src/machine.ts:9-25`) | `carry` |
 | `telemetry-profile` | `D/telemetry-profile.json` | telemetry identity cache | `kilo-telemetry/src/identity.ts:18,79-107` | v2 has no such telemetry | dropped, named |
 | `worktree-pool` | `D/worktree-pool/` | VS Code's warm worktrees | `kilo-vscode/src/agent-manager/pool/home.ts:25` | same path (Decision 2026-12-11) | `carry` |
-| `prompt-history`, `prompt-stash` | `S/prompt-history.jsonl`, `S/prompt-stash.jsonl`, or v1's fallback `D/state/` | TUI prompts: v1 `{input, parts, mode}`, stash `{input, parts, timestamp}` | `tui/src/prompt/history.tsx:9-25,53`, `stash.tsx:9-13,36` | same path; v2's `{text, pasted, ...}` and `{prompt, timestamp}` drop every v1 line and rewrite the file (`packages/tui/src/prompt/history.tsx:73-111`, `stash.tsx:16-45`) | Kilo step, `convert` (Decision 2026-12-11; step 10) |
+| `prompt-history`, `prompt-stash` | `S/prompt-history.jsonl`, `S/prompt-stash.jsonl`, or v1's fallback `D/state/` | TUI prompts: v1 `{input, parts, mode}`, stash `{input, parts, timestamp}` | `tui/src/prompt/history.tsx:9-25,53`, `stash.tsx:9-13,36` | same path; v2's `{text, pasted, ...}` and `{prompt, timestamp}` drop every v1 line and rewrite the file (`packages/tui/src/prompt/history.tsx:73-111`, `stash.tsx:16-45`) | Kilo step `MigrationExtras.prompts` (step 10): v1's lines into v2's, from `D/state` when v1 used it, into v2's state folder; `convert` |
 | `tui-state` | `S/model.json`, `session.json`, `frecency.jsonl` | recent models, pinned sessions, file frecency | `tui/src/context/local.tsx:185,489`, `prompt/frecency.tsx:42` | same paths and formats (`packages/tui/src/context/local.tsx:646-671`, `model-preference.ts:94-142`) | `carry` |
 | `indexing` | `S/indexing/` | codebase index cache | `opencode/src/kilocode/indexing.ts:449` | same path (`packages/kilo-plugin/src/indexing/index.ts:173`) | `carry` |
 | `runtime-state` | `S/plugin-meta.json`, `background-process/`, `session-turn/`, `daemon.json`, `claude-migration.json` | process and runtime records | `opencode/src/plugin/meta.ts:49`, `kilocode/background-process/index.ts:216-254`, `kilocode/session/turn.ts:29-34`, `kilocode/daemon/daemon.ts:89-102`, `kilocode/config/claude-migration.ts:18,115` | no reader | dropped, named |
 | `sandbox-settings` | `kilo-sandbox-policy/`, `kilo-sandbox-preference/` beside `S` (in `D` under v1's fallback) | sandbox policy per session, preference per folder | `opencode/src/kilocode/sandbox/store.ts:10-31`, `preference.ts:8-23` | same formats under `S/sandbox/` (`packages/kilo-plugin/src/sandbox/root.ts:15`) | open question, step 21 (copy over or drop); `drop` today |
-| `tui-config` | `C/tui.json`, `S/kv.json` | TUI config and key/value state | `opencode/src/config/tui.ts:203`, `tui/src/context/kv.tsx:15` | turned once into `C/cli.json` (`packages/cli/src/config/migrate.ts:100-107`) | upstream, `convert` |
-| `tui-config-jsonc` | `C/tui.jsonc` | TUI config; v1's settings write it when no TUI config exists | `opencode/src/kilocode/tui/config.ts:26,64-70` | v2's migration reads only `tui.json` | Kilo step needed (step 10); `drop` today |
+| `tui-config` | `C/tui.json`, `S/kv.json` | TUI config and key/value state | `opencode/src/config/tui.ts:203`, `tui/src/context/kv.tsx:15` | turned once into `C/cli.json` (`packages/cli/src/config/migrate.ts:100-107`) | Kilo step `MigrationExtras.tuiConfig` (step 10) with upstream's conversion, also when the TUI never ran; `convert` |
+| `tui-config-jsonc` | `C/tui.jsonc` | TUI config; v1's settings write it when no TUI config exists | `opencode/src/kilocode/tui/config.ts:26,64-70` | v2's migration reads only `tui.json` | Kilo step `MigrationExtras.tuiConfig` (step 10), merged over `tui.json` as v1 does; `convert` |
 | `legacy-config` | `C/config.json`, `opencode.json(c)`, `config`, `.bash-permission-migrated` | older config names and a v1 marker | `opencode/src/config/config.ts:473-503`, `kilocode/config/config.ts:483-496` | no reader (`principles.md` section 4) | the legacy files open question; `drop` today |
 | `jetbrains-settings` | `C/legacy-settings.json`, `legacy-migration-status` | v1 JetBrains' import of its older plugin | `kilo-jetbrains/.../cli/KiloCliConfigPath.kt:8-14` | no reader (JetBrains v2 out of scope) | left in place, named |
 | `legacy-home` | `~/.kilo/`, `~/.kilocode/` config contents, `~/.kilocode/cli/global/settings/custom_modes.yaml`, `~/.kilocodemodes` (not `~/.kilo/bin`, the installer's folder) | home config folders, rules, workflows, modes | `opencode/src/config/paths.ts:23-41`, `kilocode/rules-migrator.ts:12`, `workflows-migrator.ts:16-17`, `modes-migrator.ts:400-406`, `install:70` | no reader | the legacy files open question; `drop` today |
@@ -373,7 +400,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `worktrees` | `<project>/.kilo/worktrees/` | Agent Manager worktrees | `kilo-vscode/src/agent-manager/constants.ts:28` | same path; the move never touches them | `carry` |
 | `jetbrains-agent-manager` | `<project>/.kilo/jetbrains.json`, `worktree-names.json` | v1 JetBrains Agent Manager | `kilo-jetbrains/.../rpc/KiloWorktreeRpcApiImpl.kt:1883,2063-2071` | no reader | left in place, named |
 | `project-rules`, `project-workflows`, `project-mcp` | `<project>/.kilo/rules*/`, `.kilo/workflows/`, `.kilo/mcp.json` | project rules, workflows, MCP servers | `opencode/src/kilocode/rules-migrator.ts:11`, `workflows-migrator.ts:14`, `mcp-migrator.ts:177-178` | read in place (`packages/kilo-plugin/src/project-rules.ts:25-33`, `packages/core/src/kilocode/config/project-workflows.ts`, `project-defaults.ts`); rules apply to every agent, not per mode | `carry` |
-| `project-tui-config` | `<project>/.kilo/tui.json(c)` | project TUI config | `opencode/src/config/tui.ts:195` | no reader | with `tui-config-jsonc` (step 10); `drop` today |
+| `project-tui-config` | `<project>/.kilo/tui.json(c)` | project TUI config | `opencode/src/config/tui.ts:195` | no reader | dropped and named in the report: v2 has no project TUI config (Decision 2026-12-13; Open question whether to revisit); `drop` |
 | `legacy-project` | `<project>/.kilocode/`, `.kilocoderules`, `.kilocodemodes`, `.kilocodeignore` | legacy Kilo Code project files | `opencode/src/kilocode/rules-migrator.ts:7`, `modes-migrator.ts:416`, `ignore-migrator.ts:10` | ignored, except VS Code's Agent Manager moving `.kilocode/{agent-manager.json,worktrees,setup-script*}` into `.kilo/` and indexing reading `.kilocodeignore` | the legacy files open question; `drop` today |
 | `vscode-storage` | VS Code `globalStorage/kilocode.kilo-code/`: `tasks/`, `settings/mcp_settings.json`, `settings/custom_modes.yaml`, `workflows/`, `skills/` | old Kilo Code tasks v1 can still import, MCP servers, modes, workflows, skills | `kilo-vscode/src/legacy-migration/sessions/migrate.ts:37-41`, `opencode/src/kilocode/paths.ts:14-29`, `mcp-migrator.ts:157`, `modes-migrator.ts:400` | no reader; v2 is another extension (`kilocode.kilo-code-v2`) | the legacy files open question, and the tasks in the open question, step 21; `drop` today |
 | `kilo-account` | `kilo-uts` (macOS `~/Library/Application Support`, Windows LocalAppData, Linux XDG data) and the OS credential store | v1's `kilo account` store | `opencode/src/kilocode/account/local.ts:28-43` | v2 uses its own `kilo2-uts` | dropped, named (Decision 2026-12-11) |
@@ -389,7 +416,7 @@ used, while v2 falls back to `D/kilo` (`packages/kilo-cli/src/global-boot.ts:36-
 misses the prompt history and stash and v2 never reads them (steps 8 and 10); v2's one-time TUI migration misses
 `tui.jsonc`, the file v1's settings write (step 10); and VS Code v2 moves `.kilocode` Agent Manager files on the client
 (`packages/kilo-vscode/src/agent-manager/constants.ts:23-55`), which by the server-owns-the-move rule belongs on the
-server (step 13).
+server (step 13). Step 10 handles the first two (see "The Kilo v1 files beside the sessions (step 10)").
 
 ## The install record: `v2-install.json`
 

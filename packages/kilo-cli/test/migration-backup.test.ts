@@ -28,6 +28,8 @@ async function filled() {
     [path.join(box.paths.data, "plans", "plan.md")]: "# plan",
     [path.join(box.paths.data, "storage", "session_diff", "ses.json")]: "[]",
     [path.join(box.paths.state, "prompt-history.jsonl")]: '{"input":"hello"}\n',
+    // Kilo v1's fallback state folder, which it uses once the folder exists.
+    [path.join(box.paths.data, "state", "prompt-stash.jsonl")]: '{"input":"stashed","timestamp":1}\n',
     [path.join(box.paths.config, "kilo.jsonc")]: "{}",
     [path.join(box.paths.config, "skills", "review", "SKILL.md")]: "# review",
   }
@@ -131,6 +133,7 @@ test("the README's restore commands bring v1's files back byte for byte after th
   await writeFile(`${box.store}-wal`, "")
   await writeFile(path.join(box.paths.data, "auth.json"), "{}")
   await writeFile(path.join(box.paths.state, "prompt-history.jsonl"), '{"text":"v2"}\n')
+  await writeFile(path.join(box.paths.data, "state", "prompt-stash.jsonl"), '{"prompt":{"text":"v2"}}\n')
   await writeFile(path.join(box.desktop, "kilo.jsonc"), "{}")
 
   const readme = await readFile(path.join(backup.path, "README.txt"), "utf8")

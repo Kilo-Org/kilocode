@@ -3,13 +3,14 @@ import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationRecord } from "../src/migration/record"
 import { serveStdio } from "./lib/serve"
-import { cleanup, closeAll, conversationIDs, day, machine, now, v1Conversations } from "./lib/v1-machine"
+import { MigrationItems } from "../src/migration/items"
+import { cleanup, closeAll, conversationIDs, day, machine, now, v1Conversations, v1Profile } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -350,3 +351,42 @@ test("a real server runs the move through the API, starts again on kilo.db, and 
   expect(conversationIDs).toEqual(expect.arrayContaining(listed))
   expect(converted(box.store)).toEqual([...conversationIDs].sort())
 }, 180_000)
+
+test("the report lists every Kilo-specific item with what the move did, and the prompts and TUI config are converted", async () => {
+  const profile = await v1Profile()
+  closeAll()
+  // v1 used its fallback state folder for the stash on this machine.
+  await mkdir(path.join(profile.paths.data, "state"))
+  await rename(
+    path.join(profile.paths.state, "prompt-stash.jsonl"),
+    path.join(profile.paths.data, "state", "prompt-stash.jsonl"),
+  )
+  const { migration } = service(profile)
+  const found = (await migration.inspect({})).items.filter(
+    (item) => !["sessions", "settings", "skills"].includes(item.id),
+  )
+  await migration.start({ choices: all })
+  await until(
+    () => migration.status(),
+    (status) => status.state === "done",
+  )
+  const report = await migration.report()
+  const results = Object.fromEntries(report.items.map((item) => [item.id, item.result]))
+  // Every catalog item the profile has, in catalog order.
+  expect(report.items.map((item) => item.id)).toEqual(MigrationItems.catalog.map((item) => item.id))
+  for (const item of MigrationItems.catalog) {
+    const expected: string = { convert: "converted", carry: "carried", drop: "dropped" }[item.handling]
+    expect({ id: item.id, result: results[item.id] as string }).toEqual({ id: item.id, result: expected })
+  }
+  // Counted as the user saw them before the move, not with the files the conversions wrote.
+  expect(report.items.map((item) => [item.id, item.count])).toEqual(found.map((item) => [item.id, item.count]))
+  expect(MigrationItems.catalog.find((item) => item.id === "tui-config-jsonc")?.handling).toBe("convert")
+  expect(MigrationItems.catalog.find((item) => item.id === "project-tui-config")?.handling).toBe("drop")
+  const history = (await readFile(path.join(profile.paths.state, "prompt-history.jsonl"), "utf8")).trim()
+  expect(JSON.parse(history)).toEqual({ text: "explain the sample", files: [], agents: [], pasted: [], mode: "normal" })
+  const stash = (await readFile(path.join(profile.paths.state, "prompt-stash.jsonl"), "utf8")).trim()
+  expect(JSON.parse(stash)).toMatchObject({ prompt: { text: "explain the sample", pasted: [] }, timestamp: now })
+  expect(JSON.parse(await readFile(path.join(profile.paths.config, "cli.json"), "utf8"))).toMatchObject({
+    theme: { name: "kilo" },
+  })
+}, 60_000)

@@ -241,7 +241,8 @@ export const catalog: readonly Definition[] = [
     handling: "drop",
     find: (input) => files([input.paths.state, legacyState(input.paths.data)].flatMap(sandboxSettings)),
   },
-  // The global config folder. `tui-config` is v1's TUI config and its TUI key/value state, which v2 turns into cli.json.
+  // The global config folder. `tui-config` is v1's TUI config and its TUI key/value state, and `tui-config-jsonc` the
+  // `tui.jsonc` v1's settings screens write when no TUI config exists; the move turns both into cli.json (./extras).
   {
     id: "tui-config",
     handling: "convert",
@@ -250,8 +251,7 @@ export const catalog: readonly Definition[] = [
       return { count: tui.count + kv.count, bytes: tui.bytes + kv.bytes }
     },
   },
-  // v1's settings screens write `tui.jsonc` when no TUI config exists; v2's one-time migration reads only `tui.json`.
-  { id: "tui-config-jsonc", handling: "drop", find: (input) => config(input, ["tui.jsonc"]) },
+  { id: "tui-config-jsonc", handling: "convert", find: (input) => config(input, ["tui.jsonc"]) },
   {
     id: "legacy-config",
     handling: "drop",
@@ -289,6 +289,7 @@ export const catalog: readonly Definition[] = [
   },
   { id: "project-workflows", handling: "carry", find: (input) => inProjects(input, [".kilo/workflows"]) },
   { id: "project-mcp", handling: "carry", find: (input) => inProjects(input, [".kilo/mcp.json"]) },
+  // v2 has no project TUI config to convert into (Decision, 2026-12-13); the report names it.
   {
     id: "project-tui-config",
     handling: "drop",

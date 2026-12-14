@@ -8,7 +8,20 @@ export * as MigrationBackup from "./backup"
 
 import { createHash } from "node:crypto"
 import { constants, createReadStream, existsSync, readFileSync, statSync } from "node:fs"
-import { chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
@@ -61,10 +74,11 @@ export function sources(
       from: path.join(paths.data, name),
       to: path.join("data", name),
     })),
-    ...["prompt-history.jsonl", "prompt-stash.jsonl"].map((name) => ({
-      from: path.join(paths.state, name),
-      to: path.join("state", name),
-    })),
+    ...["prompt-history.jsonl", "prompt-stash.jsonl"].flatMap((name) => [
+      { from: path.join(paths.state, name), to: path.join("state", name) },
+      // Kilo v1's fallback state folder, which it uses once it exists.
+      { from: path.join(paths.data, "state", name), to: path.join("data", "state", name) },
+    ]),
     { from: paths.config, to: "config" },
     ...desktopChannels.map((name) => ({ from: desktopConfig(name, env, home), to: path.join("desktop", name) })),
   ]
@@ -399,7 +413,7 @@ function readme(input: Input, manifest: Manifest) {
     "What it holds:",
     `- data/${store}.tar.gz: the Kilo v1 session store ${input.store} with its WAL, event log included.`,
     "- data/: Kilo v1 logins (auth.json, mcp-auth.json), memory, plans and storage.",
-    "- state/: the TUI prompt history and stash.",
+    "- state/ and data/state/: the TUI prompt history and stash (data/state is Kilo v1's fallback state folder).",
     `- config/: the Kilo config folder ${input.paths.config}.`,
     "- desktop/: Kilo Desktop's own Kilo config, one folder per Desktop channel.",
     "- backup.json: every file with its size and SHA-256.",
