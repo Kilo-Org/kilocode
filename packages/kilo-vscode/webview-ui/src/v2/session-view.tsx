@@ -8,6 +8,7 @@ import { BoardSessionsProvider } from "@kilocode/kilo-ui/context/board-navigatio
 import { ToolChildSessionProvider, type ToolChildSession } from "@kilocode/kilo-ui/tool-child-session"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js"
 import type { PromptAttachment, ToHost } from "../../../src/protocol"
+import { bindSurface, PLATFORM_METADATA } from "../../../src/agent-manager/session-create"
 import { REVERT_ERROR_CODE } from "../../../src/shared/revert-error"
 import type { MentionFile } from "../hooks/context-mention-utils"
 import type { GitChangesTarget } from "../hooks/useGitChangesContext"
@@ -437,11 +438,15 @@ export function SessionView(props: {
     // The first prompt is a task start too; skip an unset work style so the picker does not return later.
     work?.skip()
     // A created session is seeded with the resolved sandbox default before the first prompt.
-    const seed = existing ? undefined : await sandbox.metadata()
-    const id = existing ?? selection.create(seed, choice)
+    const manager = !!props.manager
+    const id = existing ?? selection.create({ ...(await sandbox.metadata()), ...(manager && PLATFORM_METADATA) }, choice)
     // The composer's model describes this session only while its tab is still the one shown.
     if (existing && existing === session()) selection.ensure(id)
-    const gate = selection.gate(id)
+    // createData waits for session.create, but the platform and sandbox metadata are written just after it.
+    const gate = Promise.all([selection.created(id), selection.gate(id)]).then(() => {
+      if (existing && kiloSettings()["experimental.swarmWorktrees"] === true)
+        return bindSurface(v2.api, id, manager, v2.data.session.get(id))
+    })
     // The prompt runs on what the composer shows: its draft, which the send commits, or the session's own model.
     // Read both before onSession changes the session identity. The active selection belongs to the active tab, so it
     // only describes this send while that tab is still open; otherwise the pinned session's own selection applies.
@@ -564,7 +569,7 @@ export function SessionView(props: {
       actions: slashActions(handlers(), language.t),
       commands: catalog.commands(),
       nested: reviewScopes(catalog.commands(), props.worktree === true),
-      skills: catalog.skills(),
+      skills: catalog.skills().filter((skill) => props.manager || skill.path !== "/builtin/swarm-worktrees.md"),
     }),
   )
 
@@ -589,7 +594,6 @@ export function SessionView(props: {
       },
       {
         session: async () => {
-          await selection.created(id)
           await gate
           return id
         },

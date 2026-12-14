@@ -298,6 +298,8 @@ export const Mode = Schema.Literals(["worktree", "local"])
 export const Start = Schema.Struct({
   requestID: Schema.String,
   sessionID: SessionID,
+  /** Set by the host plugin for Agent Manager callers, never by model input. */
+  swarm: optional(Schema.Boolean),
   mode: Mode,
   worktreeID: optional(Schema.String),
   versions: optional(Schema.Boolean),

@@ -367,6 +367,7 @@ describe("agent manager tool start", () => {
       const pending = startFromTool(host, {
         requestID: "am-guest",
         sessionID: parent.id,
+        swarm: true,
         mode: "local",
         worktreeID: reason.endsWith("worktree") ? wt.id : undefined,
         tasks: [{ prompt: "Fix" }, { prompt: "Check" }],
@@ -516,6 +517,7 @@ describe("agent manager tool start", () => {
     await startFromTool(c, {
       requestID: "am-2",
       sessionID: "ses-parent",
+      swarm: true,
       mode: "worktree",
       tasks: [
         {
@@ -587,20 +589,26 @@ describe("agent manager tool start", () => {
     })
     const tasks = [{ prompt: "Check" }]
     for (const sessionID of ["ses_worker", "ses_guest", "ses_unfiled"])
-      await startFromTool(host, { requestID: `am-${sessionID}`, sessionID, mode: "worktree", tasks })
-    await startFromTool(host, { requestID: "am-local", sessionID: "ses_worker", mode: "local", tasks })
+      await startFromTool(host, { requestID: `am-${sessionID}`, sessionID, swarm: true, mode: "worktree", tasks })
+    await startFromTool(host, { requestID: "am-local", sessionID: "ses_worker", swarm: true, mode: "local", tasks })
     const shared = { ...PLATFORM_METADATA, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_root" }
     expect(metadata[0]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" })
     expect(metadata[1]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_guest" })
-    expect(metadata[2]).not.toHaveProperty(KiloAgentManagerRpc.SWARM_METADATA_KEY)
+    expect(metadata[2]).toEqual(PLATFORM_METADATA)
     expect(client.session.create).toHaveBeenCalledWith(expect.objectContaining({ metadata: shared }))
     expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, "ses_worker")
     expect(host.delegated).toHaveBeenCalledTimes(2)
 
-    host.swarmWorktrees = false
-    await startFromTool(host, { requestID: "am-off", sessionID: "ses_root", mode: "worktree", tasks })
+    // A sidebar conversation can already have a Local filing in the same project.
+    await startFromTool(host, parseToolRequest({ sessionID: "ses_root", mode: "worktree", swarm: false, tasks })!)
     expect(metadata[3]).toEqual(PLATFORM_METADATA)
     expect(state.addSession).toHaveBeenLastCalledWith("ses_child_4", "wt-1", undefined)
+    await startFromTool(host, { requestID: "am-sidebar", sessionID: "ses_root", mode: "local", tasks })
+    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, undefined)
+    host.swarmWorktrees = false
+    await startFromTool(host, { requestID: "am-off", sessionID: "ses_root", swarm: true, mode: "worktree", tasks })
+    expect(metadata[4]).toEqual(PLATFORM_METADATA)
+    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_5", "wt-1", undefined)
     expect(state.ownWorktree).toHaveBeenCalledTimes(2)
     expect(host.delegated).toHaveBeenCalledTimes(2)
   })
@@ -615,7 +623,7 @@ describe("agent manager tool start", () => {
         return deps().createWorktree(options)
       },
     })
-    await startFromTool(host, { requestID: "am-late", sessionID: parent.id, mode: "worktree", tasks: [{ prompt: "Fix" }] })
+    await startFromTool(host, { requestID: "am-late", sessionID: parent.id, swarm: true, mode: "worktree", tasks: [{ prompt: "Fix" }] })
     expect(host.cleanupWorktree).toHaveBeenCalledWith("wt-1", "/repo/.kilo/worktrees/wt-1")
     expect(host.createSessionInWorktree).not.toHaveBeenCalled()
   })

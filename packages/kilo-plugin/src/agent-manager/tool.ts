@@ -6,8 +6,8 @@ import { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import MODELS_DESCRIPTION from "./agent-manager-models.txt"
 import DESCRIPTION from "./agent-manager.txt"
+import { explicitStart } from "./enabled"
 import { IndependentInput, Input } from "./input"
-import SWARM_START from "./swarm-start.txt"
 import { entries, matchesQuery, selectModel, view, type Source } from "./models"
 import { TaskParams, type Params } from "./params"
 import type { AgentManagerInterface, HostError } from "./service"
@@ -17,7 +17,10 @@ type WorktreeParams = Extract<Params, { action: "move" | "release" | "reopen" }>
 
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
-  readonly session: { readonly model: (sessionID: string) => Effect.Effect<Model.Ref | undefined> }
+  readonly session: {
+    readonly model: (sessionID: string) => Effect.Effect<Model.Ref | undefined>
+    readonly swarm: (sessionID: Tool.Context["sessionID"]) => Effect.Effect<boolean>
+  }
   readonly agents: {
     readonly list: () => Effect.Effect<ReadonlyArray<Agent.Info>>
     readonly get: (id: Agent.ID) => Effect.Effect<Agent.Info | undefined>
@@ -56,12 +59,10 @@ const ModelsOutput = Schema.String
 const AgentOutput = Schema.String
 
 export function makeTools(runtime: Runtime, swarm = false) {
-  const start = swarm
-    ? SWARM_START.trim()
-    : "Manage VS Code Agent Manager sessions and sections. Start sessions only when the user explicitly requests Agent Manager sessions or worktrees, or confirms first. Never edit `agent-manager.json` directly."
+  // Code Mode caches the catalog across sessions. Automatic routing belongs in the session's delegation instructions.
   const agentManager: Tool.Info<typeof Input, typeof AgentOutput> = {
     name: "agent_manager",
-    description: `${start}\n\n${DESCRIPTION}`,
+    description: `${explicitStart}\n\n${DESCRIPTION}`,
     input: swarm ? Input : IndependentInput,
     output: AgentOutput,
     execute: (params, context) =>
@@ -82,12 +83,13 @@ export function makeTools(runtime: Runtime, swarm = false) {
               (result.overview.local?.sessions.length ?? 0) +
               result.overview.ungrouped.length +
               result.overview.sections.reduce((sum, section) => sum + section.worktrees.length, 0)
+            const managed = yield* runtime.session.swarm(context.sessionID)
             return {
               output: JSON.stringify(
                 {
                   instructions: [
                     "This overview is the source of truth. Use sections[].id as sectionID and sessions[].id/session.id as sessionID for action=move.",
-                    ...(swarm ? ["freed lists the sessions you started whose worktrees were freed; use their id with action=reopen or action=stop."] : []),
+                    ...(managed ? ["freed lists the sessions you started whose worktrees were freed; use their id with action=reopen or action=stop."] : []),
                     "Do not edit agent-manager.json.",
                   ].join(" "),
                   ...result.overview,
@@ -238,6 +240,7 @@ export function makeTools(runtime: Runtime, swarm = false) {
         yield* runtime.start({
           requestID,
           sessionID: context.sessionID,
+          swarm: yield* runtime.session.swarm(context.sessionID),
           mode: params.mode,
           ...(params.worktreeID != null ? { worktreeID: params.worktreeID } : {}),
           ...(params.versions != null ? { versions: params.versions } : {}),
@@ -326,6 +329,8 @@ function select(
 /** Moves, frees, or replaces the worktree of one managed session. */
 function worktree(runtime: Runtime, context: Tool.Context, params: WorktreeParams) {
   return Effect.gen(function* () {
+    if (params.action !== "move" && !(yield* runtime.session.swarm(context.sessionID)))
+      return yield* new Tool.Error({ message: "Swarm worktrees are available only in Agent Manager." })
     if (params.action === "release") {
       yield* ask(runtime, context, "release", { action: "release", sessionID: params.sessionID, force: !!params.force })
       const result = yield* run(

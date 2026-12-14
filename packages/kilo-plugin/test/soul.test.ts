@@ -19,11 +19,13 @@ import { Provider } from "@opencode/core/provider"
 import type { SessionContext } from "@opencode/plugin/effect/session"
 import { Agent } from "@opencode/schema/agent"
 import { Document } from "@opencode/schema/config"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Global } from "@opencode/util/global"
 import { Effect } from "effect"
 import { withEnv } from "../../core/test/fixture/env"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
+import { explicitStart } from "../src/agent-manager/enabled"
 import { KiloGatewayPlugin } from "../src/gateway"
 import { KiloSoulPlugin } from "../src/soul"
 import SOUL from "../src/soul/soul.txt"
@@ -167,13 +169,14 @@ describe("Kilo persona", () => {
 })
 
 describe("Kilo delegation", () => {
+  const metadata = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" }
   it.live("uses the current configured preference on each request", () =>
     gateway(
       Effect.gen(function* () {
         const host = yield* start()
         const config = yield* Config.Test
         const hooks = yield* PluginHooks.Service
-        const session = yield* host.session.create({ title: "Delegation preference" })
+        const session = yield* host.session.create({ title: "Delegation preference", metadata })
         for (const [mode, expected] of [
           ["only_when_asked", "unless the user explicitly requests agents"],
           ["prefer_parallel", "Start useful independent work early"],
@@ -191,20 +194,34 @@ describe("Kilo delegation", () => {
   )
   const tool = { description: "Tool", input: { type: "object" } } as const
 
-  it.live("routes PRs only when Code Mode offers agent_manager, even in a partial catalog", () =>
+  it.live("routes PRs only in Agent Manager, even with a shared partial Code Mode catalog", () =>
     gateway(Effect.gen(function* () {
       const host = yield* start()
-      const session = yield* host.session.create({ title: "Worktree routing" })
+      const session = yield* host.session.create({ title: "Worktree routing", metadata })
+      const sidebar = yield* host.session.create({ title: "Sidebar" })
       const hooks = yield* PluginHooks.Service
-      for (const [name, flag] of [["agent_manager_models", "1"], ["agent_manager", undefined], ["agent_manager", "1"]] as const) {
-        const catalog = CodeModeCatalog.summarize({ tools: [{ type: "tool", name, description: "", signature: "" }] }, { budget: 0 })
+      for (const [caller, name, flag, budget] of [
+        [session, "agent_manager_models", "1", 0],
+        [session, "agent_manager", undefined, 0],
+        [session, "agent_manager", "1", 0],
+        [session, "agent_manager", "1", 2000],
+        [sidebar, "agent_manager", "1", 2000],
+      ] as const) {
+        const catalog = CodeModeCatalog.summarize({ tools: [{ type: "tool", name, description: explicitStart, signature: "" }] }, { budget })
         const text = CodeModeInstructions.render(catalog)
         const instructions = [{ key: "core/codemode", text }]
         const request = yield* withEnv({ KILO_SWARM_WORKTREES: flag }, () => hooks.trigger("session", "context", {
-          sessionID: session.id, agent: code, model, tools: { execute: tool, subagent: tool }, messages: [], options: {},
+          sessionID: caller.id, agent: code, model, tools: { execute: tool, subagent: tool }, messages: [], options: {},
           system: [SystemPart.make("BASE"), { ...SystemPart.make(text), metadata: { experimental: { instructions } } }],
         }))
-        expect(request.system.at(-1)?.text.includes("swarm-worktrees")).toBe(name === "agent_manager" && !!flag)
+        const guidance = request.system.at(-1)?.text
+        expect(guidance).toContain("Kilo delegation")
+        const routed = caller === session && name === "agent_manager" && !!flag
+        expect(guidance?.includes("<id>swarm-worktrees</id>")).toBe(routed)
+        if (budget) {
+          const listing = request.system.find((part) => part.text.includes("\n- agent_manager ("))
+          expect(listing?.text.includes('mode: "worktree"')).toBe(routed)
+        }
       }
     })),
   )

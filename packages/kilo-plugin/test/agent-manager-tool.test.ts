@@ -105,7 +105,7 @@ function makeRuntime(
               permissions.push(input)
             }),
     },
-    session: { model: () => Effect.succeed(options.invoking) },
+    session: { model: () => Effect.succeed(options.invoking), swarm: () => Effect.succeed(true) },
     agents: {
       list: () => Effect.succeed(Object.values(agentsByName)),
       get: (id) =>
@@ -180,14 +180,13 @@ describe("agent_manager tool", () => {
     expect((await input.validate({ action: "release", sessionID: "ses_worker" })).issues).toBeDefined()
   })
 
-  test("routes natural PR requests in the first line shown by Code Mode", () => {
+  test("the shared Code Mode catalog never routes sidebar PR requests", () => {
     const tool = makeRuntime().agentManager
     const catalog = CodeModeTool.catalog({ tools: new Map([[tool.name, tool]]) })
     const listing = CodeModeCatalog.summarize(catalog).namespaces[0]?.entries[0]?.line
-    expect(listing).toContain("start a couple of PRs")
-    expect(listing).toContain("swarm-worktrees")
-    expect(listing).toContain('mode: "worktree"')
-    expect(listing).toContain("cancelled")
+    expect(listing).toContain("explicitly requests or confirms")
+    expect(listing).not.toMatch(/swarm-worktrees|PRs/)
+    expect(JSON.stringify(definition(tool).inputSchema)).not.toContain("new PRs")
   })
 
   test("advertises one flat object schema with every field nullable", () => {

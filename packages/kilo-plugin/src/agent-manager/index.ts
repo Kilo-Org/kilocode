@@ -6,17 +6,20 @@ import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { SessionID } from "@opencode/schema/session-id"
 import { Skill } from "@opencode/schema/skill"
+import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Effect, Ref, type Scope } from "effect"
+import { Effect, Ref, Schema, type Scope } from "effect"
 import COORDINATION from "./coordination.txt"
-import { swarmWorktreesEnabled } from "./enabled"
+import { swarmDescription, swarmSession, swarmWorktreesEnabled } from "./enabled"
 import { guard } from "./guard"
 import { installPermission } from "./permission"
 import { createService, type Emit } from "./service"
 import { Scratchpad } from "./scratchpad"
 import { SnapshotCleanup } from "./snapshot"
 import { makeTools, type Runtime } from "./tool"
+
+const worktreeSkill = Schema.is(Schema.Struct({ id: Schema.Literal("swarm-worktrees") }))
 
 /**
  * The Agent Manager RPC is answered by the VS Code extension. A session without that host must not advertise the tool,
@@ -38,8 +41,9 @@ export const register = Effect.fn("AgentManager.register")(function* (
       Skill.Info.make({
         id: Skill.ID.make("swarm-worktrees"),
         name: Skill.Name.make("swarm-worktrees"),
-        description:
-          "Use before implementing new work as one or more pull requests (“start a couple of PRs”), splitting work across branches, or making independent changes in parallel. Coordinate Agent Manager worktrees with or without PRs.",
+        // The global skill list is shared with the sidebar. Advertise this in session-specific delegation instead.
+        autoinvoke: false,
+        description: swarmDescription,
         path: AbsolutePath.make("/builtin/swarm-worktrees.md"),
         content: COORDINATION,
       }),
@@ -124,6 +128,7 @@ export const KiloAgentManagerPlugin = define<FSUtil.Service | Global.Service | S
     const runtime: Runtime = {
       permission: { assert: (input) => ctx.permission.assert(input) },
       session: {
+        swarm: (sessionID) => swarmSession(ctx, sessionID),
         model: (sessionID) =>
           lookup(SessionID.make(sessionID)).pipe(Effect.map((session) => session?.model)),
       },
@@ -143,13 +148,21 @@ export const KiloAgentManagerPlugin = define<FSUtil.Service | Global.Service | S
       },
       manager,
       start: (event) =>
-        (swarm ? Scratchpad.ensureForStart({ lookup, data: global.data, sessionID: event.sessionID }) : Effect.void).pipe(
+        (event.swarm ? Scratchpad.ensureForStart({ lookup, data: global.data, sessionID: event.sessionID }) : Effect.void).pipe(
           Effect.andThen(registration.events.emit("start", event).pipe(Effect.orDie)),
         ),
     }
 
     const tools = makeTools(runtime, swarm)
     yield* register(ctx, tools)
+    if (swarm)
+      yield* ctx.tool.hook("execute.before", (event) =>
+        Effect.gen(function* () {
+          if (event.tool !== "skill" || !worktreeSkill(event.input)) return
+          if (yield* swarmSession(ctx, event.sessionID)) return
+          return yield* new Tool.Error({ message: "Swarm worktrees are available only in Agent Manager." })
+        }),
+      )
     yield* installPermission(ctx)
     yield* guard(ctx)
     yield* Scratchpad.install(ctx, global, swarm)

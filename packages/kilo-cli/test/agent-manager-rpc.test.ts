@@ -10,6 +10,7 @@ import { Project } from "@opencode/core/project"
 import { Tool } from "@opencode/core/tool"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Location } from "@opencode/schema/location"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -167,6 +168,7 @@ test(
           )
           const result = yield* Fiber.join(toolFiber)
           expect(JSON.parse(result.output ?? "")).toMatchObject({ sections: [], ungrouped: [] })
+          expect(result.output).not.toContain("action=reopen")
           expect(yield* Effect.promise(() => rpc.list({}, { location }))).toEqual([])
 
           const rejected = yield* agentManager
@@ -199,7 +201,7 @@ test(
           yield* Effect.promise(() =>
             waitFor(() =>
               events().some(
-                (event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.mode === "local",
+                (event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.mode === "local" && event.data.swarm === false,
               ),
             ),
           )
@@ -295,7 +297,8 @@ test(
         }).pipe(Effect.provide(LocationServiceMap.Service.get(ref)))
       })
 
-      const parent = yield* participant(directory)
+      const metadata = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" }
+      const parent = yield* participant(directory, { metadata })
       const folder = path.join(global.data, "scratchpads", parent.sessionID)
       expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
       const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
@@ -303,13 +306,19 @@ test(
       expect(workflow).toContain("## Supervise PRs")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
 
-      const notes = { [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
+      const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
       const worker = yield* participant(workerDir, {
         metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
       })
       const local = yield* participant(workerDir, { metadata: notes })
       const sub = yield* participant(workerDir, { parentID: worker.sessionID })
       const solo = yield* participant(directory)
+      expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
+      for (const action of ["release", "reopen"]) {
+        const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)
+        expect(error.message).toContain("only in Agent Manager")
+      }
+      expect(yield* solo.prompt).not.toContain("swarm-worktrees")
       expect(yield* worker.prompt).toContain(folder)
       expect(yield* parent.prompt).toContain("Swarm board across worktrees")
       yield* worker.run("board_post", { to: "main", type: "RESULT", body: "Ready" })

@@ -5,7 +5,8 @@ import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Option, Schema } from "effect"
-import { swarmWorktreesEnabled } from "./agent-manager/enabled"
+import { explicitStart, swarmDescription, swarmSession } from "./agent-manager/enabled"
+import SWARM_START from "./agent-manager/swarm-start.txt"
 
 const upstreamOptIn = /(?:^|\n{2,})# Delegation\n\nDo not spawn subagents unless[^\n]+\.(?=\n|$)/
 
@@ -14,23 +15,34 @@ const sources = Schema.decodeUnknownOption(Schema.Struct({
 }))
 const discovery = "Inside execute, llm() makes a tool-free model call without history; agent() runs a child session and waits for it. Use agent() only for requested parallel or multi-agent work or workflows. Load the codemode-agents skill before using either for signatures, limits and examples."
 
-function prepareDelegation(event: SessionHooks["context"]) {
-  let worktrees = "agent_manager" in event.tools
+function prepareDelegation(event: SessionHooks["context"], managed: boolean) {
+  const tool = event.tools.agent_manager
+  if (tool && managed)
+    event.tools.agent_manager = { ...tool, description: tool.description.replace(explicitStart, SWARM_START.trim()) }
+  let worktrees = !!tool
   for (const [index, part] of event.system.entries()) {
     const meta = sources(part.metadata)
     if (Option.isNone(meta)) continue
     // Code Mode lists every tool namespace, even when the full signature doesn't fit.
     const catalog = meta.value.experimental.instructions.find((item) => item.key === "core/codemode")
-    if ("execute" in event.tools && catalog?.text.includes("\n- agent_manager (")) worktrees = true
+    if (managed && "execute" in event.tools && catalog?.text.includes("\n- agent_manager (")) {
+      worktrees = true
+      replace(event, index, catalog.text, catalog.text.replace(explicitStart, SWARM_START.trim()))
+    }
     // Only replace the keyed, unmodified guide; keep project instructions and other plugins' edits.
     const guide = meta.value.experimental.instructions.find((item) => item.key === "core/codemode-agents")
-    if (!guide?.text || !part.text.includes(guide.text)) continue
-    event.system[index] = { ...part, text: part.text.replace(guide.text, discovery) }
-    const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
-    if (typeof instructions === "string")
-      event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = instructions.replace(guide.text, discovery)
+    if (guide?.text) replace(event, index, guide.text, discovery)
   }
-  return worktrees && swarmWorktreesEnabled()
+  return managed && worktrees
+}
+
+function replace(event: SessionHooks["context"], index: number, before: string, after: string) {
+  const part = event.system[index]
+  if (!part || before === after || !part.text.includes(before)) return
+  event.system[index] = { ...part, text: part.text.replace(before, () => after) }
+  const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
+  if (typeof instructions === "string")
+    event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION] = instructions.replace(before, () => after)
 }
 
 const policy = {
@@ -40,14 +52,22 @@ const policy = {
 }
 
 function guidanceFor(mode: keyof typeof policy, worktrees: boolean) {
-  const routing =
-    worktrees && mode !== "only_when_asked"
-      ? "\n- For new PR work, separate branches or parallel changes requested by the user, load `swarm-worktrees` before editing. Use `agent_manager` over subagents or raw worktrees. Keep assigned work in place. On failure or cancellation, retry only if authorized through the same tool or report the blocker."
-      : ""
-  return `# Kilo delegation
-- ${policy[mode]} Respect the user's, project's, and agent's specific instructions. If the user asks to work solo, do not delegate.${routing}
+  const guidance = `# Kilo delegation
+- ${policy[mode]} Respect the user's, project's, and agent's specific instructions. If the user asks to work solo, do not delegate.
 - Every subagent runs in the background and reports each time it goes idle. When delegating, give each a clear scope, the context it needs, and an expected result. Continue with non-overlapping work while it runs.
 - Handle quick lookups and tightly coupled work directly. Do not duplicate work, assign overlapping edits, or expand the user's scope. Integrate needed results before reporting the task complete.`
+  if (!worktrees) return guidance
+  return `${guidance}
+
+# Agent Manager worktrees
+For new PR work, a new branch or independent parallel changes, load \`swarm-worktrees\` before editing or switching branches. Use \`agent_manager\` with \`mode: "worktree"\` for each requested branch or PR. This takes precedence over routine solo work, even for one small change in Local or when asked to prepare a PR without publishing it. Respect explicit solo or local instructions. Keep existing changes and assigned work in their checkout.
+<available_skills>
+  <skill>
+    <id>swarm-worktrees</id>
+    <name>swarm-worktrees</name>
+    <description>${swarmDescription}</description>
+  </skill>
+</available_skills>`
 }
 
 export const KiloSubagentDelegationPlugin = define({
@@ -56,7 +76,12 @@ export const KiloSubagentDelegationPlugin = define({
     const config = yield* Effect.serviceOption(Config.Service)
     const hook = (event: SessionHooks["context"]) =>
       Effect.gen(function* () {
-        const worktrees = prepareDelegation(event)
+        const mode = Option.isSome(config) ? KiloConfigPolicy.subagentDelegation(yield* config.value.entries()) : "auto"
+        const managed =
+          mode !== "only_when_asked" &&
+          ("agent_manager" in event.tools || "execute" in event.tools) &&
+          (yield* swarmSession(ctx, event.sessionID))
+        const worktrees = prepareDelegation(event, managed)
         const template = event.system[0]
         // All three request kinds render the same model template, so remove the known conflict everywhere to keep
         // their prompts consistent. A custom agent prompt keeps its own wording either way.
@@ -66,11 +91,8 @@ export const KiloSubagentDelegationPlugin = define({
             event.system[0] = { ...template, text: template.text.replace(upstreamOptIn, "") }
         }
         // Only offer the policy when this request offers the tool.
-        if (!("subagent" in event.tools)) return
-        const guidance = guidanceFor(
-          Option.isSome(config) ? KiloConfigPolicy.subagentDelegation(yield* config.value.entries()) : "auto",
-          worktrees,
-        )
+        if (!("subagent" in event.tools) && !worktrees) return
+        const guidance = guidanceFor(mode, worktrees)
         // The Claude Agent driver reads the instructions its provider hook already collected, not the final system parts.
         const instructions = event.options[ClaudeSystemPrompt.INSTRUCTIONS_OPTION]
         if (typeof instructions === "string") {

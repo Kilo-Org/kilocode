@@ -249,12 +249,6 @@ export const IndependentWire = Schema.Struct({
 
 export const WireParams = Schema.Struct({
   ...IndependentWire.fields,
-  mode: Schema.NullOr(Mode).annotate({
-    description: "Use worktree for new PRs or isolated branches, local for same-directory sessions. Send null whenever action is set.",
-  }),
-  tasks: Schema.NullOr(Start.fields.tasks).annotate({
-    description: "Sessions to start, one task per independent branch or PR. Send null whenever action is set.",
-  }),
   action: Schema.NullOr(Schema.Literals([...actions, "release", "reopen"])).annotate({ description: actionHint }),
   force: Schema.NullOr(Schema.Boolean).annotate({
     description:

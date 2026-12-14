@@ -31,6 +31,7 @@ export interface ToolTask {
 export interface ToolRequest {
   requestID: string
   sessionID?: string
+  swarm?: boolean
   directory?: string
   mode: "worktree" | "local"
   worktreeID?: string
@@ -149,7 +150,7 @@ async function childMetadata(
   source?: ToolSource,
 ): Promise<{ [key: string]: JsonValue }> {
   const base = await deps.sessionMetadata(client, target)
-  if (!deps.swarmWorktrees) return base
+  if (!source?.sender && !source?.localParentID) return base
   const state = deps.getState()
   const epic = rootSession(state, source?.sessionID)
   if (!epic) return base
@@ -237,7 +238,7 @@ async function local(
     deps.log(`Discarded local session ${session.id}: its parent or target is no longer available`)
     return false
   }
-  live.addSession(session.id, wt?.id ?? null, deps.swarmWorktrees ? source?.sessionID : undefined)
+  live.addSession(session.id, wt?.id ?? null, source?.localParentID)
   if (wt) deps.registerWorktreeSession(session.id, wt.path)
   deps.push()
   if (wt)
@@ -363,7 +364,7 @@ async function worktree(
 
 async function toolSource(deps: ToolDeps, req: ToolRequest): Promise<ToolSource> {
   const sessionID = req.sessionID
-  if (!deps.swarmWorktrees || !sessionID || !deps.getState()?.getSession(sessionID)) return { sessionID }
+  if (!deps.swarmWorktrees || !req.swarm || !sessionID || !deps.getState()?.getSession(sessionID)) return { sessionID }
   if (req.mode === "local") return { sessionID, localParentID: sessionID }
   const sender = deps.sender ? await deps.sender(sessionID) : { from: sessionID }
   return { sessionID, sender }
@@ -518,6 +519,7 @@ export function parseToolRequest(value: unknown, directory?: string): ToolReques
   return {
     requestID: typeof value.requestID === "string" ? value.requestID : `am-${Date.now()}`,
     sessionID: typeof value.sessionID === "string" ? value.sessionID : undefined,
+    swarm: value.swarm === true,
     directory: directory ?? (typeof value.directory === "string" ? value.directory : undefined),
     mode,
     ...(value.worktreeID != null ? { worktreeID: value.worktreeID as string } : {}),
