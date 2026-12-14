@@ -1,4 +1,4 @@
-// kilocode_change - new file: covers Windows ripgrep extraction fallbacks for issue #16924
+// kilocode_change - new file
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 import { Effect } from "effect"

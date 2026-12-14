@@ -28,9 +28,7 @@ export namespace RipgrepBinary {
 
   export class Service extends Context.Service<Service, Interface>()("@opencode/RipgrepBinary") {}
 
-  // kilocode_change start - Windows zip extraction prefers a reliable extractor and verifies its output.
-  // Windows PowerShell 5.1 can report success from Expand-Archive while writing nothing, so the expected
-  // executable is checked after every attempt and the next extractor runs when it is missing.
+  // kilocode_change start
   const EXTRACTORS = ["pwsh.exe", "tar", "powershell.exe"] as const
 
   export function extractors(find: (name: string) => boolean) {
@@ -51,7 +49,6 @@ export namespace RipgrepBinary {
   const rg = (dir: string, config: (typeof PLATFORM)[keyof typeof PLATFORM]) =>
     path.join(dir, `ripgrep-${VERSION}-${config.platform}`, process.platform === "win32" ? "rg.exe" : "rg")
 
-  // Keeps the aggregated error, which the cached `filepath` effect retains, small.
   const tail = (text: string) => {
     const trimmed = text.trim()
     return trimmed.length > 2048 ? `...${trimmed.slice(-2048)}` : trimmed
@@ -66,8 +63,6 @@ export namespace RipgrepBinary {
   }): Effect.Effect<string, Error> {
     return Effect.gen(function* () {
       const failed: string[] = []
-      // Every attempt extracts into its own empty directory so a partial write from an earlier
-      // attempt cannot be mistaken for output from this one.
       for (const name of opts.names) {
         const dir = yield* opts.dir(name.replaceAll(".", "-"))
         const result = yield* opts.run(name, unzipArgs(name, opts.archive, dir)).pipe(
@@ -113,7 +108,7 @@ export namespace RipgrepBinary {
         target: string,
       ) {
         const base = yield* fs.makeTempDirectoryScoped({ directory: Global.Path.bin, prefix: "ripgrep-" })
-        // kilocode_change start - zip extraction returns the directory that actually produced the executable
+        // kilocode_change start
         const dir =
           config.extension !== "zip"
             ? base
