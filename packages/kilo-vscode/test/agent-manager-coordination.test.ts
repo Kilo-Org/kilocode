@@ -22,9 +22,13 @@ function setup(failures = 0) {
   const attempts: string[] = []
   const prs = new Map<string, PRStatus>()
   const freed: string[] = []
+  const hidden = new Set<string>()
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
-    children: () => children,
+    inventory: () => ({
+      children: children.filter((item) => !hidden.has(item.sessionId)),
+      retained: new Set(children.flatMap((item) => [item.sessionId, item.parentSessionId])),
+    }),
     prs: () => prs,
     onEvent: (listener) => {
       dispatch = listener
@@ -50,7 +54,7 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
@@ -147,6 +151,60 @@ const green: PRStatus = {
 const clean: NonNullable<PRStatus["merge"]> = {
   mergeable: "mergeable", state: "clean", auto: null, methods: ["merge"], method: "merge", canWrite: true, autoAllowed: false,
 }
+
+test("a hidden link keeps user takeover, but removing the checkout ends its supervision", async () => {
+  using t = setup()
+  t.prs.set("api", pr)
+  t.updates.userPrompted("ses_api")
+  await advance(100)
+  t.hidden.add("ses_api")
+  await advance(100)
+  t.hidden.clear()
+  await advance(100)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(700)
+  expect(t.prompts).toEqual([])
+
+  const previous = t.children.shift()!
+  await advance(100)
+  t.children.push({ ...previous, worktreeId: "new" })
+  t.prs.set("new", pr)
+  await advance(100)
+  t.prs.set("new", { ...pr, checks: failed })
+  await advance(700)
+  expect(t.prompts[0]?.text).toContain("CI failed: unit")
+})
+
+test("a freed worker's merge notice survives a temporarily hidden link with its retry ID", async () => {
+  using t = setup(1)
+  t.updates.delegated("ses_api")
+  t.prs.set("api", { ...pr, state: "merged" })
+  await advance(100)
+  await advance(300)
+  expect(t.freed).toEqual(["ses_api"])
+  expect(t.attempts).toHaveLength(1)
+  t.hidden.add("ses_api")
+  await advance(500)
+  expect(t.prompts).toEqual([])
+  t.hidden.clear()
+  await advance(500)
+  expect(t.prompts[0]?.text).toContain("worktree was freed")
+  expect(t.attempts[1]).toBe(t.attempts[0])
+})
+
+test("a missing PR snapshot does not discard the retry ID of an undelivered alert", async () => {
+  using t = setup(1)
+  t.updates.delegated("ses_api")
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(600)
+  t.prs.clear()
+  await advance(500)
+  expect(t.attempts).toHaveLength(1)
+  t.prs.set("api", { ...pr, checks: failed })
+  await advance(100)
+  expect(t.prompts[0]?.text).toContain("CI failed: unit")
+  expect(t.attempts[1]).toBe(t.attempts[0])
+})
 
 test("retries undelivered readiness once with the same inbox ID and drops recovered failures", async () => {
   using t = setup(2)

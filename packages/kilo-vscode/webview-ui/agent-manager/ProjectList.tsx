@@ -21,6 +21,7 @@ import { SidebarSearchMenu, type SidebarSearchMenuRef } from "./SidebarSearchMen
 import type { SidebarSearchItem } from "./sidebar-search"
 import { label, running, type Activity } from "./v2/activity"
 import { families } from "./coordination/children"
+import { createExpanded } from "./coordination/state"
 import { openSubagent } from "../src/v2/open-subagent"
 import { LOCAL } from "./navigate"
 import { NewProjectDialog } from "./NewProjectDialog"
@@ -181,6 +182,17 @@ export const ProjectList: Component<Props> = (props) => {
     }
     return result
   })
+  const expanded = createExpanded(vscode)
+  createEffect((ready: boolean) => {
+    const projects = new Set(props.projects.map((project) => project.id))
+    // The catalog starts empty, and a collapsed project may not have sent its worktrees yet.
+    if (!ready && !projects.size) return false
+    const loaded = catalogs()
+    expanded.prune(
+      (project, row) => projects.has(project) && (row === "local" || (loaded.get(project)?.byId.has(row) ?? true)),
+    )
+    return true
+  }, false)
   const search = createMemo(() => {
     const items: SidebarSearchItem[] = []
     for (const project of props.projects) {
@@ -370,6 +382,7 @@ export const ProjectList: Component<Props> = (props) => {
       body={(project) => (
         <ProjectSidebarBody
           project={project}
+          expanded={expanded}
           state={props.states[project.id]}
           store={store(project.id)!}
           deletion={deletion}

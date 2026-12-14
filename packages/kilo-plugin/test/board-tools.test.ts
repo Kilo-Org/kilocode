@@ -20,6 +20,7 @@ import { fixture } from "./board/support"
 
 type Handlers = Record<string, (input: unknown, context: { error: (type: string, message: string) => unknown }) => Effect.Effect<unknown, unknown>>
 type Hook = (event: Record<string, unknown>) => Effect.Effect<void, unknown>
+type BoardEvent = { type: string; data: Record<string, unknown> }
 
 const root = SessionID.make("ses_root")
 
@@ -39,7 +40,7 @@ async function boot(options: { enabled?: boolean } = {}) {
   const emitted: KiloBoardRpc.Changed[] = []
   const handlers: { value?: Handlers } = {}
   const reloads = { count: 0 }
-  const events = await Effect.runPromise(Queue.unbounded<{ type: string; data: Record<string, unknown> }>())
+  const events = await Effect.runPromise(Queue.unbounded<Stream.Stream<BoardEvent>>())
   const active = new Set<string>(["ses_child", "ses_sibling"])
   const jobs = new Map<string, Job.Info>()
   const hook = (name: string, callback: Hook) =>
@@ -48,7 +49,7 @@ async function boot(options: { enabled?: boolean } = {}) {
       return { dispose: Effect.void }
     })
   const ctx = {
-    location: { directory: board.directory },
+    location: { directory: board.directory, project: { id: "p" } },
     storage: board.storage,
     rpc: {
       register: (_: unknown, value: Handlers) =>
@@ -70,7 +71,7 @@ async function boot(options: { enabled?: boolean } = {}) {
           return input.agent === "denied" ? Effect.fail(new Tool.Error({ message: "denied" })) : Effect.void
         }),
     },
-    event: { subscribe: () => Stream.fromQueue(events) },
+    event: { subscribe: () => Stream.flatten(Stream.fromQueue(events)) },
   }
   const config = {
     entries: () =>
@@ -139,9 +140,11 @@ async function boot(options: { enabled?: boolean } = {}) {
     await Effect.runPromise(Effect.forEach(hooks[name] ?? [], (callback) => callback(event), { discard: true }))
     return event
   }
-  const publish = async (event: { type: string; data: Record<string, unknown> }) => {
-    await Effect.runPromise(Queue.offer(events, event))
-    await Bun.sleep(5)
+  const publish = async (event: BoardEvent) => {
+    // The subscriber asks for the next event after finishing this one.
+    const done = Promise.withResolvers<void>()
+    await Effect.runPromise(Queue.offer(events, Stream.make(event).pipe(Stream.onEnd(Effect.sync(done.resolve)))))
+    return done.promise
   }
   return { board, setting, tools, call, trigger, publish, asserts, emitted, handlers, reloads, active, jobs }
 }
@@ -172,6 +175,56 @@ describe("shared board tools", () => {
     expect(content(await host.call("board_read", {}, "ses_child")).messages.at(-1)).toMatchObject({
       from: "ses_worker", body: "Ready",
     })
+  })
+
+  test("only deleting the owning session removes an ordinary board", async () => {
+    const host = await boot()
+    await host.call("board_post", { to: "main", type: "INFO", body: "Retained" }, "ses_child")
+    await Effect.runPromise(host.handlers.value!.removeEpic({ sessionID: root }, { error: () => undefined }))
+    host.board.sessions.delete("ses_child")
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_child" } })
+    expect(content(await host.call("board_read", {})).messages).toMatchObject([{ body: "Retained" }])
+
+    host.board.storage.entries.set("board/ses_root2/meta", {})
+    host.board.sessions.delete(root)
+    await host.publish({ type: "session.deleted", data: { sessionID: root } })
+    expect([...host.board.storage.entries.keys()]).toEqual(["board/ses_root2/meta"])
+  })
+
+  test("explicit epic cleanup removes the indexed owner's history, never a worker's shared board", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    host.board.add({ id: "ses_worker", epic: root, directory: "/worker" })
+    await host.trigger("session.context", { sessionID: "ses_worker", tools: { board_read: {} }, system: [], messages: [] })
+    await host.call("board_post", { to: "main", type: "INFO", body: "Shared" }, "ses_worker")
+    const remove = (sessionID: string) =>
+      Effect.runPromise(host.handlers.value!.removeEpic({ sessionID }, { error: () => undefined }))
+    await remove("ses_worker")
+    host.board.sessions.delete("ses_worker")
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_worker" } })
+    expect(content(await host.call("board_read", {})).messages).toMatchObject([{ body: "Shared" }])
+    await remove(root)
+    expect(host.board.storage.entries.size).toBe(0)
+  })
+
+  test("board and notice storage failures do not stop cleanup or later configuration updates", async () => {
+    const host = await boot()
+    const storage = host.board.storage
+    storage.entries.set("notice/ses_root/call", 1)
+    storage.entries.set("notice/ses_child/call", 1)
+    const scan = storage.scan
+    storage.scan = (options) => (options.prefix === `board/${root}/` ? Effect.die("scan failed") : scan(options))
+    const remove = storage.remove
+    storage.remove = (key) => (key.startsWith("notice/ses_child/") ? Effect.die("remove failed") : remove(key))
+
+    await host.publish({ type: "session.deleted", data: { sessionID: root } })
+    expect(storage.entries.has("notice/ses_root/call")).toBe(false)
+    await host.publish({ type: "session.deleted", data: { sessionID: "ses_child" } })
+    expect(storage.entries.has("notice/ses_child/call")).toBe(true)
+    host.setting.enabled = false
+    await host.publish({ type: "config.updated", data: {} })
+    expect(Object.keys(host.tools())).toEqual([])
   })
 
   test("registers both tools by default, with the descriptions and parameters", async () => {

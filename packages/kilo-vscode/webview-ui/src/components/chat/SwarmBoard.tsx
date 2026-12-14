@@ -110,7 +110,9 @@ export function useSwarmBoard(input: {
     return [id, ...v2.data.session.family(id)].some((item) => usesBoard(v2.data.session.message.list(item)))
   })
 
+  let statusDirty = false
   const readStatus = () => {
+    statusDirty = false
     void rpc
       .status({}, { location })
       .then((value) => setEnabled(value.enabled))
@@ -210,10 +212,12 @@ export function useSwarmBoard(input: {
   )
   // A config write reloads the documents on the server, which can turn Kilo Swarm on or off.
   onCleanup(v2.data.on("config.updated", () => readStatus()))
-  // A new worktree can connect before the board RPC is registered.
+  // A new worktree can connect before the board RPC is registered. Cached views catch up on reveal.
   onCleanup(
     v2.data.on("plugin.updated", () => {
-      if (!enabled() && viewActive()) readStatus()
+      if (enabled()) return
+      if (viewActive()) return readStatus()
+      statusDirty = true
     }),
   )
 
@@ -237,7 +241,9 @@ export function useSwarmBoard(input: {
 
   createEffect(
     on([scope, allowed, v2.connection.status, viewActive], () => {
-      if (viewActive() && v2.connection.status() === "connected" && (!present() || epic())) peek()
+      if (!viewActive() || v2.connection.status() !== "connected") return
+      if (statusDirty) readStatus()
+      if (!present() || epic()) peek()
     }),
   )
 

@@ -225,12 +225,17 @@ export class GitOps {
   }
 
   /** Work in a checkout that exists nowhere else: changed or untracked files, and commits on no remote branch. */
-  async unsaved(cwd: string): Promise<{ files: number; commits: number }> {
-    const [status, commits] = await Promise.all([
+  async unsaved(cwd: string, mergedHead?: string): Promise<{ files: number; commits: number }> {
+    const [status, commits, head] = await Promise.all([
       this.raw(["status", "--porcelain"], cwd),
       this.raw(["rev-list", "--count", "HEAD", "--not", "--remotes"], cwd),
+      mergedHead ? this.raw(["rev-parse", "HEAD"], cwd) : undefined,
     ])
-    return { files: status.split("\n").filter((line) => line.trim()).length, commits: Number(commits.trim()) || 0 }
+    // A squash merge can leave no remote ref for the merged head. Later commits still need protection.
+    return {
+      files: status.split("\n").filter((line) => line.trim()).length,
+      commits: mergedHead && head === mergedHead ? 0 : Number(commits.trim()),
+    }
   }
 
   /** Return the name of the currently checked-out branch, or `"HEAD"` if detached. */

@@ -259,13 +259,18 @@ export const Plugin = define({
             return
           }
           if (event.type === "session.deleted") {
-            exposed.delete(event.data.sessionID)
-            retrying.delete(event.data.sessionID)
-            probeFailed.delete(event.data.sessionID)
-            notifier.forget(event.data.sessionID)
-            yield* BoardStore.removeEpic(ctx.storage, event.data.sessionID)
-            const markers = yield* flagged(event.data.sessionID)
-            yield* Effect.forEach(markers.keys(), (id) => ctx.storage.remove(`notice/${event.data.sessionID}/${id}`), {
+            const sessionID = event.data.sessionID
+            exposed.delete(sessionID)
+            retrying.delete(sessionID)
+            probeFailed.delete(sessionID)
+            notifier.forget(sessionID)
+            yield* BoardStore.remove(ctx.storage, sessionID).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to remove a deleted session's board", { sessionID, cause }),
+              ),
+            )
+            const markers = yield* flagged(sessionID)
+            yield* Effect.forEach(markers.keys(), (id) => ctx.storage.remove(`notice/${sessionID}/${id}`), {
               discard: true,
             })
             return
@@ -274,7 +279,9 @@ export const Plugin = define({
           if (next === state.visible) return
           state.visible = next
           yield* ctx.tool.reload()
-        }),
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failed to process a board event", { type: event.type, cause })),
+        ),
       ),
       Effect.ignore,
       Effect.forkScoped({ startImmediately: true }),

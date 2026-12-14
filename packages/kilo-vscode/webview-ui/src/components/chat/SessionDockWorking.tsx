@@ -16,7 +16,7 @@
  * The board button follows the stack: what the agents say sits next to who works. The board belongs to the session,
  * so the button stays in the same place when the agents are cleared or the view reloads.
  */
-import { type Component, type ComponentProps, type JSX, createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { type Component, type ComponentProps, type JSX, createEffect, createSignal, onCleanup, Show } from "solid-js"
 import { WorkingIndicator } from "../shared/WorkingIndicator"
 import { showsWorking } from "../shared/working-indicator-utils"
 import { useTodoSource } from "../../v2/todo"
@@ -24,7 +24,7 @@ import { useViewActive } from "../../v2/view-active"
 import type { BackgroundJobs } from "../../v2/background-jobs"
 import type { GoalSource } from "../../v2/goal"
 import { AgentStack, useAgentStack } from "./AgentStack"
-import { linkedAgents } from "./linked-agents"
+import { dockWorkers } from "./linked-agents"
 import { SwarmBoardButton, useSwarmBoard } from "./SwarmBoard"
 import { stackFit, stackPlace, stackWidth } from "./background-agents"
 import { TodoChip, useTodoDock } from "./todo/TodoChip"
@@ -53,18 +53,17 @@ type SessionDockProps = ComponentProps<typeof WorkingIndicator> & {
 export const SessionDock: Component<SessionDockProps> = (props) => {
   const session = () => props.session
   // Linked workers stay available for navigation and PR progress even when their sessions go idle.
-  const linked = linkedAgents()
-  const workers = createMemo(() => linked?.agents(session()) ?? [])
+  const workers = dockWorkers(session)
   const open = (id: string, title?: string) => props.onOpenSession?.(id, title)
   const stack = useAgentStack({
     session,
-    agents: () => [...props.jobs.agents(), ...workers()],
+    agents: () => [...props.jobs.agents(), ...workers],
     open,
     // Without a job, cancel stops the session itself, which is how a linked agent stops.
     stop: props.jobs.cancel,
     dismiss: props.jobs.dismiss,
   })
-  const board = useSwarmBoard({ session, open, hasWorkers: () => workers().length > 0 })
+  const board = useSwarmBoard({ session, open, hasWorkers: () => workers.length > 0 })
   const todo = useTodoDock(useTodoSource(session))
   const working = () => showsWorking(props.status, props.submitting, props.blocked, props.goal.active())
   const actions = () => !working() && !props.blocked && (props.hasActions ?? false)

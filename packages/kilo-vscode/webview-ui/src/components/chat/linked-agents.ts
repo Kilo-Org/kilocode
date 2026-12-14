@@ -3,7 +3,8 @@
 // provides them; elsewhere the stack shows subagent jobs alone.
 import type { BackgroundAgent } from "./background-agents"
 import type { Data } from "@opencode/client/solid"
-import type { JSX } from "solid-js"
+import { createComputed, type Accessor, type JSX } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 
 export interface StackAgent extends BackgroundAgent {
   /** Managed workers stay in the epic even after their current assignment ends. */
@@ -35,4 +36,13 @@ export function provideLinkedAgents(value: LinkedAgents) {
 
 export function linkedAgents(): LinkedAgents | undefined {
   return linked
+}
+
+/** Project and PR pushes rebuild the worker objects. Keep the dock's keyed rows and their keyboard focus. */
+export function dockWorkers(session: Accessor<string | undefined>) {
+  const source = linkedAgents()
+  if (!source) return []
+  const [workers, setWorkers] = createStore<StackAgent[]>([])
+  createComputed(() => setWorkers(reconcile(source.agents(session()), { key: "id" })))
+  return workers
 }

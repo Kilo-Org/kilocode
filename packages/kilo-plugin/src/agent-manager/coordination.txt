@@ -14,6 +14,7 @@ If you're the assigned worker, finish in your own worktree. Keep requests to pub
 ## Coordinate
 
 - After delegation, the shared scratchpad can hold plans and contracts outside the repository until the parent is deleted. Its `AGENTS.md` loads for the whole group. Skills in `skills/<name>/SKILL.md` or `skills/<name>.md` are listed for peers to read on demand.
+- Use only your group's scratchpad. The `write`, `edit` and `patch` tools check scratchpad ownership, but shell commands are not sandboxed by that check.
 - Use the Swarm board for findings or blockers that affect peers. Posts do not wake idle agents. Use `agent_manager` with `action: "prompt"` for follow-up work in a managed worktree.
 - Continue independent work, then end your response. Agent Manager sends batched background results for completion, blockers and actionable PR changes. Do not poll, watch CI or schedule duplicate checks. Workers finish with a brief result, not a second message to you.
 - Handle routine fixes quietly. Don't echo assignments, tool calls or automatic updates. When waiting, one sentence is enough. Give one consolidated report at the delivery goal.

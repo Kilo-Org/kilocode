@@ -188,6 +188,24 @@ describe("WorktreeStateManager", () => {
       expect(reopened.getFreed()).toMatchObject([{ id: "api", parentSessionId: "lead", prNumber: 9, prState: "merged" }])
     })
 
+    it("ignores malformed freed children without losing the parent or its other children", async () => {
+      const createdAt = new Date().toISOString()
+      fs.writeFileSync(
+        path.join(root, ".kilo2", "agent-manager.json"),
+        JSON.stringify({
+          sessions: { parent: { worktreeId: null, createdAt } },
+          freed: {
+            bad: null,
+            other: { parentSessionId: 123 },
+            child: { parentSessionId: "parent", branch: "topic", createdAt, freedAt: createdAt },
+          },
+        }),
+      )
+      expect((await manager.load()).status).toBe("loaded")
+      expect(manager.getSession("parent")).toBeDefined()
+      expect(manager.getFreed().map((entry) => entry.id)).toEqual(["child"])
+    })
+
     it("drops obsolete session prefs while loading state", async () => {
       const file = path.join(root, ".kilo2", "agent-manager.json")
       fs.writeFileSync(

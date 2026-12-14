@@ -2,7 +2,6 @@
 import type { AgentManagerConnection } from "../connection"
 import type { ProjectContexts } from "../project/contexts"
 import type { PRStatusBridge } from "../pr-status-bridge"
-import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { ownedLink } from "./links"
 import type { Children } from "./release"
 import { AgentUpdates, type Child } from "./updates"
@@ -17,7 +16,7 @@ interface Source {
 
 export function createUpdates(p: Source): AgentUpdates {
   return new AgentUpdates({
-    children: () => [...p.contexts.values()].flatMap((ctx) => linkedChildren(ctx.peekState())),
+    inventory: () => inventory(p.contexts),
     prs: () => p.prBridge.snapshot(),
     refresh: (id) => p.prBridge.poller.refreshChild(id),
     client: () => p.connection.client(),
@@ -27,24 +26,34 @@ export function createUpdates(p: Source): AgentUpdates {
   })
 }
 
-export function linkedChildren(state: WorktreeStateManager | undefined): Child[] {
-  if (!state) return []
-  const children = state.getSessions().flatMap((session): Child[] => {
-    const link = ownedLink(state, session)
-    if (!link) return []
-    return [
-      {
+function inventory(contexts: ProjectContexts) {
+  const children: Child[] = []
+  const retained = new Set<string>()
+  for (const ctx of contexts.values()) {
+    const state = ctx.peekState()
+    if (!state) continue
+    // Closing a tab can temporarily hide the link without removing the worker's checkout.
+    for (const wt of state.getWorktrees()) {
+      if (!wt.ownerSessionId) continue
+      retained.add(wt.ownerSessionId)
+      const session = state.getSession(wt.ownerSessionId)
+      if (!session?.parentSessionId) continue
+      retained.add(session.parentSessionId)
+      if (session.worktreeId !== wt.id || !ownedLink(state, session)) continue
+      children.push({
         sessionId: session.id,
-        parentSessionId: link.parent.id,
-        worktreeId: link.worktree.id,
-        name: link.worktree.label ?? link.worktree.branch,
-      },
-    ]
-  })
-  // A merge notification is delivered after cleanup, when only the freed record remains.
-  for (const child of state.getFreed()) {
-    if (!state.getSession(child.parentSessionId)) continue
-    children.push({ sessionId: child.id, parentSessionId: child.parentSessionId, name: child.label ?? child.branch })
+        parentSessionId: session.parentSessionId,
+        worktreeId: wt.id,
+        name: wt.label ?? wt.branch,
+      })
+    }
+    // A merge notification is delivered after cleanup, when only the freed record remains.
+    for (const child of state.getFreed()) {
+      retained.add(child.id)
+      retained.add(child.parentSessionId)
+      if (!state.getSession(child.parentSessionId)) continue
+      children.push({ sessionId: child.id, parentSessionId: child.parentSessionId, name: child.label ?? child.branch })
+    }
   }
-  return children
+  return { children, retained }
 }

@@ -13,19 +13,11 @@ export interface ToolDepsSource extends ProviderHostsSource {
   getWorktreeManager(): WorktreeManager | undefined
   syncWorktrees(): Promise<void>
   readonly toolRequests: Set<string>
-  /** While above zero, new worktrees set up in the background instead of taking the selection. */
-  quietSetup: number
   readonly updates?: { delegated(sessionId: string): void }
 }
 
-/** The user stays with the session that started them: new worktrees set up in the background, under it in the sidebar. */
-export async function startTool(p: ToolDepsSource, req: ToolRequest): Promise<void> {
-  p.quietSetup++
-  try {
-    await startFromTool(toolDeps(p), req)
-  } finally {
-    p.quietSetup--
-  }
+export function startTool(p: ToolDepsSource, req: ToolRequest): Promise<void> {
+  return startFromTool(toolDeps(p), req)
 }
 
 function toolDeps(p: ToolDepsSource): ToolDeps {

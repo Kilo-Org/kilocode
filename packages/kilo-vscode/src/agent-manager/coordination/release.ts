@@ -6,10 +6,10 @@ import type { GitOps } from "../GitOps"
 import type { ProjectContext } from "../project/context"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectScope } from "../project/scope"
-import { promoteLifecycleSession, teardownWorktree, type LifecycleHost } from "../provider-lifecycle"
+import { promoteLifecycleSession, teardownWorktree, type LifecycleHost, type Teardown } from "../provider-lifecycle"
 import type { PRStatus } from "../types"
 import type { Worktree } from "../WorktreeStateManager"
-import { isDeletingSession } from "./cascade"
+import { cascade, isDeletingSession, withDeleting } from "./cascade"
 import { ownedLink } from "./links"
 
 export interface ChildSource {
@@ -19,8 +19,6 @@ export interface ChildSource {
   readonly gitOps: Pick<GitOps, "unsaved">
   readonly prBridge: { snapshot(): Map<string, PRStatus> }
   readonly panel: { readonly visible: boolean } | undefined
-  /** While above zero, new worktrees set up in the background instead of taking the selection. */
-  quietSetup: number
   syncWorktrees(): Promise<void>
   pushState(ctx?: ProjectContext): void
 }
@@ -57,16 +55,18 @@ async function free(p: ChildSource, input: { sessionId: string; caller?: string;
   const worktree = found.worktree
   // A child started in an existing worktree, such as the user's or its parent's, works there as a guest.
   if (!worktree) return "it works in a worktree Agent Manager did not create for it"
-  if (!input.caller && focused(p, found.ctx, worktree)) return "the user has it open; it is freed once they leave it"
+  const keepOpen = () => {
+    if (!input.caller && focused(p, found.ctx, worktree)) return "the user has it open; it is freed once they leave it"
+  }
+  const open = keepOpen()
+  if (open) return open
   // Forcing stops an agent that still works, and discards what only its worktree holds.
-  const opts = input.force
-    ? { free: true, check: async () => undefined, interrupt: input.sessionId }
-    : { free: true, check: (wt: Worktree) => unsaved(p, wt.path, merged(p, wt)) }
-  const kept = await p.projectScope.run(found.ctx, () =>
-    teardownWorktree(found.ctx, p.lifecycleHost, worktree.id, opts),
-  )
-  if (!kept) await p.syncWorktrees()
-  return kept
+  return release(p, found.ctx, worktree, {
+    free: true,
+    keepOpen,
+    interrupt: input.force ? input.sessionId : undefined,
+    check: input.force ? undefined : (wt) => unsaved(p, wt),
+  })
 }
 
 async function stop(p: ChildSource, input: { sessionId: string; caller: string }): Promise<boolean | string> {
@@ -82,17 +82,20 @@ async function stop(p: ChildSource, input: { sessionId: string; caller: string }
   const worktree = found.worktree
   // A child in a worktree it does not own stops the usual way; that worktree stays.
   if (!worktree) return false
-  const opts = { check: (wt: Worktree) => unsaved(p, wt.path, merged(p, wt)), interrupt: input.sessionId }
-  const kept = await p.projectScope.run(found.ctx, () =>
-    teardownWorktree(found.ctx, p.lifecycleHost, worktree.id, opts),
-  )
-  if (kept) return kept
-  await p.syncWorktrees()
-  return true
+  const kept = await release(p, found.ctx, worktree, { check: (wt) => unsaved(p, wt), interrupt: input.sessionId })
+  return kept ?? true
 }
 
-function merged(p: ChildSource, worktree: Worktree): boolean {
-  return (p.prBridge.snapshot().get(worktree.id)?.state ?? worktree.prState) === "merged"
+async function release(p: ChildSource, ctx: ProjectContext, worktree: Worktree, opts: Teardown) {
+  const state = ctx.peekState()
+  if (!state) return "its project is no longer available"
+  const targets = cascade(state, worktree.id)
+  if (targets.descendants.length) return "release its child worktrees first"
+  const kept = await withDeleting(targets.sessions, [worktree], () =>
+    p.projectScope.run(ctx, () => teardownWorktree(ctx, p.lifecycleHost, worktree.id, opts)),
+  )
+  if (!kept) await p.syncWorktrees()
+  return kept
 }
 
 async function reopen(p: ChildSource, input: { sessionId: string; caller: string }) {
@@ -103,22 +106,17 @@ async function reopen(p: ChildSource, input: { sessionId: string; caller: string
   if (isDeletingSession(input.caller) || isDeletingSession(input.sessionId))
     return "its parent session is being deleted"
   const ctx = found.ctx
-  p.quietSetup++
-  try {
-    const created = await p.projectScope.run(ctx, () => promoteLifecycleSession(ctx, p.lifecycleHost, input.sessionId))
-    if (!created) return "Agent Manager could not create its worktree"
-    if (isDeletingSession(input.caller) || !ctx.peekState()?.getSession(input.caller)) {
-      await p.projectScope.run(ctx, () =>
-        teardownWorktree(ctx, p.lifecycleHost, created.worktree.id, { interrupt: input.sessionId }),
-      )
-      await p.syncWorktrees()
-      return "its parent session was deleted"
-    }
+  const created = await p.projectScope.run(ctx, () => promoteLifecycleSession(ctx, p.lifecycleHost, input.sessionId))
+  if (!created) return "Agent Manager could not create its worktree"
+  if (isDeletingSession(input.caller) || !ctx.peekState()?.getSession(input.caller)) {
+    await p.projectScope.run(ctx, () =>
+      teardownWorktree(ctx, p.lifecycleHost, created.worktree.id, { interrupt: input.sessionId }),
+    )
     await p.syncWorktrees()
-    return { worktreeId: created.worktree.id, branch: created.result.branch }
-  } finally {
-    p.quietSetup--
+    return "its parent session was deleted"
   }
+  await p.syncWorktrees()
+  return { worktreeId: created.worktree.id, branch: created.result.branch }
 }
 
 /** The project of a session, with its filing and worktree, or its record as a freed child. */
@@ -145,11 +143,12 @@ function focused(p: ChildSource, ctx: ProjectContext, worktree: Worktree): boole
   return target?.kind === "session" && state?.getSession(target.sessionId)?.worktreeId === worktree.id
 }
 
-/** Work that exists only in the worktree. A merged pull request carried its commits even when its branch is gone. */
-async function unsaved(p: ChildSource, path: string, merged: boolean): Promise<string | undefined> {
-  const work = await p.gitOps.unsaved(path).catch(() => undefined)
+/** A saved badge alone cannot establish which commits the merge included. */
+export async function unsaved(p: Pick<ChildSource, "gitOps" | "prBridge">, wt: Worktree): Promise<string | undefined> {
+  const pr = p.prBridge.snapshot().get(wt.id)
+  const work = await p.gitOps.unsaved(wt.path, pr?.state === "merged" ? pr.headRefOid : undefined).catch(() => undefined)
   if (!work) return "Agent Manager could not check it for uncommitted work"
-  const commits = merged ? 0 : work.commits
+  const commits = work.commits
   const parts = [
     ...(work.files > 0 ? [`${work.files} uncommitted ${work.files === 1 ? "file" : "files"}`] : []),
     ...(commits > 0 ? [`${commits} ${commits === 1 ? "commit" : "commits"} that were never pushed`] : []),

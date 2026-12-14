@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import path from "node:path"
 import type { SessionMessageInfo } from "@opencode/client"
 import { mergeBoard, usesBoard, type SwarmBoard } from "../webview-ui/src/components/chat/swarm-board"
 
@@ -13,6 +14,13 @@ const message = (id: string, timestamp: number) => ({
 
 const board = (input: Partial<SwarmBoard>): SwarmBoard =>
   ({ ownerSessionID: "root", revision: 1, messages: [], hasMore: false, ...input }) as SwarmBoard
+
+it("recovers a cold board RPC when the cached worktree becomes active", () => {
+  // Isolate the browser Solid runtime and webview context mocks from the other extension tests.
+  const fixture = path.join(import.meta.dir, "fixtures/swarm-board-status.ts")
+  const child = Bun.spawnSync([process.execPath, "--conditions=browser", fixture], { stdout: "pipe", stderr: "pipe" })
+  expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
+})
 
 describe("mergeBoard", () => {
   it("replaces the board with the newest page", () => {

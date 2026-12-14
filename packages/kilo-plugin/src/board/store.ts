@@ -570,18 +570,25 @@ function workers(runtime: Runtime, owner: Member, after?: string): Effect.Effect
   })
 }
 
-/** Releasing a worker never removes history. Only deleting the indexed epic owner does. */
+/** Explicit scratchpad cleanup can run for a live session. It must leave ordinary boards alone. */
 export const removeEpic = Effect.fn("BoardStore.removeEpic")(function* (storage: StorageDomain, root: string) {
+  const index = yield* storage.scan({ prefix: `board/${root}/worker/`, limit: 1 })
+  if (index.entries.length) yield* remove(storage, root)
+})
+
+/** Delete only the session's own keys. A worker's shared history belongs to its root. */
+export const remove = Effect.fn("BoardStore.remove")(function* (storage: StorageDomain, root: string) {
   const prefix = `board/${root}/`
-  const index = yield* storage.scan({ prefix: `${prefix}worker/`, limit: 1 })
-  if (!index.entries.length) return
-  yield* locked(root, Effect.gen(function* () {
-    while (true) {
-      const page = yield* storage.scan({ prefix, limit: 1000 })
-      yield* Effect.forEach(page.entries, (entry) => storage.remove(entry.key), { discard: true })
-      if (!page.next) return
-    }
-  }))
+  yield* locked(
+    root,
+    Effect.gen(function* () {
+      while (true) {
+        const page = yield* storage.scan({ prefix, limit: 1000 })
+        yield* Effect.forEach(page.entries, (entry) => storage.remove(entry.key), { discard: true })
+        if (!page.next) return
+      }
+    }),
+  )
 })
 
 /** Native descendants stay in their parent's directory. Only an epic can span worktrees. */

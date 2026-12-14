@@ -1,12 +1,14 @@
-import { lstatSync, watch, type FSWatcher } from "node:fs"
-import { readdir } from "node:fs/promises"
+import { lstatSync, realpathSync, watch, type FSWatcher } from "node:fs"
+import { opendir } from "node:fs/promises"
 import path from "node:path"
-import { isInsideWorktree, plansDir, resolveDocumentPath } from "../../documents/document-reader"
+import { isInsideWorktree, plansDir } from "../../documents/document-reader"
 import type { ScratchpadMessage, ScratchpadRequest } from "../../shared/agent-documents"
 import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { rootSession } from "./root-session"
 
 const baseDir = () => path.join(path.dirname(plansDir()), "scratchpads")
+const MAX_ENTRIES = 512
+const MAX_DEPTH = 8
 
 /** Only the host chooses the directory, using the same isolated server profile as plan links. */
 export function scratchpadDirectory(state: WorktreeStateManager | undefined, sessionId: string) {
@@ -26,22 +28,45 @@ export function scratchpadDirectory(state: WorktreeStateManager | undefined, ses
 
 /** Absolute links normally open directly in the editor. Scratchpad links must belong to this session. */
 export function editorPath(state: WorktreeStateManager | undefined, sessionId: string, file: string) {
-  if (!isInsideWorktree(baseDir(), path.resolve(file))) return file
+  // Do not probe a UNC path to classify it.
+  if (file.startsWith("\\\\") || file.startsWith("//")) return
+  const base = baseDir()
+  const direct = isInsideWorktree(base, path.resolve(file))
+  const root = real(base)
+  const target = root && real(file)
+  if (!root || !target) return direct ? undefined : file
+  if (!direct && !isInsideWorktree(root, target)) return file
   const dir = scratchpadDirectory(state, sessionId)
-  if (!dir) return
-  const target = resolveDocumentPath(dir, file, { quiet: true })
-  if (!("error" in target)) return target.resolved
+  if (!dir || !isInsideWorktree(path.join(root, path.basename(dir)), target)) return
+  if (lstatSync(target, { throwIfNoEntry: false })?.isFile()) return target
+}
+
+function real(file: string) {
+  try {
+    return realpathSync.native(file)
+  } catch {
+    return undefined
+  }
 }
 
 const priority = (file: string) => (file === "AGENTS.md" ? 0 : file === "plan.md" ? 1 : 2)
 
-async function filesIn(directory: string, prefix = ""): Promise<string[]> {
-  const entries = await readdir(path.join(directory, prefix), { withFileTypes: true })
+// Visit shallow notes first and count every entry, including directories with no files.
+async function filesIn(directory: string, current: () => boolean): Promise<string[]> {
+  const pending = [{ prefix: "", depth: 0 }]
   const files: string[] = []
-  for (const entry of entries) {
-    const name = prefix + entry.name
-    if (entry.isFile()) files.push(name)
-    if (entry.isDirectory()) files.push(...(await filesIn(directory, name + "/")))
+  let count = 0
+  for (const folder of pending) {
+    if (!current()) break
+    const entries = await opendir(path.join(directory, folder.prefix))
+    for await (const entry of entries) {
+      const name = folder.prefix + entry.name
+      if (entry.isFile()) files.push(name)
+      if (entry.isDirectory() && folder.depth < MAX_DEPTH) {
+        pending.push({ prefix: name + "/", depth: folder.depth + 1 })
+      }
+      if (++count >= MAX_ENTRIES || !current()) return files
+    }
   }
   return files
 }
@@ -80,7 +105,7 @@ export class ScratchpadDocuments {
 
     const refresh = async (changed?: string[]) => {
       const revision = ++this.revision
-      const files = await filesIn(directory).catch((error) => {
+      const files = await filesIn(directory, () => revision === this.revision).catch((error) => {
         this.log(error)
         return []
       })
@@ -94,10 +119,11 @@ export class ScratchpadDocuments {
       const pending = new Set<string>()
       try {
         this.watcher = watch(directory, { recursive: true }, (_, name) => {
-          if (name) pending.add(name.split(path.sep).join("/"))
+          if (name && pending.size < MAX_ENTRIES) pending.add(name.split(path.sep).join("/"))
           clearTimeout(this.timer)
           this.timer = setTimeout(() => {
-            void refresh([...pending])
+            // An empty change list refreshes all open tabs if the batch overflowed.
+            void refresh(pending.size === MAX_ENTRIES ? [] : [...pending])
             pending.clear()
           }, 100)
         }).on("error", this.log)

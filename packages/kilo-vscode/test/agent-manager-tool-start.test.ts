@@ -4,6 +4,7 @@ import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import { SessionID } from "@opencode/schema/session-id"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { parseToolRequest, startFromTool, type ToolDeps, type ToolRequest } from "../src/agent-manager/tool-start"
+import { withDeleting } from "../src/agent-manager/coordination/cascade"
 import type { CreateWorktreeResult } from "../src/agent-manager/WorktreeManager"
 import { handleToolEvent } from "../src/agent-manager/tool-project"
 import { createSessionInWorktree } from "../src/agent-manager/provider-session"
@@ -40,6 +41,10 @@ function session(id: string): SessionInfo {
 
 function result(path: string): CreateWorktreeResult {
   return { path, branch: "kilo/test", parentBranch: "main", startPointSource: "fallback" } as CreateWorktreeResult
+}
+
+function assignment(from: string, body: string) {
+  return expect.stringMatching(new RegExp(`assignment from ${RegExp.escape(from)}\\].*\\n\\n${RegExp.escape(body)}$`, "s"))
 }
 
 function deps(overrides: Partial<ToolDeps> = {}): ToolDeps {
@@ -166,7 +171,7 @@ describe("agent manager tool start", () => {
         for (const text of ["First", "Second"]) {
           expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
             sessionID: mode === "local" ? "ses-local" : "ses-wt",
-            text: source ? expect.stringContaining(`assignment from ${source}`) : text,
+            text: source ? assignment(source, text) : text,
             ...(source && { description: text }),
           }))
         }
@@ -209,6 +214,7 @@ describe("agent manager tool start", () => {
       await done.promise
       expect(client.session.synthetic).toHaveBeenCalledWith(expect.objectContaining({
         sessionID: mode === "local" ? "ses-local" : "ses-wt",
+        text: assignment("ses_caller", "Initial delivery"),
         description: "Initial delivery",
         metadata: expect.objectContaining({ sourceSessionID: "ses_caller" }),
       }))
@@ -332,6 +338,56 @@ describe("agent manager tool start", () => {
       expect.objectContaining({ type: "error", message: expect.stringContaining("wt-foreign") }),
     )
   })
+
+  it.each(["removed parent", "deleting parent", "removed worktree", "deleting worktree"])(
+    "discards a local session created while its filing becomes invalid (%s)",
+    async (reason) => {
+      const parent = { id: "ses-parent", worktreeId: null }
+      const wt = { id: "wt-target", path: "/repo/target", branch: "target", parentBranch: "main", createdAt: "now" }
+      const sessions = new Map([[parent.id, parent]])
+      const worktrees = new Map([[wt.id, wt]])
+      const state = {
+        getSession: (id: string) => sessions.get(id),
+        getWorktree: (id: string) => worktrees.get(id),
+        addSession: mock(() => {}),
+      }
+      const creating = Promise.withResolvers<void>()
+      const created = Promise.withResolvers<SessionInfo>()
+      const client = {
+        session: {
+          create: mock(() => {
+            creating.resolve()
+            return created.promise
+          }),
+          remove: mock(async () => undefined),
+          synthetic: mock(async () => undefined),
+        },
+      }
+      const host = deps({ getClient: () => client as never, getState: () => state as never })
+      const pending = startFromTool(host, {
+        requestID: "am-guest",
+        sessionID: parent.id,
+        mode: "local",
+        worktreeID: reason.endsWith("worktree") ? wt.id : undefined,
+        tasks: [{ prompt: "Fix" }, { prompt: "Check" }],
+      })
+      await creating.promise
+      if (reason === "removed parent") sessions.delete(parent.id)
+      if (reason === "removed worktree") worktrees.delete(wt.id)
+      await withDeleting(reason === "deleting parent" ? [parent.id] : [], reason === "deleting worktree" ? [wt] : [], () => {
+        created.resolve(session("ses-new"))
+        return pending
+      })
+      expect(client.session.create).toHaveBeenCalledTimes(1)
+      expect(client.session.remove).toHaveBeenCalledWith({ sessionID: "ses-new" })
+      expect(state.addSession).not.toHaveBeenCalled()
+      expect(host.registerWorktreeSession).not.toHaveBeenCalled()
+      expect(host.post).not.toHaveBeenCalledWith(expect.objectContaining({ type: "agentManager.sessionAdded" }))
+      expect(host.cleanupWorktree).not.toHaveBeenCalled()
+      expect(client.session.synthetic).not.toHaveBeenCalled()
+      expect(host.error).toHaveBeenCalled()
+    },
+  )
 
   it("parses tool start events defensively", () => {
     const parsed = parseToolRequest({
@@ -492,7 +548,7 @@ describe("agent manager tool start", () => {
     expect(c.notifyReady).toHaveBeenCalled()
     expect(client.session.synthetic).toHaveBeenCalledWith({
       sessionID: "ses-wt",
-      text: expect.stringContaining("assignment from ses-parent"),
+      text: assignment("ses-parent", "Fix"),
       metadata: {
         source: "agent-manager",
         "kilo.epicMessages": [{ from: "ses-parent", to: "ses-wt", toLabel: "one two 3", body: "Fix", event: false }],
@@ -538,6 +594,7 @@ describe("agent manager tool start", () => {
     expect(metadata[1]).toEqual({ ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_guest" })
     expect(metadata[2]).not.toHaveProperty(KiloAgentManagerRpc.SWARM_METADATA_KEY)
     expect(client.session.create).toHaveBeenCalledWith(expect.objectContaining({ metadata: shared }))
+    expect(state.addSession).toHaveBeenLastCalledWith("ses-local", null, "ses_worker")
     expect(host.delegated).toHaveBeenCalledTimes(2)
 
     host.swarmWorktrees = false
@@ -881,7 +938,7 @@ function fakePanel(): PanelContext {
 }
 
 describe("agent manager provider tool routing", () => {
-  it("passes the tool model, variant, and agent through startToolRequest to session.create", async () => {
+  function fixture() {
     const create = mock(async () => session("ses-wt"))
     const client = {
       config: { get: mock(async () => ({})) },
@@ -927,6 +984,8 @@ describe("agent manager provider tool routing", () => {
       },
     }) as unknown as Host
     const panel = fakePanel()
+    const post = mock((_message: unknown) => {})
+    panel.postMessage = post
     const provider = new AgentManagerProvider(host, connection, {
       open: () => panel,
       restore: () => panel,
@@ -941,10 +1000,37 @@ describe("agent manager provider tool routing", () => {
     provider.runSetupScriptForWorktree = async () => undefined
     provider.getSetupScriptService = () => undefined
     provider.pushState = () => undefined
-    provider.postToWebview = () => undefined
     provider.registerWorktreeSession = () => undefined
-    provider.notifyWorktreeReady = () => undefined
+    return { provider, create, post }
+  }
 
+  it("keeps overlapping user setup messages in the foreground while a tool creates a worktree", async () => {
+    const { provider, post } = fixture()
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    provider.runSetupScriptForWorktree = async () => {
+      entered.resolve()
+      await resume.promise
+    }
+    const pending = provider.startToolRequest({ requestID: "am-tool", mode: "worktree", tasks: [{ prompt: "Fix" }] })
+    try {
+      await entered.promise
+      provider.notifyWorktreeReady("ses-user", result("/repo/user"), "wt-user")
+      provider.postToWebview({ type: "agentManager.worktreeSetup", status: "error", message: "user error" })
+      resume.resolve()
+      await pending
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "ses-user", background: undefined }))
+      expect(post).toHaveBeenCalledWith({ type: "agentManager.worktreeSetup", status: "error", message: "user error" })
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ worktreeId: "wt-1", status: "starting", background: true }))
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "ses-wt", status: "ready", background: true }))
+    } finally {
+      resume.resolve()
+      await provider.dispose()
+    }
+  })
+
+  it("passes the tool model, variant, and agent through startToolRequest to session.create", async () => {
+    const { provider, create } = fixture()
     try {
       await provider.startToolRequest({
         requestID: "am-provider",

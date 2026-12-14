@@ -1,0 +1,76 @@
+import { afterEach, expect, test } from "bun:test"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
+import { SessionID } from "@opencode/schema/session-id"
+import { Effect } from "effect"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { Scratchpad } from "../src/agent-manager/scratchpad"
+
+const dirs: string[] = []
+const owner = SessionID.make("ses_parent")
+
+function fixture() {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "scratchpad-"))
+  dirs.push(data)
+  const dir = Scratchpad.directory(data, owner)!
+  const lookup: Scratchpad.SessionLookup = (id) =>
+    Effect.succeed(id === owner ? { id } : { id, metadata: { [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: owner } })
+  return { data, dir, lookup }
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test.each(["scratchpads", "session"])("rejects a linked %s root for owners and delegated workers", async (level) => {
+  const input = fixture()
+  const link = level === "scratchpads" ? path.dirname(input.dir) : input.dir
+  const outside = path.join(input.data, "outside")
+  const target = level === "scratchpads" ? path.join(outside, owner) : outside
+  fs.mkdirSync(path.join(target, "skills"), { recursive: true })
+  fs.writeFileSync(path.join(target, "AGENTS.md"), "outside instructions")
+  fs.writeFileSync(path.join(target, "skills", "test.md"), "outside skill")
+  fs.mkdirSync(path.dirname(link), { recursive: true })
+  fs.symlinkSync(outside, link, "junction")
+
+  for (const sessionID of [owner, SessionID.make("ses_worker")]) {
+    expect(await Effect.runPromise(Scratchpad.resolve({ ...input, sessionID }))).toBeUndefined()
+  }
+  expect(Scratchpad.ensure(input.dir)).toBe(false)
+  expect(Scratchpad.readAgentsFile(input.dir)).toBeUndefined()
+  expect(Scratchpad.discoverSkills(input.dir)).toEqual([])
+  expect(Scratchpad.remove(input.data, owner)).toBe(false)
+  expect(fs.readFileSync(path.join(target, "AGENTS.md"), "utf8")).toBe("outside instructions")
+})
+
+test("reads only the first 32 KiB of AGENTS.md without splitting UTF-8 characters", async () => {
+  const input = fixture()
+  await Effect.runPromise(Scratchpad.ensureForStart({ ...input, sessionID: SessionID.make("ses_worker") }))
+  const file = path.join(input.dir, "AGENTS.md")
+  const prefix = "a".repeat(32 * 1024 - 1)
+  fs.writeFileSync(file, `${prefix}€tail`)
+  const text = Scratchpad.readAgentsFile(input.dir)
+  expect(text).toContain(`${prefix}\n\n[Truncated at 32 KiB`)
+  expect(text).not.toContain("tail")
+  fs.writeFileSync(file, `${" ".repeat(32 * 1024)}hidden after leading whitespace`)
+  expect(Scratchpad.readAgentsFile(input.dir)).toBeUndefined()
+  expect(Scratchpad.remove(input.data, owner)).toBe(true)
+})
+
+test("indexes skill prefixes and bounds both frontmatter and body summaries", () => {
+  const skills = path.join(fixture().dir, "skills")
+  fs.mkdirSync(path.join(skills, "check"), { recursive: true })
+  fs.writeFileSync(
+    path.join(skills, "check", "SKILL.md"),
+    `---\nname: ${"n".repeat(100)}\ndescription: ${"d".repeat(500)}\n---\nBody`,
+  )
+  fs.writeFileSync(path.join(skills, "flat.md"), "f".repeat(500))
+  fs.writeFileSync(path.join(skills, "large.md"), `${"# heading\n".repeat(5000)}hidden summary`)
+  const index = Scratchpad.discoverSkills(path.dirname(skills))
+  expect(index).toMatchObject([
+    { name: `${"n".repeat(63)}…`, description: `${"d".repeat(199)}…` },
+    { name: "flat", description: `${"f".repeat(199)}…` },
+    { name: "large", description: "Epic-specific skill." },
+  ])
+})

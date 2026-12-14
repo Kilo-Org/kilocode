@@ -289,7 +289,6 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  /** Pin or unpin a worktree. Multi-version siblings follow so the group stays together. */
   /** Record that Agent Manager created the worktree for this child session. */
   ownWorktree(id: string, sessionId: string): void {
     const wt = this.worktrees.get(id)
@@ -298,6 +297,7 @@ export class WorktreeStateManager {
     void this.save()
   }
 
+  /** Pin or unpin a worktree. Multi-version siblings follow so the group stays together. */
   setWorktreePinned(id: string, pinned: boolean): void {
     const wt = this.worktrees.get(id)
     if (!wt) return
@@ -853,7 +853,7 @@ export class WorktreeStateManager {
     this.loadWorktrees(data.worktrees)
     const pruned = this.loadSessions(data.sessions)
     // A freed child shows under its parent only, so it goes with the parent.
-    const freed = Object.entries(data.freed ?? {}).filter(([, child]) => this.sessions.has(child.parentSessionId))
+    const freed = Object.entries(data.freed ?? {}).filter(([, child]) => this.sessions.has(child?.parentSessionId))
     this.freed = new Map(freed)
     this.restoreClosed(data.closedSessions)
     for (const [id, sec] of Object.entries(data.sections ?? {})) {

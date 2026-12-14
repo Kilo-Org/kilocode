@@ -52,15 +52,15 @@ import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
 import { worktreeDropReference } from "./worktree-references"
 import { beginPromptMentionDrop, endPromptMentionDrop } from "../src/utils/prompt-mention-drop"
-import { useBridge } from "./v2/vscode"
 import { childTitle, families, freedRow, worktreePR } from "./coordination/children"
-import { useExpanded } from "./coordination/state"
+import type { createExpanded } from "./coordination/state"
 import { ChildRows, ChildSummary, type SidebarChild } from "./coordination/ChildRows"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 interface Props {
   project: AgentProjectSnapshot
+  expanded: ReturnType<typeof createExpanded>
   state?: AgentManagerStateMessage
   store: ProjectStore
   deletion: WorktreeDelete
@@ -158,7 +158,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const family = createMemo(() => families(store.managedSessions(), store.worktrees(), store.freed(), store.pending()))
   const pending = createMemo(() => store.pending().filter((item) => !item.parentSessionId))
   const worktrees = () => store.worktrees().filter((wt) => !family().grouped.has(wt.id))
-  const expanded = useExpanded(useBridge())
+  const expanded = props.expanded
   const worktreeIds = createMemo(() => new Set(worktrees().map((wt) => wt.id)))
   const order = () => store.worktreeOrder()
   const completion = createWorktreeCompletion(

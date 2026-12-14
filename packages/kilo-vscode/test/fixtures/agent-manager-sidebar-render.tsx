@@ -6,6 +6,7 @@ import type { WorktreeDelete } from "../../webview-ui/agent-manager/worktree-del
 const window = new Window({ url: "http://localhost" })
 const posted: Array<Record<string, unknown>> = []
 const errors: unknown[] = []
+let saved = { childrenExpanded: ["p:deleted", "p:local", "cold:parent", "removed:local"], other: "keep" }
 window.addEventListener("error", (event) => errors.push(event.error))
 Object.assign(globalThis, {
   window,
@@ -30,8 +31,8 @@ Object.assign(globalThis, {
   cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
   acquireVsCodeApi: () => ({
     postMessage: (msg: Record<string, unknown>) => posted.push(msg),
-    getState: () => undefined,
-    setState: () => undefined,
+    getState: () => saved,
+    setState: (value: typeof saved) => (saved = value),
   }),
 })
 
@@ -47,6 +48,7 @@ const { LanguageProvider, useLanguage } = await import("../../webview-ui/src/con
 const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
 const { ProjectList } = await import("../../webview-ui/agent-manager/ProjectList")
 const { AgentStack, useAgentStack } = await import("../../webview-ui/src/components/chat/AgentStack")
+const { dockWorkers, provideLinkedAgents } = await import("../../webview-ui/src/components/chat/linked-agents")
 const { linkChildren } = await import("../../webview-ui/agent-manager/coordination/ChildDock")
 const { createModeRouter } = await import("../../webview-ui/agent-manager/mode-router")
 const { createProjectStore } = await import("../../webview-ui/agent-manager/project/store")
@@ -150,9 +152,11 @@ function Dock() {
   assert.equal(total(), 12)
   assert.equal(sumCost(usageTree("worker", worker, linked).members), 9)
   const job = { id: "job", description: "Local job", status: "running" as const, startedAt: 1, waiting: false }
+  provideLinkedAgents(linked)
+  const workers = dockWorkers(current)
   const stack = useAgentStack({
     session: current,
-    agents: () => [job, ...linked.agents(current())],
+    agents: () => [job, ...workers],
     open: (id) => actions.push(`open:${id}`),
     stop: noop,
     dismiss: (keys) => dismissAgents(current(), keys),
@@ -168,7 +172,7 @@ function Sidebar() {
   const { t } = useLanguage()
   return (
     <ProjectList
-      projects={[project]}
+      projects={[project, { ...project, id: "cold", active: false, expanded: false, initialized: false, pinned: false }]}
       store={() => store}
       states={{ p: state }}
       stats={{
@@ -281,6 +285,12 @@ assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "1/2")
 const trigger = find('[data-component="agent-stack"]')
 trigger.click()
 await window.happyDOM.waitUntilComplete()
+const main = find('[data-slot="agent-panel-main"]:has([title="Label child"])')
+main.focus()
+store.setPrStatuses({ child: { ...child, review: "approved" } })
+assert.ok(document.activeElement === main, "A PR refresh moved focus off the linked worker")
+find('.am-coord-pr:has([data-status="approved"])')
+store.setPrStatuses({ child })
 find('.am-coord-pr:has([data-status="changes"])').click()
 assert.equal(actions.at(-1), "pr:p:child")
 trigger.click()
@@ -338,6 +348,8 @@ store.setPrStatuses({ child })
 assert.equal(document.querySelector(".am-coord-child"), null)
 deletion.select("p", "parent")
 assert.equal(actions.at(-1), "select:solo")
+assert.deepEqual(saved.childrenExpanded, ["p:local", "cold:parent"])
+assert.equal(saved.other, "keep")
 assert.deepEqual(errors, [])
 unmount()
 await window.happyDOM.close()

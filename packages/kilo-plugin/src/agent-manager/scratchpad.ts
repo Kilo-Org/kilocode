@@ -16,6 +16,8 @@ const DIR = "scratchpads"
 const AGENTS_FILE = "AGENTS.md"
 const SKILLS_DIR = "skills"
 const MAX_AGENTS_BYTES = 32 * 1024
+const MAX_SKILL_BYTES = 8 * 1024
+const MAX_SKILL_ENTRIES = 256
 const MAX_SKILLS = 32
 const SAFE_ID = /^[A-Za-z0-9_-]+$/
 const MAX_ANCESTORS = 16
@@ -52,16 +54,24 @@ export function directory(data: string, id: string) {
   return path.join(data, DIR, id)
 }
 
+// A symlink at either level would make a different folder the trusted root for every relative check.
+function safeDirectory(dir: string, allowMissing = false) {
+  return [path.dirname(dir), dir].every(
+    (part) => fs.lstatSync(part, { throwIfNoEntry: false })?.isDirectory() ?? allowMissing,
+  )
+}
+
 /** Creates the scratchpad folder if it does not exist yet. */
 export function ensure(dir: string) {
-  if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return
-  fs.mkdirSync(dir, { recursive: true })
+  if (!safeDirectory(dir, true)) return false
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+  return true
 }
 
 /** Removes the scratchpad folder of one epic session. Returns true when a folder existed and was removed. */
 export function remove(data: string, id: string): boolean {
   const dir = directory(data, id)
-  if (!dir || !fs.existsSync(dir)) return false
+  if (!dir || !safeDirectory(dir)) return false
   fs.rmSync(dir, { recursive: true, force: true })
   return true
 }
@@ -82,12 +92,10 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
     seen.add(cursor)
     const info: SessionEntry | undefined = yield* input.lookup(cursor)
     const explicit = readMetadataId(info?.metadata)
-    if (explicit) return make(input.data, explicit, input.sessionID)
+    if (explicit) return make(input.data, explicit, input.sessionID, true)
 
-    const existing = directory(input.data, cursor)
-    if (existing && fs.statSync(existing, { throwIfNoEntry: false })?.isDirectory()) {
-      return make(input.data, cursor, input.sessionID)
-    }
+    const existing = make(input.data, cursor, input.sessionID)
+    if (existing) return existing
 
     cursor = info?.parentID
   }
@@ -103,25 +111,36 @@ export function instructions(resolved: Resolved) {
 /** Loads `<dir>/AGENTS.md` when present inside `dir`, capping size so one file cannot flood child contexts. */
 export function readAgentsFile(dir: string): string | undefined {
   const file = path.join(dir, AGENTS_FILE)
-  if (!isInsideReal(dir, file)) return undefined
-  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return undefined
-  const raw = fs.readFileSync(file, "utf8").trim()
-  if (!raw) return undefined
-  const body =
-    Buffer.byteLength(raw, "utf8") <= MAX_AGENTS_BYTES
-      ? raw
-      : `${Buffer.from(raw, "utf8").subarray(0, MAX_AGENTS_BYTES).toString("utf8").trimEnd()}\n\n[Truncated at 32 KiB — read ${file} directly if needed.]`
-  return `Instructions from: ${file}\n${body}`
+  if (!safeDirectory(dir) || !isInsideReal(dir, file)) return undefined
+  const prefix = readPrefix(file, MAX_AGENTS_BYTES)
+  if (!prefix?.text) return undefined
+  const notice = prefix.truncated ? `\n\n[Truncated at 32 KiB. Read ${file} directly if needed.]` : ""
+  return `Instructions from: ${file}\n${prefix.text}${notice}`
+}
+
+function readPrefix(file: string, limit: number) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  if (!stat?.isFile() || !stat.size) return
+  const buffer = Buffer.alloc(Math.min(limit, stat.size))
+  const fd = fs.openSync(file, "r")
+  try {
+    const size = fs.readSync(fd, buffer)
+    const truncated = size < stat.size
+    // Streaming decoding drops a partial UTF-8 character at the byte limit.
+    const text = new TextDecoder().decode(buffer.subarray(0, size), { stream: truncated }).trim()
+    return { text, truncated }
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 /** Scans `<dir>/skills/` for `<name>/SKILL.md` and flat `<name>.md` epic-only skills. */
 export function discoverSkills(dir: string): EpicSkill[] {
   const skillsRoot = path.join(dir, SKILLS_DIR)
-  if (!isInsideReal(dir, skillsRoot)) return []
+  if (!safeDirectory(dir) || !isInsideReal(dir, skillsRoot)) return []
   if (!fs.statSync(skillsRoot, { throwIfNoEntry: false })?.isDirectory()) return []
-  const entries = fs.readdirSync(skillsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
   const found: EpicSkill[] = []
-  for (const entry of entries) {
+  for (const entry of skillEntries(skillsRoot)) {
     if (found.length >= MAX_SKILLS) break
     const candidate = resolveSkillCandidate(dir, skillsRoot, entry)
     if (!candidate) continue
@@ -129,6 +148,21 @@ export function discoverSkills(dir: string): EpicSkill[] {
     if (parsed) found.push(parsed)
   }
   return found
+}
+
+function skillEntries(dir: string) {
+  const entries: fs.Dirent[] = []
+  const handle = fs.opendirSync(dir)
+  try {
+    while (entries.length < MAX_SKILL_ENTRIES) {
+      const entry = handle.readSync()
+      if (!entry) break
+      entries.push(entry)
+    }
+  } finally {
+    handle.closeSync()
+  }
+  return entries.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /** Renders discovered epic-only skills as a compact read-on-demand index. */
@@ -155,9 +189,10 @@ export const install = Effect.fn("Scratchpad.install")(function* (ctx: Context, 
         sessionID: event.sessionID,
       })
       if (!resolved) return
-      yield* Effect.sync(() => ensure(resolved.dir)).pipe(
+      const ready = yield* Effect.sync(() => ensure(resolved.dir)).pipe(
         Effect.catchCause((cause) => Effect.logWarning("failed to create epic scratchpad directory", { cause })),
       )
+      if (!ready) return
       event.system.push({ type: "text", text: instructions(resolved) })
       const extras = yield* Effect.sync(() => ({
         agents: readAgentsFile(resolved.dir),
@@ -174,7 +209,7 @@ export const install = Effect.fn("Scratchpad.install")(function* (ctx: Context, 
     }),
   )
 
-  // Only scope scratchpad writes. A coordinating agent can still edit its own checkout.
+  // Scope only structured file edits to scratchpads. A coordinating agent can still edit its own checkout.
   yield* ctx.tool.hook("execute.before", (event) => {
     if (!MUTATION_TOOLS.has(event.tool)) return Effect.void
     const targets = mutationTargets(event.tool, event.input, ctx.location.directory).filter((target) =>
@@ -221,9 +256,9 @@ export const ensureForStart = Effect.fn("Scratchpad.ensureForStart")(function* (
   )
 })
 
-function make(data: string, id: string, sessionID: SessionID): Resolved | undefined {
+function make(data: string, id: string, sessionID: SessionID, allowMissing = false): Resolved | undefined {
   const dir = directory(data, id)
-  if (!dir) return undefined
+  if (!dir || !safeDirectory(dir, allowMissing)) return undefined
   return { id, dir, owner: id === sessionID }
 }
 
@@ -235,6 +270,7 @@ function readMetadataId(metadata: Record<string, unknown> | undefined): string |
 
 function inScratchpads(baseRoot: string, target: string): boolean {
   if (FSUtil.contains(baseRoot, target)) return true
+  if (!fs.lstatSync(baseRoot, { throwIfNoEntry: false })?.isDirectory()) return false
   const existing = nearestExisting(target)
   return existing !== undefined && FSUtil.contains(real(baseRoot), real(existing))
 }
@@ -268,7 +304,7 @@ function resolveSkillCandidate(
 ): { file: string; fallbackName: string } | undefined {
   if (entry.isDirectory()) {
     const file = path.join(skillsRoot, entry.name, "SKILL.md")
-    if (!isInsideReal(dir, file) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return undefined
+    if (!isInsideReal(dir, file)) return undefined
     return { file, fallbackName: entry.name }
   }
   if (!entry.isFile() || !entry.name.endsWith(".md")) return undefined
@@ -278,12 +314,16 @@ function resolveSkillCandidate(
 }
 
 function parseSkillFile(file: string, fallbackName: string): EpicSkill | undefined {
-  const raw = fs.readFileSync(file, "utf8").trim()
+  const raw = readPrefix(file, MAX_SKILL_BYTES)?.text
   if (!raw) return undefined
   const meta = parseFrontmatter(raw)
   const name = meta.name?.trim() || fallbackName
   const description = meta.description?.trim() || firstSummaryLine(meta.body) || "Epic-specific skill."
-  return { name, description, file }
+  return { name: shorten(name, 64), description: shorten(description, 200), file }
+}
+
+function shorten(value: string, limit: number) {
+  return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
 }
 
 function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
@@ -314,7 +354,7 @@ function firstSummaryLine(body: string): string | undefined {
   for (const line of body.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith("#")) continue
-    return trimmed.length > 200 ? `${trimmed.slice(0, 199)}…` : trimmed
+    return trimmed
   }
   return undefined
 }

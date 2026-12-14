@@ -13,7 +13,7 @@ import { beginBoot, prepareSession, type CreationBoot } from "./provider-lifecyc
 import { sessionCreateBody } from "./session-create"
 import { coordinationRoot } from "./coordination/links"
 import { rootSession } from "./coordination/root-session"
-import { isDeletingSession } from "./coordination/cascade"
+import { isDeletingSession, isDeletingWorktree } from "./coordination/cascade"
 
 const LABEL_MAX = 28
 const PREFIX = new Set(["feat", "fix", "chore", "bug", "issue", "task", "branch"])
@@ -41,6 +41,8 @@ export interface ToolRequest {
 export interface ToolSource {
   sessionID?: string
   sender?: EpicSender
+  /** Remember a filed local caller for the whole batch. Sidebar callers may never have a filing. */
+  localParentID?: string
 }
 
 interface WorktreeCreated {
@@ -210,7 +212,15 @@ async function local(
     return false
   }
   const target = wt?.path ?? root
+  const liveState = () => {
+    const current = deps.getState()
+    if (!current || parentRemoved(current, source?.localParentID)) return
+    if (wt && isDeletingWorktree(wt.id)) return
+    const path = wt ? current.getWorktree(wt.id)?.path : deps.getRoot()
+    if (path === target) return current
+  }
   const metadata = await childMetadata(deps, client, target, source)
+  if (!liveState()) return false
   const selected = sessionModel(task)
   const session = await client.session.create(
     sessionCreateBody({
@@ -220,7 +230,14 @@ async function local(
       ...(selected ? { model: selected } : {}),
     }),
   )
-  state.addSession(session.id, wt?.id ?? null, deps.swarmWorktrees ? source?.sessionID : undefined)
+  const live = liveState()
+  if (!live) {
+    // Nothing was delivered. Discard only the new conversation, never the existing checkout it was joining.
+    await client.session.remove({ sessionID: session.id })
+    deps.log(`Discarded local session ${session.id}: its parent or target is no longer available`)
+    return false
+  }
+  live.addSession(session.id, wt?.id ?? null, deps.swarmWorktrees ? source?.sessionID : undefined)
   if (wt) deps.registerWorktreeSession(session.id, wt.path)
   deps.push()
   if (wt)
@@ -346,8 +363,8 @@ async function worktree(
 
 async function toolSource(deps: ToolDeps, req: ToolRequest): Promise<ToolSource> {
   const sessionID = req.sessionID
-  if (!deps.swarmWorktrees || req.mode !== "worktree" || !sessionID || !deps.getState()?.getSession(sessionID))
-    return { sessionID }
+  if (!deps.swarmWorktrees || !sessionID || !deps.getState()?.getSession(sessionID)) return { sessionID }
+  if (req.mode === "local") return { sessionID, localParentID: sessionID }
   const sender = deps.sender ? await deps.sender(sessionID) : { from: sessionID }
   return { sessionID, sender }
 }

@@ -5,6 +5,8 @@ import { Effect, Result } from "effect"
 import { resolvePath } from "@opencode/core/file-access"
 import { assertMutablePath, MESSAGE } from "./protection"
 
+// Only these tools expose their write targets. This guard is not a filesystem sandbox:
+// shell commands and the programs they run are subject to their own permissions.
 export const MUTATION_TOOLS = new Set(["patch", "edit", "write"])
 
 /**

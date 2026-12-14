@@ -7,9 +7,13 @@ export function isDeletingSession(sessionId: string): boolean {
   return deleting.has(sessionId)
 }
 
-/** Run `task` while marking `sessionIds` as deleting so concurrent tool starts/reopens abort cleanly. */
-export async function withDeleting<T>(sessionIds: Iterable<string>, task: () => Promise<T>): Promise<T> {
-  const unique = new Set(sessionIds)
+export function isDeletingWorktree(worktreeId: string): boolean {
+  return deleting.has(`worktree:${worktreeId}`)
+}
+
+/** Guard both the parent sessions and any destination a guest could join during teardown. */
+export async function withDeleting<T>(sessions: Iterable<string>, worktrees: Worktree[], task: () => Promise<T>): Promise<T> {
+  const unique = new Set([...sessions, ...worktrees.map((wt) => `worktree:${wt.id}`)])
   for (const id of unique) deleting.set(id, (deleting.get(id) ?? 0) + 1)
   try {
     return await task()

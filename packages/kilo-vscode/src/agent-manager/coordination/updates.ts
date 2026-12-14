@@ -17,7 +17,8 @@ export interface Child {
 }
 
 export interface UpdateDeps {
-  children: () => Child[]
+  /** Deliverable links, plus the sessions still owned even when a link is temporarily unavailable. */
+  inventory: () => { children: Child[]; retained: ReadonlySet<string> }
   /** PR status by worktree ID, as the PR poller last saw it. */
   prs: () => Map<string, PRStatus>
   refresh?: (worktreeId: string) => Promise<void>
@@ -122,8 +123,7 @@ export class AgentUpdates {
   private clearWait(sessionId: string): void {
     this.asks.delete(sessionId)
     if (!this.reported.delete(sessionId)) return
-    const child = this.child(sessionId)
-    if (child) this.pending.get(child.parentSessionId)?.delete(`wait:${sessionId}`)
+    for (const batch of this.pending.values()) batch.delete(`wait:${sessionId}`)
   }
 
   private event(event: OpenCodeEvent): void {
@@ -210,9 +210,17 @@ export class AgentUpdates {
   }
 
   private poll(): void {
+    const inventory = this.deps.inventory()
+    // PR snapshots and visible links can both disappear temporarily. Only ownership ends supervision.
+    const tracked = [this.expecting, this.busy, this.seen, this.due, this.takenOver, this.asks, this.reported, this.freeing]
+    for (const state of tracked) {
+      for (const id of state.keys()) if (!inventory.retained.has(id)) state.delete(id)
+    }
     const prs = this.deps.prs()
-    const children = this.deps.children().filter((child) => child.worktreeId)
+    const children = inventory.children.filter((child) => child.worktreeId)
     for (const [parent, group] of Map.groupBy(children, (child) => child.parentSessionId)) {
+      // An empty snapshot during a project switch is not evidence that the failed delivery is obsolete.
+      if (this.due.get(parent)?.retry && group.every((child) => !prs.has(child.worktreeId!))) continue
       void this.supervise(parent, group, prs)
     }
   }
@@ -343,15 +351,15 @@ export class AgentUpdates {
 
   private async flush(parent: string, retry?: Retry): Promise<void> {
     const batch = this.pending.get(parent)!
-    const snapshot = new Map(batch)
-    const linked = new Set(
-      this.deps
-        .children()
-        .filter((child) => child.parentSessionId === parent)
-        .map((child) => child.sessionId),
-    )
-    const updates = [...snapshot.values()].filter((item) => linked.has(item.child.sessionId))
-    const failed = updates.length ? await this.send(parent, updates, retry) : undefined
+    const inventory = this.deps.inventory()
+    const linked = new Map(inventory.children.map((child) => [child.sessionId, child.parentSessionId]))
+    const snapshot = new Map<string | symbol, Update>()
+    for (const [key, item] of batch) {
+      const id = item.child.sessionId
+      if (linked.get(id) === parent) snapshot.set(key, item)
+      else if (linked.has(id) || !inventory.retained.has(id)) batch.delete(key)
+    }
+    const failed = snapshot.size ? await this.send(parent, [...snapshot.values()], retry) : retry
     if (!this.timers.delete(parent)) return // disposed during delivery
     // Keep new arrivals and let resolved waits disappear even during an outage.
     if (!failed) {
@@ -388,7 +396,7 @@ export class AgentUpdates {
   }
 
   private child(sessionId: string): Child | undefined {
-    return this.deps.children().find((item) => item.worktreeId && item.sessionId === sessionId)
+    return this.deps.inventory().children.find((item) => item.worktreeId && item.sessionId === sessionId)
   }
 
   private async last(sessionID: string): Promise<string> {

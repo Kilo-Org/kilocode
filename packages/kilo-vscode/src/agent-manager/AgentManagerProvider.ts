@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import * as fs from "node:fs"
 import * as path from "node:path"
 import type { OpenCodeClient, OpenCodeEvent, SessionInfo } from "@opencode/client"
@@ -131,6 +132,8 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
   public readonly contexts: ProjectContexts
   public readonly projects: ProjectMessageDeps
   public readonly projectScope = new ProjectScope()
+  /** Tool setup can overlap a foreground launch, even in the same project. */
+  private readonly backgroundSetup = new AsyncLocalStorage<true>()
   public readonly importer: WorktreeImporter
   public readonly terminalRouter: TerminalRouter
   public readonly relay: PtyRelay
@@ -369,7 +372,8 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       release: (input) =>
         this.childWorktrees.free({ sessionId: input.sessionID, caller: input.caller, force: input.force }),
       stopChild: (input) => this.childWorktrees.stop({ sessionId: input.sessionID, caller: input.caller }),
-      reopen: (input) => this.childWorktrees.reopen({ sessionId: input.sessionID, caller: input.caller }),
+      reopen: (input) =>
+        this.backgroundSetup.run(true, () => this.childWorktrees.reopen({ sessionId: input.sessionID, caller: input.caller })),
       log: (...args) => this.log(...args),
     })
     const stopTool = this.connection.onEvent(
@@ -808,7 +812,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
   }
 
   public async startToolRequest(req: ToolRequest): Promise<void> {
-    await startTool(this, req)
+    await this.backgroundSetup.run(true, () => startTool(this, req))
   }
 
   public async onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void> {
@@ -1142,15 +1146,12 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     this.postToWebview({ type: "agentManager.document", sessionId, file, requestedFile: file, contextKey, ...result })
   }
 
-  /** Coordinated children start while the user stays with their parent: their worktree setup must not take the selection. */
-  public quietSetup = 0
-
   public postToWebview(message: AgentManagerOutMessage): void {
     if (message.type !== "agentManager.worktreeSetup") {
       this.panel?.postMessage(message)
       return
     }
-    const quiet = this.quietSetup > 0 ? { background: true } : {}
+    const quiet = this.backgroundSetup.getStore() ? { background: true } : {}
     this.panel?.postMessage({ ...message, projectId: message.projectId ?? this.context?.id, ...quiet })
   }
 

@@ -6,7 +6,8 @@ import { OpenCode } from "@opencode/client"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { simpleGit } from "simple-git"
-import { createChildren } from "../src/agent-manager/coordination/release"
+import { createChildren, type ChildSource } from "../src/agent-manager/coordination/release"
+import { GitOps } from "../src/agent-manager/GitOps"
 import { ProjectContext } from "../src/agent-manager/project/context"
 import type { ProjectContexts } from "../src/agent-manager/project/contexts"
 import { pushProjectSessions } from "../src/agent-manager/project/init"
@@ -39,6 +40,7 @@ describe("Agent Manager worktree lifecycle", () => {
   let client: {
     session: {
       active: ReturnType<typeof mock>
+      interrupt: ReturnType<typeof mock>
       get: ReturnType<typeof mock>
       list: ReturnType<typeof mock>
       move: ReturnType<typeof mock>
@@ -74,6 +76,7 @@ describe("Agent Manager worktree lifecycle", () => {
     client = {
       session: {
         active: mock(async () => ({})),
+        interrupt: mock(async () => undefined),
         get: mock(async ({ sessionID }: { sessionID: string }) => ({
           id: sessionID,
           location: { directory: worktree },
@@ -97,6 +100,7 @@ describe("Agent Manager worktree lifecycle", () => {
       abort: async (ids) => {
         calls.push(`abort:${ids.join(",")}`)
       },
+      unsaved: async () => undefined,
       push: () => calls.push("push"),
       register: () => undefined,
       skipStats: () => calls.push("stats:skip"),
@@ -453,7 +457,7 @@ describe("Agent Manager worktree lifecycle", () => {
       return wt
     }
 
-    function children(work = { files: 0, commits: 0 }) {
+    function children(work = { files: 0, commits: 0 }, overrides: Partial<ChildSource> = {}) {
       return createChildren({
         contexts: { values: () => [ctx].values(), active: () => ctx } as unknown as ProjectContexts,
         projectScope: new ProjectScope(),
@@ -461,9 +465,9 @@ describe("Agent Manager worktree lifecycle", () => {
         gitOps: { unsaved: async () => work },
         prBridge: { snapshot: () => new Map() },
         panel: { visible: true },
-        quietSetup: 0,
         syncWorktrees: async () => undefined,
         pushState: () => undefined,
+        ...overrides,
       })
     }
 
@@ -478,7 +482,7 @@ describe("Agent Manager worktree lifecycle", () => {
       await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
       const wt = worker("api")
       state.updateWorktreePR(wt.id, 9, "https://github.com/o/r/pull/9", "merged")
-      const agents = children({ files: 0, commits: 3 })
+      const agents = children()
       state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: wt.id })
       expect(await agents.free({ sessionId: "api" })).toContain("open")
       state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: parent().id })
@@ -501,6 +505,73 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getSession("api")?.parentSessionId).toBe("parent")
       expect(state.findWorktreeByPath(result.path)?.ownerSessionId).toBe("api")
       expect(state.getFreed()).toEqual([])
+    })
+
+    it("only discounts commits at the exact merged head, even after its remote branch disappears", async () => {
+      const wt = worker("api")
+      const git = simpleGit(wt.path)
+      await git.init(["-b", "api"])
+      const commit = () => git.raw([
+        "-c", "user.name=Test", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "--allow-empty", "-m", "change",
+      ])
+      await commit()
+      const headRefOid = await git.revparse(["HEAD"])
+      state.updateWorktreePR(wt.id, 9, "https://github.com/o/r/pull/9", "merged")
+      const gitOps = new GitOps({ log: host.log })
+      const prs = new Map()
+      const agents = children(undefined, { gitOps, prBridge: { snapshot: () => prs } })
+      expect(await agents.free(api)).toContain("never pushed")
+      prs.set(wt.id, { state: "merged", headRefOid })
+      await commit()
+      expect(await agents.free({ sessionId: "api" })).toContain("never pushed")
+      expect(await agents.stop(api)).toContain("never pushed")
+      expect(calls).not.toContain("disk")
+      prs.set(wt.id, { state: "merged", headRefOid: await git.revparse(["HEAD"]) })
+      fs.writeFileSync(path.join(wt.path, "new.txt"), "keep")
+      expect(await agents.free(api)).toContain("uncommitted")
+      fs.unlinkSync(path.join(wt.path, "new.txt"))
+      expect(await agents.free(api)).toBeUndefined()
+      gitOps.dispose()
+    })
+
+    it("protects changes made during interruption and fails closed if interruption fails", async () => {
+      const wt = worker("api")
+      const work = { files: 0, commits: 0 }
+      const agents = children(work)
+      client.session.active.mockResolvedValue({ api: { type: "running" } })
+      client.session.interrupt.mockRejectedValueOnce(new Error("offline"))
+      expect(await agents.stop(api)).toContain("Cannot verify")
+      client.session.interrupt.mockImplementationOnce(async () => { work.files++ })
+      expect(await agents.stop(api)).toContain("1 uncommitted file")
+      expect(calls).not.toContain("disk")
+      expect(state.getWorktree(wt.id)).toBeDefined()
+    })
+
+    it("keeps a merged checkout selected during automatic release", async () => {
+      const wt = worker("api")
+      host.acquirePtyCleanup = async () => {
+        state.setActiveTarget({ projectId: ctx.id, kind: "session", sessionId: "api" })
+        return () => calls.push("pty:release")
+      }
+      expect(await children().free({ sessionId: "api" })).toContain("open")
+      expect(calls).toContain("stats:unskip")
+      expect(calls).toContain("pty:release")
+      expect(calls).not.toContain("disk")
+      expect(state.getWorktree(wt.id)).toBeDefined()
+    })
+
+    it("requires nested worktrees to be released before their parent, even with force", async () => {
+      const wt = worker("api")
+      const nested = worker("nested", "api")
+      const agents = children()
+      expect(await agents.free({ ...api, force: true })).toContain("child worktrees")
+      expect(await agents.stop(api)).toContain("child worktrees")
+      expect(calls).not.toContain("disk")
+      expect(state.getSession("api")?.worktreeId).toBe(wt.id)
+      expect(state.getWorktree(nested.id)).toBeDefined()
+      expect(await agents.free({ sessionId: "nested", caller: "api" })).toBeUndefined()
+      expect(await agents.free(api)).toBeUndefined()
     })
 
     it("protects unpushed work and other active sessions even when stopping a worker", async () => {
@@ -547,6 +618,10 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(detach).not.toHaveBeenCalled()
 
       client.session.active.mockResolvedValue({})
+      host.unsaved = async (wt) => wt.id === other.id ? "uncommitted work" : undefined
+      await deleteLifecycleWorktree(ctx, host, lead.id)
+      expect(detach).not.toHaveBeenCalled()
+      host.unsaved = async () => undefined
       host.clearRun = async (id) => id !== other.id
       await deleteLifecycleWorktree(ctx, host, lead.id)
       expect(state.getWorktree(lead.id)).toBeDefined()
@@ -559,12 +634,27 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getWorktrees().map((wt) => wt.id)).toEqual([user.id, separate.id])
     })
 
-    it.each([true, false])("only retains a stale parent's children when keeping its sessions (%s)", async (keep) => {
+    it.each([true, false])("removes only the stale row and never detaches a healthy child (keep: %s)", async (keep) => {
       const lead = parent()
       const wt = worker("api")
       ctx.stale.add(lead.id)
       await removeStaleLifecycleWorktree(ctx, host, lead.id, keep)
-      expect(Boolean(state.getWorktree(wt.id))).toBe(keep)
+      expect(state.getWorktree(lead.id)).toBeUndefined()
+      expect(state.getWorktree(wt.id)).toBeDefined()
+      expect(state.getSession("parent")?.worktreeId).toBeNull()
+      expect(state.getSession("api")?.worktreeId).toBe(wt.id)
+      expect(ctx.worktreeManager().detachWorktree).not.toHaveBeenCalled()
+    })
+
+    it("leaves shared documents with the surviving conversations when deleting a checkout", async () => {
+      const removeScratchpad = mock(async () => ({ removed: true }))
+      client.rpc = () => ({ removeSnapshot: mock(async () => ({ removed: true })), removeScratchpad })
+      state.addSession("guest", null, "parent")
+      await deleteWorktree()
+      await state.flush()
+      expect(client.session.move).toHaveBeenCalledWith({ sessionID: "parent", directory: root })
+      expect(state.getSession("guest")).toBeDefined()
+      expect(removeScratchpad).not.toHaveBeenCalled()
     })
   })
 

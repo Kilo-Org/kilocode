@@ -119,6 +119,7 @@ export interface LifecycleHost {
     requestId?: string,
   ) => void
   abort: (sessionIds: string[]) => Promise<void>
+  unsaved: (worktree: Worktree) => Promise<string | undefined>
   push: () => void
   register: (sessionId: string, dir: string) => void
   skipStats: (worktreeId: string) => void
@@ -222,21 +223,6 @@ export async function removeWorktreeSnapshot(host: LifecycleHost, root: string, 
   }
 }
 
-/** Remove any epic scratchpad folders owned by sessions of a deleted worktree. Never rejects. */
-async function removeWorktreeScratchpads(host: LifecycleHost, root: string, sessions: readonly ManagedSession[]) {
-  if (!sessions.length) return
-  try {
-    const client = await host.client()
-    const rpc = client.rpc(KiloAgentManagerRpc.Definition)
-    if (typeof rpc.removeScratchpad !== "function") return
-    await Promise.allSettled(
-      sessions.map((session) => rpc.removeScratchpad({ sessionID: session.id }, { location: { directory: root } })),
-    )
-  } catch (error) {
-    host.log(`Failed to remove epic scratchpad folders: ${error}`)
-  }
-}
-
 /** Re-home sessions to the project root so they stay reachable under Local. Never rejects. */
 async function moveSessionsToRoot(
   client: OpenCodeClient,
@@ -302,7 +288,7 @@ export async function deleteLifecycleWorktree(
     return null
   }
   const targets = cascade(state, worktreeId)
-  const message = await withDeleting(targets.sessions, async () => {
+  const message = await withDeleting(targets.sessions, [worktree, ...targets.descendants], async () => {
     const blocked = await teardownDescendants(ctx, host, targets.descendants, worktree)
     if (blocked) return blocked
     return teardownWorktree(ctx, host, worktreeId, {})
@@ -335,7 +321,7 @@ async function teardownDescendants(
   ctx: ProjectContext,
   host: LifecycleHost,
   descendants: readonly Worktree[],
-  parent?: Worktree,
+  parent: Worktree,
 ): Promise<string | undefined> {
   if (descendants.length === 0) return undefined
   const state = ctx.peekState()
@@ -343,7 +329,7 @@ async function teardownDescendants(
   const blocked = await preflightCascade(host, state, descendants, parent)
   if (blocked) return blocked
   for (const child of descendants) {
-    const error = await teardownWorktree(ctx, host, child.id, {})
+    const error = await teardownWorktree(ctx, host, child.id, { check: host.unsaved })
     if (error) return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
   }
   return undefined
@@ -353,16 +339,21 @@ async function preflightCascade(
   host: LifecycleHost,
   state: WorktreeStateManager,
   descendants: readonly Worktree[],
-  parent?: Worktree,
+  parent: Worktree,
 ): Promise<string | undefined> {
   try {
     const client = await host.client()
     const active = await client.session.active()
-    for (const wt of parent ? [parent, ...descendants] : descendants) {
+    for (const wt of [parent, ...descendants]) {
       const checked = await inspectWorktree(client, wt, state.getSessions(wt.id), active, {})
-      if (!("error" in checked)) continue
-      if (wt === parent) return checked.error
-      return `Cannot delete worktree while child worktree "${wt.label ?? wt.branch}" is active or waiting for input`
+      if ("error" in checked) {
+        if (wt === parent) return checked.error
+        return `Cannot delete worktree while child worktree "${wt.label ?? wt.branch}" is active or waiting for input`
+      }
+      // Only the parent was explicitly selected for deletion.
+      if (wt === parent) continue
+      const kept = await host.unsaved(wt)
+      if (kept) return `Cannot delete child worktree "${wt.label ?? wt.branch}": ${kept}`
     }
     return undefined
   } catch (error) {
@@ -376,8 +367,27 @@ export interface Teardown {
   free?: boolean
   /** Runs once nothing works in the worktree and says why it must stay. */
   check?: (worktree: Worktree) => Promise<string | undefined>
+  /** Automatic reclamation must yield if the user selected the worktree during cleanup. */
+  keepOpen?: () => string | undefined
   /** The agent the teardown stops: it may still work. Any other session in the worktree still keeps it. */
   interrupt?: string
+}
+
+async function prepareTeardown(host: LifecycleHost, worktree: Worktree, managed: ManagedSession[], opts: Teardown) {
+  try {
+    const client = await host.client()
+    const active = await client.session.active()
+    const checked = await inspectWorktree(client, worktree, managed, active, opts)
+    if ("error" in checked) return checked.error
+    // Panel-close aborts are best effort. A worker may still be writing, so require a successful
+    // interrupt before checking Git and refuse deletion if it fails.
+    if (opts.interrupt) await Promise.all(checked.retained.map((sessionID) => client.session.interrupt({ sessionID })))
+    const kept = (await opts.check?.(worktree)) ?? opts.keepOpen?.()
+    return kept ?? { client, retained: checked.retained }
+  } catch (error) {
+    host.log(`Failed to verify worktree deletion safety: ${error}`)
+    return "Cannot verify worktree sessions before deletion"
+  }
 }
 
 /**
@@ -398,20 +408,8 @@ export async function teardownWorktree(
     return undefined
   }
   const managed = state.getSessions(worktreeId)
-  let client: OpenCodeClient
-  let retained: string[]
-  try {
-    client = await host.client()
-    const active = await client.session.active()
-    const checked = await inspectWorktree(client, worktree, managed, active, opts)
-    if ("error" in checked) return checked.error
-    retained = checked.retained
-  } catch (error) {
-    host.log(`Failed to verify worktree deletion safety: ${error}`)
-    return "Cannot verify worktree sessions before deletion"
-  }
-  const kept = await opts.check?.(worktree)
-  if (kept) return kept
+  const prepared = await prepareTeardown(host, worktree, managed, opts)
+  if (typeof prepared === "string") return prepared
   // Stop pollers before cleanup. State is removed only after PTYs and disk are gone so a failed
   // process cleanup cannot leave a live shell rooted in an untracked worktree.
   try {
@@ -434,7 +432,7 @@ export async function teardownWorktree(
   const branch = worktree.branchOwned === false ? undefined : (worktree.originalBranch ?? worktree.branch)
   let releasePtyCleanup: () => void
   try {
-    await host.abort(retained)
+    if (!opts.interrupt) await host.abort(prepared.retained)
     releasePtyCleanup = await host.acquirePtyCleanup(worktree.path)
   } catch (error) {
     host.log(`Failed to stop worktree processes: ${error}`)
@@ -442,6 +440,11 @@ export async function teardownWorktree(
     return `Failed to stop worktree processes: ${getErrorMessage(error)}`
   }
   try {
+    const open = opts.keepOpen?.()
+    if (open) {
+      host.unskipStats(worktreeId)
+      return open
+    }
     // The rename is the point of no return. Git bookkeeping (prune, branch delete) finishes under
     // the git lock afterwards so a pool refill in progress cannot block the deletion; the manager
     // flushes it on project dispose.
@@ -450,7 +453,8 @@ export async function teardownWorktree(
     // them to the project root so they stay reachable under Local. A failed move keeps the
     // history and must not leave a row for a directory that is already gone, which would make
     // the worktree undeletable.
-    await moveSessionsToRoot(client, host, ctx.root, retained)
+    // Scratchpads and boards belong to these sessions. Only session deletion should clean them up.
+    await moveSessionsToRoot(prepared.client, host, ctx.root, prepared.retained)
     state[opts.free ? "freeWorktree" : "removeWorktree"](worktreeId)
     host.removePR(worktreeId)
     host.forgetName(worktreeId)
@@ -466,7 +470,6 @@ export async function teardownWorktree(
         "The worktree was deleted, but its checkpoint data could not be removed. Conversation history is preserved.",
       )
     })
-    if (!opts.free) void removeWorktreeScratchpads(host, ctx.root, managed)
   } catch (error) {
     host.unskipStats(worktreeId)
     host.log(`Failed to delete worktree ${worktreeId}: ${error}`)
@@ -531,16 +534,8 @@ export async function removeStaleLifecycleWorktree(
     return null
   }
 
-  if (keepSessions) return removeStaleEntry(ctx, host, state, worktree, true)
-  const targets = cascade(state, worktreeId)
-  return withDeleting(targets.sessions, async () => {
-    const blocked = await teardownDescendants(ctx, host, targets.descendants)
-    if (blocked) {
-      host.post({ type: "error", message: blocked })
-      return null
-    }
-    return removeStaleEntry(ctx, host, state, worktree, false)
-  })
+  const sessions = state.getSessions(worktreeId).map((session) => session.id)
+  return withDeleting(sessions, [worktree], () => removeStaleEntry(ctx, host, state, worktree, keepSessions))
 }
 
 async function removeStaleEntry(
@@ -568,7 +563,10 @@ async function removeStaleEntry(
     host.log(`Removing stale worktree ${worktreeId} without backend terminal cleanup: ${error}`)
   }
   host.forgetName(worktreeId)
-  const kept = keepSessions ? state.getSessions(worktreeId) : []
+  // A surviving worker needs its parent filing for supervision and reopening, even on a stale-row removal.
+  const surviving = state.getSessions().filter((session) => session.worktreeId !== worktreeId)
+  const parents = new Set([...surviving, ...state.getFreed()].map((session) => session.parentSessionId))
+  const kept = state.getSessions(worktreeId).filter((session) => keepSessions || parents.has(session.id))
   // Local reads its sessions from the store of the project root, and the server runs a session only in its own
   // directory: a kept session must move to the root, or it stays in the dead directory and every prompt fails.
   // An `unregistered` worktree still has its directory, so a kept session can be running: stop it first, as a delete
@@ -588,7 +586,6 @@ async function removeStaleEntry(
   for (const session of kept) state.moveSession(session.id, null)
   const orphaned = state.removeWorktree(worktreeId)
   host.stopDiffs(worktree.path, [...orphaned, ...kept])
-  void removeWorktreeScratchpads(host, ctx.root, orphaned)
   ctx.stale.delete(worktreeId)
   host.push()
   const suffix = kept.length > 0 ? `, kept ${kept.length} session(s) under Local` : ""
