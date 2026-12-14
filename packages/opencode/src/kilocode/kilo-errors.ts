@@ -72,7 +72,7 @@ export function showKiloErrorToast(
 export function kiloErrorLine(error: ReturnType<NamedError["toObject"]>): string | undefined {
   const code = parseKiloErrorCode(error)
   if (!code) return undefined
-  return `${kiloErrorTitle(code)}. Run \`kilo auth login\` to connect to Kilo Gateway.`
+  return `${kiloErrorTitle(code)}. Run \`kilo account login\` to connect to Kilo Gateway.`
 }
 
 /**

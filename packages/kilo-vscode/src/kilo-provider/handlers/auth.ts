@@ -103,7 +103,12 @@ export const BACKEND_STARTING_ERROR = "The Kilo backend is still starting. Retry
  * @param attempt - The current login attempt counter value (pre-incremented by caller).
  * @param getAttempt - Returns the latest attempt counter (may have changed if user cancelled).
  */
-export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt: () => number): Promise<void> {
+export async function handleLogin(
+  ctx: AuthContext,
+  attempt: number,
+  getAttempt: () => number,
+  retriedInactive = false,
+): Promise<void> {
   const client = ctx.client
   if (!client) {
     // A cold-launch click can land before the backend connects. Answer it so
@@ -194,6 +199,7 @@ export async function handleLogin(ctx: AuthContext, attempt: number, getAttempt:
       start.signOuts,
       start.signOutRequest,
       claimed !== undefined,
+      retriedInactive,
     )
   }
 }
@@ -567,6 +573,16 @@ async function publishCommitted(
  * recovery read is bounded to that case (and to failures after this flow's own commit); an ordinary refusal —
  * rate limited, denied, a rejected callback — never reads the profile it did not create.
  */
+async function clearInactiveGrant(client: KiloClient): Promise<boolean> {
+  if (!client.kilo.authStatus) return false
+  const status = await client.kilo.authStatus().catch(() => undefined)
+  if (!inactiveLogin(status?.data)) return false
+  return client.auth.remove({ providerID: "kilo" }, { throwOnError: true }).then(
+    () => true,
+    () => false,
+  )
+}
+
 async function failLogin(
   ctx: AuthContext,
   client: KiloClient,
@@ -577,12 +593,14 @@ async function failLogin(
   signOuts: number,
   signOutRequest: number,
   committedHere: boolean,
+  retriedInactive: boolean,
 ): Promise<void> {
   // A sign-out in flight may be why the CLI aborted this enrollment, and its outcome decides what the failure
   // means: wait for the confirmed state before reading or reporting anything.
   await ctx.awaitSignOuts?.()
+  const duplicate = alreadySignedIn(error)
   if (
-    (committedHere || alreadySignedIn(error)) &&
+    (committedHere || duplicate) &&
     (await publishCommitted(ctx, client, attempt, getAttempt, generation, signOutRequest)) === "published"
   )
     return
@@ -591,6 +609,12 @@ async function failLogin(
   if ((ctx.signedOutCount?.() ?? 0) !== signOuts || ctx.accountPhase?.().kind === "signing-out") {
     ctx.postMessage({ type: "deviceAuthCancelled" })
     return
+  }
+  // An inactive stored grant rejects authorize with already_signed_in while profile() returns no data. Clear the
+  // dead grant once and retry login so users on the expired ProfileView are never trapped without a Logout button.
+  if (!committedHere && !retriedInactive && duplicate && (await clearInactiveGrant(client))) {
+    if (attempt !== getAttempt()) return
+    return handleLogin(ctx, attempt, getAttempt, true)
   }
   const seconds = retryDelay(error)
   const failure: DeviceAuthFailedMessage =
@@ -1040,6 +1064,16 @@ export function legacyLogin(status: unknown): boolean {
   return uts.state === "signed_out" || (uts.state === "failed" && uts.version === null)
 }
 
+export function inactiveLogin(status: unknown): boolean {
+  return record(status) && record(status.uts) && status.uts.state === "failed" && status.uts.reason === "inactive"
+}
+
+export function expiredLogin(status: unknown): boolean {
+  if (!record(status)) return false
+  if (record(status.uts)) return inactiveLogin(status)
+  return status.type === "oauth"
+}
+
 /** Publish profile status without overwriting details owned by a newer account transition. */
 export async function sendProfile(
   client: KiloClient,
@@ -1061,6 +1095,6 @@ export async function sendProfile(
   post({ type: "profileData", data: null })
   const auth = await client.kilo.authStatus().catch(() => undefined)
   if (canPublish?.() === false) return
-  if (auth?.data?.type === "oauth") post({ type: "profileStatus", status: "expired" })
+  if (expiredLogin(auth?.data)) post({ type: "profileStatus", status: "expired" })
   if (legacyLogin(auth?.data)) notifyLegacyLogin?.()
 }

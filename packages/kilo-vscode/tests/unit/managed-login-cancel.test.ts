@@ -546,4 +546,38 @@ describe("managed sign-in cancellation races", () => {
       expect(msg.error).toMatch(expected)
     }
   })
+
+  test("clears an inactive managed grant before authorizing a new login", async () => {
+    resetAccountForTests()
+    const authorize = deferred<unknown>()
+    const site = context(authorize)
+    let removed = 0
+    const raw = site.ctx.client as unknown as {
+      kilo: { authStatus?: () => Promise<{ data: unknown }> }
+      auth?: { remove: (input: { providerID: string }) => Promise<void> }
+    }
+    raw.kilo.authStatus = async () => ({
+      data: { authenticated: false, uts: { state: "failed", reason: "inactive", version: null } },
+    })
+    raw.auth = {
+      remove: async ({ providerID }) => {
+        expect(providerID).toBe("kilo")
+        removed++
+        site.store.committed = false
+      },
+    }
+    // Simulate the dead local grant still occupying the store before logout runs.
+    site.store.committed = true
+    authorize.resolve({
+      data: {
+        attemptID: "attempt-after-inactive",
+        url: "https://kilo.ai/device?code=WXYZ-5678",
+        instructions: "Open URL and enter code: WXYZ-5678",
+      },
+    })
+    await handleLogin(site.ctx, 1, () => 1)
+    expect(removed).toBe(1)
+    expect(site.posted.some((msg) => postedType(msg) === "deviceAuthStarted")).toBe(true)
+    expect(site.posted.some((msg) => postedType(msg) === "deviceAuthFailed")).toBe(false)
+  })
 })
