@@ -3,14 +3,25 @@ import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
 import { MigrationRecord } from "../src/migration/record"
 import { serveStdio } from "./lib/serve"
 import { MigrationItems } from "../src/migration/items"
-import { cleanup, closeAll, conversationIDs, day, machine, now, v1Conversations, v1Profile } from "./lib/v1-machine"
+import {
+  cleanup,
+  closeAll,
+  conversationIDs,
+  day,
+  machine,
+  now,
+  sandboxPolicy,
+  sha256,
+  v1Conversations,
+  v1Profile,
+} from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -423,4 +434,50 @@ test("the report lists every Kilo-specific item with what the move did, and the 
   expect(JSON.parse(await readFile(path.join(profile.paths.config, "cli.json"), "utf8"))).toMatchObject({
     theme: { name: "kilo" },
   })
+}, 60_000)
+
+test("the sandbox settings of the moved sessions are converted, and a move stopped in the conversions finishes them once", async () => {
+  const profile = await v1Profile()
+  closeAll()
+  const { migration } = service(profile)
+  const since = new Date(now - 15 * day).toISOString()
+  await migration.start({ choices: { sessions: { kind: "since", since }, backup: false } })
+  await until(
+    () => migration.status(),
+    (status) => status.state === "done",
+  )
+  const sandbox = path.join(profile.paths.state, "sandbox")
+  const policy = path.join(sandbox, "policy", sha256("ses_recent"), `${sha256(profile.work)}.json`)
+  const preference = path.join(sandbox, "preference", `${sha256(profile.work)}.json`)
+  const expected = {
+    id: "sandbox-settings",
+    handling: "convert",
+    result: "converted",
+    count: 3,
+    detail: "1 policies of sessions that weren't moved were left out.",
+  } as const
+  expect((await migration.report()).items.find((item) => item.id === "sandbox-settings")).toEqual(expected)
+  expect(JSON.parse(await readFile(policy, "utf8"))).toEqual(sandboxPolicy)
+  expect(await readFile(preference, "utf8")).toBe("true")
+  // `ses_unrelated` stayed behind, and so did its policy.
+  expect(existsSync(path.join(sandbox, "policy", sha256("ses_unrelated")))).toBe(false)
+
+  // The server stopped after the conversions had copied one file and before it recorded the move done.
+  await rm(policy)
+  await MigrationRecord.update(profile.paths.data, (current) => ({ ...current, state: "converting", report: undefined }))
+  expect((await migration.status()).state).toBe("converting")
+  const next = service(profile)
+  const stop = next.migration.watch()
+  try {
+    await until(
+      () => next.migration.status(),
+      (status) => status.state === "done",
+    )
+  } finally {
+    stop()
+  }
+  expect((await migration.report()).items.find((item) => item.id === "sandbox-settings")).toEqual(expected)
+  expect(JSON.parse(await readFile(policy, "utf8"))).toEqual(sandboxPolicy)
+  expect((await readdir(path.join(sandbox, "policy"))).sort()).toEqual([sha256("ses_recent")])
+  expect(await readdir(path.join(sandbox, "preference"))).toEqual([`${sha256(profile.work)}.json`])
 }, 60_000)

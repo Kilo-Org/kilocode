@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { appendFile, mkdir, mkdtemp, readFile, readlink, stat, symlink, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { KiloDatabase } from "../src/database"
 import { Migration } from "../src/migration"
@@ -33,6 +33,11 @@ async function filled() {
     [path.join(box.paths.data, "state", "prompt-stash.jsonl")]: '{"input":"stashed","timestamp":1}\n',
     [path.join(box.paths.config, "kilo.jsonc")]: "{}",
     [path.join(box.paths.config, "skills", "review", "SKILL.md")]: "# review",
+    // Kilo v1's sandbox settings: beside the state folder, and beside its fallback state folder in the data folder.
+    [path.join(path.dirname(box.paths.state), "kilo-sandbox-policy", "a".repeat(64), `${"b".repeat(64)}.json`)]:
+      '{"enabled":true,"mode":"deny","allowedHosts":[],"writablePaths":[],"version":1}',
+    [path.join(path.dirname(box.paths.state), "kilo-sandbox-preference", `${"b".repeat(64)}.json`)]: "true",
+    [path.join(box.paths.data, "kilo-sandbox-preference", `${"c".repeat(64)}.json`)]: "false",
   }
   const desktop = MigrationBackup.sources(box.paths, shared, box.home).find((source) =>
     source.to.endsWith(path.join("desktop", "Kilo Desktop")),
@@ -99,7 +104,20 @@ test("the backup holds the store as one gzip tar and plain copies, and leaves th
   expect(await readFile(path.join(folder, "config", "skills", "review", "SKILL.md"), "utf8")).toBe("# review")
   expect(await readlink(path.join(folder, "config", "review.md"))).toBe("skills/review/SKILL.md")
   expect(await readFile(path.join(folder, "desktop", "Kilo Desktop", "kilo.jsonc"), "utf8")).toBe('{"mcp":{}}')
+  expect(
+    await readFile(path.join(folder, "state-parent", "kilo-sandbox-preference", `${"b".repeat(64)}.json`), "utf8"),
+  ).toBe("true")
+  expect(
+    await readFile(
+      path.join(folder, "state-parent", "kilo-sandbox-policy", "a".repeat(64), `${"b".repeat(64)}.json`),
+      "utf8",
+    ),
+  ).toContain('"mode":"deny"')
+  expect(await readFile(path.join(folder, "data", "kilo-sandbox-preference", `${"c".repeat(64)}.json`), "utf8")).toBe(
+    "false",
+  )
   const readme = await readFile(path.join(folder, "README.txt"), "utf8")
+  expect(readme).toContain("Kilo v1's sandbox settings")
   expect(readme).toContain(`tar -xzf "${path.join(folder, "data", "kilo.db.tar.gz")}"`)
   expect(readme).toContain("https://kilo.ai/docs/getting-started/restore-v1")
   expect(MigrationBackup.complete(folder)).toMatchObject({ path: folder })
@@ -147,6 +165,10 @@ test("the README's restore commands bring v1's files back byte for byte after th
   await writeFile(path.join(box.desktop, "kilo.jsonc"), "{}")
   // v2's Agent Manager drops the sessions it doesn't have from the shared file.
   await writeFile(agentManager, JSON.stringify({ version: 1, worktrees: {}, sessions: {} }))
+  // The sandbox settings are gone.
+  await rm(path.join(path.dirname(box.paths.state), "kilo-sandbox-policy"), { recursive: true })
+  await rm(path.join(path.dirname(box.paths.state), "kilo-sandbox-preference"), { recursive: true })
+  await rm(path.join(box.paths.data, "kilo-sandbox-preference"), { recursive: true })
 
   const readme = await readFile(path.join(backup.path, "README.txt"), "utf8")
   expect(readme).toContain(`cp -p "${path.join(backup.path, "projects", "1", ".kilo", "agent-manager.json")}" "${agentManager}"`)

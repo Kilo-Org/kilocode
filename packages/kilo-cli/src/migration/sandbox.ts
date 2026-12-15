@@ -1,0 +1,130 @@
+// Kilo v1's sandbox settings, converted into v2's sandbox folder at the end of the conversion (host composition, rung 2;
+// Plan step 21). v1 keeps them beside its state folder, `kilo-sandbox-policy/<sha256 of session id>/<sha256 of
+// directory>.json` (a session's confinement in one directory) and `kilo-sandbox-preference/<sha256 of directory>.json`
+// (the last choice made in a directory). v2's sandbox plugin reads the same files, in the same format and under the same
+// names, from `<state>/sandbox/policy` and `<state>/sandbox/preference` (packages/kilo-plugin/src/sandbox/store.ts and
+// preference.ts), and the move keeps session ids and directories, so each file is copied as it is.
+//
+// Left out, and named in the report: the policies of sessions that weren't moved, files in the folder v1 wasn't using,
+// and anything that isn't a setting file. A file v2 already has under the same name is kept: an identical one is this
+// conversion's own copy from an earlier run, so running it again changes nothing.
+// Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Kilo-specific v1 files and assets".
+export * as MigrationSandbox from "./sandbox"
+
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import path from "node:path"
+import type { MigrationExtras } from "./extras"
+import { MigrationItems } from "./items"
+
+type Paths = MigrationExtras.Paths
+
+/** v1's setting folders, beside its state folder. */
+const names = { policy: "kilo-sandbox-policy", preference: "kilo-sandbox-preference" } as const
+
+const hashed = /^[0-9a-f]{64}$/
+const settingFile = /^[0-9a-f]{64}\.json$/
+
+/**
+ * The folder v1 kept its sandbox settings in: beside its fallback state folder `<data>/state` once that exists (v1
+ * uses it from then on), otherwise beside the XDG state folder. The other place is what v1 wasn't reading.
+ */
+export function v1Roots(paths: Paths) {
+  const fallback = path.dirname(MigrationItems.legacyState(paths.data))
+  const preferred = path.dirname(paths.state)
+  const active = existsSync(MigrationItems.legacyState(paths.data)) ? fallback : preferred
+  return { active, unused: active === fallback ? preferred : fallback }
+}
+
+/** v2's sandbox folder (packages/kilo-plugin/src/sandbox/root.ts). */
+export function v2Root(paths: Paths) {
+  return path.join(paths.state, "sandbox")
+}
+
+type Tally = { converted: number; kept: number; notMoved: number; other: number }
+
+/** Copies v1's sandbox policies of `sessions` (the moved session ids) and its preferences into v2's sandbox folder. */
+export async function convert(paths: Paths, sessions: readonly string[]): Promise<MigrationExtras.Result | undefined> {
+  const roots = v1Roots(paths)
+  const sources = Object.values(names).map((name) => path.join(roots.active, name))
+  const unused = await countFiles(Object.values(names).map((name) => path.join(roots.unused, name)))
+  if (!sources.some(existsSync) && unused === 0) return undefined
+  const moved = new Set(sessions.map(sha256))
+  const tally: Tally = { converted: 0, kept: 0, notMoved: 0, other: 0 }
+  const target = v2Root(paths)
+  await copyFolder(path.join(roots.active, names.preference), path.join(target, "preference"), tally)
+  for (const entry of await list(path.join(roots.active, names.policy))) {
+    const from = path.join(roots.active, names.policy, entry.name)
+    if (!entry.isDirectory() || !hashed.test(entry.name)) {
+      tally.other += await countFiles([from])
+      continue
+    }
+    if (!moved.has(entry.name)) {
+      tally.notMoved += await countFiles([from])
+      continue
+    }
+    await copyFolder(from, path.join(target, "policy", entry.name), tally)
+  }
+  const notes = [
+    tally.notMoved ? `${tally.notMoved} policies of sessions that weren't moved were left out` : undefined,
+    tally.kept ? `${tally.kept} settings Kilo v2 already had were kept` : undefined,
+    unused ? `${unused} files in ${roots.unused}, which Kilo v1 wasn't using, were left out` : undefined,
+    tally.other ? `${tally.other} files that aren't sandbox settings were left out` : undefined,
+  ].filter((note) => note !== undefined)
+  return { count: tally.converted, ...(notes.length ? { detail: notes.join("; ") + "." } : {}) }
+}
+
+/** Copies each setting file directly in `from` into `to`, unless `to` already has a file of that name. */
+async function copyFolder(from: string, to: string, tally: Tally) {
+  for (const entry of await list(from)) {
+    const source = path.join(from, entry.name)
+    if (!entry.isFile() || !settingFile.test(entry.name)) {
+      tally.other += await countFiles([source])
+      continue
+    }
+    const bytes = await readFile(source)
+    const existing = await readFile(path.join(to, entry.name)).catch(() => undefined)
+    if (existing === undefined) {
+      await writeAtomic(path.join(to, entry.name), bytes)
+      tally.converted++
+      continue
+    }
+    if (existing.equals(bytes)) tally.converted++
+    else tally.kept++
+  }
+}
+
+async function list(dir: string) {
+  return readdir(dir, { withFileTypes: true }).catch(() => [])
+}
+
+/** Files under each of `targets` (a file counts one), without following symbolic links. */
+async function countFiles(targets: readonly string[]): Promise<number> {
+  const counts = await Promise.all(
+    targets.map(async (target) => {
+      const stat = await lstat(target).catch(() => undefined)
+      if (!stat) return 0
+      if (!stat.isDirectory()) return 1
+      const entries = await readdir(target, { withFileTypes: true, recursive: true }).catch(() => [])
+      return entries.filter((entry) => !entry.isDirectory()).length
+    }),
+  )
+  return counts.reduce((sum, count) => sum + count, 0)
+}
+
+function sha256(value: string) {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+/** Writes `bytes` with the modes v2's sandbox uses (folders 0700, files 0600), through a temporary file. */
+async function writeAtomic(file: string, bytes: Uint8Array) {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  const temp = path.join(path.dirname(file), `.${randomUUID()}.tmp`)
+  try {
+    await writeFile(temp, bytes, { flag: "wx", mode: 0o600 })
+    await rename(temp, file)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}

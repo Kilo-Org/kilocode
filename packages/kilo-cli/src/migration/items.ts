@@ -257,9 +257,10 @@ export const catalog: readonly Definition[] = [
     find: (input) =>
       state(input, ["plugin-meta.json", "background-process", "session-turn", "daemon.json", "claude-migration.json"]),
   },
+  // Copied into v2's `<state>/sandbox` for the moved sessions (./sandbox).
   {
     id: "sandbox-settings",
-    handling: "drop",
+    handling: "convert",
     find: (input) => files([input.paths.state, legacyState(input.paths.data)].flatMap(sandboxSettings)),
   },
   // The global config folder. `tui-config` is v1's TUI config and its TUI key/value state, and `tui-config-jsonc` the

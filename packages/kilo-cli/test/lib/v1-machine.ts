@@ -1,6 +1,7 @@
 // Throwaway Kilo v1 machines for the migration tests: the Kilo folders in a temporary directory and a v1 session store
 // built from the v1 schema fixture. Nothing here reaches a real Kilo folder.
 import { Database as SQLite } from "bun:sqlite"
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -291,8 +292,16 @@ export async function v1Profile() {
       "plugin-meta.json": "{}",
       "session-turn/ses_recent.1": "sample-host",
     }),
+    // The sandbox settings v1 keeps beside its state folder: the last choice in the project, and the policies of a
+    // recent session and of an old one no recent session reaches, which a move of the last 15 days leaves behind.
     at(path.dirname(m.paths.state), {
-      "kilo-sandbox-preference/0a.json": "true",
+      [`kilo-sandbox-preference/${sha256(work)}.json`]: "true",
+      [`kilo-sandbox-policy/${sha256("ses_recent")}/${sha256(work)}.json`]: JSON.stringify(sandboxPolicy),
+      [`kilo-sandbox-policy/${sha256("ses_unrelated")}/${sha256(work)}.json`]: JSON.stringify({
+        ...sandboxPolicy,
+        mode: "deny",
+        enabled: false,
+      }),
     }),
     at(m.paths.config, {
       "kilo.jsonc": JSON.stringify({ model: "kilo/kilo-auto/free" }),
@@ -334,6 +343,20 @@ export async function v1Profile() {
     at(MigrationItems.accountStore(m.home, {}), { "production.keyring.sqlite": "sample" }),
   ])
   return { ...m, work, db }
+}
+
+/** The SHA-256 of `value` in hex: how Kilo v1 names a per-session or per-directory file. */
+export function sha256(value: string) {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+/** A sandbox policy as Kilo v1 writes it (`SandboxStore.Snapshot`). */
+export const sandboxPolicy = {
+  enabled: true,
+  mode: "proxy",
+  allowedHosts: ["registry.npmjs.org"],
+  writablePaths: ["/tmp/sample"],
+  version: 3,
 }
 
 /** What `inspect` finds on `v1Profile`, in its order: every item the move knows about. */

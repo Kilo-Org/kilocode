@@ -245,12 +245,24 @@ report. Each conversion can run again (a server that stops before `done` repeats
   from the folder v1 used, go through upstream's own conversion (`ConfigMigration.run`) in a scratch folder. The result
   becomes `C/cli.json`; when `cli.json` exists (a v2 TUI may have run its own migration before the move), only the
   settings it lacks are added, keeping its comments. The v1 files stay.
+- **Sandbox settings** (step 21, `MigrationSandbox`, `packages/kilo-cli/src/migration/sandbox.ts`). v1 keeps a
+  session's confinement in one directory in `kilo-sandbox-policy/<sha256 of session id>/<sha256 of directory>.json` and
+  the last choice in a directory in `kilo-sandbox-preference/<sha256 of directory>.json`, beside its state folder
+  (`origin/main:packages/opencode/src/kilocode/sandbox/store.ts:19-31`, `preference.ts:8-12`); beside `D/state`, that
+  is in `D`, once v1's fallback state folder exists. v2's sandbox plugin reads the same JSON (`enabled`, `mode`,
+  `allowedHosts`, `writablePaths`, `version`; a boolean) under the same names from `S/sandbox/policy` and
+  `S/sandbox/preference` (`packages/kilo-plugin/src/sandbox/store.ts`, `preference.ts`), and the move keeps session
+  ids and directories, so each file is copied byte for byte (folders `0700`, files `0600`, through a temporary file).
+  Only the folder v1 was reading is copied, and only the policies of the moved sessions. Left out and counted in
+  `detail`: policies of sessions that weren't moved, files in the folder v1 wasn't using, and anything that isn't a
+  setting file. A file v2 already has under the same name is kept; an identical one counts as converted, so a run
+  repeated after a stop reports the same. v2 reads every field of both formats, so no setting lacks a v2 equivalent.
 - **Project TUI config** (`.kilo/tui.json(c)`) is dropped and named (Decision, 2026-12-13).
 - **`Report.items`** lists every catalog item found at the end of the session conversion, in catalog order, with its result: `carried`
   and `dropped` from the catalog's handling, `converted` for `convert` items, `failed` with the error in `detail` when
   one of the conversions above failed (the move still ends `done`: the sessions are in), `excluded` for items the user
   left out. `count` is the item's count from detection, read before the conversions write v2's files.
-- Tests: `packages/kilo-cli/test/migration-extras.test.ts`, and the report test in `migration-move.test.ts`.
+- Tests: `packages/kilo-cli/test/migration-extras.test.ts`, `migration-sandbox.test.ts`, and the report and sandbox tests in `migration-move.test.ts`.
 
 ## The server gate (step 10)
 
@@ -538,7 +550,7 @@ are; the backup also holds those under `D` that it copies (step 8).
 | `tui-state` | `S/model.json`, `session.json`, `frecency.jsonl` | recent models, pinned sessions, file frecency | `tui/src/context/local.tsx:185,489`, `prompt/frecency.tsx:42` | same paths and formats (`packages/tui/src/context/local.tsx:646-671`, `model-preference.ts:94-142`) | `carry` |
 | `indexing` | `S/indexing/` | codebase index cache | `opencode/src/kilocode/indexing.ts:449` | same path (`packages/kilo-plugin/src/indexing/index.ts:173`) | `carry` |
 | `runtime-state` | `S/plugin-meta.json`, `background-process/`, `session-turn/`, `daemon.json`, `claude-migration.json` | process and runtime records | `opencode/src/plugin/meta.ts:49`, `kilocode/background-process/index.ts:216-254`, `kilocode/session/turn.ts:29-34`, `kilocode/daemon/daemon.ts:89-102`, `kilocode/config/claude-migration.ts:18,115` | no reader | dropped, named |
-| `sandbox-settings` | `kilo-sandbox-policy/`, `kilo-sandbox-preference/` beside `S` (in `D` under v1's fallback) | sandbox policy per session, preference per folder | `opencode/src/kilocode/sandbox/store.ts:10-31`, `preference.ts:8-23` | same formats under `S/sandbox/` (`packages/kilo-plugin/src/sandbox/root.ts:15`) | open question, step 21 (copy over or drop); `drop` today |
+| `sandbox-settings` | `kilo-sandbox-policy/`, `kilo-sandbox-preference/` beside `S` (in `D` under v1's fallback) | sandbox policy per session, preference per folder | `opencode/src/kilocode/sandbox/store.ts:10-31`, `preference.ts:8-23` | same formats and file names under `S/sandbox/policy` and `S/sandbox/preference` (`packages/kilo-plugin/src/sandbox/root.ts:15`, `store.ts:18`, `preference.ts:7`) | `convert`: copied as they are for the moved sessions (`MigrationSandbox`, step 21; see "The Kilo v1 files beside the sessions") |
 | `tui-config` | `C/tui.json`, `S/kv.json` | TUI config and key/value state | `opencode/src/config/tui.ts:203`, `tui/src/context/kv.tsx:15` | turned once into `C/cli.json` (`packages/cli/src/config/migrate.ts:100-107`) | Kilo step `MigrationExtras.tuiConfig` (step 10) with upstream's conversion, also when the TUI never ran; `convert` |
 | `tui-config-jsonc` | `C/tui.jsonc` | TUI config; v1's settings write it when no TUI config exists | `opencode/src/kilocode/tui/config.ts:26,64-70` | v2's migration reads only `tui.json` | Kilo step `MigrationExtras.tuiConfig` (step 10), merged over `tui.json` as v1 does; `convert` |
 | `legacy-config` | `C/config.json`, `opencode.json(c)`, `config`, `.bash-permission-migrated` | older config names and a v1 marker | `opencode/src/config/config.ts:473-503`, `kilocode/config/config.ts:483-496` | no reader (`principles.md` section 4) | the legacy files open question; `drop` today |
@@ -607,6 +619,8 @@ published as a `status` event, which the plugin forwards. `start` (step 10) call
 | `data/kilo.db.tar.gz` | the session store and its `-wal`, as files, event journal included |
 | `data/auth.json`, `mcp-auth.json`, `memory/`, `plans/`, `storage/` | the Kilo data folder |
 | `state/prompt-history.jsonl`, `prompt-stash.jsonl` | the Kilo state folder |
+| `state-parent/kilo-sandbox-policy/`, `kilo-sandbox-preference/` | Kilo v1's sandbox settings beside the state folder (step 21) |
+| `data/kilo-sandbox-policy/`, `kilo-sandbox-preference/` | the same beside v1's fallback state folder, in the data folder (step 21) |
 | `config/` | the global config folder, whole |
 | `desktop/<channel>/` | each Kilo Desktop channel's `plugins/kilo.core/agent/runtime/config/kilo` in Electron's app data folder |
 | `projects/<n>/.kilo/agent-manager.json` | each known project's Agent Manager file, numbered in the store's project order; the README copies each back to where it was (step 13) |

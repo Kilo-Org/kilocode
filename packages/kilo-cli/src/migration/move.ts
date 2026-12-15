@@ -238,12 +238,13 @@ export function make(ctx: Context) {
     const store = await MigrationInventory.scan(ctx.store)
     const chosen = MigrationInventory.chosen(store.sessions, migration.choices?.sessions ?? { kind: "none" })
     const skipped = new Set(result.skipped.map((session) => session.sessionID))
+    const moved = [...chosen].filter((id) => !skipped.has(id))
     const worktrees = await left(store, (id) => chosen.has(id) && !skipped.has(id))
     const report: KiloMigrationRpc.Report = {
       state: "done",
       completedAt: new Date().toISOString(),
       sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
-      items: await items(migration, store),
+      items: await items(migration, store, moved),
       ...(worktrees.length > 0 ? { worktrees } : {}),
       backup: migration.backup,
       removed: [],
@@ -251,10 +252,6 @@ export function make(ctx: Context) {
     await record((current) => ({ ...current, state: "done", progress: undefined, error: undefined, report }))
   }
 
-  /**
-   * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras), and reports what
-   * the move did with each item. A file that fails to convert is reported as failed and doesn't stop the move: the sessions are in.
-   */
   /** The Agent Manager worktrees with sessions that weren't moved: outside the chosen window, none chosen, or skipped. */
   async function left(store: MigrationInventory.Store, moved: (sessionID: string) => boolean) {
     const { MigrationAgentManager } = await import("./agent-manager")
@@ -262,13 +259,26 @@ export function make(ctx: Context) {
     return MigrationAgentManager.left(await MigrationAgentManager.worktrees(store.projects, known), moved)
   }
 
-  async function items(migration: Migration, store: MigrationInventory.Store): Promise<KiloMigrationRpc.Report["items"]> {
+  /**
+   * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras, ./sandbox), and
+   * reports what the move did with each item. A file that fails to convert is reported as failed and doesn't stop the
+   * move: the sessions are in. `moved` are the ids of the sessions now in the store.
+   */
+  async function items(
+    migration: Migration,
+    store: MigrationInventory.Store,
+    moved: readonly string[],
+  ): Promise<KiloMigrationRpc.Report["items"]> {
     const attempt = (run: () => Promise<MigrationExtras.Result | undefined>) =>
       run().then(
         (result) => ({ ok: true as const, result }),
         (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
       )
-    const [{ MigrationExtras }, { MigrationItems }] = await Promise.all([import("./extras"), import("./items")])
+    const [{ MigrationExtras }, { MigrationItems }, { MigrationSandbox }] = await Promise.all([
+      import("./extras"),
+      import("./items"),
+      import("./sandbox"),
+    ])
     const found = await MigrationItems.detect({
       paths: ctx.paths,
       home: ctx.paths.home ?? os.homedir(),
@@ -278,11 +288,13 @@ export function make(ctx: Context) {
     const history = await attempt(() => MigrationExtras.prompts(ctx.paths, "history"))
     const stash = await attempt(() => MigrationExtras.prompts(ctx.paths, "stash"))
     const tui = await attempt(() => MigrationExtras.tuiConfig(ctx.paths))
+    const sandbox = await attempt(() => MigrationSandbox.convert(ctx.paths, moved))
     const extras: Record<string, Awaited<ReturnType<typeof attempt>>> = {
       "prompt-history": history,
       "prompt-stash": stash,
       "tui-config": tui,
       "tui-config-jsonc": tui,
+      "sandbox-settings": sandbox,
     }
     const excluded = new Set(migration.choices?.exclude ?? [])
     return found.map((item) => {

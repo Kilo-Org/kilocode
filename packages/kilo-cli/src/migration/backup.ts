@@ -84,6 +84,11 @@ export function sources(
       // Kilo v1's fallback state folder, which it uses once it exists.
       { from: path.join(paths.data, "state", name), to: path.join("data", "state", name) },
     ]),
+    // Kilo v1's sandbox settings, beside its state folder and beside its fallback state folder in the data folder.
+    ...sandboxFolders.flatMap((name) => [
+      { from: path.join(path.dirname(paths.state), name), to: path.join(sandboxArea, name) },
+      { from: path.join(paths.data, name), to: path.join("data", name) },
+    ]),
     { from: paths.config, to: "config" },
     ...desktopChannels.map((name) => ({ from: desktopConfig(name, env, home), to: path.join("desktop", name) })),
     ...projects
@@ -96,6 +101,10 @@ export function sources(
 
 /** The folder of the backup that holds the projects' Agent Manager files. */
 const projectsFolder = "projects"
+
+/** Kilo v1's sandbox setting folders, and the folder of the backup that holds the ones beside its state folder. */
+const sandboxFolders = ["kilo-sandbox-policy", "kilo-sandbox-preference"]
+const sandboxArea = "state-parent"
 
 /** Where a Kilo Desktop channel keeps its app-owned Kilo config: Electron's app data folder for the channel. */
 function desktopConfig(channel: string, env: Record<string, string | undefined>, home: string) {
@@ -433,6 +442,8 @@ function readme(input: Input, manifest: Manifest) {
     `- data/${store}.tar.gz: the Kilo v1 session store ${input.store} with its WAL, event log included.`,
     "- data/: Kilo v1 logins (auth.json, mcp-auth.json), memory, plans and storage.",
     "- state/ and data/state/: the TUI prompt history and stash (data/state is Kilo v1's fallback state folder).",
+    `- ${sandboxArea}/ and data/: Kilo v1's sandbox settings (kilo-sandbox-policy, kilo-sandbox-preference), from`,
+    `  ${path.dirname(input.paths.state)} and from the data folder.`,
     `- config/: the Kilo config folder ${input.paths.config}.`,
     "- desktop/: Kilo Desktop's own Kilo config, one folder per Desktop channel.",
     ...(projectLines.length > 0
@@ -472,6 +483,7 @@ function restoreTarget(input: Input, top: string) {
   const [area, name] = top.split(path.sep)
   if (area === "config") return input.paths.config
   if (area === "state") return path.join(input.paths.state, name ?? "")
+  if (area === sandboxArea) return path.join(path.dirname(input.paths.state), name ?? "")
   if (area === "desktop") return desktopConfig(name ?? "", input.env ?? process.env, input.home ?? os.homedir())
   return path.join(input.paths.data, name ?? "")
 }
