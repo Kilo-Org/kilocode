@@ -126,7 +126,7 @@ async function chunk(
       host.log("Batched PR lookup timed out:", msg)
       return
     }
-    if (!host.summary && host.rich() && unknown(msg)) {
+    if (host.rich() && unknown(msg)) {
       host.degrade()
       await chunk(items, repo, host, seeds)
       return

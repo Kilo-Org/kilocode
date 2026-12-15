@@ -245,7 +245,7 @@ export class PRStatusPoller {
     const generation = this.generation
     // WorktreeStateManager changes branches in place while the query is in flight.
     const targets = this.options.getWorktrees().flatMap((wt) => (ids.includes(wt.id) ? [{ ...wt }] : []))
-    const seeds = await seed(targets, { ...this.host(generation), summary: true })
+    const seeds = await seed(targets, this.host(generation, true))
     const repo = this.cachedRepo
     if (!repo || this.stale(generation)) return fresh
     for (const wt of targets) {
@@ -255,7 +255,7 @@ export class PRStatusPoller {
       if (this.stale(generation)) break
       if (this.target(wt.id)?.branch !== wt.branch) continue
       this.prCache.delete(this.key(wt.branch, wt.path))
-      if (!pr) fresh.set(wt.id, null)
+      if (found === null) fresh.set(wt.id, null)
       if (!pr?.checks || !pr.reviewers) continue
       const status = this.status(pr, repo, pr.checks, pr.reviewers)
       this.publish(wt, wt.branch, status, true)
@@ -383,18 +383,18 @@ export class PRStatusPoller {
   }
 
   /** Callbacks the batched seed needs, bound to one poll generation. */
-  private host(generation: number): SeedHost {
+  private host(generation: number, summary = false): SeedHost {
     return {
+      summary,
       branch: (wt) => (this.options.getBranch ? this.options.getBranch(wt) : Promise.resolve(wt.branch)),
       // The same budgets the per-worktree ladder runs on. A batch is one request for up to CHUNK
       // worktrees, so a wider budget here would only mean a longer stall before the fallback runs.
       git: (args, cwd) => this.shell("git", args, { cwd, timeout: BUDGET.probe }).then((r) => r.stdout),
       gh: (args, cwd) => this.gh(args, { cwd, timeout: BUDGET.gh }).then((r) => r.stdout),
       repo: (cwd) => this.getRepoInfo(cwd),
-      // peek, not blocked: a worktree that is parked must stay out of the batch without spending the
-      // single retry its elapsed window allows — that retry belongs to the per-worktree path, which
-      // can attribute what happens to the worktree it polled.
-      skip: (id) => this.options.isUnhealthy?.(id) === true || this.quarantine.peek(id),
+      // Full syncs reserve the retry for fetchOne. Explicit refresh has no per-worktree fallback.
+      skip: (id) =>
+        this.options.isUnhealthy?.(id) === true || (summary ? this.quarantine.blocked(id) : this.quarantine.peek(id)),
       rich: () => this.rich,
       degrade: () => {
         this.rich = false

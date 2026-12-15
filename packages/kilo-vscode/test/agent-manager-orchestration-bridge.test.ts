@@ -36,6 +36,7 @@ function empty(directory: string) {
 }
 
 type Overrides = Partial<{
+  swarmWorktrees: boolean
   root: (directory?: string) => string | undefined
   ready: (directory?: string) => Promise<WorktreeStateManager | undefined>
   state: (directory?: string) => WorktreeStateManager | undefined
@@ -144,7 +145,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       },
     } as unknown as AgentManagerConnection
     const bridge = new AgentManagerOrchestrationBridge(connection, {
-      swarmWorktrees: () => true,
+      swarmWorktrees: () => overrides?.swarmWorktrees ?? true,
       root: (origin) => (overrides?.root ? overrides.root(origin) : root),
       ready: async (origin) => (overrides?.ready ? overrides.ready(origin) : state),
       state: (origin) => (overrides?.state ? overrides.state(origin) : state),
@@ -202,9 +203,10 @@ describe("AgentManagerOrchestrationBridge", () => {
 
   it("refreshes only direct owned workers together and never verifies from saved PR data", async () => {
     const worker = state.getWorktrees()[0]!
+    const parent = state.addWorktree({ branch: "parent", path: path.join(root, "parent"), parentBranch: "main" })
     const second = state.addWorktree({ branch: "api", path: path.join(root, "api"), parentBranch: "main" })
     const guest = state.addWorktree({ branch: "unrelated", path: path.join(root, "guest"), parentBranch: "main" })
-    state.addSession("ses_caller", null)
+    state.addSession("ses_caller", parent.id)
     state.addSession("ses_target", worker.id, "ses_caller")
     state.ownWorktree(worker.id, "ses_target")
     state.addSession("ses_second", second.id, "ses_caller")
@@ -215,9 +217,9 @@ describe("AgentManagerOrchestrationBridge", () => {
     state.ownWorktree(guest.id, "ses_nested")
     const refreshPRs = mock(async () => new Map([[worker.id, null]]))
     const test = harness({ refreshPRs })
-    test.request({ id: "amr_refresh", sessionID: "ses_caller", operation: "refresh", swarm: true })
+    test.request({ id: "amr_refresh", sessionID: "ses_caller", operation: "refresh", swarm: true }, parent.path)
     await waitFor(() => test.replies.length === 1)
-    expect(refreshPRs).toHaveBeenCalledWith(root, [worker.id, second.id])
+    expect(refreshPRs).toHaveBeenCalledWith(parent.path, [worker.id, second.id])
     expect(test.replies[0]).toMatchObject({
       result: { operation: "refresh", branches: { "fix/bridge": "no_pr", api: "unavailable" } },
     })
@@ -225,7 +227,10 @@ describe("AgentManagerOrchestrationBridge", () => {
     test.bridge.dispose()
   })
 
-  it("refreshes the caller's checkout without reaching workers when Swarm is off", async () => {
+  it.each([
+    { swarm: false, swarmWorktrees: true },
+    { swarm: true, swarmWorktrees: false },
+  ])("refreshes only the caller's checkout (session: $swarm, host: $swarmWorktrees)", async (scope) => {
     const own = state.getWorktrees()[0]!
     const worker = state.addWorktree({ branch: "worker", path: path.join(root, "worker"), parentBranch: "main" })
     state.addSession("ses_child", worker.id, "ses_target")
@@ -244,8 +249,8 @@ describe("AgentManagerOrchestrationBridge", () => {
       files: 1,
     }
     const refreshPRs = mock(async () => new Map([[own.id, pr]]))
-    const test = harness({ refreshPRs })
-    test.request({ id: "amr_own", sessionID: "ses_target", operation: "refresh", swarm: false }, dir)
+    const test = harness({ refreshPRs, swarmWorktrees: scope.swarmWorktrees })
+    test.request({ id: "amr_own", sessionID: "ses_target", operation: "refresh", swarm: scope.swarm }, dir)
     await waitFor(() => test.replies.length === 1)
     expect(refreshPRs).toHaveBeenCalledWith(dir, [own.id])
     const summary = { number: 7, state: "open", checks: "pending", review: "approved", unresolvedComments: 1 }

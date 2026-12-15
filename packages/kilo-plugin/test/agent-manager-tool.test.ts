@@ -91,12 +91,14 @@ function makeRuntime(
     agentModel?: Model.Ref
     defaultProvider?: string
     deny?: boolean
+    swarm?: boolean
     onRequest?: (input: ManagerInput) => KiloAgentManagerRpc.Result
   } = {},
 ) {
   const requests: ManagerInput[] = []
   const permissions: AssertInput[] = []
   const events: KiloAgentManagerRpc.Start[] = []
+  const swarm = options.swarm ?? true
   const runtime: Runtime = {
     permission: {
       assert: (input) =>
@@ -106,7 +108,7 @@ function makeRuntime(
               permissions.push(input)
             }),
     },
-    session: { model: () => Effect.succeed(options.invoking), swarm: () => Effect.succeed(true) },
+    session: { model: () => Effect.succeed(options.invoking), swarm: () => Effect.succeed(swarm) },
     agents: {
       list: () => Effect.succeed(Object.values(agentsByName)),
       get: (id) =>
@@ -141,7 +143,7 @@ function makeRuntime(
         events.push(event)
       }),
   }
-  return { ...makeTools(runtime, true), requests, permissions, events }
+  return { ...makeTools(runtime, swarm), requests, permissions, events }
 }
 
 type Validation = { value: Record<string, unknown> } | { issues: ReadonlyArray<{ message?: string }> }
@@ -506,13 +508,13 @@ describe("agent_manager tool", () => {
     expect(result.output).toContain("does not wait for completion")
   })
 
-  test("refresh uses the caller's scope and returns only host-verified branch results", async () => {
+  test.each([true, false])("refresh uses the caller's scope (swarm: %s) and only host results", async (swarm) => {
     const branches = { api: { number: 7, state: "open", checks: "pending" }, ui: "unavailable" } as const
-    const subject = makeRuntime({ onRequest: () => ({ operation: "refresh", branches }) })
+    const subject = makeRuntime({ swarm, onRequest: () => ({ operation: "refresh", branches }) })
     const input = Schema.decodeUnknownSync(Params)({ action: "refresh", sessionID: "ses_other", state: "merged" })
     const result = await Effect.runPromise(subject.agentManager.execute(input, ctx))
     expect(subject.permissions[0]?.resources).toEqual(["refresh"])
-    expect(subject.requests).toEqual([{ operation: "refresh", sessionID: ctx.sessionID, swarm: true }])
+    expect(subject.requests).toEqual([{ operation: "refresh", sessionID: ctx.sessionID, swarm }])
     expect(result.output).toBe(JSON.stringify(branches))
   })
 

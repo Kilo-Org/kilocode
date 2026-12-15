@@ -29,13 +29,23 @@ export type BatchResult = { nodes: BatchNode[]; home?: string } | { error: strin
 const FIELDS =
   "id number title body url state isDraft reviewDecision additions deletions changedFiles headRefName baseRefName baseRefOid headRefOid mergeCommit { oid } isCrossRepository createdAt author { login }"
 
-// Mirrors the limits and shape `gh pr view --json` uses (cli/cli api/query_builder.go)
-// so full-sync results and active-tick results hash identically.
-const RICH = `${FIELDS} mergeable mergeStateStatus autoMergeRequest { mergeMethod } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } }`
+const MERGE = "mergeable mergeStateStatus autoMergeRequest { mergeMethod }"
+const WORKFLOW = "checkSuite { workflowRun { workflow { name } } }"
+const REVIEWS =
+  "reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } }"
+const THREADS = "reviewThreads(first: 100) { totalCount nodes { isResolved } }"
+
+// Match gh's limits. A reduced refresh still needs checks and reviewers in the batch
+// because it never follows up with individual PR requests.
+function prFields(rich: boolean, summary: boolean) {
+  if (!rich && !summary) return FIELDS
+  const checks = `commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt ${rich ? WORKFLOW : ""} } ... on StatusContext { context state targetUrl createdAt } } } } } } }`
+  return `${FIELDS} ${rich ? MERGE : ""} ${REVIEWS} ${checks} ${summary ? THREADS : ""}`
+}
 
 /** Build one GraphQL document for a chunk of worktrees. */
 export function query(items: BatchItem[], rich: boolean, summary = false): string {
-  const fields = summary ? `${RICH} reviewThreads(first: 100) { totalCount nodes { isResolved } }` : rich ? RICH : FIELDS
+  const fields = prFields(rich, summary)
   const aliases: string[] = []
   items.forEach((item, index) => {
     if (item.branch && item.branch !== "HEAD") {
