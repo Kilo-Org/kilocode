@@ -7,7 +7,7 @@ import { running, type Activity } from "../v2/activity"
 import type { Sessions } from "../v2/sessions"
 import { useBridge } from "../v2/vscode"
 import { PRBadge } from "./PRBadge"
-import { childRow, freedChildRow, ownedChildren, type ChildRow, type ChildRowContext } from "./children"
+import { childRow, freedRow, ownedChildren, type ChildRow } from "./children"
 import "./coordination.css"
 
 export interface ChildDeps {
@@ -26,23 +26,15 @@ export interface ChildDeps {
 function rowsByParent(deps: ChildDeps) {
   const store = deps.registry.active()
   const titles = new Map((deps.sessions()[store.id] ?? []).map((item) => [item.id, item.title]))
-  const context: ChildRowContext = {
-    title: (id) => titles.get(id),
-    activity: (id) => deps.activity(store.id, id),
-    sessionActivity: (id) => deps.sessionActivity(id),
-    prs: store.prStatuses(),
-  }
+  const title = (id: string) => titles.get(id)
+  const prs = store.prStatuses()
   const rows = new Map<string, ChildRow[]>()
-  const add = (parent: string, row: ChildRow) => {
-    const list = rows.get(parent)
-    if (list) return list.push(row)
-    rows.set(parent, [row])
-  }
+  const add = (parent: string, row: ChildRow) => rows.set(parent, [...(rows.get(parent) ?? []), row])
   for (const child of ownedChildren(store.managedSessions(), store.worktrees())) {
-    add(child.parentSessionId, childRow(child, context))
+    add(child.parentSessionId, childRow(child, title, (id) => deps.activity(store.id, id), prs))
   }
   for (const child of store.freed()) {
-    add(child.parentSessionId, freedChildRow(child, context))
+    add(child.parentSessionId, freedRow(child, title(child.id), deps.sessionActivity(child.id)))
   }
   return rows
 }

@@ -18,10 +18,7 @@ export interface Families {
 }
 
 /** Child sessions paired with the worktree Agent Manager created for them, in session order. */
-export function ownedChildren<T extends { id: string; ownerSessionId?: string }>(
-  sessions: ManagedSessionState[],
-  worktrees: T[],
-) {
+export function ownedChildren(sessions: ManagedSessionState[], worktrees: WorktreeState[]) {
   const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
   return sessions.flatMap((session) => {
     const parentSessionId = session.parentSessionId
@@ -38,7 +35,7 @@ export function ownedChildren<T extends { id: string; ownerSessionId?: string }>
  */
 export function families(
   sessions: ManagedSessionState[],
-  worktrees: Array<{ id: string; ownerSessionId?: string }>,
+  worktrees: WorktreeState[],
   freed: FreedChildState[] = [],
   pending: PendingWorktree[] = [],
 ): Families {
@@ -131,36 +128,21 @@ export function freedRow(child: FreedChildState, title: string | undefined, acti
   }
 }
 
-/** Lookups shared by the sidebar and dock when they map project state to child rows. */
-export interface ChildRowContext {
-  /** Project session title by session ID; the worktree label or branch wins when set. */
-  title?: (sessionId: string) => string | undefined
-  /** Activity of a child's live worktree. */
-  activity: (worktreeId: string) => Activity
-  /** Activity of a freed child's session. */
-  sessionActivity: (sessionId: string) => Activity
-  /** Live PR statuses by worktree ID, replacing the cached PR once polled. */
-  prs?: Record<string, PRStatus | null>
-}
-
-/** The base row both views show for a child with a live worktree. */
+/** Base row shared by the sidebar and dock for a child with its own worktree. */
 export function childRow(
   child: { session: ManagedSessionState; worktree: WorktreeState },
-  context: ChildRowContext,
+  title: (id: string) => string | undefined,
+  activity: (id: string) => Activity,
+  prs?: Record<string, PRStatus | null>,
 ): ChildRow {
   return {
     worktreeId: child.worktree.id,
     sessionId: child.session.id,
     parentSessionId: child.session.parentSessionId,
-    title: childTitle(context.title?.(child.session.id), child.worktree),
-    activity: context.activity(child.worktree.id),
-    pr: worktreePR(child.worktree, context.prs?.[child.worktree.id]),
+    title: childTitle(title(child.session.id), child.worktree),
+    activity: activity(child.worktree.id),
+    pr: worktreePR(child.worktree, prs?.[child.worktree.id]),
   }
-}
-
-/** The base row both views show for a freed child conversation. */
-export function freedChildRow(child: FreedChildState, context: Pick<ChildRowContext, "title" | "sessionActivity">) {
-  return freedRow(child, context.title?.(child.id), context.sessionActivity(child.id))
 }
 
 export type PRCell = "none" | "merged" | "closed" | "draft" | "failing" | "changes" | "running" | "approved" | "open"

@@ -52,14 +52,7 @@ import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
 import { worktreeDropReference } from "./worktree-references"
 import { beginPromptMentionDrop, endPromptMentionDrop } from "../src/utils/prompt-mention-drop"
-import {
-  childRow,
-  families,
-  freedChildRow,
-  ownedChildren,
-  worktreePR,
-  type ChildRowContext,
-} from "./coordination/children"
+import { childRow, families, freedRow, ownedChildren, worktreePR } from "./coordination/children"
 import { ChildRows, ChildSummary, type SidebarChild } from "./coordination/ChildRows"
 import { PRRail, PRRailDetails } from "./coordination/PRRail"
 
@@ -326,22 +319,15 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   }
 
   const sessionCount = (id: string) => store.managedSessions().filter((session) => session.worktreeId === id).length
-  const source = (): ChildRowContext => ({
-    title: (id) => props.sessions?.find((item) => item.id === id)?.title,
-    activity: (id) => props.activityFor(id),
-    sessionActivity: (id) => props.sessionActivity(id),
-    prs: props.prs,
-  })
-  const owned = createMemo(
-    () => new Map(ownedChildren(store.managedSessions(), store.worktrees()).map((child) => [child.worktree.id, child])),
-  )
+  const title = (id: string) => props.sessions?.find((item) => item.id === id)?.title
+  const owned = createMemo(() => ownedChildren(store.managedSessions(), store.worktrees()))
   const children = (row: string | null): SidebarChild[] => [
     ...(family().rows.get(row) ?? []).flatMap((id) => {
-      const child = owned().get(id)
+      const child = owned().find((item) => item.worktree.id === id)
       if (!child) return []
       return [
         {
-          ...childRow(child, source()),
+          ...childRow(child, title, (worktreeId) => props.activityFor(worktreeId), props.prs),
           worktree: child.worktree,
           sessions: sessionCount(id),
           createdAt: child.session.createdAt,
@@ -360,7 +346,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       active: false,
     })),
     ...(family().freed.get(row) ?? []).flatMap((child) => {
-      const item = freedChildRow(child, source())
+      const item = freedRow(child, title(child.id), props.sessionActivity(child.id))
       if (item.clearKey && clearedAgents(child.parentSessionId).includes(item.clearKey)) return []
       return [{ ...item, createdAt: child.createdAt, active: false }]
     }),
