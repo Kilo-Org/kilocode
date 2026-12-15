@@ -1,15 +1,21 @@
 /** A document preview for the Documents panel, or the read error. */
-export interface AgentManagerDocumentMessage {
-  type: "agentManager.document"
-  sessionId: string
-  contextKey?: string
+export interface DocumentPreview {
   file: string
-  requestedFile?: string
   content?: string
   kind?: "text" | "image"
   mime?: string
   data?: string
   error?: string
+}
+
+export interface DocumentPayload extends DocumentPreview {
+  sessionId: string
+  contextKey?: string
+  requestedFile?: string
+}
+
+export interface AgentManagerDocumentMessage extends DocumentPayload {
+  type: "agentManager.document"
 }
 
 export type ScratchpadRequest =

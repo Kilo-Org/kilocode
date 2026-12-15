@@ -8,8 +8,7 @@ import type {
   AgentManagerWorktreeSetupMessage,
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
-import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
-import type { FreedChild, ManagedSession } from "../../../../src/agent-manager/worktree-state-types"
+import type { FreedChild, ManagedSession, Section, WorktreeState } from "../../../../src/agent-manager/worktree-state-types"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
@@ -105,38 +104,8 @@ export interface TerminalFont {
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
 export type { TerminalPlacement }
 
-/** Worktree state as the host persists it. */
-export interface WorktreeState extends WorktreeBase {
-  id: string
-  branch: string
-  path: string
-  createdAt: string
-  /** Shared identifier for worktrees created together via multi-version mode. */
-  groupId?: string
-  /** User-provided display name for the worktree. */
-  label?: string
-  /** Cached PR number for instant badge display on reload. */
-  prNumber?: number
-  /** Cached PR URL for instant badge display on reload. */
-  prUrl?: string
-  /** Cached PR state for correct badge color on reload (open/merged/closed/draft). */
-  prState?: string
-  /** Section this worktree belongs to, or undefined for ungrouped. */
-  sectionId?: string
-  /** Pinned worktrees show at the top of the sidebar, above sections. */
-  pinned?: boolean
-  /** The child session Agent Manager created this worktree for; it shows under that child's parent. */
-  ownerSessionId?: string
-}
-
-export interface SectionState {
-  id: string
-  name: string
-  /** Color label (e.g. "Red", "Blue") or null for default. */
-  color: string | null
-  order: number
-  collapsed: boolean
-}
+export type { WorktreeState }
+export type SectionState = Section
 
 export type RunState = "idle" | "running" | "stopping"
 
