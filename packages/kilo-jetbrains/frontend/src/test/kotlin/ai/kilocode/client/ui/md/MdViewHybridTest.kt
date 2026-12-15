@@ -29,6 +29,7 @@ import java.awt.Cursor
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.datatransfer.DataFlavor
+import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.net.URI
@@ -1189,6 +1190,42 @@ class MdViewHybridTest : BasePlatformTestCase() {
         val link = received.single()
         assertEquals("https://example.com", link.href)
         assertSame(pane, link.component)
+    }
+
+    fun `test context click on a prose link does not activate it`() {
+        val href = "https://example.com/docs"
+        val received = mutableListOf<MdView.LinkEvent>()
+        view.addLinkListener { received.add(it) }
+        view.set("Some text $href and more text")
+        val pane = htmls().single()
+        render(pane, 480)
+        val point = linkCenter(pane, href)
+
+        fun mouse(id: Int, button: Int, modifiers: Int, popup: Boolean = false) {
+            pane.dispatchEvent(MouseEvent(pane, id, 0L, modifiers, point.x, point.y, 1, popup, button))
+        }
+
+        for (trigger in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+            mouse(
+                MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, InputEvent.CTRL_DOWN_MASK or InputEvent.BUTTON1_DOWN_MASK,
+                trigger == MouseEvent.MOUSE_PRESSED,
+            )
+            mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, InputEvent.CTRL_DOWN_MASK, trigger == MouseEvent.MOUSE_RELEASED)
+            mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0)
+            assertTrue("The popup trigger on event $trigger must not activate the link", received.isEmpty())
+        }
+
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, InputEvent.BUTTON3_DOWN_MASK, true)
+        mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON3, 0)
+        mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON3, 0)
+        assertTrue("A secondary click must not activate the link", received.isEmpty())
+
+        // The popup can take focus before the rest of its gesture reaches the pane.
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON3, InputEvent.BUTTON3_DOWN_MASK, true)
+        mouse(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1, InputEvent.BUTTON1_DOWN_MASK)
+        mouse(MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1, 0)
+        mouse(MouseEvent.MOUSE_CLICKED, MouseEvent.BUTTON1, 0)
+        assertEquals(href, received.single().href)
     }
 
     fun `test markdown root and code child expose selection copy provider`() {

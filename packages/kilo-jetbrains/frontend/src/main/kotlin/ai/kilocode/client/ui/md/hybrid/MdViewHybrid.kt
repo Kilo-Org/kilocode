@@ -600,6 +600,7 @@ internal open class MdViewHybrid(
             // large transcript would run a native pointer query + event dispatch on every scroll tick.
             private var viewport: JViewport? = null
             private var listening = false
+            private var popup = false
             private val scroll = ChangeListener { hover() }
             private val pointer = object : java.awt.event.MouseAdapter() {
                 override fun mouseEntered(e: MouseEvent) = listen(true)
@@ -636,6 +637,22 @@ internal open class MdViewHybrid(
 
             @RequiresEdt
             override fun linkAt(point: Point): String? = resolveLink(point)
+
+            @RequiresEdt
+            override fun processMouseEvent(event: MouseEvent) {
+                // Swing's link controller sees MOUSE_CLICKED, but the popup flag can be set
+                // only on the preceding press or release (for example, a macOS Control-click).
+                when (event.id) {
+                    MouseEvent.MOUSE_PRESSED -> popup = event.isPopupTrigger
+                    MouseEvent.MOUSE_RELEASED -> popup = popup || event.isPopupTrigger
+                    MouseEvent.MOUSE_CLICKED -> {
+                        val activate = !popup && !event.isConsumed && UIUtil.isActionClick(event, MouseEvent.MOUSE_CLICKED, true)
+                        popup = false
+                        if (!activate) return
+                    }
+                }
+                super.processMouseEvent(event)
+            }
 
             // Follow the enclosing viewport as this pane is reparented, keeping any live subscription.
             private fun retarget() {
