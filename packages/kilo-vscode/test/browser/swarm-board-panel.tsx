@@ -20,16 +20,14 @@ const board = {
   ownerSessionID: parent,
   revision: 1,
   hasMore: false,
-  messages: [
-    {
-      id: "post_main",
-      timestamp: 1,
-      from: "main",
-      to: "ALL",
-      type: "INFO",
-      body: "Board post from main",
-    },
-  ],
+  messages: Array.from({ length: 12 }, (_, index) => ({
+    id: `post_${index}`,
+    timestamp: index + 1,
+    from: "main",
+    to: "ALL",
+    type: "INFO",
+    body: index === 0 ? "Board post from main" : `Board update ${index + 1}`,
+  })),
 }
 const messages: SessionMessageInfo[] = [
   {

@@ -37,6 +37,18 @@ test.skipIf(!executable)(
       expect(await panel.getByText("Board post from main").count()).toBe(1)
       expect(await page.locator('[data-component="dialog"]').count()).toBe(0)
 
+      const boardScroll = panel.locator(".task-board-scroll")
+      expect(await boardScroll.evaluate((element) => getComputedStyle(element).paddingTop)).toBe("12px")
+      expect(
+        await boardScroll.evaluate((element) => element.scrollHeight > element.clientHeight),
+      ).toBe(true)
+      await boardScroll.hover()
+      const scrollBefore = await boardScroll.evaluate((element) => element.scrollTop)
+      await page.mouse.wheel(0, -600)
+      await page.waitForTimeout(200)
+      const scrollAfter = await boardScroll.evaluate((element) => element.scrollTop)
+      expect(scrollAfter).toBeLessThan(scrollBefore)
+
       const gets = () =>
         page.evaluate(() => (window as unknown as { boardCalls: { gets: number } }).boardCalls.gets)
       const before = await gets()

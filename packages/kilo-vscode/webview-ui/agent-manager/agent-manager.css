@@ -6325,6 +6325,7 @@ body.vscode-high-contrast-light {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   z-index: 1;
@@ -6336,6 +6337,15 @@ body.vscode-high-contrast-light {
   opacity: 1;
   pointer-events: auto;
   z-index: 2;
+}
+
+/* Keep the first post clear of the header and let the list own vertical scrolling inside the inspector. */
+.am-board-panel .task-board-scroll {
+  box-sizing: border-box;
+  padding: 12px 20px 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-padding-block: 12px 24px;
 }
 
 .am-board-panel-header {
