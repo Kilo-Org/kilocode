@@ -12,6 +12,7 @@ import { label, running } from "../v2/activity"
 import {
   HealthBadge,
   HealthSection,
+  WORKTREE_HOVER_DELAY,
   WorktreeDetails,
   WorktreeStats,
   WorktreeSubtitle,
@@ -181,7 +182,7 @@ const LiveChild: Component<RowActions & { item: SidebarChild; worktree: Worktree
   return (
     <HoverCard
       class="am-worktree-hover-card"
-      openDelay={0}
+      openDelay={WORKTREE_HOVER_DELAY}
       closeDelay={0}
       placement="right-start"
       gutter={8}
