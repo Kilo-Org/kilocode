@@ -637,6 +637,7 @@ export class QdrantVectorStore implements IVectorStore {
    */
   async deleteCollection(): Promise<void> {
     try {
+      // collectionExists() hides all errors; only a 404 should count as a successful reset.
       const exists = await this.client.getCollection(this.collectionName).then(
         () => true,
         (err: unknown) => {

@@ -450,6 +450,9 @@ export const dict = {
   "prompt.action.indexing": "Indekseringsindstillinger",
 
   "settings.indexing.title": "Indeksering",
+  "settings.indexing.clear.title": "Ryd indekseringsdata",
+  "settings.indexing.clear.description": "Slet dette projekts indeks og cache. En fuld genindeksering er påkrævet.",
+  "settings.indexing.clear.button": "Ryd indeks",
   "settings.indexing.enable.title": "Aktivér indeksering",
   "settings.indexing.enable.description": "Slå semantisk kodebase-indeksering til eller fra.",
   "settings.indexing.showButton.title": "Vis knappen, når indeksering er slået fra",

@@ -693,6 +693,10 @@ export const dict = {
   "settings.context.title": "زمینه",
   "settings.indexing.title": "ایندکس‌گذاری",
   "settings.indexing.status.title": "وضعیت",
+  "settings.indexing.clear.title": "پاک کردن داده‌های ایندکس‌گذاری",
+  "settings.indexing.clear.description":
+    "ایندکس و حافظهٔ پنهان این پروژه را حذف کنید. ایندکس‌گذاری مجدد کامل لازم است.",
+  "settings.indexing.clear.button": "پاک کردن ایندکس",
   "settings.indexing.enable.title": "فعال‌سازی ایندکس‌گذاری",
   "settings.indexing.enable.description": "ایندکس‌گذاری معنایی پایگاه کد را روشن یا خاموش کنید.",
   "settings.indexing.showButton.title": "نمایش دکمه هنگامی که ایندکس‌گذاری خاموش است",

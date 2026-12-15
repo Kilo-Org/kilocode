@@ -454,6 +454,10 @@ export const dict = {
   "settings.indexing.showButton.title": "インデックス作成がオフのときにボタンを表示",
   "settings.indexing.showButton.description":
     "インデックス作成がオフの間、プロンプトの下にインデックス作成ボタンを表示します。ボタンが非表示の場合は、設定 > インデックス作成を開いてインデックス作成を有効にしてください。",
+  "settings.indexing.clear.title": "インデックスデータを削除",
+  "settings.indexing.clear.description":
+    "このプロジェクトのインデックスとキャッシュを削除します。完全な再インデックスが必要です。",
+  "settings.indexing.clear.button": "インデックスを削除",
   "settings.indexing.enable.title": "インデックスを有効にする",
   "settings.indexing.globalEnable.title": "グローバルで有効にする",
   "settings.indexing.globalEnable.description": "すべてのワークスペースでインデックス作成を有効にします。",

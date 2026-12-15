@@ -453,6 +453,10 @@ export const dict = {
   "sound.option.yup06": "Sí 06",
 
   "settings.indexing.title": "Indexación",
+  "settings.indexing.clear.title": "Borrar datos de indexación",
+  "settings.indexing.clear.description":
+    "Elimina el índice y la caché de este proyecto. Será necesario volver a indexarlo por completo.",
+  "settings.indexing.clear.button": "Borrar índice",
   "settings.indexing.enable.title": "Habilitar indexación",
   "settings.indexing.enable.description": "Activar o desactivar la indexación semántica de la base de código.",
   "settings.indexing.showButton.title": "Mostrar el botón cuando la indexación está desactivada",

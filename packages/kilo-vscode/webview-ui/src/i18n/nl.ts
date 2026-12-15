@@ -733,6 +733,10 @@ export const dict = {
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexering",
   "settings.indexing.status.title": "Status",
+  "settings.indexing.clear.title": "Indexeringsgegevens wissen",
+  "settings.indexing.clear.description":
+    "Verwijder de index en cache van dit project. Volledig opnieuw indexeren is vereist.",
+  "settings.indexing.clear.button": "Index wissen",
   "settings.indexing.enable.title": "Indexering inschakelen",
   "settings.indexing.enable.description": "Schakel semantische codebase-indexering in of uit.",
   "settings.indexing.showButton.title": "Knop weergeven wanneer indexering is uitgeschakeld",

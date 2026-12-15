@@ -446,6 +446,9 @@ export const dict = {
   "sound.option.yup06": "Yup 06",
 
   "settings.indexing.title": "การสร้างดัชนี",
+  "settings.indexing.clear.title": "ล้างข้อมูลดัชนี",
+  "settings.indexing.clear.description": "ลบดัชนีและแคชของโปรเจกต์นี้ จะต้องสร้างดัชนีใหม่ทั้งหมด",
+  "settings.indexing.clear.button": "ล้างดัชนี",
   "settings.indexing.enable.title": "เปิดใช้งานการสร้างดัชนี",
   "settings.indexing.enable.description": "เปิดหรือปิดการสร้างดัชนีโค้ดเบสเชิงความหมาย",
   "settings.indexing.showButton.title": "แสดงปุ่มเมื่อปิดการสร้างดัชนี",

@@ -461,9 +461,7 @@ export class CodeIndexManager {
   public async clearIndexData(input?: IndexingConfigInput): Promise<void> {
     const cfg = input ? new CodeIndexConfigManager(input).getConfig() : this._configManager?.getConfig()
     if (!cfg) throw new Error("Indexing configuration is required to clear index data.")
-    // Drain scans and watcher writes before deleting data. Clearing must also work
-    // when initialization failed, without validating or calling the embedder.
-    await this.dispose()
+    // Clearing must also work when initialization failed, without calling the embedder.
     // Deletion only uses the workspace identity, so no embedding dimension is needed.
     const store =
       cfg.vectorStoreProvider === "lancedb"

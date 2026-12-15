@@ -432,6 +432,9 @@ export const dict = {
   "sound.option.yup06": "是 06",
 
   "settings.indexing.title": "索引",
+  "settings.indexing.clear.title": "清除索引数据",
+  "settings.indexing.clear.description": "删除此项目的索引和缓存。需要重新建立完整索引。",
+  "settings.indexing.clear.button": "清除索引",
   "settings.indexing.enable.title": "启用索引",
   "settings.indexing.enable.description": "打开或关闭语义代码库索引。",
   "settings.indexing.showButton.title": "索引关闭时显示按钮",

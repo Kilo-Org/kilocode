@@ -87,3 +87,25 @@ test.each(["GET", "DELETE"])("reports %s failures instead of clearing the file c
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("keeps the manager usable after clearing", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "kilo-index-clear-"))
+  const manager = new CodeIndexManager(root, root)
+  const input = {
+    enabled: false,
+    embedderProvider: "openai" as const,
+    vectorStoreProvider: "lancedb" as const,
+  }
+  try {
+    await manager.initialize(input)
+    await manager.clearIndexData()
+    await manager.initialize({ ...input, enabled: true })
+    expect(manager.isFeatureEnabled).toBe(true)
+    expect(manager.getCurrentStatus().message).toBe(
+      "Code indexing is not configured. Save your settings to start indexing.",
+    )
+  } finally {
+    await manager.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})

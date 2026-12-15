@@ -416,6 +416,10 @@ export const dict = {
   "settings.indexing.showButton.title": "Afficher le bouton lorsque l’indexation est désactivée",
   "settings.indexing.showButton.description":
     "Affichez le bouton d’indexation sous le champ de saisie lorsque l’indexation est désactivée. S’il est masqué, ouvrez Paramètres > Indexation pour activer l’indexation.",
+  "settings.indexing.clear.title": "Effacer les données d’indexation",
+  "settings.indexing.clear.description":
+    "Supprimez l’index et le cache de ce projet. Une réindexation complète sera nécessaire.",
+  "settings.indexing.clear.button": "Effacer l’index",
   "settings.indexing.enable.title": "Activer l'indexation",
   "settings.indexing.globalEnable.title": "Activer globalement",
   "settings.indexing.globalEnable.description": "Activer l'indexation pour chaque espace de travail.",

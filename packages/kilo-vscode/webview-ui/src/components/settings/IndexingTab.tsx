@@ -384,8 +384,8 @@ const IndexingTab: Component = () => {
           </Switch>
         </SettingsRow>
         <SettingsRow
-          title="Clear indexing data"
-          description="Delete this project's index and cache. A full re-index is required."
+          title={language.t("settings.indexing.clear.title")}
+          description={language.t("settings.indexing.clear.description")}
         >
           <Button
             variant="secondary"
@@ -396,7 +396,7 @@ const IndexingTab: Component = () => {
               if (id) vscode.postMessage({ type: "clearIndexingData", projectId: id })
             }}
           >
-            Clear Index
+            {language.t("settings.indexing.clear.button")}
           </Button>
         </SettingsRow>
         <ScopeRows

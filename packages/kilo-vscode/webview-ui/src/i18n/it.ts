@@ -609,6 +609,10 @@ export const dict = {
   "settings.context.title": "Contesto",
   "settings.indexing.title": "Indicizzazione",
   "settings.indexing.status.title": "Stato",
+  "settings.indexing.clear.title": "Cancella dati di indicizzazione",
+  "settings.indexing.clear.description":
+    "Elimina l’indice e la cache di questo progetto. Sarà necessaria una reindicizzazione completa.",
+  "settings.indexing.clear.button": "Cancella indice",
   "settings.indexing.enable.title": "Abilita indicizzazione",
   "settings.indexing.enable.description": "Attiva o disattiva l'indicizzazione semantica del codebase.",
   "settings.indexing.showButton.title": "Mostra il pulsante quando l'indicizzazione è disattivata",

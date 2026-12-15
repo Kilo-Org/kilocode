@@ -730,6 +730,10 @@ export const dict = {
   "settings.context.title": "Bağlam",
   "settings.indexing.title": "İndeksleme",
   "settings.indexing.status.title": "Durum",
+  "settings.indexing.clear.title": "İndeksleme verilerini temizle",
+  "settings.indexing.clear.description":
+    "Bu projenin indeksini ve önbelleğini silin. Tamamen yeniden indeksleme gereklidir.",
+  "settings.indexing.clear.button": "İndeksi temizle",
   "settings.indexing.enable.title": "İndekslemeyi etkinleştir",
   "settings.indexing.enable.description": "Anlamsal kod tabanı indekslemeyi açın veya kapatın.",
   "settings.indexing.showButton.title": "İndeksleme kapalıyken düğmeyi göster",

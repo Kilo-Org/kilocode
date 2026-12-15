@@ -743,6 +743,9 @@ export const dict = {
   "settings.indexing.showButton.title": "인덱싱이 꺼져 있을 때 버튼 표시",
   "settings.indexing.showButton.description":
     "인덱싱이 꺼져 있는 동안 프롬프트 아래에 인덱싱 버튼을 표시합니다. 버튼이 숨겨져 있는 경우 설정 > 인덱싱을 열어 인덱싱을 활성화하세요.",
+  "settings.indexing.clear.title": "인덱싱 데이터 삭제",
+  "settings.indexing.clear.description": "이 프로젝트의 인덱스와 캐시를 삭제합니다. 전체 재인덱싱이 필요합니다.",
+  "settings.indexing.clear.button": "인덱스 삭제",
   "settings.indexing.enable.title": "인덱싱 활성화",
   "settings.indexing.globalEnable.title": "전역으로 활성화",
   "settings.indexing.globalEnable.description": "모든 작업 영역에 대해 인덱싱을 활성화합니다.",
