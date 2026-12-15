@@ -1,17 +1,9 @@
 import { batch, createSignal, type Accessor } from "solid-js"
+import type { DocumentPayload, DocumentPreview } from "../../src/shared/agent-documents"
 import type { ReviewComment } from "../diff-viewer/review-comments"
 
-export interface DocumentMessage {
+export interface DocumentMessage extends DocumentPayload {
   type?: "document.result" | "agentManager.document"
-  sessionId: string
-  contextKey?: string
-  file: string
-  requestedFile?: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
 }
 
 export interface DocumentTab {
@@ -23,13 +15,7 @@ export interface DocumentTab {
   column?: number
 }
 
-export interface DocumentData {
-  file: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
+export interface DocumentData extends DocumentPreview {
   loading: boolean
 }
 

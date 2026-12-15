@@ -18,7 +18,8 @@ export function validTarget(value: unknown): SidebarTarget | undefined {
   return undefined
 }
 
-export interface Worktree extends WorktreeBase {
+/** Worktree fields shared with the Agent Manager panel. */
+export interface WorktreeState extends WorktreeBase {
   id: string
   branch: string
   path: string
@@ -33,14 +34,6 @@ export interface Worktree extends WorktreeBase {
   prUrl?: string
   /** Cached PR state for correct badge color on reload (open/merged/closed/draft). */
   prState?: string
-  /** Original branch created with the worktree, used for cleanup after a manual branch change. */
-  originalBranch?: string
-  /** Whether Agent Manager created and may safely clean up this branch. Undefined preserves legacy behavior. */
-  branchOwned?: boolean
-  /** Initial session whose prompts may name this placeholder branch once. */
-  autoNameSessionId?: string
-  /** Number of prompts observed for the armed session; bounds rename attempts. */
-  autoNamePromptCount?: number
   /** Section this worktree belongs to, or undefined for ungrouped. */
   sectionId?: string
   /** Pinned worktrees show at the top of the sidebar. The section is kept for when the pin is removed. */
@@ -50,6 +43,17 @@ export interface Worktree extends WorktreeBase {
    * under the child's parent, and freed with the child. A child started in an existing worktree never owns it.
    */
   ownerSessionId?: string
+}
+
+export interface Worktree extends WorktreeState {
+  /** Original branch created with the worktree, used for cleanup after a manual branch change. */
+  originalBranch?: string
+  /** Whether Agent Manager created and may safely clean up this branch. Undefined preserves legacy behavior. */
+  branchOwned?: boolean
+  /** Initial session whose prompts may name this placeholder branch once. */
+  autoNameSessionId?: string
+  /** Number of prompts observed for the armed session; bounds rename attempts. */
+  autoNamePromptCount?: number
 }
 
 export interface Section {
