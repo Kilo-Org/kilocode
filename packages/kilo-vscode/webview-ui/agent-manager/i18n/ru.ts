@@ -173,6 +173,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Глобальные",
   "agentManager.shortcuts.previousItem": "Предыдущий элемент",
   "agentManager.shortcuts.nextItem": "Следующий элемент",
+  "agentManager.shortcuts.expandWorkers": "Развернуть группу субагентов",
+  "agentManager.shortcuts.collapseWorkers": "Свернуть группу субагентов",
   "agentManager.shortcuts.newWorktree": "Новый Worktree",
   "agentManager.shortcuts.advancedWorktree": "Настроить новое worktree",
   "agentManager.shortcuts.openWorktree": "Открыть Worktree",
@@ -426,6 +428,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Вы дошли до конца!",
 
   "agentManager.documents.title": "Документы",
+  "agentManager.documents.scratchpad": "Общий блокнот",
+  "agentManager.documents.scratchpadEmpty": "В блокноте пока нет файлов.",
   "agentManager.documents.toggle": "Показать или скрыть панель документов",
   "agentManager.documents.tabs": "Открытые документы",
   "agentManager.documents.empty": "Откройте файл из чата или diff, чтобы просмотреть его здесь.",
@@ -553,4 +557,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "Удалить {{count}} папок ({{size}})",
   "agentManager.orphans.cancel": "Отмена",
   "agentManager.error.title": "Ошибка Agent Manager",
+  "agentManager.coordination.expand": "Показать её агентов",
+  "agentManager.coordination.collapse": "Скрыть её агентов",
+  "agentManager.coordination.working": "{{count}} в работе",
+  "agentManager.coordination.merged": "{{count}} слито",
+  "agentManager.coordination.needsYou": "Ждёт вас",
+  "agentManager.coordination.freed": "Worktree освобождён. Нажмите, чтобы прочитать обсуждение.",
 }

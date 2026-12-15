@@ -216,6 +216,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     projectId: target.id,
     worktrees,
     sessions: state.getSessions(),
+    freed: state.getFreed(),
     sections: state.getSections(),
     staleWorktreeIds: active ? staleForState(p.staleIds, worktrees) : [],
     ...healthPayload(target.report, worktrees),
@@ -251,7 +252,10 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     // contend with startup listing and model/agent catalog requests.
     repairFilingsOnce(p, target, catalog)
   })
-  if (!active) return
+  if (!active) {
+    if (p.panel && !target.missing()) p.projectPollers.background(p.contexts, target)
+    return
+  }
   syncPollerSkips(p)
   p.statsPoller.setEnabled(worktrees.length > 0 || p.panel !== undefined)
   p.prBridge.poller.setEnabled(p.panel !== undefined)
@@ -293,7 +297,12 @@ export function activateProject(p: ProviderStateHost, ctx: ProjectContext): void
 }
 
 export function onWorkspaceChanged(p: ProviderStateHost): void {
+  const previous = p.contexts.active()?.id
   if (p.contexts.syncPinned()) {
+    if (p.contexts.active()?.id !== previous) {
+      p.statsPoller.stop()
+      p.prBridge.reset()
+    }
     p.visibleSession = null
     p.stateReady = p.initializeState()
     void p.sendRepoInfo()

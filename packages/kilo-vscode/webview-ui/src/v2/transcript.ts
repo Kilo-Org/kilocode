@@ -7,6 +7,7 @@ import type {
   SessionMessageUser,
   SessionStructuredError,
 } from "@opencode/client"
+import { epicMessages, type EpicMessage } from "../../../src/shared/epic-messages"
 import { messageTurnRanges, type MessageTurnRange, type TurnMetadata } from "./message-status"
 
 /** Content items grouped into one virtual row. A large message becomes several rows. */
@@ -45,6 +46,7 @@ export interface TranscriptNoticeRow extends TranscriptRowBase {
   type: "notice"
   message: SessionMessageSynthetic
   text: string
+  agents?: readonly EpicMessage[]
 }
 
 export type TranscriptRow = TranscriptUserRow | TranscriptAssistantRow | TranscriptErrorRow | TranscriptNoticeRow
@@ -188,16 +190,20 @@ function buildRows(messages: readonly SessionMessageInfo[]) {
  * shell result, a restart, and a shell start failure are only visible there.
  */
 function noticeRow(message: SessionMessageInfo, range: MessageTurnRange | undefined) {
-  if (!range || message.type !== "synthetic" || !message.description) return undefined
+  if (!range || message.type !== "synthetic") return undefined
   if (message.metadata?.source === "subagent") return undefined
+  const agents = epicMessages(message.metadata, message.description)
+  const text = agents?.map((row) => row.body).join("\n") ?? message.description
   // The TUI shows a described synthetic message as one notice; one without a description stays hidden.
+  if (!text) return undefined
   return {
     type: "notice" as const,
     key: `${message.id}:notice`,
     turn: range.turn,
     userTurn: range.userTurn,
     message,
-    text: message.description,
+    text,
+    agents,
   }
 }
 

@@ -4,6 +4,7 @@ import { PENDING_PREFIX, REVIEW_TAB_ID } from "../tab-ids"
 import { createClosedSessions } from "./closed-sessions"
 import type {
   AgentManagerStateMessage,
+  FreedChildState,
   LocalGitStats,
   ManagedSessionState,
   PRStatus,
@@ -22,6 +23,7 @@ export interface WorktreeBusyState {
 /** An in-flight worktree checkout reserving its sidebar row until state includes the real worktree. */
 export interface PendingWorktree {
   id: string
+  parentSessionId?: string
   worktreeId?: string
   groupId?: string
   label?: string
@@ -102,6 +104,7 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
 
   const [worktrees, setWorktrees] = field<WorktreeState[]>([])
   const [managedSessions, setManagedSessions] = field<ManagedSessionState[]>([])
+  const [freed, setFreed] = field<FreedChildState[]>([])
   const [sections, setSections] = field<SectionState[]>([])
   const [staleWorktreeIds, setStaleWorktreeIds] = field<Set<string>>(new Set())
   const [worktreeHealth, setWorktreeHealth] = field<Record<string, WorktreeHealthState>>({})
@@ -126,6 +129,11 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
       const dismissed = closed.ids()
       setWorktrees((prev) => keepUnchanged(prev, state.worktrees))
       setManagedSessions((prev) => keepUnchanged(prev, state.sessions))
+      // A live filing or owner always wins over a stale release, even if the checkout is unavailable.
+      const owners = new Map(state.worktrees.map((wt) => [wt.id, wt.ownerSessionId]))
+      const attached = new Set(owners.values())
+      for (const session of state.sessions) if (session.worktreeId) attached.add(session.id)
+      setFreed((prev) => keepUnchanged(prev, (state.freed ?? []).filter((child) => !attached.has(child.id))))
       setStaleWorktreeIds(new Set(state.staleWorktreeIds ?? []))
       setWorktreeHealth(state.worktreeHealth ?? {})
       setOrphanDirectories(state.orphanDirectories ?? [])
@@ -161,18 +169,21 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
         setRunStatuses(runs)
       }
       // Reconcile busy flags and bound pending checkouts atomically with the incoming worktrees.
-      const ids = new Set(state.worktrees.map((wt) => wt.id))
       const incoming = new Set(
         pending()
           .map((item) => item.worktreeId)
-          .filter((id): id is string => !!id && !ids.has(id)),
+          .filter((id): id is string => !!id && !owners.has(id)),
       )
       setBusy((prev) => {
-        const next = new Map([...prev].filter(([key]) => ids.has(key) || incoming.has(key)))
+        const next = new Map([...prev].filter(([key]) => owners.has(key) || incoming.has(key)))
         return next.size === prev.size ? prev : next
       })
       setPending((prev) => {
-        const next = prev.filter((item) => !item.worktreeId || !ids.has(item.worktreeId))
+        // A delegated checkout still belongs in the parent's progress until its session owns the worktree.
+        const next = prev.filter((item) => {
+          if (!item.worktreeId || !owners.has(item.worktreeId)) return true
+          return item.parentSessionId && !owners.get(item.worktreeId)
+        })
         return next.length === prev.length ? prev : next
       })
       // A payload without a tab order is not a complete host state, so the retained order cannot confirm a close.
@@ -200,6 +211,7 @@ export function createProjectStore(id: string, opts: { tabs?: string[] } = {}) {
     setWorktrees,
     managedSessions,
     setManagedSessions,
+    freed,
     sections,
     setSections,
     staleWorktreeIds,

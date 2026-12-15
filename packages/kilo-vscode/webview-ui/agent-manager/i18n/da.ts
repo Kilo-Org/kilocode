@@ -169,6 +169,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Global",
   "agentManager.shortcuts.previousItem": "Forrige element",
   "agentManager.shortcuts.nextItem": "Næste element",
+  "agentManager.shortcuts.expandWorkers": "Udvid gruppen af subagenter",
+  "agentManager.shortcuts.collapseWorkers": "Fold gruppen af subagenter sammen",
   "agentManager.shortcuts.newWorktree": "Nyt Worktree",
   "agentManager.shortcuts.advancedWorktree": "Konfigurer nyt worktree",
   "agentManager.shortcuts.openWorktree": "Åbn Worktree",
@@ -423,6 +425,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Du nåede slutningen!",
 
   "agentManager.documents.title": "Dokumenter",
+  "agentManager.documents.scratchpad": "Fælles notesblok",
+  "agentManager.documents.scratchpadEmpty": "Der er ingen filer i notesblokken endnu.",
   "agentManager.documents.toggle": "Slå dokumentpanelet til/fra",
   "agentManager.documents.tabs": "Åbnede dokumenter",
   "agentManager.documents.empty": "Åbn en fil fra chatten eller diff for at få vist en forhåndsvisning her.",
@@ -552,4 +556,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "Slet {{count}} mapper ({{size}})",
   "agentManager.orphans.cancel": "Annuller",
   "agentManager.error.title": "Agent Manager-fejl",
+  "agentManager.coordination.expand": "Vis dens agenter",
+  "agentManager.coordination.collapse": "Skjul dens agenter",
+  "agentManager.coordination.working": "{{count}} arbejder",
+  "agentManager.coordination.merged": "{{count}} flettet",
+  "agentManager.coordination.needsYou": "Har brug for dig",
+  "agentManager.coordination.freed": "Worktree frigivet. Klik for at læse samtalen.",
 }

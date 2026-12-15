@@ -183,6 +183,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Глобальні",
   "agentManager.shortcuts.previousItem": "Попередній елемент",
   "agentManager.shortcuts.nextItem": "Наступний елемент",
+  "agentManager.shortcuts.expandWorkers": "Розгорнути групу субагентів",
+  "agentManager.shortcuts.collapseWorkers": "Згорнути групу субагентів",
   "agentManager.shortcuts.newWorktree": "Нове робоче дерево",
   "agentManager.shortcuts.advancedWorktree": "Налаштувати нове worktree",
   "agentManager.shortcuts.openWorktree": "Відкрити робоче дерево",
@@ -438,6 +440,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Ви дійшли до кінця!",
 
   "agentManager.documents.title": "Документи",
+  "agentManager.documents.scratchpad": "Спільний блокнот",
+  "agentManager.documents.scratchpadEmpty": "У блокноті ще немає файлів.",
   "agentManager.documents.toggle": "Показати або приховати панель документів",
   "agentManager.documents.tabs": "Відкриті документи",
   "agentManager.documents.empty": "Відкрийте файл із чату або diff, щоб переглянути його тут.",
@@ -565,4 +569,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "Видалити {{count}} тек ({{size}})",
   "agentManager.orphans.cancel": "Скасувати",
   "agentManager.error.title": "Помилка Agent Manager",
+  "agentManager.coordination.expand": "Показати її агентів",
+  "agentManager.coordination.collapse": "Приховати її агентів",
+  "agentManager.coordination.working": "{{count}} у роботі",
+  "agentManager.coordination.merged": "{{count}} злито",
+  "agentManager.coordination.needsYou": "Чекає на вас",
+  "agentManager.coordination.freed": "Робоче дерево звільнено. Натисніть, щоб прочитати обговорення.",
 }

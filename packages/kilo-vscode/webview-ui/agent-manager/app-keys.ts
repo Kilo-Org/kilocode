@@ -9,6 +9,8 @@ import { LOCAL } from "./navigate"
 export interface AppActionHandlers {
   sessionPrevious: () => void
   sessionNext: () => void
+  expandWorkers: () => void
+  collapseWorkers: () => void
   tabPrevious: () => void
   tabNext: () => void
   terminalPrevious: () => void

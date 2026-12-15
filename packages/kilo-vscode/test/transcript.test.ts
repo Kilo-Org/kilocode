@@ -81,6 +81,20 @@ describe("completion notices", () => {
     expect(rows.some((row) => row.type === "notice")).toBe(false)
   })
 
+  test("agent updates retain their routes without adding to the user's prompt history", () => {
+    const agents = [{ from: "ses_child", to: "ses_parent", body: "PR ready", event: true }]
+    const rows = transcriptRows([
+      ...turn(),
+      message("msg_update", "synthetic", { text: "model context", metadata: { source: "agent-manager", "kilo.epicMessages": agents } }),
+      message("msg_peer", "synthetic", { text: "model context", description: "Question", metadata: { source: "agent-manager", sourceSessionID: "ses_peer", targetSessionID: "ses_parent" } }),
+    ])
+    expect(rows.filter((row) => row.type === "user")).toHaveLength(1)
+    expect(rows.slice(-2)).toMatchObject([
+      { type: "notice", agents, text: "PR ready" },
+      { type: "notice", agents: [{ from: "ses_peer", body: "Question" }] },
+    ])
+  })
+
   test("a shell completion keeps its notice row", () => {
     const rows = transcriptRows([
       ...turn(),

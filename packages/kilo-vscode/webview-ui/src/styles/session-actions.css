@@ -450,6 +450,18 @@
   overflow: hidden;
 }
 
+[data-slot="agent-stack-progress"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--kilo-font-size-11);
+
+  [data-component="icon"] {
+    width: 13px;
+    height: 13px;
+  }
+}
+
 /* A thin rule separates a leading stack from the spinner or the first action.
    It sits in the gap after the stack, outside the hover area. */
 [data-component="agent-stack"][data-rule] {
@@ -567,6 +579,10 @@
   max-width: calc(100vw - 24px);
   padding: 6px;
   border-radius: var(--radius-xl);
+
+  &:has(.am-coord-pr) {
+    width: 380px;
+  }
 }
 
 [data-slot="agent-panel"] {
@@ -578,12 +594,14 @@
 [data-slot="agent-panel-header"] {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 2px;
   padding-inline-start: 8px;
 }
 
 [data-slot="agent-panel-title"] {
+  flex: 1;
+  min-width: 0;
+  padding-inline-end: 6px;
   color: var(--text-weak);
   font-size: var(--kilo-font-size-10);
   letter-spacing: 0.04em;
@@ -671,8 +689,7 @@
   }
 }
 
-[data-slot="agent-panel-stop-all"],
-[data-slot="agent-panel-clear"] {
+[data-slot="agent-panel-stop-all"] {
   justify-self: end;
 }
 

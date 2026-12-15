@@ -48,7 +48,7 @@ import { MissingWorktreeBanner } from "./MissingWorktreeBanner"
 import { V2Scope } from "../src/v2/client"
 import { blurOnHide, freezeValue, skipInactiveFocus } from "../src/v2/view-active"
 import { ChatViewCache } from "./ChatViewCache"
-import { createSessionActionsRenderer } from "./session-actions"
+import { childDeps, createSessionActionsRenderer } from "./session-actions"
 import { openSubagent } from "../src/v2/open-subagent"
 import { createWorktreeTransfer } from "../src/v2/worktree-transfer"
 import { createComposerQueue } from "../src/v2/composer"
@@ -119,8 +119,8 @@ import { createSidebarScrollPreserver } from "./sidebar-scroll"
 import { usePendingCreate } from "./pending-create"
 import { useLaunchGuard } from "./launch-focus"
 import { createNewTaskDrafts } from "./new-task-drafts"
-import { buildShortcutMap } from "./section-helpers"
-import { buildProjectNavEntries, createProjectNav } from "./project-nav"
+import { createExpanded } from "./coordination/state"
+import { createProjectNav } from "./project-nav"
 import { createTabPersistence } from "./tab-persistence"
 import { createTabDrag } from "./tab-drag"
 import { createTabOrderSync } from "./tab-order-sync"
@@ -140,6 +140,7 @@ import { focusCurrentTab, renderTab, renderTerminalLayer, renderNewTabButton } f
 import { useTabScroll } from "./tab-scroll"
 import { setTabWidths } from "./tab-widths"
 import { createPRNavigation } from "./pr/navigation"
+import { worktreePR } from "./coordination/children"
 import { createPRReview } from "./pr/review"
 import { createPRDiffCommentState } from "./pr/diff-comment-state"
 import { createRevertFile } from "./revert-file"
@@ -179,7 +180,7 @@ import type { HostChords } from "./chords"
 import { createAppDiffPanelFocus } from "./diff-panel-focus"
 import { clampPanelWidth, createPanelResize, maxPanelWidth, minPanelWidth, SidePanel } from "./side-panel-layout"
 import { createSidePanel, sideHostNeeded } from "./side-panel-state"
-import { createDocumentInspector, isMarkdownPath } from "../documents/state"
+import { isMarkdownPath } from "../documents/state"
 import { chunkPaths } from "../src/v2/validate-paths"
 import { SubagentPanel } from "./SubagentPanel"
 import { attachSubagentEvent, createSubagentController } from "./subagent-tabs"
@@ -201,6 +202,7 @@ import type { WorktreeDelete } from "./worktree-delete"
 import { SpeechToTextStatusProvider } from "../src/components/speech-to-text/status"
 import { useDisplaySettings } from "../src/v2/display-settings"
 import { DiffPanelCache, DocumentPanelHost, EditPreviewPanel, FullScreenDiffView, PRPanelHost } from "./lazy-panels"
+import { createAgentDocuments } from "./documents/inspector"
 
 type SidebarSelection = typeof LOCAL | string | null
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
@@ -374,9 +376,9 @@ const AgentManagerContent: Component = () => {
   const activePR = createMemo(() => {
     const selected = selection()
     if (!selected || selected === LOCAL) return undefined
-    const pr = prStatuses()[selected]
-    if (!pr) return undefined
-    return { pr, selected, wt: worktrees().find((item) => item.id === selected) }
+    const wt = worktrees().find((item) => item.id === selected)
+    const pr = worktreePR(wt, prStatuses()[selected])
+    return pr && { pr, selected, wt }
   })
   const diffs = createWorktreeDiffs(vscode, currentProjectId)
   const diffDatas = diffs.diffDatas
@@ -410,34 +412,6 @@ const AgentManagerContent: Component = () => {
     setDiffStyle(style)
     to({ type: "agentManager.setReviewDiffStyle", style })
   }
-  const documentInspector = createDocumentInspector(
-    {
-      send: (sessionId, file, contextKey) => to({ type: "agentManager.requestDocument", sessionId, file, contextKey }),
-      openFile: (file, sessionId, line, column) => {
-        if (!sessionId) return false
-        to({ type: "agentManager.openFile", sessionId, filePath: file, line, column })
-        return true
-      },
-      copyPath: (file, sessionId) => {
-        if (!sessionId) return false
-        to({ type: "agentManager.copyFilePath", sessionId, filePath: file })
-        return true
-      },
-      onMessage: (handler) =>
-        onHostMessage((message) => {
-          if (message.type === "agentManager.document") handler(message)
-        }),
-    },
-    selection,
-    currentProjectId,
-    () => sidePanel() === SidePanel.Documents,
-    () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Documents)
-    },
-    () => panels.close(SidePanel.Documents),
-  )
   const subagentCtl = createSubagentController({
     project: currentProjectId,
     current: () => sessions.currentSessionID(),
@@ -609,9 +583,7 @@ const AgentManagerContent: Component = () => {
     if (sel && sel !== LOCAL) to({ type: "agentManager.refreshPR", projectId: activeProjectId(), worktreeId: sel })
   }
   const openSelectedPR = () => {
-    const sel = selection()
-    if (!sel || sel === LOCAL || !prStatuses()[sel]) return
-    togglePRPanel()
+    if (activePR()) togglePRPanel()
   }
   const comments = createPRNavigation({
     project: currentProjectId,
@@ -947,14 +919,13 @@ const AgentManagerContent: Component = () => {
     worktrees: (id) => (id ? registry.ensure(id) : registry.active()).worktrees(),
     subscribe: onHostMessage,
   })
-  const projectShortcutMap = createMemo(() =>
-    buildShortcutMap(buildProjectNavEntries(projectList(), projectStates()).map((entry) => ({ id: entry.id }))),
-  )
   const scrollIntoView = (el: HTMLElement) => el.scrollIntoView({ block: "nearest", behavior: "smooth" })
   const projectNav = createProjectNav(
     {
       projects: projectList,
-      states: projectStates,
+      store: (id) => projectStates()[id] ? registry.ensure(id) : undefined,
+      expanded: createExpanded(vscode),
+      bindings: kb,
       activeProjectId,
       selection,
       currentSessionID: () => sessions.currentSessionID(),
@@ -1010,6 +981,22 @@ const AgentManagerContent: Component = () => {
     const id = sessions.currentSessionID()
     if (!id || isPending(id)) return undefined
     return showsSession(selection(), ownerOf(id)) ? id : undefined
+  })
+  const documentInspector = createAgentDocuments({
+    selection,
+    session: shownSession,
+    sessions,
+    store: registry.active,
+    project: currentProjectId,
+    send: to,
+    subscribe: onHostMessage,
+    visible: () => sidePanel() === SidePanel.Documents,
+    open: () => {
+      closeHistory()
+      setReviewActive(false)
+      panels.open(SidePanel.Documents)
+    },
+    close: () => panels.close(SidePanel.Documents),
   })
   createEffect(() => {
     const sel = selection()
@@ -1072,6 +1059,11 @@ const AgentManagerContent: Component = () => {
     return true
   }
   const focusExistingSession = (sid: string) => {
+    const freed = registry.active().freed().find((child) => child.id === sid)
+    if (freed) {
+      subagents.open(sid, freed.label || freed.branch)
+      return true
+    }
     if (localSessionIDs().includes(sid)) {
       focusLocalSession(sid)
       return true
@@ -1307,14 +1299,17 @@ const AgentManagerContent: Component = () => {
       if (!focusExistingSession(id)) to({ type: "agentManager.openSession", sessionId: id })
     },
     // A subagent opens in the inspector beside its parent chat.
-    openSubagent: (sessionID, title) =>
+    openSubagent: (sessionID, title) => {
+      // An epic board can also link to a managed session in a different worktree.
+      if (focusExistingSession(sessionID)) return
       openSubagent({
         sessionID,
         title,
         parentSessionID: sessions.currentSessionID(),
         surface: "inspector",
         post: to,
-      }),
+      })
+    },
   }
 
   // A completed open_plan call opens its plan file once its session is the visible one. Plan calls from inactive
@@ -1657,7 +1652,7 @@ const AgentManagerContent: Component = () => {
     registry,
     activePR,
     sidePanel,
-    nav: () => buildProjectNavEntries(projectList(), projectStates()),
+    nav: projectNav.order,
     activeProjectId,
     activity,
   })
@@ -1857,8 +1852,7 @@ const AgentManagerContent: Component = () => {
       </V2Scope>
     ))
   }
-  // The worktree actions above the composer, as the sidebar shows them. The chat is the shared SessionView, so the
-  // row only differs in where it starts a worktree.
+  // The worktree actions above the composer, as the sidebar shows them, and a coordinating session's children.
   const showChanges = () => {
     closeHistory()
     setReviewActive(false)
@@ -1881,6 +1875,7 @@ const AgentManagerContent: Component = () => {
     onConfigureWorktree: () => showNewWorktreeDialog(),
     onMoveToWorktree: (id) => transfer.move(id),
     onShowChanges: showChanges,
+    children: childDeps(registry, activity, projectSessionsLive, sessions, comments),
   })
   // The workspace branch changes with a checkout or a project switch, and the row's worktree actions follow it.
   createEffect(
@@ -1918,6 +1913,8 @@ const AgentManagerContent: Component = () => {
       handlers: {
         sessionPrevious: () => projectNav.step("up"),
         sessionNext: () => projectNav.step("down"),
+        expandWorkers: () => projectNav.setExpanded(true),
+        collapseWorkers: () => projectNav.setExpanded(false),
         tabPrevious: () => document.hasFocus() && stepTab("previous"),
         tabNext: () => document.hasFocus() && stepTab("next"),
         terminalPrevious: () => cycleTerminal("previous"),
@@ -2297,7 +2294,7 @@ const AgentManagerContent: Component = () => {
         onNewWorktree={showNewWorktreeDialog}
         onShortcuts={handleShowKeyboardShortcuts}
         onHistory={openHistory}
-        shortcutMap={projectShortcutMap}
+        nav={projectNav}
         activityFor={activity.project}
         sessionActivity={sessions.activityFor}
       />
@@ -2671,6 +2668,7 @@ const AgentManagerContent: Component = () => {
         onTogglePR={togglePRPanel}
         documentsOpen={documentInspector.isOpen}
         documentsAvailable={documentInspector.available}
+        scratchpadCount={() => documentInspector.scratchpad.files().length}
         onToggleDocuments={documentInspector.toggle}
         subagentsAvailable={() => subagentCtl.tabs.tabs().length > 0 || subagentCtl.toolbar.available().length > 0}
         subagentsOpen={() => sidePanel() === SidePanel.Subagents}

@@ -33,6 +33,8 @@ export function buildShortcutCategories(
       shortcuts: [
         { label: t("agentManager.shortcuts.previousItem"), binding: bind("previousSession") },
         { label: t("agentManager.shortcuts.nextItem"), binding: bind("nextSession") },
+        { label: t("agentManager.shortcuts.expandWorkers"), binding: bind("expandWorkers") },
+        { label: t("agentManager.shortcuts.collapseWorkers"), binding: bind("collapseWorkers") },
         { label: t("agentManager.shortcuts.advancedWorktree"), binding: bindings.newWorktree ?? "" },
         { label: t("agentManager.shortcuts.newWorktree"), binding: bindings.quickWorktree ?? "" },
         { label: t("agentManager.shortcuts.deleteWorktree"), binding: bind("closeWorktree") },

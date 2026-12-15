@@ -1,6 +1,6 @@
 /** Session ownership and sidebar navigation for Agent Manager. */
 
-import { sortWorktrees } from "./section-helpers"
+import type { AgentManagerSidebarTarget } from "../src/types/messages/agent-manager"
 
 /** Sentinel value for the local repo selection. */
 export const LOCAL = "local" as const
@@ -161,98 +161,35 @@ export function focusChatSearch(reset: { history(v: boolean): void; review(v: bo
   window.dispatchEvent(new CustomEvent("focusTranscriptSearch"))
 }
 
-/**
- * Multi-project navigation.
- *
- * In multi-project mode the sidebar shows an accordion of projects; each
- * expanded project renders its own Local item, ungrouped worktrees, section
- * members, and an unassigned-sessions list. Keyboard previous/next
- * and numeric shortcuts must traverse every expanded project in visual
- * order, not just the active one.
- *
- * Targets are project-qualified so a raw worktree/session ID never identifies
- * an item on its own — the composite id carries the owning project.
- */
-
-export type NavTarget =
-  | { projectId: string; kind: "local" }
-  | { projectId: string; kind: "worktree"; worktreeId: string }
-  | { projectId: string; kind: "session"; sessionId: string }
-
 export interface NavEntry {
-  /** Stable project-qualified composite id. */
+  /** The project-qualified data-sidebar-id, even when opening a specific conversation. */
   id: string
-  target: NavTarget
+  target: AgentManagerSidebarTarget
 }
 
-export interface ProjectNavInput {
-  id: string
-  expanded: boolean
-  worktrees: { id: string; sectionId?: string; groupId?: string; pinned?: boolean }[]
-  /** Persisted top-level order containing worktree and section IDs. */
-  worktreeOrder?: string[]
-  sections: { id: string; collapsed: boolean }[]
+export interface NavParent extends NavEntry {
+  workers: (NavEntry & { merged: boolean })[]
+  hasGroup: boolean
 }
 
-export const localNavId = (projectId: string) => `${projectId}:local`
-export const worktreeNavId = (projectId: string, worktreeId: string) => `${projectId}:wt:${worktreeId}`
-
-/**
- * Build one global visual order across expanded projects.
- *
- * For each expanded project (in input order): Local, then pinned worktrees, then
- * ungrouped worktrees, then members of each non-collapsed section in top-level order. This matches
- * `buildTopLevelItems` and the project body. Collapsed projects contribute
- * nothing.
- */
-export function buildProjectNavOrder(projects: ProjectNavInput[]): NavEntry[] {
-  const order: NavEntry[] = []
-  for (const p of projects) {
-    if (!p.expanded) continue
-    const pid = p.id
-    order.push({ id: localNavId(pid), target: { projectId: pid, kind: "local" } })
-    const worktrees = sortWorktrees(p.worktrees, p.worktreeOrder ?? [])
-    const rank = new Map((p.worktreeOrder ?? []).map((id, index) => [id, index] as const))
-    const pinned = worktrees.filter((w) => w.pinned)
-    const ungrouped = worktrees.filter((w) => !w.sectionId && !w.pinned)
-    if (p.sections.length > 0) {
-      ungrouped.sort(
-        (a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-      )
-    }
-    const secs = [...p.sections].sort(
-      (a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-    )
-    for (const w of [...pinned, ...ungrouped]) {
-      order.push({ id: worktreeNavId(pid, w.id), target: { projectId: pid, kind: "worktree", worktreeId: w.id } })
-    }
-    for (const sec of secs) {
-      if (sec.collapsed) continue
-      for (const w of worktrees) {
-        if (w.sectionId === sec.id && !w.pinned) {
-          order.push({ id: worktreeNavId(pid, w.id), target: { projectId: pid, kind: "worktree", worktreeId: w.id } })
-        }
-      }
+/** Follow the rendered tree in both directions. Keep a hidden selection as an anchor, never a destination. */
+export function resolveProjectNav(
+  order: NavParent[],
+  currentId: string | undefined,
+  expanded: { has: (id: string) => boolean; merged: (id: string) => boolean },
+) {
+  const rows: NavEntry[] = []
+  let group: string | undefined
+  for (const parent of order) {
+    rows.push(parent)
+    if (!parent.hasGroup) continue
+    if (parent.id === currentId) group = parent.id
+    const open = expanded.has(parent.id)
+    for (const worker of parent.workers) {
+      if (worker.id === currentId) group = parent.id
+      if (worker.id === currentId || (open && (!worker.merged || expanded.merged(parent.id)))) rows.push(worker)
     }
   }
-  return order
-}
-
-/**
- * Resolve a previous/next step within a global nav order.
- *
- * `currentId` is the composite id of the active item, or undefined when
- * nothing in the order is active. Returns the entry to activate, or
- * undefined at the boundaries (no wrapping, matching single-project behavior).
- */
-export function resolveProjectNav(
-  direction: "up" | "down",
-  currentId: string | undefined,
-  order: NavEntry[],
-): NavEntry | undefined {
-  if (order.length === 0) return undefined
-  const idx = currentId ? order.findIndex((e) => e.id === currentId) : -1
-  const next = direction === "up" ? idx - 1 : idx + 1
-  if (next < 0 || next >= order.length) return undefined
-  return order[next]
+  const index = rows.findIndex((row) => row.id === currentId)
+  return { up: rows[index - 1], down: rows[index + 1], group }
 }
