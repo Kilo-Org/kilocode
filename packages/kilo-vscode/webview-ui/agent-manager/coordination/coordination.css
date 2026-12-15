@@ -118,6 +118,257 @@
   right: calc(100% + 6px);
 }
 
+.am-coord-more {
+  flex: none;
+  margin-left: -1px;
+  color: var(--text-weaker);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The PR rail: one cell per agent between the summary and the parent's own PR badge. As the row narrows, the
+ * summary gives up its faces first, then the cells lose their glyphs, then the merged count goes. */
+.am-wt-row2:has(.am-coord-prs) {
+  container: am-coord-row / inline-size;
+}
+
+/* The faces shrink first, but the chevron and count always stay. */
+.am-wt-row2:has(.am-coord-prs) .am-coord-summary {
+  flex-shrink: 100;
+  min-width: auto;
+}
+
+@container am-coord-row (max-width: 230px) {
+  .am-coord-faces,
+  .am-coord-more {
+    display: none;
+  }
+}
+
+.am-coord-prs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 18px;
+  box-sizing: border-box;
+  margin-block: -1px -3px;
+  padding: 0 5px 0 3px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--text-weak);
+  font-size: var(--kilo-font-size-11);
+  line-height: 1;
+}
+
+.am-coord-rail {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.am-coord-cell {
+  --am-coord-cell: var(--text-weak);
+  /* An explicit width keeps the cells' intrinsic size despite the container below, so the rail asks for room. */
+  flex: 0 1 auto;
+  width: 12px;
+  min-width: 3px;
+  height: 12px;
+  container-type: inline-size;
+}
+
+/* Every cell is the same tinted square with its glyph in the status color, like the PR badge. */
+.am-coord-cell > [data-status] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--am-coord-cell) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--am-coord-cell) 32%, transparent);
+  color: var(--am-coord-cell);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.am-coord-cell > button:hover,
+.am-coord-pr-line:enabled:hover [data-status] {
+  background: color-mix(in srgb, var(--am-coord-cell) 34%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--am-coord-cell) 70%, transparent);
+}
+
+.am-coord-cell > button:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.am-coord-cell > button:disabled {
+  cursor: default;
+}
+
+.am-coord-cell svg {
+  width: 8px;
+  height: 8px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Narrow cells keep their color and drop the glyph. */
+@container (max-width: 8px) {
+  .am-coord-cell svg {
+    display: none;
+  }
+}
+
+.am-coord-cell-spin {
+  animation: am-coord-spin 1.1s linear infinite;
+}
+
+@keyframes am-coord-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-coord-cell-spin {
+    animation: none;
+  }
+}
+
+.am-coord-cell:has([data-status="approved"]),
+.am-coord-cell:has([data-status="open"]) {
+  --am-coord-cell: var(--vscode-testing-iconPassed, #34d399);
+}
+
+.am-coord-cell:has([data-status="running"]) {
+  --am-coord-cell: var(--vscode-charts-yellow, #fbbf24);
+}
+
+.am-coord-cell:has([data-status="changes"]) {
+  --am-coord-cell: var(--vscode-charts-orange, #fb923c);
+}
+
+.am-coord-cell:has([data-status="failing"]),
+.am-coord-cell:has([data-status="closed"]) {
+  --am-coord-cell: var(--vscode-testing-iconFailed, #f87171);
+}
+
+.am-coord-cell:has([data-status="merged"]) {
+  --am-coord-cell: var(--vscode-charts-purple, #b180d7);
+}
+
+/* Approved is ready to merge, so it stands out from open PRs that still wait for a review. */
+.am-coord-cell > [data-status="approved"] {
+  background: color-mix(in srgb, var(--am-coord-cell) 32%, transparent);
+}
+
+/* An agent without a PR is an empty dashed slot. */
+.am-coord-cell > [data-status="none"] {
+  background: transparent;
+  box-shadow: none;
+  outline: 1px dashed color-mix(in srgb, var(--text-weak) 55%, transparent);
+  outline-offset: -1px;
+}
+
+.am-coord-pr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* About eight agents, then the list scrolls inside the hover card. */
+  max-height: 183px;
+  margin: 4px -6px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.am-coord-pr-list + .am-coord-pr-line {
+  margin: 1px -6px 0;
+}
+
+.am-coord-pr-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--kilo-font-size-12);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+
+.am-coord-pr-line:enabled:hover {
+  background: var(--surface-base-hover, rgba(127, 127, 127, 0.12));
+}
+
+.am-coord-pr-line:disabled {
+  cursor: default;
+}
+
+.am-coord-pr-line .am-coord-cell {
+  flex: none;
+}
+
+.am-coord-pr-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-coord-pr-meta {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-weak);
+  font-variant-numeric: tabular-nums;
+}
+
+.am-coord-merged-count > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-weak);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.am-coord-merged-count > button:hover {
+  color: var(--text-base);
+}
+
+.am-coord-merged-count > button:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.am-coord-merged-count .am-coord-cell {
+  flex: none;
+}
+
 /* Center the guide under the parent's icon and the worker avatars under its title. */
 .am-coord-children {
   display: grid;

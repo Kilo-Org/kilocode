@@ -47,12 +47,10 @@ export const ChildSummary: Component<{
     ]
       .filter(Boolean)
       .join(" · ")
-  const faces = createMemo(() =>
-    props.rows
-      .filter((row) => row.sessionId)
-      .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity)))
-      .slice(0, FACES),
-  )
+  // Only working agents keep a face, so their loading animation shows on the collapsed card. The PR rail covers the rest.
+  const working = createMemo(() => props.rows.filter((row) => row.sessionId && running(row.activity)))
+  const faces = createMemo(() => working().slice(0, FACES))
+  const more = () => working().length - faces().length
   return (
     <button
       type="button"
@@ -69,10 +67,11 @@ export const ChildSummary: Component<{
       <Icon name="chevron-right" size="small" />
       <Show when={faces().length > 0}>
         <span class="am-coord-faces">
-          <Index each={faces()}>
-            {(row) => <AgentAvatar id={row().sessionId!} status={running(row().activity) ? "running" : undefined} />}
-          </Index>
+          <Index each={faces()}>{(row) => <AgentAvatar id={row().sessionId!} status="running" />}</Index>
         </span>
+        <Show when={more() > 0}>
+          <span class="am-coord-more">+{more()}</span>
+        </Show>
       </Show>
       <span class="am-coord-count">{counts().total}</span>
       <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>

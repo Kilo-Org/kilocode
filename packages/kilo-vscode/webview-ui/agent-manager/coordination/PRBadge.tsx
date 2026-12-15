@@ -29,6 +29,19 @@ export const reviews = {
   pending: "agentManager.pr.summary.reviewPending",
 }
 
+/** Number, state, title, review and checks in one line for tooltips and accessible names. */
+export function prTitle(pr: PRStatus, t: (key: string) => string): string {
+  return [
+    `#${pr.number}`,
+    pr.state,
+    pr.title,
+    pr.review && t(reviews[pr.review]),
+    pr.checks.status !== "none" && t(`agentManager.pr.checks.status.${pr.checks.status}`),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
 /** Worktrees and the chat stack share the same review, checks and thread actions. */
 export const PRBadge: Component<{
   pr: PRStatus
@@ -48,18 +61,7 @@ export const PRBadge: Component<{
     t(count() === 1 ? "agentManager.pr.comment.unresolvedThread" : "agentManager.pr.comment.unresolvedThreads", {
       count: count(),
     })
-  const title = () => {
-    const pr = props.pr
-    return [
-      `#${pr.number}`,
-      pr.state,
-      pr.title,
-      pr.review && t(reviews[pr.review]),
-      pr.checks.status !== "none" && t(`agentManager.pr.checks.status.${pr.checks.status}`),
-    ]
-      .filter(Boolean)
-      .join(" · ")
-  }
+  const title = () => prTitle(props.pr, t)
   return (
     <span
       class="am-pr-badge"

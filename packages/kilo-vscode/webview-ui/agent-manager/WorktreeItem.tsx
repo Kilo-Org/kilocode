@@ -202,6 +202,8 @@ interface WorktreeItemProps {
   onTogglePin?: () => void
   /** The summary of the agents a session in this worktree coordinates, on the second line. */
   summary?: JSX.Element
+  /** The PRs of those agents, in the hover card. */
+  agents?: JSX.Element
 
   onClick: () => void
   onDelete: (e: MouseEvent) => void
@@ -507,6 +509,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
   const { t } = useLanguage()
   const [hovered, setHovered] = createSignal(false)
   const [overAction, setOverAction] = createSignal(false)
+  const [overRail, setOverRail] = createSignal(false)
   let card: HTMLDivElement | undefined
   let trash: HTMLButtonElement | undefined
   const state = () =>
@@ -577,7 +580,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
           closeDelay={0}
           placement="right-start"
           gutter={8}
-          open={hovered() && !overAction() && !props.pendingDelete && !props.completed}
+          open={hovered() && !overAction() && !overRail() && !props.pendingDelete && !props.completed}
           onOpenChange={(open) => setHovered(open)}
           trigger={
             <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
@@ -593,6 +596,8 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                 }}
                 data-sidebar-id={props.preview || props.completed ? undefined : (props.sidebarId ?? props.worktree.id)}
                 data-pinned={pin()}
+                // The PR rail has its own tooltips, so the card's details step aside while the pointer is on it.
+                on:pointerover={(e) => setOverRail(e.target instanceof Element && !!e.target.closest(".am-coord-prs"))}
                 onMouseDown={(e) => {
                   // Shift+mousedown extends the text selection. Stop it so Shift+click only pins.
                   if (e.shiftKey && pinnable()) e.preventDefault()
@@ -734,6 +739,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                 />
               </Show>
             </WorktreeDetails>
+            {props.agents}
             <div class="am-hover-card-divider" />
             <div class="am-hover-card-hint">
               <Icon name="edit" size="small" />

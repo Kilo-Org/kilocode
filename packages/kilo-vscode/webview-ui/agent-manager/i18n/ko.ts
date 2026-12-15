@@ -554,4 +554,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}}개 병합됨",
   "agentManager.coordination.needsYou": "확인 필요",
   "agentManager.coordination.freed": "Worktree가 해제되었습니다. 클릭하면 대화를 읽을 수 있습니다.",
+  "agentManager.coordination.prs": "이 세션 에이전트의 Pull request",
+  "agentManager.coordination.noPR": "아직 Pull request가 없습니다",
 }
