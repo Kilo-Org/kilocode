@@ -7,6 +7,10 @@ import ai.kilocode.client.app.KiloWorkspaceService
 import ai.kilocode.client.diff.KiloDiffComparison
 import ai.kilocode.client.diff.KiloDiffEditorService
 import ai.kilocode.client.diff.openKiloDiff
+import ai.kilocode.client.plugin.KiloBundle
+import ai.kilocode.client.ui.active.ActiveItem
+import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.ui.components.JBList
 import ai.kilocode.client.plugin.KiloPluginSettings
 import ai.kilocode.client.ui.ChangesPanel
 import ai.kilocode.client.telemetry.KiloTelemetryService
@@ -183,6 +187,46 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertNull(find(ui, BranchDock::class.java))
     }
 
+    fun `test readonly session lists background agents above the transcript`() {
+        val owner = object : SessionManager {
+            override fun newSession() {}
+            override fun showHistory(back: (() -> Unit)?) {}
+            override fun openSession(ref: SessionRef) {}
+            override val readonly: Boolean get() = true
+        }
+        rpc.history.addAll(history(1))
+        ui = newUi(id = "ses_test", manager = owner)
+        settle()
+
+        val toolbar = ui.agentToolbar()
+        assertNotNull(toolbar)
+        assertFalse(toolbar!!.isVisible)
+
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeAndWait {
+            controller().model.setBackgroundAgents(
+                listOf(
+                    BackgroundAgent(
+                        job = "job1",
+                        session = "ses_child1",
+                        title = "Explore",
+                        status = BackgroundAgentStatus.RUNNING,
+                    ),
+                ),
+            )
+        }
+        pumpEdt()
+        layoutAll(ui)
+
+        assertTrue(toolbar.isVisible)
+        assertTrue(SwingUtilities.isDescendingFrom(toolbar, find<SessionRootPanel>(ui)))
+        val content = containers(toolbar.popupContent())
+        assertTrue(content.filterIsInstance<JBList<*>>().single().model.getElementAt(0).let { (it as ActiveItem).cells }.isEmpty())
+        assertEquals(
+            listOf(KiloBundle.message("session.header.agents.openAll")),
+            content.filterIsInstance<ActionButton>().map { it.action.templatePresentation.text },
+        )
+    }
+
     fun `test dock absent when manager disables branch dock`() {
         val owner = object : SessionManager {
             override fun newSession() {}
@@ -213,6 +257,14 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         assertNotNull(toolbar)
         assertTrue(toolbar!!.isVisible)
         assertTrue(javax.swing.SwingUtilities.isDescendingFrom(toolbar, find<PromptPanel>(ui).parent.parent))
+    }
+
+    private fun containers(root: Component): List<Component> = buildList {
+        fun visit(component: Component) {
+            add(component)
+            if (component is Container) component.components.forEach(::visit)
+        }
+        visit(root)
     }
 
     fun `test transcript uses larger standard gap before prompts after first item`() {

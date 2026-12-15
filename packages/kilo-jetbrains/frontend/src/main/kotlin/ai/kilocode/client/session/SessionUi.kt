@@ -808,9 +808,12 @@ class SessionUi(
             onShowBoard = ::showBoard,
             onJumpTimeline = { message, part -> jumpTimeline(message, part) },
         )
-        if (!readonly && !hosted && !hostedRef) {
+        if (!hosted && !hostedRef) {
+            // A read-only subagent transcript stays interactive for Open all: a subagent can start its
+            // own background tasks when its task permission allows it, and VS Code lists those in the
+            // subagent's own view. The readonly flag hides stop/dismiss while keeping row navigation.
             agentToolbar = BackgroundAgentToolbar(
-                readonly = false,
+                readonly = readonly,
                 onOpen = ::openSubagent,
                 onCancel = controller::cancelBackgroundAgent,
                 onCancelAll = { jobs -> jobs.forEach(controller::cancelBackgroundAgent) },
@@ -996,6 +999,21 @@ class SessionUi(
             container.next(aligned)
             bottom = container
             root.content.add(container, BorderLayout.SOUTH)
+        } else if (agentToolbar != null) {
+            // Read-only transcripts have no composer, so the trigger gets its own row pinned above the
+            // transcript. It starts hidden and reveals itself only when the session reports agents.
+            val toolbar = agentToolbar!!
+            val slot = JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(toolbar, BorderLayout.CENTER)
+                isVisible = toolbar.isVisible
+            }
+            toolbar.onVisibilityChange = {
+                slot.isVisible = toolbar.isVisible
+                slot.revalidate()
+                slot.repaint()
+            }
+            root.content.add(slot, BorderLayout.SOUTH)
         }
         add(root, BorderLayout.CENTER)
     }
