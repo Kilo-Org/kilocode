@@ -4,7 +4,7 @@ import type { SessionID } from "@opencode/schema/session-id"
 import { Effect } from "effect"
 
 export const explicitStart = "Manage VS Code Agent Manager sessions and sections. Start sessions only when the user explicitly requests or confirms Agent Manager sessions or worktrees. Never edit `agent-manager.json` directly."
-export const swarmDescription = "Use before implementing new work as one or more pull requests, splitting work across branches, or making independent changes in parallel. Coordinate Agent Manager worktrees with or without PRs."
+export const swarmDescription = "Coordinate separate branches or worktrees. Keep one compatible PR in the current checkout."
 
 export function swarmWorktreesEnabled() {
   return process.env.KILO_AGENT_MANAGER_HOST === "1" && process.env.KILO_SWARM_WORKTREES === "1"
