@@ -245,6 +245,78 @@ test.each(["anthropic", "openai"] as const)(
   30_000,
 )
 
+test("serves google models over Gemini generateContent with the Kilo bearer and charge", async () => {
+  const replies = [
+    { route: auto.id, cost: 0.1875, usage: { cost: 0.1875, is_byok: false } },
+    { route: auto.id, cost: 0.0625, usage: { cost: 0.0625, is_byok: false } },
+  ]
+  using backend = gateway("google", replies)
+  await isolated(backend.url, async (directory) => {
+    await server(directory, ":memory:", async (client) => {
+      const session = await client.session.create({ title: "Gemini dialect", location: { directory }, model: auto })
+      for (const text of ["First question.", "Second question."]) {
+        await client.session.prompt({ sessionID: session.id, text })
+        await client.session.wait({ sessionID: session.id })
+      }
+      await verifySession(client, session.id, 0.25)
+      const messages = (await client.session.context({ sessionID: session.id })).filter(
+        (message) => message.type === "assistant",
+      )
+      expect(messages).toHaveLength(replies.length)
+      messages.forEach((message, index) => {
+        expect(message.error).toBeUndefined()
+        expect(message.cost).toBeCloseTo(replies[index]!.cost, 10)
+        expect(message.content).toContainEqual(expect.objectContaining({ type: "text", text: `Answer ${index}` }))
+        expect(message.tokens).toEqual({ input: 1000, output: 60, reasoning: 20, cache: { read: 0, write: 0 } })
+      })
+      expect(backend.requests).toHaveLength(replies.length)
+      for (const request of backend.requests) {
+        expect(request.pathname).toBe(`/api/v1/models/${auto.id}:streamGenerateContent`)
+        expect(request.search).toBe("?alt=sse")
+        expect(request.authorization?.startsWith("Bearer ")).toBeTrue()
+        expect(request.googleKey).toBeNull()
+        expect(request.sessionID).toBe(session.id)
+        expect(request.userAgent?.startsWith("Kilo-Code/v2/")).toBeTrue()
+        expect(request.opencodeHeaders).toEqual([])
+        expect(request.body).not.toHaveProperty("model")
+        expect(request.body).not.toHaveProperty("cachedContent")
+      }
+      // Gemini requires the thought signature back on the model's parts in the next request.
+      expect(backend.requests[1]!.body.contents).toContainEqual({
+        role: "model",
+        parts: [{ text: "Answer 0", thoughtSignature: "signature-0" }],
+      })
+    })
+  })
+}, 30_000)
+
+test.each([
+  [
+    "Gateway",
+    { error: "Invalid request", error_type: "invalid_request", message: "Gemini rejected the request body" },
+    "Gemini rejected the request body",
+  ],
+  [
+    "Google",
+    { error: { code: 400, message: "Invalid value at 'generation_config'", status: "INVALID_ARGUMENT" } },
+    "Invalid value at 'generation_config'",
+  ],
+] as const)("shows the message of a %s-shaped Gemini error", async (_shape, body, message) => {
+  using backend = gateway("google", [{ route: auto.id, cost: 0, error: { status: 400, body } }])
+  await isolated(backend.url, async (directory) => {
+    await server(directory, ":memory:", async (client) => {
+      const session = await client.session.create({ title: "Gemini error", location: { directory }, model: auto })
+      await client.session.prompt({ sessionID: session.id, text: "Say hello." })
+      await client.session.wait({ sessionID: session.id })
+      const assistant = (await client.session.context({ sessionID: session.id })).find(
+        (item) => item.type === "assistant",
+      )
+      expect(assistant?.error?.message).toContain(message)
+      expect(backend.requests).toHaveLength(1)
+    })
+  })
+}, 30_000)
+
 // One server serves several clients. Each root session carries its client product in the session metadata, and a
 // child session uses the product of its root, also when its own metadata is different.
 test("sets X-KILOCODE-FEATURE from the root session platform, else the process feature", async () => {
@@ -513,7 +585,7 @@ function server<A>(
 }
 
 function gateway(
-  dialect: "openrouter" | "anthropic" | "openai" = "openrouter",
+  dialect: "openrouter" | "anthropic" | "openai" | "google" = "openrouter",
   responses: {
     route: string
     cost: number
@@ -521,6 +593,7 @@ function gateway(
     tool?: boolean
     text?: string
     errorFrame?: object
+    error?: { status: number; body: object }
   }[] = [...steps, title, compaction],
 ) {
   const requests: {
@@ -531,6 +604,10 @@ function gateway(
     userAgent: string | null
     opencodeHeaders: string[]
     pathname: string
+    search: string
+    authorization: string | null
+    googleKey: string | null
+    body: Record<string, unknown>
   }[] = []
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -552,13 +629,19 @@ function gateway(
             },
           ],
         })
-      if (!/^\/api\/v1\/(chat\/completions|messages|responses)$/.test(pathname))
+      const generateContent = /^\/api\/v1\/models\/(.+):streamGenerateContent$/.exec(pathname)?.[1]
+      if (!generateContent && !/^\/api\/v1\/(chat\/completions|messages|responses)$/.test(pathname))
         return new Response(null, { status: 404 })
       const index = requests.length
       const body = (await request.json()) as { model: string; messages: { role: string; content: unknown }[] }
       requests.push({
         ...body,
+        model: generateContent ?? body.model,
+        body,
         pathname,
+        search: new URL(request.url).search,
+        authorization: request.headers.get("authorization"),
+        googleKey: request.headers.get("x-goog-api-key"),
         sessionID: request.headers.get("x-kilocode-taskid"),
         feature: request.headers.get("x-kilocode-feature"),
         userAgent: request.headers.get("user-agent"),
@@ -566,6 +649,7 @@ function gateway(
       })
       const response = responses[index]
       if (!response) return new Response("Unexpected model request", { status: 500 })
+      if (response.error) return Response.json(response.error.body, { status: response.error.status })
       if (response.errorFrame)
         return new Response(`data: ${JSON.stringify(response.errorFrame)}\n\n`, {
           headers: { "content-type": "text/event-stream" },
@@ -647,6 +731,26 @@ function gateway(
                 },
               ]
             : undefined
+      if (dialect === "google") {
+        const chunk = (value: object) => ({ responseId: `usage-${index}`, modelVersion: auto.id, ...value })
+        // Gemini streams bare `data:` events and simply ends, without a [DONE] sentinel.
+        const events = [
+          chunk({ candidates: [{ content: { role: "model", parts: [{ text, thoughtSignature: `signature-${index}` }] } }] }),
+          chunk({
+            candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: "STOP" }],
+            usageMetadata: {
+              promptTokenCount: 1000,
+              candidatesTokenCount: 60,
+              thoughtsTokenCount: 20,
+              totalTokenCount: 1080,
+              ...response.usage,
+            },
+          }),
+        ]
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        })
+      }
       if (frames)
         return new Response(
           frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""),

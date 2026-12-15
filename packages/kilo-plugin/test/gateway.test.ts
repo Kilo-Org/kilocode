@@ -1432,6 +1432,164 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
+  it.live("routes google models to Gemini generateContent with the generic Gemini variants", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const backend = fixture()
+        const gateway = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          async fetch(request) {
+            if (request.method !== "POST")
+              return fetch(new Request(new URL(new URL(request.url).pathname, backend.url), request))
+            const url = new URL(request.url)
+            return Response.json({
+              path: url.pathname,
+              search: url.search,
+              authorization: request.headers.get("authorization"),
+              googleKey: request.headers.get("x-goog-api-key"),
+              body: await request.json(),
+            })
+          },
+        })
+        return {
+          ...backend,
+          url: gateway.url.origin,
+          [Symbol.dispose]() {
+            gateway.stop(true)
+            backend[Symbol.dispose]()
+          },
+        }
+      }),
+      (backend) =>
+        withEnv({ ...env, KILO_API_URL: backend.url, KILO_API_KEY: "token" }, () =>
+          Effect.gen(function* () {
+            const gemini = Model.ID.make("opencode-go/gemini-4-argon")
+            const unknown = Model.ID.make("opencode-go/gemini-unknown-dialect")
+            const gemini3 = Model.ID.make("opencode-go/gemini-3.5-flash")
+            backend.state.models = {
+              data: [
+                {
+                  id: gemini,
+                  name: "Gemini 4 Argon",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: {
+                    ai_sdk_provider: "google",
+                    reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium", "high"] }],
+                  },
+                },
+                {
+                  // The Gemini 3 preset is a shared `reasoning` setting, which generateContent doesn't read.
+                  id: gemini3,
+                  name: "Gemini 3",
+                  context_length: 128000,
+                  supported_parameters: ["tools", "reasoning"],
+                  opencode: { ai_sdk_provider: "google", reasoning_options: [{ type: "toggle" }] },
+                },
+                {
+                  id: unknown,
+                  name: "Unknown dialect",
+                  context_length: 128000,
+                  opencode: { ai_sdk_provider: "gemini-native-v2" },
+                },
+              ],
+            }
+            const host = yield* addPlugin()
+            const models = yield* Model.Service
+            const model = yield* models.get(kilo, gemini)
+            expect(model?.package).toBe("@opencode/ai/providers/google")
+            expect((yield* models.get(kilo, unknown))?.package).toBe("@opencode/ai/providers/openrouter")
+            // The generic Gemini variants, like the generic variants of every other dialect.
+            const off = { includeThoughts: false, thinkingBudget: 0 }
+            const level = (thinkingLevel: string) => ({ includeThoughts: true, thinkingLevel })
+            const expected = [
+              { id: "none", thinkingConfig: off },
+              { id: "low", thinkingConfig: level("low") },
+              { id: "medium", thinkingConfig: level("medium") },
+              { id: "high", thinkingConfig: level("high") },
+            ]
+            expect(model?.variants).toEqual(
+              expected.map((variant) => ({
+                id: Model.VariantID.make(variant.id),
+                settings: { thinkingConfig: variant.thinkingConfig },
+              })),
+            )
+            const session = yield* host.session.create({ title: "Gemini dialect" })
+            const hooks = yield* PluginHooks.Service
+            const send = Effect.fn(function* (ref: Model.Ref) {
+              const resolver = yield* ModelResolver.Service
+              const resolved = yield* resolver.resolve(ref)
+              const context = yield* hooks.trigger("session", "context", {
+                sessionID: session.id,
+                agent: Agent.ID.make("code"),
+                model: resolved!.ref,
+                system: [],
+                messages: [],
+                tools: {},
+                options: {},
+              })
+              const input = ai.request({ model: resolved!.model, prompt: "Hello", providerOptions: context.options })
+              const request = yield* compileRequest(input)
+              const prepared:
+                | HttpTransport.HttpPrepared<string>
+                | { readonly http: HttpTransport.HttpPrepared<string> } =
+                yield* resolved!.model.route.prepareTransport(request.body, input)
+              const outgoing = yield* hooks.trigger("session", "http.request", {
+                sessionID: session.id,
+                agent: Agent.ID.make("code"),
+                model: resolved!.ref,
+                kind: "primary",
+                request: yield* HttpClientRequest.toWeb("http" in prepared ? prepared.http.request : prepared.request),
+              })
+              const received = yield* Effect.promise(() => fetch(outgoing.request))
+              return {
+                route: request.route,
+                echo: (yield* Effect.promise(() => received.json())) as {
+                  path: string
+                  search: string
+                  authorization: string | null
+                  googleKey: string | null
+                  body: Record<string, unknown> & { generationConfig?: { thinkingConfig?: unknown } }
+                },
+              }
+            })
+            yield* Effect.gen(function* () {
+              for (const variant of expected) {
+                const sent = yield* send({ providerID: kilo, id: gemini, variant: Model.VariantID.make(variant.id) })
+                expect(sent.route).toBe("gemini")
+                expect(sent.echo.path.endsWith(`/models/${gemini}:streamGenerateContent`)).toBeTrue()
+                expect(sent.echo.search).toBe("?alt=sse")
+                expect(sent.echo.authorization).toBe("Bearer token")
+                expect(sent.echo.googleKey).toBeNull()
+                expect(sent.echo.body).not.toHaveProperty("model")
+                expect(sent.echo.body).not.toHaveProperty("cachedContent")
+                expect(sent.echo.body.contents).toEqual([{ role: "user", parts: [{ text: "Hello" }] }])
+                expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(variant.thinkingConfig)
+              }
+              for (const [variant, thinkingConfig] of [
+                [undefined, undefined],
+                ["none", off],
+                ["thinking", { includeThoughts: true, thinkingBudget: -1 }],
+              ] as const) {
+                const sent = yield* send({
+                  providerID: kilo,
+                  id: gemini3,
+                  ...(variant ? { variant: Model.VariantID.make(variant) } : {}),
+                })
+                expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(thinkingConfig)
+              }
+              // A dialect the client does not know keeps Chat Completions.
+              const fallback = yield* send({ providerID: kilo, id: unknown })
+              expect(fallback.echo.path.endsWith("/chat/completions")).toBeTrue()
+              expect(fallback.echo.body).toMatchObject({ model: unknown })
+            }).pipe(Effect.provide(ModelResolver.layer))
+          }),
+        ),
+      (backend) => Effect.sync(() => backend[Symbol.dispose]()),
+    ),
+  )
+
   for (const dialect of [
     {
       provider: "anthropic",

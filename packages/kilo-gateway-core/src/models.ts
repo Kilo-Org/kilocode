@@ -8,7 +8,7 @@ import { KiloServer } from "./server.js"
 
 const TIMEOUT_MS = 10_000
 
-const AISDKProvider = Schema.Literals(["anthropic", "openai", "openai-compatible", "openrouter"])
+const AISDKProvider = Schema.Literals(["anthropic", "google", "openai", "openai-compatible", "openrouter"])
 export type AISDKProvider = typeof AISDKProvider.Type
 const decodeAISDKProvider = Schema.decodeUnknownOption(AISDKProvider)
 

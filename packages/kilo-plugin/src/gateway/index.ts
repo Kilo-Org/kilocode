@@ -1090,15 +1090,6 @@ function isLoopback(server: string): boolean {
   return LOOPBACK.has(new URL(server).hostname.toLowerCase())
 }
 
-// kilo_port(gateway:742c02b40457) v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
-function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
-  if (aiSDKProvider === "anthropic") return "@opencode/ai/providers/anthropic"
-  if (aiSDKProvider === "openai") return "@opencode/ai/providers/openai"
-  if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
-  // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
-  return "@opencode/ai/providers/openrouter"
-}
-
 export function toModelInfo(
   source: KiloModels.Model,
   baseURL: string,
@@ -1108,7 +1099,7 @@ export function toModelInfo(
 ): Model.Info {
   const modelID = Model.ID.make(source.id)
   // kilo_port(gateway:f983d8f993c8) v1 copied OpenRouter-shaped options to every SDK; v2 uses one dialect per model.
-  const pkg = packageFor(source.aiSDKProvider)
+  const pkg = GatewayOptions.packageFor(source.aiSDKProvider)
   const settings = {
     baseURL,
     ...(source.id === KiloDefaults.SMALL_MODEL ? { kiloCredentials: credentials } : {}),
