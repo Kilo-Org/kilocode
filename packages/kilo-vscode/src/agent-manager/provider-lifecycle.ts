@@ -467,13 +467,12 @@ export async function teardownWorktree(
     // the git lock afterwards so a pool refill in progress cannot block the deletion; the manager
     // flushes it on project dispose.
     await ctx.worktreeManager().detachWorktree(worktree.path, branch)
-    // Conversations live in the backend database whatever their location; the move only re-homes
-    // them to the project root so they stay reachable under Local. A failed move keeps the
-    // history and must not leave a row for a directory that is already gone, which would make
-    // the worktree undeletable.
+    // Drop the tabs before moving conversations into Local history. A session.moved event can
+    // arrive before the move request returns and would otherwise reopen a tracked tab in Local.
+    state[opts.free ? "freeWorktree" : "removeWorktree"](worktreeId)
+    // A failed move still preserves history and must not leave a row for a deleted directory.
     // Scratchpads and boards belong to these sessions. Only session deletion should clean them up.
     await moveSessionsToRoot(prepared.client, host, ctx.root, prepared.retained)
-    state[opts.free ? "freeWorktree" : "removeWorktree"](worktreeId)
     host.removePR(worktreeId, ctx.id)
     host.forgetName(worktreeId)
     ctx.invalidateSessions()
