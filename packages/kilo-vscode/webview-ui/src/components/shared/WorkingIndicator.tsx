@@ -103,15 +103,17 @@ export const WorkingIndicator: Component<WorkingIndicatorProps> = (props) => {
     <div class="working-indicator">
       <Button variant="ghost" size="small" class="working-indicator-scroll" onClick={() => props.onScrollToBottom?.()}>
         <Spinner />
-        <StatusText text={statusText()} />
-        {/* Kept out of the label: a countdown inside the morphing text would swap it
-            once a second, and every tick would read as a new status. */}
-        <Show when={isRetrying() && retryCountdown() > 0}>
-          <span class="working-count">({retryCountdown()}s)</span>
+        <Show when={isRetrying()} fallback={<StatusText text={statusText()} />}>
+          <span class="working-retry">
+            {statusText()}
+            <Show when={retryCountdown() > 0}>
+              <span class="working-count">{language.t("session.retry.countdown", { seconds: retryCountdown() })}</span>
+            </Show>
+          </span>
         </Show>
         {/* Laid out for the whole turn and only faded until the first tick: mounting
             the counter a second in shifted the whole cluster sideways. */}
-        <Show when={timing()}>
+        <Show when={timing() && !isRetrying()}>
           <span class="working-elapsed" data-empty={elapsed() > 0 ? undefined : ""}>
             {formatElapsed()}
           </span>

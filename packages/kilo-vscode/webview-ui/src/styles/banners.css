@@ -109,6 +109,7 @@
 
 .error-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-left: 24px;

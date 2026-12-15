@@ -1,4 +1,10 @@
 export const dict = {
+  "session.model.connecting": "모델에 연결하는 중…",
+  "session.model.switch": "모델 전환…",
+  "session.provider.unavailable": "일시적으로 공급자를 사용할 수 없습니다",
+  "session.retry.countdown": "{{seconds}}초 후 다시 시도",
+  "session.model.unavailable": "Kilo에서 {{model}}에 연결할 수 없습니다. 다시 시도하거나 다른 모델을 선택하세요.",
+
   "settings.aboutKiloCode.sessionSync.title": "Kilo Cloud와 세션 동기화",
   "settings.aboutKiloCode.sessionSync.description":
     "대화를 백업하고 휴대폰에서 확인하거나 Cloud Agent로 이어서 작업하세요. Remote 제어를 켜면 휴대폰이나 브라우저에서 실행 중인 데스크톱 세션을 조작할 수도 있습니다.",

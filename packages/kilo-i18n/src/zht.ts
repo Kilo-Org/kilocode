@@ -1,4 +1,10 @@
 export const dict = {
+  "session.model.connecting": "正在連線至模型…",
+  "session.model.switch": "切換模型…",
+  "session.provider.unavailable": "供應商暫時無法使用",
+  "session.retry.countdown": "將在 {{seconds}} 秒後重試",
+  "session.model.unavailable": "Kilo 無法連線至 {{model}}。請重試或選擇其他模型。",
+
   "settings.aboutKiloCode.sessionSync.title": "與 Kilo Cloud 同步工作階段",
   "settings.aboutKiloCode.sessionSync.description":
     "備份對話，在手機上查看，或使用 Cloud Agent 繼續工作。啟用 Remote 控制後，也可以透過手機或瀏覽器操作正在執行的桌面工作階段。",

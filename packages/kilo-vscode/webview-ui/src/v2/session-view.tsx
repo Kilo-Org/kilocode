@@ -59,6 +59,7 @@ import { createAutoApprove } from "./auto-approve"
 import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
+import { retryInput, retryTarget } from "./model-retry"
 import { createGoal } from "./goal"
 import { createPending } from "./pending"
 import { promptInterrupt, type SendMode } from "./pending-actions"
@@ -533,6 +534,29 @@ export function SessionView(props: {
   )
   // The selectors listen for these events, so a slash action opens the same picker as a click.
   const picker = (name: string) => () => window.dispatchEvent(new CustomEvent(name))
+  const [retrying, setRetrying] = createSignal<string>()
+  const recovery = createMemo(() => {
+    const id = session()
+    if (!id || props.readOnly || running() || working.submitting() || dockBlocked() || reverts.busy(id)) return
+    if (v2.data.session.get(id)?.revert || v2.data.session.pending.list(id).length) return
+    const failure = retryTarget(v2.data.session.message.list(id))
+    if (!failure || retrying() === failure) return
+    return {
+      failure,
+      switchModel: picker("openModelPicker"),
+      async retry() {
+        if (recovery()?.failure !== failure) return
+        setRetrying(failure)
+        try {
+          await selection.commit(id, selection.draft(id))
+          await v2.api.session.synthetic(retryInput(id, failure))
+        } catch (error) {
+          setRetrying(undefined)
+          v2.report(error)
+        }
+      },
+    }
+  })
   // Compaction runs on the composer's selection, as the TUI: an uncommitted draft switches the session first.
   // Compaction commits a staged revert, so it waits for the revert of that session to settle first.
   const compact = (id: string) =>
@@ -665,6 +689,7 @@ export function SessionView(props: {
                     starting={starting()}
                     actions={actions()}
                     selection={selection}
+                    recovery={recovery()}
                     onSelectSession={(id) => props.actions.openSession?.(id)}
                     onShowHistory={props.onShowHistory}
                     onForkMessage={running() ? undefined : props.onForkMessage}

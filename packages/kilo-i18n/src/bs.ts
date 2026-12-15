@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "Povezivanje s modelom…",
+  "session.model.switch": "Promijeni model…",
+  "session.provider.unavailable": "Pružalac usluge je privremeno nedostupan",
+  "session.retry.countdown": "Novi pokušaj za {{seconds}} s",
+  "session.model.unavailable":
+    "Kilo se ne može povezati s modelom {{model}}. Pokušajte ponovo ili odaberite drugi model.",
+
   "settings.aboutKiloCode.sessionSync.title": "Sinhroniziraj sesije s uslugom Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sačuvajte sigurnosnu kopiju razgovora, pregledajte ih na telefonu ili nastavite uz Cloud Agent. Ako uključite Remote kontrolu, možete koristiti telefon ili preglednik i za rad u aktivnoj sesiji na računaru.",

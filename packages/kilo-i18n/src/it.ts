@@ -1,6 +1,12 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "session.model.connecting": "Connessione al modello…",
+  "session.model.switch": "Cambia modello…",
+  "session.provider.unavailable": "Provider temporaneamente non disponibile",
+  "session.retry.countdown": "Nuovo tentativo tra {{seconds}} s",
+  "session.model.unavailable": "Kilo non è riuscito a connettersi a {{model}}. Riprova o scegli un altro modello.",
+
   "settings.aboutKiloCode.sessionSync.title": "Sincronizza le sessioni con Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Salva una copia delle conversazioni, consultale sul telefono o prosegui con Cloud Agent. Con il controllo remoto attivo puoi anche interagire con una sessione desktop in corso dal telefono o dal browser.",

@@ -44,6 +44,7 @@ import {
 import { createTranscriptLayout } from "./transcript-layout"
 import { createRowHandoff } from "./transcript-row-handoff"
 import { TranscriptRowView } from "./transcript-row"
+import type { ModelRecovery } from "./model-retry"
 import { VirtualBox } from "./transcript-virtual-box"
 import { useTranscriptSearch } from "./transcript-search"
 import { applyTranscriptHighlights, clearTranscriptHighlights } from "./transcript-search-highlight"
@@ -78,6 +79,7 @@ export function MessageList(props: {
   empty?: () => JSX.Element
   /** Selects the model a notification offers; without it the header shows no model action. */
   selection?: Selection
+  recovery?: ModelRecovery
   /** Receives the handler the session dock calls to scroll to the bottom. */
   onScrollToBottomReady?: (handler: (() => void) | undefined) => void
   /** Opens the files changed by one turn. */
@@ -784,6 +786,7 @@ export function MessageList(props: {
       return (
         <TranscriptRowView
           row={row()}
+          recovery={props.recovery?.failure === row().message.id ? props.recovery : undefined}
           session={props.session ?? ""}
           actions={props.actions}
           instructionFiles={(partID) => instructions().byRead.get(partID)}

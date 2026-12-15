@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "Opretter forbindelse til modellen…",
+  "session.model.switch": "Skift model…",
+  "session.provider.unavailable": "Udbyderen er midlertidigt utilgængelig",
+  "session.retry.countdown": "Prøver igen om {{seconds}} sek.",
+  "session.model.unavailable":
+    "Kilo kunne ikke oprette forbindelse til {{model}}. Prøv igen, eller vælg en anden model.",
+
   "settings.aboutKiloCode.sessionSync.title": "Synkroniser sessioner med Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sikkerhedskopiér dine samtaler, se dem på telefonen, eller fortsæt med Cloud Agent. Med Remote-styring slået til kan du også arbejde videre i en aktiv session på computeren fra telefonen eller browseren.",

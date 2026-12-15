@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "Підключення до моделі…",
+  "session.model.switch": "Змінити модель…",
+  "session.provider.unavailable": "Постачальник тимчасово недоступний",
+  "session.retry.countdown": "Повторна спроба через {{seconds}} с",
+  "session.model.unavailable":
+    "Kilo не вдалося підключитися до моделі {{model}}. Повторіть спробу або виберіть іншу модель.",
+
   "settings.aboutKiloCode.sessionSync.title": "Синхронізувати сеанси з Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Зберігайте резервні копії розмов, переглядайте їх на телефоні або продовжуйте роботу з Cloud Agent. Увімкніть керування Remote, щоб працювати в активному сеансі на комп’ютері з телефона або браузера.",

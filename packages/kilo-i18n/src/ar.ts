@@ -1,4 +1,10 @@
 export const dict = {
+  "session.model.connecting": "جارٍ الاتصال بالنموذج…",
+  "session.model.switch": "تبديل النموذج…",
+  "session.provider.unavailable": "المزوّد غير متاح مؤقتًا",
+  "session.retry.countdown": "إعادة المحاولة بعد {{seconds}} ث",
+  "session.model.unavailable": "تعذّر على Kilo الاتصال بالنموذج {{model}}. أعد المحاولة أو اختر نموذجًا آخر.",
+
   "settings.aboutKiloCode.sessionSync.title": "مزامنة الجلسات مع Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "احتفظ بنسخة احتياطية من محادثاتك واعرضها على هاتفك أو تابع العمل مع Cloud Agent. عند تفعيل التحكم Remote، يمكنك أيضًا التفاعل مع جلسة جارية على حاسوبك من الهاتف أو المتصفح.",
