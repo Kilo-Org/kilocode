@@ -119,19 +119,6 @@ export function freedRow(child: FreedChildState, title: string | undefined, acti
   }
 }
 
-export type PRCell = "none" | "merged" | "closed" | "draft" | "failing" | "changes" | "running" | "approved" | "open"
-
-/** One state per child PR for the card's PR rail, in the same priority as the PR badge indicator. */
-export function prCell(pr: PRStatus | undefined): PRCell {
-  if (!pr) return "none"
-  if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return pr.state
-  if (pr.checks.status === "failure") return "failing"
-  if (pr.review === "changes_requested") return "changes"
-  if (pr.checks.status === "pending") return "running"
-  if (pr.review === "approved") return "approved"
-  return "open"
-}
-
 /** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */
 export function summary(rows: Pick<ChildRow, "activity" | "pr">[]) {
   return {

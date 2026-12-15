@@ -169,7 +169,7 @@
 }
 
 .am-coord-cell {
-  --am-coord-cell: var(--text-weak);
+  --am-coord-cell: var(--am-pr-accent, var(--text-weak));
   /* An explicit width keeps the cells' intrinsic size despite the container below, so the rail asks for room. */
   flex: 0 1 auto;
   width: 12px;
@@ -244,26 +244,9 @@
   }
 }
 
-.am-coord-cell:has([data-status="approved"]),
-.am-coord-cell:has([data-status="open"]) {
-  --am-coord-cell: var(--vscode-testing-iconPassed, #34d399);
-}
-
-.am-coord-cell:has([data-status="running"]) {
-  --am-coord-cell: var(--vscode-charts-yellow, #fbbf24);
-}
-
+/* Changes requested has no PR badge accent; its cell keeps the orange status color. */
 .am-coord-cell:has([data-status="changes"]) {
   --am-coord-cell: var(--vscode-charts-orange, #fb923c);
-}
-
-.am-coord-cell:has([data-status="failing"]),
-.am-coord-cell:has([data-status="closed"]) {
-  --am-coord-cell: var(--vscode-testing-iconFailed, #f87171);
-}
-
-.am-coord-cell:has([data-status="merged"]) {
-  --am-coord-cell: var(--vscode-charts-purple, #b180d7);
 }
 
 /* Approved is ready to merge, so it stands out from open PRs that still wait for a review. */

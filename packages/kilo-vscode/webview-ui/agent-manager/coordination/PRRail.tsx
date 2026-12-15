@@ -17,8 +17,8 @@ import {
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
 import type { SidebarChild } from "./ChildRows"
-import { prTitle, reviews } from "./PRBadge"
-import { prCell, type PRCell } from "./children"
+import { prTitle } from "./PRBadge"
+import { partitionPRs, prCell, prMeta, type PRCell } from "./pr-status"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -42,15 +42,25 @@ function open(actions: Actions, row: SidebarChild) {
   actions.onView(row)
 }
 
-function split(rows: SidebarChild[]) {
-  return {
-    live: rows.filter((row) => row.pr?.state !== "merged"),
-    merged: rows.filter((row) => row.pr?.state === "merged"),
-  }
+const accents: Record<PRCell, string | undefined> = {
+  none: undefined,
+  merged: "am-pr-accent-merged",
+  closed: "am-pr-accent-closed",
+  draft: undefined,
+  failing: "am-pr-accent-closed",
+  changes: undefined,
+  running: "am-pr-accent-pending",
+  approved: "am-pr-accent-open",
+  open: "am-pr-accent-open",
+}
+
+function cellClass(status: PRCell) {
+  const accent = accents[status]
+  return accent ? `am-coord-cell ${accent}` : "am-coord-cell"
 }
 
 export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => {
-  const groups = createMemo(() => split(props.rows))
+  const groups = createMemo(() => partitionPRs(props.rows))
   const [fold, setFold] = createSignal(false)
   const [ref, setRef] = createSignal<HTMLElement>()
   const cells = () => (fold() && groups().merged.length > 1 ? groups().live : props.rows)
@@ -135,7 +145,7 @@ const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
           props.onShowMerged()
         }}
       >
-        <span class="am-coord-cell">
+        <span class={cellClass("merged")}>
           <span data-status="merged">
             <Glyph status="merged" />
           </span>
@@ -150,7 +160,7 @@ const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
 export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (props) => {
   const groups = createMemo(() => {
     if (props.rows.length <= LIST) return { live: props.rows, merged: [] }
-    return split(props.rows)
+    return partitionPRs(props.rows)
   })
   return (
     <Show when={props.rows.some((row) => row.pr)}>
@@ -167,7 +177,7 @@ export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (pro
             >
               <Square status={prCell(row().pr)} />
               <span class="am-coord-pr-name">{row().title}</span>
-              <span class="am-coord-pr-meta">{meta(row().pr, props.t)}</span>
+              <span class="am-coord-pr-meta">{prMeta(row().pr, props.t)}</span>
             </button>
           )}
         </Index>
@@ -186,27 +196,12 @@ export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (pro
 
 function Square(props: { status: PRCell }) {
   return (
-    <span class="am-coord-cell">
+    <span class={cellClass(props.status)}>
       <span data-status={props.status}>
         <Glyph status={props.status} />
       </span>
     </span>
   )
-}
-
-/** The number and what the PR waits on. Open state and passing checks are implied, so only exceptions are named. */
-function meta(pr: PRStatus | undefined, t: Translate) {
-  if (!pr) return t("agentManager.coordination.noPR")
-  if (pr.state === "merged" || pr.state === "closed") return `#${pr.number} · ${pr.state}`
-  return [
-    `#${pr.number}`,
-    pr.state === "draft" && pr.state,
-    pr.review && t(reviews[pr.review]),
-    (pr.checks.status === "pending" || pr.checks.status === "failure") &&
-      t(`agentManager.pr.checks.status.${pr.checks.status}`),
-  ]
-    .filter(Boolean)
-    .join(" · ")
 }
 
 const Cell: Component<Actions & { row: SidebarChild }> = (props) => {
@@ -216,7 +211,7 @@ const Cell: Component<Actions & { row: SidebarChild }> = (props) => {
     return `${props.row.title} · ${pr ? prTitle(pr, props.t) : props.t("agentManager.coordination.noPR")}`
   }
   return (
-    <Tooltip value={label()} placement="top" class="am-coord-cell">
+    <Tooltip value={label()} placement="top" class={cellClass(status())}>
       <button
         type="button"
         data-status={status()}
