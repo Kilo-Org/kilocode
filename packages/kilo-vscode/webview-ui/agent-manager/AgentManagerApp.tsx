@@ -225,7 +225,7 @@ const AgentManagerContent: Component = () => {
   const [isGitRepo, setIsGitRepo] = createSignal(true)
   const [repoBranches, setRepoBranches] = createSignal<Record<string, string | undefined>>({})
   const repoDetectedBranch = () => repoBranches()[currentProjectId() ?? "single"]
-  const { projectList, setProjectList, setRestricted, restricted, needsProject } = createProjectCatalog()
+  const { projectList, sidebarProjects, setProjectList, setRestricted, restricted, needsProject } = createProjectCatalog()
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
   const worktreeLaunch = createWorktreeLaunchPreference(vscode)
@@ -2268,7 +2268,7 @@ const AgentManagerContent: Component = () => {
         }}
       />
       <ProjectList
-        projects={projectList()}
+        projects={sidebarProjects()}
         states={projectStates()}
         store={(id) => registry.ensure(id)}
         busy={(projectId, id) => registry.ensure(projectId).busy().has(id)}

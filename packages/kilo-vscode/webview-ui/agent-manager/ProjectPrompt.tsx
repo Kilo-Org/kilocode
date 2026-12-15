@@ -10,10 +10,11 @@ export function createProjectCatalog() {
   const [catalog, setProjectList] = createSignal<AgentProjectSnapshot[]>()
   const [stateRestricted, setRestricted] = createSignal(false)
   const projectList = createMemo(() => catalog() ?? [])
+  const sidebarProjects = createMemo(() => projectList().filter((project) => !project.restricted))
   // Restricted roots skip worktree initialization. An empty catalog is distinct from one still loading.
   const restricted = createMemo(() => projectList().find((p) => p.active)?.restricted ?? stateRestricted())
   const needsProject = createMemo(() => catalog()?.length === 0 || restricted())
-  return { projectList, setProjectList, setRestricted, restricted, needsProject }
+  return { projectList, sidebarProjects, setProjectList, setRestricted, restricted, needsProject }
 }
 
 export function ProjectPrompt(props: { restricted: boolean }) {
