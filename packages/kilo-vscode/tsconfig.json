@@ -27,6 +27,7 @@
     "test/browser/pr-rail.tsx",
     "test/browser/sidebar-search.tsx",
     "test/browser/swarm-avatar-colors.tsx",
+    "test/browser/swarm-board-panel.tsx",
     "test/browser/virtua-prepend.tsx",
     "test/fixtures/agent-manager-sidebar-render.tsx",
     "test/fixtures/agent-stack-render.tsx",

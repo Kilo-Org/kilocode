@@ -10,6 +10,7 @@ const ownership: Record<SidePanel, "worktree" | "session"> = {
   [SidePanel.Preview]: "session",
   [SidePanel.Browser]: "session",
   [SidePanel.Documents]: "worktree",
+  [SidePanel.Board]: "session",
 }
 
 /** True when the side host must stay mounted. */
@@ -70,10 +71,24 @@ export function createSidePanel(opts: {
     setWorktrees((prev) => ({ ...prev, [worktree()]: null }))
   }
   const toggle = (value: SidePanel) => (panel() === value ? close(value) : open(value))
+  // Drop session-owned entries for a panel whose view is gone, so switching back to that context does not reopen it.
+  const discard = (value: SidePanel) => {
+    if (ownership[value] !== "session") return
+    setSessions((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const [key, entry] of Object.entries(prev)) {
+        if (entry !== value) continue
+        next[key] = undefined
+        changed = true
+      }
+      return changed ? next : prev
+    })
+  }
   const restoreTerminal = (project: string | undefined, target: string) => {
     const key = JSON.stringify([project ?? "single", target])
     setWorktrees((prev) => ({ ...prev, [key]: SidePanel.Terminal }))
   }
 
-  return { panel, selected, session, open, close, toggle, restoreTerminal }
+  return { panel, selected, session, open, close, toggle, discard, restoreTerminal }
 }
