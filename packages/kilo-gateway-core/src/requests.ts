@@ -90,10 +90,11 @@ function pathname(urlOrPath: string | URL) {
   return URL.canParse(raw) ? new URL(raw).pathname : (raw.split(/[?#]/, 1)[0] ?? "")
 }
 
-// The Gemini dialect sends `<base>/models/<model>:generateContent`, where the model id may contain `/` and `:`. The
-// Gateway decodes the id, so a percent-encoded one names the same model.
+// Parsed the way the Gateway routes it: everything after `/api/v1/` and an optional `models/` is the model id, which
+// may contain `/` and `:` and is decoded, so a percent-encoded id names the same model. Managed requests only go to
+// `/api/v1/` on the Gateway origin, so any other path fails closed.
 function generateContentModel(path: string) {
-  const encoded = /\/models\/(.+):(?:generateContent|streamGenerateContent)$/.exec(path)?.[1]
+  const encoded = /^\/api\/v1\/(?:models\/)?(.+):(?:generateContent|streamGenerateContent)$/.exec(path)?.[1]
   if (encoded === undefined) return undefined
   return Option.getOrUndefined(Option.liftThrowable(decodeURIComponent)(encoded))?.trim()
 }
