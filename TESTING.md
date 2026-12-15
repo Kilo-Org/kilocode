@@ -36,9 +36,9 @@ For in-process tests (no socket, fastest loop) see `packages/opencode/test/kiloc
 |---|---|
 | `kilo serve` | The npm-installed production CLI on `$PATH`. **Not the code in this repo.** |
 | `bun dev serve …` (repo root) | The local main-branch backend from this worktree. **This is what you want.** |
-| `bun run --cwd packages/opencode --conditions=browser src/index.ts serve …` | Same as `bun dev serve`, fully expanded. |
+| `bun run --cwd packages/opencode --conditions=node src/index.ts serve …` | Same as `bun dev serve`, fully expanded. |
 
-Root `package.json` defines `"dev"` as the full `bun run --cwd packages/opencode --conditions=browser src/index.ts` invocation, so `bun dev <args>` forwards `<args>` to the local CLI entry point (`packages/opencode/src/index.ts`) without touching the installed binary.
+Root `package.json` defines `"dev"` as the full `bun run --cwd packages/opencode --conditions=node src/index.ts` invocation, so `bun dev <args>` forwards `<args>` to the local CLI entry point (`packages/opencode/src/index.ts`) without touching the installed binary.
 
 `bun dev` imports the source directly — no rebuild is needed between code edits. Just kill the running server and relaunch.
 
