@@ -132,16 +132,6 @@ export function prCell(pr: PRStatus | undefined): PRCell {
   return "open"
 }
 
-/** The most faces a collapsed card shows before the rest become a count. */
-export const FACES = 3
-
-/** Agents that work or wait for the user keep a face on the collapsed card, working first. The PR rail covers the rest. */
-export function activeAgents<T extends Pick<ChildRow, "sessionId" | "activity">>(rows: T[]) {
-  return rows
-    .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
-    .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity)))
-}
-
 /** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */
 export function summary(rows: Pick<ChildRow, "activity" | "pr">[]) {
   return {

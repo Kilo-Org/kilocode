@@ -48,7 +48,7 @@ function group(kinds: Kind[], working: number): SidebarChild[] {
 // A few live PRs between merged ones fit at full size; a group that never cleared its 25 merged agents does not.
 const mixed: Kind[] = ["merged", "approved", "merged", "running", "failing", "changes", "draft", "none"]
 const crowded: Kind[] = [...Array<Kind>(25).fill("merged"), "running", "approved", "failing", "running", "none"]
-// A small group keeps its working agents' faces beside the rail until the row is too narrow for both.
+// Working agents keep their faces beside the rail until the row is too narrow for both.
 const small: Kind[] = ["approved", "running", "merged", "merged"]
 
 const scenarios = [
@@ -58,7 +58,8 @@ const scenarios = [
   { id: "crowded-narrow", title: "Swarm feature 30 PRs", rows: group(crowded, 3), parent: false, width: 190 },
   { id: "small", title: "Duplicate code", rows: group(small, 2), parent: false, width: 200 },
   { id: "small-narrow", title: "Duplicate code", rows: group(small, 2), parent: false, width: 160 },
-]
+  { id: "busy", title: "Settings migration", rows: group(mixed, 5), parent: false, width: 240 },
+].map((item) => ({ ...item, faces: createSignal<number>() }))
 
 const actions = { t, onOpenPR: () => {}, onView: () => {}, onShowMerged: () => {} }
 
@@ -66,35 +67,32 @@ render(
   () => (
     <div class="fixture">
       <For each={scenarios}>
-        {(item) => {
-          const [faces, setFaces] = createSignal<number>()
-          return (
-            <div class="sidebar" data-scenario={item.id} style={{ width: `${item.width}px` }}>
-              <div class="am-worktree-item">
-                <div class="am-wt-icon">
-                  <Icon name="branch" size="small" />
+        {(item) => (
+          <div class="sidebar" data-scenario={item.id} style={{ width: `${item.width}px` }}>
+            <div class="am-worktree-item">
+              <div class="am-wt-icon">
+                <Icon name="branch" size="small" />
+              </div>
+              <div class="am-wt-content">
+                <div class="am-wt-row1">
+                  <span class="am-worktree-branch">
+                    <span class="am-wt-name">{item.title}</span>
+                  </span>
                 </div>
-                <div class="am-wt-content">
-                  <div class="am-wt-row1">
-                    <span class="am-worktree-branch">
-                      <span class="am-wt-name">{item.title}</span>
+                <div class="am-wt-row2">
+                  <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} faces={item.faces[0]()} t={t} />
+                  <PRRail rows={item.rows} onFaces={item.faces[1]} {...actions} />
+                  <Show when={item.parent}>
+                    <span class="am-pr-badge am-pr-accent-open">
+                      <Icon name="pull-request" size="small" />
+                      <span class="am-pr-badge-number">#72</span>
                     </span>
-                  </div>
-                  <div class="am-wt-row2">
-                    <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} faces={faces()} t={t} />
-                    <PRRail rows={item.rows} onFaces={setFaces} {...actions} />
-                    <Show when={item.parent}>
-                      <span class="am-pr-badge am-pr-accent-open">
-                        <Icon name="pull-request" size="small" />
-                        <span class="am-pr-badge-number">#72</span>
-                      </span>
-                    </Show>
-                  </div>
+                  </Show>
                 </div>
               </div>
             </div>
-          )
-        }}
+          </div>
+        )}
       </For>
       <For each={[scenarios[0]!, scenarios[2]!]}>
         {(item) => (

@@ -1,7 +1,6 @@
 // The PR rail on a parent's card: one cell per agent in the group, so every child PR is visible without expanding.
 // When the cells no longer fit at full size, merged PRs fold into one count like the expanded rows do. People who never
-// clear finished agents would otherwise squeeze the PRs that still need attention. The working agents' faces on the
-// summary stay as long as they fit, and go one at a time only after the merged PRs have folded.
+// clear finished agents would otherwise squeeze the PRs that still need attention.
 import {
   Index,
   Show,
@@ -17,9 +16,9 @@ import {
 } from "solid-js"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
-import type { SidebarChild } from "./ChildRows"
+import { FACES, type SidebarChild } from "./ChildRows"
 import { prTitle, reviews } from "./PRBadge"
-import { FACES, activeAgents, prCell, type PRCell } from "./children"
+import { prCell, type PRCell } from "./children"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -49,44 +48,40 @@ function split(rows: SidebarChild[]) {
   }
 }
 
-export const PRRail: Component<
-  Actions & {
-    rows: SidebarChild[]
-    /** Report how many of the summary's faces fit beside the rail; undefined when there is no rail. */
-    onFaces?: (count: number | undefined) => void
-  }
-> = (props) => {
+export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (count?: number) => void }> = (props) => {
   const groups = createMemo(() => split(props.rows))
   const [fold, setFold] = createSignal(false)
   const [ref, setRef] = createSignal<HTMLElement>()
   const cells = () => (fold() && groups().merged.length > 1 ? groups().live : props.rows)
-  createEffect(() => {
-    if (!props.rows.some((row) => row.pr)) props.onFaces?.(undefined)
-  })
+  createEffect(() => props.rows.some((row) => row.pr) || props.onFaces?.(undefined))
   createEffect(() => {
     const el = ref()
     const row = el?.parentElement
     if (!el || !row || typeof ResizeObserver === "undefined") return
-    const measure = () =>
-      layout(el, row, untrack(groups).merged.length, Math.min(FACES, activeAgents(untrack(() => props.rows)).length), {
-        fold: setFold,
-        faces: (count) => props.onFaces?.(count),
+    // Trials resize the rail, so skip deliveries that end where the last layout did.
+    let settled = ""
+    const measure = () => {
+      if (`${row.clientWidth}:${el.clientWidth}` === settled || row.clientWidth === 0) return
+      layout(el, row, untrack(groups).merged.length > 1, (folded, faces) => {
+        setFold(folded)
+        props.onFaces?.(faces)
       })
+      settled = `${row.clientWidth}:${el.clientWidth}`
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     observer.observe(row)
-    const summary = row.querySelector(".am-coord-summary")
-    if (summary) observer.observe(summary)
     let frame = 0
     onCleanup(() => {
       observer.disconnect()
       cancelAnimationFrame(frame)
     })
-    // A PR change alters the cells, and a face leaving the summary frees room, without always resizing the rail.
+    // A PR or activity change alters the cells or faces without always resizing the rail.
     createEffect(
       on(
         () => props.rows.map((row) => `${row.pr?.state ?? ""}:${row.activity}`).join(),
         () => {
+          settled = ""
           cancelAnimationFrame(frame)
           frame = requestAnimationFrame(measure)
         },
@@ -117,40 +112,18 @@ export const PRRail: Component<
 }
 
 /**
- * Apply the first layout that fits, in order of what the card gives up: merged cells fold into a count, then faces go
- * one at a time. When even that does not fit, the cells shrink. Each candidate is applied and measured, so the result
- * depends only on the row's width and content, never on the previous layout, and cannot flip back and forth.
+ * Apply the first layout where every cell keeps its full size and no face wraps: everything, then merged cells folded
+ * (one merged cell is narrower than its count), then one face fewer at a time. Otherwise the cells shrink.
  */
-function layout(
-  el: HTMLElement,
-  row: HTMLElement,
-  merged: number,
-  faces: number,
-  apply: { fold: (fold: boolean) => void; faces: (count: number) => void },
-) {
-  // Without layout, there is nothing to measure.
-  if (row.clientWidth === 0) return
-  // One merged cell is narrower than the count that would replace it.
-  const foldable = merged > 1
-  const candidates = [
-    ...(foldable ? [{ fold: false, faces }] : []),
-    ...Array.from({ length: faces + 1 }, (_, index) => ({ fold: foldable, faces: faces - index })),
-  ]
-  candidates.find((candidate) => {
-    apply.fold(candidate.fold)
-    apply.faces(candidate.faces)
-    return fits(el, row)
+function layout(el: HTMLElement, row: HTMLElement, foldable: boolean, apply: (fold: boolean, faces: number) => void) {
+  const candidates = [...(foldable ? [FACES + 1] : []), ...Array.from({ length: FACES + 1 }, (_, i) => FACES - i)]
+  candidates.find((count) => {
+    apply(foldable && count <= FACES, Math.min(count, FACES))
+    const wrapped = row.querySelector<HTMLElement>(".am-coord-faces")
+    if (wrapped && wrapped.scrollHeight > wrapped.clientHeight + 1) return false
+    const cells = [...el.querySelectorAll(".am-coord-rail .am-coord-cell")]
+    return cells.every((cell) => cell.getBoundingClientRect().width >= CELL - 0.5)
   })
-}
-
-/** Every cell keeps its full size and every shown face stays on the summary's single line. */
-function fits(el: HTMLElement, row: HTMLElement) {
-  const faces = row.querySelector<HTMLElement>(".am-coord-faces")
-  if (faces && faces.scrollHeight > faces.clientHeight + 1) return false
-  if (row.scrollWidth > row.clientWidth) return false
-  return [...el.querySelectorAll(".am-coord-rail .am-coord-cell")].every(
-    (cell) => cell.getBoundingClientRect().width >= CELL - 0.5,
-  )
 }
 
 const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
