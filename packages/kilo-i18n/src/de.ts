@@ -1,4 +1,12 @@
 export const dict = {
+  "session.model.connecting": "Verbindung zum Modell wird hergestellt…",
+  "session.model.switch": "Modell wechseln…",
+  "session.provider.unavailable": "Anbieter vorübergehend nicht verfügbar",
+  "session.retry.countdown": "Erneuter Versuch in {{seconds}} s",
+  "session.model.connectionFailed": "Kilo konnte keine Verbindung zu {{model}} herstellen.",
+  "session.model.unavailable":
+    "Kilo konnte keine Verbindung zu {{model}} herstellen. Versuche es erneut oder wähle ein anderes Modell.",
+
   "settings.aboutKiloCode.sessionSync.title": "Sitzungen mit Kilo Cloud synchronisieren",
   "settings.aboutKiloCode.sessionSync.description":
     "Sichern Sie Ihre Gespräche, sehen Sie sie auf dem Smartphone an oder setzen Sie sie mit Cloud Agent fort. Wenn die Remote-Steuerung aktiviert ist, können Sie eine laufende Desktop-Sitzung auch vom Smartphone oder Browser aus bedienen.",

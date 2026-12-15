@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "Connexion au modèle…",
+  "session.model.switch": "Changer de modèle…",
+  "session.provider.unavailable": "Fournisseur temporairement indisponible",
+  "session.retry.countdown": "Nouvelle tentative dans {{seconds}} s",
+  "session.model.connectionFailed": "Kilo n’a pas pu se connecter à {{model}}.",
+  "session.model.unavailable": "Kilo n’a pas pu se connecter à {{model}}. Réessayez ou choisissez un autre modèle.",
+
   "settings.aboutKiloCode.sessionSync.title": "Synchroniser les sessions avec Kilo Cloud",
   "settings.aboutKiloCode.sessionSync.description":
     "Sauvegardez vos conversations, consultez-les sur votre téléphone ou poursuivez-les avec Cloud Agent. Si le contrôle Remote est activé, vous pouvez aussi intervenir dans une session en cours sur votre ordinateur depuis votre téléphone ou votre navigateur.",

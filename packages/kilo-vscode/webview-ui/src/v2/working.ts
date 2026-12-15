@@ -6,6 +6,7 @@ import { createStore, produce } from "solid-js/store"
 import { useLanguage } from "../context/language"
 import { hold, statusText, type Timing } from "../components/shared/working-indicator-utils"
 import { useV2 } from "./client"
+import { retryLabel } from "./model-retry"
 
 export function createWorking(session: () => string | undefined) {
   const v2 = useV2()
@@ -59,13 +60,19 @@ export function createWorking(session: () => string | undefined) {
     return statusText(v2.data.session.message.list(id), pending, language.t)
   })
 
-  const retry = createMemo(() => {
-    const id = session()
-    if (!id || v2.data.session.status(id) === "idle") return undefined
-    const step = v2.data.session.message.list(id).findLast((item) => item.type === "assistant")
-    if (step?.type !== "assistant" || !step.retry) return undefined
-    return { message: step.retry.error.message, next: step.retry.at }
-  }, undefined, { equals: (a, b) => a?.message === b?.message && a?.next === b?.next })
+  const retry = createMemo(
+    () => {
+      const id = session()
+      if (!id || v2.data.session.status(id) === "idle") return undefined
+      const next = v2.connecting(id)
+      if (next !== undefined) return { message: language.t("session.model.connecting"), next }
+      const step = v2.data.session.message.list(id).findLast((item) => item.type === "assistant")
+      if (step?.type !== "assistant" || !step.retry) return undefined
+      return { message: retryLabel(step.retry.error, language.t), next: step.retry.at }
+    },
+    undefined,
+    { equals: (a, b) => a?.message === b?.message && a?.next === b?.next },
+  )
 
   return {
     status: () => {
