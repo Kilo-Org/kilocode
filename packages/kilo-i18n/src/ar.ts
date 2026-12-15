@@ -246,7 +246,9 @@ export const dict = {
     "لا تشغّل Kilo v1 أو أي تطبيق Kilo آخر (VS Code أو Kilo Desktop أو JetBrains أو طرفية أخرى) حتى يكتمل الانتقال.",
   "migration.warning.update": "حدّث تطبيقات Kilo الأخرى: بمجرد بدء الانتقال، تتوقف تطبيقات Kilo v1 عن العمل على هذا الجهاز.",
   "migration.warning.leftInBackup": "الجلسات التي لا تنقلها ستبقى في النسخة الاحتياطية فقط.",
-  "migration.warning.leftLost": "بدون نسخة احتياطية، ستُفقد الجلسات التي لا تنقلها.",
+  "migration.warning.leftLost": "بدون نسخة احتياطية، قد لا يمكن استعادة الجلسات التي لا تنقلها.",
+  "migration.warning.worktrees":
+    "worktrees في Agent Manager التي ستفقد محادثة جلسة لا تنقلها: {{count}}. تبقى ملفاتها كما هي.",
   "migration.warning.noBackup": "بدون نسخة احتياطية، لن تتمكن من العودة إلى Kilo v1.",
   "migration.restore.backup": "للعودة إلى Kilo v1، اتبع الخطوات الواردة في {{readme}} أو على {{url}}.",
   "migration.restore.web": "للعودة إلى Kilo v1، اتبع الخطوات على {{url}}.",
@@ -266,6 +268,8 @@ export const dict = {
   "migration.items.dropped": "غير المنقولة، تُركت في مكانها: {{items}}",
   "migration.items.excluded": "المستبعدة: {{items}}",
   "migration.items.failed": "الفاشلة: {{items}}",
+  "migration.report.worktrees": "worktrees في Agent Manager التي لم تُنقل جلساتها (تبقى ملفاتها):",
+  "migration.report.worktree": "{{name}} ({{path}})، الجلسات غير المنقولة: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

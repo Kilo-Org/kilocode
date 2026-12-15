@@ -258,7 +258,10 @@ export const dict = {
   "migration.warning.update":
     "Обновите другие приложения Kilo: после начала перехода приложения Kilo v1 перестанут работать на этом компьютере.",
   "migration.warning.leftInBackup": "Сеансы, которые вы не перенесёте, останутся только в резервной копии.",
-  "migration.warning.leftLost": "Без резервной копии сеансы, которые вы не перенесёте, будут потеряны.",
+  "migration.warning.leftLost":
+    "Без резервной копии сеансы, которые вы не перенесёте, возможно, не удастся восстановить.",
+  "migration.warning.worktrees":
+    "Worktree в Agent Manager, которые потеряют разговор из неперенесённого сеанса: {{count}}. Их файлы останутся.",
   "migration.warning.noBackup": "Без резервной копии вернуться к Kilo v1 будет невозможно.",
   "migration.restore.backup": "Чтобы вернуться к Kilo v1, выполните шаги из {{readme}} или по адресу {{url}}.",
   "migration.restore.web": "Чтобы вернуться к Kilo v1, выполните шаги по адресу {{url}}.",
@@ -278,6 +281,8 @@ export const dict = {
   "migration.items.dropped": "Не перенесено, оставлено на месте: {{items}}",
   "migration.items.excluded": "Исключено: {{items}}",
   "migration.items.failed": "Ошибка: {{items}}",
+  "migration.report.worktrees": "Worktree в Agent Manager, сеансы которых не перенесены (файлы остаются):",
+  "migration.report.worktree": "{{name}} ({{path}}), не перенесено сеансов: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

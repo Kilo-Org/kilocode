@@ -18,6 +18,7 @@ import { KiloDatabase } from "../database"
 import type { MigrationBackup } from "./backup"
 import type { MigrationEngine } from "./engine"
 import type { MigrationExtras } from "./extras"
+import type { MigrationInventory } from "./inventory"
 import { MigrationFailure } from "./failure"
 import { MigrationRecord } from "./record"
 
@@ -231,11 +232,18 @@ export function make(ctx: Context) {
         }))
       },
     })
+    const { MigrationInventory } = await import("./inventory")
+    // Read before the conversions add v2's own files beside v1's. The v1 tables keep every session until the cleanup.
+    const store = await MigrationInventory.scan(ctx.store)
+    const chosen = MigrationInventory.chosen(store.sessions, migration.choices?.sessions ?? { kind: "none" })
+    const skipped = new Set(result.skipped.map((session) => session.sessionID))
+    const worktrees = await left(store, (id) => chosen.has(id) && !skipped.has(id))
     const report: KiloMigrationRpc.Report = {
       state: "done",
       completedAt: new Date().toISOString(),
       sessions: { moved: result.selected - result.skipped.length, left: result.left, skipped: [...result.skipped] },
-      items: await items(migration),
+      items: await items(migration, store),
+      ...(worktrees.length > 0 ? { worktrees } : {}),
       backup: migration.backup,
       removed: [],
     }
@@ -246,19 +254,20 @@ export function make(ctx: Context) {
    * Lists every Kilo-specific item found, converts the Kilo v1 files beside the sessions (./extras), and reports what
    * the move did with each item. A file that fails to convert is reported as failed and doesn't stop the move: the sessions are in.
    */
-  async function items(migration: Migration): Promise<KiloMigrationRpc.Report["items"]> {
+  /** The Agent Manager worktrees with sessions that weren't moved: outside the chosen window, none chosen, or skipped. */
+  async function left(store: MigrationInventory.Store, moved: (sessionID: string) => boolean) {
+    const { MigrationAgentManager } = await import("./agent-manager")
+    const known = new Set(store.sessions.map((session) => session.id))
+    return MigrationAgentManager.left(await MigrationAgentManager.worktrees(store.projects, known), moved)
+  }
+
+  async function items(migration: Migration, store: MigrationInventory.Store): Promise<KiloMigrationRpc.Report["items"]> {
     const attempt = (run: () => Promise<MigrationExtras.Result | undefined>) =>
       run().then(
         (result) => ({ ok: true as const, result }),
         (error: unknown) => ({ ok: false as const, detail: error instanceof Error ? error.message : String(error) }),
       )
-    const [{ MigrationExtras }, { MigrationItems }, { MigrationInventory }] = await Promise.all([
-      import("./extras"),
-      import("./items"),
-      import("./inventory"),
-    ])
-    // Found before the conversions add v2's own files beside v1's.
-    const store = await MigrationInventory.scan(ctx.store)
+    const [{ MigrationExtras }, { MigrationItems }] = await Promise.all([import("./extras"), import("./items")])
     const found = await MigrationItems.detect({
       paths: ctx.paths,
       home: ctx.paths.home ?? os.homedir(),

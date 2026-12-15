@@ -259,7 +259,9 @@ export const dict = {
   "migration.warning.update":
     "Werk je andere Kilo-apps bij: zodra de overstap begint, werken apps van Kilo v1 niet meer op dit apparaat.",
   "migration.warning.leftInBackup": "Sessies die je achterlaat, staan alleen nog in de back-up.",
-  "migration.warning.leftLost": "Zonder back-up gaan de sessies die je achterlaat verloren.",
+  "migration.warning.leftLost": "Zonder back-up zijn de sessies die je achterlaat mogelijk niet te herstellen.",
+  "migration.warning.worktrees":
+    "Agent Manager-worktrees die het gesprek van een achtergelaten sessie verliezen: {{count}}. Hun bestanden blijven.",
   "migration.warning.noBackup": "Zonder back-up kun je niet terug naar Kilo v1.",
   "migration.restore.backup": "Volg de stappen in {{readme}} of op {{url}} om terug te gaan naar Kilo v1.",
   "migration.restore.web": "Volg de stappen op {{url}} om terug te gaan naar Kilo v1.",
@@ -279,6 +281,9 @@ export const dict = {
   "migration.items.dropped": "Niet meegenomen, blijven waar ze zijn: {{items}}",
   "migration.items.excluded": "Weggelaten: {{items}}",
   "migration.items.failed": "Mislukt: {{items}}",
+  "migration.report.worktrees":
+    "Agent Manager-worktrees waarvan de sessies niet zijn overgezet (de bestanden blijven):",
+  "migration.report.worktree": "{{name}} ({{path}}), sessies niet overgezet: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

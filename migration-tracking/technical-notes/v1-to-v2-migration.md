@@ -86,7 +86,11 @@ The service is `Migration.make` in `packages/kilo-cli/src/migration/index.ts`, g
   every Kilo-specific item of step 18's list that is found (see "Kilo-specific v1 files and assets").
 - **Backup.** The default folder `<XDG data home>/kilo-legacy-v1`, and the bytes of what the backup copies: the store
   and its WAL, `auth.json`, `mcp-auth.json`, `memory/`, `plans/`, `storage/`, the prompt history and stash, and the
-  global config folder. Kilo Desktop's config folder is added by step 8.
+  global config folder. Kilo Desktop's config folder is added by step 8, each known project's Agent Manager file by
+  step 13.
+- **Agent Manager.** `agentManager`: how many Agent Manager worktrees hold v1 sessions (`worktrees`) and, with `since`,
+  how many hold one outside that window (`outside`); missing when none does (step 13, see "The Agent Manager across the
+  move (step 13)").
 - **After confirmation** (any state but `pending`), `inspect` returns the state, the backup folder from the record and
   the free space, with no sessions or items: the move then works from the choices in `v2-install.json`.
 - `start`, `resume` and `report` are described in "Running the move (step 10)".
@@ -204,7 +208,8 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   at most once.
 - **The report** at `done`: sessions moved (chosen minus skipped), left behind (not chosen), skipped with their reasons
   (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the items (see "The Kilo v1 files beside the
-  sessions (step 10)"), the backup, and `removed` (empty until step 19).
+  sessions (step 10)"), `worktrees` (see "The Agent Manager across the move (step 13)"), the backup, and `removed`
+  (empty until step 19).
 - **Machines without v1 data.** At its start, a server writes `v2-install.json` with `no_v1_data` when there is no
   record and the store is missing or a v2 store (Decision, 2026-12-13), so Kilo v1 apps stop instead of running their
   migrations on the store v2 creates. Only for `kilo.db`: a channel build's own store says nothing about the v1 store.
@@ -277,15 +282,17 @@ the server could. Code: `packages/kilo-cli/src/migrate/` (`flow.ts` is the flow 
 - **Questions**: what `inspect` found (sessions with dates and size, what is converted, carried and dropped), which
   sessions (all, the last 2 weeks and 30 days with the counts `inspect` gives for each window, another period, none),
   the backup with its size and the free space, then "Ready?". "Not ready" or a cancelled question changes nothing.
-- **Warnings**, the same as the welcome screens: sessions left behind live only in the backup (or are lost without
-  one); without a backup there is no way back to v1; update the other Kilo apps; and don't start Kilo v1 or any other
+- **Warnings**, the same as the welcome screens: sessions left behind live only in the backup (or may not be
+  recoverable without one), shown only when the choice leaves sessions behind; how many Agent Manager worktrees lose a
+  conversation (`inspect`'s `agentManager`, with `since` for a window); without a backup there is no way back to v1; update the other Kilo apps; and don't start Kilo v1 or any other
   Kilo app until the move is done, printed again when the move starts or resumes.
 - **Following the move**: `status` about twice a second, one progress line per change (bytes while backing up,
   sessions while converting). A dropped connection (the server starts again on `kilo.db`), a 503 and `rpc.unavailable`
   (the migration plugin of the Location isn't loaded yet) are asked again for up to two minutes, so the command waits;
   the server never does (AGENTS.md, "Plugin Loading").
-- **The report**: sessions moved, left behind and skipped with reasons, the items by result, the backup, and the restore
-  steps: the backup's `README.txt` with this machine's paths, and the restore page.
+- **The report**: sessions moved, left behind and skipped with reasons, the items by result, the Agent Manager worktrees
+  whose sessions weren't moved, the backup, and the restore steps: the backup's `README.txt` with this machine's paths,
+  and the restore page.
 - **A failed move**: the step and the error, then "Resume the move?" (or `--yes` resumes); declining, or no terminal,
   prints how to resume and the restore steps. A move that is already running is followed to its report; one another
   client started first too.
@@ -318,13 +325,37 @@ startup with `UnexpectedStatus: 503`. The welcome is therefore not a plugin dial
   questions are open). Other windows say another Kilo window is setting up the move, follow the status, show the
   progress once it starts, and take over the questions if that window closes.
 - **Screens** (`welcome.tsx`): what `inspect` found; which sessions (all, the last 2 weeks and 30 days with counts,
-  none); the backup with its size and the free space; the warnings and "Start the move" or "Not ready, quit Kilo"; the
+  none); the backup with its size and the free space; the warnings, with the Agent Manager count, and "Start the move" or "Not ready, quit Kilo"; the
   progress with a bar, across the restart onto `kilo.db` ("Waiting for the Kilo server…"); the report with the restore
   steps and "Continue to Kilo"; a failure with resume and the restore steps; `start`'s refusals. The screen scrolls and
   keeps its bottom (the question and its choices) in view on short terminals.
 - Copy: `tui.migration.*` plus the shared `migration.*` and `cli.migrate.*` keys, every locale. Story:
   `OPENCODE_STORY=kilo-migration` (`kilocode/migration/story.tsx`), one key per state. Tests:
   `packages/tui/test/kilocode/migration-welcome.test.tsx`.
+
+## The Agent Manager across the move (step 13)
+
+Session ids and the shared `.kilo/agent-manager.json` carry over (steps 6 and 9), so a moved session keeps its worktree
+tab. A session outside the chosen window, with `none`, or skipped isn't moved; the first time v2's Agent Manager opens
+the project it drops that session from the file (`pruneSubagents`, which also drops subagent sessions), and the
+worktree keeps its files without that conversation (Decision, 2026-12-14). The move tells the user:
+
+- **`MigrationAgentManager`** (`packages/kilo-cli/src/migration/agent-manager.ts`) reads each known project's
+  `.kilo/agent-manager.json` (only reads; a missing or unreadable file counts as no worktrees) and keeps, per
+  worktree, the sessions the v1 store has.
+- **`inspect`** returns `agentManager: { worktrees, outside? }`; the welcome screens show it next to the left-behind
+  warning before the user confirms. **The report** names each worktree with sessions that weren't moved:
+  `worktrees: [{ project, path, branch?, sessions }]`, `sessions` being how many weren't.
+- **The backup** copies each known project's file to `projects/<n>/.kilo/agent-manager.json`, and its README has a
+  step that copies each back.
+- **The left-behind warning** (Decision, 2026-12-14): when the choice leaves sessions behind and the backup is off, the
+  welcome screens say those sessions may not be recoverable (`migration.warning.leftLost`); the backup stays optional.
+- Test: `packages/kilo-cli/test/migration-agent-manager.test.ts`: three worktrees, sessions inside and outside the
+  window and one skipped; a real `serve --stdio` runs the move, the report names the two worktrees, the backup holds
+  the file byte for byte, and VS Code's `WorktreeStateManager` with `pruneSubagents` against the server shows exactly the
+  moved sessions in their worktrees.
+- Not covered: a project the v1 store doesn't know, and a `.kilocode/agent-manager.json` v1 VS Code never moved into
+  `.kilo/` (workbook Findings, 2026-12-14).
 
 ## What the engine reuses from upstream
 
@@ -524,6 +555,7 @@ published as a `status` event, which the plugin forwards. `start` (step 10) call
 | `state/prompt-history.jsonl`, `prompt-stash.jsonl` | the Kilo state folder |
 | `config/` | the global config folder, whole |
 | `desktop/<channel>/` | each Kilo Desktop channel's `plugins/kilo.core/agent/runtime/config/kilo` in Electron's app data folder |
+| `projects/<n>/.kilo/agent-manager.json` | each known project's Agent Manager file, numbered in the store's project order; the README copies each back to where it was (step 13) |
 | `README.txt` | restore steps with this machine's paths, no Kilo app needed |
 | `backup.json` | every file with its size and SHA-256; written last |
 

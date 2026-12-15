@@ -38,6 +38,8 @@ const inventory = (selected?: number): KiloMigrationRpc.Inventory => ({
   backup: { path: "/m/data/kilo-legacy-v1", bytes: 4096 },
   freeBytes: 1024 ** 3,
   ...(selected === undefined ? {} : { selected: { count: selected, bytes: 1 } }),
+  // Two Agent Manager worktrees hold v1 sessions; the longer window keeps one of them whole.
+  agentManager: { worktrees: 2, ...(selected === undefined ? {} : { outside: selected === 7 ? 1 : 2 }) },
 })
 
 const report: KiloMigrationRpc.Report = {
@@ -48,6 +50,7 @@ const report: KiloMigrationRpc.Report = {
     { id: "settings", handling: "carry", result: "carried" },
     { id: "tui-config", handling: "convert", result: "failed", detail: "unreadable" },
   ],
+  worktrees: [{ project: "/w", path: "/w/.kilo/worktrees/feature", branch: "feature", sessions: 1 }],
   backup: { path: "/m/data/kilo-legacy-v1", state: "passed", files: 3, bytes: 4096 },
   removed: [],
 }
@@ -129,6 +132,7 @@ test("the window that holds the lease asks the questions with each window's coun
   if (phase.kind !== "ask") throw new Error("not asking")
   expect(phase.step).toBe("sessions")
   expect(phase.counts).toEqual({ twoWeeks: 3, month: 7 })
+  expect(phase.left).toEqual({ twoWeeks: { sessions: 9, worktrees: 2 }, month: { sessions: 5, worktrees: 1 } })
   dispose()
   expect(queue.held.released).toBe(1)
 })
@@ -207,11 +211,23 @@ test("start's refusals are explained; another window that started first is not a
 })
 
 test("the warnings, progress and report read as on every welcome screen", () => {
-  expect(warnings({ sessions: { kind: "none" }, backup: true })).toEqual([
+  expect(warnings({ sessions: { kind: "none" }, left: { sessions: 6, worktrees: 0 }, backup: true })).toEqual([
     MigrationCopy.text("migration.warning.leftInBackup"),
     MigrationCopy.text("migration.warning.update"),
     MigrationCopy.text("migration.warning.clients"),
   ])
+  // Sessions left behind without a backup: they may not be recoverable, and the Agent Manager count shows.
+  expect(warnings({ sessions: { kind: "none" }, left: { sessions: 6, worktrees: 3 }, backup: false })).toEqual([
+    MigrationCopy.text("migration.warning.leftLost"),
+    MigrationCopy.text("migration.warning.worktrees", { count: 3 }),
+    MigrationCopy.text("migration.warning.noBackup"),
+    MigrationCopy.text("migration.warning.update"),
+    MigrationCopy.text("migration.warning.clients"),
+  ])
+  // A window that holds every session leaves nothing behind.
+  expect(
+    warnings({ sessions: { kind: "since", since: "2026-01-01T00:00:00.000Z" }, left: { sessions: 0, worktrees: 0 }, backup: true }),
+  ).toEqual([MigrationCopy.text("migration.warning.update"), MigrationCopy.text("migration.warning.clients")])
   expect(warnings({ sessions: { kind: "all" }, backup: false })).toEqual([
     MigrationCopy.text("migration.warning.noBackup"),
     MigrationCopy.text("migration.warning.update"),
@@ -228,6 +244,10 @@ test("the warnings, progress and report read as on every welcome screen", () => 
   const lines = reportLines(report)
   expect(lines).toContain(MigrationCopy.text("migration.report.sessions", { moved: 11, left: 1, skipped: 1 }))
   expect(lines).toContain(MigrationCopy.text("migration.items.failed", { items: "tui-config (unreadable)" }))
+  expect(lines).toContain(MigrationCopy.text("migration.report.worktrees"))
+  expect(lines).toContain(
+    `  ${MigrationCopy.text("migration.report.worktree", { name: "feature", path: "/w/.kilo/worktrees/feature", count: 1 })}`,
+  )
   expect(lines.at(-1)).toBe(
     MigrationCopy.text("migration.restore.backup", {
       readme: "/m/data/kilo-legacy-v1/README.txt",

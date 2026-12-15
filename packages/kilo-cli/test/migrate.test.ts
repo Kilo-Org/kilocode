@@ -30,6 +30,8 @@ const report: KiloMigrationRpc.Report = {
     { id: "settings", handling: "carry", result: "carried" },
     { id: "tui-config", handling: "convert", result: "failed", detail: "unreadable" },
   ],
+  // The skipped session sat in an Agent Manager worktree.
+  worktrees: [{ project: "/w", path: "/w/.kilo/worktrees/feature", branch: "feature", sessions: 1 }],
   backup: { path: "/m/data/kilo-legacy-v1", state: "passed", files: 3, bytes: 4096 },
   removed: [],
 }
@@ -212,6 +214,10 @@ test("with flags and --yes it starts the move, waits through the restart, prints
   expect(printed).toContain(MigrateCopy.text("migration.report.sessions", { moved: 11, left: 0, skipped: 1 }))
   expect(printed).toContain(MigrateCopy.text("migration.report.skipped", { session: "Broken", reason: "bad part" }))
   expect(printed).toContain(MigrateCopy.text("migration.items.failed", { items: "tui-config (unreadable)" }))
+  expect(printed).toContain(MigrateCopy.text("migration.report.worktrees"))
+  expect(printed).toContain(
+    MigrateCopy.text("migration.report.worktree", { name: "feature", path: "/w/.kilo/worktrees/feature", count: 1 }),
+  )
   expect(printed).toContain(
     MigrateCopy.text("migration.restore.backup", {
       readme: "/m/data/kilo-legacy-v1/README.txt",
@@ -226,6 +232,7 @@ test("in a terminal it shows what it found, asks the questions, and Not ready ch
     inspect: (since) => ({
       ...inventory(),
       ...(since ? { selected: { count: since < "2026-11-20" ? 7 : 3, bytes: 1 } } : {}),
+      agentManager: { worktrees: 2, ...(since ? { outside: since < "2026-11-20" ? 1 : 2 } : {}) },
     }),
   })
   const out = terminal(["14d", false, false])
@@ -249,6 +256,8 @@ test("in a terminal it shows what it found, asks the questions, and Not ready ch
   expect(printed).toContain(MigrateCopy.text("migration.items.dropped", { items: "mcp-auth" }))
   // Some sessions and no backup: the user is told both what is lost and that there is no way back.
   expect(out.text("warn")).toContain(MigrateCopy.text("migration.warning.leftLost"))
+  // Both Agent Manager worktrees hold a session outside the last 2 weeks: the count shows before Ready.
+  expect(out.text("warn")).toContain(MigrateCopy.text("migration.warning.worktrees", { count: 2 }))
   expect(out.text("warn")).toContain(MigrateCopy.text("migration.warning.noBackup"))
   expect(out.text("warn")).toContain(MigrateCopy.text("migration.warning.clients"))
   expect(printed).toContain(MigrateCopy.text("cli.migrate.notReady", { command: "kilo migrate" }))

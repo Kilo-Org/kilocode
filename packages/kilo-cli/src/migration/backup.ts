@@ -63,11 +63,16 @@ export function storeFiles(store: string) {
   return [store, `${store}-wal`].filter((file) => existsSync(file))
 }
 
-/** The plain copies, wherever they exist on this machine. */
+/**
+ * The plain copies, wherever they exist on this machine. `projects` are the project folders the store knows: each one's
+ * Agent Manager file goes to `projects/<n>/.kilo/agent-manager.json`, numbered in that order, because v2's Agent
+ * Manager drops the sessions that weren't moved from it after the move (Decision, 2026-12-14).
+ */
 export function sources(
   paths: Paths,
   env: Record<string, string | undefined> = process.env,
   home: string = os.homedir(),
+  projects: readonly string[] = [],
 ) {
   const plain: Source[] = [
     ...["auth.json", "mcp-auth.json", "memory", "plans", "storage"].map((name) => ({
@@ -81,9 +86,16 @@ export function sources(
     ]),
     { from: paths.config, to: "config" },
     ...desktopChannels.map((name) => ({ from: desktopConfig(name, env, home), to: path.join("desktop", name) })),
+    ...projects
+      .map((project) => path.join(project, ".kilo", "agent-manager.json"))
+      .filter((file) => existsSync(file))
+      .map((file, index) => ({ from: file, to: path.join(projectsFolder, String(index + 1), ".kilo", "agent-manager.json") })),
   ]
   return plain
 }
+
+/** The folder of the backup that holds the projects' Agent Manager files. */
+const projectsFolder = "projects"
 
 /** Where a Kilo Desktop channel keeps its app-owned Kilo config: Electron's app data folder for the channel. */
 function desktopConfig(channel: string, env: Record<string, string | undefined>, home: string) {
@@ -112,6 +124,8 @@ export type Input = {
   readonly target: string
   readonly env?: Record<string, string | undefined>
   readonly home?: string
+  /** The project folders the store knows, whose Agent Manager files the backup copies. */
+  readonly projects?: readonly string[]
   /** Bytes done and total, as the copy and the check advance. */
   readonly progress?: (done: number, total: number) => void
 }
@@ -169,7 +183,7 @@ export async function refuseHolders(store: string) {
 async function measure(input: Input) {
   const store = storeFiles(input.store)
   const storeSizes = await Promise.all(store.map(MigrationInventory.size))
-  const plain = sources(input.paths, input.env, input.home)
+  const plain = sources(input.paths, input.env, input.home, input.projects)
   const plainSizes = await Promise.all(plain.map((source) => MigrationInventory.size(source.from)))
   return {
     store,
@@ -393,7 +407,12 @@ function readme(input: Input, manifest: Manifest) {
   const quote = (value: string) => `"${value.replaceAll('"', '\\"')}"`
   const aside = `${path.join(path.dirname(input.paths.data), "kilo-restore-aside")}-$(date +%Y%m%d-%H%M%S)`
   const store = path.basename(input.store)
-  const copied = [...manifest.files, ...manifest.links].map((file) => top(file.path))
+  const all = [...manifest.files, ...manifest.links]
+  // Each project's Agent Manager file goes back to where it was, which no folder of the backup names.
+  const projectLines = all
+    .filter((file) => file.path.startsWith(`${projectsFolder}${path.sep}`))
+    .map((file) => `   cp -p ${quote(path.join(input.target, file.path))} ${quote(file.from)}`)
+  const copied = all.filter((file) => !file.path.startsWith(`${projectsFolder}${path.sep}`)).map((file) => top(file.path))
   const copyLines = copied
     .filter((item, index) => copied.indexOf(item) === index)
     .map((item) => {
@@ -416,6 +435,9 @@ function readme(input: Input, manifest: Manifest) {
     "- state/ and data/state/: the TUI prompt history and stash (data/state is Kilo v1's fallback state folder).",
     `- config/: the Kilo config folder ${input.paths.config}.`,
     "- desktop/: Kilo Desktop's own Kilo config, one folder per Desktop channel.",
+    ...(projectLines.length > 0
+      ? ["- projects/: each project's Agent Manager file (.kilo/agent-manager.json) as Kilo v1 left it, numbered."]
+      : []),
     "- backup.json: every file with its size and SHA-256.",
     "Not included: snapshots, worktrees, logs and caches, which the move doesn't change.",
     "",
@@ -429,7 +451,10 @@ function readme(input: Input, manifest: Manifest) {
     `   tar -xzf ${quote(path.join(input.target, "data", `${store}.tar.gz`))} -C ${quote(path.dirname(input.store))}`,
     "4. Copy the other files back:",
     ...copyLines,
-    "5. Install the Kilo v1 apps you use again, then open them and check your sessions.",
+    ...(projectLines.length > 0
+      ? ["5. Copy each project's Agent Manager file back, so its worktrees list their sessions again:", ...projectLines]
+      : []),
+    `${projectLines.length > 0 ? 6 : 5}. Install the Kilo v1 apps you use again, then open them and check your sessions.`,
     "",
     "More help: https://kilo.ai/docs/getting-started/restore-v1",
     "",

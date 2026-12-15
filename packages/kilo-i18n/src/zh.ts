@@ -236,7 +236,8 @@ export const dict = {
     "迁移完成前，请勿启动 Kilo v1 或任何其他 Kilo 应用（VS Code、Kilo Desktop、JetBrains、其他终端）。",
   "migration.warning.update": "请更新你的其他 Kilo 应用：迁移开始后，Kilo v1 应用将无法在此计算机上运行。",
   "migration.warning.leftInBackup": "未迁移的会话将仅保留在备份中。",
-  "migration.warning.leftLost": "如果不备份，未迁移的会话将会丢失。",
+  "migration.warning.leftLost": "如果不备份，未迁移的会话可能无法恢复。",
+  "migration.warning.worktrees": "会失去未迁移会话对话的 Agent Manager worktree：{{count}}。其文件会保留。",
   "migration.warning.noBackup": "如果不备份，将无法返回 Kilo v1。",
   "migration.restore.backup": "要返回 Kilo v1，请按照 {{readme}} 或 {{url}} 中的步骤操作。",
   "migration.restore.web": "要返回 Kilo v1，请按照 {{url}} 中的步骤操作。",
@@ -256,6 +257,8 @@ export const dict = {
   "migration.items.dropped": "未迁移，保留在原位置：{{items}}",
   "migration.items.excluded": "已排除：{{items}}",
   "migration.items.failed": "失败：{{items}}",
+  "migration.report.worktrees": "会话未迁移的 Agent Manager worktree（文件会保留）：",
+  "migration.report.worktree": "{{name}}（{{path}}），未迁移的会话：{{count}}",
 
   // `kilo migrate`
   "cli.migrate.description": "通过 Kilo 服务器将此计算机上的 Kilo v1 数据迁移到 Kilo v2，选项与欢迎页面相同",

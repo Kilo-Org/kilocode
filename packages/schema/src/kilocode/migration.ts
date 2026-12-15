@@ -92,6 +92,18 @@ const Sessions = Schema.Struct({
   bytes: Count,
 })
 
+/**
+ * The Agent Manager worktrees that hold v1 sessions, read from each known project's `.kilo/agent-manager.json`. A
+ * worktree whose sessions aren't moved keeps its files but loses their conversation in v2.
+ */
+export const AgentManager = Schema.Struct({
+  /** Worktrees with at least one v1 session: all of them lose a conversation when no session moves. */
+  worktrees: Count,
+  /** With `since`: the worktrees with at least one v1 session outside that window. */
+  outside: optional(Count),
+}).annotate({ identifier: "KiloMigration.AgentManager" })
+export type AgentManager = typeof AgentManager.Type
+
 /** What `inspect` found. Sizes are what the move copies or converts, never the size of `kilo.db` alone. */
 export const Inventory = Schema.Struct({
   state: State,
@@ -102,6 +114,8 @@ export const Inventory = Schema.Struct({
   /** The default backup folder and how many bytes a backup would copy. */
   backup: Schema.Struct({ path: Schema.String, bytes: Count }),
   freeBytes: Count,
+  /** Missing when no known project has an Agent Manager worktree with v1 sessions. */
+  agentManager: optional(AgentManager),
 }).annotate({ identifier: "KiloMigration.Inventory" })
 export type Inventory = typeof Inventory.Type
 
@@ -157,6 +171,17 @@ export const Outcome = Schema.Struct({
   detail: optional(Schema.String),
 }).annotate({ identifier: "KiloMigration.Outcome" })
 
+/** An Agent Manager worktree with v1 sessions that weren't moved: it stays, without their conversation. */
+export const LeftWorktree = Schema.Struct({
+  /** The project folder whose `.kilo/agent-manager.json` names the worktree. */
+  project: Schema.String,
+  path: Schema.String,
+  branch: optional(Schema.String),
+  /** Its v1 sessions that weren't moved (outside the chosen window, none chosen, or skipped). */
+  sessions: Count,
+}).annotate({ identifier: "KiloMigration.LeftWorktree" })
+export type LeftWorktree = typeof LeftWorktree.Type
+
 /** The final report: what moved, what was skipped and why, the backup, and what cleanup removed. */
 export const Report = Schema.Struct({
   state: Schema.Literals(["done", "failed"]),
@@ -168,6 +193,8 @@ export const Report = Schema.Struct({
     skipped: Schema.Array(SkippedSession),
   }),
   items: Schema.Array(Outcome),
+  /** The Agent Manager worktrees whose sessions, or some of them, weren't moved. */
+  worktrees: optional(Schema.Array(LeftWorktree)),
   backup: optional(Backup),
   /** Paths of v1-only files the cleanup removed. */
   removed: Schema.Array(Schema.String),

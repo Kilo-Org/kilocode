@@ -259,7 +259,9 @@ export const dict = {
   "migration.warning.update":
     "Ažurirajte ostale Kilo aplikacije: čim prelazak počne, Kilo v1 aplikacije prestaju raditi na ovom računaru.",
   "migration.warning.leftInBackup": "Sesije koje ne prenesete ostat će samo u sigurnosnoj kopiji.",
-  "migration.warning.leftLost": "Bez sigurnosne kopije, sesije koje ne prenesete bit će izgubljene.",
+  "migration.warning.leftLost": "Bez sigurnosne kopije, sesije koje ne prenesete možda se neće moći vratiti.",
+  "migration.warning.worktrees":
+    "Agent Manager worktreeji koji gube razgovor sesije koju ne prenesete: {{count}}. Njihove datoteke ostaju.",
   "migration.warning.noBackup": "Bez sigurnosne kopije ne možete se vratiti na Kilo v1.",
   "migration.restore.backup": "Da se vratite na Kilo v1, slijedite korake u {{readme}} ili na {{url}}.",
   "migration.restore.web": "Da se vratite na Kilo v1, slijedite korake na {{url}}.",
@@ -279,6 +281,8 @@ export const dict = {
   "migration.items.dropped": "Nije preneseno, ostavljeno na mjestu: {{items}}",
   "migration.items.excluded": "Izostavljeno: {{items}}",
   "migration.items.failed": "Nije uspjelo: {{items}}",
+  "migration.report.worktrees": "Agent Manager worktreeji čije sesije nisu prenesene (datoteke ostaju):",
+  "migration.report.worktree": "{{name}} ({{path}}), neprenesene sesije: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

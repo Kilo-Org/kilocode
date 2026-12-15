@@ -259,7 +259,10 @@ export const dict = {
   "migration.warning.update":
     "Aktualisieren Sie Ihre anderen Kilo-Apps: Sobald der Umstieg beginnt, funktionieren Apps von Kilo v1 auf diesem Gerät nicht mehr.",
   "migration.warning.leftInBackup": "Sitzungen, die Sie zurücklassen, sind nur noch in der Sicherung vorhanden.",
-  "migration.warning.leftLost": "Ohne Sicherung gehen die Sitzungen, die Sie zurücklassen, verloren.",
+  "migration.warning.leftLost":
+    "Ohne Sicherung lassen sich die Sitzungen, die Sie zurücklassen, möglicherweise nicht wiederherstellen.",
+  "migration.warning.worktrees":
+    "Agent-Manager-Worktrees, die die Unterhaltung einer zurückgelassenen Sitzung verlieren: {{count}}. Ihre Dateien bleiben.",
   "migration.warning.noBackup": "Ohne Sicherung können Sie nicht zu Kilo v1 zurückkehren.",
   "migration.restore.backup": "Um zu Kilo v1 zurückzukehren, folgen Sie den Schritten in {{readme}} oder unter {{url}}.",
   "migration.restore.web": "Um zu Kilo v1 zurückzukehren, folgen Sie den Schritten unter {{url}}.",
@@ -280,6 +283,9 @@ export const dict = {
   "migration.items.dropped": "Nicht übernommen, bleiben, wo sie sind: {{items}}",
   "migration.items.excluded": "Ausgelassen: {{items}}",
   "migration.items.failed": "Fehlgeschlagen: {{items}}",
+  "migration.report.worktrees":
+    "Agent-Manager-Worktrees, deren Sitzungen nicht übernommen wurden (ihre Dateien bleiben):",
+  "migration.report.worktree": "{{name}} ({{path}}), nicht übernommene Sitzungen: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { createHash } from "node:crypto"
@@ -124,8 +125,17 @@ test("the system tar unpacks the store archive, so a restore needs no Kilo app",
 test("the README's restore commands bring v1's files back byte for byte after the move", async () => {
   if (process.platform === "win32") return
   const box = await filled()
+  // A project the store knows, with an Agent Manager file.
+  const agentManager = path.join(box.root, "work", ".kilo", "agent-manager.json")
+  await mkdir(path.dirname(agentManager), { recursive: true })
+  await writeFile(agentManager, JSON.stringify({ version: 1, worktrees: {}, sessions: { ses_recent: { worktreeId: null } } }))
+  const db = new Database(box.store)
+  db.run("INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('prj_work', ?, 1, 2, '[]')", [
+    path.join(box.root, "work"),
+  ])
+  db.close()
   await confirmed(box.paths.data)
-  const kept = [box.store, `${box.store}-wal`, ...Object.keys(box.files)]
+  const kept = [box.store, `${box.store}-wal`, agentManager, ...Object.keys(box.files)].filter((file) => existsSync(file))
   const originals = await Promise.all(kept.map(sha))
   const backup = await Migration.make({ ...box.paths, home: box.home }, shared).backup()
   // The move rewrites the store and the files v1 shared with v2.
@@ -135,8 +145,11 @@ test("the README's restore commands bring v1's files back byte for byte after th
   await writeFile(path.join(box.paths.state, "prompt-history.jsonl"), '{"text":"v2"}\n')
   await writeFile(path.join(box.paths.data, "state", "prompt-stash.jsonl"), '{"prompt":{"text":"v2"}}\n')
   await writeFile(path.join(box.desktop, "kilo.jsonc"), "{}")
+  // v2's Agent Manager drops the sessions it doesn't have from the shared file.
+  await writeFile(agentManager, JSON.stringify({ version: 1, worktrees: {}, sessions: {} }))
 
   const readme = await readFile(path.join(backup.path, "README.txt"), "utf8")
+  expect(readme).toContain(`cp -p "${path.join(backup.path, "projects", "1", ".kilo", "agent-manager.json")}" "${agentManager}"`)
   const commands = readme
     .split("\n")
     .filter((line) => line.startsWith("   "))

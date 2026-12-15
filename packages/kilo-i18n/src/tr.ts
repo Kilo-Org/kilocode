@@ -256,7 +256,9 @@ export const dict = {
   "migration.warning.update":
     "Diğer Kilo uygulamalarınızı güncelleyin: geçiş başladığında Kilo v1 uygulamaları bu makinede çalışmayı durdurur.",
   "migration.warning.leftInBackup": "Geride bıraktığınız oturumlar yalnızca yedekte kalır.",
-  "migration.warning.leftLost": "Yedek olmadan, geride bıraktığınız oturumlar kaybolur.",
+  "migration.warning.leftLost": "Yedek olmadan, geride bıraktığınız oturumlar kurtarılamayabilir.",
+  "migration.warning.worktrees":
+    "Geride bıraktığınız bir oturumun konuşmasını kaybedecek Agent Manager worktree'leri: {{count}}. Dosyaları yerinde kalır.",
   "migration.warning.noBackup": "Yedek olmadan Kilo v1'e geri dönemezsiniz.",
   "migration.restore.backup": "Kilo v1'e geri dönmek için {{readme}} dosyasındaki veya {{url}} adresindeki adımları izleyin.",
   "migration.restore.web": "Kilo v1'e geri dönmek için {{url}} adresindeki adımları izleyin.",
@@ -276,6 +278,8 @@ export const dict = {
   "migration.items.dropped": "Aktarılmayan, yerinde bırakılan: {{items}}",
   "migration.items.excluded": "Hariç tutulan: {{items}}",
   "migration.items.failed": "Başarısız olan: {{items}}",
+  "migration.report.worktrees": "Oturumları taşınmayan Agent Manager worktree'leri (dosyaları yerinde kalır):",
+  "migration.report.worktree": "{{name}} ({{path}}), taşınmayan oturumlar: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

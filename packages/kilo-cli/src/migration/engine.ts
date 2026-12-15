@@ -130,12 +130,10 @@ export function run(options: Options): Effect.Effect<Result, never, Services> {
   )
 }
 
-/** The ids of the chosen sessions. A window brings the whole tree of each session in it (./inventory). */
+/** The ids of the chosen sessions (./inventory). */
 function choose(sessions: readonly (MigrationInventory.Session & { parent_id: string | null })[], choice: Options["sessions"]) {
-  if (choice.kind === "none") return new Set<string>()
-  if (choice.kind === "all") return new Set(sessions.map((session) => session.id))
   const tree = sessions.map((session) => ({ ...session, parent: session.parent_id ?? undefined, bytes: 0 }))
-  return new Set(MigrationInventory.window(tree, Date.parse(choice.since)).map((session) => session.id))
+  return MigrationInventory.chosen(tree, choice)
 }
 
 /**

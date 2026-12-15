@@ -18,6 +18,7 @@ const inventory: KiloMigrationRpc.Inventory = {
   items: [],
   backup: { path: "/Users/me/.local/share/kilo-legacy-v1", bytes: 47.1 * 1024 ** 3 },
   freeBytes: 312 * 1024 ** 3,
+  agentManager: { worktrees: 3 },
 }
 
 const report: KiloMigrationRpc.Report = {
@@ -34,6 +35,7 @@ const report: KiloMigrationRpc.Report = {
     { id: "plans", handling: "carry", result: "carried" },
     { id: "memory", handling: "drop", result: "dropped" },
   ],
+  worktrees: [{ project: "/Users/me/work/app", path: "/Users/me/work/app/.kilo/worktrees/parser", branch: "parser", sessions: 2 }],
   backup: { path: "/Users/me/.local/share/kilo-legacy-v1", state: "passed", files: 812, bytes: 12.4 * 1024 ** 3 },
   removed: [],
 }
@@ -43,6 +45,7 @@ const ask = (step: MigrationFlow.Step, answers: MigrationFlow.Answers): Migratio
   step,
   inventory,
   counts: { twoWeeks: 31, month: 58 },
+  left: { twoWeeks: { sessions: 223, worktrees: 2 }, month: { sessions: 196, worktrees: 1 } },
   answers,
 })
 
@@ -51,9 +54,16 @@ const states: Record<string, { label: string; phase: MigrationFlow.Phase; away?:
   "2": { label: "backup", phase: ask("backup", { sessions: { kind: "since", since: "2026-11-30T00:00:00.000Z" } }) },
   "3": {
     label: "ready",
-    phase: ask("ready", { sessions: { kind: "since", since: "2026-11-30T00:00:00.000Z" }, backup: true }),
+    phase: ask("ready", {
+      sessions: { kind: "since", since: "2026-11-30T00:00:00.000Z" },
+      left: { sessions: 223, worktrees: 2 },
+      backup: true,
+    }),
   },
-  "4": { label: "no backup", phase: ask("ready", { sessions: { kind: "none" }, backup: false }) },
+  "4": {
+    label: "no backup",
+    phase: ask("ready", { sessions: { kind: "none" }, left: { sessions: 254, worktrees: 3 }, backup: false }),
+  },
   "5": { label: "another window", phase: { kind: "waiting" } },
   "6": {
     label: "backing up",

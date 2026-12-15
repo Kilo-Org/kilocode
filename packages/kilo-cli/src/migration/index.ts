@@ -19,6 +19,7 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloDatabase } from "../database"
+import type { MigrationAgentManager } from "./agent-manager"
 import { MigrationFailure } from "./failure"
 import type { MigrationInventory } from "./inventory"
 import { MigrationMove } from "./move"
@@ -112,10 +113,11 @@ export function make(
     const since = input.since === undefined ? undefined : Date.parse(input.since)
     if (since !== undefined && Number.isNaN(since))
       throw new MigrationFailure("invalid_since", `${input.since} is not a date.`)
-    const [{ MigrationInventory }, { MigrationBackup }, { MigrationItems }] = await Promise.all([
+    const [{ MigrationInventory }, { MigrationBackup }, { MigrationItems }, { MigrationAgentManager }] = await Promise.all([
       import("./inventory"),
       import("./backup"),
       import("./items"),
+      import("./agent-manager"),
     ])
     const current = await machine()
     const freeBytes = await MigrationInventory.free(paths.data)
@@ -133,16 +135,18 @@ export function make(
     const scanned = await scan()
     const all = scanned.sessions
     const summary = MigrationInventory.summarize(all)
-    const [settings, skills, copied, found] = await Promise.all([
+    const selected = since === undefined ? undefined : MigrationInventory.window(all, since)
+    const [settings, skills, copied, found, managed] = await Promise.all([
       Promise.all(KiloConfigFiles.names.map((name) => MigrationInventory.size(path.join(paths.config, name)))),
       MigrationInventory.skills(paths.config),
       Promise.all(
         [
           ...MigrationBackup.storeFiles(store),
-          ...MigrationBackup.sources(paths, env, paths.home).map((source) => source.from),
+          ...MigrationBackup.sources(paths, env, paths.home, scanned.projects).map((source) => source.from),
         ].map(MigrationInventory.size),
       ),
       MigrationItems.detect({ paths, home: paths.home ?? os.homedir(), env, store: scanned }),
+      MigrationAgentManager.worktrees(scanned.projects, new Set(all.map((session) => session.id))),
     ])
     const settingsSize = total(settings)
     const items: KiloMigrationRpc.Item[] = [
@@ -176,10 +180,11 @@ export function make(
     return {
       state: "pending",
       sessions: summary,
-      selected: since === undefined ? undefined : MigrationInventory.summarize(MigrationInventory.window(all, since)),
+      selected: selected && MigrationInventory.summarize(selected),
       items,
       backup: { path: MigrationBackup.target(paths.data), bytes: total(copied).bytes },
       freeBytes,
+      agentManager: agentManager(managed, selected && new Set(selected.map((session) => session.id))),
     }
   }
 
@@ -222,6 +227,7 @@ export function make(
         target: folder,
         env,
         home: paths.home,
+        projects: (await scan()).projects,
         progress: (done, total) => {
           if (Date.now() - writes.last < PROGRESS_INTERVAL) return
           writes.last = Date.now()
@@ -302,6 +308,18 @@ function alive(pid: number) {
     return true
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+/** The Agent Manager count `inspect` returns: missing when no worktree holds a v1 session. */
+function agentManager(
+  managed: readonly MigrationAgentManager.Worktree[],
+  selected: ReadonlySet<string> | undefined,
+): KiloMigrationRpc.AgentManager | undefined {
+  if (managed.length === 0) return undefined
+  return {
+    worktrees: managed.length,
+    ...(selected ? { outside: managed.filter((worktree) => worktree.sessions.some((id) => !selected.has(id))).length } : {}),
   }
 }
 

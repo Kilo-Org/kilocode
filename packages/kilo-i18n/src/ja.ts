@@ -252,7 +252,8 @@ export const dict = {
   "migration.warning.update":
     "他の Kilo アプリを更新してください。移行を開始すると、このマシンでは Kilo v1 アプリが動作しなくなります。",
   "migration.warning.leftInBackup": "移行しないセッションは、バックアップにのみ残ります。",
-  "migration.warning.leftLost": "バックアップがない場合、移行しないセッションは失われます。",
+  "migration.warning.leftLost": "バックアップがない場合、移行しないセッションは復元できないことがあります。",
+  "migration.warning.worktrees": "移行しないセッションの会話が失われる Agent Manager の worktree: {{count}}。ファイルはそのまま残ります。",
   "migration.warning.noBackup": "バックアップがない場合、Kilo v1 に戻すことはできません。",
   "migration.restore.backup": "Kilo v1 に戻すには、{{readme}} または {{url}} の手順に従ってください。",
   "migration.restore.web": "Kilo v1 に戻すには、{{url}} の手順に従ってください。",
@@ -272,6 +273,8 @@ export const dict = {
   "migration.items.dropped": "引き継がず、元の場所に残したもの: {{items}}",
   "migration.items.excluded": "除外: {{items}}",
   "migration.items.failed": "失敗: {{items}}",
+  "migration.report.worktrees": "セッションが移行されなかった Agent Manager の worktree (ファイルは残ります):",
+  "migration.report.worktree": "{{name}} ({{path}})、移行しなかったセッション: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

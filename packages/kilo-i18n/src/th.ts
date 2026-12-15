@@ -249,7 +249,9 @@ export const dict = {
     "อย่าเริ่ม Kilo v1 หรือแอป Kilo อื่นใด (VS Code, Kilo Desktop, JetBrains, เทอร์มินัลอื่น) จนกว่าการย้ายจะเสร็จสิ้น",
   "migration.warning.update": "อัปเดตแอป Kilo อื่นๆ ของคุณ: เมื่อเริ่มการย้ายแล้ว แอป Kilo v1 จะหยุดทำงานบนเครื่องนี้",
   "migration.warning.leftInBackup": "เซสชันที่คุณไม่ได้ย้ายจะอยู่ในข้อมูลสำรองเท่านั้น",
-  "migration.warning.leftLost": "หากไม่มีข้อมูลสำรอง เซสชันที่คุณไม่ได้ย้ายจะสูญหาย",
+  "migration.warning.leftLost": "หากไม่มีข้อมูลสำรอง เซสชันที่คุณไม่ได้ย้ายอาจกู้คืนไม่ได้",
+  "migration.warning.worktrees":
+    "worktree ของ Agent Manager ที่จะเสียบทสนทนาของเซสชันที่ไม่ได้ย้าย: {{count}} ไฟล์ของ worktree ยังคงอยู่",
   "migration.warning.noBackup": "หากไม่มีข้อมูลสำรอง คุณจะกลับไปใช้ Kilo v1 ไม่ได้",
   "migration.restore.backup": "หากต้องการกลับไปใช้ Kilo v1 ให้ทำตามขั้นตอนใน {{readme}} หรือที่ {{url}}",
   "migration.restore.web": "หากต้องการกลับไปใช้ Kilo v1 ให้ทำตามขั้นตอนที่ {{url}}",
@@ -269,6 +271,8 @@ export const dict = {
   "migration.items.dropped": "ไม่ได้ย้าย คงไว้ที่เดิม: {{items}}",
   "migration.items.excluded": "ไม่รวม: {{items}}",
   "migration.items.failed": "ล้มเหลว: {{items}}",
+  "migration.report.worktrees": "worktree ของ Agent Manager ที่เซสชันไม่ได้ถูกย้าย (ไฟล์ยังคงอยู่):",
+  "migration.report.worktree": "{{name}} ({{path}}), เซสชันที่ไม่ได้ย้าย: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

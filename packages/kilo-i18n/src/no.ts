@@ -254,7 +254,9 @@ export const dict = {
   "migration.warning.update":
     "Oppdater de andre Kilo-appene dine: Når flyttingen starter, slutter Kilo v1-apper å fungere på denne maskinen.",
   "migration.warning.leftInBackup": "Økter du legger igjen, finnes bare i sikkerhetskopien.",
-  "migration.warning.leftLost": "Uten sikkerhetskopi går øktene du legger igjen, tapt.",
+  "migration.warning.leftLost": "Uten sikkerhetskopi kan det hende at øktene du legger igjen, ikke kan gjenopprettes.",
+  "migration.warning.worktrees":
+    "Agent Manager-worktrees som mister samtalen i en økt du legger igjen: {{count}}. Filene deres blir værende.",
   "migration.warning.noBackup": "Uten sikkerhetskopi kan du ikke gå tilbake til Kilo v1.",
   "migration.restore.backup": "For å gå tilbake til Kilo v1 følger du trinnene i {{readme}} eller på {{url}}.",
   "migration.restore.web": "For å gå tilbake til Kilo v1 følger du trinnene på {{url}}.",
@@ -274,6 +276,8 @@ export const dict = {
   "migration.items.dropped": "Ikke overført, lagt igjen der de er: {{items}}",
   "migration.items.excluded": "Utelatt: {{items}}",
   "migration.items.failed": "Mislyktes: {{items}}",
+  "migration.report.worktrees": "Agent Manager-worktrees der øktene ikke ble flyttet (filene blir værende):",
+  "migration.report.worktree": "{{name}} ({{path}}), økter ikke flyttet: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

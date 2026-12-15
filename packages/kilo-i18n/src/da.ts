@@ -252,7 +252,9 @@ export const dict = {
   "migration.warning.update":
     "Opdater dine andre Kilo-apps: Når flytningen starter, holder Kilo v1-apps op med at virke på denne maskine.",
   "migration.warning.leftInBackup": "Sessioner, du efterlader, findes kun i sikkerhedskopien.",
-  "migration.warning.leftLost": "Uden en sikkerhedskopi går de sessioner, du efterlader, tabt.",
+  "migration.warning.leftLost": "Uden en sikkerhedskopi kan de sessioner, du efterlader, muligvis ikke gendannes.",
+  "migration.warning.worktrees":
+    "Agent Manager-worktrees, der mister samtalen fra en session, du efterlader: {{count}}. Deres filer bliver.",
   "migration.warning.noBackup": "Uden en sikkerhedskopi kan du ikke vende tilbage til Kilo v1.",
   "migration.restore.backup": "Følg trinnene i {{readme}} eller på {{url}} for at vende tilbage til Kilo v1.",
   "migration.restore.web": "Følg trinnene på {{url}} for at vende tilbage til Kilo v1.",
@@ -272,6 +274,8 @@ export const dict = {
   "migration.items.dropped": "Ikke overført, efterladt, hvor de er: {{items}}",
   "migration.items.excluded": "Udeladt: {{items}}",
   "migration.items.failed": "Mislykkedes: {{items}}",
+  "migration.report.worktrees": "Agent Manager-worktrees, hvis sessioner ikke blev flyttet (filerne bliver):",
+  "migration.report.worktree": "{{name}} ({{path}}), sessioner ikke flyttet: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

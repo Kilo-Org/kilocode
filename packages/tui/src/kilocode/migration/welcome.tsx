@@ -326,22 +326,23 @@ function options(
 ): Option[] {
   if (phase.step === "sessions") {
     const since = (days: number) => ({ kind: "since", since: new Date(Date.now() - days * DAY).toISOString() }) as const
+    const none = { sessions: phase.inventory.sessions.count, worktrees: phase.inventory.agentManager?.worktrees ?? 0 }
     return [
       {
         label: MigrationCopy.text("cli.migrate.ask.sessions.all", { count: phase.inventory.sessions.count }),
-        run: () => flow.answer({ sessions: { kind: "all" } }),
+        run: () => flow.answer({ sessions: { kind: "all" }, left: { sessions: 0, worktrees: 0 } }),
       },
       {
         label: MigrationCopy.text("cli.migrate.ask.sessions.twoWeeks", { count: phase.counts.twoWeeks }),
-        run: () => flow.answer({ sessions: since(14) }),
+        run: () => flow.answer({ sessions: since(14), left: phase.left.twoWeeks }),
       },
       {
         label: MigrationCopy.text("cli.migrate.ask.sessions.month", { count: phase.counts.month }),
-        run: () => flow.answer({ sessions: since(30) }),
+        run: () => flow.answer({ sessions: since(30), left: phase.left.month }),
       },
       {
         label: MigrationCopy.text("cli.migrate.ask.sessions.none"),
-        run: () => flow.answer({ sessions: { kind: "none" } }),
+        run: () => flow.answer({ sessions: { kind: "none" }, left: none }),
       },
     ]
   }
@@ -358,10 +359,12 @@ function options(
 
 /** The warnings of the ready question, as on every welcome screen. */
 export function warnings(answers: MigrationFlow.Answers) {
+  const left = answers.left ?? { sessions: 0, worktrees: 0 }
   return [
-    ...(answers.sessions && answers.sessions.kind !== "all"
+    ...(left.sessions > 0
       ? [MigrationCopy.text(answers.backup ? "migration.warning.leftInBackup" : "migration.warning.leftLost")]
       : []),
+    ...(left.worktrees > 0 ? [MigrationCopy.text("migration.warning.worktrees", { count: left.worktrees })] : []),
     ...(answers.backup ? [] : [MigrationCopy.text("migration.warning.noBackup")]),
     MigrationCopy.text("migration.warning.update"),
     MigrationCopy.text("migration.warning.clients"),
@@ -427,6 +430,15 @@ export function reportLines(report: KiloMigrationRpc.Report) {
         `  ${MigrationCopy.text("migration.report.skipped", { session: skipped.title ?? skipped.sessionID, reason: skipped.reason })}`,
     ),
     ...items,
+    ...(report.worktrees?.length ? [MigrationCopy.text("migration.report.worktrees")] : []),
+    ...(report.worktrees ?? []).map(
+      (worktree) =>
+        `  ${MigrationCopy.text("migration.report.worktree", {
+          name: worktree.branch ?? path.basename(worktree.path),
+          path: worktree.path,
+          count: worktree.sessions,
+        })}`,
+    ),
     backup?.state === "passed"
       ? MigrationCopy.text("migration.report.backup", {
           path: backup.path,

@@ -247,7 +247,8 @@ export const dict = {
   "migration.warning.update":
     "다른 Kilo 앱을 업데이트하세요. 이전이 시작되면 이 컴퓨터에서 Kilo v1 앱이 더 이상 작동하지 않습니다.",
   "migration.warning.leftInBackup": "가져오지 않는 세션은 백업에만 남습니다.",
-  "migration.warning.leftLost": "백업이 없으면 가져오지 않는 세션은 사라집니다.",
+  "migration.warning.leftLost": "백업이 없으면 가져오지 않는 세션은 복구하지 못할 수 있습니다.",
+  "migration.warning.worktrees": "가져오지 않는 세션의 대화를 잃는 Agent Manager worktree: {{count}}. 파일은 그대로 남습니다.",
   "migration.warning.noBackup": "백업이 없으면 Kilo v1로 돌아갈 수 없습니다.",
   "migration.restore.backup": "Kilo v1로 돌아가려면 {{readme}} 또는 {{url}}의 단계를 따르세요.",
   "migration.restore.web": "Kilo v1로 돌아가려면 {{url}}의 단계를 따르세요.",
@@ -267,6 +268,8 @@ export const dict = {
   "migration.items.dropped": "옮기지 않고 그대로 둠: {{items}}",
   "migration.items.excluded": "제외됨: {{items}}",
   "migration.items.failed": "실패: {{items}}",
+  "migration.report.worktrees": "세션이 이전되지 않은 Agent Manager worktree(파일은 남음):",
+  "migration.report.worktree": "{{name}} ({{path}}), 이전되지 않은 세션: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

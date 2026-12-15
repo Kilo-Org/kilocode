@@ -12,8 +12,13 @@ type Status = KiloMigrationRpc.Status
 
 export type Step = "sessions" | "backup" | "ready"
 
+/** What a session choice leaves behind: sessions, and Agent Manager worktrees that lose a conversation. */
+export type Left = { readonly sessions: number; readonly worktrees: number }
+
 export type Answers = {
   readonly sessions?: KiloMigrationRpc.SessionChoice
+  /** Set with `sessions`. */
+  readonly left?: Left
   readonly backup?: boolean
 }
 
@@ -24,7 +29,9 @@ export type Phase =
       readonly kind: "ask"
       readonly step: Step
       readonly inventory: KiloMigrationRpc.Inventory
+      /** The sessions of the last 2 weeks and 30 days, and what each window leaves behind. */
       readonly counts: { readonly twoWeeks: number; readonly month: number }
+      readonly left: { readonly twoWeeks: Left; readonly month: Left }
       readonly answers: Answers
     }
   | { readonly kind: "running"; readonly status: Status }
@@ -88,13 +95,21 @@ export function create(options: Options) {
   }
 
   async function ask() {
-    const window = (days: number) =>
-      options.api
-        .inspect({ since: new Date(now() - days * DAY).toISOString() })
-        .then((found) => found.selected?.count ?? 0)
+    const window = (days: number) => options.api.inspect({ since: new Date(now() - days * DAY).toISOString() })
     const [inventory, twoWeeks, month] = await Promise.all([options.api.inspect({}), window(14), window(30)])
     if (abort.signal.aborted || inventory.state !== "pending") return
-    setPhase({ kind: "ask", step: "sessions", inventory, counts: { twoWeeks, month }, answers: {} })
+    const left = (found: KiloMigrationRpc.Inventory): Left => ({
+      sessions: inventory.sessions.count - (found.selected?.count ?? 0),
+      worktrees: found.agentManager?.outside ?? 0,
+    })
+    setPhase({
+      kind: "ask",
+      step: "sessions",
+      inventory,
+      counts: { twoWeeks: twoWeeks.selected?.count ?? 0, month: month.selected?.count ?? 0 },
+      left: { twoWeeks: left(twoWeeks), month: left(month) },
+      answers: {},
+    })
   }
 
   async function poll() {
@@ -130,7 +145,7 @@ export function create(options: Options) {
     const current = phase()
     if (current.kind !== "ask" || current.step === "sessions") return
     const step: Step = current.step === "ready" ? "backup" : "sessions"
-    const answers = step === "backup" ? { sessions: current.answers.sessions } : {}
+    const answers = step === "backup" ? { sessions: current.answers.sessions, left: current.answers.left } : {}
     batch(() => {
       setError(undefined)
       setPhase({ ...current, step, answers })

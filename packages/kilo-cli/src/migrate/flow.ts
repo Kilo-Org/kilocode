@@ -147,13 +147,25 @@ export async function migrate(api: Api, flags: Flags, io: Io, options: Options =
         true,
       ))
     if (backup === undefined) return cancelled(io)
-    warnings({ sessions, backup }, io)
+    warnings({ sessions, backup }, await behind(inventory, sessions), io)
     if (!flags.yes) {
       const ready = await io.ask?.confirm(MigrateCopy.text("cli.migrate.ask.ready"), false)
       if (ready === undefined) return cancelled(io)
       if (!ready) return notReady(io, 0)
     }
     return start({ sessions, backup })
+  }
+
+  /** What the session choice leaves behind: sessions, and Agent Manager worktrees that lose a conversation. */
+  async function behind(inventory: KiloMigrationRpc.Inventory, choice: KiloMigrationRpc.SessionChoice) {
+    if (choice.kind === "all") return { sessions: 0, worktrees: 0 }
+    if (choice.kind === "none")
+      return { sessions: inventory.sessions.count, worktrees: inventory.agentManager?.worktrees ?? 0 }
+    const window = await patient(() => api.inspect({ since: choice.since }))
+    return {
+      sessions: inventory.sessions.count - (window.selected?.count ?? 0),
+      worktrees: window.agentManager?.outside ?? 0,
+    }
   }
 
   async function askSessions(inventory: KiloMigrationRpc.Inventory) {
@@ -308,9 +320,10 @@ function describe(inventory: KiloMigrationRpc.Inventory, io: Io) {
   for (const [key, items] of groups) if (items.length > 0) io.out(MigrateCopy.text(key, { items: items.join(", ") }))
 }
 
-function warnings(choices: KiloMigrationRpc.Choices, io: Io) {
-  if (choices.sessions.kind !== "all")
+function warnings(choices: KiloMigrationRpc.Choices, left: { sessions: number; worktrees: number }, io: Io) {
+  if (left.sessions > 0)
     io.warn(MigrateCopy.text(choices.backup ? "migration.warning.leftInBackup" : "migration.warning.leftLost"))
+  if (left.worktrees > 0) io.warn(MigrateCopy.text("migration.warning.worktrees", { count: left.worktrees }))
   if (!choices.backup) io.warn(MigrateCopy.text("migration.warning.noBackup"))
   io.warn(MigrateCopy.text("migration.warning.update"))
   io.warn(MigrateCopy.text("migration.warning.clients"))
@@ -386,6 +399,15 @@ export function printReport(report: KiloMigrationRpc.Report, io: Io) {
       .map((item) => (result === "failed" && item.detail ? `${item.id} (${item.detail})` : item.id))
     if (items.length > 0) io.out(MigrateCopy.text(key, { items: items.join(", ") }))
   }
+  if (report.worktrees?.length) io.out(MigrateCopy.text("migration.report.worktrees"))
+  for (const worktree of report.worktrees ?? [])
+    io.out(
+      `  ${MigrateCopy.text("migration.report.worktree", {
+        name: worktree.branch ?? path.basename(worktree.path),
+        path: worktree.path,
+        count: worktree.sessions,
+      })}`,
+    )
   const backup = report.backup
   if (backup?.state !== "passed") return io.out(MigrateCopy.text("migration.report.noBackup"))
   io.out(MigrateCopy.text("migration.report.backup", { path: backup.path, size: MigrateCopy.size(backup.bytes ?? 0) }))

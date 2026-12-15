@@ -256,7 +256,10 @@ export const dict = {
   "migration.warning.update":
     "Actualiza tus otras aplicaciones de Kilo: en cuanto empiece la migración, las aplicaciones de Kilo v1 dejarán de funcionar en este dispositivo.",
   "migration.warning.leftInBackup": "Las sesiones que no traslades solo se conservarán en la copia de seguridad.",
-  "migration.warning.leftLost": "Sin copia de seguridad, las sesiones que no traslades se perderán.",
+  "migration.warning.leftLost":
+    "Sin copia de seguridad, puede que no se puedan recuperar las sesiones que no traslades.",
+  "migration.warning.worktrees":
+    "Worktrees del Agent Manager que pierden la conversación de una sesión que no trasladas: {{count}}. Sus archivos se quedan.",
   "migration.warning.noBackup": "Sin copia de seguridad, no podrás volver a Kilo v1.",
   "migration.restore.backup": "Para volver a Kilo v1, sigue los pasos de {{readme}} o de {{url}}.",
   "migration.restore.web": "Para volver a Kilo v1, sigue los pasos de {{url}}.",
@@ -277,6 +280,9 @@ export const dict = {
   "migration.items.dropped": "No trasladados, se quedan donde están: {{items}}",
   "migration.items.excluded": "Excluidos: {{items}}",
   "migration.items.failed": "Con errores: {{items}}",
+  "migration.report.worktrees":
+    "Worktrees del Agent Manager cuyas sesiones no se trasladaron (sus archivos se quedan):",
+  "migration.report.worktree": "{{name}} ({{path}}), sesiones no trasladadas: {{count}}",
 
   // `kilo migrate`
   "cli.migrate.description":

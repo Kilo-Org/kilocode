@@ -5,6 +5,7 @@
 // bulk used all the memory of a test machine.
 export * as MigrationInventory from "./inventory"
 
+import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
 import { lstat, readdir, statfs } from "node:fs/promises"
 import path from "node:path"
 import { changed, openReadonly } from "../sqlite-readonly"
@@ -213,6 +214,13 @@ export function window(sessions: readonly Session[], since: number) {
         stack.push(child.id)
       }
   return sessions.filter((session) => picked.has(session.id))
+}
+
+/** The ids of the sessions `choice` picks. A window brings the whole tree of each session in it (`window`). */
+export function chosen(sessions: readonly Session[], choice: KiloMigrationRpc.SessionChoice) {
+  if (choice.kind === "none") return new Set<string>()
+  if (choice.kind === "all") return new Set(sessions.map((session) => session.id))
+  return new Set(window(sessions, Date.parse(choice.since)).map((session) => session.id))
 }
 
 /** Files and bytes under `target` (a file or a folder), without following symbolic links. Missing counts as empty. */
