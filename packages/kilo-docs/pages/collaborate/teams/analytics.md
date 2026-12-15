@@ -108,7 +108,7 @@ To set the project identifier to `my-project`, create a `.kilo/config.json` file
 
 ### Compute usage
 
-The dashboard shows Cloud Agent container usage separately from model inference. Teams and Enterprise organizations pay no [hourly compute fee](https://kilo.ai/pricing#cloud-compute-pricing) for this usage. Model inference costs still count toward [spend alerts](/docs/collaborate/teams/billing#spend-alerts).
+The dashboard shows Cloud Agent container usage separately from model inference. Teams and Enterprise organizations with a paid subscription pay no [hourly compute fee](https://kilo.ai/pricing#cloud-compute-pricing) for this usage; organizations on a free trial pay the hourly rate. Model inference costs still count toward [spend alerts](/docs/collaborate/teams/billing#spend-alerts).
 
 ## Understanding the Data
 

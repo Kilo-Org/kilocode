@@ -13,7 +13,7 @@ Kilo Code seats purchases of Teams or Enterprise are separate from Kilo credits.
 
 No Kilo credits are included with a Teams or Enterprise purchase.
 
-Teams and Enterprise organizations pay no [hourly compute fee](https://kilo.ai/pricing#cloud-compute-pricing) for Cloud Agents or Code Review. Model inference is billed separately. If a member runs either product under their personal account, individual compute pricing applies starting January 5, 2027.
+Teams and Enterprise organizations with a paid subscription pay no [hourly compute fee](https://kilo.ai/pricing#cloud-compute-pricing) for Cloud Agents or Code Review. Organizations on a free trial pay the hourly rate. Model inference is billed separately. If a member runs either product under their personal account, individual compute pricing applies as billing rolls out across individual accounts and organization trials in January 2027.
 
 $1 of purchased credits funds $1 of usage. A payment-processing fee, when one is charged, is billed separately and does not increase the organization's credit balance.
 

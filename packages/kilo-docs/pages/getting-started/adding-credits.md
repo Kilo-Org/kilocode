@@ -60,7 +60,7 @@ At Kilo Code, we believe in complete pricing transparency:
 - $1 of purchased credits funds $1 of usage.
 - A 5% payment-processing fee applies when you purchase credits. This fee is charged separately and does not increase your credit balance.
 
-Starting January 5, 2027, individual accounts pay for Cloud Agents and Code Review compute at an hourly rate, separate from model inference. Teams and Enterprise organizations pay no hourly compute fee for either product. See [cloud compute pricing](https://kilo.ai/pricing#cloud-compute-pricing) for rates and [Kilo Code pricing](https://kilo.ai/pricing) for other charges.
+Hourly compute billing for Cloud Agents and Code Review rolls out across individual accounts and organization trials in January 2027, separate from model inference. Teams and Enterprise organizations with a paid subscription pay no hourly compute fee for either product; organizations on a free trial pay the hourly rate. See [cloud compute pricing](https://kilo.ai/pricing#cloud-compute-pricing) for rates and [Kilo Code pricing](https://kilo.ai/pricing) for other charges.
 
 ## Credit expiration and spending order
 

@@ -50,7 +50,7 @@ Some free models may be rate limited by the upstream provider. If you hit a rate
 
 ### Cloud Tasks
 
-Select a model labeled "(free)" when configuring a cloud task to avoid inference charges. Starting January 5, 2027, individual accounts still pay for [cloud compute](https://kilo.ai/pricing#cloud-compute-pricing) when running Cloud Agents or Code Review with a free model. Teams and Enterprise organizations pay no hourly compute fee for either product.
+Select a model labeled "(free)" when configuring a cloud task to avoid inference charges. As compute billing rolls out across individual accounts and organization trials in January 2027, those accounts and trials still pay for [cloud compute](https://kilo.ai/pricing#cloud-compute-pricing) when running Cloud Agents or Code Review with a free model. Teams and Enterprise organizations with a paid subscription pay no hourly compute fee for either product.
 
 {% callout type="tip" %}
 Available free models change over time as Kilo partners with different inference providers. Subscribe to our blog or join our [Discord](https://kilo.ai/discord) for updates.

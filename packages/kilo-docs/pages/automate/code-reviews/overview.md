@@ -32,7 +32,7 @@ Before enabling Code Reviews:
 
 ## Cost
 
-Starting January 5, 2027, individual accounts pay an [hourly compute rate](https://kilo.ai/pricing#cloud-compute-pricing) for the time Code Review runs. Teams and Enterprise organizations pay no hourly compute fee for reviews. Model inference is separate on all plans and depends on the model you select.
+Hourly compute billing rolls out across individual accounts and organization trials in January 2027. Once it reaches your account, you pay an [hourly compute rate](https://kilo.ai/pricing#cloud-compute-pricing) for the time a cloud Code Review runs. Teams and Enterprise organizations with a paid subscription pay no hourly compute fee for reviews; organizations on a free trial pay the hourly rate. Model inference is separate on all plans and depends on the model you select.
 
 Share feedback in the Code Reviews channel on [Kilo Discord](https://discord.gg/hZnd57qN).
 
