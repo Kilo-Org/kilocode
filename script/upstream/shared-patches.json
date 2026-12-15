@@ -1,8 +1,8 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 210,
-    "markedLines": 5372,
+    "files": 211,
+    "markedLines": 5376,
     "unmarkedLines": 1068,
     "deletedFiles": 0
   },
@@ -773,6 +773,10 @@
     "packages/server/src/location.ts": {
       "rung": 4,
       "seam": "The pending permission and form list endpoints return an empty list for an existing, unloaded location without booting it. Only the server middleware sees both the endpoint and the location cache. Upstream now handles asynchronous plugin activation natively."
+    },
+    "packages/tui/test/session-find.test.tsx": {
+      "rung": 4,
+      "seam": "Test synchronization only: stream code using OpenTUI's bundled TypeScript grammar instead of downloading a Bash parser, and use the existing highlighted-frame helper to wait for both painted matches. The test owns the streamed fixture and renderer predicate, so no plugin or host hook reaches them. The search assertions and timeouts are unchanged."
     },
     "packages/tui/test/session-panel.test.tsx": {
       "rung": 4,
