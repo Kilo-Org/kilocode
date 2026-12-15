@@ -427,6 +427,7 @@ export const dict = {
   "agentManager.documents.title": "Dokumenter",
   "agentManager.documents.scratchpad": "Fælles notesblok",
   "agentManager.documents.scratchpadEmpty": "Der er ingen filer i notesblokken endnu.",
+  "agentManager.documents.keepOpen": "Dobbeltklik for at holde den åben",
   "agentManager.documents.toggle": "Slå dokumentpanelet til/fra",
   "agentManager.documents.tabs": "Åbnede dokumenter",
   "agentManager.documents.empty": "Åbn en fil fra chatten eller diff for at få vist en forhåndsvisning her.",

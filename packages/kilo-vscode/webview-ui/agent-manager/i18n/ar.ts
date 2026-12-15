@@ -422,6 +422,7 @@ export const dict = {
   "agentManager.documents.title": "المستندات",
   "agentManager.documents.scratchpad": "المفكرة المشتركة",
   "agentManager.documents.scratchpadEmpty": "لا توجد ملفات في المفكرة بعد.",
+  "agentManager.documents.keepOpen": "انقر نقرًا مزدوجًا لإبقائه مفتوحًا",
   "agentManager.documents.toggle": "إظهار/إخفاء لوحة المستندات",
   "agentManager.documents.tabs": "المستندات المفتوحة",
   "agentManager.documents.empty": "افتح ملفًا من الدردشة أو diff لمعاينته هنا.",

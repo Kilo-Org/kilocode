@@ -435,6 +435,7 @@ export const dict = {
   "agentManager.documents.title": "Dokumente",
   "agentManager.documents.scratchpad": "Gemeinsamer Notizblock",
   "agentManager.documents.scratchpadEmpty": "Der Notizblock enthält noch keine Dateien.",
+  "agentManager.documents.keepOpen": "Doppelklicken, um geöffnet zu lassen",
   "agentManager.documents.toggle": "Dokumentenbereich ein-/ausblenden",
   "agentManager.documents.tabs": "Geöffnete Dokumente",
   "agentManager.documents.empty": "Öffnen Sie eine Datei im Chat oder im Diff, um sie hier in der Vorschau anzuzeigen.",
