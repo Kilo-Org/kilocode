@@ -1008,12 +1008,23 @@ class SessionUi(
                 add(toolbar, BorderLayout.CENTER)
                 isVisible = toolbar.isVisible
             }
+            val row = if (manager?.hostedInEditorTab == true) {
+                slot.align(
+                    HAlign.CENTER,
+                    VAlign.FIT,
+                    maxW = { SessionUiStyle.SessionLayout.readableWidth(slot, style.transcriptFont) },
+                )
+            } else {
+                slot
+            }
+            row.isVisible = toolbar.isVisible
             toolbar.onVisibilityChange = {
                 slot.isVisible = toolbar.isVisible
-                slot.revalidate()
-                slot.repaint()
+                row.isVisible = toolbar.isVisible
+                row.revalidate()
+                row.repaint()
             }
-            root.content.add(slot, BorderLayout.SOUTH)
+            root.content.add(row, BorderLayout.SOUTH)
         }
         add(root, BorderLayout.CENTER)
     }

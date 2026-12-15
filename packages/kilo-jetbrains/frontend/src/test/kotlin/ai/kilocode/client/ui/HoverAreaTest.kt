@@ -121,6 +121,23 @@ class HoverAreaTest : BasePlatformTestCase() {
         assertEquals(1, hits)
     }
 
+    fun `test a dynamically added child inherits hover and click behavior`() {
+        var hits = 0
+        val content = JPanel()
+        val area = edt { HoverArea(content).also { it.action = { hits++ } } }
+        val label = JBLabel("late")
+
+        edt {
+            content.add(label)
+            click(label)
+        }
+
+        assertEquals(1, hits)
+        assertEquals(Cursor.HAND_CURSOR, edt { label.cursor.type })
+        edt { area.tooltip("Open") }
+        assertEquals("Open", edt { label.toolTipText })
+    }
+
     fun `test a click without an action does nothing`() {
         val area = edt { HoverArea(JBLabel("3")) }
 

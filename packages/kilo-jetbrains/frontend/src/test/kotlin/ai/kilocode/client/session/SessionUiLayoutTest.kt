@@ -18,6 +18,7 @@ import ai.kilocode.client.vfs.KiloVirtualFile
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -179,6 +180,7 @@ class SessionUiLayoutTest : SessionUiTestBase() {
             override fun showHistory(back: (() -> Unit)?) {}
             override fun openSession(ref: SessionRef) {}
             override val readonly: Boolean get() = true
+            override val hostedInEditorTab: Boolean get() = true
         }
         rpc.history.addAll(history(1))
         ui = newUi(id = "ses_test", manager = owner)
@@ -193,6 +195,7 @@ class SessionUiLayoutTest : SessionUiTestBase() {
             override fun showHistory(back: (() -> Unit)?) {}
             override fun openSession(ref: SessionRef) {}
             override val readonly: Boolean get() = true
+            override val hostedInEditorTab: Boolean get() = true
         }
         rpc.history.addAll(history(1))
         ui = newUi(id = "ses_test", manager = owner)
@@ -218,7 +221,9 @@ class SessionUiLayoutTest : SessionUiTestBase() {
         layoutAll(ui)
 
         assertTrue(toolbar.isVisible)
-        assertTrue(SwingUtilities.isDescendingFrom(toolbar, find<SessionRootPanel>(ui)))
+        val root = find<SessionRootPanel>(ui)
+        assertTrue(SwingUtilities.isDescendingFrom(toolbar, root))
+        assertTrue((root.content.layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH) is Align)
         val content = containers(toolbar.popupContent())
         assertTrue(content.filterIsInstance<JBList<*>>().single().model.getElementAt(0).let { (it as ActiveItem).cells }.isEmpty())
         assertEquals(
