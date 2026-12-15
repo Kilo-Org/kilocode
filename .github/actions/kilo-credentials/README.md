@@ -35,7 +35,7 @@ wraps it) instead of reading `KILOCODE_MAINTAINER_APP_KEY`. No workflow reads th
 and none reads the GitHub secret `KILO_MAINTAINER_APP_SECRET` any more.
 **Release commit check.** The `release-commit` job of `publish.yml` writes the version commit with
 third-party code (`bun install`, `changeset version`) and holds no secret and no OIDC permission.
-`release-push` pushes a commit with an app token that may bypass the `main` ruleset, so
+`release-push` pushes a commit with a dedicated `kilo-release-committer` app token (`ci-kilocode-release-push`, environment `release-commit-push`) that may bypass the `main` ruleset, so
 `script/kilocode/release-check.ts` compares the full trees of the dispatch commit and the bundled
 commit with git and accepts only these changes:
 

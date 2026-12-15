@@ -17,6 +17,10 @@ inputs:
     description: "Workflows permission for the token (read or write)"
     required: false
     default: ""
+  app-slug:
+    description: "GitHub App slug for git user configuration"
+    required: false
+    default: "kilo-maintainer"
   # kilocode_change end
 outputs:
   token:
@@ -24,7 +28,7 @@ outputs:
     value: ${{ steps.apptoken.outputs.token }}
   app-slug:
     description: "GitHub App slug"
-    value: "kilo-maintainer" # kilocode_change
+    value: ${{ inputs['app-slug'] }} # kilocode_change
 runs:
   using: "composite"
   steps:
@@ -82,7 +86,7 @@ runs:
     - name: Configure git user
       # kilocode_change start
       env:
-        APP_SLUG: kilo-maintainer
+        APP_SLUG: ${{ inputs['app-slug'] }}
       run: |
         git config --global user.name "${APP_SLUG}[bot]"
         git config --global user.email "${APP_SLUG}[bot]@users.noreply.github.com"
