@@ -93,8 +93,7 @@ export const ModelSelectorBase: Component<ModelSelectorBaseProps> = (props) => {
   const activeModel = createMemo(() => {
     // Resolving a draft's default model can itself scan the catalog.
     const value = props.value
-    if (!value) return
-    const model = props.models?.find((m) => m.providerID === value.providerID && m.id === value.modelID)
+    const model = value && props.models?.find((m) => m.providerID === value.providerID && m.id === value.modelID)
     return model ? toPickerModels([model], props.providers, props.gateway)[0] : undefined
   })
 
