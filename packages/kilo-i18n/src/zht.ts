@@ -320,5 +320,4 @@ export const dict = {
   "tui.migration.error.lost": "無法連線到 Kilo 伺服器。請再試一次。",
   "tui.migration.hint": "↑↓ 選擇 · enter 確認 · esc 返回 · ctrl+c 結束",
   "tui.migration.hint.continue": "enter 繼續 · ctrl+c 結束",
-  "cli.import.v1.moved": "kilo import v1 已不再提供。若要將這台電腦上的 Kilo v1 資料遷移到 Kilo v2，請執行 {{command}}。",
 }

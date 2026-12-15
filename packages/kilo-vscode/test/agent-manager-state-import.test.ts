@@ -53,17 +53,6 @@ describe("Agent Manager state shared with Kilo v1", () => {
     expect(fs.existsSync(path.join(root, ".kilo2"))).toBe(false)
   })
 
-  it("adds no session again after an import, because the v1 sessions are already in the shared state", async () => {
-    fs.writeFileSync(
-      file,
-      JSON.stringify({ worktrees: {}, sessions: { "ses-v1": { worktreeId: null, createdAt: "2026-11-10T00:00:00Z" } } }),
-    )
-    const state = new WorktreeStateManager(root, () => undefined)
-    await state.load()
-    expect(await state.importLegacySessions(Date.parse("2026-11-05T00:00:00Z"), async () => true)).toBe(0)
-    expect(state.getSessions().map((session) => session.id)).toEqual(["ses-v1"])
-  })
-
   it("reports a missing state when the file does not exist", async () => {
     const state = new WorktreeStateManager(root, () => undefined)
     expect((await state.load()).status).toBe("missing")

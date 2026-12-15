@@ -348,5 +348,4 @@ export const dict = {
   "tui.migration.error.lost": "Не удалось связаться с сервером Kilo. Повторите попытку.",
   "tui.migration.hint": "↑↓ выбрать · enter подтвердить · esc назад · ctrl+c выйти",
   "tui.migration.hint.continue": "enter продолжить · ctrl+c выйти",
-  "cli.import.v1.moved": "Команды kilo import v1 больше нет. Чтобы перенести данные Kilo v1 с этого компьютера в Kilo v2, выполните {{command}}.",
 }

@@ -334,5 +334,4 @@ export const dict = {
   "tui.migration.error.lost": "Kilo 서버에 연결할 수 없습니다. 다시 시도하세요.",
   "tui.migration.hint": "↑↓ 선택 · enter 확인 · esc 뒤로 · ctrl+c 종료",
   "tui.migration.hint.continue": "enter 계속 · ctrl+c 종료",
-  "cli.import.v1.moved": "kilo import v1 명령은 더 이상 없습니다. 이 컴퓨터의 Kilo v1 데이터를 Kilo v2로 이전하려면 {{command}}을(를) 실행하세요.",
 }

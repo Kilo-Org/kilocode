@@ -21,7 +21,6 @@ import { KiloCliConfig } from "./cli-config"
 import { Npm } from "@opencode/util/npm"
 import { EffectFlock } from "@opencode/util/effect-flock"
 import { AutoCommand } from "./auto/auto"
-import { ImportCommand } from "./import/import"
 import { MigrateCommand } from "./migrate/migrate"
 import { SyncCommand } from "./sync/sync"
 import { RemoteCommand } from "./remote/remote"
@@ -56,7 +55,6 @@ const KiloCommands = {
     // Kilo: the browser bridge hub, its native messaging host install, and the Chromium the bundled Playwright
     // backend drives.
     browser: KiloBrowserCommands,
-    import: ImportCommand,
     // Kilo: the move of a Kilo v1 install to Kilo v2, through the migration RPC.
     migrate: MigrateCommand,
     sync: SyncCommand,
@@ -141,10 +139,6 @@ const Handlers = Runtime.handlers(KiloCommands, {
     disable: () => import("./sync/disable"),
     status: () => import("./sync/status"),
     flush: () => import("./sync/flush"),
-  },
-  // Kilo: manual import of an earlier Kilo installation.
-  import: {
-    v1: () => import("./import/v1"),
   },
   // Kilo: the move to Kilo v2.
   migrate: () => import("./migrate/run"),

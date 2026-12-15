@@ -341,5 +341,4 @@ export const dict = {
   "tui.migration.error.lost": "Kilo サーバーに接続できませんでした。もう一度お試しください。",
   "tui.migration.hint": "↑↓ 選択 · enter 確定 · esc 戻る · ctrl+c 終了",
   "tui.migration.hint.continue": "enter 続行 · ctrl+c 終了",
-  "cli.import.v1.moved": "kilo import v1 は廃止されました。このマシンの Kilo v1 データを Kilo v2 に移行するには、{{command}} を実行してください。",
 }

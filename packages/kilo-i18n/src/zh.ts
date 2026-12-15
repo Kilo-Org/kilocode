@@ -321,5 +321,4 @@ export const dict = {
   "tui.migration.error.lost": "无法连接到 Kilo 服务器。请重试。",
   "tui.migration.hint": "↑↓ 选择 · enter 确认 · esc 返回 · ctrl+c 退出",
   "tui.migration.hint.continue": "enter 继续 · ctrl+c 退出",
-  "cli.import.v1.moved": "kilo import v1 已不再提供。要将此计算机上的 Kilo v1 数据迁移到 Kilo v2，请运行 {{command}}。",
 }

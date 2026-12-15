@@ -4,7 +4,6 @@ import { fixture } from "@kilocode/gateway-core/testing"
 import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { MigrateCopy } from "../src/migrate/copy"
 
 const entry = path.join(import.meta.dir, "../src/index.ts")
 
@@ -215,36 +214,6 @@ test("KILO_DB names the store and refuses a Kilo v1 store; earlier build files s
     expect(stderr).toContain("is a Kilo v1 session store")
     expect(await Bun.file(v1).bytes()).toEqual(before)
     expect((await readdir(root)).filter((name) => name.startsWith("v1.db"))).toEqual(["v1.db"])
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}, 60_000)
-
-// `import v1` no longer imports: it only points to `kilo migrate`, which moves the store through the server. VS Code's
-// startup offer still runs it with its old flags until Plan step 13, so those parse and get the same message.
-test("import v1 refuses and points to kilo migrate, and the v1 store stays byte for byte", async () => {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-app-dirs-import-")))
-  try {
-    const data = path.join(root, ".local/share/kilo")
-    await mkdir(data, { recursive: true })
-    const store = path.join(data, "kilo.db")
-    const db = new Database(store)
-    for (const table of ["session", "message", "part", "project", "kilo_board"]) db.run(`CREATE TABLE ${table} (id TEXT)`)
-    db.close()
-    const before = await Bun.file(store).bytes()
-    const env = environment(root, { KILO_DISABLE_CHANNEL_DB: "1" })
-    await mkdir(env.TMPDIR, { recursive: true })
-    const child = Bun.spawn([process.execPath, entry, "import", "v1", "--since", "14d", "--config"], {
-      cwd: path.dirname(import.meta.dir),
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
-    expect(code).toBe(1)
-    expect(stderr).toContain(MigrateCopy.text("cli.import.v1.moved", { command: "kilo migrate" }))
-    expect(await Bun.file(store).bytes()).toEqual(before)
-    expect((await readdir(data)).filter((name) => name.startsWith("kilo"))).toEqual(["kilo.db"])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

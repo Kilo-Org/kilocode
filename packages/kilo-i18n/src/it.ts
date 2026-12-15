@@ -347,5 +347,4 @@ export const dict = {
   "tui.migration.error.lost": "Impossibile raggiungere il server Kilo. Riprova.",
   "tui.migration.hint": "↑↓ scegli · enter conferma · esc indietro · ctrl+c esci",
   "tui.migration.hint.continue": "enter continua · ctrl+c esci",
-  "cli.import.v1.moved": "kilo import v1 non esiste più. Per trasferire i dati di Kilo v1 di questo dispositivo a Kilo v2, esegui {{command}}.",
 }

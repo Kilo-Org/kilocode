@@ -343,5 +343,4 @@ export const dict = {
   "tui.migration.error.lost": "Kilo sunucusuna ulaşılamadı. Yeniden deneyin.",
   "tui.migration.hint": "↑↓ seç · enter onayla · esc geri · ctrl+c çık",
   "tui.migration.hint.continue": "enter devam et · ctrl+c çık",
-  "cli.import.v1.moved": "kilo import v1 artık yok. Bu makinedeki Kilo v1 verilerini Kilo v2'ye taşımak için {{command}} komutunu çalıştırın.",
 }

@@ -335,5 +335,4 @@ export const dict = {
   "tui.migration.error.lost": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Kilo ได้ โปรดลองอีกครั้ง",
   "tui.migration.hint": "↑↓ เลือก · enter ยืนยัน · esc ย้อนกลับ · ctrl+c ออก",
   "tui.migration.hint.continue": "enter ดำเนินการต่อ · ctrl+c ออก",
-  "cli.import.v1.moved": "ไม่มีคำสั่ง kilo import v1 แล้ว หากต้องการย้ายข้อมูล Kilo v1 ของเครื่องนี้ไปยัง Kilo v2 ให้เรียกใช้ {{command}}",
 }

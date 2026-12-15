@@ -294,8 +294,8 @@ the server could. Code: `packages/kilo-cli/src/migrate/` (`flow.ts` is the flow 
   (`src/import/`, `importV1`/`mergeV1` in `database.ts`, the conversion in `v1-store.ts`, `v1-migration.ts`), was
   removed. What it did now runs on the server: the window rule in `MigrationInventory.window`, the Kilo steps in the
   engine (step 9), the store guards in `v1-store.ts` (only `inspect` and `holdsV2Store`, with the three tables Kilo v1
-  really creates). `kilo import v1` stays as a hidden command that refuses and points to `kilo migrate`, because VS
-  Code's startup offer (`packages/kilo-vscode/src/import-v1.ts`) still runs it; step 13 removes both.
+  really creates). Step 11 kept `kilo import v1` as a hidden command that only refused and pointed to `kilo migrate`,
+  because VS Code's startup offer still ran it; step 13 removed both, with VS Code's Agent Manager session import.
 - Tests: `packages/kilo-cli/test/migrate.test.ts` (the flow against a scripted server: every branch, retries through
   the restart, refusals) and `migrate-cli.test.ts` (the real command on throwaway machines: a move with `--yes`, the
   refusals without a terminal with the v1 files byte for byte, a failed backup resumed with `--yes`, no v1 data).

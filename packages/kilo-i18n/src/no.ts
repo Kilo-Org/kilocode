@@ -343,5 +343,4 @@ export const dict = {
   "tui.migration.error.lost": "Fikk ikke kontakt med Kilo-serveren. Prøv på nytt.",
   "tui.migration.hint": "↑↓ velg · enter bekreft · esc tilbake · ctrl+c avslutt",
   "tui.migration.hint.continue": "enter fortsett · ctrl+c avslutt",
-  "cli.import.v1.moved": "kilo import v1 finnes ikke lenger. Kjør {{command}} for å flytte Kilo v1-dataene på denne maskinen til Kilo v2.",
 }

@@ -334,5 +334,4 @@ export const dict = {
   "tui.migration.error.lost": "تعذّر الوصول إلى خادم Kilo. أعد المحاولة.",
   "tui.migration.hint": "↑↓ اختيار · enter تأكيد · esc رجوع · ctrl+c إنهاء",
   "tui.migration.hint.continue": "enter متابعة · ctrl+c إنهاء",
-  "cli.import.v1.moved": "لم يعد الأمر kilo import v1 موجودًا. لنقل بيانات Kilo v1 على هذا الجهاز إلى Kilo v2، شغّل {{command}}.",
 }

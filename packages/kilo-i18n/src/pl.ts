@@ -350,5 +350,4 @@ export const dict = {
   "tui.migration.error.lost": "Nie można połączyć się z serwerem Kilo. Spróbuj ponownie.",
   "tui.migration.hint": "↑↓ wybierz · enter potwierdź · esc wstecz · ctrl+c zakończ",
   "tui.migration.hint.continue": "enter kontynuuj · ctrl+c zakończ",
-  "cli.import.v1.moved": "Polecenie kilo import v1 już nie istnieje. Aby przenieść dane Kilo v1 z tego komputera do Kilo v2, uruchom {{command}}.",
 }

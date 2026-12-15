@@ -352,5 +352,4 @@ export const dict = {
   "tui.migration.error.lost": "Der Kilo-Server ist nicht erreichbar. Versuchen Sie es erneut.",
   "tui.migration.hint": "↑↓ auswählen · enter bestätigen · esc zurück · ctrl+c beenden",
   "tui.migration.hint.continue": "enter weiter · ctrl+c beenden",
-  "cli.import.v1.moved": "kilo import v1 gibt es nicht mehr. Um die Daten von Kilo v1 auf diesem Gerät auf Kilo v2 zu übertragen, führen Sie {{command}} aus.",
 }
