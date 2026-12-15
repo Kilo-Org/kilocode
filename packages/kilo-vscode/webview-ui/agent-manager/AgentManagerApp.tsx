@@ -184,6 +184,7 @@ import { createSidePanel, sideHostNeeded } from "./side-panel-state"
 import { isMarkdownPath } from "../documents/state"
 import { chunkPaths } from "../src/v2/validate-paths"
 import { SubagentPanel } from "./SubagentPanel"
+import { AgentManagerBoardHost, BoardPanel } from "./BoardPanel"
 import { PreviewPanelHost, previewIcon } from "./PreviewPanel"
 import { createPreviewState } from "./preview"
 import { attachSubagentEvent, createSubagentController } from "./subagent-tabs"
@@ -2536,6 +2537,7 @@ const AgentManagerContent: Component = () => {
             activeTerminalId={terms.activeId()}
             visible={() => sidePanel() === SidePanel.Documents}
           />
+          <BoardPanel onClose={() => panels.close(SidePanel.Board)} />
           <SideTerminalPanel
             state={terms}
             contextKey={terms.sideKey}
@@ -2686,14 +2688,10 @@ const AgentManagerContent: Component = () => {
   )
 
   return (
-    <div
-      class="am-layout"
-      classList={{ "am-layout-hydrated": sidebar.hydrated() }}
-      onContextMenu={(event) => event.preventDefault()}
-    >
+    <AgentManagerBoardHost panels={panels} sidePanel={sidePanel} openPanel={showPanel} hydrated={sidebar.hydrated()}>
       {renderSidebar()}
       {renderDetail()}
-    </div>
+    </AgentManagerBoardHost>
   )
 }
 
