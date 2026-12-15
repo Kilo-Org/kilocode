@@ -7,19 +7,20 @@ import { SessionID } from "@opencode/schema/session-id"
 import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
+import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode/scratchpad"
 import { Effect, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
 import { MUTATION_TOOLS, mutationTargets } from "./guard"
 
-const DIR = "scratchpads"
+export { directory, root }
+
 const AGENTS_FILE = "AGENTS.md"
 const SKILLS_DIR = "skills"
 const MAX_AGENTS_BYTES = 32 * 1024
 const MAX_SKILL_BYTES = 8 * 1024
 const MAX_SKILL_ENTRIES = 256
 const MAX_SKILLS = 32
-const SAFE_ID = /^[A-Za-z0-9_-]+$/
 const MAX_ANCESTORS = 16
 
 export interface EpicSkill {
@@ -38,27 +39,9 @@ export interface Resolved {
   readonly owner: boolean
 }
 
-/** Root directory holding per-epic temporary scratchpad folders. */
-export function root(data: string) {
-  return path.join(data, DIR)
-}
-
 /** Permission glob covering all epic scratchpad folders under `data`. */
 export function pattern(data: string) {
-  return path.join(data, DIR, "*")
-}
-
-/** Scratchpad directory for one epic ID, or undefined when the ID is not a safe directory name. */
-export function directory(data: string, id: string) {
-  if (!SAFE_ID.test(id)) return undefined
-  return path.join(data, DIR, id)
-}
-
-// A symlink at either level would make a different folder the trusted root for every relative check.
-function safeDirectory(dir: string, allowMissing = false) {
-  return [path.dirname(dir), dir].every(
-    (part) => fs.lstatSync(part, { throwIfNoEntry: false })?.isDirectory() ?? allowMissing,
-  )
+  return path.join(root(data), "*")
 }
 
 /** Creates the scratchpad folder if it does not exist yet. */
@@ -174,7 +157,11 @@ export function formatSkills(skills: readonly EpicSkill[]): string {
 }
 
 /** Installs shared scratchpad context, edit scoping and deletion cleanup. */
-export const install = Effect.fn("Scratchpad.install")(function* (ctx: Context, global: Global.Interface, swarm: boolean) {
+export const install = Effect.fn("Scratchpad.install")(function* (
+  ctx: Context,
+  global: Global.Interface,
+  swarm: boolean,
+) {
   const lookup: SessionLookup = (sessionID) =>
     ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
 
@@ -264,8 +251,7 @@ function make(data: string, id: string, sessionID: SessionID, allowMissing = fal
 
 function readMetadataId(metadata: Record<string, unknown> | undefined): string | undefined {
   const value = metadata?.[KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]
-  if (typeof value !== "string" || !SAFE_ID.test(value)) return undefined
-  return value
+  return validId(value) ? value : undefined
 }
 
 function inScratchpads(baseRoot: string, target: string): boolean {

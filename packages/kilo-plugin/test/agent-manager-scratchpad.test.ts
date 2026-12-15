@@ -23,6 +23,19 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test("only explicit delegation resolves a missing scratchpad, and unsafe IDs cannot redirect it", async () => {
+  const input = fixture()
+  expect(Scratchpad.directory(input.data, "../outside")).toBeUndefined()
+  expect(await Effect.runPromise(Scratchpad.resolve({ ...input, sessionID: owner }))).toBeUndefined()
+  const sessionID = SessionID.make("ses_worker")
+  expect(await Effect.runPromise(Scratchpad.resolve({ ...input, sessionID }))).toEqual({
+    id: owner,
+    dir: input.dir,
+    owner: false,
+  })
+  expect(fs.existsSync(input.dir)).toBe(false)
+})
+
 test.each(["scratchpads", "session"])("rejects a linked %s root for owners and delegated workers", async (level) => {
   const input = fixture()
   const link = level === "scratchpads" ? path.dirname(input.dir) : input.dir
