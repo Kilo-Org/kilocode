@@ -1,9 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
-import { build } from "esbuild"
-import path from "node:path"
-import { chromium, type Browser, type Page } from "playwright-core"
-import { createSolidPlugin } from "../../script/solid-cache"
+import type { Browser, Page } from "playwright-core"
 import { executable, launchTimeout } from "../fixtures/chromium"
+import { bundleFixture, launchBrowser } from "./fixture"
 
 describe.skipIf(!executable)("inline review drafts", () => {
   let browser: Browser
@@ -11,30 +9,9 @@ describe.skipIf(!executable)("inline review drafts", () => {
   let script: string
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click()
   beforeAll(async () => {
-    const root = path.resolve(import.meta.dir, "../..")
-    const bundle = await build({
-      entryPoints: [path.join(import.meta.dir, "pr-comment-drafts.tsx")],
-      outfile: "fixture.js",
-      bundle: true,
-      platform: "browser",
-      loader: { ".svg": "text", ".css": "empty" },
-      plugins: [
-        createSolidPlugin({ root }),
-        {
-          name: "webview-workers",
-          setup(ctx) {
-            ctx.onResolve({ filter: /pierre\/worker$/ }, () => ({
-              path: path.join(root, "webview-ui/pierre-worker.ts"),
-            }))
-            ctx.onResolve({ filter: /\?worker&url$/ }, () => ({ path: "worker", namespace: "url" }))
-            ctx.onLoad({ filter: /.*/, namespace: "url" }, () => ({ contents: 'export default ""' }))
-          },
-        },
-      ],
-      write: false,
-    })
-    script = bundle.outputFiles[0].text
-    browser = await chromium.launch({ executablePath: executable, timeout: launchTimeout })
+    const files = await bundleFixture("pr-comment-drafts", { scriptOnly: true })
+    script = files[0].text
+    browser = await launchBrowser()
   }, launchTimeout + 20_000)
   afterAll(() => browser?.close())
   beforeEach(async () => {
