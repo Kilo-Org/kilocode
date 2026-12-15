@@ -10,12 +10,15 @@ import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { ProjectTable } from "@opencode-ai/core/project/sql"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
+import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql"
+import { EventV2 } from "@opencode-ai/core/event"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { SessionProjector } from "@opencode-ai/core/session/projector"
 import { Config } from "../../../src/config/config"
 import { Session } from "../../../src/session/session"
 import { SessionID, MessageID, PartID } from "../../../src/session/schema"
 import { KiloSessionRetention } from "../../../src/kilocode/session/retention"
+import { KiloEventCompaction } from "../../../src/kilocode/session/event-compaction"
 import { RetentionStatus } from "../../../src/kilocode/server/httpapi/groups/kilocode"
 import { testInstanceStoreLayer } from "../../fixture/fixture"
 import { awaitWithTimeout, testEffect } from "../../lib/effect"
@@ -340,6 +343,57 @@ dbIt.live("busySessions flags sessions with recent message or part activity", ()
     expect(busy.has(fresh)).toBe(true)
     expect(busy.has(old)).toBe(false)
   }),
+)
+
+dbIt.live(
+  "run compacts snapshot events and runs the post-compaction reclaim path even when retention is disabled",
+  () =>
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      const sid = `ses_retention_compact_${crypto.randomUUID()}`
+      yield* seed({ directory: "/tmp/retention-compaction", rows: [{ id: sid, updated: Date.now() }] })
+      const sessionID = SessionID.make(sid)
+      const messageID = `msg_retention_compact_${crypto.randomUUID()}`
+      yield* db.insert(EventSequenceTable).values({ aggregate_id: sessionID, seq: 101 }).run().pipe(Effect.orDie)
+      yield* db
+        .insert(EventTable)
+        .values(
+          Array.from({ length: 101 }, (_, index) => ({
+            id: EventV2.ID.make(`evt_retention_compact_${crypto.randomUUID()}`),
+            aggregate_id: sessionID,
+            seq: index + 1,
+            type: KiloEventCompaction.MESSAGE_UPDATED_TYPE,
+            data: { sessionID, info: { id: messageID, revision: index + 1 } },
+          })),
+        )
+        .run()
+        .pipe(Effect.orDie)
+
+      const config = Layer.mock(Config.Service, {
+        get: () => Effect.succeed({ retention: { enabled: false, maxAgeDays: 30 } }),
+      })
+      const sessions = Layer.mock(Session.Service, { remove: () => Effect.die("no session should be removed") })
+      const outcome = yield* KiloSessionRetention.run({ force: true }).pipe(
+        Effect.provide(Layer.merge(config, sessions)),
+      )
+      // Retention itself stays fail-closed; compaction is independent storage upkeep.
+      expect(outcome).toEqual({ ran: false, reason: "disabled" })
+
+      const remaining = yield* db
+        .select({ id: EventTable.id })
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, sessionID))
+        .all()
+        .pipe(Effect.orDie)
+      expect(remaining.length).toBe(1)
+      const highWater = yield* db
+        .select({ seq: EventSequenceTable.seq })
+        .from(EventSequenceTable)
+        .where(eq(EventSequenceTable.aggregate_id, sessionID))
+        .get()
+        .pipe(Effect.orDie)
+      expect(highWater?.seq).toBe(101)
+    }),
 )
 
 dbIt.live("run skips history queries without age candidates and includes scanning in duration", () =>

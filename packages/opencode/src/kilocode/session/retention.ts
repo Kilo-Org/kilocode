@@ -8,6 +8,7 @@ import { Config } from "@/config/config"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
+import { KiloEventCompaction } from "./event-compaction"
 import path from "path"
 
 /**
@@ -356,8 +357,37 @@ export namespace KiloSessionRetention {
       const active = policy(yield* config.get())
       const now = Date.now()
       const previous = yield* readState()
+      // kilocode_change start - event-log snapshot compaction is state-preserving
+      // storage upkeep and runs even when whole-session retention is disabled, so
+      // the append-only event log cannot grow without bound on long-lived machines.
+      const compaction = yield* KiloEventCompaction.run({ force: input.force, now }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.sync(() => {
+                log.error("event compaction pass failed", { cause })
+                return { ran: false as const, reason: "failed" as const }
+              }),
+        ),
+      )
+      // kilocode_change end
       const gate = shouldRun(active, input, previous, now)
-      if (!gate.ok) return { ran: false as const, reason: gate.reason }
+      if (!gate.ok) {
+        // kilocode_change start - return snapshot-pruned pages to the OS on every
+        // gate exit (disabled policy or spacing window), not only when retention
+        // itself is disabled. Interrupts must still propagate out of the reclaim.
+        if (compaction.ran && compaction.result.prunedEvents > 0) {
+          yield* reclaim().pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause)
+                ? Effect.interrupt
+                : Effect.sync(() => log.error("post-compaction reclaim failed", { cause })),
+            ),
+          )
+        }
+        // kilocode_change end
+        return { ran: false as const, reason: gate.reason }
+      }
 
       const { db } = yield* Database.Service
       const rows = yield* db
