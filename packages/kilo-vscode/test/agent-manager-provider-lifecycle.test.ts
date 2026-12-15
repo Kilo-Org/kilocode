@@ -22,6 +22,7 @@ import { WorktreeManager } from "../src/agent-manager/WorktreeManager"
 import { createMultiVersion } from "../src/agent-manager/provider-multi-version"
 import type { AgentManagerOutMessage } from "../src/agent-manager/types"
 import { fileSessionLocally } from "../src/agent-manager/route-session"
+import { fileMovedSession } from "../src/agent-manager/session-move"
 import { restoreWorktrees } from "../src/agent-manager/state-recovery"
 import { launchWorktree, setWorktreeLaunch } from "../src/agent-manager/worktree-launch"
 import type { WorktreeLaunch } from "../src/shared/worktree-launch"
@@ -636,6 +637,23 @@ describe("Agent Manager worktree lifecycle", () => {
     expect(client.session.move).not.toHaveBeenCalledWith({ sessionID: stale.id, directory: ctx.root })
     expect(state.getWorktrees()).toHaveLength(0)
     expect(state.getSessions()).toHaveLength(0)
+  })
+
+  it("keeps deleted worktree tabs out of Local whether the move event arrives during or after deletion", async () => {
+    const wt = state.getWorktrees()[0]!
+    state.addSession("early", wt.id)
+    state.addSession("late", wt.id)
+    const local = state.addSession("local", null)
+    client.session.move.mockImplementation(async ({ sessionID, directory }) => {
+      if (sessionID === "early") fileMovedSession(state, sessionID, directory, ctx.root)
+    })
+
+    await deleteWorktree()
+    fileMovedSession(state, "late", ctx.root, ctx.root)
+
+    expect(client.session.move).toHaveBeenCalledWith({ sessionID: "early", directory: ctx.root })
+    expect(client.session.move).toHaveBeenCalledWith({ sessionID: "late", directory: ctx.root })
+    expect(state.getSessions()).toEqual([local])
   })
 
   it("reopens worktree conversations from Local History after deletion, including closed and nested sessions", async () => {
