@@ -64,6 +64,10 @@ Free models are available to both authenticated and anonymous users. Anonymous u
 For NVIDIA free endpoints (Super/Ultra/etc): Trial use only - do not submit personal or confidential data. Your use is logged for security purposes and to improve NVIDIA products and services. The logged session data for improvement purposes is not linked to your identity or any persistent identifier. For more information about our data processing practices, see our [Privacy Policy](https://www.nvidia.com/en-us/about-nvidia/privacy-policy/). By interacting with this endpoint, you consent to our collection, recording, and use of such information and the [NVIDIA API Trial Terms of Service](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf).
 {% /callout %}
 
+### Expensive models
+
+An administrator can flag specific models as expensive in the gateway configuration. A flagged model shows a ` ($$$$)` suffix after its name in the model list, so you can spot higher-cost options before choosing one. The suffix is a label only — pricing and billing are unchanged, and a free model never shows it.
+
 ## Auto models
 
 Auto virtual models select an underlying model using tier-specific routing. Frontier uses the `x-kilocode-mode` request header. Efficient classifies task difficulty in session context and falls back to a fixed baseline model, Free uses deterministic affinity across available candidates, and Small uses account balance.
@@ -121,3 +125,13 @@ curl -X POST "https://ai-gateway.kilo.ai/api/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -d '{"model": "kilo-auto/efficient", "messages": [{"role": "user", "content": "Design a database schema"}]}'
 ```
+
+### Resolved model response header
+
+An Auto model picks its underlying model per request, so the concrete model that answers can differ from the tier you requested. When the requested model is a `kilo-auto/*` tier, the response includes a `x-kilo-resolved-model` header naming that model:
+
+```
+x-kilo-resolved-model: anthropic/claude-sonnet-4.6
+```
+
+The header is set on both streaming and non-streaming responses, so clients that read only headers -- or that drop the body's `model` field -- can still see which model served the request. Requests for a direct (non-Auto) model get no such header.

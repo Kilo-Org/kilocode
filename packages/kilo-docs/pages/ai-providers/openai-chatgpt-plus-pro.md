@@ -90,8 +90,13 @@ Filter **Usage → Provider → `openai-chatgpt`** to isolate those requests and
 Return to the BYOK page in the account or organization where you connected:
 
 - **Connected:** Use **View and manage your ChatGPT usage** to open OpenAI's usage settings. Kilo's usage-limit notice reports a recent limit error; it is not a live remaining-quota meter.
+- **Turn off without disconnecting:** When a connection is on, a **Use for requests** switch appears next to **Disconnect** on the personal/member card and the organization shared-services card. Turning it off keeps the saved connection but stops routing requests through your ChatGPT subscription, and the card shows a **Turned off** badge and note. Eligible requests then fall back to a saved OpenAI API key or Kilo credits. Turn the switch back on, or reconnect, to use the subscription again.
 - **Needs reconnect:** Choose **Reconnect with ChatGPT** and approve access again. Kilo normally refreshes access automatically, but an expired or revoked connection can require another sign-in.
 - **Disconnect:** Removes that subscription connection from Kilo. It does not cancel your ChatGPT subscription or remove ChatGPT as a Kilo login method. Subsequent requests may use a saved API key or Kilo credits.
+
+While a connection is turned off, Kilo hides the ChatGPT usage link on the [Usage](https://app.kilo.ai/usage) page, and a request that skipped the connection says so in its request log instead of "No ChatGPT connection is available."
+
+A terminal refresh failure, or an account OpenAI refuses, does not turn the connection off. The connection stays enabled but is marked errored and must be reconnected, and a request that skips it reads "The ChatGPT connection must be reconnected." With **Fall back to Kilo credits** off, every request that connection would have served is refused with that reconnect error instead of running on Kilo credits; with the setting on, requests continue on your next routes and then Kilo credits.
 
 Signing out of Kilo does not disconnect your subscription. Manage each personal, organization-member, and shared-services connection separately.
 

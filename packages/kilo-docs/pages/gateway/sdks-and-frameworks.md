@@ -177,6 +177,39 @@ for chunk in stream:
         print(content, end="", flush=True)
 ```
 
+## Google Gemini SDKs
+
+Google's SDKs -- the `@google/genai` package for TypeScript, the Python and Go `genai` packages, and the Gemini CLI -- call Gemini's native `generateContent` API instead of Chat Completions. The gateway accepts it at:
+
+```
+POST /api/v1beta/models/<model>:generateContent
+POST /api/v1beta/models/<model>:streamGenerateContent?alt=sse
+```
+
+Point a Google SDK's base URL at `https://ai-gateway.kilo.ai/api` (the SDK appends its default `v1beta` API version) and use a `provider/model` ID from the [model list](/docs/gateway/models-and-providers):
+
+```typescript
+import { GoogleGenAI } from "@google/genai"
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.KILO_API_KEY,
+  httpOptions: { baseUrl: "https://ai-gateway.kilo.ai/api" },
+})
+
+const response = await ai.models.generateContent({
+  model: "google/gemini-2.5-flash",
+  contents: "Why is the sky blue?",
+})
+
+console.log(response.text)
+```
+
+The Vercel AI SDK reaches the same endpoint through the `@ai-sdk/google` provider.
+
+{% callout type="note" %}
+The gateway forwards this API only to providers that serve it, such as an [OpenCode Go BYOK](/docs/getting-started/byok) key. A route that does not speak the native API returns an unsupported-API error; use the OpenAI-compatible `/chat/completions` endpoint with a Gemini model in that case.
+{% /callout %}
+
 ## cURL
 
 ### Non-streaming request
