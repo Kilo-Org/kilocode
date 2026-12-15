@@ -79,4 +79,14 @@ describe("TodoView.calculate", () => {
     expect(view.todos).toEqual(before)
     expect(view.changed).toBe(0)
   })
+
+  test("does not replay markers for duplicate labels on a no-op update", () => {
+    const before = [item("Run tests", "completed"), item("Run tests", "pending")]
+    const view = TodoView.calculate(before, before)
+
+    expect(view.mode).toBe("full")
+    expect(view.todos).toEqual(before)
+    expect(view.changed).toBe(0)
+    expect(view.todos.some((todo) => todo.done || todo.started)).toBe(false)
+  })
 })

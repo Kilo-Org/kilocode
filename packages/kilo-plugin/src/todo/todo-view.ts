@@ -36,10 +36,12 @@ export function calculate(before: ReadonlyArray<Todo>, after: ReadonlyArray<Todo
     .filter((item) => item.changed)
 
   const prior = new Map(before.map((todo) => [todo.content, todo.status]))
-  const marked = after.map((todo) => mark(todo, prior.get(todo.content)))
+  const changedStructure = structural(before, after)
+  const marked = after.map((todo, index) =>
+    mark(todo, changedStructure ? prior.get(todo.content) : before[index]?.status),
+  )
 
-  const wide =
-    before.length === 0 || after.length === 0 || structural(before, after) || terminal(after) || diff.length === 0
+  const wide = before.length === 0 || after.length === 0 || changedStructure || terminal(after) || diff.length === 0
   if (wide) return full(marked, diff.length)
 
   const first = Math.max(0, Math.min(...diff.map((item) => item.index)) - 1)
