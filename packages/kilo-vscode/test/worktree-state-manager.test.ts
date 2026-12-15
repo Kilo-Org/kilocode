@@ -202,7 +202,7 @@ describe("WorktreeStateManager", () => {
     it("ignores malformed freed children without losing the parent or its other children", async () => {
       const createdAt = new Date().toISOString()
       fs.writeFileSync(
-        path.join(root, ".kilo2", "agent-manager.json"),
+        path.join(root, ".kilo", "agent-manager.json"),
         JSON.stringify({
           sessions: { parent: { worktreeId: null, createdAt } },
           freed: {
