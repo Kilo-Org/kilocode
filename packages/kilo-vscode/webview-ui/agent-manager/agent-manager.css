@@ -1478,7 +1478,7 @@ body.am-project-dragging-active * {
 }
 .am-pr-accent-merged,
 .am-pr-panel-badge.am-pr-accent-merged {
-  --am-pr-accent: var(--vscode-charts-purple, var(--vscode-foreground));
+  --am-pr-accent: var(--vscode-charts-purple, #b180d7);
 }
 .am-pr-accent-closed,
 .am-pr-panel-badge.am-pr-accent-closed {

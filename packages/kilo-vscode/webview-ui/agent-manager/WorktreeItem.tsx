@@ -23,8 +23,6 @@ import { parseBindingTokens } from "../src/utils/keybind-tokens"
 import { PRBadge, reviews } from "./coordination/PRBadge"
 import "./coordination/coordination.css"
 
-export { prBadgeIndicator, prChecksRunning, type PRBadgeIndicator } from "./coordination/PRBadge"
-
 // Let pointerleave cancel the card before mounting and positioning it on rows crossed in transit.
 export const WORKTREE_HOVER_DELAY = 180
 

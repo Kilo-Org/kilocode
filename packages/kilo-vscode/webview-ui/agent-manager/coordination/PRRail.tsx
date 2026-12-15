@@ -16,9 +16,9 @@ import {
 } from "solid-js"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
-import type { SidebarChild } from "./ChildRows"
-import { prTitle, reviews } from "./PRBadge"
-import { prCell, type PRCell } from "./children"
+import { FACES, type SidebarChild } from "./ChildRows"
+import { prTitle } from "./PRBadge"
+import { partitionPRs, prDisplay, prMeta, type PRCell } from "./pr-status"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -30,9 +30,8 @@ interface Actions {
   onShowMerged: () => void
 }
 
-/** Full cell width and the gap between cells, as in coordination.css. */
+/** Full cell width, as in coordination.css. */
 const CELL = 12
-const GAP = 2
 /** The hover list folds merged agents once the whole group would need to scroll. */
 const LIST = 8
 
@@ -42,35 +41,57 @@ function open(actions: Actions, row: SidebarChild) {
   actions.onView(row)
 }
 
-function split(rows: SidebarChild[]) {
-  return {
-    live: rows.filter((row) => row.pr?.state !== "merged"),
-    merged: rows.filter((row) => row.pr?.state === "merged"),
-  }
+const accents: Record<PRCell, string | undefined> = {
+  none: undefined,
+  merged: "am-pr-accent-merged",
+  closed: "am-pr-accent-closed",
+  draft: undefined,
+  failing: "am-pr-accent-closed",
+  changes: undefined,
+  running: "am-pr-accent-pending",
+  approved: "am-pr-accent-open",
+  open: "am-pr-accent-open",
 }
 
-export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => {
-  const groups = createMemo(() => split(props.rows))
+function cellClass(status: PRCell) {
+  const accent = accents[status]
+  return accent ? `am-coord-cell ${accent}` : "am-coord-cell"
+}
+
+export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (count?: number) => void }> = (props) => {
+  const groups = createMemo(() => partitionPRs(props.rows))
   const [fold, setFold] = createSignal(false)
   const [ref, setRef] = createSignal<HTMLElement>()
   const cells = () => (fold() && groups().merged.length > 1 ? groups().live : props.rows)
+  createEffect(() => props.rows.some((row) => row.pr) || props.onFaces?.(undefined))
   createEffect(() => {
     const el = ref()
-    if (!el?.parentElement || typeof ResizeObserver === "undefined") return
-    const measure = () => setFold(folded(el, untrack(fold), untrack(groups).merged.length))
+    const row = el?.parentElement
+    if (!el || !row || typeof ResizeObserver === "undefined") return
+    // Trials resize the rail, so skip deliveries that end where the last layout did.
+    let settled = ""
+    const measure = () => {
+      if (`${row.clientWidth}:${el.clientWidth}` === settled || row.clientWidth === 0) return
+      layout(el, row, untrack(groups).merged.length > 1, (folded, faces) => {
+        setFold(folded)
+        props.onFaces?.(faces)
+      })
+      settled = `${row.clientWidth}:${el.clientWidth}`
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    observer.observe(el.parentElement)
+    observer.observe(row)
     let frame = 0
     onCleanup(() => {
       observer.disconnect()
       cancelAnimationFrame(frame)
     })
-    // A PR change alters the cells, and a face leaving the summary frees room, without always resizing the rail.
+    // A PR or activity change alters the cells or faces without always resizing the rail.
     createEffect(
       on(
         () => props.rows.map((row) => `${row.pr?.state ?? ""}:${row.activity}`).join(),
         () => {
+          settled = ""
           cancelAnimationFrame(frame)
           frame = requestAnimationFrame(measure)
         },
@@ -101,25 +122,18 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
 }
 
 /**
- * Fold once full cells no longer fit: a cell shrinks, or the working agents' faces get squeezed out. Unfold only when
- * the row's free space covers the merged cells again, so the decision does not flip back and forth.
+ * Apply the first layout where every cell keeps its full size and no face wraps: everything, then merged cells folded
+ * (one merged cell is narrower than its count), then one face fewer at a time. Otherwise the cells shrink.
  */
-function folded(el: HTMLElement, current: boolean, merged: number) {
-  const row = el.parentElement
-  // One merged cell is narrower than the count that would replace it. Without layout, there is nothing to measure.
-  if (merged < 2 || !row || row.clientWidth === 0) return false
-  if (!current) {
-    const cell = el.querySelector(".am-coord-cell")
-    const faces = row.querySelector<HTMLElement>(".am-coord-faces")
-    const shrunk = !!cell && cell.getBoundingClientRect().width < CELL - 0.5
-    return shrunk || (!!faces && faces.scrollHeight > faces.clientHeight + 1)
-  }
-  const gap = parseFloat(getComputedStyle(row).columnGap) || 0
-  const items = [...row.children]
-  const used = items.reduce((sum, item) => sum + item.getBoundingClientRect().width, 0) + gap * (items.length - 1)
-  const count = el.querySelector(".am-coord-merged-count")?.getBoundingClientRect().width ?? 0
-  const inner = parseFloat(getComputedStyle(el).columnGap) || 0
-  return row.clientWidth - used < merged * (CELL + GAP) - count - inner + 1
+function layout(el: HTMLElement, row: HTMLElement, foldable: boolean, apply: (fold: boolean, faces: number) => void) {
+  const candidates = [...(foldable ? [FACES + 1] : []), ...Array.from({ length: FACES + 1 }, (_, i) => FACES - i)]
+  candidates.find((count) => {
+    apply(foldable && count <= FACES, Math.min(count, FACES))
+    const wrapped = row.querySelector<HTMLElement>(".am-coord-faces")
+    if (wrapped && wrapped.scrollHeight > wrapped.clientHeight + 1) return false
+    const cells = [...el.querySelectorAll(".am-coord-rail .am-coord-cell")]
+    return cells.every((cell) => cell.getBoundingClientRect().width >= CELL - 0.5)
+  })
 }
 
 const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
@@ -135,7 +149,7 @@ const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
           props.onShowMerged()
         }}
       >
-        <span class="am-coord-cell">
+        <span class={cellClass("merged")}>
           <span data-status="merged">
             <Glyph status="merged" />
           </span>
@@ -150,7 +164,7 @@ const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
 export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (props) => {
   const groups = createMemo(() => {
     if (props.rows.length <= LIST) return { live: props.rows, merged: [] }
-    return split(props.rows)
+    return partitionPRs(props.rows)
   })
   return (
     <Show when={props.rows.some((row) => row.pr)}>
@@ -165,9 +179,9 @@ export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (pro
               disabled={!row().pr && !row().sessionId}
               onClick={() => open(props, row())}
             >
-              <Square status={prCell(row().pr)} />
+              <Square status={prDisplay(row().pr).cell} />
               <span class="am-coord-pr-name">{row().title}</span>
-              <span class="am-coord-pr-meta">{meta(row().pr, props.t)}</span>
+              <span class="am-coord-pr-meta">{prMeta(row().pr, props.t)}</span>
             </button>
           )}
         </Index>
@@ -186,7 +200,7 @@ export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (pro
 
 function Square(props: { status: PRCell }) {
   return (
-    <span class="am-coord-cell">
+    <span class={cellClass(props.status)}>
       <span data-status={props.status}>
         <Glyph status={props.status} />
       </span>
@@ -194,29 +208,14 @@ function Square(props: { status: PRCell }) {
   )
 }
 
-/** The number and what the PR waits on. Open state and passing checks are implied, so only exceptions are named. */
-function meta(pr: PRStatus | undefined, t: Translate) {
-  if (!pr) return t("agentManager.coordination.noPR")
-  if (pr.state === "merged" || pr.state === "closed") return `#${pr.number} · ${pr.state}`
-  return [
-    `#${pr.number}`,
-    pr.state === "draft" && pr.state,
-    pr.review && t(reviews[pr.review]),
-    (pr.checks.status === "pending" || pr.checks.status === "failure") &&
-      t(`agentManager.pr.checks.status.${pr.checks.status}`),
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
-
 const Cell: Component<Actions & { row: SidebarChild }> = (props) => {
-  const status = () => prCell(props.row.pr)
+  const status = () => prDisplay(props.row.pr).cell
   const label = () => {
     const pr = props.row.pr
     return `${props.row.title} · ${pr ? prTitle(pr, props.t) : props.t("agentManager.coordination.noPR")}`
   }
   return (
-    <Tooltip value={label()} placement="top" class="am-coord-cell">
+    <Tooltip value={label()} placement="top" class={cellClass(status())}>
       <button
         type="button"
         data-status={status()}

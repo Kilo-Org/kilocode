@@ -2,7 +2,7 @@
 // tool. The sidebar groups the children that run in their own worktree under their parent's row, and the parent's dock
 // shows them. A child whose worktree was freed stays with them. Everything here is derived from the Agent Manager state
 // the webview already has.
-import type { FreedChildState, ManagedSessionState, PRStatus } from "../../src/types/messages/agent-manager"
+import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../../src/types/messages/agent-manager"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
 
@@ -17,6 +17,17 @@ export interface Families {
   freed: Map<string | null, FreedChildState[]>
 }
 
+/** Child sessions paired with the worktree Agent Manager created for them, in session order. */
+export function ownedChildren(sessions: ManagedSessionState[], worktrees: WorktreeState[]) {
+  const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
+  return sessions.flatMap((session) => {
+    const parentSessionId = session.parentSessionId
+    const worktree = session.worktreeId ? byId.get(session.worktreeId) : undefined
+    if (!parentSessionId || !worktree || worktree.ownerSessionId !== session.id) return []
+    return [{ session, parentSessionId, worktree }]
+  })
+}
+
 /**
  * The children of a project's parents. A worktree Agent Manager created for a child belongs to that child's parent; a
  * child started in an existing worktree leaves it where it is. A child that starts children of its own keeps them under
@@ -24,24 +35,22 @@ export interface Families {
  */
 export function families(
   sessions: ManagedSessionState[],
-  worktrees: Array<{ id: string; ownerSessionId?: string }>,
+  worktrees: WorktreeState[],
   freed: FreedChildState[] = [],
   pending: PendingWorktree[] = [],
 ): Families {
-  const owners = new Map(worktrees.map((wt) => [wt.id, wt.ownerSessionId]))
   const byId = new Map(sessions.map((session) => [session.id, session]))
   const rows = new Map<string | null, string[]>()
   const owner = new Map<string, string | null>()
   const top = (id: string | null) => (id !== null && owner.has(id) ? owner.get(id)! : id)
   const ordered = [...sessions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  for (const session of ordered) {
-    const worktree = session.worktreeId
-    const parent = session.parentSessionId ? byId.get(session.parentSessionId) : undefined
-    if (!worktree || !parent || owners.get(worktree) !== session.id || owner.has(worktree)) continue
+  for (const child of ownedChildren(ordered, worktrees)) {
+    const parent = byId.get(child.parentSessionId)
+    if (!parent || owner.has(child.worktree.id)) continue
     const row = top(parent.worktreeId)
-    if (row === worktree) continue
-    owner.set(worktree, row)
-    rows.set(row, [...(rows.get(row) ?? []), worktree])
+    if (row === child.worktree.id) continue
+    owner.set(child.worktree.id, row)
+    rows.set(row, [...(rows.get(row) ?? []), child.worktree.id])
   }
   const grouped = new Set(owner.keys())
   const starting = new Map<string | null, PendingWorktree[]>()
@@ -119,17 +128,21 @@ export function freedRow(child: FreedChildState, title: string | undefined, acti
   }
 }
 
-export type PRCell = "none" | "merged" | "closed" | "draft" | "failing" | "changes" | "running" | "approved" | "open"
-
-/** One state per child PR for the card's PR rail, in the same priority as the PR badge indicator. */
-export function prCell(pr: PRStatus | undefined): PRCell {
-  if (!pr) return "none"
-  if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return pr.state
-  if (pr.checks.status === "failure") return "failing"
-  if (pr.review === "changes_requested") return "changes"
-  if (pr.checks.status === "pending") return "running"
-  if (pr.review === "approved") return "approved"
-  return "open"
+/** Base row shared by the sidebar and dock for a child with its own worktree. */
+export function childRow(
+  child: { session: ManagedSessionState; worktree: WorktreeState },
+  title: (id: string) => string | undefined,
+  activity: (id: string) => Activity,
+  prs?: Record<string, PRStatus | null>,
+): ChildRow {
+  return {
+    worktreeId: child.worktree.id,
+    sessionId: child.session.id,
+    parentSessionId: child.session.parentSessionId,
+    title: childTitle(title(child.session.id), child.worktree),
+    activity: activity(child.worktree.id),
+    pr: worktreePR(child.worktree, prs?.[child.worktree.id]),
+  }
 }
 
 /** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */

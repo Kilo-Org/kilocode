@@ -20,11 +20,12 @@ import {
 } from "../WorktreeItem"
 import { PRBadge } from "./PRBadge"
 import { summary, type ChildRow } from "./children"
+import { partitionPRs } from "./pr-status"
 import "./coordination.css"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
-const FACES = 3
+export const FACES = 3
 
 /** The single count is the size of the whole group, including pending and released agents. */
 export const ChildSummary: Component<{
@@ -32,6 +33,8 @@ export const ChildSummary: Component<{
   expanded: boolean
   onToggle: () => void
   shortcut?: string
+  /** How many faces fit beside the PR rail, as measured by the rail. */
+  faces?: number
   t: Translate
 }> = (props) => {
   const counts = createMemo(() => summary(props.rows))
@@ -54,7 +57,7 @@ export const ChildSummary: Component<{
       .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
       .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
   )
-  const faces = createMemo(() => active().slice(0, FACES))
+  const faces = createMemo(() => active().slice(0, props.faces ?? FACES))
   const more = () => active().length - faces().length
   return (
     <button
@@ -115,7 +118,12 @@ export const ChildRows: Component<RowActions & {
   setShowMerged: (open: boolean) => void
 }> = (props) => {
   onCleanup(() => props.setShowMerged(false))
-  const live = createMemo(() => props.rows.filter((row) => row.pr?.state !== "merged"))
+  // Cleanup moves workers between host lists. Keep the original order of live rows and merged rows in creation order.
+  const partitioned = createMemo(() =>
+    partitionPRs(props.rows, (a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "")),
+  )
+  const live = () => partitioned().live
+  const merged = () => partitioned().merged
   // The Local row can group workers from several parent conversations.
   const clearable = createMemo(() => {
     const groups = new Map<string, string[]>()
@@ -125,12 +133,6 @@ export const ChildRows: Component<RowActions & {
     }
     return groups
   })
-  // Cleanup moves workers between host lists. Keep their original order and conversation buttons in place.
-  const merged = createMemo(() =>
-    props.rows
-      .filter((row) => row.pr?.state === "merged")
-      .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "")),
-  )
   const reveal = createMemo(() =>
     merged().find((row) => row.active || running(row.activity) || row.activity === "waiting")?.sessionId,
   )

@@ -17,6 +17,8 @@ const card = (page: Page, id: string) =>
       cells: cells.map((cell) => cell.dataset.status),
       full: cells.every((cell) => Math.round(cell.getBoundingClientRect().width) === 12),
       merged: item.querySelector(".am-coord-merged-count")?.textContent ?? null,
+      faces: item.querySelectorAll(".am-coord-faces [data-component='agent-avatar']").length,
+      more: item.querySelector(".am-coord-more")?.textContent ?? null,
     }
   })
 
@@ -58,7 +60,13 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
 
     // With room, every agent keeps its own cell in creation order, merged ones included.
     const mixed = ["merged", "approved", "merged", "running", "failing", "changes", "draft", "none"]
-    expect(await card(page, "mixed")).toEqual({ overflow: false, clear: true, cells: mixed, full: true, merged: null })
+    expect(await card(page, "mixed")).toEqual({ overflow: false, clear: true, cells: mixed, full: true, merged: null, faces: 2, more: null })
+    // The working agents' faces stay while they fit beside the rail, and go only when the row runs out of room.
+    const small = ["approved", "running", "merged", "merged"]
+    expect(await card(page, "small")).toMatchObject({ overflow: false, cells: small, full: true, faces: 2 })
+    expect(await card(page, "small-narrow")).toMatchObject({ overflow: false, full: true, merged: "2", faces: 0 })
+    // Faces go one at a time into the overflow count.
+    expect(await card(page, "busy")).toMatchObject({ overflow: false, full: true, merged: "2", faces: 1, more: "+4" })
     // Without room, merged PRs fold into a count so the live PRs keep their full size.
     const live = ["approved", "running", "failing", "changes", "draft", "none"]
     expect(await card(page, "mixed-narrow")).toMatchObject({ overflow: false, clear: true, cells: live, merged: "2" })
