@@ -432,6 +432,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "В блокноте пока нет файлов.",
   "agentManager.documents.keepOpen": "Дважды щелкните, чтобы оставить открытым",
   "agentManager.documents.toggle": "Показать или скрыть панель документов",
+  "agentManager.preview.toggle": "Показать или скрыть предпросмотр",
   "agentManager.documents.tabs": "Открытые документы",
   "agentManager.documents.empty": "Откройте файл из чата или diff, чтобы просмотреть его здесь.",
   "agentManager.documents.loading": "Загрузка документа...",

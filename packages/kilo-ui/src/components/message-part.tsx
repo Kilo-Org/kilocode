@@ -28,6 +28,7 @@ import { useClipboard } from "../context/clipboard"
 import { useDialog } from "../context/dialog"
 import { useFileComponent } from "../context/file"
 import { useI18n, type UiI18n } from "../context/i18n"
+import { usePreviewHost } from "../context/preview"
 import { Accordion } from "./accordion"
 import { AgentAvatar, taskStatus } from "./agent-avatar"
 import { BasicTool, initialOpen, rememberOpen, useToolApprovalLine } from "./basic-tool"
@@ -42,7 +43,7 @@ import { Icon, type IconProps } from "./icon"
 import { IconButton } from "./icon-button"
 import { ImagePreview } from "./image-preview"
 import { Markdown, openMarkdownWebLink } from "./markdown"
-import { buildHighlightedTextSegments, type HighlightSegment } from "./message-highlight"
+import { HighlightedText, type UserFile } from "./highlighted-text"
 import { ReasoningContent } from "./reasoning-content"
 import type { ReasoningDisplay } from "./reasoning-open"
 import { ShellOutput } from "./shell-output"
@@ -1885,63 +1886,6 @@ export type UserMessagePending = {
   actions: readonly UserMessagePendingAction[]
 }
 
-type UserFile = NonNullable<SessionMessageUser["files"]>[number]
-
-/**
- * The text of a user message with its `@` mentions highlighted. A workspace file mention opens the file and a past
- * chat mention opens that session; terminal, git changes and worktree mentions are highlighted only. A path mention
- * without a span (an older message) is found by its shape and opens as a file.
- */
-function HighlightedText(props: {
-  text: string
-  files: UserFile[]
-  agents: ReadonlyArray<{ mention?: { text: string; start: number; end: number } }>
-  onOpenFile?: (path: string) => void
-  onOpenSession?: (sessionID: string) => void
-}) {
-  const segments = createMemo(() => buildHighlightedTextSegments(props.text, props.files, props.agents))
-  const action = (segment: HighlightSegment) => {
-    if (segment.type !== "file") return undefined
-    const path = segment.text.replace(/^@/, "")
-    const file = props.files.find((item) => item.mention?.text === segment.text)
-    const uri = file?.source.type === "uri" ? file.source.uri : undefined
-    const session = props.onOpenSession
-    if (uri?.startsWith("session:") && session) return () => session(uri.slice("session:".length))
-    const open = props.onOpenFile
-    if ((!file || uri?.startsWith("file:")) && open && path) return () => open(path)
-    return undefined
-  }
-  return (
-    <For each={segments()}>
-      {(segment) => {
-        const run = action(segment)
-        return (
-          <span
-            data-highlight={segment.type}
-            data-clickable={run ? "" : undefined}
-            role={run ? "link" : undefined}
-            tabIndex={run ? 0 : undefined}
-            onKeyDown={(event) => {
-              if (!run || (event.key !== "Enter" && event.key !== " ")) return
-              event.preventDefault()
-              event.stopPropagation()
-              run()
-            }}
-            onClick={(event) => {
-              if (!run) return
-              event.preventDefault()
-              event.stopPropagation()
-              run()
-            }}
-          >
-            {segment.text}
-          </span>
-        )
-      }}
-    </For>
-  )
-}
-
 export function UserMessageDisplay(props: {
   message: SessionMessageUser
   copyLabel?: string
@@ -1968,6 +1912,7 @@ export function UserMessageDisplay(props: {
   const i18n = useI18n()
   const clipboard = useClipboard()
   const dialog = useDialog()
+  const preview = usePreviewHost()
   const [copied, setCopied] = createSignal(false)
   // A text file an `@` mention attached shows as the highlighted mention in the text, not as a separate chip.
   const inline = (file: UserFile) =>
@@ -2009,6 +1954,15 @@ export function UserMessageDisplay(props: {
                   const uri = attachmentUri(file)
                   if (!file.mime.startsWith("image/") || !uri) return
                   if (props.onOpenImage?.(uri, file.name)) return
+                  if (
+                    preview?.openPreview({
+                      kind: "image",
+                      title: file.name ?? i18n.t("ui.imagePreview.alt"),
+                      src: uri,
+                      alt: file.name ?? undefined,
+                    })
+                  )
+                    return
                   return dialog.show(() => <ImagePreview src={uri} alt={file.name} />)
                 }}
               >

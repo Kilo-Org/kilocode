@@ -7,6 +7,16 @@ export interface ImagePreviewProps {
   alt?: string
 }
 
+/** The image body shared by the dialog and hosts that render previews in a panel. */
+export function ImagePreviewContent(props: ImagePreviewProps) {
+  const i18n = useI18n()
+  return (
+    <div data-slot="image-preview-body">
+      <img src={props.src} alt={props.alt ?? i18n.t("ui.imagePreview.alt")} data-slot="image-preview-image" />
+    </div>
+  )
+}
+
 export function ImagePreview(props: ImagePreviewProps) {
   const i18n = useI18n()
   return (
@@ -22,9 +32,7 @@ export function ImagePreview(props: ImagePreviewProps) {
               aria-label={i18n.t("ui.common.close")}
             />
           </div>
-          <div data-slot="image-preview-body">
-            <img src={props.src} alt={props.alt ?? i18n.t("ui.imagePreview.alt")} data-slot="image-preview-image" />
-          </div>
+          <ImagePreviewContent src={props.src} alt={props.alt} />
         </Kobalte.Content>
       </div>
     </div>

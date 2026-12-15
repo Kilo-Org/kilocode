@@ -427,6 +427,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "메모장에 아직 파일이 없습니다.",
   "agentManager.documents.keepOpen": "두 번 클릭하여 열어 두기",
   "agentManager.documents.toggle": "문서 패널 전환",
+  "agentManager.preview.toggle": "미리보기 전환",
   "agentManager.documents.tabs": "열린 문서",
   "agentManager.documents.empty": "채팅이나 diff에서 파일을 열어 여기에서 미리 보세요.",
   "agentManager.documents.loading": "문서 로드 중...",
