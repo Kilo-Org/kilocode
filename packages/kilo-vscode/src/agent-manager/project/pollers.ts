@@ -26,7 +26,10 @@ import { broken } from "../worktree-reconcile"
 export interface PollerPair {
   stats: Pick<GitStatsPoller, "setEnabled" | "setVisible" | "stop" | "snapshot" | "revive" | "skipWorktree" | "unskipWorktree">
   pr: Pick<PRStatusBridge, "snapshot" | "remove"> & {
-    poller: Pick<PRStatusBridge["poller"], "setEnabled" | "setVisible" | "stop" | "refreshChild" | "refresh" | "refreshAll">
+    poller: Pick<
+      PRStatusBridge["poller"],
+      "setEnabled" | "setVisible" | "stop" | "refreshChild" | "refreshPRs" | "refresh" | "refreshAll"
+    >
     replay?(): void
   }
 }

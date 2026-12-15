@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { SessionID } from "@opencode/schema/session-id"
-import { Duration, Effect, Fiber, Ref } from "effect"
+import { Duration, Effect, Fiber, Ref, Schema } from "effect"
 import { createService, HostError, type Request } from "../src/agent-manager/service"
 
 const sessionID = SessionID.make("ses_agent_manager_test")
@@ -47,6 +47,23 @@ describe("Agent Manager request service", () => {
 
         expect(yield* Fiber.join(fiber)).toEqual(result)
         expect(yield* subject.service.list()).toEqual([])
+      }),
+    ))
+
+  test("a cached overview cannot satisfy a refresh request", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const subject = yield* make()
+        const request = { operation: "refresh", sessionID, swarm: false } as const
+        const fiber = yield* subject.service.request(request).pipe(Effect.forkChild)
+        const pending = yield* subject.service.list().pipe(Effect.repeat({ until: (items) => items.length === 1 }))
+        const requestID = Schema.decodeUnknownSync(KiloAgentManagerRpc.Request)(pending[0]).id
+        const mismatch = yield* subject.service.reply({ requestID, result }).pipe(Effect.flip)
+        expect(mismatch._tag).toBe("AgentManager.InvalidReplyError")
+        const branches = { fix: { number: 3, state: "merged", checks: "success" }, api: "no_pr", ui: "unavailable" } as const
+        const fresh = Schema.decodeUnknownSync(KiloAgentManagerRpc.Result)({ operation: "refresh", branches })
+        yield* subject.service.reply({ requestID, result: fresh })
+        expect(yield* Fiber.join(fiber)).toEqual({ operation: "refresh", branches })
       }),
     ))
 

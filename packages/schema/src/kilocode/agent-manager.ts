@@ -120,6 +120,12 @@ export const OverviewRequest = Schema.Struct({
   filter: optional(Filter),
 }).annotate({ identifier: "AgentManagerOverviewRequest" })
 
+export const RefreshRequest = Schema.Struct({
+  ...Base,
+  operation: Schema.Literal("refresh"),
+  swarm: Schema.Boolean,
+}).annotate({ identifier: "AgentManagerRefreshRequest" })
+
 export const PromptRequest = Schema.Struct({
   ...Base,
   operation: Schema.Literal("prompt"),
@@ -174,6 +180,7 @@ export const ReopenRequest = Schema.Struct({
 
 export const Request = Schema.Union([
   OverviewRequest,
+  RefreshRequest,
   PromptRequest,
   StopRequest,
   MoveRequest,
@@ -189,6 +196,11 @@ export const OverviewResult = Schema.Struct({
   operation: Schema.Literal("overview"),
   overview: Overview,
 }).annotate({ identifier: "AgentManagerOverviewResult" })
+
+export const RefreshResult = Schema.Struct({
+  operation: Schema.Literal("refresh"),
+  branches: Schema.Record(Name, Schema.Union([PullRequestSummary, Schema.Literals(["no_pr", "unavailable"])])),
+}).annotate({ identifier: "AgentManagerRefreshResult" })
 
 export const PromptResult = Schema.Struct({
   operation: Schema.Literal("prompt"),
@@ -231,6 +243,7 @@ export const ReopenResult = Schema.Struct({
 
 export const Result = Schema.Union([
   OverviewResult,
+  RefreshResult,
   PromptResult,
   StopResult,
   MoveResult,

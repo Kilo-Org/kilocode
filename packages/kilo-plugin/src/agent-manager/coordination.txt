@@ -32,4 +32,5 @@ If you're the assigned worker, finish in your own worktree. Keep requests to pub
 
 - Inspect the diff and reviews. Leave requested drafts as drafts. Wait for Agent Manager's ready notice, including after promotion or retargeting. Green PRs awaiting human approval are review-ready, not merge-ready.
 - For authorized merges, immediately before each merge verify the live base, head, required checks and unresolved inline threads (GitHub GraphQL `reviewThreads`, not just `gh pr view` comments). Stop on unresolved feedback and send it to the owner. Merge only the verified head (`--match-head-commit`) in dependency order, then test the combined target. Report what landed and any blockers.
+- After changing or merging worker PRs, verify them together with one `agent_manager` call (`action: "refresh"`).
 - Agent Manager frees merged worktrees and retains the conversations. Keep unmerged work intact. Use `release` for a finished worker whose checkout is no longer needed, `reopen` to continue its conversation in a fresh worktree, and `stop` only for requested removal. Let Agent Manager manage its worktrees, not raw git commands.

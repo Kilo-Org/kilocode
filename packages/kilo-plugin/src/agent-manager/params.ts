@@ -177,8 +177,8 @@ const Reopen = Schema.Struct({
   sessionID: SessionID,
 })
 
-const actions = ["list", "prompt", "stop", "move", "answer"] as const
-const actionHint = "Use list first to discover IDs and assignments. Use move only after list, once per worktree. Never edit agent-manager.json for these operations. Send null when starting sessions with mode and tasks."
+const actions = ["list", "prompt", "stop", "move", "answer", "refresh"] as const
+const actionHint = "Use list first for IDs and assignments, then move once per worktree. Never edit agent-manager.json. Use refresh to verify PR changes on GitHub. Send null when starting sessions."
 
 export const StartParams = Start
 export const TaskParams = Task
@@ -205,6 +205,7 @@ export const IndependentParams = Schema.Union([
     }),
   ),
   List,
+  Schema.Struct({ action: Schema.Literal("refresh") }),
   Prompt,
   Stop,
   Move,

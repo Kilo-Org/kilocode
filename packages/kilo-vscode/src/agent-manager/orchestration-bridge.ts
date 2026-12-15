@@ -11,6 +11,7 @@ import {
   answer,
   move,
   overview,
+  prSummary,
   prompt,
   sameManagedDirectory,
   type FilterState,
@@ -34,6 +35,7 @@ interface Options {
   state(directory?: string): WorktreeStateManager | undefined
   stats(directory?: string): Promise<{ worktrees: WorktreeStats[]; local?: LocalStats }>
   prs(directory?: string): Map<string, PRStatus>
+  refreshPRs(directory: string, ids: string[]): Promise<Map<string, PRStatus | null>>
   push(directory?: string): void
   resolve?(sessionID: string, directory?: string): ManagedSession | undefined
   managed(sessionID: string, directory?: string): boolean
@@ -227,6 +229,7 @@ function parseRequest(value: unknown): Request | undefined {
   const id = value.id
   const sessionID = SessionID.make(value.sessionID)
   if (value.operation === "overview") return overviewRequest(id, sessionID, value)
+  if (value.operation === "refresh") return { id, sessionID, operation: "refresh", swarm: value.swarm === true }
   if (typeof value.targetSessionID !== "string" || !value.targetSessionID) return
   const targetSessionID = SessionID.make(value.targetSessionID)
   if (value.operation === "prompt") return promptRequest(id, sessionID, targetSessionID, value)
@@ -427,7 +430,8 @@ export class AgentManagerOrchestrationBridge {
       if (!state || !root)
         throw new OrchestrationError("workspace_unavailable", "Agent Manager requires an open workspace")
       if (this.disposed || active.cancelled) return
-      const client = this.connection.current() ?? (await this.connection.client())
+      if (request.operation === "refresh") return await this.refresh(state, origin, request.swarm)
+      const client = await this.client()
       if (request.operation === "overview") {
         // Git stats are refreshed by the poller independently. A forced refresh
         // here can spawn one diff/ahead-behind pair per worktree and exceed the
@@ -474,6 +478,31 @@ export class AgentManagerOrchestrationBridge {
       if (this.disposed || active.cancelled) return
       return { error: failure(error) }
     }
+  }
+
+  private async refresh(state: WorktreeStateManager, origin: Origin, swarm: boolean): Promise<Outcome> {
+    const caller = state.getSession(origin.sessionID) ?? this.options.resolve?.(origin.sessionID, origin.directory)
+    if (!caller) throw new OrchestrationError("unknown_session", "Refresh requires an Agent Manager session.")
+    const workers =
+      swarm && this.options.swarmWorktrees()
+        ? state.getSessions().flatMap((session) => {
+            if (session.parentSessionId !== caller.id) return []
+            const link = ownedLink(state, session)
+            return link ? [link.worktree] : []
+          })
+        : []
+    const own = caller.worktreeId && state.getWorktree(caller.worktreeId)
+    const targets = workers.length || !own ? workers : [own]
+    if (!targets.length) return { result: { operation: "refresh", branches: {} } }
+    const ids = targets.map((wt) => wt.id)
+    const fresh = await this.options.refreshPRs(origin.directory, ids)
+    const branches = Object.fromEntries(
+      targets.map((wt) => {
+        const pr = fresh.get(wt.id)
+        return [wt.branch, pr ? prSummary(pr) : pr === null ? "no_pr" : "unavailable"] as const
+      }),
+    )
+    return { result: { operation: "refresh", branches } }
   }
 
   /** Frees or reopens the worktree of a session the caller started. */
@@ -658,9 +687,13 @@ export class AgentManagerOrchestrationBridge {
     }
   }
 
+  private client() {
+    return this.connection.current() ?? this.connection.client()
+  }
+
   private async reply(requestID: string, directory: string, result: Result): Promise<boolean> {
     try {
-      const client = this.connection.current() ?? (await this.connection.client())
+      const client = await this.client()
       await client.rpc(KiloAgentManagerRpc.Definition).reply({ requestID, result }, { location: { directory } })
       return true
     } catch (error) {
@@ -671,7 +704,7 @@ export class AgentManagerOrchestrationBridge {
 
   private async reject(requestID: string, directory: string, error: Failure): Promise<boolean> {
     try {
-      const client = this.connection.current() ?? (await this.connection.client())
+      const client = await this.client()
       await client.rpc(KiloAgentManagerRpc.Definition).reject({ requestID, error }, { location: { directory } })
       return true
     } catch (cause) {
