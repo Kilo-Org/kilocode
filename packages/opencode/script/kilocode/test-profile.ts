@@ -19,6 +19,7 @@ export namespace TestProfile {
         pty: ["server/httpapi-pty.test.ts", "server/httpapi-v2-pty.test.ts"],
         runtime: [
           "cli/serve/*.test.ts",
+          "kilocode/account/*.test.ts",
           "kilocode/background-process.test.ts",
           "kilocode/cli/install-artifact.test.ts",
           "kilocode/cli/tui/thread.test.ts",

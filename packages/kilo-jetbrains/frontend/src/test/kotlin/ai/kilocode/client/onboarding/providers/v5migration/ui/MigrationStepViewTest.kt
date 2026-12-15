@@ -5,7 +5,6 @@ import ai.kilocode.client.onboarding.providers.v5migration.FakeMigrationUiContro
 import ai.kilocode.client.onboarding.providers.v5migration.MigrationItemUiProgress
 import ai.kilocode.client.onboarding.providers.v5migration.MigrationUiPhase
 import ai.kilocode.client.onboarding.providers.v5migration.MigrationUiState
-import ai.kilocode.rpc.dto.LegacyAutocompleteSettingsDto
 import ai.kilocode.rpc.dto.LegacyMigrationDetectionDto
 import ai.kilocode.rpc.dto.LegacyMigrationResultItemDto
 import ai.kilocode.rpc.dto.LegacySettingsDto
@@ -272,11 +271,6 @@ class MigrationStepViewTest : BasePlatformTestCase() {
             alwaysAllowModeSwitch = true,
             alwaysAllowSubtasks = true,
             language = "en",
-            autocomplete = LegacyAutocompleteSettingsDto(
-                enableAutoTrigger = true,
-                enableSmartInlineTaskKeybinding = false,
-                enableChatAutocomplete = true,
-            ),
         ),
         hasData = true,
     )

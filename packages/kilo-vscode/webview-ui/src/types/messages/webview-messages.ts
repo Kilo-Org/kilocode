@@ -1,6 +1,6 @@
 import type { InstallMarketplaceItemOptions, MarketplaceItem } from "../marketplace"
 import type { FileAttachment } from "./parts"
-import type { MessageLoadMode } from "./sessions"
+import type { MessageLoadMode, SessionDollarTarget } from "./sessions"
 import type { PermissionFileDiff } from "./permissions"
 import type { ModelSelection, ProviderConfig } from "./providers"
 import type { Config } from "./config"
@@ -100,6 +100,8 @@ export interface PermissionResponseRequest {
   response: "once" | "always" | "reject"
   approvedAlways: string[]
   deniedAlways: string[]
+  /** Patterns whose saved rule the user cleared; the host deletes them. */
+  removedAlways?: string[]
   feedback?: string
 }
 
@@ -131,6 +133,11 @@ export interface RequestSessionModelUsageMessage {
   requestID: string
 }
 
+export type RequestSessionDollarsMessage = SessionDollarTarget & {
+  type: "requestSessionDollars"
+  requestID: string
+}
+
 export interface RequestCloudSessionsMessage {
   type: "requestCloudSessions"
   cursor?: string
@@ -145,6 +152,7 @@ export interface RequestGitRemoteUrlMessage {
 export interface RequestCloudSessionDataMessage {
   type: "requestCloudSessionData"
   sessionId: string
+  requestID: string
 }
 
 export interface ImportAndSendMessage {
@@ -217,11 +225,28 @@ export interface ValidateFilesRequest {
 
 export interface CancelLoginRequest {
   type: "cancelLogin"
+  /** The exact reconnect attempt to cancel, when the card or chooser being cancelled names one. */
+  attemptID?: string
+}
+
+export interface ReconnectKiloRequest {
+  type: "reconnectKilo"
+}
+
+/** Approve the account the CLI verified for exactly the held reconnect attempt the chooser displayed. */
+export interface ConfirmReconnectRequest {
+  type: "confirmReconnect"
+  attemptID: string
 }
 
 export interface SetOrganizationRequest {
   type: "setOrganization"
   organizationId: string | null
+  /**
+   * Correlates the `organizationSwitchResult` reply with this request. The host
+   * supplies one when a caller omits it, so every dispatched request is answered.
+   */
+  requestID?: string
 }
 
 export interface WebviewReadyRequest {
@@ -287,11 +312,8 @@ export interface ConfigureAgentManagerSetupScriptMessage {
 
 export interface OpenProfilePanelRequest {
   type: "openProfilePanel"
-}
-
-export interface OpenVSCodeSettingsRequest {
-  type: "openVSCodeSettings"
-  query: string
+  /** Start the device login once the Profile panel is open. */
+  login?: boolean
 }
 
 export interface OpenConfigFileRequest {
@@ -438,7 +460,7 @@ export interface QuestionRejectRequest {
 export interface SessionCostAlertResponseRequest {
   type: "sessionCostAlertResponse"
   sessionID: string
-  limit: number
+  alertID: string
   response: "continue" | "stop"
 }
 
@@ -469,16 +491,6 @@ export interface RenameSessionRequest {
 export interface ExportSessionTranscriptRequest {
   type: "exportSessionTranscript"
   sessionID: string
-}
-
-export interface RequestAutocompleteSettingsMessage {
-  type: "requestAutocompleteSettings"
-}
-
-export interface RequestChatCompletionMessage {
-  type: "requestChatCompletion"
-  text: string
-  requestId: string
 }
 
 export interface SpeechToTextPrewarmMessage {
@@ -534,14 +546,12 @@ export interface RequestGitChangesContextMessage {
   agentManagerContext?: string
 }
 
-export interface ChatCompletionAcceptedMessage {
-  type: "chatCompletionAccepted"
-  suggestionLength?: number
-}
 export interface UpdateSettingRequest {
   type: "updateSetting"
   key: string
   value: unknown
+  /** Echoed unchanged on the outcome message so the sender can match it to this write. */
+  writeId?: string
 }
 
 export interface RequestTimelineSettingMessage {
@@ -655,6 +665,12 @@ export interface UpdateConfigMessage {
   projectUnset?: string[][]
   globalBindingId?: string
   projectBindingId?: string
+  /**
+   * Identifies this write so the host can echo it on the one message that answers it.
+   * A `configUpdated` or `configUpdateFailed` carrying this id is the answer to this write;
+   * one without it came from somewhere else.
+   */
+  requestId?: string
 }
 
 export interface RequestNotificationSettingsMessage {
@@ -709,6 +725,12 @@ export interface TelemetryRequest {
   type: "telemetry"
   event: string
   properties?: Record<string, unknown>
+  target?: { sessionID: string; messageID?: string }
+}
+
+export interface SetTelemetryLevelRequest {
+  type: "setTelemetryLevel"
+  enabled: boolean
 }
 
 // Create a new worktree (with auto-created first session)
@@ -961,6 +983,14 @@ export interface OpenWorktreeRequest {
   worktreeId: string
 }
 
+// Copy one worktree's sessions into a new hosted workspace in Cloud. The
+// extension host owns the open session selection and the active session.
+export interface ContinueInCloudRequest {
+  type: "agentManager.continueInCloud"
+  projectId?: string
+  worktreeId: string
+}
+
 export interface AgentManagerCopyToClipboardRequest {
   type: "agentManager.copyToClipboard"
   text: string
@@ -969,6 +999,11 @@ export interface AgentManagerCopyToClipboardRequest {
 export interface AgentManagerSetIntroDismissedRequest {
   type: "agentManager.setIntroDismissed"
   dismissed: boolean
+}
+
+export interface AgentManagerSetSplashFoldedRequest {
+  type: "agentManager.setSplashFolded"
+  folded: boolean
 }
 
 // Copy text to the system clipboard via the extension host
@@ -1510,10 +1545,12 @@ export interface BrowserTabOpenExternalMessage {
 
 export interface RequestAutoApproveStateMessage {
   type: "requestAutoApproveState"
+  sessionID?: string
 }
 
 export interface ToggleAutoApproveMessage {
   type: "toggleAutoApprove"
+  sessionID?: string
 }
 
 export interface RequestSandboxStatusMessage {
@@ -1741,6 +1778,7 @@ export type WebviewMessage =
   | PRMergeRequest
   | { type: "sessionActivity"; state: Activity }
   | { type: "acknowledgeSession"; sessionID: string; eventID: string }
+  | { type: "requestWorkspaceScope" }
   | DocumentRequestMessage
   | DocumentOpenFileMessage
   | DocumentCopyPathMessage
@@ -1763,6 +1801,7 @@ export type WebviewMessage =
   | LoadMessagesRequest
   | LoadSessionsRequest
   | RequestSessionModelUsageMessage
+  | RequestSessionDollarsMessage
   | RequestCloudSessionsMessage
   | RequestGitRemoteUrlMessage
   | LoginRequest
@@ -1778,7 +1817,6 @@ export type WebviewMessage =
   | SetAgentManagerDefaultBaseBranchMessage
   | ConfigureAgentManagerSetupScriptMessage
   | OpenProfilePanelRequest
-  | OpenVSCodeSettingsRequest
   | OpenConfigFileRequest
   | OpenMarketplacePanelRequest
   | OpenAgentManagerRequest
@@ -1786,6 +1824,8 @@ export type WebviewMessage =
   | OpenFileRequest
   | ValidateFilesRequest
   | CancelLoginRequest
+  | ReconnectKiloRequest
+  | ConfirmReconnectRequest
   | SetOrganizationRequest
   | WebviewReadyRequest
   | WebviewFocusChangedRequest
@@ -1817,8 +1857,6 @@ export type WebviewMessage =
   | DeleteSessionRequest
   | RenameSessionRequest
   | ExportSessionTranscriptRequest
-  | RequestAutocompleteSettingsMessage
-  | RequestChatCompletionMessage
   | SpeechToTextPrewarmMessage
   | SpeechToTextStartMessage
   | SpeechToTextStopMessage
@@ -1828,7 +1866,6 @@ export type WebviewMessage =
   | RequestFilePickerMessage
   | RequestTerminalContextMessage
   | RequestGitChangesContextMessage
-  | ChatCompletionAcceptedMessage
   | UpdateSettingRequest
   | RequestTimelineSettingMessage
   | RequestAutoCleanupStateMessage
@@ -1878,6 +1915,7 @@ export type WebviewMessage =
   | ForgetSessionRequest
   | RenameWorktreeRequest
   | TelemetryRequest
+  | SetTelemetryLevelRequest
   | RequestRepoInfoMessage
   | RequestStateMessage
   | RequestProjectsMessage
@@ -1900,8 +1938,10 @@ export type WebviewMessage =
   | ShowLocalTerminalRequest
   | ShowWorktreeTerminalRequest
   | OpenWorktreeRequest
+  | ContinueInCloudRequest
   | AgentManagerCopyToClipboardRequest
   | AgentManagerSetIntroDismissedRequest
+  | AgentManagerSetSplashFoldedRequest
   | CopyToClipboardRequest
   | ShowExistingLocalTerminalRequest
   | AgentManagerOpenFileRequest

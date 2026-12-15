@@ -230,6 +230,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Автоматичне схвалення вимкнено. Натисніть, щоб автоматично схвалювати запити дозволів.",
   "prompt.action.autoApprove.sandboxExcluded": "Запити на вихід із пісочниці завжди виключено.",
+  "prompt.action.autoApprove.managed":
+    "Ваша організація вимагає схвалення вручну. Збережене налаштування не змінилося.",
+  "prompt.action.autoApprove.unavailable":
+    "Автоматичне схвалення недоступне, доки не вдасться перевірити політику дозволів.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Ваша організація не дозволяє режим без обмежень.",
   "prompt.action.enhanceDescription":
     "Кнопка 'Покращити запит' допомагає вдосконалити ваш запит, надаючи додатковий контекст, уточнення або перефразування. Введіть запит тут і натисніть кнопку ще раз, щоб побачити, як це працює.",
   "prompt.action.sandbox.enable": "Увімкнути пісочницю",
@@ -291,6 +296,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Увійдіть у ChatGPT знову, а потім надішліть повідомлення ще раз, щоб продовжити використання моделей Codex.",
 
+  "provider.failure.unauthorized": "Облікові дані відхилено (HTTP {{status}}). Увійдіть знову.",
+  "provider.failure.unauthorizedNoStatus": "Облікові дані відхилено. Увійдіть знову.",
+  "provider.failure.unauthenticated": "Вхід не виконано.",
+  "provider.failure.network": "Не вдалося з’єднатися з провайдером. Перевірте з’єднання.",
+  "provider.failure.http": "Помилка провайдера (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Помилка провайдера.",
+  "provider.failure.schema": "Неочікувана відповідь від провайдера.",
+
   "notification.permission.title": "Потрібен дозвіл",
   "notification.permission.titleSubagent": "Потрібен дозвіл (підагент)",
   "notification.permission.titleSkillShell": "Виконати команди оболонки з навички «{{skill}}»?",
@@ -298,6 +311,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Команда повністю виконується без обмежень файлової системи та мережі, лише для цієї команди. Git має записувати в .git, який доступний лише для читання в пісочниці та розташований поза робочим деревом у пов'язаному worktree. Правила дозволів Bash і автоматичне схвалення ніколи не схвалюють цей запит автоматично.",
   "ui.permission.manageAutoApprove": "Керувати правилами автоматичного схвалення",
+  "ui.permission.managedApproval": "Ваша організація вимагає одноразового схвалення цієї дії.",
   "ui.permission.reject": "Відхилити",
   "ui.permission.feedbackPlaceholder": "Скажіть Kilo, що зробити інакше",
   "ui.permission.feedbackHint": "Enter для відхилення, Esc для скасування",
@@ -308,6 +322,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Видалити з дозволених",
   "ui.permission.rule.addToDenied": "Додати до заблокованих",
   "ui.permission.rule.removeFromDenied": "Видалити із заблокованих",
+  "ui.permission.rule.fromConfig": "Керується файлом конфігурації",
   "ui.permission.toolLabel.read": "Читати",
   "ui.permission.toolLabel.edit": "Редагувати",
   "ui.permission.toolLabel.write": "Записати",
@@ -325,6 +340,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Читати завдання",
   "ui.permission.toolLabel.todoWrite": "Записати завдання",
   "ui.permission.toolLabel.codeSearch": "Пошук коду",
+  "ui.permission.toolLabel.browserOpen": "Вбудований браузер",
   "ui.permission.copyCommand": "Копіювати",
   "ui.approval.auto": "Схвалено автоматично",
   "ui.approval.manual": "Схвалено вами",
@@ -441,6 +457,8 @@ export const dict = {
   "settings.providers.connected.empty": "Підключених провайдерів немає",
   "settings.providers.section.popular": "Популярні провайдери",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ваша організація обмежує використання локальних облікових даних для інференсу. Виберіть модель своєї організації для цього контексту.",
   "settings.providers.tag.environment": "Середовище",
   "settings.providers.tag.config": "Конфігурація",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -553,6 +571,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Отримати вміст з URL",
   "settings.permissions.tool.websearch.description": "Шукати в інтернеті",
   "settings.permissions.tool.codesearch.description": "Шукати код в інтернеті",
+  "settings.permissions.tool.browser_open.description": "Відкрити сторінку у вбудованому браузері",
   "settings.permissions.tool.external_directory.description": "Доступ до файлів поза директорією проєкту",
   "settings.permissions.tool.doom_loop.description":
     "Виявляти повторювані виклики інструментів з однаковими вхідними даними",
@@ -626,6 +645,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Очікування авторизації...",
   "deviceAuth.status.success": "Вхід виконано успішно!",
   "deviceAuth.status.failed": "Вхід не вдався",
+  "deviceAuth.error.rateLimited": "Забагато спроб входу. Час до наступної спроби: {{delay}}.",
   "deviceAuth.status.cancelled": "Вхід скасовано",
   "deviceAuth.action.copyError": "Копіювати помилку",
   "deviceAuth.action.showDetails": "Показати деталі",
@@ -639,7 +659,16 @@ export const dict = {
 
   "profile.title": "Профіль",
   "profile.notLoggedIn": "Не увійшов",
+  "profile.expired": "Термін дії входу в Kilo минув або вхід було відкликано. Увійдіть знову, щоб продовжити.",
+  "profile.unavailable": "Не вдалося завантажити ваш профіль Kilo. Можливо, Kilo зараз недоступний.",
+  "profile.stale": "Не вдалося оновити ваш профіль. Показано останні завантажені дані.",
   "profile.action.login": "Увійти через Kilo Code",
+  "profile.reconnect.confirm.title": "Це ваш обліковий запис Kilo?",
+  "profile.reconnect.confirm.description":
+    "Kilo не вдалося перевірити обліковий запис, збережений на цьому пристрої, тому він перевірив обліковий запис, з яким ви ввійшли. Підтвердження збереже той самий обліковий запис.",
+  "profile.reconnect.confirm.account": "Перепідключитися як {account}",
+  "profile.reconnect.cancel": "Скасувати",
+  "deviceAuth.title.reconnect": "Перепідключення облікового запису Kilo",
   "profile.balance.title": "Баланс",
   "profile.balance.refresh": "Оновити баланс",
   "profile.usage.title": "Плани та використання",
@@ -699,9 +728,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Зробіть вебпошук доступним для моделей усіх постачальників.",
   "settings.checkpoints.title": "Контрольні точки",
   "settings.display.title": "Відображення",
-  "settings.autocomplete.title": "Автодоповнення",
-  "settings.autocomplete.model.title": "Модель автодоповнення",
-  "settings.autocomplete.model.description": "Виберіть модель для вбудованого (inline) автодоповнення коду",
   "settings.notifications.title": "Сповіщення",
   "settings.context.title": "Контекст",
   "settings.indexing.title": "Індексування",
@@ -747,6 +773,11 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code — це асистент з кодування на базі ШІ. Попросіть його розробити функцію, виправити помилку або пояснити вашу кодову базу.",
+  "session.workspaceScope.description":
+    "Чат Kilo використовує лише «{{folder}}» — першу папку в цьому робочому просторі.",
+  "session.workspaceScope.alternatives":
+    "Щоб працювати з іншою папкою, відкрийте її в окремому вікні або додайте як проєкт до Agent Manager.",
+  "session.workspaceScope.dismiss": "Закрити підказку про межі робочого простору",
   "session.messages.scrollToBottom": "Прокрутити до низу",
   "session.messages.initializing": "Ініціалізація...",
   "session.messages.taskStarting": "Запуск...",
@@ -782,6 +813,7 @@ export const dict = {
   "session.costAlert.continue": "Продовжити",
   "session.costAlert.question":
     "Ця сесія щойно перевищила поріг сповіщення для сесії {{limit}} і коштує {{cost}}. Продовжити?",
+  "session.costAlert.question.hidden": "Вартість цієї сесії досягла порога сповіщення. Продовжити?",
   "session.costAlert.stop": "Зупинити",
 
   "ui.sessionTurn.cancel": "Скасувати",
@@ -790,6 +822,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Немає провайдерів",
   "dialog.model.unavailable": "Моделі Kilo недоступні",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) недоступна. Підключіться до провайдера знову або виберіть іншу модель.",
+  "dialog.model.loadFailed": "Не вдалося завантажити провайдерів для цього проєкту.",
 
   "prompt.placeholder.connecting": "Підключення до сервера...",
   "prompt.placeholder.default":
@@ -841,8 +876,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Телеметрія",
   "settings.aboutKiloCode.telemetry.description":
-    'Телеметрія керується вбудованим налаштуванням телеметрії VS Code. Щоб вимкнути її, перейдіть до Налаштування > Телеметрія > Рівень телеметрії та встановіть значення "off". Перезапустіть VS Code, щоб застосувати зміну.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Відкрити налаштування телеметрії",
+    "Скористайтеся цим перемикачем, щоб змінити налаштування телеметрії в Kilo. Якщо телеметрію вимкнено у VS Code або в середовищі виконання, вона залишиться вимкненою.",
+  "settings.aboutKiloCode.telemetry.toggle": "Увімкнути телеметрію",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Не вдалося оновити налаштування телеметрії",
 
   "settings.agentBehaviour.subtab.agents": "Агенти",
   "settings.agentBehaviour.subtab.mcpServers": "MCP-сервери",
@@ -867,15 +903,6 @@ export const dict = {
   "settings.language.current": "Поточна:",
 
   "common.add": "Додати",
-
-  "settings.autocomplete.autoTrigger.title": "Увімкнути автоматичні підказки",
-  "settings.autocomplete.autoTrigger.description": "Автоматично показувати підказки під час введення",
-  "settings.autocomplete.smartKeybinding.title": "Увімкнути розумне прив'язування клавіш",
-  "settings.autocomplete.smartKeybinding.description":
-    "Використовувати розумне прив'язування клавіш для активації підказок",
-  "settings.autocomplete.chatAutocomplete.title": "Увімкнути автодоповнення в полі чату",
-  "settings.autocomplete.chatAutocomplete.description": "Показувати підказки автодоповнення в полі введення чату",
-  "settings.autocomplete.modelsHint": "Щоб вибрати модель для автодоповнення, див. Налаштування моделей.",
 
   "settings.notifications.sounds": "Звуки",
   "settings.notifications.enable.title": "Увімкнути звукові сповіщення",
@@ -937,6 +964,9 @@ export const dict = {
   "settings.experimental.nativeNotebookTools.title": "Власні інструменти для блокнотів",
   "settings.experimental.nativeNotebookTools.description":
     "Увімкнути експериментальні інструменти для читання, редагування та виконання блокнотів VS Code",
+  "settings.experimental.globIncludeIgnored.title": "Пошук в ігнорованих шляхах",
+  "settings.experimental.globIncludeIgnored.description":
+    "Папки або файли, у яких інструмент glob має шукати, навіть якщо їх виключає .gitignore чи інші ignore-файли. Використовуйте шаблони у стилі gitignore відносно робочої області; ігноровані папки всередині них і далі пропускаються.",
   "settings.experimental.continueOnDeny.title": "Продовжувати при відхиленні",
   "settings.experimental.continueOnDeny.description": "Продовжувати цикл агента, коли дозвіл відхилено",
   "settings.sandboxing.title": "Пісочниця",
@@ -953,6 +983,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Історія промптів для кожної розмови",
   "settings.experimental.conversationPromptHistory.description":
     "Зберігати історію промптів (ArrowUp/ArrowDown) окремо для кожної розмови замість однієї спільної історії для всіх.",
+  "settings.experimental.agentManagerSplash.title": "Екран привітання Agent Manager",
+  "settings.experimental.agentManagerSplash.description":
+    "Спробуйте нове знайомство з Agent Manager із прикладами робочих процесів. Застосовується відразу.",
   "settings.experimental.claudeMigration.title": "Міграція Claude Code",
   "settings.experimental.claudeMigration.description":
     "Одноразово імпортуйте підтримувані глобальні інструкції CLAUDE.md, прості навички та вимкнені визначення MCP. Оригінальні файли Claude не змінюються; після ввімкнення перезапустіть бекенд.",
@@ -1123,6 +1156,8 @@ export const dict = {
     "Керувати списком завдань. Дозволяє читання та оновлення внутрішнього списку завдань.",
   "settings.autoApprove.tool.webfetch": "Отримати URL. Дозволяє отримання вмісту з вказаного URL.",
   "settings.autoApprove.tool.websearch": "Шукати в інтернеті. Дозволяє зовнішній веб-пошук.",
+  "settings.autoApprove.tool.browser_open":
+    "Відкривати сторінки у вбудованому браузері. Це вбудований перегляд, а не автоматизація Playwright.",
   "settings.autoApprove.tool.doom_loop":
     "Запобігати повторюваним діям. Спрацьовує, коли той самий виклик інструменту повторюється з однаковими вхідними даними.",
 
@@ -1287,6 +1322,15 @@ export const dict = {
   "dialog.model.notSet": "Не встановлено",
 
   "profile.personalAccount": "Особистий акаунт",
+  "profile.policyOrganization": "Політика організації",
+  "profile.policyOrganization.hint":
+    "Вибрана організація визначає, які правила діють локально та які моделі доступні в Kilo Gateway. Запити до Kilo Gateway та їх оплату прив’язано до цієї організації. Історія в хмарі не змінюється.",
+  "profile.policyOrganization.switchFailed": "Не вдалося підтвердити зміну політики організації.",
+  "profile.policyOrganization.denied": "Зміну політики організації не було схвалено в браузері.",
+  "profile.policyOrganization.expired":
+    "Час на схвалення в браузері вичерпано. Спробуйте змінити політику організації ще раз.",
+  "profile.policyOrganization.accountMismatch":
+    "Схваліть зміну в браузері, використовуючи той самий акаунт Kilo, що й у VS Code.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/uk.ts
 
@@ -1373,6 +1417,9 @@ export const dict = {
   "settings.saveBar.cancel": "Скасувати",
   "settings.saveBar.saving": "Збереження…",
   "settings.saveBar.saveFailed": "Не вдалося зберегти налаштування",
+  "settings.saveBar.dismissError": "Закрити",
+  "settings.saveBar.unconfirmedWrite": "Хост розширення не підтвердив «{{name}}».",
+  "settings.saveBar.unconfirmedSave": "Хост розширення не підтвердив збереження. Спробуйте ще раз.",
   "notifications.action.next": "Далі",
   "notifications.action.close": "Закрити",
   "notifications.action.tryModel": "Спробувати {{model}}",
@@ -1383,6 +1430,9 @@ export const dict = {
   "settings.indexing.kiloSignIn.description": "Увійдіть у Kilo, щоб використовувати hosted embeddings.",
   // Missing translations - English fallbacks until translated
   "profile.switchingAccount": "Перемикання акаунту…",
+  "profile.unavailableAccount": "Недоступний акаунт",
+  "profile.selectOrganization": "Виберіть організацію",
+  "profile.switchFailed": "Не вдалося підтвердити перемикання акаунта.",
   "settings.agentBehaviour.createMode": "Створити новий режим",
   "settings.agentBehaviour.createMode.button": "Створити",
   "settings.agentBehaviour.createMode.cancel": "Скасувати",

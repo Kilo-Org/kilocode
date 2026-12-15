@@ -9,6 +9,7 @@ import { Database } from "@opencode-ai/core/database/database"
 import { SessionV2 } from "@opencode-ai/core/session"
 import { SessionExecution } from "@opencode-ai/core/session/execution"
 import { BackgroundJob } from "@/background/job"
+import { Auth } from "@/auth"
 import { Bus } from "@/bus"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -33,6 +34,8 @@ const it = testEffect(
     Session.layer.pipe(
       Layer.provide(Bus.layer),
       Layer.provide(AppNodeBuilder.build(Storage.node)),
+      Layer.provide(AppNodeBuilder.build(Config.node)),
+      Layer.provide(Auth.defaultLayer),
       Layer.provide(SyncEvent.defaultLayer),
       Layer.provide(RuntimeFlags.layer({ experimentalWorkspaces: false })),
       Layer.provide(AppNodeBuilder.build(BackgroundJob.node)),

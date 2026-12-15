@@ -1,6 +1,6 @@
 ---
 title: "API Reference"
-description: "Complete API reference for the Kilo AI Gateway, including chat completions, FIM completions, and model listing endpoints."
+description: "Complete API reference for the Kilo AI Gateway, including chat completions and model listing endpoints."
 ---
 
 # API Reference
@@ -8,8 +8,10 @@ description: "Complete API reference for the Kilo AI Gateway, including chat com
 The Kilo AI Gateway provides an OpenAI-compatible API. All endpoints use the base URL:
 
 ```
-https://api.kilo.ai/api/gateway
+https://ai-gateway.kilo.ai/api/v1
 ```
+
+For programmatic organization usage data, see the separate [Analytics API reference](https://app.kilo.ai/api/docs) and [organization analytics guide](/docs/collaborate/teams/analytics#analytics-api).
 
 ## Chat completions
 
@@ -130,7 +132,7 @@ type ChatCompletionChunk = {
 ### Example request
 
 ```bash
-curl -X POST "https://api.kilo.ai/api/gateway/chat/completions" \
+curl -X POST "https://ai-gateway.kilo.ai/api/v1/chat/completions" \
   -H "Authorization: Bearer $KILO_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -238,53 +240,12 @@ The gateway automatically handles common tool calling issues:
 - **Missing results**: Inserts placeholder results for tool calls without responses
 - **ID normalization**: Normalizes tool call IDs per provider requirements (Anthropic, Mistral)
 
-## FIM completions
-
-Fill-in-the-middle completions for code generation, powered by Mistral Codestral.
-
-```
-POST /api/fim/completions
-```
-
-### Request body
-
-```typescript
-type FIMRequest = {
-  model: string // Must be a Mistral model (e.g., "mistralai/codestral-2508")
-  prompt: string // Code before the cursor
-  suffix?: string // Code after the cursor
-  max_tokens?: number // Maximum tokens (capped at 1000)
-  temperature?: number
-  stop?: string[]
-  stream?: boolean
-}
-```
-
-### Example request
-
-```bash
-curl -X POST "https://api.kilo.ai/api/fim/completions" \
-  -H "Authorization: Bearer $KILO_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "mistralai/codestral-2508",
-    "prompt": "def fibonacci(n):\n    if n <= 1:\n        return n\n    ",
-    "suffix": "\n\nprint(fibonacci(10))",
-    "max_tokens": 200,
-    "stream": false
-  }'
-```
-
-{% callout type="info" %}
-FIM completions are limited to Mistral models (model IDs starting with `mistralai/`). BYOK is supported with the `codestral` key type.
-{% /callout %}
-
 ## TypeSafe System One
 
-Route TypeSafe System One requests through the gateway with your Kilo API key. This endpoint is not OpenAI-compatible; use it with the `@typesafe-ai/sdk` client, which points its base URL at the TypeSafe gateway path.
+Route TypeSafe System One requests through the gateway with your Kilo API key. This endpoint is not OpenAI-compatible; use it with the `@typesafe-ai/sdk` client, with its base URL set to `https://ai-gateway.kilo.ai/api` (the SDK appends `/v1/systemone`).
 
 ```
-POST /typesafe/v1/systemone
+POST /systemone
 ```
 
 The gateway forwards each request to OpenRouter using the platform credential, so no OpenRouter key is required. Requests are limited to the pinned `typesafe/jev-1.13` model, and an HTTP request that omits the model defaults to it; the bare `jev-1.13` SDK model ID is also accepted. Gateway authentication, rate limits, balance checks, and organization policy apply, and upstream usage is billed to your Kilo account.
@@ -294,7 +255,7 @@ import { TypeSafeClient } from "@typesafe-ai/sdk"
 
 const client = new TypeSafeClient({
   apiKey: process.env.KILO_API_KEY,
-  baseURL: "https://api.kilo.ai/api/gateway/typesafe",
+  baseURL: "https://ai-gateway.kilo.ai/api",
   defaultModel: "typesafe/jev-1.13",
 })
 

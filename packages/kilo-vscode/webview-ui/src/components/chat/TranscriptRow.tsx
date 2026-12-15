@@ -114,10 +114,6 @@ export const TranscriptRowView: Component<TranscriptRowViewProps> = (props) => {
                   feedback.rate({
                     messageID: row().message.id,
                     sessionID: row().message.sessionID,
-                    parentMessageID: row().message.parentID ?? "",
-                    providerID: row().message.providerID ?? row().message.model?.providerID ?? "",
-                    modelID: row().message.modelID ?? row().message.model?.modelID ?? "",
-                    variant: row().message.model?.variant,
                     next,
                   }),
               }}

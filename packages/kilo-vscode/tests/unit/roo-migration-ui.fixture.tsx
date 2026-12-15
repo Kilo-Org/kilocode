@@ -24,11 +24,7 @@ Object.assign(globalThis, {
   Event: window.Event,
   MouseEvent: window.MouseEvent,
   MessageEvent: window.MessageEvent,
-  getComputedStyle: (node: Element) => {
-    const value = style(node)
-    Object.defineProperty(value, "animationName", { configurable: true, value: "none" })
-    return value
-  },
+  getComputedStyle: style,
   requestAnimationFrame: window.requestAnimationFrame.bind(window),
   cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
   acquireVsCodeApi: () => ({
@@ -114,7 +110,7 @@ const catalog = {
   mcpServers: [{ name: "Unsupported server", type: "stdio" }],
   customModes: [{ name: "Unsupported mode", slug: "unsupported" }],
   defaultModel: { provider: "unsupported", model: "unsupported" },
-  settings: { language: "de", autoApprovalEnabled: true, autocomplete: { enableAutoTrigger: true } },
+  settings: { language: "de", autoApprovalEnabled: true },
 }
 
 assert.equal(requests().length, 0)

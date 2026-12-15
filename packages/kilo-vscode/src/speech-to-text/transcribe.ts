@@ -1,5 +1,6 @@
 import type { KiloConnectionService } from "../services/cli-backend/connection-service"
 import { getErrorMessage } from "../kilo-provider-utils"
+import { byok, byokError, byokUnavailable, policyScope, readPolicy } from "../kilo-provider/managed-policy"
 import { getSpeechToTextModel } from "./models"
 import { hasCustomSource, sourceHeaders, sourceUrl, type SpeechToTextSource } from "./source"
 
@@ -38,7 +39,15 @@ export async function transcribeSpeech(
   signal?: AbortSignal,
   source?: SpeechToTextSource,
 ): Promise<SpeechToTextResult> {
-  if (hasCustomSource(source)) return await transcribeWithSource(source, input, signal)
+  if (hasCustomSource(source)) {
+    const { client, current } = policyScope(connection)
+    const policy = client && current() ? await readPolicy(client, dir, signal) : undefined
+    if (signal?.aborted) return failure(signal.reason, signal)
+    const error = byokError(current() ? byok(policy) : "unavailable")
+    if (error) return { ok: false, error }
+    const result = await transcribeWithSource(source, input, signal)
+    return current() ? result : { ok: false, error: byokUnavailable }
+  }
 
   const cfg = connection.getServerConfig()
   if (!cfg) return { ok: false, error: "Not connected to the Kilo backend", code: "not_connected" }

@@ -226,6 +226,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "เปิดใช้การอนุมัติอัตโนมัติแล้ว คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ",
   "prompt.action.autoApprove.disabled": "ปิดใช้การอนุมัติอัตโนมัติแล้ว คลิกเพื่ออนุมัติคำขอสิทธิ์โดยอัตโนมัติ",
   "prompt.action.autoApprove.sandboxExcluded": "พร้อมท์การออกจากแซนด์บ็อกซ์จะถูกยกเว้นเสมอ",
+  "prompt.action.autoApprove.managed": "องค์กรของคุณกำหนดให้อนุมัติด้วยตนเอง การตั้งค่าที่บันทึกไว้ไม่เปลี่ยนแปลง",
+  "prompt.action.autoApprove.unavailable": "การอนุมัติอัตโนมัติจะใช้งานไม่ได้จนกว่าจะตรวจสอบนโยบายสิทธิ์ได้",
+  "prompt.action.autoApprove.unrestrictedBlocked": "องค์กรของคุณไม่อนุญาตให้ใช้โหมดไม่จำกัด",
   "prompt.action.enhanceDescription":
     "ปุ่ม 'ปรับปรุงพรอมต์' ช่วยปรับปรุงพรอมต์ของคุณโดยให้บริบทเพิ่มเติม ชี้แจง หรือเขียนใหม่ ลองพิมพ์พรอมต์ที่นี่และคลิกปุ่มอีกครั้งเพื่อดูว่ามันทำงานอย่างไร",
   "prompt.action.indexing": "การตั้งค่าการสร้างดัชนี",
@@ -287,6 +290,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "เข้าสู่ระบบ ChatGPT อีกครั้ง จากนั้นส่งข้อความของคุณใหม่เพื่อใช้งานโมเดล Codex ต่อไป",
 
+  "provider.failure.unauthorized": "ข้อมูลรับรองถูกปฏิเสธ (HTTP {{status}}) โปรดเข้าสู่ระบบอีกครั้ง",
+  "provider.failure.unauthorizedNoStatus": "ข้อมูลรับรองถูกปฏิเสธ โปรดเข้าสู่ระบบอีกครั้ง",
+  "provider.failure.unauthenticated": "ยังไม่ได้เข้าสู่ระบบ",
+  "provider.failure.network": "ไม่สามารถเชื่อมต่อผู้ให้บริการได้ โปรดตรวจสอบการเชื่อมต่อของคุณ",
+  "provider.failure.http": "เกิดข้อผิดพลาดของผู้ให้บริการ (HTTP {{status}})",
+  "provider.failure.httpNoStatus": "เกิดข้อผิดพลาดของผู้ให้บริการ",
+  "provider.failure.schema": "ได้รับการตอบกลับที่ไม่คาดคิดจากผู้ให้บริการ",
+
   "notification.permission.title": "ต้องการสิทธิ์",
   "notification.permission.titleSubagent": "ต้องการสิทธิ์ (ตัวแทนย่อย)",
   "notification.permission.titleSkillShell": 'เรียกใช้คำสั่งเชลล์จากสกิล "{{skill}}" หรือไม่?',
@@ -294,6 +305,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "การดำเนินการนี้จะรันคำสั่งทั้งหมดโดยไม่มีการจำกัดระบบไฟล์และเครือข่าย สำหรับคำสั่งนี้เท่านั้น Git ต้องเขียนลงใน .git ซึ่งเป็นแบบอ่านอย่างเดียวในแซนด์บ็อกซ์ และอยู่นอก worktree สำหรับ worktree ที่เชื่อมโยง กฎอนุญาตของ Bash และการอนุมัติอัตโนมัติจะไม่อนุมัติพร้อมท์นี้โดยอัตโนมัติ",
   "ui.permission.manageAutoApprove": "จัดการกฎการอนุมัติอัตโนมัติ",
+  "ui.permission.managedApproval": "องค์กรของคุณกำหนดให้ใช้การอนุมัติแบบครั้งเดียวสำหรับการดำเนินการนี้",
   "ui.permission.reject": "ปฏิเสธ",
   "ui.permission.feedbackPlaceholder": "บอก Kilo ว่าควรทำต่างออกไปอย่างไร",
   "ui.permission.feedbackHint": "Enter เพื่อปฏิเสธ, Esc เพื่อยกเลิก",
@@ -303,6 +315,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "นำออกจากรายการที่อนุญาต",
   "ui.permission.rule.addToDenied": "เพิ่มไปยังรายการที่ถูกปฏิเสธ",
   "ui.permission.rule.removeFromDenied": "นำออกจากรายการที่ถูกปฏิเสธ",
+  "ui.permission.rule.fromConfig": "จัดการโดยไฟล์การตั้งค่า",
   "ui.permission.toolLabel.read": "อ่าน",
   "ui.permission.toolLabel.edit": "แก้ไข",
   "ui.permission.toolLabel.write": "เขียน",
@@ -320,6 +333,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "อ่านรายการงาน",
   "ui.permission.toolLabel.todoWrite": "เขียนรายการงาน",
   "ui.permission.toolLabel.codeSearch": "ค้นหาโค้ด",
+  "ui.permission.toolLabel.browserOpen": "เบราว์เซอร์ในตัว",
   "ui.permission.copyCommand": "คัดลอก",
   "ui.approval.auto": "อนุมัติอัตโนมัติ",
   "ui.approval.manual": "คุณเป็นผู้อนุมัติ",
@@ -477,6 +491,8 @@ export const dict = {
   "settings.providers.section.popular": "ผู้ให้บริการยอดนิยม",
   "settings.providers.select.placeholder": "เลือกผู้ให้บริการ...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "องค์กรของคุณจำกัดการใช้ข้อมูลรับรองในเครื่องสำหรับการอนุมาน โปรดเลือกโมเดลขององค์กรสำหรับบริบทนี้",
   "settings.providers.tag.environment": "สภาพแวดล้อม",
   "settings.providers.tag.config": "กำหนดค่า",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -594,6 +610,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "ดึงเนื้อหาจาก URL",
   "settings.permissions.tool.websearch.description": "ค้นหาบนเว็บ",
   "settings.permissions.tool.codesearch.description": "ค้นหาโค้ดบนเว็บ",
+  "settings.permissions.tool.browser_open.description": "เปิดหน้าในเบราว์เซอร์ในตัว",
   "settings.permissions.tool.external_directory.description": "เข้าถึงไฟล์นอกไดเรกทอรีโปรเจกต์",
   "settings.permissions.tool.doom_loop.description": "ตรวจจับการเรียกเครื่องมือซ้ำด้วยข้อมูลนำเข้าเหมือนกัน",
 
@@ -665,6 +682,7 @@ export const dict = {
   "deviceAuth.status.waiting": "กำลังรอการอนุญาต...",
   "deviceAuth.status.success": "เข้าสู่ระบบสำเร็จ!",
   "deviceAuth.status.failed": "เข้าสู่ระบบล้มเหลว",
+  "deviceAuth.error.rateLimited": "พยายามเข้าสู่ระบบหลายครั้งเกินไป ลองอีกครั้งใน {{delay}}",
   "deviceAuth.error.detailsTitle": "รายละเอียดข้อผิดพลาดการเข้าสู่ระบบ",
   "deviceAuth.status.cancelled": "ยกเลิกการเข้าสู่ระบบ",
   "deviceAuth.action.tryAgain": "ลองอีกครั้ง",
@@ -678,7 +696,16 @@ export const dict = {
 
   "profile.title": "โปรไฟล์",
   "profile.notLoggedIn": "ยังไม่ได้เข้าสู่ระบบ",
+  "profile.expired": "การเข้าสู่ระบบ Kilo ของคุณหมดอายุหรือถูกเพิกถอน โปรดเข้าสู่ระบบอีกครั้งเพื่อดำเนินการต่อ",
+  "profile.unavailable": "ไม่สามารถโหลดโปรไฟล์ Kilo ของคุณได้ ขณะนี้อาจไม่สามารถเชื่อมต่อ Kilo ได้",
+  "profile.stale": "ไม่สามารถรีเฟรชโปรไฟล์ของคุณได้ กำลังแสดงข้อมูลที่โหลดล่าสุด",
   "profile.action.login": "เข้าสู่ระบบด้วย Kilo Code",
+  "profile.reconnect.confirm.title": "นี่คือบัญชี Kilo ของคุณหรือไม่",
+  "profile.reconnect.confirm.description":
+    "Kilo ไม่สามารถยืนยันบัญชีที่บันทึกไว้ในอุปกรณ์นี้ได้ จึงตรวจสอบบัญชีที่คุณลงชื่อเข้าใช้ การอนุมัติจะคงบัญชีเดิมไว้",
+  "profile.reconnect.confirm.account": "เชื่อมต่อใหม่ในชื่อ {account}",
+  "profile.reconnect.cancel": "ยกเลิก",
+  "deviceAuth.title.reconnect": "กำลังเชื่อมต่อบัญชี Kilo ของคุณใหม่",
   "profile.balance.title": "ยอดคงเหลือ",
   "profile.balance.refresh": "รีเฟรชยอดคงเหลือ",
   "profile.usage.title": "แผนและการใช้งาน",
@@ -738,9 +765,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "ทำให้โมเดลจากผู้ให้บริการทั้งหมดใช้การค้นหาเว็บได้",
   "settings.checkpoints.title": "จุดตรวจสอบ",
   "settings.display.title": "การแสดงผล",
-  "settings.autocomplete.title": "เติมข้อความอัตโนมัติ",
-  "settings.autocomplete.model.title": "โมเดล Autocomplete",
-  "settings.autocomplete.model.description": "เลือกโมเดลที่ใช้สำหรับการเติมโค้ดแบบอินไลน์ (inline completions)",
   "settings.notifications.title": "การแจ้งเตือน",
   "settings.context.title": "บริบท",
 
@@ -749,6 +773,10 @@ export const dict = {
   "settings.aboutKiloCode.title": "เกี่ยวกับ Kilo Code",
 
   "session.messages.welcome": "Kilo Code เป็นผู้ช่วยเขียนโค้ด AI ขอให้สร้างฟีเจอร์ แก้ไขบัก หรืออธิบายโค้ดเบสของคุณ",
+  "session.workspaceScope.description": "แชต Kilo ใช้เฉพาะ “{{folder}}” ซึ่งเป็นโฟลเดอร์แรกในพื้นที่ทำงานนี้",
+  "session.workspaceScope.alternatives":
+    "หากต้องการทำงานกับโฟลเดอร์อื่น ให้เปิดโฟลเดอร์นั้นในหน้าต่างแยกต่างหาก หรือเพิ่มเป็นโปรเจกต์ใน Agent Manager",
+  "session.workspaceScope.dismiss": "ปิดคำแนะนำเกี่ยวกับขอบเขตพื้นที่ทำงาน",
   "session.messages.scrollToBottom": "เลื่อนไปด้านล่าง",
   "session.messages.initializing": "กำลังเริ่มต้น...",
   "session.messages.taskStarting": "กำลังเริ่มทำงาน...",
@@ -784,6 +812,7 @@ export const dict = {
   "session.costAlert.continue": "ดำเนินการต่อ",
   "session.costAlert.question":
     "เซสชันนี้เพิ่งเกินเกณฑ์แจ้งเตือนต่อเซสชันของคุณที่ {{limit}} และมีค่าใช้จ่าย {{cost}} ต้องการดำเนินการต่อหรือไม่?",
+  "session.costAlert.question.hidden": "ค่าใช้จ่ายของเซสชันนี้ถึงเกณฑ์แจ้งเตือนแล้ว ต้องการดำเนินการต่อหรือไม่?",
   "session.costAlert.stop": "หยุด",
 
   "ui.sessionTurn.cancel": "ยกเลิก",
@@ -792,6 +821,9 @@ export const dict = {
 
   "dialog.model.noProviders": "ไม่มีผู้ให้บริการ",
   "dialog.model.unavailable": "ไม่สามารถใช้โมเดล Kilo ได้",
+  "dialog.model.selectedUnavailable":
+    "ไม่สามารถใช้ {{model}} ({{provider}}) ได้ โปรดเชื่อมต่อผู้ให้บริการอีกครั้งหรือเลือกโมเดลอื่น",
+  "dialog.model.loadFailed": "ไม่สามารถโหลดผู้ให้บริการสำหรับโปรเจกต์นี้ได้",
 
   "prompt.placeholder.connecting": "กำลังเชื่อมต่อกับเซิร์ฟเวอร์...",
   "prompt.placeholder.error": "การเชื่อมต่อล้มเหลว ตรวจสอบแผงเอาต์พุตหรือรีสตาร์ทส่วนขยาย",
@@ -840,8 +872,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetry",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetry ถูกควบคุมโดยการตั้งค่า Telemetry ในตัวของ VS Code หากต้องการปิดใช้งาน ให้ไปที่ Settings > Telemetry > Telemetry Level แล้วตั้งค่าเป็น "off" รีสตาร์ท VS Code เพื่อให้การเปลี่ยนแปลงมีผล',
-  "settings.aboutKiloCode.telemetry.openSettings": "เปิดการตั้งค่า Telemetry",
+    "ใช้สวิตช์นี้เพื่อเปลี่ยนการตั้งค่าการส่งข้อมูลเทเลเมทรีของ Kilo หาก VS Code หรือสภาพแวดล้อมปิดการส่งข้อมูลเทเลเมทรี การส่งข้อมูลจะยังคงปิดอยู่",
+  "settings.aboutKiloCode.telemetry.toggle": "เปิดการส่งข้อมูลเทเลเมทรี",
+  "settings.aboutKiloCode.telemetry.saveFailed": "ไม่สามารถอัปเดตการตั้งค่าการส่งข้อมูลเทเลเมทรีได้",
 
   "settings.agentBehaviour.subtab.agents": "ตัวแทน",
   "settings.agentBehaviour.subtab.mcpServers": "เซิร์ฟเวอร์ MCP",
@@ -865,13 +898,6 @@ export const dict = {
 
   "common.add": "เพิ่ม",
 
-  "settings.autocomplete.autoTrigger.title": "เปิดใช้งานการเติมอัตโนมัติแบบอินไลน์",
-  "settings.autocomplete.autoTrigger.description": "แสดงข้อเสนอแนะการเติมอัตโนมัติระหว่างพิมพ์",
-  "settings.autocomplete.smartKeybinding.title": "เปิดใช้งานปุ่มลัดงานอินไลน์อัจฉริยะ",
-  "settings.autocomplete.smartKeybinding.description": "ใช้ปุ่มลัดอัจฉริยะสำหรับงานอินไลน์",
-  "settings.autocomplete.chatAutocomplete.title": "เปิดใช้งานเติมอัตโนมัติแชท",
-  "settings.autocomplete.chatAutocomplete.description": "แสดงข้อเสนอแนะเติมอัตโนมัติในช่องแชท",
-  "settings.autocomplete.modelsHint": "เลือกโมเดลที่ใช้สำหรับการเติมอัตโนมัติได้ที่การตั้งค่าโมเดล",
   "settings.notifications.sounds": "เสียง",
   "settings.notifications.enable.title": "เปิดใช้การแจ้งเตือนด้วยเสียง",
   "settings.notifications.enable.description":
@@ -931,6 +957,9 @@ export const dict = {
   "settings.experimental.nativeNotebookTools.title": "เครื่องมือโน้ตบุ๊กดั้งเดิม",
   "settings.experimental.nativeNotebookTools.description":
     "เปิดใช้งานเครื่องมือทดลองสำหรับการอ่าน แก้ไข และเรียกใช้โน้ตบุ๊ก VS Code",
+  "settings.experimental.globIncludeIgnored.title": "ค้นหาพาธที่ถูกละเว้น",
+  "settings.experimental.globIncludeIgnored.description":
+    "โฟลเดอร์หรือไฟล์ที่เครื่องมือ glob ควรค้นหาแม้ว่า .gitignore หรือไฟล์ ignore อื่นๆ จะยกเว้นไว้ ใช้รูปแบบสไตล์ gitignore ที่อ้างอิงจากเวิร์กสเปซ โฟลเดอร์ที่ถูกละเว้นภายในจะยังคงถูกข้าม",
   "settings.experimental.continueOnDeny.title": "ดำเนินต่อเมื่อถูกปฏิเสธ",
   "settings.experimental.continueOnDeny.description": "ดำเนินลูปเอเจนต์ต่อเมื่อสิทธิ์ถูกปฏิเสธ",
   "settings.sandboxing.title": "การทำงานในแซนด์บ็อกซ์",
@@ -947,6 +976,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "ประวัติพรอมต์แยกตามการสนทนา",
   "settings.experimental.conversationPromptHistory.description":
     "แยกประวัติพรอมต์ (ArrowUp/ArrowDown) ตามแต่ละการสนทนา แทนการใช้ประวัติเดียวร่วมกันในทุกการสนทนา",
+  "settings.experimental.agentManagerSplash.title": "หน้าต้อนรับ Agent Manager",
+  "settings.experimental.agentManagerSplash.description":
+    "ลองหน้าบทนำใหม่ของ Agent Manager พร้อมตัวอย่างเวิร์กโฟลว์ มีผลทันที",
   "settings.experimental.claudeMigration.title": "การย้าย Claude Code",
   "settings.experimental.claudeMigration.description":
     "นำเข้าคำสั่ง CLAUDE.md ระดับโลกที่รองรับ ทักษะอย่างง่าย และคำจำกัดความ MCP ที่ปิดใช้งานเพียงครั้งเดียว ไฟล์ Claude ต้นฉบับจะไม่ถูกแก้ไข ให้เริ่มแบ็กเอนด์ใหม่หลังเปิดใช้งาน",
@@ -1144,6 +1176,8 @@ export const dict = {
   "settings.autoApprove.tool.todoreadwrite": "จัดการรายการงาน อนุญาตให้อ่านและอัปเดตรายการงานภายใน",
   "settings.autoApprove.tool.webfetch": "ดึงข้อมูลจาก URL อนุญาตให้ดึงเนื้อหาจาก URL ที่ระบุ",
   "settings.autoApprove.tool.websearch": "ค้นหาบนเว็บ อนุญาตให้ทำการค้นหาเว็บภายนอก",
+  "settings.autoApprove.tool.browser_open":
+    "เปิดหน้าในเบราว์เซอร์ในตัว นี่คือการแสดงตัวอย่างในแอป ไม่ใช่ระบบอัตโนมัติของเบราว์เซอร์ Playwright",
   "settings.autoApprove.tool.external_directory":
     "เข้าถึงไฟล์นอกพื้นที่ทำงาน (Workspace) ถูกเรียกเมื่อเข้าถึงไฟล์ภายนอกไดเรกทอรีโปรเจ็กต์ปัจจุบัน",
   "settings.autoApprove.tool.doom_loop":
@@ -1288,7 +1322,18 @@ export const dict = {
   "settings.providers.notSet": "ไม่ได้ตั้งค่า (ใช้ค่าเริ่มต้นของเซิร์ฟเวอร์)",
   "dialog.model.notSet": "ไม่ได้ตั้งค่า",
   "profile.personalAccount": "บัญชีส่วนตัว",
+  "profile.policyOrganization": "นโยบายองค์กร",
+  "profile.policyOrganization.hint":
+    "องค์กรที่เลือกจะกำหนดนโยบายที่ใช้ในเครื่องและโมเดลที่ใช้ได้ใน Kilo Gateway โดย Kilo Gateway จะใช้ขอบเขตขององค์กรนั้นสำหรับคำขอและการเรียกเก็บเงิน ประวัติบนคลาวด์จะไม่เปลี่ยนแปลง",
+  "profile.policyOrganization.switchFailed": "ยืนยันการเปลี่ยนนโยบายองค์กรไม่สำเร็จ",
+  "profile.policyOrganization.denied": "การเปลี่ยนนโยบายองค์กรไม่ได้รับอนุมัติในเบราว์เซอร์ของคุณ",
+  "profile.policyOrganization.expired": "หมดเวลาอนุมัติในเบราว์เซอร์แล้ว ลองเปลี่ยนนโยบายองค์กรอีกครั้ง",
+  "profile.policyOrganization.accountMismatch":
+    "อนุมัติการเปลี่ยนแปลงในเบราว์เซอร์ด้วยบัญชี Kilo เดียวกับที่ใช้ใน VS Code",
   "profile.switchingAccount": "กำลังสลับบัญชี…",
+  "profile.unavailableAccount": "บัญชีที่ใช้ไม่ได้",
+  "profile.selectOrganization": "เลือกองค์กร",
+  "profile.switchFailed": "ยืนยันการสลับบัญชีไม่สำเร็จ",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/th.ts
 
   "question.summary": "{{n}} จาก {{total}} คำถาม",
@@ -1373,6 +1418,9 @@ export const dict = {
   "settings.saveBar.cancel": "ยกเลิก",
   "settings.saveBar.saving": "กำลังบันทึก…",
   "settings.saveBar.saveFailed": "ไม่สามารถบันทึกการตั้งค่าได้",
+  "settings.saveBar.dismissError": "ปิด",
+  "settings.saveBar.unconfirmedWrite": "โฮสต์ของส่วนขยายไม่ได้ยืนยัน “{{name}}”",
+  "settings.saveBar.unconfirmedSave": "โฮสต์ของส่วนขยายไม่ได้ยืนยันการบันทึก ลองอีกครั้ง",
   "notifications.action.next": "ถัดไป",
   "notifications.action.close": "ปิด",
   "notifications.action.tryModel": "ลองใช้ {{model}}",

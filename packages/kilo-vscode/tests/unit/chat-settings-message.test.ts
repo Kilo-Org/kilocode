@@ -118,6 +118,7 @@ describe("buildChatSettingsMessage", () => {
         settings: {
           showSessionActions: true,
           shiftTabCyclesVariant: true,
+          agentManagerSplash: false,
           browserAutomation: true,
           agentManagerBrowserOpenLinksIn: "external",
           workspaceTrusted: true,

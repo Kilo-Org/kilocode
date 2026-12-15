@@ -37,7 +37,7 @@ export function sameReconcileShape(
   for (const [i, n] of incoming.entries()) {
     const c = current[i]!
     if (c.id !== n.id) return false
-    if (c.cost !== n.cost) return false
+    if (c.cost !== n.cost || c.costRoute !== n.costRoute) return false
     if (!sameParts(getParts(c.id) ?? c.parts, n.parts)) return false
   }
   return true

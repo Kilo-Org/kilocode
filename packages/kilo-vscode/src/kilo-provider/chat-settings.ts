@@ -10,6 +10,9 @@ export function buildChatSettingsMessage() {
     settings: {
       showSessionActions: vscode.workspace.getConfiguration("kilo-code.new").get<boolean>("showSessionActions", true),
       shiftTabCyclesVariant: config.get<boolean>("shiftTabCyclesVariant", true),
+      agentManagerSplash:
+        vscode.workspace.getConfiguration("kilo-code.new.experimental").get<boolean>("agentManagerSplash", false) ===
+        true,
       browserAutomation: vscode.workspace
         .getConfiguration("kilo-code.new.experimental")
         .get("browserAutomation", false),
@@ -32,6 +35,7 @@ export function watchChatConfig(post: Post): vscode.Disposable {
     if (
       event.affectsConfiguration("kilo-code.new.chat") ||
       event.affectsConfiguration("kilo-code.new.showSessionActions") ||
+      event.affectsConfiguration("kilo-code.new.experimental.agentManagerSplash") ||
       event.affectsConfiguration("kilo-code.new.experimental.browserAutomation") ||
       event.affectsConfiguration("kilo-code.new.agentManager.browser.openLinksIn")
     ) {

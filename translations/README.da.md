@@ -124,7 +124,6 @@ Læs mere om [agents og brugerdefinerede agents](https://kilo.ai/docs/code-with-
 ### Hvad den gør
 
 - **Kodegenerering** fra naturligt sprog på tværs af flere filer.
-- **Inline-autocomplete** med ghost-text-forslag og Tab for at acceptere.
 - **Selvkontrol**, så agenten gennemgår og retter sit eget arbejde.
 - **Terminal- og browserkontrol** til at køre kommandoer og automatisere webben.
 - **MCP-markedsplads** til at finde og tilslutte MCP-servere, der udvider agentens muligheder.

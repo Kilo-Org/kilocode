@@ -36,6 +36,7 @@ import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Effect, Layer } from "effect"
 import path from "node:path"
+import { signedOutAdmission } from "./kilocode/session-admission-fixture" // kilocode_change
 import { testEffect } from "./lib/effect"
 
 const cassette =
@@ -129,6 +130,7 @@ const it = testEffect(
       [Config.node, config],
       [Snapshot.node, Snapshot.noopLayer],
       [SessionExecution.node, execution],
+      signedOutAdmission, // kilocode_change
     ],
   ),
 )
