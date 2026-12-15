@@ -44,6 +44,13 @@ const livePR: PRStatus = {
   files: 0,
 }
 
+function lookup<T>(expected: Record<string, T>) {
+  return (id: string) => {
+    if (!(id in expected)) throw new Error(`Unexpected lookup for ${id}`)
+    return expected[id]
+  }
+}
+
 describe("child row mapping", () => {
   it("pairs only child sessions with the worktree Agent Manager created for them", () => {
     const sessions = [
@@ -80,9 +87,9 @@ describe("child row mapping", () => {
       ],
     )[0]!
     const context: ChildRowContext = {
-      title: () => "Generated title",
-      activity: () => "busy",
-      sessionActivity: () => "idle",
+      title: lookup({ child: "Generated title" }),
+      activity: lookup({ "wt-child": "busy" as const }),
+      sessionActivity: lookup({ child: "idle" as const }),
       prs: { "wt-child": livePR },
     }
     expect(childRow(child, context)).toEqual({
@@ -101,7 +108,7 @@ describe("child row mapping", () => {
     })
     const unlabeled = { ...child, worktree: { ...child.worktree, label: undefined } }
     expect(childRow(unlabeled, context).title).toBe("Generated title")
-    expect(childRow(unlabeled, { ...context, title: () => undefined }).title).toBe("branch-wt-child")
+    expect(childRow(unlabeled, { ...context, title: lookup({ child: undefined }) }).title).toBe("branch-wt-child")
   })
 
   it("builds the shared freed row with its dismissal key and saved PR", () => {
@@ -117,8 +124,8 @@ describe("child row mapping", () => {
       prState: "merged",
     }
     const context: Pick<ChildRowContext, "title" | "sessionActivity"> = {
-      title: () => "Generated title",
-      sessionActivity: () => "idle",
+      title: lookup({ released: "Generated title" }),
+      sessionActivity: lookup({ released: "idle" as const }),
     }
     expect(freedChildRow(freed, context)).toMatchObject({
       sessionId: "released",
@@ -129,7 +136,9 @@ describe("child row mapping", () => {
       activity: "idle",
       pr: { number: 4, url: "https://github.com/acme/app/pull/4", state: "merged" },
     })
-    expect(freedChildRow(freed, { ...context, sessionActivity: () => "busy" }).clearKey).toBeUndefined()
+    expect(
+      freedChildRow(freed, { ...context, sessionActivity: lookup({ released: "busy" as const }) }).clearKey,
+    ).toBeUndefined()
     expect(freedChildRow({ ...freed, label: undefined }, context).title).toBe("Generated title")
   })
 })
