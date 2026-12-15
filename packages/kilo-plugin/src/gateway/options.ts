@@ -1,8 +1,6 @@
 export * as GatewayOptions from "./options.js"
 
 import type { KiloModels } from "@kilocode/gateway-core"
-import type { Model } from "@opencode/core/model"
-import { Variant } from "@opencode/core/variant"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect, Option, Schema } from "effect"
 
@@ -130,14 +128,4 @@ export function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
   if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
   // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
   return "@opencode/ai/providers/openrouter"
-}
-
-// The Gateway's Gemini contract has its own thinking levels and turns reasoning off with a zero budget, unlike the
-// generic Gemini variants. Gemini variants use the shared Gateway shape and lower it like the legacy Gateway variants.
-export function variants(source: KiloModels.Model, base: Model.Info, supports?: readonly Variant.Support[]) {
-  if (source.aiSDKProvider !== "google") return Variant.resolve(base, supports)
-  return Variant.resolve({ ...base, package: packageFor() }, supports).map((variant) => ({
-    ...variant,
-    settings: lower(source.aiSDKProvider, variant.settings ?? {}),
-  }))
 }

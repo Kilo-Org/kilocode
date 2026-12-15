@@ -1432,7 +1432,7 @@ describe("KiloGatewayPlugin", () => {
     ),
   )
 
-  it.live("routes google models to Gemini generateContent with Gateway thinking variants", () =>
+  it.live("routes google models to Gemini generateContent with the generic Gemini variants", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => {
         const backend = fixture()
@@ -1476,7 +1476,7 @@ describe("KiloGatewayPlugin", () => {
                   supported_parameters: ["tools", "reasoning"],
                   opencode: {
                     ai_sdk_provider: "google",
-                    reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high", "xhigh", "max"] }],
+                    reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "medium", "high"] }],
                   },
                 },
                 {
@@ -1500,19 +1500,19 @@ describe("KiloGatewayPlugin", () => {
             const model = yield* models.get(kilo, gemini)
             expect(model?.package).toBe("@opencode/ai/providers/google")
             expect((yield* models.get(kilo, unknown))?.package).toBe("@opencode/ai/providers/openrouter")
+            // The generic Gemini variants, like the generic variants of every other dialect.
             const off = { includeThoughts: false, thinkingBudget: 0 }
             const level = (thinkingLevel: string) => ({ includeThoughts: true, thinkingLevel })
             const expected = [
-              { id: "none", reasoning: { enabled: false }, thinkingConfig: off },
-              { id: "low", reasoning: { effort: "low" }, thinkingConfig: level("LOW") },
-              { id: "high", reasoning: { effort: "high" }, thinkingConfig: level("HIGH") },
-              { id: "xhigh", reasoning: { effort: "xhigh" }, thinkingConfig: level("HIGH") },
-              { id: "max", reasoning: { effort: "max" }, thinkingConfig: level("HIGH") },
+              { id: "none", thinkingConfig: off },
+              { id: "low", thinkingConfig: level("low") },
+              { id: "medium", thinkingConfig: level("medium") },
+              { id: "high", thinkingConfig: level("high") },
             ]
             expect(model?.variants).toEqual(
               expected.map((variant) => ({
                 id: Model.VariantID.make(variant.id),
-                settings: { reasoning: variant.reasoning, thinkingConfig: variant.thinkingConfig },
+                settings: { thinkingConfig: variant.thinkingConfig },
               })),
             )
             const session = yield* host.session.create({ title: "Gemini dialect" })
@@ -1571,7 +1571,7 @@ describe("KiloGatewayPlugin", () => {
               for (const [variant, thinkingConfig] of [
                 [undefined, undefined],
                 ["none", off],
-                ["thinking", { includeThoughts: true }],
+                ["thinking", { includeThoughts: true, thinkingBudget: -1 }],
               ] as const) {
                 const sent = yield* send({
                   providerID: kilo,

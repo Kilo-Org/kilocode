@@ -22,6 +22,7 @@ import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { KiloConfigPolicy } from "@opencode/core/kilocode/config/policy"
 import { ACCOUNT_VERSION_SETTING } from "@opencode/core/kilocode/managed-gateway-transport"
+import { Variant } from "@opencode/core/variant"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { define } from "@opencode/plugin/effect/plugin"
@@ -1154,7 +1155,7 @@ export function toModelInfo(
     // shape, so they only apply when reasoning_options is absent (e.g. admin-authored custom LLM variants).
     variants: source.reasoningOptions
       ? source.reasoning
-        ? GatewayOptions.variants(source, base, source.reasoningOptions)
+        ? Variant.resolve(base, source.reasoningOptions)
         : []
       : source.variants && Object.keys(source.variants).length > 0
         ? Object.entries(source.variants)
@@ -1165,7 +1166,7 @@ export function toModelInfo(
               settings: GatewayOptions.lower(source.aiSDKProvider, options),
             }))
         : source.reasoning
-          ? GatewayOptions.variants(source, base)
+          ? Variant.resolve(base)
           : [],
   }
 }
