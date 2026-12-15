@@ -10,7 +10,7 @@ set -euo pipefail
 #        per `kilo run` and cap a single call at 540 s).
 # The token reaches the step as `${{ steps.<id>.outputs.token }}`; it is never
 # written to GITHUB_ENV, printed, or passed in a curl argument.
-readonly sts=https://sts.kiloapps.io
+readonly sts=https://sts.kilo-sts.dev
 readonly uts=https://uts.kiloapps.io
 readonly gateway_audience=kilo-gateway
 readonly gateway_scope=kilo-gateway:inference
