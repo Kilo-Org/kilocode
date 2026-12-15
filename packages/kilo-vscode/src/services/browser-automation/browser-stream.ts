@@ -17,7 +17,7 @@ import {
   type WheelInteraction,
 } from "../../shared/browser-stream"
 
-type Scope = { browserId: string; navigation: number; committed?: number }
+type Scope = { browserId: string; navigation: number; committed?: number; loaderId?: string }
 type Key = Extract<BrowserInteraction, { kind: "key" }>
 type Pointer = Extract<BrowserInteraction, { kind: "pointer" }>
 type Wheel = WheelInteraction
@@ -613,14 +613,13 @@ export class BrowserStream {
   }
 
   // Only a new main-frame document releases held input. Same-document navigations, such as pushState, keep it.
-  private readonly navigated = (event: { frame: { id?: string; parentId?: string } }): void => {
+  private readonly navigated = (event: { frame: { id?: string; parentId?: string; loaderId?: string } }): void => {
     if (this.closed || event.frame.parentId) return
     if (event.frame.id) this.mainFrameId = event.frame.id
-    this.scope = { ...this.identity() }
-    this.reset()
-    this.rebind()
-    void this.install()
     void this.serial(() => this.release()).catch(() => this.report("navigation release failed"))
+    // The network session may already have rebound capture for this document.
+    if (event.frame.loaderId && event.frame.loaderId === this.scope.loaderId) return
+    this.synchronize(true)
   }
 
   private serial<T>(run: () => Promise<T>): Promise<T> {
@@ -650,18 +649,20 @@ export class BrowserStream {
   }
 
   // A same-document commit need not paint again. The broker also calls this when it advances the committed identity.
-  synchronize(): void {
+  synchronize(newDocument = false): void {
     const scope = this.identity()
     if (
+      !newDocument &&
       scope.browserId === this.scope.browserId &&
       scope.navigation === this.scope.navigation &&
-      scope.committed === this.scope.committed
+      scope.committed === this.scope.committed &&
+      scope.loaderId === this.scope.loaderId
     )
       return
     this.scope = { ...scope }
     this.reset()
     this.rebind()
-    if (this.capture) void this.install()
+    if (newDocument || this.capture) void this.install()
   }
 
   private async connect(): Promise<CDPSession> {

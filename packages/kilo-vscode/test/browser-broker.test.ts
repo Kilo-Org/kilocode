@@ -23,6 +23,21 @@ type FixtureOptions = Omit<BrowserBrokerOptions, "launch"> & { launch?: (options
 function makeBroker(options: FixtureOptions): BrowserBroker {
   return new BrowserBroker(options as unknown as BrowserBrokerOptions)
 }
+
+function listening(address: string) {
+  const url = new URL(address)
+  return new Promise<boolean>((resolve, reject) => {
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNREFUSED") return resolve(false)
+      reject(error)
+    })
+  })
+}
+
 type Network = NonNullable<BrowserBrokerOptions["network"]>
 const network: Network = async () => ({
   active: true,
@@ -731,23 +746,30 @@ describe("BrowserBroker", () => {
     const route = { sessionId: "one", directory: "/tmp/project" }
     const url = "http://localhost:3000/"
     const events: string[] = []
+    const gateways: string[] = []
+    const pages: EventEmitter[] = []
     const broker = makeBroker({
       log: () => {},
       network,
-      launch: async () => {
+      launch: async (config) => {
+        gateways.push(config.proxy!.server)
         events.push("launch")
         return {
-          close: async () => void events.push("exit"),
+          close: async () => {
+            await Promise.resolve()
+            events.push("exit")
+          },
           newContext: async () => {
             events.push("context")
+            const page = Object.assign(new EventEmitter(), {
+              url: () => url,
+              title: async () => "Local app",
+              goto: async () => undefined,
+            })
+            pages.push(page)
             return {
               close: async () => {},
-              newPage: async () =>
-                Object.assign(new EventEmitter(), {
-                  url: () => url,
-                  title: async () => "Local app",
-                  goto: async () => undefined,
-                }),
+              newPage: async () => page,
             }
           },
         }
@@ -762,15 +784,81 @@ describe("BrowserBroker", () => {
       await broker.prepare(route)
       expect(events).toEqual(["launch"])
       expect(broker.sessions()).toEqual([])
-      jest.advanceTimersByTime(15_000)
+      jest.advanceTimersByTime(14_999)
+      expect(await listening(gateways[0]!)).toBe(true)
+      expect(events).toEqual(["launch"])
+      jest.advanceTimersByTime(1)
+      expect(await listening(gateways[0]!)).toBe(false)
       expect(events).toEqual(["launch", "exit"])
       await Promise.all([broker.prepare(route), broker.open(route, url, false)])
       jest.advanceTimersByTime(30_000)
+      expect(await listening(gateways[1]!)).toBe(true)
       expect(events).toEqual(["launch", "exit", "launch", "context"])
       await broker.close(route.sessionId)
       jest.advanceTimersByTime(15_000)
+      expect(await listening(gateways[1]!)).toBe(false)
       expect(events).toEqual(["launch", "exit", "launch", "context", "exit"])
+      await broker.open(route, url, false)
+      await broker.open({ ...route, sessionId: "two" }, url, false)
+      pages[1]!.emit("crash")
+      jest.advanceTimersByTime(15_000)
+      expect(await listening(gateways[2]!)).toBe(true)
+      pages[2]!.emit("crash")
+      jest.advanceTimersByTime(15_000)
+      expect(await listening(gateways[2]!)).toBe(false)
+      expect(events.at(-1)).toBe("exit")
     } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test.each(["enabled", "trusted", "owner"])("warmup contains errors from %s", async (source) => {
+    const logs: unknown[][] = []
+    const failure = new Error(`${source} unavailable`)
+    const fail = () => {
+      throw failure
+    }
+    const broker = makeBroker({
+      log: (...args) => logs.push(args),
+      enabled: source === "enabled" ? fail : undefined,
+      trusted: source === "trusted" ? fail : undefined,
+    })
+    brokers.push(broker)
+    if (source === "owner") broker.bind(fail)
+    await broker.prepare({ sessionId: "one", directory: "/tmp/project" })
+    expect(logs).toEqual([["Browser warmup failed", failure]])
+  })
+
+  test("an unrelated session closing cannot expire a warmup still attaching capture", async () => {
+    const attaching = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const exits: string[] = []
+    const broker = makeBroker({
+      log: () => {},
+      launch: async () => ({
+        debugging: 9222,
+        newBrowserCDPSession: async () => {
+          attaching.resolve()
+          await resume.promise
+          return { send: async () => ({}), detach: async () => {} }
+        },
+        close: async () => void exits.push("exit"),
+      }),
+    })
+    brokers.push(broker)
+    jest.useFakeTimers()
+    try {
+      const preparing = broker.prepare({ sessionId: "one", directory: "/tmp/project" })
+      await attaching.promise
+      await broker.closeScoped("other")
+      jest.advanceTimersByTime(30_000)
+      expect(exits).toEqual([])
+      resume.resolve()
+      await preparing
+      jest.advanceTimersByTime(15_000)
+      expect(exits).toEqual(["exit"])
+    } finally {
+      resume.resolve()
       jest.useRealTimers()
     }
   })
@@ -1697,6 +1785,44 @@ describe("BrowserBroker", () => {
     expect(broker.get(route.sessionId, "two")?.status).toBe(scoped ? "ready" : undefined)
     expect(broker.get("other", "two")?.status).toBe(scoped ? "ready" : undefined)
     expect(broker.sessions().sort()).toEqual(scoped ? ["other", "pending"] : [])
+  })
+
+  test("disposal stops both listeners before a stalled context can finish closing", async () => {
+    const closing = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const url = "http://localhost:3000/"
+    let gateway = ""
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      launch: async (config) => {
+        gateway = config.proxy!.server
+        return {
+          close: async () => {},
+          newContext: async () => ({
+            close: async () => {
+              closing.resolve()
+              await resume.promise
+            },
+            newPage: async () =>
+              Object.assign(new EventEmitter(), { url: () => url, title: async () => "", goto: async () => {} }),
+          }),
+        }
+      },
+    })
+    brokers.push(broker)
+    const env = await broker.env()
+    await broker.open({ sessionId: "one", directory: "/tmp/project" }, url, false)
+    expect(await listening(gateway)).toBe(true)
+    const disposed = broker.disposeAsync()
+    try {
+      await closing.promise
+      expect(await listening(gateway)).toBe(false)
+      expect(await listening(env.KILO_BROWSER_BROKER_URL!)).toBe(false)
+    } finally {
+      resume.resolve()
+      await disposed
+    }
   })
 
   test("does not create a context after disposal interrupts browser launch", async () => {

@@ -111,6 +111,7 @@ interface Entry {
   proxy: BrowserProxyHandle
   workerPort?: number
   committed: number
+  loaderId?: string
   network?: Pick<BrowserNetwork, "authorize" | "close" | "active">
   waiting: Set<string>
   local: boolean
@@ -341,6 +342,7 @@ export class BrowserBroker {
         browserId: entry.browserId,
         navigation: entry.state.navigation,
         committed: entry.workerPort ? entry.committed : undefined,
+        loaderId: entry.workerPort ? entry.loaderId : undefined,
       }),
       (frame) => {
         if (!this.view(route.sessionId, route.projectId, frame, true) || entry.viewport?.active !== true) return
@@ -479,9 +481,14 @@ export class BrowserBroker {
 
   /** Overlap process startup with address entry. Only a navigation creates a page or contacts a site. */
   async prepare(route: BrowserRoute): Promise<void> {
-    if (this.closed || this.opts.enabled?.() === false || this.opts.trusted?.() === false || !this.resolve(route)) return
-    await this.ensureBrowser().catch((error: unknown) => this.opts.log("Browser warmup failed", error))
-    this.scheduleIdleClose()
+    try {
+      if (this.closed || this.opts.enabled?.() === false || this.opts.trusted?.() === false) return
+      if (!this.resolve(route)) return
+      await this.ensureBrowser()
+      this.scheduleIdleClose()
+    } catch (error) {
+      this.opts.log("Browser warmup failed", error)
+    }
   }
 
   open(route: BrowserRoute, target: string, capture = true): Promise<BrowserState> {
@@ -590,9 +597,12 @@ export class BrowserBroker {
         },
         // A new document starts a new view identity, so input for the old document cannot reach it. Same-document
         // navigations keep the identity, so a client-side route change does not restart the view or drop input.
-        committed: () => {
+        committed: (loaderId) => {
+          entry.loaderId = loaderId
           if (entry.navigating) {
             entry.committed = entry.state.navigation
+            // The stream's frameNavigated event can arrive before this session sees the commit.
+            if (entry.workerPort) entry.stream?.synchronize()
             return
           }
           entry.state.navigation++
@@ -769,14 +779,10 @@ export class BrowserBroker {
     if (this.closed) return
     this.closed = true
     clearTimeout(this.idle)
-    await Promise.all([...this.proxies].map((proxy) => proxy.close()))
-    await Promise.all([...new Set([...this.entries.keys(), ...this.pending.keys()])].map((key) => this.stop(key)))
-    this.proxies.clear()
-    await this.browserStarting?.catch((error: unknown) => this.opts.log("Browser startup failed", error))
-    await this.closeBrowser()
+    // Stop accepting connections before waiting on page or context teardown.
     this.tools?.dispose()
     this.tools = undefined
-    await new Promise<void>((resolve) => {
+    const closing = new Promise<void>((resolve) => {
       if (!this.server) return resolve()
       this.server.close(() => resolve())
       for (const socket of this.sockets) socket.destroy()
@@ -785,6 +791,13 @@ export class BrowserBroker {
     })
     this.server = undefined
     this.port = undefined
+    const failed = (error: unknown) => this.opts.log("Browser disposal failed", error)
+    await Promise.all([closing, this.release(), ...[...this.proxies].map((proxy) => proxy.close().catch(failed))])
+    const keys = new Set([...this.entries.keys(), ...this.pending.keys()])
+    await Promise.all([...keys].map((key) => this.stop(key).catch(failed)))
+    this.proxies.clear()
+    await this.browserStarting?.catch(failed)
+    await this.closeBrowser()
     this.listeners.clear()
     this.viewers.clear()
     this.pointers.clear()
@@ -795,10 +808,10 @@ export class BrowserBroker {
   }
 
   private scheduleIdleClose(): void {
-    if (this.closed || !this.browser || this.pending.size) return
+    if (this.closed || !this.browser || this.browserStarting || this.pending.size) return
     if ([...this.entries.values()].some((entry) => !entry.dead)) return
     clearTimeout(this.idle)
-    this.idle = setTimeout(() => void this.closeBrowser(), 15_000)
+    this.idle = setTimeout(() => void this.closeBrowser(), 15_000).unref()
   }
 
   private async closeBrowser(): Promise<void> {
@@ -834,18 +847,11 @@ export class BrowserBroker {
     browser: BrowserContextFactory,
     port: number | undefined,
   ): Promise<BrowserContextFactory> {
-    let disconnected = false
-    const onDisconnected = () => {
-      disconnected = true
-      this.lost(browser)
-    }
     this.browser = browser
-    this.debugging = ("debugging" in browser ? browser.debugging : undefined) ?? port
-    browser.on?.("disconnected", onDisconnected)
+    this.debugging = browser.debugging ?? port
+    browser.on?.("disconnected", () => this.lost(browser))
     if (this.closed) {
-      this.browser = undefined
-      this.debugging = undefined
-      await browser.close().catch((error: unknown) => this.opts.log("Browser close failed", error))
+      await this.closeBrowser()
       throw new Error("Browser broker is closed")
     }
     if (browser.isConnected?.() === false) {
@@ -854,7 +860,7 @@ export class BrowserBroker {
     }
     if (this.debugging && "newBrowserCDPSession" in browser) {
       const ext = await BrowserCaptureExtension.load(browser as unknown as Browser, this.opts.log)
-      if (disconnected || this.closed || this.browser !== browser || browser.isConnected?.() === false) {
+      if (this.closed || this.browser !== browser || browser.isConnected?.() === false) {
         ext?.dispose()
         this.lost(browser)
         throw new Error("Browser disconnected during startup")
@@ -887,6 +893,7 @@ export class BrowserBroker {
   private kill(entry: Entry, message: string): void {
     if (entry.dead) return
     entry.dead = true
+    this.scheduleIdleClose()
     this.tools?.revoke(entry.browserId)
     void entry.stream?.close().catch((error: unknown) => this.opts.log("Browser stream close failed", error))
     void entry.network?.close().catch((error: unknown) => this.opts.log("Browser network close failed", error))
