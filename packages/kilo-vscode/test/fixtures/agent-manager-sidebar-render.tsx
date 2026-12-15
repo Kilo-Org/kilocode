@@ -229,7 +229,7 @@ function Sidebar() {
       }}
       resetReview={noop}
       busy={() => false}
-      blocked={() => false}
+      blocked={(_, id) => id === "child"}
       activityFor={(_, id) => (id === "child" ? "busy" : "idle")}
       sessionActivity={activity}
       bindings={bindings}
@@ -294,6 +294,9 @@ assert.match(details.textContent, /Changes requested/)
 assert.ok(deletion)
 deletion.arm("p", "child")
 assert.equal(deletion.pending(), undefined)
+deletion.arm("p", "parent")
+assert.equal(deletion.pending()?.worktreeId, "parent")
+deletion.cancel()
 assert.equal(find(".am-pr-badge-comments", worker).textContent, "3")
 find(".am-pr-badge-comments", worker).click()
 find(".am-pr-badge-main", worker).click()

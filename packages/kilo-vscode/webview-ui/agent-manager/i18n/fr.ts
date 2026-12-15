@@ -434,6 +434,7 @@ export const dict = {
   "agentManager.documents.title": "Documents",
   "agentManager.documents.scratchpad": "Bloc-notes partagé",
   "agentManager.documents.scratchpadEmpty": "Le bloc-notes ne contient pas encore de fichiers.",
+  "agentManager.documents.keepOpen": "Double-cliquez pour garder ouvert",
   "agentManager.documents.toggle": "Afficher/masquer le panneau des documents",
   "agentManager.documents.tabs": "Documents ouverts",
   "agentManager.documents.empty": "Ouvrez un fichier depuis le chat ou le diff pour en afficher un aperçu ici.",
