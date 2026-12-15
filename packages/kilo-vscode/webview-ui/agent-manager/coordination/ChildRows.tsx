@@ -47,12 +47,14 @@ export const ChildSummary: Component<{
     ]
       .filter(Boolean)
       .join(" · ")
-  const faces = createMemo(() =>
+  // Agents that work or wait for the user keep a face on the collapsed card, working first. The PR rail covers the rest.
+  const active = createMemo(() =>
     props.rows
-      .filter((row) => row.sessionId)
-      .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity)))
-      .slice(0, FACES),
+      .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
+      .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
   )
+  const faces = createMemo(() => active().slice(0, FACES))
+  const more = () => active().length - faces().length
   return (
     <button
       type="button"
@@ -73,6 +75,9 @@ export const ChildSummary: Component<{
             {(row) => <AgentAvatar id={row().sessionId!} status={running(row().activity) ? "running" : undefined} />}
           </Index>
         </span>
+        <Show when={more() > 0}>
+          <span class="am-coord-more">+{more()}</span>
+        </Show>
       </Show>
       <span class="am-coord-count">{counts().total}</span>
       <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>

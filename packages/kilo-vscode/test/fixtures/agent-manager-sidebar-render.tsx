@@ -301,6 +301,24 @@ find(".am-worktree-subtitle", worker).click()
 find(".am-worktree-branch", worker).click()
 assert.deepEqual(actions, ["threads:p:child", "pr:p:child", "session:worker", "session:worker"])
 
+// The parent's card shows every agent's PR in creation order, so the group never needs expanding to check them.
+const rail = find(".am-coord-prs", card("parent"))
+assert.deepEqual(
+  [...rail.querySelectorAll(".am-coord-rail button")].map((cell) => cell.dataset.status),
+  ["changes", "none", "merged"],
+)
+assert.equal(summary.querySelectorAll('[data-component="agent-avatar"]').length, 1)
+find('[data-status="changes"]', rail).click()
+assert.equal(actions.at(-1), "pr:p:child")
+find('[data-status="merged"]', rail).click()
+assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url, projectId: "p" })
+const agents = [...(await hover(card("parent"))).querySelectorAll(".am-coord-pr-line")]
+assert.deepEqual(
+  agents.map((line) => line.querySelector("[data-status]")?.getAttribute("data-status")),
+  ["changes", "none", "merged"],
+)
+assert.match(agents[0]!.textContent, /Label child#2 · Changes requested · Running/)
+
 find(".am-coord-merged").click()
 find(".am-coord-child-freed .am-pr-badge-main").click()
 assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url })

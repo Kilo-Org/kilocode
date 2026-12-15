@@ -540,4 +540,6 @@ export const dict = {
   "agentManager.coordination.merged": "已合併 {{count}}",
   "agentManager.coordination.needsYou": "需要你",
   "agentManager.coordination.freed": "Worktree 已釋放。點擊即可閱讀對話。",
+  "agentManager.coordination.prs": "其代理的 Pull request",
+  "agentManager.coordination.noPR": "尚無 Pull request",
 }

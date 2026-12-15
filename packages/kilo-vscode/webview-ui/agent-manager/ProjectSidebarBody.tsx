@@ -54,6 +54,7 @@ import { worktreeDropReference } from "./worktree-references"
 import { beginPromptMentionDrop, endPromptMentionDrop } from "../src/utils/prompt-mention-drop"
 import { childTitle, families, freedRow, worktreePR } from "./coordination/children"
 import { ChildRows, ChildSummary, type SidebarChild } from "./coordination/ChildRows"
+import { PRRail, PRRailDetails } from "./coordination/PRRail"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
@@ -354,6 +355,10 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       return [{ ...item, createdAt: child.createdAt, active: false }]
     }),
   ]
+  const openChildPR = (child: SidebarChild, pr: PRStatus) => {
+    if (child.worktree) return props.onOpenPR?.(props.project.id, child.worktree.id)
+    post({ type: "agentManager.openExternal", url: pr.url })
+  }
   const childGroup = (row: string | null) => {
     const key = `${props.project.id}:${row ?? "local"}`
     const items = createMemo(() => children(row))
@@ -370,18 +375,31 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
         if (id && !open()) expanded.toggle(key)
       }),
     )
+    const actions = {
+      t: props.t,
+      onOpenPR: openChildPR,
+      onView: props.onViewChild,
+      onShowMerged: () => {
+        if (!open()) expanded.toggle(key)
+        expanded.setMerged(key, true)
+      },
+    }
     return {
       present,
       summary: () =>
         present() ? (
-          <ChildSummary
-            rows={items()}
-            expanded={open()}
-            onToggle={() => expanded.toggle(key)}
-            shortcut={shortcut()}
-            t={props.t}
-          />
+          <>
+            <ChildSummary
+              rows={items()}
+              expanded={open()}
+              onToggle={() => expanded.toggle(key)}
+              shortcut={shortcut()}
+              t={props.t}
+            />
+            <PRRail rows={items()} {...actions} />
+          </>
         ) : undefined,
+      details: () => <PRRailDetails rows={items()} {...actions} />,
       rows: () => (
         <Show when={present() && open()}>
           <ChildRows
@@ -411,6 +429,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       <div use:sortable class={`am-wt-sortable ${sortable.isActiveDraggable ? "am-wt-dragging" : ""}`}>
         <WorktreeItem
           summary={group.summary()}
+          agents={group.details()}
           completed={completion.completed(worktree.id)}
           onCompletionEnd={() => completion.release(worktree.id)}
           worktree={worktree}
@@ -530,7 +549,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           <button type="button" class="am-local-label" title={props.local?.branch}>
             {props.t("agentManager.local")}
           </button>
-          <Show when={!localGroup.present()} fallback={localGroup.summary()}>
+          <Show when={!localGroup.present()} fallback={<div class="am-wt-row2">{localGroup.summary()}</div>}>
             <Show when={props.local === undefined}>
               <span class="am-local-branch-skeleton" />
             </Show>
