@@ -4,6 +4,12 @@ import { ToolAbort } from "@/kilocode/session/tool-abort"
 
 const promise = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect)
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// Wait on a signal published by the code under test, bounded so a regression
+// fails fast instead of hanging or racing a fixed sleep on loaded CI.
+const within = async (signal: Promise<void>, what: string) => {
+  const ok = await Promise.race([signal.then(() => true), sleep(2000).then(() => false)])
+  if (!ok) throw new Error(`timed out waiting for ${what}`)
+}
 
 describe("tool abort", () => {
   test("aborting interrupts a blocked tool effect and runs its finalizers", async () => {
@@ -12,6 +18,8 @@ describe("tool abort", () => {
     let settled = false
     let started!: () => void
     const ready = new Promise<void>((resolve) => (started = resolve))
+    let finalized!: () => void
+    const cleanup = new Promise<void>((resolve) => (finalized = resolve))
     // Mirrors Permission.ask: a Deferred wait guarded by an ensuring finalizer.
     const pending = new Map<string, unknown>([["perm-1", {}]])
     const effect = Effect.ensuring(
@@ -22,6 +30,7 @@ describe("tool abort", () => {
       Effect.sync(() => {
         pending.delete("perm-1")
         cleaned = true
+        finalized()
       }),
     )
 
@@ -32,7 +41,7 @@ describe("tool abort", () => {
     )
     await ready
     controller.abort()
-    await sleep(50)
+    await within(cleanup, "abort finalizer")
 
     expect(cleaned).toBe(true)
     expect(pending.size).toBe(0)
@@ -46,18 +55,25 @@ describe("tool abort", () => {
     const lock = Semaphore.makeUnsafe(1)
     let started!: () => void
     const ready = new Promise<void>((resolve) => (started = resolve))
-    // Mirrors the edit tool: the file lock wraps the permission ask.
+    let released!: () => void
+    const unwound = new Promise<void>((resolve) => (released = resolve))
+    // Mirrors the edit tool: the file lock wraps the permission ask. The
+    // ensuring runs as the interrupted fiber unwinds, just before
+    // withPermits returns the permit.
     const effect = lock.withPermits(1)(
-      Effect.gen(function* () {
-        yield* Effect.sync(() => started())
-        return yield* Effect.never
-      }),
+      Effect.ensuring(
+        Effect.gen(function* () {
+          yield* Effect.sync(() => started())
+          return yield* Effect.never
+        }),
+        Effect.sync(() => released()),
+      ),
     )
 
     void ToolAbort.run(promise, controller.signal, effect)
     await ready
     controller.abort()
-    await sleep(50)
+    await within(unwound, "lock holder to unwind")
 
     // A later session can take the same lock instead of blocking forever.
     const taken = await Promise.race([
