@@ -1,5 +1,5 @@
 import "@kilocode/kilo-ui/styles"
-import { For, Show } from "solid-js"
+import { For, Show, createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import type { PRStatus } from "../../webview-ui/src/types/messages/agent-manager"
@@ -48,13 +48,18 @@ function group(kinds: Kind[], working: number): SidebarChild[] {
 // A few live PRs between merged ones fit at full size; a group that never cleared its 25 merged agents does not.
 const mixed: Kind[] = ["merged", "approved", "merged", "running", "failing", "changes", "draft", "none"]
 const crowded: Kind[] = [...Array<Kind>(25).fill("merged"), "running", "approved", "failing", "running", "none"]
+// Working agents keep their faces beside the rail until the row is too narrow for both.
+const small: Kind[] = ["approved", "running", "merged", "merged"]
 
 const scenarios = [
   { id: "mixed", title: "Settings migration", rows: group(mixed, 2), parent: true, width: 300 },
   { id: "mixed-narrow", title: "Settings migration", rows: group(mixed, 2), parent: true, width: 200 },
   { id: "crowded", title: "Swarm feature 30 PRs", rows: group(crowded, 3), parent: false, width: 300 },
   { id: "crowded-narrow", title: "Swarm feature 30 PRs", rows: group(crowded, 3), parent: false, width: 190 },
-]
+  { id: "small", title: "Duplicate code", rows: group(small, 2), parent: false, width: 200 },
+  { id: "small-narrow", title: "Duplicate code", rows: group(small, 2), parent: false, width: 160 },
+  { id: "busy", title: "Settings migration", rows: group(mixed, 5), parent: false, width: 240 },
+].map((item) => ({ ...item, faces: createSignal<number>() }))
 
 const actions = { t, onOpenPR: () => {}, onView: () => {}, onShowMerged: () => {} }
 
@@ -75,8 +80,8 @@ render(
                   </span>
                 </div>
                 <div class="am-wt-row2">
-                  <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} t={t} />
-                  <PRRail rows={item.rows} {...actions} />
+                  <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} faces={item.faces[0]()} t={t} />
+                  <PRRail rows={item.rows} onFaces={item.faces[1]} {...actions} />
                   <Show when={item.parent}>
                     <span class="am-pr-badge am-pr-accent-open">
                       <Icon name="pull-request" size="small" />

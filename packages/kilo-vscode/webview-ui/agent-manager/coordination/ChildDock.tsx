@@ -7,7 +7,7 @@ import { running, type Activity } from "../v2/activity"
 import type { Sessions } from "../v2/sessions"
 import { useBridge } from "../v2/vscode"
 import { PRBadge } from "./PRBadge"
-import { childTitle, freedRow, worktreePR, type ChildRow } from "./children"
+import { childRow, freedRow, ownedChildren, type ChildRow } from "./children"
 import "./coordination.css"
 
 export interface ChildDeps {
@@ -25,29 +25,16 @@ export interface ChildDeps {
 /** The dock and the usage tree follow the same ownership links, including released workers. */
 function rowsByParent(deps: ChildDeps) {
   const store = deps.registry.active()
-  const worktrees = new Map(store.worktrees().map((wt) => [wt.id, wt]))
-  const prs = store.prStatuses()
   const titles = new Map((deps.sessions()[store.id] ?? []).map((item) => [item.id, item.title]))
+  const title = (id: string) => titles.get(id)
+  const prs = store.prStatuses()
   const rows = new Map<string, ChildRow[]>()
-  const add = (parent: string, row: ChildRow) => {
-    const list = rows.get(parent)
-    if (list) return list.push(row)
-    rows.set(parent, [row])
-  }
-  for (const session of store.managedSessions()) {
-    if (!session.parentSessionId || !session.worktreeId) continue
-    const wt = worktrees.get(session.worktreeId)
-    if (wt?.ownerSessionId !== session.id) continue
-    add(session.parentSessionId, {
-      worktreeId: wt.id,
-      sessionId: session.id,
-      title: childTitle(titles.get(session.id), wt),
-      activity: deps.activity(store.id, wt.id),
-      pr: worktreePR(wt, prs[wt.id]),
-    })
+  const add = (parent: string, row: ChildRow) => rows.set(parent, [...(rows.get(parent) ?? []), row])
+  for (const child of ownedChildren(store.managedSessions(), store.worktrees())) {
+    add(child.parentSessionId, childRow(child, title, (id) => deps.activity(store.id, id), prs))
   }
   for (const child of store.freed()) {
-    add(child.parentSessionId, freedRow(child, titles.get(child.id), deps.sessionActivity(child.id)))
+    add(child.parentSessionId, freedRow(child, title(child.id), deps.sessionActivity(child.id)))
   }
   return rows
 }

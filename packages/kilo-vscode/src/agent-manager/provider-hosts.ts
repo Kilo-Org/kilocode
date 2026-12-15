@@ -22,7 +22,6 @@ import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { CreateWorktreeOnDiskOptions, CreateWorktreeOnDiskResult } from "./worktree-create"
 import type { GitOps } from "./GitOps"
-import { unsaved } from "./coordination/release"
 import type { ProjectPollers } from "./project/pollers"
 import { clearScriptTerminals } from "./script-terminal-runtime"
 import type { Timing } from "./creation-timing"
@@ -181,7 +180,6 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
       p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
-    unsaved: (wt, projectId) => unsaved(p, wt, projectId),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),
     skipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.skipWorktree(id),

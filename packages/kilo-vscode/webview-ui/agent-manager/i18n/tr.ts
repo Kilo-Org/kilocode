@@ -439,6 +439,7 @@ export const dict = {
   "agentManager.documents.title": "Belgeler",
   "agentManager.documents.scratchpad": "Ortak not defteri",
   "agentManager.documents.scratchpadEmpty": "Not defterinde henüz dosya yok.",
+  "agentManager.documents.keepOpen": "Açık tutmak için çift tıklayın",
   "agentManager.documents.toggle": "Belge panelini aç/kapat",
   "agentManager.documents.tabs": "Açık belgeler",
   "agentManager.documents.empty": "Burada önizlemek için sohbetten veya diff üzerinden bir dosya açın.",

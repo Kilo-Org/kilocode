@@ -434,6 +434,7 @@ export const dict = {
   "agentManager.documents.title": "Documenten",
   "agentManager.documents.scratchpad": "Gedeeld kladblok",
   "agentManager.documents.scratchpadEmpty": "Er staan nog geen bestanden in het kladblok.",
+  "agentManager.documents.keepOpen": "Dubbelklik om geopend te houden",
   "agentManager.documents.toggle": "Documentenpaneel tonen/verbergen",
   "agentManager.documents.tabs": "Geopende documenten",
   "agentManager.documents.empty": "Open een bestand vanuit de chat of diff om het hier te bekijken.",

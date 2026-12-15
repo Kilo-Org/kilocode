@@ -427,6 +427,7 @@ export const dict = {
   "agentManager.documents.title": "Dokumenty",
   "agentManager.documents.scratchpad": "Wspólny notatnik",
   "agentManager.documents.scratchpadEmpty": "W notatniku nie ma jeszcze plików.",
+  "agentManager.documents.keepOpen": "Kliknij dwukrotnie, aby pozostawić otwarte",
   "agentManager.documents.toggle": "Pokaż/ukryj panel dokumentów",
   "agentManager.documents.tabs": "Otwarte dokumenty",
   "agentManager.documents.empty": "Otwórz plik z czatu lub diff, aby wyświetlić jego podgląd tutaj.",

@@ -119,7 +119,6 @@ export interface LifecycleHost {
     requestId?: string,
   ) => void
   abort: (sessionIds: string[]) => Promise<void>
-  unsaved: (worktree: Worktree, projectId: string) => Promise<string | undefined>
   push: () => void
   register: (sessionId: string, dir: string) => void
   skipStats: (worktreeId: string, projectId: string) => void
@@ -326,10 +325,11 @@ async function teardownDescendants(
   if (descendants.length === 0) return undefined
   const state = ctx.peekState()
   if (!state) return undefined
-  const blocked = await preflightCascade(host, state, descendants, parent, ctx.id)
+  const blocked = await preflightCascade(host, state, descendants, parent)
   if (blocked) return blocked
+  // Explicit deletion covers local changes in every owned checkout, just as it does in the parent.
   for (const child of descendants) {
-    const error = await teardownWorktree(ctx, host, child.id, { check: (wt) => host.unsaved(wt, ctx.id) })
+    const error = await teardownWorktree(ctx, host, child.id, { interrupt: child.ownerSessionId })
     if (error) return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
   }
   return undefined
@@ -340,21 +340,17 @@ async function preflightCascade(
   state: WorktreeStateManager,
   descendants: readonly Worktree[],
   parent: Worktree,
-  projectId: string,
 ): Promise<string | undefined> {
   try {
     const client = await host.client()
     const active = await client.session.active()
     for (const wt of [parent, ...descendants]) {
-      const checked = await inspectWorktree(client, wt, state.getSessions(wt.id), active, {})
+      const interrupt = wt === parent ? undefined : wt.ownerSessionId
+      const checked = await inspectWorktree(client, wt, state.getSessions(wt.id), active, { interrupt })
       if ("error" in checked) {
         if (wt === parent) return checked.error
         return `Cannot delete worktree while child worktree "${wt.label ?? wt.branch}" is active or waiting for input`
       }
-      // Only the parent was explicitly selected for deletion.
-      if (wt === parent) continue
-      const kept = await host.unsaved(wt, projectId)
-      if (kept) return `Cannot delete child worktree "${wt.label ?? wt.branch}": ${kept}`
     }
     return undefined
   } catch (error) {
@@ -404,7 +400,7 @@ async function stillRunning(client: OpenCodeClient, sessions: string[]) {
 
 async function beforeDetach(client: OpenCodeClient, sessions: string[], worktree: Worktree, opts: Teardown) {
   // Stopping run scripts and PTYs can change files or allow a queued prompt to start.
-  if ((opts.check || opts.interrupt) && (await stillRunning(client, sessions))) return BUSY
+  if (sessions.length > 0 && (await stillRunning(client, sessions))) return BUSY
   return (await opts.check?.(worktree)) ?? opts.keepOpen?.()
 }
 

@@ -1,8 +1,10 @@
 # Swarm worktrees
 
-“Start a couple of PRs”, “split this into PRs” and requests to implement new work as a PR, on separate branches or in parallel authorize Agent Manager worktrees. The user need not name the tool. Coordinate from this conversation, including Local. Use `agent_manager` with `mode: "worktree"` and one task per branch/PR, even for small changes. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
+Respect solo or local instructions. If you're the assigned worker, finish in your own worktree. Report conflicts to the coordinator instead of starting another worker.
 
-If you're the assigned worker, finish in your own worktree. Keep requests to publish existing changes in their current checkout. Respect solo or local instructions. You can do independent local work yourself and use ordinary subagents for research or same-checkout edits.
+Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Publish only when requested. Preserve unrelated work and leave it out of the PR.
+
+Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. Use `agent_manager` in `mode: "worktree"` with one task per isolated branch. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
 
 ## Split the work
 

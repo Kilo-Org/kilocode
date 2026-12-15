@@ -45,6 +45,12 @@ export const ScratchpadFiles: Component<{
         setQuery("")
         event.currentTarget.querySelector("input")?.focus()
       }}
+      onDblClick={(event) => {
+        // Single click previews in the shared preview tab; double click keeps the file open in its own tab.
+        const file = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-slot=list-item]") : null
+        if (!file?.dataset.key) return
+        docs.open(pad.path(file.dataset.key), pad.session())
+      }}
     >
       <div class="am-scratchpad-header">
         <span>{t("agentManager.documents.scratchpad")}</span>

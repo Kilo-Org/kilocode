@@ -24,7 +24,7 @@ import "./coordination.css"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
-const FACES = 3
+export const FACES = 3
 
 /** The single count is the size of the whole group, including pending and released agents. */
 export const ChildSummary: Component<{
@@ -32,6 +32,8 @@ export const ChildSummary: Component<{
   expanded: boolean
   onToggle: () => void
   shortcut?: string
+  /** How many faces fit beside the PR rail, as measured by the rail. */
+  faces?: number
   t: Translate
 }> = (props) => {
   const counts = createMemo(() => summary(props.rows))
@@ -54,7 +56,7 @@ export const ChildSummary: Component<{
       .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
       .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
   )
-  const faces = createMemo(() => active().slice(0, FACES))
+  const faces = createMemo(() => active().slice(0, props.faces ?? FACES))
   const more = () => active().length - faces().length
   return (
     <button
