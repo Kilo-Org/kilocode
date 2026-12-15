@@ -119,12 +119,17 @@ function rows(input: Input, tables: readonly (typeof MigrationInventory.kiloTabl
 }
 
 /** The bytes under `names` in each project folder; the count is the number of projects that have any of them. */
-async function inProjects(input: Input, names: readonly string[], measure = files): Promise<Found> {
+function inProjects(input: Input, names: readonly string[], measure = files): Promise<Found> {
+  return perProject(input, (dir) => measure(names.map((name) => path.join(dir, name))))
+}
+
+/** What `measure` finds in each project folder; the count is the number of projects where it found anything. */
+async function perProject(input: Input, measure: (project: string) => Promise<Found>): Promise<Found> {
   const results: Found[] = []
   // A bounded number of projects at a time: a machine can know hundreds.
   for (let index = 0; index < input.store.projects.length; index += 32) {
     const batch = input.store.projects.slice(index, index + 32)
-    results.push(...(await Promise.all(batch.map((dir) => measure(names.map((name) => path.join(dir, name)))))))
+    results.push(...(await Promise.all(batch.map(measure))))
   }
   return results.reduce(
     (sum, found) => ({ count: sum.count + (found.count > 0 ? 1 : 0), bytes: sum.bytes + found.bytes }),
@@ -157,6 +162,23 @@ function config(input: Input, names: readonly string[]) {
 }
 
 /**
+ * The parts of a project's legacy `.kilocode` folder that v2 uses where they are: the Agent Manager files, which v2's
+ * VS Code Agent Manager moves into `.kilo` (`packages/kilo-vscode/src/agent-manager/constants.ts`), with each
+ * worktree's own `.kilocode/metadata.json` inside `worktrees`, and `config.json`, whose `project.id` the gateway sends
+ * as the project id (`packages/kilo-gateway-core/src/project.ts`).
+ */
+const usedLegacy = ["agent-manager.json", "worktrees", "config.json", ...scripts.filter((name) => name.startsWith("setup"))]
+
+/** A project's `.kilocode` folder without the parts v2 uses, measured like `shallow`. */
+async function unusedLegacy(project: string): Promise<Found> {
+  const dir = path.join(project, ".kilocode")
+  const entries = await readdir(dir).catch(() => [])
+  const rest = await shallow(entries.filter((name) => !usedLegacy.includes(name)).map((name) => path.join(dir, name)))
+  const files = await shallow([".kilocoderules", ".kilocodemodes"].map((name) => path.join(project, name)))
+  return { count: rest.count + files.count, bytes: rest.bytes + files.bytes }
+}
+
+/**
  * What Kilo v1 reads as config from the home folder: `~/.kilo` and `~/.kilocode` are config folders like a project's
  * `.kilo` (config files, agents, commands, modes, plugins, skills, rules, workflows, MCP servers, ignore patterns), plus
  * the old Kilo CLI's custom modes and `~/.kilocodemodes`. `~/.kilo/bin`, where Kilo v1's installer puts the CLI, is no
@@ -170,7 +192,6 @@ function legacyHome(home: string) {
     "rules",
     "workflows",
     "mcp.json",
-    ".kilocodeignore",
   ]
   return [
     ...[".kilo", ".kilocode"].flatMap((dir) => names.map((name) => path.join(home, dir, name))),
@@ -265,6 +286,12 @@ export const catalog: readonly Definition[] = [
   },
   // The home folder's legacy Kilo Code folders and files.
   { id: "legacy-home", handling: "drop", find: (input) => files(legacyHome(input.home)) },
+  // v1 applies this ignore file in every project; v2 reads only each project's own, so its rules stop applying.
+  {
+    id: "global-kilocodeignore",
+    handling: "drop",
+    find: (input) => files([path.join(input.home, ".kilocode", ".kilocodeignore")]),
+  },
   // The project folders the store knows.
   { id: "agent-manager", handling: "carry", find: (input) => inProjects(input, [".kilo/agent-manager.json"]) },
   {
@@ -295,10 +322,18 @@ export const catalog: readonly Definition[] = [
     handling: "drop",
     find: (input) => inProjects(input, [".kilo/tui.json", ".kilo/tui.jsonc"]),
   },
+  // v2 enforces the project `.kilocodeignore` for read and edit (`packages/kilo-plugin/src/project-ignore.ts`) and uses
+  // part of `.kilocode` (Decision, 2026-12-14); the rest of `.kilocode` is v1 config v2 doesn't read.
+  {
+    id: "legacy-project-used",
+    handling: "carry",
+    find: (input) =>
+      inProjects(input, [".kilocodeignore", ...usedLegacy.map((name) => path.join(".kilocode", name))], shallow),
+  },
   {
     id: "legacy-project",
     handling: "drop",
-    find: (input) => inProjects(input, [".kilocode", ".kilocoderules", ".kilocodemodes", ".kilocodeignore"], shallow),
+    find: (input) => perProject(input, unusedLegacy),
   },
   // Editor storage and stores outside the Kilo folders.
   {

@@ -306,6 +306,7 @@ export async function v1Profile() {
     at(m.home, {
       ".kilocode/rules/style.md": "Use tabs.",
       ".kilocodemodes": "customModes: []",
+      ".kilocode/.kilocodeignore": "*.pem\n",
       ".kilo/bin/kilo": "installed binary, not config",
     }),
     at(work, {
@@ -322,6 +323,9 @@ export async function v1Profile() {
       ".kilo/mcp.json": JSON.stringify({ mcpServers: {} }),
       ".kilo/tui.jsonc": JSON.stringify({ theme: "kilo" }),
       ".kilocoderules": "Legacy rule.",
+      ".kilocodeignore": "secrets/\n",
+      ".kilocode/config.json": JSON.stringify({ project: { id: "sample-project" } }),
+      ".kilocode/rules/legacy.md": "Legacy project rule.",
     }),
     at(MigrationItems.vscodeStorage(m.home, {}), {
       "tasks/task-1/api_conversation_history.json": "[]",

@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Migration } from "../src/migration"
 import { MigrationItems } from "../src/migration/items"
-import { cleanup, itemIDs, machine, v1Profile, v1Store } from "./lib/v1-machine"
+import { cleanup, itemIDs, machine, v1Conversations, v1Profile, v1Store } from "./lib/v1-machine"
 
 afterEach(cleanup)
 
@@ -27,9 +27,13 @@ test("inspect lists every Kilo-specific item of a v1 machine, with how the move 
   // Project items count the projects that have them; worktrees are counted, never walked.
   expect(byID.get("agent-manager")).toMatchObject({ count: 1 })
   expect(byID.get("worktrees")).toMatchObject({ count: 1, bytes: 0 })
-  expect(byID.get("legacy-project")).toMatchObject({ count: 1 })
-  // ~/.kilo/bin is where v1's installer puts the CLI, not config: only the rule and ~/.kilocodemodes count.
+  // The project .kilocodeignore and the parts of .kilocode v2 uses are carried; the rest of .kilocode is dropped.
+  expect(byID.get("legacy-project-used")).toMatchObject({ handling: "carry", count: 1 })
+  expect(byID.get("legacy-project")).toMatchObject({ handling: "drop", count: 1 })
+  // ~/.kilo/bin is where v1's installer puts the CLI, not config: only the rule and ~/.kilocodemodes count. The global
+  // .kilocodeignore is its own dropped item, so the report names it.
   expect(byID.get("legacy-home")).toMatchObject({ count: 2 })
+  expect(byID.get("global-kilocodeignore")).toMatchObject({ handling: "drop", count: 1 })
   expect(byID.get("prompt-history")).toMatchObject({ handling: "convert", count: 1 })
   expect(byID.get("tui-config")).toMatchObject({ handling: "convert", count: 2 })
 })
@@ -49,6 +53,43 @@ test("the prompt history in v1's fallback state folder is found too", async () =
   await writeFile(path.join(fallback, "prompt-history.jsonl"), JSON.stringify({ input: "hi", parts: [] }) + "\n")
   const inventory = await Migration.make(paths, shared).inspect({})
   expect(inventory.items.find((item) => item.id === "prompt-history")).toMatchObject({ handling: "convert", count: 1 })
+})
+
+test("a project's .kilocode splits into the parts v2 uses, carried, and the rest, dropped", async () => {
+  const { paths, store, root } = await machine()
+  const work = path.join(root, "work")
+  await v1Conversations(store, work)
+  const write = (name: string, text: string) =>
+    mkdir(path.dirname(path.join(work, name)), { recursive: true }).then(() => writeFile(path.join(work, name), text))
+  // Only the parts v2 uses: the Agent Manager files, with a worktree's own metadata, and the project id.
+  await write(".kilocode/agent-manager.json", "{}")
+  await write(".kilocode/worktrees/feature/.kilocode/metadata.json", "{}")
+  await write(".kilocode/setup-script.ps1", "")
+  await write(".kilocode/config.json", JSON.stringify({ project: { id: "sample" } }))
+  const used = await Migration.make(paths, shared).inspect({})
+  expect(used.items.find((item) => item.id === "legacy-project-used")).toMatchObject({ count: 1, handling: "carry" })
+  expect(used.items.find((item) => item.id === "legacy-project")).toBeUndefined()
+  // v1 config v2 doesn't read, and the run script, which v2's Agent Manager doesn't move, are dropped.
+  await write(".kilocode/kilo.json", "{}")
+  await write(".kilocode/run-script", "")
+  await write(".kilocodemodes", "customModes: []")
+  const both = await Migration.make(paths, shared).inspect({})
+  expect(both.items.find((item) => item.id === "legacy-project")).toMatchObject({ count: 1, handling: "drop" })
+  expect(both.items.find((item) => item.id === "legacy-project-used")).toMatchObject({ count: 1 })
+})
+
+test("only a project .kilocodeignore is carried, and only the home folder's global one is dropped", async () => {
+  const { paths, store, root, home } = await machine()
+  const work = path.join(root, "work")
+  await v1Conversations(store, work)
+  await writeFile(path.join(work, ".kilocodeignore"), "secrets/\n")
+  await mkdir(path.join(home, ".kilocode"), { recursive: true })
+  await writeFile(path.join(home, ".kilocode", ".kilocodeignore"), "*.pem\n")
+  const inventory = await Migration.make({ ...paths, home }, shared).inspect({})
+  expect(inventory.items.filter((item) => item.id !== "sessions").map((item) => [item.id, item.handling])).toEqual([
+    ["global-kilocodeignore", "drop"],
+    ["legacy-project-used", "carry"],
+  ])
 })
 
 test("inspecting a whole v1 machine changes and creates no file", async () => {
