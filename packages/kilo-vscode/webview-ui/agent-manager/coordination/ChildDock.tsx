@@ -7,7 +7,7 @@ import { running, type Activity } from "../v2/activity"
 import type { Sessions } from "../v2/sessions"
 import { useBridge } from "../v2/vscode"
 import { PRBadge } from "./PRBadge"
-import { childTitle, freedRow, worktreePR, type ChildRow } from "./children"
+import { childRow, freedChildRow, ownedChildren, type ChildRow, type ChildRowContext } from "./children"
 import "./coordination.css"
 
 export interface ChildDeps {
@@ -25,29 +25,24 @@ export interface ChildDeps {
 /** The dock and the usage tree follow the same ownership links, including released workers. */
 function rowsByParent(deps: ChildDeps) {
   const store = deps.registry.active()
-  const worktrees = new Map(store.worktrees().map((wt) => [wt.id, wt]))
-  const prs = store.prStatuses()
   const titles = new Map((deps.sessions()[store.id] ?? []).map((item) => [item.id, item.title]))
+  const context: ChildRowContext = {
+    title: (id) => titles.get(id),
+    activity: (id) => deps.activity(store.id, id),
+    sessionActivity: (id) => deps.sessionActivity(id),
+    prs: store.prStatuses(),
+  }
   const rows = new Map<string, ChildRow[]>()
   const add = (parent: string, row: ChildRow) => {
     const list = rows.get(parent)
     if (list) return list.push(row)
     rows.set(parent, [row])
   }
-  for (const session of store.managedSessions()) {
-    if (!session.parentSessionId || !session.worktreeId) continue
-    const wt = worktrees.get(session.worktreeId)
-    if (wt?.ownerSessionId !== session.id) continue
-    add(session.parentSessionId, {
-      worktreeId: wt.id,
-      sessionId: session.id,
-      title: childTitle(titles.get(session.id), wt),
-      activity: deps.activity(store.id, wt.id),
-      pr: worktreePR(wt, prs[wt.id]),
-    })
+  for (const child of ownedChildren(store.managedSessions(), store.worktrees())) {
+    add(child.parentSessionId, childRow(child, context))
   }
   for (const child of store.freed()) {
-    add(child.parentSessionId, freedRow(child, titles.get(child.id), deps.sessionActivity(child.id)))
+    add(child.parentSessionId, freedChildRow(child, context))
   }
   return rows
 }

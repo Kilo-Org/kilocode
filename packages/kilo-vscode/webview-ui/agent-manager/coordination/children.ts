@@ -2,7 +2,7 @@
 // tool. The sidebar groups the children that run in their own worktree under their parent's row, and the parent's dock
 // shows them. A child whose worktree was freed stays with them. Everything here is derived from the Agent Manager state
 // the webview already has.
-import type { FreedChildState, ManagedSessionState, PRStatus } from "../../src/types/messages/agent-manager"
+import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../../src/types/messages/agent-manager"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
 
@@ -17,6 +17,20 @@ export interface Families {
   freed: Map<string | null, FreedChildState[]>
 }
 
+/** Child sessions paired with the worktree Agent Manager created for them, in session order. */
+export function ownedChildren<T extends { id: string; ownerSessionId?: string }>(
+  sessions: ManagedSessionState[],
+  worktrees: T[],
+) {
+  const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
+  return sessions.flatMap((session) => {
+    const parentSessionId = session.parentSessionId
+    const worktree = session.worktreeId ? byId.get(session.worktreeId) : undefined
+    if (!parentSessionId || !worktree || worktree.ownerSessionId !== session.id) return []
+    return [{ session, parentSessionId, worktree }]
+  })
+}
+
 /**
  * The children of a project's parents. A worktree Agent Manager created for a child belongs to that child's parent; a
  * child started in an existing worktree leaves it where it is. A child that starts children of its own keeps them under
@@ -28,20 +42,18 @@ export function families(
   freed: FreedChildState[] = [],
   pending: PendingWorktree[] = [],
 ): Families {
-  const owners = new Map(worktrees.map((wt) => [wt.id, wt.ownerSessionId]))
   const byId = new Map(sessions.map((session) => [session.id, session]))
   const rows = new Map<string | null, string[]>()
   const owner = new Map<string, string | null>()
   const top = (id: string | null) => (id !== null && owner.has(id) ? owner.get(id)! : id)
   const ordered = [...sessions].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  for (const session of ordered) {
-    const worktree = session.worktreeId
-    const parent = session.parentSessionId ? byId.get(session.parentSessionId) : undefined
-    if (!worktree || !parent || owners.get(worktree) !== session.id || owner.has(worktree)) continue
+  for (const child of ownedChildren(ordered, worktrees)) {
+    const parent = byId.get(child.parentSessionId)
+    if (!parent || owner.has(child.worktree.id)) continue
     const row = top(parent.worktreeId)
-    if (row === worktree) continue
-    owner.set(worktree, row)
-    rows.set(row, [...(rows.get(row) ?? []), worktree])
+    if (row === child.worktree.id) continue
+    owner.set(child.worktree.id, row)
+    rows.set(row, [...(rows.get(row) ?? []), child.worktree.id])
   }
   const grouped = new Set(owner.keys())
   const starting = new Map<string | null, PendingWorktree[]>()
@@ -117,6 +129,38 @@ export function freedRow(child: FreedChildState, title: string | undefined, acti
     activity,
     pr: worktreePR(child),
   }
+}
+
+/** Lookups shared by the sidebar and dock when they map project state to child rows. */
+export interface ChildRowContext {
+  /** Project session title by session ID; the worktree label or branch wins when set. */
+  title?: (sessionId: string) => string | undefined
+  /** Activity of a child's live worktree. */
+  activity: (worktreeId: string) => Activity
+  /** Activity of a freed child's session. */
+  sessionActivity: (sessionId: string) => Activity
+  /** Live PR statuses by worktree ID, replacing the cached PR once polled. */
+  prs?: Record<string, PRStatus | null>
+}
+
+/** The base row both views show for a child with a live worktree. */
+export function childRow(
+  child: { session: ManagedSessionState; worktree: WorktreeState },
+  context: ChildRowContext,
+): ChildRow {
+  return {
+    worktreeId: child.worktree.id,
+    sessionId: child.session.id,
+    parentSessionId: child.session.parentSessionId,
+    title: childTitle(context.title?.(child.session.id), child.worktree),
+    activity: context.activity(child.worktree.id),
+    pr: worktreePR(child.worktree, context.prs?.[child.worktree.id]),
+  }
+}
+
+/** The base row both views show for a freed child conversation. */
+export function freedChildRow(child: FreedChildState, context: Pick<ChildRowContext, "title" | "sessionActivity">) {
+  return freedRow(child, context.title?.(child.id), context.sessionActivity(child.id))
 }
 
 export type PRCell = "none" | "merged" | "closed" | "draft" | "failing" | "changes" | "running" | "approved" | "open"

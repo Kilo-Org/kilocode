@@ -52,7 +52,14 @@ import { rootSessions } from "./project/session-filter"
 import { createWorktreeCompletion } from "./worktree-completion"
 import { worktreeDropReference } from "./worktree-references"
 import { beginPromptMentionDrop, endPromptMentionDrop } from "../src/utils/prompt-mention-drop"
-import { childTitle, families, freedRow, worktreePR } from "./coordination/children"
+import {
+  childRow,
+  families,
+  freedChildRow,
+  ownedChildren,
+  worktreePR,
+  type ChildRowContext,
+} from "./coordination/children"
 import { ChildRows, ChildSummary, type SidebarChild } from "./coordination/ChildRows"
 import { PRRail, PRRailDetails } from "./coordination/PRRail"
 
@@ -319,29 +326,33 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   }
 
   const sessionCount = (id: string) => store.managedSessions().filter((session) => session.worktreeId === id).length
+  const source = (): ChildRowContext => ({
+    title: (id) => props.sessions?.find((item) => item.id === id)?.title,
+    activity: (id) => props.activityFor(id),
+    sessionActivity: (id) => props.sessionActivity(id),
+    prs: props.prs,
+  })
+  const owned = createMemo(
+    () => new Map(ownedChildren(store.managedSessions(), store.worktrees()).map((child) => [child.worktree.id, child])),
+  )
   const children = (row: string | null): SidebarChild[] => [
     ...(family().rows.get(row) ?? []).flatMap((id) => {
-      const wt = store.worktrees().find((item) => item.id === id)
-      if (!wt) return []
-      const session = store.managedSessions().find((item) => item.id === wt.ownerSessionId)
-      if (!session) return []
-      const child = {
-        worktree: wt,
-        sessions: sessionCount(id),
-        sessionId: session.id,
-        parentSessionId: session.parentSessionId,
-        createdAt: session.createdAt,
-        title: childTitle(props.sessions?.find((item) => item.id === session.id)?.title, wt),
-        activity: props.activityFor(id),
-        stats: props.stats?.[id],
-        runStatus: runs()[id],
-        stale: state()?.staleWorktreeIds?.includes(id),
-        health: state()?.worktreeHealth?.[id],
-        pr: worktreePR(wt, props.prs?.[id]),
-        active: active() && props.selection === id,
-        navHint: props.nav.hint(`${props.project.id}:${id}`),
-      }
-      return [child]
+      const child = owned().get(id)
+      if (!child) return []
+      return [
+        {
+          ...childRow(child, source()),
+          worktree: child.worktree,
+          sessions: sessionCount(id),
+          createdAt: child.session.createdAt,
+          stats: props.stats?.[id],
+          runStatus: runs()[id],
+          stale: state()?.staleWorktreeIds?.includes(id),
+          health: state()?.worktreeHealth?.[id],
+          active: active() && props.selection === id,
+          navHint: props.nav.hint(`${props.project.id}:${id}`),
+        },
+      ]
     }),
     ...(family().starting.get(row) ?? []).map((item) => ({
       title: item.label || item.branch || props.t("sidebar.session.progress.creating"),
@@ -349,8 +360,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       active: false,
     })),
     ...(family().freed.get(row) ?? []).flatMap((child) => {
-      const title = props.sessions?.find((entry) => entry.id === child.id)?.title
-      const item = freedRow(child, title, props.sessionActivity(child.id))
+      const item = freedChildRow(child, source())
       if (item.clearKey && clearedAgents(child.parentSessionId).includes(item.clearKey)) return []
       return [{ ...item, createdAt: child.createdAt, active: false }]
     }),
