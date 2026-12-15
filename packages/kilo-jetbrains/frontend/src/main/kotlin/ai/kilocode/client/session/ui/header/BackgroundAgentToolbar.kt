@@ -79,12 +79,7 @@ internal class BackgroundAgentToolbar(
     private var agents: List<BackgroundAgent> = emptyList()
     private var style = SessionEditorStyle.current()
     private var popup: JBPopup? = null
-    private var content: JComponent? = null
-    private var list: ActiveList? = null
-    private var foot: JComponent? = null
-    private var headBar: ActionToolbar? = null
-    private var footBar: ActionToolbar? = null
-    private var title: PlainLabel? = null
+    private var live: PopupContent? = null
 
     /** Called when the toolbar hides or shows, so a dock can refresh its own row visibility. */
     var onVisibilityChange: (() -> Unit)? = null
@@ -99,7 +94,8 @@ internal class BackgroundAgentToolbar(
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(event: MouseEvent) {
-                if (!SwingUtilities.isLeftMouseButton(event) || area.bounds.contains(event.point)) return
+                if (event.isConsumed || event.isPopupTrigger || !SwingUtilities.isLeftMouseButton(event)) return
+                if (event.clickCount != 1 || area.bounds.contains(event.point)) return
                 togglePopup()
             }
         })
@@ -141,8 +137,8 @@ internal class BackgroundAgentToolbar(
     override fun applyStyle(style: SessionEditorStyle) {
         this.style = style
         trigger.applyStyle(style)
-        title?.font = style.regularFont
-        title?.foreground = style.editorForeground
+        live?.title?.font = style.regularFont
+        live?.title?.foreground = style.editorForeground
     }
 
     @RequiresEdt
@@ -165,10 +161,10 @@ internal class BackgroundAgentToolbar(
 
     @RequiresEdt
     private fun showPopup() {
-        val content = buildContent()
-        val focus = list?.preferredFocus() ?: content
+        val built = buildContent()
+        val focus = built.list.preferredFocus()
         val next = JBPopupFactory.getInstance()
-            .createComponentPopupBuilder(content, focus)
+            .createComponentPopupBuilder(built.component, focus)
             .setRequestFocus(true)
             .setFocusable(true)
             .setCancelOnClickOutside(true)
@@ -187,6 +183,7 @@ internal class BackgroundAgentToolbar(
         })
         PopupUtil.setPopupToggleComponent(next, area)
         popup = next
+        live = built
         next.show(PopupShowOptions.aboveComponent(area).withMinimumHeight(JBUI.scale(48)))
         SwingUtilities.invokeLater {
             if (popup === next) focus.requestFocusInWindow()
@@ -194,29 +191,19 @@ internal class BackgroundAgentToolbar(
     }
 
     @RequiresEdt
-    private fun clearPopupState() {
-        content = null
-        list = null
-        foot = null
-        headBar = null
-        footBar = null
-        title = null
-    }
+    private fun clearPopupState() { live = null }
 
     /** Builds the popup content used by [showPopup]. Internal so tests can inspect it without a window. */
     @RequiresEdt
-    internal fun popupContent(): JComponent {
-        val content = buildContent()
-        return content
-    }
+    internal fun popupContent(): JComponent = buildContent().component
 
     @RequiresEdt
-    private fun buildContent(): JComponent {
+    private fun buildContent(): PopupContent {
         val list = ActiveList(
             emptyText = "",
             cfg = ActiveConfig(height = ActiveRowHeight.EQUAL, description = false),
             showSearch = false,
-            onCell = { _, _ -> },
+            onCell = ::cell,
             onOpen = { item, _ -> open(item.key) },
         ).apply {
             setListCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))
@@ -224,7 +211,6 @@ internal class BackgroundAgentToolbar(
             update(items())
             (preferredFocus() as? JBList<*>)?.let(ListUtil::installAutoSelectOnMouseMove)
         }
-        this.list = list
 
         val open = TextAction({ KiloBundle.message("session.header.agents.openAll") }, { agents.isNotEmpty() }) {
             openAll()
@@ -239,8 +225,6 @@ internal class BackgroundAgentToolbar(
         ) { clearFinished() }
         val openBar = toolbar(listOf(open))
         val closeBar = toolbar(listOf(stop, clear))
-        headBar = openBar
-        footBar = closeBar
 
         val inner = JBUI.CurrentTheme.Popup.Selection.innerInsets()
         val edge = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
@@ -251,7 +235,6 @@ internal class BackgroundAgentToolbar(
             foreground = style.editorForeground
             putClientProperty(SwingTextTrimmer.KEY, SwingTextTrimmer.ELLIPSIS_AT_RIGHT)
         }
-        this.title = title
         val head = JPanel(BorderLayout()).apply {
             background = popupBackground
             border = JBUI.Borders.empty(vertical, horizontal, vertical, horizontal)
@@ -264,31 +247,31 @@ internal class BackgroundAgentToolbar(
             add(closeBar.component, BorderLayout.WEST)
             isVisible = !readonly && (running() >= 2 || agents.any { terminal(it) })
         }
-        this.foot = foot
 
         val width = JBUI.scale(POPUP_WIDTH)
         val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
         list.preferredSize = Dimension(width, height)
         val footHeight = if (foot.isVisible) foot.preferredSize.height else 0
-        return JPanel(BorderLayout()).apply {
+        val component = JPanel(BorderLayout()).apply {
             background = popupBackground
             add(head, BorderLayout.NORTH)
             add(list, BorderLayout.CENTER)
             add(foot, BorderLayout.SOUTH)
             preferredSize = Dimension(width, head.preferredSize.height + footHeight + height)
-        }.also { content = it }
+        }
+        return PopupContent(component, list, foot, openBar, closeBar, title)
     }
 
     @RequiresEdt
     private fun syncPopup() {
-        val list = list ?: return
-        list.update(items())
-        headBar?.updateActionsImmediately()
-        footBar?.updateActionsImmediately()
-        title?.text = summary(agents)
-        foot?.isVisible = !readonly && (running() >= 2 || agents.any { terminal(it) })
-        content?.revalidate()
-        content?.repaint()
+        val live = live ?: return
+        live.list.update(items())
+        live.headBar.updateActionsImmediately()
+        live.footBar.updateActionsImmediately()
+        live.title.text = summary(agents)
+        live.foot.isVisible = !readonly && (running() >= 2 || agents.any { terminal(it) })
+        live.component.revalidate()
+        live.component.repaint()
     }
 
     private fun items(): List<ActiveItem> = order(agents).map { agent ->
@@ -313,11 +296,17 @@ internal class BackgroundAgentToolbar(
                 icon = if (running) null else AllIcons.Actions.Close,
                 iconOnly = !running,
                 alwaysVisible = false,
-                action = {
-                    if (running) onCancel(agent.job) else onDismiss(setOf(agent.job))
-                },
             ),
         )
+    }
+
+    @RequiresEdt
+    private fun cell(job: String, id: String) {
+        val agent = agents.firstOrNull { it.job == job } ?: return
+        when (id) {
+            STOP_CELL -> if (agent.status == BackgroundAgentStatus.RUNNING) onCancel(job)
+            DISMISS_CELL -> if (agent.status != BackgroundAgentStatus.RUNNING) onDismiss(setOf(job))
+        }
     }
 
     @RequiresEdt
@@ -434,6 +423,15 @@ internal class BackgroundAgentToolbar(
         override val tooltip: String?,
     ) : ActiveItem
 
+    private data class PopupContent(
+        val component: JComponent,
+        val list: ActiveList,
+        val foot: JComponent,
+        val headBar: ActionToolbar,
+        val footBar: ActionToolbar,
+        val title: PlainLabel,
+    )
+
     private class CachedIcon(val session: String, val slot: Int?) {
         val static: Icon = AgentAvatar.static(session, slot)
         val running: Icon = AgentAvatar.running(session, slot)
@@ -472,8 +470,6 @@ internal class BackgroundAgentToolbar(
             val next = triggerOrder(agents).mapNotNull { views[it.job] }
             if (next != order) order = next
             applyStyle(style)
-            revalidate()
-            repaint()
         }
 
         @RequiresEdt
@@ -648,6 +644,8 @@ internal class BackgroundAgentToolbar(
     internal fun triggerCountText(): String = trigger.countText()
 
     internal fun visibleTriggerJobs(): List<String> = trigger.visibleJobs()
+
+    internal fun cachedIconCount(): Int = icons.size
 
     private companion object {
         const val MAX_TRIGGER_AVATARS = 3
