@@ -6,12 +6,12 @@ import { restoreSupervision } from "../src/agent-manager/coordination/setup"
 import { ProjectPollers, type PollerPair, type StatsOutMessage } from "../src/agent-manager/project/pollers"
 import { ProjectContexts } from "../src/agent-manager/project/contexts"
 import type { StoredProject } from "../src/agent-manager/project/registry"
-import { projectIdFor } from "../src/agent-manager/project/paths"
+import { canonicalizePath, projectIdFor } from "../src/agent-manager/project/paths"
 import type { GitOps } from "../src/agent-manager/GitOps"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 
 const WORKSPACE = "/repo/main"
-const PINNED = projectIdFor(WORKSPACE)
+const PINNED = projectIdFor(canonicalizePath(WORKSPACE))
 
 function stored(id: string): StoredProject {
   return { id, root: `/repo/${id}`, order: 1, addedAt: new Date().toISOString() }
