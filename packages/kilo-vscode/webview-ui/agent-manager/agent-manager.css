@@ -1572,27 +1572,6 @@ body.am-project-dragging-active * {
   color: var(--vscode-testing-iconPassed, #34d399);
 }
 
-/* Checks still running — pulse the whole amber badge. */
-.am-pr-badge.am-pr-badge-pending {
-  animation: am-pr-pulse 1.5s ease-in-out infinite;
-}
-@keyframes am-pr-pulse {
-  0%,
-  100% {
-    opacity: 0.9;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .am-pr-badge.am-pr-badge-pending {
-    animation: none;
-    opacity: 0.9;
-  }
-}
-
 .am-worktree-item-active .am-pr-badge {
   background: color-mix(in srgb, var(--am-pr-accent) 18%, transparent);
 }

@@ -5,7 +5,7 @@ import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../src/context/language"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
 
-/** Running checks pulse the open badge. Draft and terminal PRs keep their lifecycle color. */
+/** Running checks turn the open badge amber. Draft and terminal PRs keep their lifecycle color. */
 export function prChecksRunning(pr: PRStatus): boolean {
   return pr.state === "open" && pr.checks.status === "pending"
 }
@@ -72,7 +72,6 @@ export const PRBadge: Component<{
         "am-pr-accent-closed": props.pr.state === "closed",
         "am-pr-accent-pending": pending(),
         "am-pr-accent-open": props.pr.state === "open" && !pending(),
-        "am-pr-badge-pending": pending(),
       }}
       onClick={(event) => {
         event.stopPropagation()

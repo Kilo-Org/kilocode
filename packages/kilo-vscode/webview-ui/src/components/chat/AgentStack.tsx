@@ -314,8 +314,7 @@ export const AgentStack: Component<{ state: AgentStackState; label?: boolean; ma
     </div>
   )
 
-  // Popover reads its trigger again when the trigger props change. Built once here, the avatars keep their nodes, so
-  // their pulse does not restart.
+  // Keep the avatar nodes when Popover reads its trigger again after a prop change.
   const body = (
     <span data-slot="agent-stack-body">
       <span data-slot="agent-stack-avatars">

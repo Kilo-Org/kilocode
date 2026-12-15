@@ -228,22 +228,6 @@
   }
 }
 
-.am-coord-cell-spin {
-  animation: am-coord-spin 1.1s linear infinite;
-}
-
-@keyframes am-coord-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .am-coord-cell-spin {
-    animation: none;
-  }
-}
-
 .am-coord-cell:has([data-status="approved"]),
 .am-coord-cell:has([data-status="open"]) {
   --am-coord-cell: var(--vscode-testing-iconPassed, #34d399);

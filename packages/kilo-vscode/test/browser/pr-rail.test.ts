@@ -76,6 +76,14 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
     await settle(page)
     expect(await card(page, "mixed")).toMatchObject({ cells: mixed, full: true, merged: null })
 
+    // Busy avatars and pending checks can stay on screen for hours. Allow transitions, but no perpetual work.
+    const row = page.locator('[data-scenario="mixed"]')
+    expect(await row.locator('[data-component="agent-avatar"][data-status="running"]').count()).toBe(2)
+    const looping = await row.evaluate((element) =>
+      element.getAnimations({ subtree: true }).some((animation) => animation.effect?.getTiming().iterations === Infinity),
+    )
+    expect(looping).toBe(false)
+
     // The hover list shows a small group whole, and folds merged agents out of a long one that scrolls.
     const list = (id: string) =>
       page.locator(`[data-list="${id}"]`).evaluate((item) => {

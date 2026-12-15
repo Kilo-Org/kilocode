@@ -253,8 +253,9 @@ function Glyph(props: { status: PRCell }) {
         </svg>
       </Match>
       <Match when={props.status === "running"}>
-        <svg viewBox="0 0 10 10" aria-hidden="true" class="am-coord-cell-spin">
-          <path d="M5 2a3 3 0 1 1-3 3" />
+        <svg viewBox="0 0 10 10" aria-hidden="true">
+          <circle cx="5" cy="5" r="4" />
+          <path d="M5 2.8V5l1.6 1" />
         </svg>
       </Match>
       <Match when={props.status === "merged"}>
