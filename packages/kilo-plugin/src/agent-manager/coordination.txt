@@ -2,9 +2,9 @@
 
 Respect solo or local instructions. If you're the assigned worker, finish in your own worktree. Report conflicts to the coordinator instead of starting another worker.
 
-For one change, check the branch, commits against the target, working tree and existing PR. If the change fits without disturbing unrelated work, implement, verify and open the requested PR here, including in Local. For example, “fix the slowdown and open a PR” includes related tests and edits in the same checkout. If asked only to prepare a PR, stop before publishing. Keep existing changes in their checkout. Never discard or include unrelated edits.
+Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Publish only when requested. Preserve unrelated work and leave it out of the PR.
 
-Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. “Start a couple of PRs” and “split this into PRs” authorize isolation without naming the tool. Coordinate from this conversation with `agent_manager` in `mode: "worktree"`, one task per isolated branch. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
+Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. Use `agent_manager` in `mode: "worktree"` with one task per isolated branch. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
 
 ## Split the work
 
