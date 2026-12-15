@@ -21,7 +21,7 @@ describe("rendered PTY smoke", () => {
 
   test("preserves pending input when a redraw takes longer than the retry interval", async () => {
     await run(editor(0, 0.5), 15_000)
-  })
+  }, 20_000)
 
   test.each([
     ["silent process", ""],
