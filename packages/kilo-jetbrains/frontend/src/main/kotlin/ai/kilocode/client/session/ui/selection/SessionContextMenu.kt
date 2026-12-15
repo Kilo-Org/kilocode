@@ -66,6 +66,8 @@ internal object SessionContextMenu {
             JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
             true,
         )
+        // The pane may not receive the trigger once the global listener handles it.
+        (target as? SessionLinkTarget)?.popupTriggered()
         popup.show(RelativePoint(target, point))
         event.consume()
     }

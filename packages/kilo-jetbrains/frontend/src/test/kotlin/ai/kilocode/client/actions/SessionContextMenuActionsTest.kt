@@ -21,6 +21,7 @@ import ai.kilocode.rpc.dto.WorktreePrDto
 import ai.kilocode.rpc.dto.GhState
 import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnAction
@@ -34,16 +35,22 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.ui.popup.ListPopup
 import com.intellij.openapi.ui.popup.ListPopupStep
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.replaceService
+import com.intellij.ui.UiInterceptors
 import com.intellij.ui.components.JBHtmlPane
 import org.w3c.dom.Document
 import org.w3c.dom.Element
+import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.event.InputEvent
+import java.awt.event.MouseEvent
+import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
@@ -471,6 +478,55 @@ class SessionContextMenuActionsTest : SessionUiTestBase() {
         assertFalse(action.templatePresentation.text in popupRows(action, ctx))
         action.actionPerformed(event)
         assertEquals("unchanged", clipboard.getContents(DataFlavor.stringFlavor))
+    }
+
+    fun `test installed popup listener suppresses the follow-up primary click on a Markdown link`() {
+        val manager = ActionManager.getInstance()
+        val id = "Kilo.Session.ContextMenu"
+        manager.registerAction(id, DefaultActionGroup(copyLinkAction()))
+        Disposer.register(testRootDisposable) { manager.unregisterAction(id) }
+
+        val href = "https://example.com/docs"
+        val opened = mutableListOf<String>()
+        val md = MdViewFactory.create().also { Disposer.register(testRootDisposable, it) }
+        md.addLinkListener { opened.add(it.href) }
+        md.set("See [the docs]($href) for details")
+        val root = object : JPanel(BorderLayout()) {
+            override fun isShowing() = true
+        }
+        root.add(md.component)
+        root.setSize(480, md.component.preferredSize.height)
+        root.doLayout()
+        md.component.doLayout()
+        SessionContextMenu.install(root, testRootDisposable)
+
+        val pane = find<JBHtmlPane>(root)
+        val point = anchorCenter(pane, href)
+        val source = SwingUtilities.convertPoint(pane, point, root)
+        var menus = 0
+        for (trigger in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) {
+            val before = menus
+            UiInterceptors.registerPossible(testRootDisposable, object : UiInterceptors.UiInterceptor<ListPopup>(ListPopup::class.java) {
+                override fun doIntercept(component: ListPopup) {
+                    menus++
+                    Disposer.register(testRootDisposable, component)
+                }
+            })
+            // Deliver the trigger to the global listener without passing it through the pane.
+            val event = MouseEvent(root, trigger, 0L, InputEvent.CTRL_DOWN_MASK, source.x, source.y, 1, true, MouseEvent.BUTTON1)
+            root.dispatchEvent(event)
+            assertEquals("The installed listener must show the popup", before + 1, menus)
+            assertTrue(event.isConsumed)
+
+            pane.dispatchEvent(MouseEvent(pane, MouseEvent.MOUSE_CLICKED, 0L, 0, point.x, point.y, 1, false, MouseEvent.BUTTON1))
+            assertTrue("The click following the popup must not open the link", opened.isEmpty())
+        }
+
+        for (event in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
+            val modifiers = if (event == MouseEvent.MOUSE_PRESSED) InputEvent.BUTTON1_DOWN_MASK else 0
+            pane.dispatchEvent(MouseEvent(pane, event, 0L, modifiers, point.x, point.y, 1, false, MouseEvent.BUTTON1))
+        }
+        assertEquals(listOf(href), opened)
     }
 
     // ---- helpers ----

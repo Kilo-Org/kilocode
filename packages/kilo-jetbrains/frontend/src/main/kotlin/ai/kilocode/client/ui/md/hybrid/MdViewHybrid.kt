@@ -639,6 +639,11 @@ internal open class MdViewHybrid(
             override fun linkAt(point: Point): String? = resolveLink(point)
 
             @RequiresEdt
+            override fun popupTriggered() {
+                popup = true
+            }
+
+            @RequiresEdt
             override fun processMouseEvent(event: MouseEvent) {
                 // Swing's link controller sees MOUSE_CLICKED, but the popup flag can be set
                 // only on the preceding press or release (for example, a macOS Control-click).

@@ -14,4 +14,8 @@ internal val LINK_ADDRESS: DataKey<String> = DataKey.create("kilo.session.link.a
 internal interface SessionLinkTarget {
     @RequiresEdt
     fun linkAt(point: Point): String?
+
+    /** Suppress link activation for the mouse gesture that opened the popup. */
+    @RequiresEdt
+    fun popupTriggered()
 }
