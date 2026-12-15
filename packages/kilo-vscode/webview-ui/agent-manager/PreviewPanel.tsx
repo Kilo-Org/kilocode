@@ -21,7 +21,11 @@ export function previewIcon(kind: PreviewKind | undefined): IconProps["name"] {
   return kind ? icons[kind] : "photo"
 }
 
-function PreviewContent(props: { preview: ActivePreview; onClose: () => void }) {
+function PreviewContent(props: {
+  preview: ActivePreview
+  onClose: () => void
+  focusScope: () => Element | null | undefined
+}) {
   const { t } = useLanguage()
   return (
     <Switch>
@@ -39,6 +43,7 @@ function PreviewContent(props: { preview: ActivePreview; onClose: () => void }) 
               zoomReset: t("ui.mermaid.zoomReset"),
             }}
             onClose={props.onClose}
+            focusScope={props.focusScope}
           />
         )}
       </Match>
@@ -54,8 +59,10 @@ export const PreviewPanelHost: Component<{ state: PreviewState; visible: Accesso
 
 export const PreviewPanel: Component<Props> = (props) => {
   const { t } = useLanguage()
+  let section: HTMLElement | undefined
   return (
     <section
+      ref={section}
       class="am-preview-panel"
       classList={{ "am-preview-panel-visible": props.visible() }}
       aria-label={props.preview()?.title}
@@ -81,7 +88,7 @@ export const PreviewPanel: Component<Props> = (props) => {
               />
             </header>
             <div class="am-preview-body">
-              <PreviewContent preview={preview()} onClose={props.onClose} />
+              <PreviewContent preview={preview()} onClose={props.onClose} focusScope={() => section} />
             </div>
           </>
         )}

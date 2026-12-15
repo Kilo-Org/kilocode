@@ -58,6 +58,9 @@ const createPreview = () => ({
 
 const [preview, setPreview] = createSignal<Preview | undefined>(createPreview())
 let closed = 0
+const trigger = document.createElement("button")
+document.body.append(trigger)
+trigger.focus()
 const root = document.createElement("div")
 document.body.append(root)
 const dispose = render(
@@ -113,16 +116,21 @@ assert.equal(percent(), "100%")
 diagram.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
 assert.equal(closed, 1)
 assert.equal(root.querySelector(".am-preview-header"), null, "Escape closes the preview")
+assert.equal(document.activeElement, trigger, "Escape restores focus to the Zoom trigger")
 
-// Reopen and close through the header button.
+// Reopen and close through the focused header button; focus returns to the Zoom trigger.
 setPreview(createPreview())
 const reopened = root.querySelector<HTMLElement>(".am-preview-panel")
 assert.ok(reopened, "the preview reopens")
 assert.ok(reopened.querySelector('[data-component="markdown-mermaid-diagram"]'), "the preview reopens")
-reopened.querySelector<HTMLButtonElement>(".am-preview-close")!.click()
+const close = reopened.querySelector<HTMLButtonElement>(".am-preview-close")!
+close.focus()
+close.click()
 assert.equal(closed, 2)
 assert.equal(root.querySelector(".am-preview-header"), null, "closing clears the preview")
+assert.equal(document.activeElement, trigger, "header close restores focus to the Zoom trigger")
 
 dispose()
 root.remove()
+trigger.remove()
 await window.happyDOM.close()

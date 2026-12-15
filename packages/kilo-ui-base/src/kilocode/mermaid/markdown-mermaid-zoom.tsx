@@ -58,6 +58,8 @@ type DiagramProps = {
   svg: () => string
   labels: MermaidDiagramLabels
   onClose?: () => void
+  /** Enclosing panel whose controls (for example its close button) count as keeping focus in the view. */
+  focusScope?: () => Element | null | undefined
   /** Overlay mode traps focus, listens on the document, and focuses the dialog panel. */
   modal?: boolean
 }
@@ -193,9 +195,10 @@ export function MermaidDiagramContent(props: DiagramProps) {
   onCleanup(() => {
     if (props.modal) document.removeEventListener("keydown", keydown)
     const active = document.activeElement
+    const inside = (scope?: Element | null) => !!active && !!scope?.contains(active)
     // Embedded previews should not yank focus back when the host replaces or clears them;
-    // restore only for the modal overlay or when focus is still inside the diagram.
-    if (!props.modal && !(active && container?.contains(active))) return
+    // restore for the modal overlay, focus inside the diagram, or a control in the same panel.
+    if (!props.modal && !inside(container) && !inside(props.focusScope?.())) return
     if (restore instanceof HTMLElement && restore.isConnected) restore.focus()
   })
 
