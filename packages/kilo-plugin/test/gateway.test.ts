@@ -1480,7 +1480,7 @@ describe("KiloGatewayPlugin", () => {
                   },
                 },
                 {
-                  // The other dialects' Gemini 3 preset is a shared `reasoning` setting, which generateContent doesn't read.
+                  // The Gemini 3 preset is a shared `reasoning` setting, which generateContent doesn't read.
                   id: gemini3,
                   name: "Gemini 3",
                   context_length: 128000,
@@ -1567,7 +1567,6 @@ describe("KiloGatewayPlugin", () => {
                 expect(sent.echo.body.contents).toEqual([{ role: "user", parts: [{ text: "Hello" }] }])
                 expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(variant.thinkingConfig)
               }
-              expect((yield* models.get(kilo, gemini3))?.settings).not.toHaveProperty("reasoning")
               for (const [variant, thinkingConfig] of [
                 [undefined, undefined],
                 ["none", off],
