@@ -60,6 +60,9 @@ export interface TabBarProps {
   documentsAvailable: () => boolean
   scratchpadCount: () => number
   onToggleDocuments: () => void
+  previewAvailable: () => boolean
+  previewOpen: () => boolean
+  onTogglePreview: () => void
   subagentsAvailable: () => boolean
   subagentsOpen: () => boolean
   onToggleSubagents: () => void
@@ -132,7 +135,7 @@ export const TabBar: Component<TabBarProps> = (props) => (
               if (!state) return false
               return state.status === "checking" || state.status === "applying"
             }
-            const panels = () => props.documentsAvailable() || props.subagentsAvailable()
+            const panels = () => props.documentsAvailable() || props.previewAvailable() || props.subagentsAvailable()
             const documentsLabel = () => {
               const count = props.scratchpadCount()
               const label = props.t("agentManager.documents.toggle")
@@ -160,6 +163,20 @@ export const TabBar: Component<TabBarProps> = (props) => (
                             <span class="am-document-count">{props.scratchpadCount()}</span>
                           </Show>
                         </IconButton>
+                      </Tooltip>
+                    </Show>
+                    <Show when={props.previewAvailable()}>
+                      <Tooltip value={props.t("agentManager.preview.toggle")} placement="bottom" openDelay={0}>
+                        <IconButton
+                          icon="photo"
+                          class="am-preview-toggle"
+                          size="small"
+                          variant="ghost"
+                          aria-label={props.t("agentManager.preview.toggle")}
+                          aria-pressed={props.previewOpen()}
+                          data-active={props.previewOpen() ? "" : undefined}
+                          onClick={props.onTogglePreview}
+                        />
                       </Tooltip>
                     </Show>
                     <Show when={props.subagentsAvailable()}>

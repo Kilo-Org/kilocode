@@ -424,6 +424,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "لا توجد ملفات في المفكرة بعد.",
   "agentManager.documents.keepOpen": "انقر نقرًا مزدوجًا لإبقائه مفتوحًا",
   "agentManager.documents.toggle": "إظهار/إخفاء لوحة المستندات",
+  "agentManager.preview.toggle": "إظهار/إخفاء معاينة الصورة",
   "agentManager.documents.tabs": "المستندات المفتوحة",
   "agentManager.documents.empty": "افتح ملفًا من الدردشة أو diff لمعاينته هنا.",
   "agentManager.documents.loading": "جارٍ تحميل المستند...",

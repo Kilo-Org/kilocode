@@ -2655,6 +2655,9 @@ const AgentManagerContent: Component = () => {
         documentsAvailable={documentInspector.available}
         scratchpadCount={() => documentInspector.scratchpad.files().length}
         onToggleDocuments={documentInspector.toggle}
+        previewOpen={() => sidePanel() === SidePanel.Preview}
+        previewAvailable={() => !!activePreview.preview()}
+        onTogglePreview={() => activePreview.toggle(sidePanel() === SidePanel.Preview)}
         subagentsAvailable={() => subagentCtl.tabs.tabs().length > 0 || subagentCtl.toolbar.available().length > 0}
         subagentsOpen={() => sidePanel() === SidePanel.Subagents}
         onToggleSubagents={subagentCtl.toolbar.toggle}

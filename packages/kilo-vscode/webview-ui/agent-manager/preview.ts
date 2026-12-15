@@ -31,6 +31,11 @@ export function createPreviewState(opts: Options) {
     setActive(undefined)
     opts.hide()
   }
+  const toggle = (visible: boolean) => {
+    if (!preview()) return
+    if (visible) opts.hide()
+    else opts.show()
+  }
   createEffect(
     on(
       [opts.session, opts.selection],
@@ -42,7 +47,7 @@ export function createPreviewState(opts: Options) {
       { defer: true },
     ),
   )
-  return { preview, open, close, host: { openPreview: open } }
+  return { preview, open, close, toggle, host: { openPreview: open } }
 }
 
 export type PreviewState = ReturnType<typeof createPreviewState>

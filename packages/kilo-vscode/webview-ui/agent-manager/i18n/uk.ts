@@ -444,6 +444,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "У блокноті ще немає файлів.",
   "agentManager.documents.keepOpen": "Двічі клацніть, щоб залишити відкритим",
   "agentManager.documents.toggle": "Показати або приховати панель документів",
+  "agentManager.preview.toggle": "Показати або приховати попередній перегляд зображення",
   "agentManager.documents.tabs": "Відкриті документи",
   "agentManager.documents.empty": "Відкрийте файл із чату або diff, щоб переглянути його тут.",
   "agentManager.documents.loading": "Завантаження документа...",

@@ -116,4 +116,22 @@ describe("agent manager preview panel", () => {
       dispose()
     })
   })
+
+  it("toggles the panel without clearing the active preview", () => {
+    createRoot((dispose) => {
+      const state = setup()
+      state.preview.toggle(false)
+      expect(state.panels.panel()).toBeNull()
+
+      state.preview.open(image("one.png"))
+      state.preview.toggle(true)
+      expect(state.panels.panel()).toBeNull()
+      expect(state.preview.preview()?.src).toBe("one.png")
+
+      state.preview.toggle(false)
+      expect(state.panels.panel()).toBe(SidePanel.Preview)
+      expect(state.preview.preview()?.src).toBe("one.png")
+      dispose()
+    })
+  })
 })
