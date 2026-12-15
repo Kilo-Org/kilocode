@@ -8,7 +8,7 @@ const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
 describe("sidebar during the move to Kilo v2", () => {
-  test("shows where the move stands instead of the app until the server serves everything", async () => {
+  test("shows the welcome card instead of the app until the move is done and the user continues", async () => {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),

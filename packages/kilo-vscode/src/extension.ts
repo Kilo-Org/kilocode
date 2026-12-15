@@ -12,6 +12,7 @@ import {
   workspace,
   type ExtensionContext,
 } from "vscode"
+import path from "node:path"
 import { createAgentManagerConnection } from "./agent-manager/connection"
 import { isRestrictedRoot } from "./agent-manager/home-workspace"
 import { canonicalizePath, samePath } from "./agent-manager/project/paths"
@@ -31,6 +32,7 @@ import { local } from "./local"
 import { holdAgentManagerState } from "./agent-manager/project/migration-hold"
 import { holdRestoredPanel, useMigrationWatch, whenMoved } from "./migration-panels"
 import { createMigrationWatch, readMigrationStatus } from "./migration-watch"
+import { createMigrationWelcome, migrationApi, migrationLease } from "./migration-welcome"
 import {
   command,
   indexingEnvironment,
@@ -219,7 +221,15 @@ export function activate(context: ExtensionContext) {
   })
   holdAgentManagerState(migration.ready)
   useMigrationWatch(migration)
-  context.subscriptions.push({ dispose: migration.dispose })
+  // The sidebar's welcome card: the questions in one Kilo window at a time (the lease the TUI takes too), the progress
+  // and the report.
+  const welcome = createMigrationWelcome({
+    watch: migration,
+    api: migrationApi({ server: () => server.get(), directory }),
+    lease: migrationLease(path.join(resolveStateDir(process.env, resolveKiloProfile(context)), "locks")),
+    log: (text) => output.appendLine(text),
+  })
+  context.subscriptions.push({ dispose: welcome.dispose }, { dispose: migration.dispose })
   const live: { server?: Server } = {}
   const serverCommand = () => command({ extension: context.extensionPath, storage, env: process.env })
   // Plan mode writes plans outside a version-controlled project to the server's data directory, so plan links resolve there too.
@@ -232,7 +242,6 @@ export function activate(context: ExtensionContext) {
     settings: serverSettings,
     log: (text) => output.append(text),
     onStart: (started) => {
-      shutdown.started(started)
       live.server = started
       migration.start()
       // The event stream's listeners (the Agent Manager, the organization badge, the speech status), the cost alerts
@@ -241,6 +250,8 @@ export function activate(context: ExtensionContext) {
         void migration.ready().then(() => {
           if (live.server === started) run()
         })
+      // A server that serves only the move runs no session, so the shutdown has nothing to interrupt there.
+      moved(() => shutdown.started(started))
       moved(() => connection.started(started))
       moved(() => alerts.start(started))
       // Boot the workspace Location's plugins immediately in trusted workspaces so catalogs and Kilo RPCs warm up before webviews ask.
@@ -354,7 +365,7 @@ export function activate(context: ExtensionContext) {
   const view = chat({
     context,
     server,
-    migration,
+    migration: welcome,
     directory,
     trackCostSession: alerts.track,
     diff: diffs,

@@ -344,6 +344,9 @@ export const dict = {
   "tui.migration.error.lost": "Kilo 서버에 연결할 수 없습니다. 다시 시도하세요.",
   "tui.migration.hint": "↑↓ 선택 · enter 확인 · esc 뒤로 · ctrl+c 종료",
   "tui.migration.hint.continue": "enter 계속 · ctrl+c 종료",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "Kilo 사이드바에서 Kilo v2로의 이전을 완료하세요.",
+  "vscode.migration.back": "뒤로",
+  "vscode.migration.notReady": "준비되지 않음",
+  "vscode.migration.notReady.note": "아무것도 변경되지 않았습니다. 준비되면 여기에서 이전을 시작하세요.",
 }

@@ -362,6 +362,9 @@ export const dict = {
   "tui.migration.error.lost": "Nie można połączyć się z serwerem Kilo. Spróbuj ponownie.",
   "tui.migration.hint": "↑↓ wybierz · enter potwierdź · esc wstecz · ctrl+c zakończ",
   "tui.migration.hint.continue": "enter kontynuuj · ctrl+c zakończ",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "Dokończ przenoszenie do Kilo v2 na pasku bocznym Kilo.",
+  "vscode.migration.back": "Wstecz",
+  "vscode.migration.notReady": "Jeszcze nie",
+  "vscode.migration.notReady.note": "Nic nie zostało zmienione. Rozpocznij migrację tutaj, gdy będziesz gotowy.",
 }

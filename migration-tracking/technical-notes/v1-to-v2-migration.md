@@ -385,9 +385,31 @@ server decides; the extension only follows it through the `kilocode.migration` R
   The other panels (`src/migration-panels.ts`): while pending, the commands of the Agent Manager, Settings, Profile,
   Marketplace, Changes and Subagent panels focus the sidebar, and a panel VS Code restores shows one line pointing to
   the sidebar and loads once the move is done.
+- **The welcome card** (`src/migration-welcome.ts` on the host, `webview-ui/src/v2/migration.tsx` in the sidebar). The
+  host runs the card on top of the watch and pushes it to the sidebar (`migrationState`, a `MigrationView` from
+  `src/shared/migration-state.ts`); the sidebar posts the user's answers (`migrationAction`), and the host makes every
+  call (`inspect`, `start` with `client: "vscode"`, `resume`, `report`), as the work style picker does. Same content
+  and order as the TUI and `kilo migrate`: what `inspect` found, with the items grouped by their `handling` and named
+  by their id (the card names no item, so an item that changes from dropped to converted needs no client change); the
+  sessions question (all, last 2 weeks, last 30 days with their counts, none); the backup with its size and the free
+  space; the warnings before the user confirms (left behind, with "may not be recoverable" without a backup, and the
+  Agent Manager count when the choice leaves sessions behind; no backup; update your other Kilo apps; don't start
+  another Kilo client until the move is done); Start, and Not ready, which changes nothing and keeps the card on the
+  questions (Decision, 2026-12-14). Start shows the progress across the restart onto `kilo.db`; a failure shows its
+  step and message, the restore steps, and Resume when it is resumable. A card that showed the move ends on the report
+  (moved, left behind, skipped, the items by outcome, the Agent Manager worktrees not moved, the backup and the restore
+  steps) and the app mounts on Continue; a machine without v1 data or already moved opens the app at once. A refusal
+  of `start` is shown in words; `already_started`, `not_resumable` and `no_v1_data` mean another client got there
+  first and are not errors: the card follows the status.
+- **One window asks.** Once the sidebar asks for the card and the move is pending, the host takes the TUI's Flock
+  lease `kilo-migration-welcome` in the `locks` folder of the Kilo state folder (`<profile>/state/kilo` or
+  `<XDG_STATE_HOME>/kilo`), so VS Code and TUI windows take turns. A window without the lease shows that another Kilo
+  window is setting up the move and follows the status; it takes over when the holder closes (or after 60 s without a
+  heartbeat). The lease is let go once the move leaves `pending`.
 - **Tests**: `migration-watch.test.ts` (the restart, a missing or loading plugin, a failed move), the byte-for-byte
-  `agent-manager-migration-hold.test.ts`, `migration-panels.test.ts`, `migration-gate-render.test.ts` and the 503 case
-  in `work-style-host.test.ts`.
+  `agent-manager-migration-hold.test.ts`, `migration-panels.test.ts`, `migration-welcome.test.ts` (questions, Not
+  ready, Start, progress, report, resume, refusals, the lease with two windows on a real Flock folder),
+  `migration-gate-render.test.ts` (every card state rendered) and the 503 case in `work-style-host.test.ts`.
 
 ## What the engine reuses from upstream
 

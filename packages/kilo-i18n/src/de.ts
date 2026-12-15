@@ -366,6 +366,9 @@ export const dict = {
   "tui.migration.error.lost": "Der Kilo-Server ist nicht erreichbar. Versuchen Sie es erneut.",
   "tui.migration.hint": "↑↓ auswählen · enter bestätigen · esc zurück · ctrl+c beenden",
   "tui.migration.hint.continue": "enter weiter · ctrl+c beenden",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "Schließe die Umstellung auf Kilo v2 in der Kilo-Seitenleiste ab.",
+  "vscode.migration.back": "Zurück",
+  "vscode.migration.notReady": "Noch nicht bereit",
+  "vscode.migration.notReady.note": "Es wurde nichts geändert. Starten Sie den Umstieg hier, wenn Sie bereit sind.",
 }

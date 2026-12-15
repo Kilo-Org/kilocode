@@ -331,6 +331,9 @@ export const dict = {
   "tui.migration.error.lost": "无法连接到 Kilo 服务器。请重试。",
   "tui.migration.hint": "↑↓ 选择 · enter 确认 · esc 返回 · ctrl+c 退出",
   "tui.migration.hint.continue": "enter 继续 · ctrl+c 退出",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "请在 Kilo 侧边栏中完成到 Kilo v2 的迁移。",
+  "vscode.migration.back": "返回",
+  "vscode.migration.notReady": "尚未准备好",
+  "vscode.migration.notReady.note": "未做任何更改。准备就绪后，请在此处开始迁移。",
 }

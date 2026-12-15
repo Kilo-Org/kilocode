@@ -353,6 +353,9 @@ export const dict = {
   "tui.migration.error.lost": "Kunne ikke nå Kilo-serveren. Prøv igen.",
   "tui.migration.hint": "↑↓ vælg · enter bekræft · esc tilbage · ctrl+c afslut",
   "tui.migration.hint.continue": "enter fortsæt · ctrl+c afslut",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "Gør flytningen til Kilo v2 færdig i Kilo-sidepanelet.",
+  "vscode.migration.back": "Tilbage",
+  "vscode.migration.notReady": "Ikke klar",
+  "vscode.migration.notReady.note": "Intet blev ændret. Start flytningen her, når du er klar.",
 }

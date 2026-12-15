@@ -345,6 +345,9 @@ export const dict = {
   "tui.migration.error.lost": "تعذّر الوصول إلى خادم Kilo. أعد المحاولة.",
   "tui.migration.hint": "↑↓ اختيار · enter تأكيد · esc رجوع · ctrl+c إنهاء",
   "tui.migration.hint.continue": "enter متابعة · ctrl+c إنهاء",
-  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  // VS Code while the move to Kilo v2 is pending: the sidebar welcome card, and the editor panels pointing to it.
   "vscode.migration.panel": "أكمل نقل هذا الجهاز إلى Kilo v2 من الشريط الجانبي لـ Kilo.",
+  "vscode.migration.back": "رجوع",
+  "vscode.migration.notReady": "لست مستعدًا",
+  "vscode.migration.notReady.note": "لم يتغير شيء. ابدأ الانتقال من هنا عندما تكون مستعدًا.",
 }
