@@ -73,6 +73,35 @@ describe("SkillListing.format", () => {
     expect(text).not.toContain("bare")
   })
 
+  test("does not end the first sentence at an abbreviation", () => {
+    const tail = " Then a great many other details that only matter once the skill is loaded."
+    const list = [
+      skill("abbr", "Use a cache, e.g. Redis or Memcached, for hot reads." + tail),
+      skill("title", "Ask Dr. Smith before changing the schema." + tail),
+      skill("lower", "Bump version 1.2.3 and tag it. next step is lowercase." + tail),
+      ...catalog(100),
+    ]
+    const compact = SkillListing.format(list, Skill.fmt(list, { verbose: true }).length - 1)
+    const text = SkillListing.format(list, compact.length - 1)
+
+    // A period after a common abbreviation or inside a version number does not end the sentence
+    expect(text).toContain("- abbr: Use a cache, e.g. Redis or Memcached, for hot reads.\n")
+    expect(text).toContain("- title: Ask Dr. Smith before changing the schema.\n")
+    // A period followed by a lowercase word is not taken as a sentence end
+    expect(text).toContain("- lower: Bump version 1.2.3 and tag it. next step is lowercase.\n")
+    expect(text).not.toContain("great many other details")
+  })
+
+  test("keeps every name even when the names-only listing exceeds the budget", () => {
+    const list = catalog(500)
+    const text = SkillListing.format(list, 1_000)
+
+    // Names are the floor: the budget is exceeded rather than dropping skills
+    expect(text.length).toBeGreaterThan(1_000)
+    expect(text).not.toContain("Handles")
+    for (const item of list) expect(text).toContain(`- ${item.name}\n`)
+  })
+
   test("uses the default budget when none is configured", () => {
     const list = catalog(1_000)
     expect(Skill.fmt(list, { verbose: true }).length).toBeGreaterThan(SkillListing.DEFAULT_BUDGET)

@@ -13,7 +13,7 @@ export const Info = Schema.Struct({
   // kilocode_change start
   listing_budget: Schema.optional(PositiveInt).annotate({
     description:
-      "Maximum characters for the skill listing in the system prompt (default: 100000). When the full listing is larger, descriptions are shortened, then omitted. Every skill stays listed and loadable by name.",
+      "Target size in characters for the skill listing in the system prompt (default: 100000). When the full listing is larger, descriptions are shortened, then omitted. Every skill with a description stays listed and loadable by name, so a names-only listing can still exceed the budget.",
   }),
   // kilocode_change end
 })

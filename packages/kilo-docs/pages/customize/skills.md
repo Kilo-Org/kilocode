@@ -273,14 +273,16 @@ Skills are re-scanned at the start of each new session. To pick up newly added o
 
 The agent sees a listing of every available skill in its system prompt: each skill's name, description, and file path. With thousands of installed skills, that listing can fill a large share of the model's context window.
 
-Kilo limits the listing to 100,000 characters by default. When the full listing is larger, Kilo shrinks it in steps until it fits:
+Kilo keeps the listing within 100,000 characters by default. When the full listing is larger, Kilo shrinks it in steps until it fits:
 
 1. Omits skill file paths. Skills are loaded by name, so the agent does not need them.
 2. Shortens each description to its first sentence.
 3. Cuts descriptions further, at word boundaries.
 4. Lists skill names only.
 
-Every skill stays in the listing and stays loadable by name. Only the amount of detail per skill changes.
+Every skill that has a description stays in the listing and stays loadable by name. Only the amount of detail per skill changes. Skills without a description are never listed, at any size.
+
+Names are never dropped, so the names-only listing is the floor: with enough skills, it can still be larger than the limit.
 
 To change the limit, set `skills.listing_budget` in `kilo.jsonc`:
 

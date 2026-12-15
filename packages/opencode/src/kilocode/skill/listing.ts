@@ -3,8 +3,9 @@ import { Skill } from "@/skill"
 // The skill listing goes into every request's system prompt. With a large skill catalog (hundreds or
 // thousands of SKILL.md files) the verbose listing alone can take a third of a 1M-token context window,
 // which leaves compaction nothing to reclaim: compaction only shrinks history, never this fixed overhead.
-// So the listing is held to a character budget. Every skill stays listed by name, because the skill tool
-// loads skills by name; only descriptions and locations are given up, in that order.
+// So the listing is held to a character budget. Every described skill stays listed by name, because the skill
+// tool loads skills by name; only descriptions and locations are given up, in that order. The names-only
+// listing is the floor: if the names alone exceed the budget, they are still all listed.
 export const DEFAULT_BUDGET = 100_000
 
 // Below this, a cut description says too little to choose by, so names alone are listed instead.
@@ -37,6 +38,7 @@ export function format(list: Skill.Info[], budget = DEFAULT_BUDGET): string {
     else high = mid - 1
   }
   if (low >= MIN_DESCRIPTION) return render(first, low)
+  // Not checked against the budget: dropping names would make those skills unreachable.
   return render(first, 0)
 }
 
@@ -59,10 +61,20 @@ function collapse(text: string) {
   return text.replace(/\s+/g, " ").trim()
 }
 
-// Text up to and including the first sentence end: ".", "!" or "?" followed by a space or the end.
+// Common abbreviations whose period does not end a sentence, compared lowercase without the period.
+const ABBREVIATIONS = new Set(["e.g", "i.e", "etc", "vs", "cf", "approx", "dr", "mr", "mrs", "ms", "jr", "sr", "inc"])
+
+// Text up to and including the first sentence end. A sentence end is ".", "!" or "?" followed either by
+// whitespace and then an uppercase letter, digit, quote or opening bracket, or by the end of the text.
+// A period right after a common abbreviation ("e.g.", "Dr.") is not a sentence end.
 function sentence(text: string) {
-  const match = /^.*?[.!?](?=\s|$)/.exec(text)
-  return match ? match[0] : text
+  for (const match of text.matchAll(/[.!?](?=\s+[\p{Lu}\p{N}"'(\[`]|$)/gu)) {
+    // The word just before the punctuation, without leading brackets or quotes: "(e.g." gives "e.g".
+    const word = /\S*$/.exec(text.slice(0, match.index))?.[0].replace(/^[^\p{L}]+/u, "").toLowerCase()
+    if (match[0] === "." && word && ABBREVIATIONS.has(word)) continue
+    return text.slice(0, match.index + 1)
+  }
+  return text
 }
 
 // Cut to at most `cap` characters at a word boundary, marking the cut with an ellipsis.
