@@ -1561,7 +1561,8 @@ jobs:
   # in Kilo-Org/homebrew-tap once the release is public. This job reads the AUR key from the STS
   # bundle and mints a scoped Kilo Maintainer app token from STS under ci-kilocode-release, which
   # needs environment release-keys (main only) and id-token: write. STS tells jobs apart only by
-  # their environment, so only release-push, package-managers and jetbrains-pin use release-keys,
+  # their environment, so only package-managers and jetbrains-pin use release-keys (`release-push`
+  # uses its own `release-commit-push` environment and `kilo-release-committer` app),
   # and each runs only pinned actions from GitHub's actions organisation and this repository's code:
   # none installs packages. Read .github/actions/kilo-credentials/README.md before adding or moving a
   # step.
