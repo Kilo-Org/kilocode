@@ -19,7 +19,7 @@ import { ProjectsSection } from "./ProjectsSection"
 import { ProjectSidebarBody } from "./ProjectSidebarBody"
 import { SidebarSearchMenu, type SidebarSearchMenuRef } from "./SidebarSearchMenu"
 import type { SidebarSearchItem } from "./sidebar-search"
-import { label, running, type Activity } from "./v2/activity"
+import { label, type Activity } from "./v2/activity"
 import { families } from "./coordination/children"
 import type { ProjectNav } from "./project-nav"
 import { openSubagent } from "../src/v2/open-subagent"
@@ -116,16 +116,8 @@ export const ProjectList: Component<Props> = (props) => {
     const family = families(current.managedSessions(), current.worktrees(), [], current.pending())
     if (family.grouped.has(id)) return true
     const children = family.rows.get(id) ?? []
-    return children.some((childId) => {
-      const state = props.activityFor(projectId, childId)
-      return (
-        props.blocked(projectId, childId) ||
-        props.busy(projectId, childId) ||
-        operationBusy(current, childId) ||
-        running(state) ||
-        state === "waiting"
-      )
-    })
+    // The host stops owned workers and checks for other sessions before removing their checkouts.
+    return children.some((childId) => props.busy(projectId, childId) || operationBusy(current, childId))
   }
   const blocked = (projectId: string, id: string) => props.blocked(projectId, id) || childBlocked(projectId, id)
   const deletion = createWorktreeDelete({
