@@ -100,7 +100,7 @@ export function make(
     if (!("record" in current)) return { state: current.state }
     const migration = current.record.migration
     return {
-      state: migration.state,
+      state: MigrationRestart.seen(migration.state),
       progress: migration.progress,
       skipped: migration.report?.sessions.skipped.length,
       confirmedAt: migration.confirmedAt,

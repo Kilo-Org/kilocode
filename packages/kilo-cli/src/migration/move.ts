@@ -21,6 +21,7 @@ import type { MigrationExtras } from "./extras"
 import type { MigrationInventory } from "./inventory"
 import { MigrationFailure } from "./failure"
 import { MigrationRecord } from "./record"
+import { MigrationRestart } from "./restart"
 
 type Migration = KiloMigrationRpc.InstallRecord["migration"]
 
@@ -337,6 +338,9 @@ export function make(ctx: Context) {
       const install = KiloDatabase.readInstall(data)
       if (install.kind === "found" && active.has(install.record.migration.state)) await drive()
     }
+    // A server on the in-memory store serves none of the moved sessions: until it has started again on `kilo.db`, its
+    // clients see the move as restarting, even once another process finished it.
+    MigrationRestart.behind(ctx.held())
     const loop = (async () => {
       await mark().catch(() => {})
       await tick().catch(() => {})
@@ -346,6 +350,7 @@ export function make(ctx: Context) {
     return () => {
       clearInterval(timer)
       abort.abort()
+      MigrationRestart.behind(false)
     }
   }
 

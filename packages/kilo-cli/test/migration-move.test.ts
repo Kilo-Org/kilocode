@@ -352,6 +352,40 @@ test("a real server runs the move through the API, starts again on kilo.db, and 
   expect(converted(box.store)).toEqual([...conversationIDs].sort())
 }, 180_000)
 
+test("a second server on the machine follows a move another server runs, and serves the moved sessions after", async () => {
+  const box = await v1Machine()
+  // Two clients, each with its own server, as two VS Code windows or a TUI beside VS Code: both start on the v1 machine.
+  await using first = await serveStdio(box)
+  await using second = await serveStdio(box)
+  const location = `location[directory]=${encodeURIComponent(box.work)}`
+  const rpc = async (server: typeof first, method: string, input: unknown) => {
+    const deadline = Date.now() + 60_000
+    while (true) {
+      const response = await server
+        .request("POST", `/api/rpc/kilocode.migration/${method}?${location}`, { input })
+        .catch(() => undefined)
+      const body = response ? ((await response.json()) as { output?: unknown }) : undefined
+      if (response?.status === 200) return body?.output as KiloMigrationRpc.Status
+      if (Date.now() > deadline) throw new Error(`${method}: ${response?.status} ${JSON.stringify(body)}`)
+      await Bun.sleep(200)
+    }
+  }
+  expect((await rpc(second, "status", {})).state).toBe("pending")
+  expect((await rpc(first, "start", { choices: all, client: "test" })).state).toBe("restarting")
+  const deadline = Date.now() + 90_000
+  while ((await rpc(second, "status", {})).state !== "done") {
+    if (Date.now() > deadline) throw new Error("the second server never saw the move finish")
+    await Bun.sleep(250)
+  }
+  // Once it says done, the second server serves the converted store, not the empty in-memory one it started on: a
+  // client that prunes what the server reports missing (VS Code's Agent Manager) keeps the moved sessions.
+  const found = await second.request("GET", `/api/session/ses_recent?${location}`)
+  expect(found.status).toBe(200)
+  const sessions = await second.request("GET", `/api/session?${location}`)
+  const listed = ((await sessions.json()) as { data: { id: string }[] }).data.map((session) => session.id)
+  expect(listed).toContain("ses_recent")
+}, 240_000)
+
 test("the report lists every Kilo-specific item with what the move did, and the prompts and TUI config are converted", async () => {
   const profile = await v1Profile()
   closeAll()

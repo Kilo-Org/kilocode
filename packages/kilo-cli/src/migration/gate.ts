@@ -20,6 +20,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { existsSync } from "node:fs"
 import { KiloBinary } from "../binary"
 import { KiloDatabase } from "../database"
+import { MigrationRestart } from "./restart"
 import { KiloV1Store } from "../v1-store"
 
 /** The tag of the refused-call error. Clients tell it apart from every other error by this tag or by `code`. */
@@ -54,7 +55,7 @@ export type Machine = {
 export function state(machine: Machine): KiloMigrationRpc.State | "unreadable" {
   const install = KiloDatabase.readInstall(machine.data)
   if (install.kind === "unreadable") return "unreadable"
-  if (install.kind === "found") return install.record.migration.state
+  if (install.kind === "found") return MigrationRestart.seen(install.record.migration.state)
   return storeState(machine.store)
 }
 

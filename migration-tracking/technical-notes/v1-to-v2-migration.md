@@ -206,6 +206,13 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   mirror, which stops the server, runs `KiloDatabase.select` again and starts the server again on the same port and with
   the same password, without a second address line. Clients see a dropped connection and reconnect. Each service asks
   at most once.
+- **A server that follows a move another process runs** (Decision, 2026-12-15). Every Kilo server on the machine (a
+  second VS Code window, a TUI, VS Code beside `kilo migrate`) that started on the v1 machine runs on the in-memory
+  store, and asks for its restart from its watch, up to a second after the record opens the store. Until that restart,
+  `MigrationRestart.seen` shows a `done` move as `restarting` to its `status` call, its `status` event and its gate, so
+  the gate stays closed and no client takes the empty store for the moved one. Without it, VS Code's Agent Manager read
+  the moved sessions as missing and dropped them from `.kilo/agent-manager.json`. A server on `kilo.db` reads the
+  converted sessions from the file and needs no restart.
 - **The report** at `done`: sessions moved (chosen minus skipped), left behind (not chosen), skipped with their reasons
   (the engine's list from the `kv` row `kilocode.migration.v1-v2`), the items (see "The Kilo v1 files beside the
   sessions (step 10)"), `worktrees` (see "The Agent Manager across the move (step 13)"), the backup, and `removed`
@@ -217,7 +224,7 @@ as a `KILO_DB` that holds v1 data. Any other inherited store is checked as `KILO
   a backup; a window; the restart asked once by a server in memory and the conversion in the next; a move stopped after
   its first batch and finished by the next server with no session converted twice; a failure that waits for `resume`;
   the `no_v1_data` record; a real `serve --stdio` that runs the move through the API, starts again on `kilo.db` and
-  serves the sessions).
+  serves the sessions; a second real server that follows the move, says `done` only once it serves the moved sessions).
 
 ## The Kilo v1 files beside the sessions (step 10)
 
