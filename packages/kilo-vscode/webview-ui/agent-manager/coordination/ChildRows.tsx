@@ -47,10 +47,14 @@ export const ChildSummary: Component<{
     ]
       .filter(Boolean)
       .join(" · ")
-  // Only working agents keep a face, so their loading animation shows on the collapsed card. The PR rail covers the rest.
-  const working = createMemo(() => props.rows.filter((row) => row.sessionId && running(row.activity)))
-  const faces = createMemo(() => working().slice(0, FACES))
-  const more = () => working().length - faces().length
+  // Agents that work or wait for the user keep a face on the collapsed card, working first. The PR rail covers the rest.
+  const active = createMemo(() =>
+    props.rows
+      .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
+      .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
+  )
+  const faces = createMemo(() => active().slice(0, FACES))
+  const more = () => active().length - faces().length
   return (
     <button
       type="button"
@@ -67,7 +71,9 @@ export const ChildSummary: Component<{
       <Icon name="chevron-right" size="small" />
       <Show when={faces().length > 0}>
         <span class="am-coord-faces">
-          <Index each={faces()}>{(row) => <AgentAvatar id={row().sessionId!} status="running" />}</Index>
+          <Index each={faces()}>
+            {(row) => <AgentAvatar id={row().sessionId!} status={running(row().activity) ? "running" : undefined} />}
+          </Index>
         </span>
         <Show when={more() > 0}>
           <span class="am-coord-more">+{more()}</span>

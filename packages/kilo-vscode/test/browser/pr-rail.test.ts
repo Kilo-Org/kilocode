@@ -92,4 +92,4 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
   } finally {
     await browser.close()
   }
-})
+}, launchTimeout + 20_000)

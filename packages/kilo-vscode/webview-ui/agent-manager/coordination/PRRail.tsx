@@ -53,7 +53,7 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
   const groups = createMemo(() => split(props.rows))
   const [fold, setFold] = createSignal(false)
   const [ref, setRef] = createSignal<HTMLElement>()
-  const cells = () => (fold() ? groups().live : props.rows)
+  const cells = () => (fold() && groups().merged.length > 1 ? groups().live : props.rows)
   createEffect(() => {
     const el = ref()
     if (!el?.parentElement || typeof ResizeObserver === "undefined") return
@@ -61,12 +61,19 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     observer.observe(el.parentElement)
-    onCleanup(() => observer.disconnect())
-    // A new or merged PR changes the cells without always resizing the rail.
+    let frame = 0
+    onCleanup(() => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    })
+    // A PR change alters the cells, and a face leaving the summary frees room, without always resizing the rail.
     createEffect(
       on(
-        () => props.rows.map((row) => row.pr?.state ?? "").join(),
-        () => requestAnimationFrame(measure),
+        () => props.rows.map((row) => `${row.pr?.state ?? ""}:${row.activity}`).join(),
+        () => {
+          cancelAnimationFrame(frame)
+          frame = requestAnimationFrame(measure)
+        },
         { defer: true },
       ),
     )
@@ -85,7 +92,7 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
             <Index each={cells()}>{(row) => <Cell {...props} row={row()} />}</Index>
           </span>
         </Show>
-        <Show when={fold() && groups().merged.length > 0}>
+        <Show when={fold() && groups().merged.length > 1}>
           <Merged {...props} rows={groups().merged} />
         </Show>
       </span>
@@ -98,9 +105,9 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
  * the row's free space covers the merged cells again, so the decision does not flip back and forth.
  */
 function folded(el: HTMLElement, current: boolean, merged: number) {
-  const row = el.parentElement!
-  // Without layout, such as in a hidden webview, there is nothing to measure.
-  if (merged === 0 || row.clientWidth === 0) return false
+  const row = el.parentElement
+  // One merged cell is narrower than the count that would replace it. Without layout, there is nothing to measure.
+  if (merged < 2 || !row || row.clientWidth === 0) return false
   if (!current) {
     const cell = el.querySelector(".am-coord-cell")
     const faces = row.querySelector<HTMLElement>(".am-coord-faces")
