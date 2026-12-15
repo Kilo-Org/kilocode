@@ -360,7 +360,8 @@ jobs:
       github.ref == 'refs/heads/v2' }}
     runs-on: ubuntu-24.04
     environment: release-v2
-    timeout-minutes: 30
+    # Must exceed the 45-minute registry wait in packages/kilo-cli/script/registry-readiness.ts.
+    timeout-minutes: 60
     concurrency:
       group: kilo-v2-publish-npm
       cancel-in-progress: false
