@@ -1,0 +1,162 @@
+# kilocode_change - new file
+name: v2 upstream release notify
+
+# Posts to Slack when upstream OpenCode has a v2 release that the `v2` branch
+# does not have yet, and again every 7 days while `v2` stays behind. Read-only:
+# it never opens a PR or starts a sync.
+#
+# It lives on `main` because GitHub runs scheduled workflows only from the
+# default branch. The answer comes from the sync tooling on `v2`
+# (`script/upstream/list-versions.ts --json`), so this file holds no release
+# logic of its own. A latest-release watcher cannot do this: upstream's
+# "latest" release is the v1 line.
+#
+# The Slack webhook (`KILOCODE_V2_SYNC_SLACK_WEBHOOK`) comes from the STS bundle
+# of ci-kilocode-notify, read only by the `notify` job. The `check` job runs the
+# tooling of `v2` and holds no credential.
+
+on:
+  schedule:
+    - cron: "47 */6 * * *" # every 6 hours, offset to avoid the top of the hour
+  workflow_dispatch:
+
+concurrency:
+  group: v2-upstream-release-notify
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'Kilo-Org/kilocode'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    outputs:
+      newest: ${{ steps.status.outputs.newest }}
+      key: ${{ steps.status.outputs.key }}
+      payload: ${{ steps.status.outputs.payload }}
+      hit: ${{ steps.notified.outputs.cache-hit }}
+    env:
+      # The upstream repository, as owner/name.
+      UPSTREAM: anomalyco/opencode
+    steps:
+      # `main`, for the pinned Bun runtime.
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
+
+      # Commit history of `v2` and of upstream `dev` with its tags, without file
+      # contents. Only the sync tooling is checked out, outside the workspace so
+      # that no config file of `main` applies to it.
+      - name: Fetch v2 and upstream history
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          git clone --quiet --filter=blob:none --no-checkout --single-branch --branch v2 "https://github.com/$REPO.git" "$RUNNER_TEMP/v2"
+          cd "$RUNNER_TEMP/v2"
+          git sparse-checkout set --no-cone '/script/upstream/'
+          git checkout --quiet v2
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch --quiet --filter=blob:none upstream dev --tags --force
+
+      - id: status
+        name: Ask the sync tooling which releases v2 lacks
+        run: |
+          mkdir -p .cache && cd .cache
+          (cd "$RUNNER_TEMP/v2" && bun script/upstream/list-versions.ts --no-fetch --json) > status.json
+          if ! jq -e 'has("pending") and has("lag")' status.json > /dev/null 2>&1; then
+            echo "::error::script/upstream/list-versions.ts on v2 did not print the --json status"
+            exit 1
+          fi
+
+          newest=$(jq -r '.pending[0].tag // empty' status.json)
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+          if [ -z "$newest" ]; then
+            echo "\`v2\` has the newest upstream release ($(jq -r '.merged.tag // "none"' status.json))." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # One post when a release appears, then one every 7 days while it is still pending.
+          released=$(jq -r '.pending[0].date' status.json)
+          age=$(( ($(date -u +%s) - $(date -u -d "$released" +%s)) / 86400 ))
+          week=$(( age / 7 ))
+          echo "key=v2-sync-$newest-w$week" >> "$GITHUB_OUTPUT"
+
+          # The payload is built by jq from the tooling's JSON, never spliced into a script or YAML.
+          jq --argjson age "$age" --argjson week "$week" --arg upstream "$UPSTREAM" '
+            (.pending | length) as $count
+            | .pending[0].tag as $newest
+            | "<https://github.com/\($upstream)/releases/tag/\($newest)|\($newest)>" as $link
+            | (if $count == 1 then "1 release" else "\($count) releases" end) as $behind
+            | (if $week > 0
+                then ":hourglass_flowing_sand: Reminder: `v2` is still \($behind) behind upstream OpenCode. The newest is \($link), released \($age) days ago."
+                else ":package: OpenCode \($link) is out. `v2` has \(.merged.tag // "no release") and is \($behind) behind."
+              end) as $lead
+            | {text: "\($lead) Next sync: `bun script/upstream/merge.ts --version \(.next.tag)`"}
+          ' status.json > slack-payload.json
+          jq -r '.text' slack-payload.json >> "$GITHUB_STEP_SUMMARY"
+          # One line of compact JSON, so the output needs no delimiter.
+          echo "payload=$(jq -c . slack-payload.json)" >> "$GITHUB_OUTPUT"
+
+      # Only checks whether this post was already made; downloads nothing.
+      - if: steps.status.outputs.newest != ''
+        id: notified
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .cache/v2-sync-notified
+          key: ${{ steps.status.outputs.key }}
+          lookup-only: true
+
+  # The webhook comes from the STS bundle of ci-kilocode-notify, which needs environment automation
+  # (the STS policy accepts only this file at refs/heads/main) and id-token: write. This job
+  # therefore runs only pinned actions and this repository's kilo-credentials action, never the
+  # tooling of `v2`: read .github/actions/kilo-credentials/README.md before adding a step.
+  notify:
+    needs: check
+    if: needs.check.outputs.newest != '' && needs.check.outputs.hit != 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    environment: automation
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the kilo-credentials action
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/kilo-credentials
+
+      - name: Read the STS bundle
+        id: creds
+        uses: ./.github/actions/kilo-credentials
+        with:
+          workload: ci-kilocode-notify
+          secrets: KILOCODE_V2_SYNC_SLACK_WEBHOOK
+
+      - name: Write the Slack payload
+        env:
+          PAYLOAD: ${{ needs.check.outputs.payload }}
+        run: mkdir -p .cache && printf '%s\n' "$PAYLOAD" > .cache/slack-payload.json
+
+      - name: Notify Slack
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        with:
+          webhook: ${{ steps.creds.outputs.KILOCODE_V2_SYNC_SLACK_WEBHOOK }}
+          webhook-type: incoming-webhook
+          payload-file-path: .cache/slack-payload.json
+
+      - name: Mark as notified
+        run: mkdir -p .cache/v2-sync-notified && date -u > .cache/v2-sync-notified/marker
+
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .cache/v2-sync-notified
+          key: ${{ needs.check.outputs.key }}

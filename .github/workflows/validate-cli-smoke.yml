@@ -8,8 +8,7 @@
 # source), not the standalone binary.
 #
 # This builds the CLI for the host platform only (--single) and runs the same smoke
-# step, covering the four targets that failed in runs 37371543591 / 37336767041:
-# darwin-arm64, darwin-x64, windows-x64, linux-x64. No signing, no release, no
+# step on the enabled native targets. No signing, no release, no
 # publish, no ~1 GB artifact hand-off.
 #
 # Bubblewrap bundling is skipped so the Linux build does not need the Zig toolchain
@@ -37,19 +36,20 @@ jobs:
       matrix:
         include:
           - target: darwin-arm64
-            runner: macos-15
+            runner: blacksmith-6vcpu-macos-15
             package: "@kilocode/cli-darwin-arm64"
           - target: darwin-x64
             runner: macos-15-intel
             package: "@kilocode/cli-darwin-x64"
           - target: linux-x64
-            runner: ubuntu-24.04
+            runner: blacksmith-4vcpu-ubuntu-2404
             package: "@kilocode/cli-linux-x64"
           - target: windows-x64
-            runner: windows-2025
+            runner: blacksmith-4vcpu-windows-2025
             package: "@kilocode/cli-windows-x64"
     steps:
-      - uses: actions/checkout@v6
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
 
       - uses: ./.github/actions/setup-bun
 
@@ -63,8 +63,10 @@ jobs:
       - name: Run compiled PTY smoke
         if: runner.os != 'Windows'
         working-directory: packages/opencode
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          binary="./dist/${{ matrix.package }}/bin/kilo"
+          binary="./dist/${MATRIX_PACKAGE}/bin/kilo"
           "$binary" --version
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -86,8 +88,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: packages/opencode
         shell: pwsh
+        env:
+          MATRIX_PACKAGE: ${{ matrix.package }}
         run: |
-          $package = "${{ matrix.package }}".Replace("/", "\")
+          $package = $env:MATRIX_PACKAGE.Replace("/", "\")
           $binary = ".\dist\$package\bin\kilo.exe"
           & $binary --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

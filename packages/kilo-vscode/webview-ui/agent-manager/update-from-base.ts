@@ -12,13 +12,15 @@ export function useBaseUpdate(session?: Pick<ReturnType<typeof useSession>, "cur
       return
     }
     // Only the active composer opts in. Worktree menus must not borrow its selection.
-    const selection = sessionId && sessionId === session?.currentSessionID() ? session : undefined
+    const active = session && sessionId && sessionId === session.currentSessionID()
+    const settings = active ? session.submission(sessionId) : undefined
+    if (active && !settings) return
     vscode.postMessage({
       type: "agentManager.updateFromBase",
       worktreeId,
       projectId,
       sessionId,
-      ...selection?.submission(sessionId),
+      ...settings,
     })
   }
 }

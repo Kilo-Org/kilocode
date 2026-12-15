@@ -171,10 +171,11 @@ describe("kilo cloud help", () => {
     expect([...new Set(names)].sort()).toEqual(["result", "send", "start", "status"])
   })
 
-  test("documents start prompt stdin", async () => {
+  test("documents start prompt stdin and the optional exact message lookup", async () => {
     const output = await generateHelp({ command: "cloud", format: "md", commands })
     expect(output).toContain("kilo cloud start")
     expect(output).toContain("--prompt-stdin")
+    expect(output).toContain("--message-id")
   })
 })
 

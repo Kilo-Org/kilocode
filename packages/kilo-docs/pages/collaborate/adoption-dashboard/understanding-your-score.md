@@ -22,7 +22,6 @@ This dimension measures the regularity of AI tool usage across your team, normal
 **Signals measured:**
 
 - Agent interactions per day
-- Autocomplete acceptance
 - Cloud Agent sessions
 - Reviewer Agent runs
 
@@ -95,7 +94,7 @@ Scores use a **weekly rolling window** for stability. This smooths out day-to-da
 
 The score aggregates event streams from multiple surfaces:
 
-- **IDE** — Autocomplete and coding agent interactions
+- **IDE** — Coding agent interactions
 - **CLI** — Terminal-based AI usage
 - **Reviewer Agent** — AI-assisted code reviews
 - **Cloud Agent** — Browser-based AI sessions

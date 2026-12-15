@@ -1,0 +1,237 @@
+# kilocode_change - new file
+name: v2-port tracker
+
+# Files a `[v2-port]` tracking issue for every merged PR that carries a
+# Kilo-specific change to packages/opencode/, so the behavior can be
+# re-implemented or verified in the opencode v2 rewrite. Post-merge only: a red
+# run blocks nothing and is recovered with `workflow_dispatch`.
+#
+# Security posture, in three parts:
+#   1. Runs on `push` to main: a merged PR lands as a push, and the checkout is
+#      the pushed main commit (history that already passed review). PR code
+#      never runs. `prs.mjs` maps each pushed commit to its merged PR.
+#   2. The agent step is steered by untrusted PR text, so it gets NO GitHub token
+#      and NO bash. The workflow pre-fetches pr.json + pr.diff, and the agent's
+#      only writes are scoped to v2-port-out/ via KILO_CONFIG_CONTENT. Every
+#      GitHub mutation is performed by deterministic scripts afterwards.
+#   3. PR runs (paths-limited to this workflow and .github/v2-port/**) execute
+#      branch code only in a read-only, secretless `selftest` job that never
+#      calls an LLM.
+# See .github/v2-port/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/opencode/**"
+  pull_request:
+    paths:
+      - ".github/scripts/**"
+      - ".github/v2-port/**"
+      - ".github/workflows/v2-port-tracker.yml"
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Merged PR number to process"
+        required: true
+        type: string
+      dry_run:
+        description: "Analyze and print the issue, but create nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  V2_PORT_MODEL: ${{ vars.V2_PORT_MODEL || 'kilo/anthropic/claude-sonnet-4.6' }}
+  V2_PORT_VARIANT: ${{ vars.V2_PORT_VARIANT || 'high' }}
+
+jobs:
+  selftest:
+    if: github.repository == 'Kilo-Org/kilocode' && github.event_name == 'pull_request'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Run v2-port tests
+        run: for f in .github/v2-port/*.test.mjs; do echo "--- $f"; node "$f"; done
+
+      - name: Run the gateway mint tests
+        run: node --test .github/scripts/mint-ci-inference-token.test.mjs
+
+  # One entry per merged PR: a push can carry several commits of one PR (rebase
+  # merge) or several PRs (merge queue), and each PR must get one issue.
+  prs:
+    if: github.repository == 'Kilo-Org/kilocode' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # prs.mjs makes at most 50 commit lookups plus 50 PR reads, aborts each
+    # request after 20 seconds, waits at most 30 seconds per rate limit, and
+    # starts no request after five minutes.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.find.outputs.prs }}
+    steps:
+      - name: Checkout
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Find the merged PRs
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: node .github/v2-port/prs.mjs
+
+  track:
+    needs: prs
+    if: github.ref == 'refs/heads/main' && needs.prs.outputs.prs != '[]'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.prs.outputs.prs) }}
+    # Serializes runs for one PR (a push and a manual replay), so the marker
+    # dedup in issue.mjs always sees an issue filed by the other run.
+    concurrency:
+      group: v2-port-${{ matrix.pr }}
+      cancel-in-progress: false
+    # The inference step mints its gateway key through this environment
+    # (ci-kilocode-v2-port-tracker: push and workflow_dispatch on main).
+    environment: agent
+    permissions:
+      contents: read
+      issues: write
+      # issue.mjs posts the back-link comment on the source PR.
+      pull-requests: write
+      id-token: write # the gateway mint
+    steps:
+      # The pushed main commit, or the dispatched ref for a manual replay; never PR code.
+      - name: Checkout
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+        with:
+          # Do not leave the write-capable workflow token in .git/config where
+          # the PR-steered agent could read it from the workspace.
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Decide whether the PR qualifies
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr }}
+        run: node .github/v2-port/gate.mjs
+
+      - name: Install Kilo CLI
+        if: steps.gate.outputs.qualifies == 'true'
+        run: |
+          npm install -g @kilocode/cli
+          kilo --version
+
+      # No GH_TOKEN here on purpose: the agent analyzes untrusted PR text, so it
+      # must not hold a credential that can write to the repository, and the
+      # OIDC request is stripped from the CLI's environment below.
+      #
+      # Permissions are explicit denies rather than --auto. An inherited "ask"
+      # default is auto-rejected headlessly, which aborts the whole run
+      # (run.ts:1032-1039); an explicit "deny" returns a tool error the agent can
+      # recover from. Only the tools this task needs are reachable, and writes are
+      # confined to v2-port-out/.
+      - name: Draft the tracking issue
+        if: steps.gate.outputs.qualifies == 'true'
+        env:
+          KILO_ORG_ID: 9d278969-5453-4ae3-a51f-a8d2274a7b56
+          KILO_CONFIG_CONTENT: |
+            {
+              "permission": {
+                "bash": "deny",
+                "webfetch": "deny",
+                "websearch": "deny",
+                "task": "deny",
+                "external_directory": "deny",
+                "recall": "deny",
+                "kilo_memory_recall": "deny",
+                "kilo_memory_save": "deny",
+                "skill": "allow",
+                "edit": { "*": "deny", "v2-port-out/**": "allow" }
+              }
+            }
+        run: |
+          set -o pipefail
+          prompt="$(cat .github/v2-port/prompt.md)"
+          attempt=1
+          while :; do
+            # The UTS key lives 600 s, so each attempt mints its own and is
+            # capped at 540 s; a retry never reuses the previous key.
+            mint_output="$RUNNER_TEMP/v2-port-mint-$attempt"
+            rm -f "$mint_output"
+            GITHUB_OUTPUT="$mint_output" bash .github/scripts/mint-ci-inference-token.sh
+            token=$(sed -n 's/^token=//p' "$mint_output")
+            rm -f "$mint_output"
+            if [ -z "$token" ]; then
+              echo "::error::the gateway mint returned no token"
+              exit 1
+            fi
+            if KILO_API_KEY="$token" timeout 540 env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+              kilo run "$prompt" \
+              -m "$V2_PORT_MODEL" --variant "$V2_PORT_VARIANT" \
+              --dir "$GITHUB_WORKSPACE" \
+              -f v2-port-out/pr.json -f v2-port-out/pr.diff \
+              2>&1 | KILO_API_KEY="$token" node .github/docs-sync/redact-stream.mjs | tee "v2-port-out/draft-log-$attempt.txt"; then
+              break
+            fi
+            if [ "$attempt" -ge 2 ]; then
+              echo "::error::kilo run failed on both attempts"
+              exit 1
+            fi
+            echo "::warning::kilo run attempt $attempt failed; retrying in 60s"
+            sleep 60
+            attempt=$((attempt + 1))
+          done
+          unset token
+
+      - name: Create the tracking issue
+        if: steps.gate.outputs.qualifies == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node .github/v2-port/issue.mjs
+
+      - name: Upload run artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: v2-port-out-${{ matrix.pr }}
+          path: v2-port-out/
+          retention-days: 14
+          if-no-files-found: ignore

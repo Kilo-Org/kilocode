@@ -14,7 +14,6 @@ internal class LegacySettingsFileFixture {
     var mcpSettings: String? = null
     var customModes: String? = null
     var customModePrompts: String? = null
-    var autocomplete: String? = null
     val globalState: MutableMap<String, JsonElement> = mutableMapOf()
     var taskHistory: String? = null
     val conversations: MutableMap<String, String> = mutableMapOf()
@@ -38,7 +37,6 @@ internal class LegacySettingsFileFixture {
         mcpSettings?.let { root["mcpSettings"] = JsonPrimitive(it) }
         customModes?.let { root["customModes"] = JsonPrimitive(it) }
         customModePrompts?.let { root["customModePrompts"] = JsonPrimitive(it) }
-        autocomplete?.let { root["autocomplete"] = JsonPrimitive(it) }
         if (globalState.isNotEmpty()) root["globalState"] = JsonObject(globalState)
         taskHistory?.let { root["taskHistory"] = JsonPrimitive(it) }
         if (conversations.isNotEmpty()) root["conversations"] = JsonObject(conversations.mapValues { JsonPrimitive(it.value) })

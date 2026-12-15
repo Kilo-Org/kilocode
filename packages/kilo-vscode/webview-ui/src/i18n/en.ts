@@ -225,6 +225,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "Auto-approve is enabled. Permission prompts will be approved automatically.",
   "prompt.action.autoApprove.disabled": "Auto-approve is disabled. Click to approve permission prompts automatically.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox escalation prompts are always excluded.",
+  "prompt.action.autoApprove.managed": "Your organization requires manual approvals. Your saved setting is unchanged.",
+  "prompt.action.autoApprove.unavailable": "Auto-approve is unavailable until the permission policy can be verified.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Your organization does not allow unrestricted mode.",
   "prompt.action.sandbox.enable": "Enable sandbox",
   "prompt.action.sandbox.disable": "Disable sandbox",
   "prompt.action.sandbox.enabled":
@@ -284,6 +287,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Sign in with ChatGPT again, then send your message again to keep using Codex models.",
 
+  "provider.failure.unauthorized": "Credentials rejected (HTTP {{status}}). Sign in again.",
+  "provider.failure.unauthorizedNoStatus": "Credentials rejected. Sign in again.",
+  "provider.failure.unauthenticated": "Not signed in.",
+  "provider.failure.network": "Couldn't reach the provider. Check your connection.",
+  "provider.failure.http": "Provider error (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Provider error.",
+  "provider.failure.schema": "Unexpected response from the provider.",
+
   "notification.permission.title": "Permission required",
   "notification.permission.titleSubagent": "Permission required (subagent)",
   "notification.permission.titleSkillShell": 'Run shell commands from skill "{{skill}}"?',
@@ -291,6 +302,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "This runs the whole command with filesystem and network restrictions removed, for this command only. Git must write to .git, which is read-only in the sandbox and outside the worktree in a linked worktree. Bash allow rules and auto-approve never approve this prompt automatically.",
   "ui.permission.manageAutoApprove": "Manage Auto-Approve Rules",
+  "ui.permission.managedApproval": "Your organization requires a one-time approval for this action.",
   "ui.permission.reject": "Reject",
   "ui.permission.feedbackPlaceholder": "Tell Kilo what to do differently",
   "ui.permission.feedbackHint": "Enter to reject, Esc to cancel",
@@ -300,6 +312,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Remove from allowed list",
   "ui.permission.rule.addToDenied": "Add to denied list",
   "ui.permission.rule.removeFromDenied": "Remove from denied list",
+  "ui.permission.rule.fromConfig": "Managed by a config file",
   "ui.permission.toolLabel.read": "Read",
   "ui.permission.toolLabel.edit": "Edit",
   "ui.permission.toolLabel.write": "Write",
@@ -317,6 +330,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Todo Read",
   "ui.permission.toolLabel.todoWrite": "Todo Write",
   "ui.permission.toolLabel.codeSearch": "Code Search",
+  "ui.permission.toolLabel.browserOpen": "Integrated Browser",
   "ui.permission.copyCommand": "Copy",
   "ui.approval.auto": "Auto-approved",
   "ui.approval.manual": "Approved by you",
@@ -402,6 +416,8 @@ export const dict = {
   "settings.providers.connected.empty": "No connected providers",
   "settings.providers.section.popular": "Popular providers",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Your organization restricts local inference credentials. Select an organization model for this context.",
   "settings.providers.tag.environment": "Environment",
   "settings.providers.tag.config": "Config",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -510,6 +526,7 @@ export const dict = {
   "settings.permissions.tool.todowrite.description": "Update the todo list",
   "settings.permissions.tool.webfetch.description": "Fetch content from a URL",
   "settings.permissions.tool.websearch.description": "Search the web",
+  "settings.permissions.tool.browser_open.description": "Open a page in the Integrated Browser",
   "settings.permissions.tool.codesearch.description": "Search code on the web",
   "settings.permissions.tool.external_directory.description": "Access files outside the project directory",
   "settings.permissions.tool.doom_loop.description": "Detect repeated tool calls with identical input",
@@ -573,6 +590,7 @@ export const dict = {
   "deviceAuth.toast.errorCopied": "Error copied to clipboard",
   "deviceAuth.status.initiating": "Starting login...",
   "deviceAuth.title": "Sign in to Kilo Code",
+  "deviceAuth.title.reconnect": "Reconnecting your Kilo account",
   "deviceAuth.step1": "Step 1: Open this URL",
   "deviceAuth.action.copyUrl": "Copy URL",
   "deviceAuth.action.openBrowser": "Open Browser",
@@ -582,6 +600,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Waiting for authorization...",
   "deviceAuth.status.success": "Login successful!",
   "deviceAuth.status.failed": "Login failed",
+  "deviceAuth.error.rateLimited": "Too many sign-in attempts. Try again in {{delay}}.",
   "deviceAuth.status.cancelled": "Login cancelled",
   "deviceAuth.action.copyError": "Copy error",
   "deviceAuth.action.showDetails": "View details",
@@ -595,7 +614,15 @@ export const dict = {
 
   "profile.title": "Profile",
   "profile.notLoggedIn": "Not logged in",
+  "profile.expired": "Your Kilo login has expired or was revoked. Sign in again to continue.",
+  "profile.unavailable": "Couldn't load your Kilo profile. Kilo may be unreachable right now.",
+  "profile.stale": "Couldn't refresh your profile. Showing the last loaded details.",
   "profile.action.login": "Login with Kilo Code",
+  "profile.reconnect.confirm.title": "Is this your Kilo account?",
+  "profile.reconnect.confirm.description":
+    "Kilo could not verify the account saved on this device, so it checked the account you signed in with. Approving keeps that same account.",
+  "profile.reconnect.confirm.account": "Reconnect as {account}",
+  "profile.reconnect.cancel": "Cancel",
   "profile.balance.title": "Balance",
   "profile.balance.refresh": "Refresh balance",
   "profile.usage.title": "Plans & usage",
@@ -655,7 +682,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Make web search available to models from all providers.",
   "settings.checkpoints.title": "Checkpoints",
   "settings.display.title": "Display",
-  "settings.autocomplete.title": "Autocomplete",
   "settings.notifications.title": "Notifications",
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexing",
@@ -702,6 +728,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code is an AI coding assistant. Ask it to build features, fix bugs, or explain your codebase.",
+  "session.workspaceScope.description": "Kilo chat uses only “{{folder}}”, the first folder in this workspace.",
+  "session.workspaceScope.alternatives":
+    "To work with another folder, open it in its own window or add it as a project in Agent Manager.",
+  "session.workspaceScope.dismiss": "Dismiss workspace scope hint",
   "session.messages.scrollToBottom": "Scroll to bottom",
   "session.messages.initializing": "Initializing...",
   "session.messages.taskStarting": "Starting...",
@@ -740,6 +770,7 @@ export const dict = {
   "session.costAlert.continue": "Continue",
   "session.costAlert.question":
     "This session just went above your {{limit}} per-session alert threshold and cost {{cost}}. Keep going?",
+  "session.costAlert.question.hidden": "This session reached its cost alert threshold. Keep going?",
   "session.costAlert.stop": "Stop",
   "sidebar.topBar.label": "Kilo Code navigation",
   "sidebar.topBar.newTask": "New Task",
@@ -778,6 +809,9 @@ export const dict = {
 
   "dialog.model.noProviders": "No providers",
   "dialog.model.unavailable": "Kilo models unavailable",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is unavailable. Reconnect the provider or choose another model.",
+  "dialog.model.loadFailed": "Could not load providers for this project.",
 
   "prompt.placeholder.connecting": "Connecting to server...",
   "prompt.placeholder.default": "Type a message, @ to mention files... (Enter to send, Shift+Enter for new line)",
@@ -826,8 +860,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetry",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetry is controlled by VS Code\'s built-in telemetry setting. To disable it, go to Settings > Telemetry > Telemetry Level and set it to "off". Restart VS Code to apply the change.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Open Telemetry Settings",
+    "Use this switch to change your Kilo telemetry preference. Telemetry stays off if VS Code or the environment disables it.",
+  "settings.aboutKiloCode.telemetry.toggle": "Enable telemetry",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Could not update telemetry setting",
 
   "settings.agentBehaviour.subtab.agents": "Agents",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -851,16 +886,6 @@ export const dict = {
   "settings.language.current": "Current:",
 
   "common.add": "Add",
-
-  "settings.autocomplete.model.title": "Autocomplete model",
-  "settings.autocomplete.model.description": "Select the model used for inline code completions",
-  "settings.autocomplete.autoTrigger.title": "Enable automatic inline completions",
-  "settings.autocomplete.autoTrigger.description": "Automatically show inline completion suggestions as you type",
-  "settings.autocomplete.smartKeybinding.title": "Enable smart inline task keybinding",
-  "settings.autocomplete.smartKeybinding.description": "Use a smart keybinding for triggering inline tasks",
-  "settings.autocomplete.chatAutocomplete.title": "Enable chat textarea autocomplete",
-  "settings.autocomplete.chatAutocomplete.description": "Show autocomplete suggestions in the chat textarea",
-  "settings.autocomplete.modelsHint": "To choose which model is used for autocompletions, see the Models settings.",
 
   "settings.notifications.sounds": "Sounds",
   "settings.notifications.enable.title": "Enable Sound Notifications",
@@ -960,6 +985,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Per-Conversation Prompt History",
   "settings.experimental.conversationPromptHistory.description":
     "Keep the prompt input history (ArrowUp/ArrowDown recall) separate for each conversation instead of sharing one history across all conversations.",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager splash",
+  "settings.experimental.agentManagerSplash.description":
+    "Try the new Agent Manager introduction with workflow examples. Applies immediately.",
   "settings.experimental.claudeMigration.title": "Claude Code Migration",
   "settings.experimental.claudeMigration.description":
     "On the next backend start, import supported global CLAUDE.md instructions, simple skills, and disabled MCP definitions. This runs once with no automatic retry; global Claude instructions and skills are then handed off to Kilo. Claude files stay unchanged; keep them if you still use Claude Code.",
@@ -1157,6 +1185,8 @@ export const dict = {
   "settings.autoApprove.tool.todoreadwrite": "Manage task list. Allows reading and updating the internal task list.",
   "settings.autoApprove.tool.webfetch": "Fetch a URL. Allows retrieving content from a specific URL.",
   "settings.autoApprove.tool.websearch": "Search the web. Allows performing external web searches.",
+  "settings.autoApprove.tool.browser_open":
+    "Open pages in the Integrated Browser. This is the in-app preview, not Playwright browser automation.",
   "settings.autoApprove.tool.doom_loop":
     "Prevent repeated identical actions. Triggered when the same tool call repeats with identical input.",
 
@@ -1309,7 +1339,18 @@ export const dict = {
   "dialog.model.notSet": "Not set",
 
   "profile.personalAccount": "Personal Account",
+  "profile.policyOrganization": "Organization policy",
+  "profile.policyOrganization.hint":
+    "The selected organization determines local policy and which Kilo Gateway models are available. Kilo Gateway uses that organization for requests and billing. Hosted history stays unchanged.",
+  "profile.policyOrganization.switchFailed": "Could not confirm the organization policy change.",
+  "profile.policyOrganization.denied": "The organization policy change was not approved in your browser.",
+  "profile.policyOrganization.expired": "Browser approval expired. Try changing the organization policy again.",
+  "profile.policyOrganization.accountMismatch":
+    "Approve the change in your browser using the same Kilo account as in VS Code.",
   "profile.switchingAccount": "Switching account…",
+  "profile.unavailableAccount": "Unavailable account",
+  "profile.selectOrganization": "Select an organization",
+  "profile.switchFailed": "Could not confirm the account switch.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1393,6 +1434,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "Save anyway",
   "settings.saveBar.cancel": "Cancel",
   "settings.saveBar.saveFailed": "Couldn't save settings",
+  "settings.saveBar.dismissError": "Dismiss",
+  "settings.saveBar.unconfirmedWrite": 'The change to "{{name}}" was not confirmed by the extension host.',
+  "settings.saveBar.unconfirmedSave": "The save was not confirmed by the extension host. Try again.",
 
   "notifications.action.next": "Next",
   "notifications.action.close": "Close",

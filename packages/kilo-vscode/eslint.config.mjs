@@ -73,21 +73,14 @@ export default [
     // the global limit. Pinned to the file's current size, so growth is a
     // deliberate edit here; shrink it when logic moves out, do not raise it
     // for convenience.
-    rules: { complexity: ["error", 31], "max-lines": ["error", 3109] },
-  },
-  {
-    files: ["src/services/autocomplete/classic-auto-complete/AutocompleteInlineCompletionProvider.ts"],
-    rules: { complexity: ["error", 30] },
+    rules: { complexity: ["error", 31], "max-lines": ["error", 3133] },
   },
   {
     files: ["src/agent-manager/WorktreeManager.ts", "webview-ui/src/components/chat/QuestionDock.tsx"],
     rules: { complexity: ["error", 28] },
   },
   {
-    files: [
-      "src/kilo-provider-utils.ts",
-      "src/services/autocomplete/continuedev/core/autocomplete/postprocessing/index.ts",
-    ],
+    files: ["src/kilo-provider-utils.ts"],
     rules: { complexity: ["error", 27] },
   },
   {
@@ -97,10 +90,6 @@ export default [
   {
     files: ["webview-ui/src/utils/errorUtils.ts"],
     rules: { complexity: ["error", 23] },
-  },
-  {
-    files: ["src/services/autocomplete/continuedev/core/autocomplete/filtering/BracketMatchingService.ts"],
-    rules: { complexity: ["error", 22] },
   },
   {
     files: ["webview-ui/src/context/server.tsx"],

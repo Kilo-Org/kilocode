@@ -524,7 +524,7 @@ describe("plan follow-up", () => {
       })
 
       await expect(pending).resolves.toBe("continue")
-      expect(track).toHaveBeenCalledWith(seeded.sessionID, "keep_refining")
+      expect(track).toHaveBeenCalledWith(seeded.sessionID, "keep_refining", null)
 
       const user = await latestUser(seeded.sessionID)
       expect(user?.info.role).toBe("user")

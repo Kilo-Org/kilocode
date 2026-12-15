@@ -229,6 +229,10 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatisk godkendelse er deaktiveret. Klik for at godkende tilladelsesanmodninger automatisk.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-eskaleringsanmodninger er altid udelukket.",
+  "prompt.action.autoApprove.managed": "Din organisation kræver manuel godkendelse. Din gemte indstilling er uændret.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatisk godkendelse er ikke tilgængelig, før politikken for tilladelser kan verificeres.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Din organisation tillader ikke ubegrænset tilstand.",
   "prompt.action.enhanceDescription":
     "Knappen 'Forbedr prompt' hjælper med at forbedre din forespørgsel ved at give ekstra kontekst, præcisering eller omformulering. Prøv at skrive en forespørgsel her og klik på knappen igen for at se hvordan det virker.",
   "prompt.action.sandbox.enable": "Aktivér sandbox",
@@ -289,6 +293,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Log ind med ChatGPT igen, og send din besked på ny for at fortsætte med at bruge Codex-modeller.",
 
+  "provider.failure.unauthorized": "Loginoplysninger blev afvist (HTTP {{status}}). Log ind igen.",
+  "provider.failure.unauthorizedNoStatus": "Loginoplysninger blev afvist. Log ind igen.",
+  "provider.failure.unauthenticated": "Ikke logget ind.",
+  "provider.failure.network": "Kunne ikke nå udbyderen. Tjek din forbindelse.",
+  "provider.failure.http": "Udbyderfejl (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Udbyderfejl.",
+  "provider.failure.schema": "Uventet svar fra udbyderen.",
+
   "notification.permission.title": "Tilladelse påkrævet",
   "notification.permission.titleSubagent": "Tilladelse påkrævet (underagent)",
   "notification.permission.titleSkillShell": "Kør shell-kommandoer fra færdigheden „{{skill}}“?",
@@ -296,6 +308,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dette kører hele kommandoen uden begrænsninger for filsystem og netværk, kun for denne kommando. Git skal skrive til .git, som er skrivebeskyttet i sandkassen og ligger uden for worktreet i et linket worktree. Bash-tilladelsesregler og automatisk godkendelse godkender aldrig denne anmodning automatisk.",
   "ui.permission.manageAutoApprove": "Administrer regler for automatisk godkendelse",
+  "ui.permission.managedApproval": "Din organisation kræver en engangsgodkendelse for denne handling.",
   "ui.permission.reject": "Afvis",
   "ui.permission.feedbackPlaceholder": "Fortæl Kilo, hvad den skal gøre anderledes",
   "ui.permission.feedbackHint": "Enter for at afvise, Esc for at annullere",
@@ -305,6 +318,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Fjern fra tilladelseslisten",
   "ui.permission.rule.addToDenied": "Tilføj til afvisningslisten",
   "ui.permission.rule.removeFromDenied": "Fjern fra afvisningslisten",
+  "ui.permission.rule.fromConfig": "Styret af en konfigurationsfil",
   "ui.permission.toolLabel.read": "Læs",
   "ui.permission.toolLabel.edit": "Rediger",
   "ui.permission.toolLabel.write": "Skriv",
@@ -322,6 +336,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Læs To-do",
   "ui.permission.toolLabel.todoWrite": "Skriv To-do",
   "ui.permission.toolLabel.codeSearch": "Kodesøgning",
+  "ui.permission.toolLabel.browserOpen": "Integreret browser",
   "ui.permission.copyCommand": "Kopiér",
   "ui.approval.auto": "Automatisk godkendt",
   "ui.approval.manual": "Godkendt af dig",
@@ -482,6 +497,8 @@ export const dict = {
   "settings.providers.section.popular": "Populære udbydere",
   "settings.providers.select.placeholder": "Vælg udbyder...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Din organisation begrænser brugen af lokale legitimationsoplysninger til inferens. Vælg en model fra din organisation til denne kontekst.",
   "settings.providers.tag.environment": "Miljø",
   "settings.providers.tag.config": "Konfiguration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -601,6 +618,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Hent indhold fra en URL",
   "settings.permissions.tool.websearch.description": "Søg på nettet",
   "settings.permissions.tool.codesearch.description": "Søg kode på nettet",
+  "settings.permissions.tool.browser_open.description": "Åbn en side i den integrerede browser",
   "settings.permissions.tool.external_directory.description": "Få adgang til filer uden for projektmappen",
   "settings.permissions.tool.doom_loop.description": "Opdag gentagne værktøjskald med identisk input",
 
@@ -674,6 +692,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Venter på godkendelse...",
   "deviceAuth.status.success": "Login vellykket!",
   "deviceAuth.status.failed": "Login mislykkedes",
+  "deviceAuth.error.rateLimited": "For mange loginforsøg. Prøv igen om {{delay}}.",
   "deviceAuth.error.detailsTitle": "Login-fejldetaljer",
   "deviceAuth.status.cancelled": "Login annulleret",
   "deviceAuth.action.tryAgain": "Prøv igen",
@@ -687,7 +706,16 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Ikke logget ind",
+  "profile.expired": "Dit Kilo-login er udløbet eller tilbagekaldt. Log ind igen for at fortsætte.",
+  "profile.unavailable": "Din Kilo-profil kunne ikke indlæses. Kilo er muligvis ikke tilgængelig lige nu.",
+  "profile.stale": "Din profil kunne ikke opdateres. Viser de senest indlæste oplysninger.",
   "profile.action.login": "Log ind med Kilo Code",
+  "profile.reconnect.confirm.title": "Er dette din Kilo-konto?",
+  "profile.reconnect.confirm.description":
+    "Kilo kunne ikke bekræfte den konto, der er gemt på denne enhed, og kontrollerede derfor den konto, du loggede ind med. Godkendelse beholder samme konto.",
+  "profile.reconnect.confirm.account": "Genforbind som {account}",
+  "profile.reconnect.cancel": "Annuller",
+  "deviceAuth.title.reconnect": "Genforbinder din Kilo-konto",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Opdatér saldo",
   "profile.usage.title": "Abonnementer og forbrug",
@@ -747,9 +775,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Gør websøgning tilgængelig for modeller fra alle udbydere.",
   "settings.checkpoints.title": "Kontrolpunkter",
   "settings.display.title": "Visning",
-  "settings.autocomplete.title": "Autofuldførelse",
-  "settings.autocomplete.model.title": "Autocomplete-model",
-  "settings.autocomplete.model.description": "Vælg den model, der bruges til inline kodefuldførelse",
   "settings.notifications.title": "Notifikationer",
   "settings.context.title": "Kontekst",
 
@@ -759,6 +784,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code er en AI-kodningsassistent. Bed den om at bygge funktioner, rette fejl eller forklare din kodebase.",
+  "session.workspaceScope.description": "Kilo-chatten bruger kun “{{folder}}”, den første mappe i dette arbejdsområde.",
+  "session.workspaceScope.alternatives":
+    "Hvis du vil arbejde med en anden mappe, skal du åbne den i sit eget vindue eller tilføje den som et projekt i Agent Manager.",
+  "session.workspaceScope.dismiss": "Skjul oplysningen om arbejdsområdets afgrænsning",
   "session.messages.scrollToBottom": "Rul til bunden",
   "session.messages.initializing": "Initialiserer...",
   "session.messages.taskStarting": "Starter...",
@@ -794,6 +823,7 @@ export const dict = {
   "session.costAlert.continue": "Fortsæt",
   "session.costAlert.question":
     "Denne session er lige kommet over din advarselsgrænse pr. session på {{limit}} og koster {{cost}}. Fortsæt?",
+  "session.costAlert.question.hidden": "Omkostningen for denne session har nået advarselsgrænsen. Fortsæt?",
   "session.costAlert.stop": "Stop",
 
   "ui.sessionTurn.cancel": "Annuller",
@@ -802,6 +832,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Ingen udbydere",
   "dialog.model.unavailable": "Kilo-modeller er ikke tilgængelige",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) er ikke tilgængelig. Forbind til udbyderen igen, eller vælg en anden model.",
+  "dialog.model.loadFailed": "Kunne ikke indlæse udbydere for dette projekt.",
 
   "prompt.placeholder.connecting": "Opretter forbindelse til server...",
   "prompt.placeholder.error": "Forbindelse mislykkedes. Tjek outputpanelet eller genstart udvidelsen.",
@@ -853,8 +886,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetri",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetri styres af VS Codes indbyggede telemetriindstilling. For at deaktivere den, gå til Indstillinger > Telemetry > Telemetry Level og sæt den til "off". Genstart VS Code for at anvende ændringen.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Åbn telemetriindstillinger",
+    "Brug denne til/fra-knap til at ændre din telemetriindstilling i Kilo. Telemetri forbliver slået fra, hvis VS Code eller miljøet deaktiverer den.",
+  "settings.aboutKiloCode.telemetry.toggle": "Aktivér telemetri",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Telemetriindstillingen kunne ikke opdateres",
 
   "settings.agentBehaviour.subtab.agents": "Agenter",
   "settings.agentBehaviour.subtab.mcpServers": "MCP-servere",
@@ -879,14 +913,6 @@ export const dict = {
 
   "common.add": "Tilføj",
 
-  "settings.autocomplete.autoTrigger.title": "Aktiver automatisk inline-fuldførelse",
-  "settings.autocomplete.autoTrigger.description": "Vis automatisk inline-fuldførelsesforslag under indtastning",
-  "settings.autocomplete.smartKeybinding.title": "Aktiver smart inline-opgave-tastaturgenvej",
-  "settings.autocomplete.smartKeybinding.description": "Brug en smart tastaturgenvej til at udløse inline-opgaver",
-  "settings.autocomplete.chatAutocomplete.title": "Aktiver chat-autofuldførelse",
-  "settings.autocomplete.chatAutocomplete.description": "Vis autofuldførelsesforslag i chatfeltet",
-  "settings.autocomplete.modelsHint":
-    "For at vælge hvilken model der bruges til autofuldførelse, se Modelindstillinger.",
   "settings.notifications.sounds": "Lyde",
   "settings.notifications.enable.title": "Aktivér lydnotifikationer",
   "settings.notifications.enable.description":
@@ -965,6 +991,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Prompthistorik pr. samtale",
   "settings.experimental.conversationPromptHistory.description":
     "Hold prompthistorikken (ArrowUp/ArrowDown) adskilt for hver samtale i stedet for at dele én historik på tværs af alle samtaler.",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager-velkomstskærm",
+  "settings.experimental.agentManagerSplash.description":
+    "Prøv den nye introduktion til Agent Manager med eksempler på arbejdsgange. Træder i kraft med det samme.",
   "settings.experimental.claudeMigration.title": "Claude Code-migrering",
   "settings.experimental.claudeMigration.description":
     "Importér understøttede globale CLAUDE.md-instruktioner, enkle færdigheder og deaktiverede MCP-definitioner én gang. Originale Claude-filer forbliver uændrede; genstart backend efter aktivering.",
@@ -1167,6 +1196,8 @@ export const dict = {
     "Administrer opgaveliste. Tillader læsning og opdatering af den interne opgaveliste.",
   "settings.autoApprove.tool.webfetch": "Hent en URL. Tillader hentning af indhold fra en specifik URL.",
   "settings.autoApprove.tool.websearch": "Søg på nettet. Tillader udførelse af eksterne websøgninger.",
+  "settings.autoApprove.tool.browser_open":
+    "Åbn sider i den integrerede browser. Dette er forhåndsvisningen i appen, ikke Playwright-browserautomatisering.",
   "settings.autoApprove.tool.external_directory":
     "Få adgang til filer uden for arbejdsområdet. Udløses ved adgang til filer uden for den aktuelle projektmappe.",
   "settings.autoApprove.tool.doom_loop":
@@ -1312,7 +1343,19 @@ export const dict = {
   "settings.providers.notSet": "Ikke angivet (brug serverstandard)",
   "dialog.model.notSet": "Ikke angivet",
   "profile.personalAccount": "Personlig konto",
+  "profile.policyOrganization": "Organisationspolitik",
+  "profile.policyOrganization.hint":
+    "Den valgte organisation bestemmer den lokale politik og hvilke modeller der er tilgængelige i Kilo Gateway. Kilo Gateway bruger organisationen til anmodninger og fakturering. Historikken i skyen ændres ikke.",
+  "profile.policyOrganization.switchFailed": "Kunne ikke bekræfte ændringen af organisationspolitikken.",
+  "profile.policyOrganization.denied": "Ændringen af organisationspolitikken blev ikke godkendt i din browser.",
+  "profile.policyOrganization.expired":
+    "Fristen for godkendelse i browseren er udløbet. Prøv at ændre organisationspolitikken igen.",
+  "profile.policyOrganization.accountMismatch":
+    "Godkend ændringen i din browser med den samme Kilo-konto som i VS Code.",
   "profile.switchingAccount": "Skifter konto…",
+  "profile.unavailableAccount": "Utilgængelig konto",
+  "profile.selectOrganization": "Vælg en organisation",
+  "profile.switchFailed": "Kunne ikke bekræfte kontoskiftet.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/da.ts
 
@@ -1398,6 +1441,9 @@ export const dict = {
   "settings.saveBar.cancel": "Annuller",
   "settings.saveBar.saving": "Gemmer…",
   "settings.saveBar.saveFailed": "Kunne ikke gemme indstillinger",
+  "settings.saveBar.dismissError": "Afvis",
+  "settings.saveBar.unconfirmedWrite": "„{{name}}“ blev ikke bekræftet af udvidelsesværten.",
+  "settings.saveBar.unconfirmedSave": "Gemningen blev ikke bekræftet af udvidelsesværten. Prøv igen.",
   "notifications.action.next": "Næste",
   "notifications.action.close": "Luk",
   "notifications.action.tryModel": "Prøv {{model}}",

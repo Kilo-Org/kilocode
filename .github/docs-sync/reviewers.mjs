@@ -118,8 +118,9 @@ export async function computeSurfaceReviewers(
     }
   }
 
-  // A cloud entry names a repository this job does not own; its history is only
-  // reachable with a token that grants `contents: read`.
+  // A cloud entry names a repository this job does not own: the permission
+  // check needs the Kilo Maintainer token's `metadata: read` there, and the
+  // commits read needs no permission because the repository is public.
   const cloudRepos = surfaceSourceRepos(surface, m).filter((r) => r !== repo)
   const fallback = surfaceReviewers(otherName, m)
   const listRepos = (repos) => repos.map((r) => `\`${r}\``).join(", ")
@@ -127,7 +128,7 @@ export async function computeSurfaceReviewers(
   try {
     if (cloudRepos.length > 0 && !cloudToken) {
       const err = new Error(
-        `a token with contents: read on ${cloudRepos.join(", ")} is required (repository secret CROSS_REPO_ACCESS_TOKEN, exposed as CLOUD_REPO_TOKEN)`,
+        `a Kilo Maintainer app token with metadata: read on ${cloudRepos.join(", ")} is required (minted by the publish job, exposed as CLOUD_REPO_TOKEN)`,
       )
       err.code = "CLOUD_TOKEN_REQUIRED"
       throw err
@@ -196,7 +197,7 @@ export async function computeSurfaceReviewers(
         .map((r) => `@${r}`)
         .join(
           " and ",
-        )}; set repository secret CROSS_REPO_ACCESS_TOKEN (exposed as CLOUD_REPO_TOKEN) with contents: read on ${cloudRepos.join(", ")}.`,
+        )}; the publish job needs \`CLOUD_REPO_TOKEN\` with \`metadata: read\` on ${cloudRepos.join(", ")}.`,
       sourcePrefixes: prefixes,
     }
   }

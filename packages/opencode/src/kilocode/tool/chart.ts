@@ -2,6 +2,7 @@
 import { Effect, Schema } from "effect"
 import * as Tool from "../../tool/tool"
 import { Telemetry } from "@kilocode/kilo-telemetry"
+import * as OptionalTelemetry from "@/kilocode/telemetry"
 
 const Parameters = Schema.Struct({
   title: Schema.String.annotate({
@@ -67,7 +68,7 @@ export const ChartTool = Tool.define(
             }
           }
 
-          Telemetry.trackToolUsed("chart", ctx.sessionID)
+          Telemetry.trackToolUsed("chart", ctx.sessionID, OptionalTelemetry.current())
 
           return {
             title: params.title,

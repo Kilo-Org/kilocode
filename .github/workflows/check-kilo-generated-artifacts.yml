@@ -11,17 +11,23 @@ on:
       - "script/check-kilo-generated-artifacts.ts"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Check Kilo generated artifacts
     if: github.repository == 'Kilo-Org/kilocode'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v6 # kilocode_change
+      - uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b # kilocode_change
+        env: { BLACKSMITH_VM_ID: "" }
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-bun
+        with:
+          install: false
 
       - name: Run check
         run: bun run script/check-kilo-generated-artifacts.ts

@@ -45,7 +45,9 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   const fmt = (n: number) => money().format(n)
 
   const breakdown = () => session.costBreakdown()
-  const total = createMemo(() => sessionCost(breakdown(), session.currentSession(), session.modelUsage()))
+  const total = createMemo(() =>
+    sessionCost(breakdown(), session.currentSession(), session.showsUsageCosts() ? session.modelUsage() : undefined),
+  )
 
   const cost = createMemo(() => {
     const value = total().total
@@ -76,7 +78,9 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
 
   const tokens = createMemo(() => {
     const usage = session.modelUsage()
-    return hasModelUsage(usage) ? tokenSummary(usage) : calcTokenUsage(session.visibleMessages())
+    return hasModelUsage(usage, session.showsUsageCosts())
+      ? tokenSummary(usage)
+      : calcTokenUsage(session.visibleMessages())
   })
 
   // Subagents run with their own model and reasoning effort, so show them in the header.
@@ -324,7 +328,9 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
           <div data-slot="task-header-graph-row">
             <ContextProgress />
           </div>
-          <Show when={tokens()}>{(tk) => <TaskUsage tokens={tk()} usage={session.modelUsage()} />}</Show>
+          <Show when={tokens()}>
+            {(tk) => <TaskUsage tokens={tk()} usage={session.modelUsage()} showCosts={session.showsUsageCosts()} />}
+          </Show>
           <Show when={!tokens()}>
             <div class="task-header-tokens" aria-hidden="true">
               <Show when={busy()}>

@@ -3,16 +3,23 @@ package ai.kilocode.client.app
 import ai.kilocode.client.testing.FakeAppRpcApi
 import ai.kilocode.rpc.dto.KiloAppStateDto
 import ai.kilocode.rpc.dto.KiloAppStatusDto
+import ai.kilocode.rpc.dto.LoadErrorDto
 import ai.kilocode.rpc.dto.ProfileBalanceDto
 import ai.kilocode.rpc.dto.ProfileDto
 import ai.kilocode.rpc.dto.ProfileOrganizationDto
+import ai.kilocode.rpc.dto.ProfileSyncDto
+import ai.kilocode.rpc.dto.SpeechModelDto
+import ai.kilocode.rpc.dto.SpeechResultDto
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 
@@ -33,7 +40,10 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         scope = CoroutineScope(SupervisorJob())
         rpc = FakeAppRpcApi()
         app = KiloAppService(scope, rpc)
-        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY)
+        rpc.publishAccountState = true
+        app.connect()
+        runBlocking { withTimeout(5_000) { app.state.first { it.status == KiloAppStatusDto.READY } } }
     }
 
     override fun tearDown() {
@@ -56,6 +66,54 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         withTimeout(5_000) {
             while (!done()) yield()
         }
+    }
+
+    fun `test transcription selects preferred model and forwards WAV bytes`() = runBlocking(Dispatchers.Default) {
+        rpc.speechModels = listOf(
+            SpeechModelDto("other/model", "Other"),
+            SpeechModelDto("openai/whisper-1", "Whisper"),
+        )
+        rpc.speechResult = SpeechResultDto("dictated prompt")
+
+        val result = app.transcribe("/repo", byteArrayOf(4, 5, 6))
+
+        assertEquals("dictated prompt", result)
+        assertEquals(listOf("/repo", "/repo"), rpc.speechDirectories)
+        val request = rpc.speechRequests.single()
+        assertEquals("openai/whisper-1", request.model)
+        assertEquals("wav", request.format)
+        assertTrue(request.data.contentEquals(byteArrayOf(4, 5, 6)))
+    }
+
+    fun `test transcription caches selected model`() = runBlocking(Dispatchers.Default) {
+        rpc.speechModels = listOf(SpeechModelDto("speech/model", "Speech"))
+
+        app.transcribe("/repo", byteArrayOf(1))
+        app.transcribe("/repo", byteArrayOf(2))
+
+        assertEquals(1, rpc.speechModelCalls)
+        assertEquals(listOf("speech/model", "speech/model"), rpc.speechRequests.map { it.model })
+    }
+
+    fun `test transcription falls back to default model when discovery fails`() = runBlocking(Dispatchers.Default) {
+        rpc.speechModelsError = IllegalStateException("catalog unavailable")
+
+        app.transcribe("/repo", byteArrayOf(1))
+        rpc.speechModelsError = null
+        rpc.speechModels = listOf(SpeechModelDto("speech/allowed", "Allowed"))
+        app.transcribe("/repo", byteArrayOf(2))
+
+        assertEquals(2, rpc.speechModelCalls)
+        assertEquals(listOf("openai/whisper-1", "speech/allowed"), rpc.speechRequests.map { it.model })
+    }
+
+    fun `test transcription model discovery propagates cancellation`() = runBlocking(Dispatchers.Default) {
+        rpc.speechModelsError = CancellationException("cancelled")
+
+        val err = runCatching { app.transcribe("/repo", byteArrayOf(1)) }.exceptionOrNull()
+
+        assertTrue(err is CancellationException)
+        assertTrue(rpc.speechRequests.isEmpty())
     }
 
     fun `test fetchCoreInfoAsync dedupes in flight requests`() = runBlocking(Dispatchers.Default) {
@@ -95,12 +153,12 @@ class KiloAppServiceTest : BasePlatformTestCase() {
 
     // ------ refreshProfile ------
 
-    fun `test refreshProfile updates app state profile on success`() = runBlocking(Dispatchers.Default) {
+    fun `test refreshProfile observes the profile published on the state stream`() = runBlocking(Dispatchers.Default) {
         rpc.fakeProfile = profile()
         val result = app.refreshProfile()
         assertNotNull(result)
         assertEquals("alice@test.com", result!!.email)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
     }
 
     fun `test refreshProfile returns null and leaves existing state on exception`() = runBlocking(Dispatchers.Default) {
@@ -112,24 +170,89 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         assertEquals("existing@test.com", app.state.value.profile?.email)
     }
 
+    // ------ refreshAccount ------
+
+    fun `test refreshAccount observes the account published on the state stream`() = runBlocking(Dispatchers.Default) {
+        rpc.refreshAccountResult = ProfileSyncDto(profile = profile())
+        val result = app.refreshAccount()
+        assertEquals("alice@test.com", result.profile?.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
+    }
+
+    fun `test refreshAccount leaves the published account on a failed read`() = runBlocking(Dispatchers.Default) {
+        val existing = profile(email = "existing@test.com")
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
+        rpc.refreshAccountResult = ProfileSyncDto(error = LoadErrorDto(resource = "profile", status = 503))
+        val result = app.refreshAccount()
+        assertEquals(503, result.error?.status)
+        assertEquals("existing@test.com", app.state.value.profile?.email)
+    }
+
     // ------ completeLogin ------
 
-    fun `test completeLogin updates app state profile on success`() = runBlocking(Dispatchers.Default) {
+    fun `test completeLogin returns its result and observes the state stream`() = runBlocking(Dispatchers.Default) {
         rpc.fakeProfile = profile()
         val result = app.completeLogin("/my/dir")
-        assertNotNull(result)
-        assertEquals("alice@test.com", result!!.email)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        assertNotNull(result.profile)
+        assertEquals("alice@test.com", result.profile!!.email)
+        waitUntil { app.state.value.profile?.email == "alice@test.com" }
         assertEquals(listOf("/my/dir"), rpc.completeDirectories)
     }
 
-    fun `test completeLogin returns null on exception without clearing previous profile`() = runBlocking(Dispatchers.Default) {
+    fun `test completeLogin propagates an rpc failure and keeps the published profile`() = runBlocking(Dispatchers.Default) {
         val existing = profile(email = "existing@test.com")
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
         rpc.completeError = RuntimeException("complete failed")
-        val result = app.completeLogin("/dir")
-        assertNull(result)
+        val err = runCatching { app.completeLogin("/dir") }.exceptionOrNull()
+        assertEquals("complete failed", err?.message)
         assertEquals("existing@test.com", app.state.value.profile?.email)
+    }
+
+    fun `test completeLogin keeps the published profile when the follow-up profile read reports an error`() = runBlocking(Dispatchers.Default) {
+        val existing = profile(email = "existing@test.com")
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
+        rpc.completeResult = ProfileSyncDto(error = LoadErrorDto(resource = "profile", status = 500))
+        val result = app.completeLogin("/dir")
+        assertNull(result.profile)
+        assertEquals("profile", result.error?.resource)
+        assertEquals(KiloAppStateDto(KiloAppStatusDto.READY, profile = existing), app.state.value)
+    }
+
+    fun `test completeLogin clears the published profile when nobody is signed in`() = runBlocking(Dispatchers.Default) {
+        val existing = profile(email = "existing@test.com")
+        rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
+        waitUntil { app.state.value.profile == existing }
+        rpc.completeResult = ProfileSyncDto(profile = null)
+        val result = app.completeLogin("/dir")
+        assertNull(result.profile)
+        assertNull(result.error)
+        waitUntil { app.state.value.profileSignedOut }
+        assertNull(app.state.value.profile)
+    }
+
+    fun `test a late complete reply cannot replace the newer account stream`() = runBlocking(Dispatchers.Default) {
+        val old = profile("old@test.com")
+        val newer = profile("newer@test.com")
+        for (reply in listOf(ProfileSyncDto(superseded = true), ProfileSyncDto(profile = null), ProfileSyncDto(profile = old))) {
+            rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = old)
+            waitUntil { app.state.value.profile == old }
+            rpc.publishAccountState = false
+            rpc.completeResult = reply
+            val held = CompletableDeferred<Unit>()
+            rpc.completeReplyGate = held
+            val entered = CompletableDeferred<Unit>()
+            rpc.completeReplyEntered = entered
+            val completion = async { app.completeLogin(attemptID = "held-attempt") }
+            try {
+                withTimeout(5_000) { entered.await() }
+                rpc.state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = newer)
+                withTimeout(5_000) { app.state.first { it.profile == newer } }
+            } finally {
+                held.complete(Unit)
+            }
+            assertEquals(reply, completion.await())
+            assertEquals(newer, app.state.value.profile)
+        }
     }
 
     // ------ logout ------
@@ -141,6 +264,7 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         rpc.logoutResult = true
         val ok = app.logout()
         assertTrue(ok)
+        waitUntil { app.state.value.profileSignedOut }
         assertNull(app.state.value.profile)
     }
 
@@ -172,10 +296,10 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         val org = personal.copy(currentOrgId = "org_1")
         rpc.orgProfiles["org_1"] = org
         val result = app.setOrganization("org_1")
-        assertNotNull(result)
-        assertEquals("org_1", result!!.currentOrgId)
+        assertNotNull(result.profile)
+        assertEquals("org_1", result.profile!!.currentOrgId)
         assertEquals(listOf<String?>("org_1"), rpc.orgSelections)
-        assertEquals("org_1", app.state.value.profile?.currentOrgId)
+        waitUntil { app.state.value.profile?.currentOrgId == "org_1" }
     }
 
     fun `test setOrganization updates profile for personal null selection`() = runBlocking(Dispatchers.Default) {
@@ -186,18 +310,29 @@ class KiloAppServiceTest : BasePlatformTestCase() {
         rpc.orgProfiles[null] = personal
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = org)
         val result = app.setOrganization(null)
-        assertNotNull(result)
-        assertNull(result!!.currentOrgId)
+        assertNotNull(result.profile)
+        assertNull(result.profile!!.currentOrgId)
         assertEquals(listOf<String?>(null), rpc.orgSelections)
     }
 
-    fun `test setOrganization returns null on exception without changing profile`() = runBlocking(Dispatchers.Default) {
+    fun `test setOrganization propagates an rpc failure and keeps the published profile`() = runBlocking(Dispatchers.Default) {
         val existing = profile(email = "alice@test.com")
         app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
         rpc.organizationError = RuntimeException("org failed")
+        val err = runCatching { app.setOrganization("org_1") }.exceptionOrNull()
+        assertEquals("org failed", err?.message)
+        assertEquals(KiloAppStateDto(KiloAppStatusDto.READY, profile = existing), app.state.value)
+    }
+
+    fun `test setOrganization keeps the published profile when the follow-up profile read reports an error`() = runBlocking(Dispatchers.Default) {
+        val existing = profile(email = "alice@test.com")
+        app._state.value = KiloAppStateDto(KiloAppStatusDto.READY, profile = existing)
+        rpc.organizationResult = ProfileSyncDto(error = LoadErrorDto(resource = "profile", status = 503))
         val result = app.setOrganization("org_1")
-        assertNull(result)
-        assertEquals("alice@test.com", app.state.value.profile?.email)
+        assertNull(result.profile)
+        assertEquals(503, result.error?.status)
+        assertEquals(listOf<String?>("org_1"), rpc.orgSelections)
+        assertEquals(KiloAppStateDto(KiloAppStatusDto.READY, profile = existing), app.state.value)
     }
 
     // ------ startLogin / completeLogin directory forwarding ------

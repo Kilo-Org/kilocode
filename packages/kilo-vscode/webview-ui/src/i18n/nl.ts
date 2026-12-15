@@ -231,6 +231,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatisch goedkeuren is uitgeschakeld. Klik om toestemmingsverzoeken automatisch goed te keuren.",
   "prompt.action.autoApprove.sandboxExcluded": "Escalatieaanvragen van de sandbox worden altijd uitgesloten.",
+  "prompt.action.autoApprove.managed":
+    "Je organisatie vereist handmatige goedkeuring. Je opgeslagen instelling blijft ongewijzigd.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatisch goedkeuren is niet beschikbaar zolang het toestemmingsbeleid niet kan worden geverifieerd.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Je organisatie staat de onbeperkte modus niet toe.",
   "prompt.action.enhanceDescription":
     "De knop 'Prompt verbeteren' helpt je prompt te verbeteren door extra context, verduidelijking of herformulering te bieden. Typ hier een prompt en klik nogmaals op de knop om te zien hoe het werkt.",
   "prompt.action.sandbox.enable": "Sandbox inschakelen",
@@ -292,6 +297,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Meld je opnieuw aan bij ChatGPT en stuur je bericht nog een keer om Codex-modellen te blijven gebruiken.",
 
+  "provider.failure.unauthorized": "Inloggegevens geweigerd (HTTP {{status}}). Meld je opnieuw aan.",
+  "provider.failure.unauthorizedNoStatus": "Inloggegevens geweigerd. Meld je opnieuw aan.",
+  "provider.failure.unauthenticated": "Niet aangemeld.",
+  "provider.failure.network": "Kan de provider niet bereiken. Controleer je verbinding.",
+  "provider.failure.http": "Providerfout (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Providerfout.",
+  "provider.failure.schema": "Onverwacht antwoord van de provider.",
+
   "notification.permission.title": "Toestemming vereist",
   "notification.permission.titleSubagent": "Toestemming vereist (subagent)",
   "notification.permission.titleSkillShell": "Shell-opdrachten uit vaardigheid “{{skill}}” uitvoeren?",
@@ -299,6 +312,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dit voert het hele commando uit zonder beperkingen voor het bestandssysteem en netwerk, alleen voor dit commando. Git moet naar .git schrijven, dat alleen-lezen is in de sandbox en bij een gekoppelde worktree buiten de worktree ligt. Bash-toestemmingsregels en automatisch goedkeuren keuren deze aanvraag nooit automatisch goed.",
   "ui.permission.manageAutoApprove": "Beheer automatisch goedkeuren regels",
+  "ui.permission.managedApproval": "Je organisatie vereist een eenmalige goedkeuring voor deze actie.",
   "ui.permission.reject": "Weigeren",
   "ui.permission.feedbackPlaceholder": "Vertel Kilo wat het anders moet doen",
   "ui.permission.feedbackHint": "Enter om te weigeren, Esc om te annuleren",
@@ -308,6 +322,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Verwijderen van toegestane lijst",
   "ui.permission.rule.addToDenied": "Toevoegen aan geweigerde lijst",
   "ui.permission.rule.removeFromDenied": "Verwijderen van geweigerde lijst",
+  "ui.permission.rule.fromConfig": "Beheerd door een configuratiebestand",
   "ui.permission.toolLabel.read": "Lezen",
   "ui.permission.toolLabel.edit": "Bewerken",
   "ui.permission.toolLabel.write": "Schrijven",
@@ -325,6 +340,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Todo Lezen",
   "ui.permission.toolLabel.todoWrite": "Todo Schrijven",
   "ui.permission.toolLabel.codeSearch": "Code Zoeken",
+  "ui.permission.toolLabel.browserOpen": "Geïntegreerde browser",
   "ui.permission.copyCommand": "Kopiëren",
   "ui.approval.auto": "Automatisch goedgekeurd",
   "ui.approval.manual": "Door jou goedgekeurd",
@@ -442,6 +458,8 @@ export const dict = {
   "settings.providers.connected.empty": "Geen gekoppelde providers",
   "settings.providers.section.popular": "Populaire providers",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Je organisatie beperkt het gebruik van lokale toegangsgegevens voor inferentie. Selecteer een model van je organisatie voor deze context.",
   "settings.providers.tag.environment": "Omgeving",
   "settings.providers.tag.config": "Config",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -554,6 +572,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Haal inhoud op van een URL",
   "settings.permissions.tool.websearch.description": "Zoek op het web",
   "settings.permissions.tool.codesearch.description": "Zoek code op het web",
+  "settings.permissions.tool.browser_open.description": "Een pagina openen in de geïntegreerde browser",
   "settings.permissions.tool.external_directory.description": "Krijg toegang tot bestanden buiten de projectmap",
   "settings.permissions.tool.doom_loop.description": "Detecteer herhaalde tool calls met identieke invoer",
 
@@ -627,6 +646,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Wachten op autorisatie...",
   "deviceAuth.status.success": "Inloggen succesvol!",
   "deviceAuth.status.failed": "Inloggen mislukt",
+  "deviceAuth.error.rateLimited": "Te veel aanmeldpogingen. Probeer het over {{delay}} opnieuw.",
   "deviceAuth.status.cancelled": "Inloggen geannuleerd",
   "deviceAuth.action.copyError": "Kopieer fout",
   "deviceAuth.action.showDetails": "Bekijk details",
@@ -640,7 +660,16 @@ export const dict = {
 
   "profile.title": "Profiel",
   "profile.notLoggedIn": "Niet ingelogd",
+  "profile.expired": "Je Kilo-aanmelding is verlopen of ingetrokken. Meld je opnieuw aan om door te gaan.",
+  "profile.unavailable": "Je Kilo-profiel kon niet worden geladen. Kilo is mogelijk tijdelijk onbereikbaar.",
+  "profile.stale": "Je profiel kon niet worden vernieuwd. De laatst geladen gegevens worden getoond.",
   "profile.action.login": "Inloggen met Kilo Code",
+  "profile.reconnect.confirm.title": "Is dit je Kilo-account?",
+  "profile.reconnect.confirm.description":
+    "Kilo kon het account dat op dit apparaat is opgeslagen niet verifiëren en heeft daarom het account gecontroleerd waarmee je bent aangemeld. Goedkeuren behoudt hetzelfde account.",
+  "profile.reconnect.confirm.account": "Opnieuw verbinden als {account}",
+  "profile.reconnect.cancel": "Annuleren",
+  "deviceAuth.title.reconnect": "Je Kilo-account opnieuw verbinden",
   "profile.balance.title": "Saldo",
   "profile.balance.refresh": "Saldo vernieuwen",
   "profile.usage.title": "Abonnementen en gebruik",
@@ -700,9 +729,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Maak zoeken op internet beschikbaar voor modellen van alle providers.",
   "settings.checkpoints.title": "Controlepunten",
   "settings.display.title": "Weergave",
-  "settings.autocomplete.title": "Automatisch Aanvullen",
-  "settings.autocomplete.model.title": "Autocomplete-model",
-  "settings.autocomplete.model.description": "Selecteer het model dat wordt gebruikt voor inline code-aanvullingen",
   "settings.notifications.title": "Meldingen",
   "settings.context.title": "Context",
   "settings.indexing.title": "Indexering",
@@ -749,6 +775,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code is een AI-codeerassistent. Vraag het om features te bouwen, bugs op te lossen of je codebase uit te leggen.",
+  "session.workspaceScope.description": "De Kilo-chat gebruikt alleen ‘{{folder}}’, de eerste map in deze werkruimte.",
+  "session.workspaceScope.alternatives":
+    "Om met een andere map te werken, open je deze in een eigen venster of voeg je deze als project toe in Agent Manager.",
+  "session.workspaceScope.dismiss": "Hint over het bereik van de werkruimte verbergen",
   "session.messages.scrollToBottom": "Scroll naar beneden",
   "session.messages.initializing": "Initialiseren...",
   "session.messages.taskStarting": "Starten...",
@@ -784,6 +814,7 @@ export const dict = {
   "session.costAlert.continue": "Doorgaan",
   "session.costAlert.question":
     "Deze sessie is net boven je waarschuwingsdrempel per sessie van {{limit}} gekomen en kost {{cost}}. Doorgaan?",
+  "session.costAlert.question.hidden": "De kosten van deze sessie hebben de waarschuwingsdrempel bereikt. Doorgaan?",
   "session.costAlert.stop": "Stoppen",
 
   "ui.sessionTurn.cancel": "Annuleren",
@@ -792,6 +823,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Geen providers",
   "dialog.model.unavailable": "Kilo-modellen niet beschikbaar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) is niet beschikbaar. Maak opnieuw verbinding met de provider of kies een ander model.",
+  "dialog.model.loadFailed": "Kan de providers voor dit project niet laden.",
 
   "prompt.placeholder.connecting": "Verbinden met server...",
   "prompt.placeholder.default":
@@ -845,8 +879,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetrie",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetrie wordt beheerd door de ingebouwde telemetrie-instelling van VS Code. Om dit uit te schakelen, gaat u naar Instellingen > Telemetrie > Telemetrieniveau en stelt u dit in op "off". Herstart VS Code om de wijziging toe te passen.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Telemetrie-instellingen openen",
+    "Gebruik deze schakelaar om uw telemetrievoorkeur voor Kilo te wijzigen. Telemetrie blijft uitgeschakeld als VS Code of de omgeving deze uitschakelt.",
+  "settings.aboutKiloCode.telemetry.toggle": "Telemetrie inschakelen",
+  "settings.aboutKiloCode.telemetry.saveFailed": "De telemetrie-instelling kon niet worden gewijzigd",
 
   "settings.agentBehaviour.subtab.agents": "Agenten",
   "settings.agentBehaviour.subtab.mcpServers": "MCP Servers",
@@ -870,18 +905,6 @@ export const dict = {
   "settings.language.current": "Huidig:",
 
   "common.add": "Toevoegen",
-
-  "settings.autocomplete.autoTrigger.title": "Automatische inline aanvullingen inschakelen",
-  "settings.autocomplete.autoTrigger.description":
-    "Toon automatisch suggesties voor inline aanvullingen tijdens het typen",
-  "settings.autocomplete.smartKeybinding.title": "Slimme inline taak-sneltoets inschakelen",
-  "settings.autocomplete.smartKeybinding.description":
-    "Gebruik een slimme sneltoets voor het activeren van inline taken",
-  "settings.autocomplete.chatAutocomplete.title": "Chat tekstveld automatisch aanvullen inschakelen",
-  "settings.autocomplete.chatAutocomplete.description":
-    "Toon suggesties voor automatisch aanvullen in het chat tekstveld",
-  "settings.autocomplete.modelsHint":
-    "Om te kiezen welk model wordt gebruikt voor automatisch aanvullen, zie de Modellen-instellingen.",
 
   "settings.notifications.sounds": "Geluiden",
   "settings.notifications.enable.title": "Geluidsmeldingen inschakelen",
@@ -963,6 +986,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Promptgeschiedenis per gesprek",
   "settings.experimental.conversationPromptHistory.description":
     "Houd de promptgeschiedenis (ArrowUp/ArrowDown) gescheiden per gesprek in plaats van één geschiedenis te delen over alle gesprekken.",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager-welkomstscherm",
+  "settings.experimental.agentManagerSplash.description":
+    "Probeer de nieuwe Agent Manager-introductie met workflowvoorbeelden. Wordt direct toegepast.",
   "settings.experimental.claudeMigration.title": "Claude Code-migratie",
   "settings.experimental.claudeMigration.description":
     "Importeer ondersteunde globale CLAUDE.md-instructies, eenvoudige vaardigheden en uitgeschakelde MCP-definities één keer. Originele Claude-bestanden blijven ongewijzigd; herstart de backend na inschakelen.",
@@ -1138,6 +1164,8 @@ export const dict = {
     "Takenlijst beheren. Staat het lezen en bijwerken van de interne takenlijst toe.",
   "settings.autoApprove.tool.webfetch": "Een URL ophalen. Staat het ophalen van inhoud van een specifieke URL toe.",
   "settings.autoApprove.tool.websearch": "Zoek op het web. Staat het uitvoeren van externe web-zoekopdrachten toe.",
+  "settings.autoApprove.tool.browser_open":
+    "Pagina's openen in de geïntegreerde browser. Dit is de voorbeeldweergave in de app, niet de Playwright-browserautomatisering.",
   "settings.autoApprove.tool.doom_loop":
     "Voorkom herhaalde identieke acties. Geactiveerd wanneer dezelfde tool call herhaald wordt met identieke invoer.",
 
@@ -1300,7 +1328,19 @@ export const dict = {
   "dialog.model.notSet": "Niet ingesteld",
 
   "profile.personalAccount": "Persoonlijk Account",
+  "profile.policyOrganization": "Organisatiebeleid",
+  "profile.policyOrganization.hint":
+    "De geselecteerde organisatie bepaalt het lokale beleid en welke modellen in Kilo Gateway beschikbaar zijn. Kilo Gateway gebruikt die organisatie voor verzoeken en facturering. De geschiedenis in de cloud blijft ongewijzigd.",
+  "profile.policyOrganization.switchFailed": "Kon de wijziging van het organisatiebeleid niet bevestigen.",
+  "profile.policyOrganization.denied": "De wijziging van het organisatiebeleid is niet goedgekeurd in je browser.",
+  "profile.policyOrganization.expired":
+    "De termijn voor goedkeuring in de browser is verstreken. Probeer het organisatiebeleid opnieuw te wijzigen.",
+  "profile.policyOrganization.accountMismatch":
+    "Keur de wijziging in je browser goed met hetzelfde Kilo-account als in VS Code.",
   "profile.switchingAccount": "Account wisselen…",
+  "profile.unavailableAccount": "Niet-beschikbaar account",
+  "profile.selectOrganization": "Selecteer een organisatie",
+  "profile.switchFailed": "Kon de accountwissel niet bevestigen.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/en.ts
 
@@ -1387,6 +1427,9 @@ export const dict = {
   "settings.saveBar.cancel": "Annuleren",
   "settings.saveBar.saving": "Bezig met opslaan…",
   "settings.saveBar.saveFailed": "Instellingen konden niet worden opgeslagen",
+  "settings.saveBar.dismissError": "Negeren",
+  "settings.saveBar.unconfirmedWrite": "“{{name}}” is niet bevestigd door de extensiehost.",
+  "settings.saveBar.unconfirmedSave": "Het opslaan is niet bevestigd door de extensiehost. Probeer het opnieuw.",
   "notifications.action.next": "Volgende",
   "notifications.action.close": "Sluiten",
   "notifications.action.tryModel": "Probeer {{model}}",
