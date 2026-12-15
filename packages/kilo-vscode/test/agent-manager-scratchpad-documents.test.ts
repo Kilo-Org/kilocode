@@ -34,6 +34,20 @@ function fixture() {
   }
 }
 
+test.each(["scratchpads", "session"])("does not expose a missing or linked %s directory", async (level) => {
+  const input = fixture()
+  try {
+    const dir = level === "scratchpads" ? path.dirname(input.folder) : input.folder
+    rmSync(dir, { recursive: true })
+    expect(scratchpadDirectory(input.state, "ses_child")).toBeUndefined()
+    if (level === "scratchpads") mkdirSync(path.join(input.repo, "ses_parent"))
+    symlinkSync(input.repo, dir, "junction")
+    expect(scratchpadDirectory(input.state, "ses_child")).toBeUndefined()
+  } finally {
+    await input.dispose()
+  }
+})
+
 test("a child lists, previews and reveals only its epic, and sees new nested notes while watching", async () => {
   const input = fixture()
   const { repo, state, folder } = input

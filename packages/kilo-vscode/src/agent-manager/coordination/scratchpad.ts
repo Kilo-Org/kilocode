@@ -1,3 +1,4 @@
+import { ScratchpadPath } from "@opencode/util/kilocode/scratchpad"
 import { lstatSync, realpathSync, watch, type FSWatcher } from "node:fs"
 import { opendir } from "node:fs/promises"
 import path from "node:path"
@@ -6,7 +7,7 @@ import type { ScratchpadMessage, ScratchpadRequest } from "../../shared/agent-do
 import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { rootSession } from "./root-session"
 
-const baseDir = () => path.join(path.dirname(plansDir()), "scratchpads")
+const dataDir = () => path.dirname(plansDir())
 const MAX_ENTRIES = 512
 const MAX_DEPTH = 8
 
@@ -14,12 +15,10 @@ const MAX_DEPTH = 8
 export function scratchpadDirectory(state: WorktreeStateManager | undefined, sessionId: string) {
   if (!state?.getSession(sessionId) && !state?.getFreedChild?.(sessionId)) return
   const id = rootSession(state, sessionId)
-  if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) return
-  const base = baseDir()
-  const dir = path.join(base, id)
+  if (!id) return
+  const dir = ScratchpadPath.directory(dataDir(), id)
   try {
-    if (!lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) return
-    if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return dir
+    if (dir && ScratchpadPath.safeDirectory(dir)) return dir
   } catch {
     // A missing or inaccessible data directory must not break ordinary worktree documents.
     return
@@ -30,7 +29,7 @@ export function scratchpadDirectory(state: WorktreeStateManager | undefined, ses
 export function editorPath(state: WorktreeStateManager | undefined, sessionId: string, file: string) {
   // Do not probe a UNC path to classify it.
   if (file.startsWith("\\\\") || file.startsWith("//")) return
-  const base = baseDir()
+  const base = ScratchpadPath.root(dataDir())
   const direct = isInsideWorktree(base, path.resolve(file))
   const root = real(base)
   if (!root) return direct ? undefined : file
