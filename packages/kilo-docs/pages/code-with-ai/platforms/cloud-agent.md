@@ -61,8 +61,6 @@ When you start a session, the sandbox is resolved in this order: the sandbox you
 
 Vercel sandboxes are offered for GitHub repositories only. If your account cannot select a sandbox, the settings show where sessions run as plain text and the new-session page hides the picker.
 
-An upcoming BYOC option for Teams and Enterprise will let your organization run Cloud Agents on its own infrastructure. Your organization will pay the infrastructure costs.
-
 ## Queueing follow-up messages
 
 The composer stays editable while a session is being prepared or finalized, so you can keep typing and send follow-up messages without waiting for the current turn to finish. Sent messages are queued and processed in order, and the composer shows the current phase while it waits. While a session is still loading, when its connection is unresolved, or when a chat is read-only, the composer does not accept submissions, but anything you have typed is preserved.
