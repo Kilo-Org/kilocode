@@ -25,6 +25,7 @@ import type {
 } from "../src/types/messages/agent-manager"
 import { historyRowActions as historyRowActionsFactory } from "./history-actions"
 import { useDialog } from "@kilocode/kilo-ui/context/dialog"
+import { PreviewHostProvider } from "@kilocode/kilo-ui/context/preview"
 import { showToast } from "@kilocode/kilo-ui/toast"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Button } from "@kilocode/kilo-ui/button"
@@ -183,6 +184,8 @@ import { createSidePanel, sideHostNeeded } from "./side-panel-state"
 import { isMarkdownPath } from "../documents/state"
 import { chunkPaths } from "../src/v2/validate-paths"
 import { SubagentPanel } from "./SubagentPanel"
+import { PreviewPanelHost } from "./PreviewPanel"
+import { createPreviewState } from "./preview"
 import { attachSubagentEvent, createSubagentController } from "./subagent-tabs"
 import {
   createEditPreview,
@@ -365,9 +368,15 @@ const AgentManagerContent: Component = () => {
       if (value === SidePanel.PR) return !!activePR()
       if (value === SidePanel.Subagents) return subagents.tabs().length > 0
       if (value === SidePanel.EditPreview) return !!editPreview.preview()
+      if (value === SidePanel.Preview) return !!activePreview.preview()
       return true
     },
   })
+  const showPanel = (panel: SidePanel) => {
+    closeHistory()
+    setReviewActive(false)
+    panels.open(panel)
+  }
   const sidePanel = panels.panel
   const [diffMounted, setDiffMounted] = createSignal(false)
   const diffOpen = () => sidePanel() === SidePanel.Diff
@@ -386,11 +395,7 @@ const AgentManagerContent: Component = () => {
   const diffNotices = diffs.diffNotices
   const [panelWidth, setPanelWidth] = createSignal(clampPanelWidth(persisted?.sidePanelWidth, window.innerWidth))
   const resizeSide = createPanelResize(setPanelWidth, () => window.innerWidth)
-  const showSideTerminal = () => {
-    closeHistory()
-    setReviewActive(false)
-    panels.open(SidePanel.Terminal)
-  }
+  const showSideTerminal = () => showPanel(SidePanel.Terminal)
   const workspace = (window as { KILO_AGENT_MANAGER_WORKSPACE?: string }).KILO_AGENT_MANAGER_WORKSPACE ?? ""
   const composers = createReviewComposers(currentProjectId, workspace)
   const resetReviewSource = (ctx: string, project = currentProjectId()) => {
@@ -424,11 +429,7 @@ const AgentManagerContent: Component = () => {
     visible: () => sidePanel() === SidePanel.Subagents,
     sync: (id) => void sessions.sync(id),
     unsync: (id) => sessions.release(id),
-    show: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Subagents)
-    },
+    show: () => showPanel(SidePanel.Subagents),
     hide: () => panels.close(SidePanel.Subagents),
   })
   const subagents = subagentCtl.tabs
@@ -443,14 +444,16 @@ const AgentManagerContent: Component = () => {
         id ? sessionWorktree(id, sessions.sessions(), managedSessions()) : undefined,
         (child, parent) => sessionTreeContains(child, parent, sessions.sessions()),
       ),
-    show: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.EditPreview)
-    },
+    show: () => showPanel(SidePanel.EditPreview),
     hide: () => panels.close(SidePanel.EditPreview),
     style: diffStyle,
     onStyleChange: setSharedDiffStyle,
+  })
+  const activePreview = createPreviewState({
+    session: () => sessions.currentSessionID() ?? undefined,
+    selection,
+    show: () => showPanel(SidePanel.Preview),
+    hide: () => panels.close(SidePanel.Preview),
   })
   const markdown = createMarkdownRender(vscode)
   const worktreeStats = () => registry.active().worktreeStats()
@@ -990,11 +993,7 @@ const AgentManagerContent: Component = () => {
     send: to,
     subscribe: onHostMessage,
     visible: () => sidePanel() === SidePanel.Documents,
-    open: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Documents)
-    },
+    open: () => showPanel(SidePanel.Documents),
     close: () => panels.close(SidePanel.Documents),
   })
   createEffect(() => {
@@ -1096,11 +1095,7 @@ const AgentManagerContent: Component = () => {
     font: (font) => font && setTerminalFont(font),
     activeProject: activeProjectId,
     currentSession: () => sessions.currentSessionID(),
-    revealBrowser: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Browser)
-    },
+    revealBrowser: () => showPanel(SidePanel.Browser),
   })
   const preserveSidebarScroll = createSidebarScrollPreserver(() => selection() ?? sessions.currentSessionID())
   const applyActiveState = createProjectHydration({
@@ -1185,11 +1180,7 @@ const AgentManagerContent: Component = () => {
   // One browser page per session, kept alive across worktree and session switches.
   const browser = createBrowserPanel({
     active: () => sidePanel() === SidePanel.Browser,
-    open: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Browser)
-    },
+    open: () => showPanel(SidePanel.Browser),
     close: () => panels.close(SidePanel.Browser),
     sessionId: () => sessions.currentSessionID(),
     projectId: activeProjectId,
@@ -1735,11 +1726,7 @@ const AgentManagerContent: Component = () => {
     managed: managedSessions,
     statuses: prStatuses,
     select: review.select,
-    show: () => {
-      closeHistory()
-      setReviewActive(false)
-      panels.open(SidePanel.Diff)
-    },
+    show: () => showPanel(SidePanel.Diff),
   })
   const prDiffComments = createPRDiffCommentState({
     post: to,
@@ -1852,11 +1839,7 @@ const AgentManagerContent: Component = () => {
     ))
   }
   // The worktree actions above the composer, as the sidebar shows them, and a coordinating session's children.
-  const showChanges = () => {
-    closeHistory()
-    setReviewActive(false)
-    panels.open(SidePanel.Diff)
-  }
+  const showChanges = () => showPanel(SidePanel.Diff)
   const sessionActions = createSessionActionsRenderer({
     sessionId: () => sessions.currentSessionID(),
     selection,
@@ -2363,59 +2346,61 @@ const AgentManagerContent: Component = () => {
         </div>
       </Show>
       <div class="am-chat-region" classList={{ "am-chat-region-hidden": contextEmpty() }}>
-        <ReviewCommentActionsContext.Provider value={reviewCommentActions}>
-          <ChatViewCache
-            store={chatStore}
-            retained={directories.retained}
-            alive={(dir, store) => panel.find(dir) === store}
-            session={shownSession}
-            draftKey={() => shownSession() ?? draftTab()}
-            hidden={contextEmpty}
-            origin={sessionOrigin}
-            fallback={() => (
-              <Show when={appSession.rootStore()} keyed fallback={intro.render()}>
-                {(store) => <V2Scope value={store}>{intro.render()}</V2Scope>}
-              </Show>
-            )}
-            readOnly={readOnly}
-            onSession={(id, origin, key) => handleSessionCreated(id, origin, { key })}
-            actions={toolActions}
-            onShowHistory={() => openHistory()}
-            row={sessionActions}
-            rowWhenEmpty={() => !!transfer.branch() || (!!selection() && selection() !== LOCAL)}
-            onNewSession={handleNewTabForCurrentSelection}
-            worktree={() => !!selection() && selection() !== LOCAL}
-            onUpdateBase={update}
-            manager={hints.manager}
-            focusOnDraftChange={focusOnDraftChange}
-            onFocusChange={focusCtl.prompt}
-            empty={intro.render}
-            onAppendReady={(append) => (promptAppend = append)}
-            onReviewAppendReady={(append) => (promptReviewAppend = append)}
-            onComposerReady={composerQueue.ready}
-            onReferenceReady={(add) => (promptReference = add)}
-            onModelReady={(fn) => setShownModel(() => fn)}
-            onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
-            onViewTurnChanges={openTurnChanges}
-            onForkMessage={handleForkSession}
-            onMissing={(id) => handleCloseTab(id)}
-            onRegisterEvict={(fn) => (evictChatSlot = fn)}
-            worktrees={references}
-            git={isGitRepo}
-            gitTarget={gitTarget}
-            terminalContext={() => selection() ?? undefined}
-            resolveEmbeddedTerminal={resolveTerminal}
-            onPrompted={(sessionId, text, model) =>
-              to({
-                type: "agentManager.promptSent",
-                sessionId,
-                text,
-                providerID: model?.providerID,
-                modelID: model?.id,
-              })
-            }
-          />
-        </ReviewCommentActionsContext.Provider>
+        <PreviewHostProvider value={activePreview.host}>
+          <ReviewCommentActionsContext.Provider value={reviewCommentActions}>
+            <ChatViewCache
+              store={chatStore}
+              retained={directories.retained}
+              alive={(dir, store) => panel.find(dir) === store}
+              session={shownSession}
+              draftKey={() => shownSession() ?? draftTab()}
+              hidden={contextEmpty}
+              origin={sessionOrigin}
+              fallback={() => (
+                <Show when={appSession.rootStore()} keyed fallback={intro.render()}>
+                  {(store) => <V2Scope value={store}>{intro.render()}</V2Scope>}
+                </Show>
+              )}
+              readOnly={readOnly}
+              onSession={(id, origin, key) => handleSessionCreated(id, origin, { key })}
+              actions={toolActions}
+              onShowHistory={() => openHistory()}
+              row={sessionActions}
+              rowWhenEmpty={() => !!transfer.branch() || (!!selection() && selection() !== LOCAL)}
+              onNewSession={handleNewTabForCurrentSelection}
+              worktree={() => !!selection() && selection() !== LOCAL}
+              onUpdateBase={update}
+              manager={hints.manager}
+              focusOnDraftChange={focusOnDraftChange}
+              onFocusChange={focusCtl.prompt}
+              empty={intro.render}
+              onAppendReady={(append) => (promptAppend = append)}
+              onReviewAppendReady={(append) => (promptReviewAppend = append)}
+              onComposerReady={composerQueue.ready}
+              onReferenceReady={(add) => (promptReference = add)}
+              onModelReady={(fn) => setShownModel(() => fn)}
+              onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
+              onViewTurnChanges={openTurnChanges}
+              onForkMessage={handleForkSession}
+              onMissing={(id) => handleCloseTab(id)}
+              onRegisterEvict={(fn) => (evictChatSlot = fn)}
+              worktrees={references}
+              git={isGitRepo}
+              gitTarget={gitTarget}
+              terminalContext={() => selection() ?? undefined}
+              resolveEmbeddedTerminal={resolveTerminal}
+              onPrompted={(sessionId, text, model) =>
+                to({
+                  type: "agentManager.promptSent",
+                  sessionId,
+                  text,
+                  providerID: model?.providerID,
+                  modelID: model?.id,
+                })
+              }
+            />
+          </ReviewCommentActionsContext.Provider>
+        </PreviewHostProvider>
         <Show when={readOnly()}>
           <div class="am-readonly-banner">
             <Icon name="branch" size="small" />
@@ -2543,6 +2528,7 @@ const AgentManagerContent: Component = () => {
           <Show when={editPreview.preview()}>
             <EditPreviewPanel state={editPreview} visible={() => sidePanel() === SidePanel.EditPreview} />
           </Show>
+          <PreviewPanelHost state={activePreview} visible={() => sidePanel() === SidePanel.Preview} />
           <DocumentPanelHost
             inspector={documentInspector}
             onClosePanel={() => panels.close(SidePanel.Documents)}

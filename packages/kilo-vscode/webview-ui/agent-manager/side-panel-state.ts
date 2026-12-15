@@ -7,6 +7,7 @@ const ownership: Record<SidePanel, "worktree" | "session"> = {
   [SidePanel.Terminal]: "worktree",
   [SidePanel.Subagents]: "session",
   [SidePanel.EditPreview]: "session",
+  [SidePanel.Preview]: "session",
   [SidePanel.Browser]: "session",
   [SidePanel.Documents]: "worktree",
 }
