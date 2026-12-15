@@ -207,6 +207,9 @@ export const dict = {
   "prompt.action.autoApprove.enabled": "自动审批已启用。权限请求将自动获批。",
   "prompt.action.autoApprove.disabled": "自动审批已禁用。点击以自动批准权限请求。",
   "prompt.action.autoApprove.sandboxExcluded": "离开沙盒的提示始终被排除。",
+  "prompt.action.autoApprove.managed": "你的组织要求手动审批。已保存的设置保持不变。",
+  "prompt.action.autoApprove.unavailable": "权限策略通过验证前，无法使用自动审批。",
+  "prompt.action.autoApprove.unrestrictedBlocked": "你的组织不允许使用“不受限”模式。",
   "prompt.action.send": "发送",
   "prompt.action.continue": "继续",
   "prompt.action.send.blocked": "请先回答或忽略待处理的问题",
@@ -274,6 +277,14 @@ export const dict = {
   "error.providerAuth.chatgpt.title": "OpenAI 已将您登出",
   "error.providerAuth.chatgpt.description": "请再次登录 ChatGPT，然后重新发送消息以继续使用 Codex 模型。",
 
+  "provider.failure.unauthorized": "凭据被拒绝（HTTP {{status}}）。请重新登录。",
+  "provider.failure.unauthorizedNoStatus": "凭据被拒绝。请重新登录。",
+  "provider.failure.unauthenticated": "尚未登录。",
+  "provider.failure.network": "无法连接到提供方。请检查您的网络连接。",
+  "provider.failure.http": "提供方错误（HTTP {{status}}）。",
+  "provider.failure.httpNoStatus": "提供方错误。",
+  "provider.failure.schema": "提供方返回了意外的响应。",
+
   "notification.permission.title": "需要权限",
   "notification.permission.titleSubagent": "需要权限（子代理）",
   "notification.permission.titleSkillShell": "要执行技能「{{skill}}」的 shell 命令吗？",
@@ -281,6 +292,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "这会移除文件系统和网络限制，运行整条命令，且仅限此命令。Git 必须写入 .git，该路径在沙盒中为只读，且在链接的 worktree 中位于该 worktree 之外。Bash 允许规则和自动审批永远不会自动批准此提示。",
   "ui.permission.manageAutoApprove": "管理自动审批规则",
+  "ui.permission.managedApproval": "你的组织要求对本次操作进行一次性审批。",
   "ui.permission.reject": "拒绝",
   "ui.permission.feedbackPlaceholder": "告诉 Kilo 应该如何修改",
   "ui.permission.feedbackHint": "按 Enter 拒绝，按 Esc 取消",
@@ -290,6 +302,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "从允许列表移除",
   "ui.permission.rule.addToDenied": "添加到拒绝列表",
   "ui.permission.rule.removeFromDenied": "从拒绝列表移除",
+  "ui.permission.rule.fromConfig": "由配置文件管理",
   "ui.permission.toolLabel.read": "读取",
   "ui.permission.toolLabel.edit": "编辑",
   "ui.permission.toolLabel.write": "写入",
@@ -307,6 +320,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "读取待办",
   "ui.permission.toolLabel.todoWrite": "更新待办",
   "ui.permission.toolLabel.codeSearch": "代码搜索",
+  "ui.permission.toolLabel.browserOpen": "集成浏览器",
   "ui.permission.copyCommand": "复制",
   "ui.approval.auto": "已自动批准",
   "ui.approval.manual": "由你批准",
@@ -461,6 +475,7 @@ export const dict = {
   "settings.providers.section.popular": "热门提供商",
   "settings.providers.select.placeholder": "选择提供商...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted": "您的组织限制使用本地配置的凭据进行推理。请在当前上下文中选择组织提供的模型。",
   "settings.providers.tag.environment": "环境",
   "settings.providers.tag.config": "配置",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -575,6 +590,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "从 URL 获取内容",
   "settings.permissions.tool.websearch.description": "搜索网页",
   "settings.permissions.tool.codesearch.description": "在网上搜索代码",
+  "settings.permissions.tool.browser_open.description": "在集成浏览器中打开页面",
   "settings.permissions.tool.external_directory.description": "访问项目目录之外的文件",
   "settings.permissions.tool.doom_loop.description": "检测具有相同输入的重复工具调用",
 
@@ -646,6 +662,7 @@ export const dict = {
   "deviceAuth.status.waiting": "等待授权中...",
   "deviceAuth.status.success": "登录成功！",
   "deviceAuth.status.failed": "登录失败",
+  "deviceAuth.error.rateLimited": "登录尝试次数过多。请在 {{delay}}后重试。",
   "deviceAuth.error.detailsTitle": "登录错误详情",
   "deviceAuth.status.cancelled": "登录已取消",
   "deviceAuth.action.tryAgain": "重试",
@@ -659,7 +676,16 @@ export const dict = {
 
   "profile.title": "个人资料",
   "profile.notLoggedIn": "未登录",
+  "profile.expired": "你的 Kilo 登录已过期或已被撤销。请重新登录以继续。",
+  "profile.unavailable": "无法加载你的 Kilo 个人资料。Kilo 目前可能无法访问。",
+  "profile.stale": "无法刷新你的个人资料。正在显示上次加载的信息。",
   "profile.action.login": "使用 Kilo Code 登录",
+  "profile.reconnect.confirm.title": "这是你的 Kilo 账户吗？",
+  "profile.reconnect.confirm.description":
+    "Kilo 无法验证此设备上保存的账户，因此检查了你登录所用的账户。批准后将保留同一账户。",
+  "profile.reconnect.confirm.account": "以 {account} 重新连接",
+  "profile.reconnect.cancel": "取消",
+  "deviceAuth.title.reconnect": "正在重新连接你的 Kilo 账户",
   "profile.balance.title": "余额",
   "profile.balance.refresh": "刷新余额",
   "profile.usage.title": "套餐与用量",
@@ -719,9 +745,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "让所有提供商的模型都可使用网页搜索。",
   "settings.checkpoints.title": "检查点",
   "settings.display.title": "显示",
-  "settings.autocomplete.title": "自动补全",
-  "settings.autocomplete.model.title": "自动补全模型",
-  "settings.autocomplete.model.description": "选择用于内联代码补全的模型",
   "settings.notifications.title": "通知",
   "settings.context.title": "上下文",
 
@@ -730,6 +753,10 @@ export const dict = {
   "settings.aboutKiloCode.title": "关于 Kilo Code",
 
   "session.messages.welcome": "Kilo Code 是一个 AI 编程助手。让它帮你构建功能、修复 bug 或解释代码库。",
+  "session.workspaceScope.description": "Kilo 聊天仅使用此工作区中的第一个文件夹“{{folder}}”。",
+  "session.workspaceScope.alternatives":
+    "要使用其他文件夹，请在单独的窗口中打开它，或将其作为项目添加到 Agent Manager。",
+  "session.workspaceScope.dismiss": "关闭工作区范围提示",
   "session.messages.scrollToBottom": "滚动到底部",
   "session.messages.initializing": "初始化中...",
   "session.messages.taskStarting": "启动中...",
@@ -764,6 +791,7 @@ export const dict = {
   "session.costAlert.header": "会话费用提醒",
   "session.costAlert.continue": "继续",
   "session.costAlert.question": "此会话刚刚超过每会话提醒阈值 {{limit}}，当前费用为 {{cost}}。是否继续？",
+  "session.costAlert.question.hidden": "此会话的费用已达到提醒阈值。是否继续？",
   "session.costAlert.stop": "停止",
 
   "ui.sessionTurn.cancel": "取消",
@@ -772,6 +800,8 @@ export const dict = {
 
   "dialog.model.noProviders": "无供应商",
   "dialog.model.unavailable": "Kilo 模型不可用",
+  "dialog.model.selectedUnavailable": "{{model}}（{{provider}}）不可用。请重新连接供应商或选择其他模型。",
+  "dialog.model.loadFailed": "无法加载此项目的供应商。",
 
   "prompt.placeholder.connecting": "正在连接服务器...",
   "prompt.placeholder.error": "连接失败。请检查输出面板或重启扩展。",
@@ -818,8 +848,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "遥测",
   "settings.aboutKiloCode.telemetry.description":
-    '遥测由 VS Code 的内置遥测设置控制。若要将其禁用，请转到「设置」>「遥测」>「遥测级别」并将其设置为 "off"。重启 VS Code 以应用更改。',
-  "settings.aboutKiloCode.telemetry.openSettings": "打开遥测设置",
+    "使用此开关更改 Kilo 的遥测设置。如果 VS Code 或运行环境禁用了遥测，遥测将保持关闭。",
+  "settings.aboutKiloCode.telemetry.toggle": "启用遥测",
+  "settings.aboutKiloCode.telemetry.saveFailed": "无法更新遥测设置",
 
   "settings.agentBehaviour.subtab.agents": "代理",
   "settings.agentBehaviour.subtab.mcpServers": "MCP 服务器",
@@ -842,13 +873,6 @@ export const dict = {
 
   "common.add": "添加",
 
-  "settings.autocomplete.autoTrigger.title": "启用自动内联补全",
-  "settings.autocomplete.autoTrigger.description": "在您输入时自动显示内联补全建议",
-  "settings.autocomplete.smartKeybinding.title": "启用智能内联任务快捷键",
-  "settings.autocomplete.smartKeybinding.description": "使用智能快捷键触发内联任务",
-  "settings.autocomplete.chatAutocomplete.title": "启用聊天文本框自动补全",
-  "settings.autocomplete.chatAutocomplete.description": "在聊天文本框中显示自动补全建议",
-  "settings.autocomplete.modelsHint": "若要选择用于自动补全的模型，请参阅模型设置。",
   "settings.notifications.sounds": "声音",
   "settings.notifications.enable.title": "启用声音通知",
   "settings.notifications.enable.description": "在会话完成、遇到错误或需要你输入时播放声音",
@@ -904,6 +928,9 @@ export const dict = {
   "settings.models.speechToTextModel.description": "选择用于语音输入的 Kilo Gateway 转录模型。",
   "settings.experimental.nativeNotebookTools.title": "原生笔记本工具",
   "settings.experimental.nativeNotebookTools.description": "启用用于读取、编辑和执行 VS Code 笔记本的实验性工具",
+  "settings.experimental.globIncludeIgnored.title": "搜索被忽略的路径",
+  "settings.experimental.globIncludeIgnored.description":
+    "即使被 .gitignore 或其他忽略文件排除，glob 工具仍应搜索的文件夹或文件。使用相对于工作区的 gitignore 风格模式；其中被忽略的子文件夹仍会被跳过。",
   "settings.experimental.continueOnDeny.title": "拒绝后继续",
   "settings.experimental.continueOnDeny.description": "权限被拒绝时继续智能体循环",
   "settings.sandboxing.title": "沙盒",
@@ -920,6 +947,8 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "按对话区分的提示历史",
   "settings.experimental.conversationPromptHistory.description":
     "为每个对话单独保存提示历史(ArrowUp/ArrowDown),而不是在所有对话间共享同一份。",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager 欢迎页",
+  "settings.experimental.agentManagerSplash.description": "试用带有工作流示例的新版 Agent Manager 介绍页。立即生效。",
   "settings.experimental.claudeMigration.title": "Claude Code 迁移",
   "settings.experimental.claudeMigration.description":
     "一次性导入受支持的全局 CLAUDE.md 指令、简单技能和已禁用的 MCP 定义。不会修改原始 Claude 文件；启用后请重启后端。",
@@ -1103,6 +1132,7 @@ export const dict = {
   "settings.autoApprove.tool.todoreadwrite": "管理任务列表。允许读取和更新内部任务列表。",
   "settings.autoApprove.tool.webfetch": "获取 URL。允许从特定 URL 检索内容。",
   "settings.autoApprove.tool.websearch": "搜索网页。允许执行外部 Web 搜索。",
+  "settings.autoApprove.tool.browser_open": "在集成浏览器中打开页面。这是应用内预览，不是 Playwright 浏览器自动化。",
   "settings.autoApprove.tool.external_directory": "访问工作区外部的文件。访问当前项目目录之外的文件时触发。",
   "settings.autoApprove.tool.doom_loop": "防止重复相同操作。当相同的工具调用以相同的输入重复时触发。",
   "settings.checkpoints.enable.title": "启用快照",
@@ -1235,7 +1265,17 @@ export const dict = {
   "settings.providers.notSet": "未设置（使用服务器默认值）",
   "dialog.model.notSet": "未设置",
   "profile.personalAccount": "个人账户",
+  "profile.policyOrganization": "组织策略",
+  "profile.policyOrganization.hint":
+    "所选组织决定本地应用的策略以及 Kilo Gateway 中可用的模型。Kilo Gateway 的请求和计费均归属该组织。云端历史记录保持不变。",
+  "profile.policyOrganization.switchFailed": "无法确认组织策略变更。",
+  "profile.policyOrganization.denied": "未在浏览器中批准组织策略变更。",
+  "profile.policyOrganization.expired": "浏览器中的批准请求已过期。请再次尝试更改组织策略。",
+  "profile.policyOrganization.accountMismatch": "请在浏览器中使用与 VS Code 相同的 Kilo 账户批准此项变更。",
   "profile.switchingAccount": "正在切换账户…",
+  "profile.unavailableAccount": "不可用的账户",
+  "profile.selectOrganization": "选择组织",
+  "profile.switchFailed": "无法确认账户切换。",
   // Agent Manager strings live in webview-ui/agent-manager/i18n/zh.ts
 
   "question.summary": "第 {{n}} / {{total}} 个问题",
@@ -1318,6 +1358,9 @@ export const dict = {
   "settings.saveBar.saveAnyway": "仍然保存",
   "settings.saveBar.saving": "保存中…",
   "settings.saveBar.saveFailed": "无法保存设置",
+  "settings.saveBar.dismissError": "忽略",
+  "settings.saveBar.unconfirmedWrite": "扩展宿主未确认「{{name}}」。",
+  "settings.saveBar.unconfirmedSave": "扩展宿主未确认保存。请重试。",
   "settings.saveBar.cancel": "取消",
   "notifications.action.next": "下一个",
   "notifications.action.close": "关闭",

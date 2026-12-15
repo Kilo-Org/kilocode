@@ -226,6 +226,7 @@ describe("tool.suggest", () => {
           sessionID: ctx.sessionID,
           blocking: false,
         }),
+        null,
       )
     }),
   )

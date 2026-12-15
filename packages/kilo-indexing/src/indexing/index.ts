@@ -17,7 +17,8 @@ export type {
   IndexingTelemetryTrigger,
 } from "./interfaces/telemetry"
 
-export type { CodeIndexConfig, PreviousConfigSnapshot } from "./interfaces/config"
+export type { CodeIndexConfig, PreviousConfigSnapshot, EmbeddingTransport, ManagedEmbedding } from "./interfaces/config"
+export { KILO_INDEXING_FEATURE } from "./embedders/kilo"
 
 export type { IEmbedder, EmbeddingResponse, EmbedderInfo, AvailableEmbedders } from "./interfaces/embedder"
 

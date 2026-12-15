@@ -99,7 +99,7 @@ const created: string[] = []
 afterAll(async () => {
   // `mock.restore()` cannot undo a raw `globalThis.fetch = …` assignment; the
   // spy's own restore puts the real fetch back so a later file in the same
-  // process (kilo-sessions.test.ts asserts no `mock` on globalThis.fetch) sees
+  // process (no test may install a process-wide `mock` on globalThis.fetch) sees
   // the original.
   fetchMock.mockRestore()
   await Promise.all(created.map((dir) => fs.rm(dir, { recursive: true, force: true })))

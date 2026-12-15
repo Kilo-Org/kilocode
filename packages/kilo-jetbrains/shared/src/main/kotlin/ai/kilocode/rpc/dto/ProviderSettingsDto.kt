@@ -82,6 +82,14 @@ data class ProviderOAuthCallbackDto(
     val providerId: String,
     val method: String,
     val code: String? = null,
+    /** Managed CLI attempt to complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
+)
+
+@Serializable
+data class ProviderOAuthCancelDto(
+    val directory: String,
+    val attemptID: String,
 )
 
 @Serializable
@@ -90,6 +98,8 @@ data class ProviderOAuthReadyDto(
     val method: String = "auto",
     val instructions: String? = null,
     val error: String? = null,
+    /** Managed CLI attempt to cancel or complete exactly; null for the legacy flow. */
+    val attemptID: String? = null,
 )
 
 @Serializable

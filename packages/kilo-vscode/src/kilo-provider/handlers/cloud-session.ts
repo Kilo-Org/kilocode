@@ -69,27 +69,30 @@ export async function handleRequestCloudSessions(
  * Fetch full cloud session data for read-only preview.
  * Transforms the export data into webview message format and sends it back.
  */
-export async function handleRequestCloudSessionData(ctx: CloudSessionContext, sessionId: string): Promise<void> {
-  if (!ctx.client) {
+export async function handleRequestCloudSessionData(
+  ctx: CloudSessionContext,
+  input: { sessionId: string; requestID: string; scope: string; directory: string; current(): boolean },
+): Promise<void> {
+  const { sessionId, requestID } = input
+  const fail = (error: string) => {
+    if (!input.current()) return
     ctx.postMessage({
       type: "cloudSessionImportFailed",
       cloudSessionId: sessionId,
-      error: "Not connected to CLI backend",
+      requestID,
+      error,
     })
-    return
   }
+  if (!ctx.client) return fail("Not connected to CLI backend")
 
   try {
-    const result = await ctx.client.kilo.cloud.session.get({ id: sessionId }, { signal: AbortSignal.timeout(TIMEOUT) })
+    const result = await ctx.client.kilo.cloud.session.get(
+      { id: sessionId, directory: input.directory },
+      { signal: AbortSignal.timeout(TIMEOUT) },
+    )
+    if (!input.current()) return
     const data = result.data as CloudSessionData | undefined
-    if (!data) {
-      ctx.postMessage({
-        type: "cloudSessionImportFailed",
-        cloudSessionId: sessionId,
-        error: "Failed to fetch cloud session",
-      })
-      return
-    }
+    if (!data) return fail("Failed to fetch cloud session")
 
     // The export can invert same-millisecond ties; order by time, then id, like the CLI DB.
     const messages = (data.messages ?? [])
@@ -100,16 +103,13 @@ export async function handleRequestCloudSessionData(ctx: CloudSessionContext, se
     ctx.postMessage({
       type: "cloudSessionDataLoaded",
       cloudSessionId: sessionId,
+      requestID,
+      scope: input.scope,
       title: data.info.title ?? "Untitled",
       messages,
     })
   } catch (err) {
-    console.error("[Kilo New] Failed to load cloud session data:", err)
-    ctx.postMessage({
-      type: "cloudSessionImportFailed",
-      cloudSessionId: sessionId,
-      error: err instanceof Error ? err.message : "Failed to load cloud session",
-    })
+    fail(err instanceof Error ? err.message : "Failed to load cloud session")
   }
 }
 

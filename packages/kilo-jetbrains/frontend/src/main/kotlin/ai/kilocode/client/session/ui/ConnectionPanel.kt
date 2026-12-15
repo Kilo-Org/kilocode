@@ -23,21 +23,20 @@ import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.BorderLayout
 import java.awt.Cursor
 import java.awt.Dimension
-import java.awt.Graphics
-import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.ScrollPaneConstants
 
-class ConnectionPanel(
+internal class ConnectionPanel @RequiresEdt constructor(
     parent: Disposable,
     private val controller: SessionController,
+    private val banner: SessionBanner,
 ) : BorderLayoutPanel(), SessionControllerListener, Disposable, SessionEditorStyleTarget {
 
     companion object {
@@ -118,12 +117,12 @@ class ConnectionPanel(
         header.add(retry, BorderLayout.EAST)
         add(header, BorderLayout.NORTH)
         controller.addListener(this, this)
-        hidePanel()
     }
 
+    @RequiresEdt
     override fun onEvent(event: SessionControllerEvent) {
         when (event) {
-            is SessionControllerEvent.ConnectionChanged.Hide -> hidePanel()
+            is SessionControllerEvent.ConnectionChanged.Hide -> banner.pull(this)
 
             is SessionControllerEvent.ConnectionChanged.ShowConnecting -> showConnecting()
 
@@ -211,21 +210,9 @@ class ConnectionPanel(
         refresh()
     }
 
+    @RequiresEdt
     private fun showPanel() {
-        if (!isVisible) {
-            isVisible = true
-            refresh()
-            return
-        }
-        refresh()
-    }
-
-    private fun hidePanel() {
-        if (isVisible) {
-            isVisible = false
-            refresh()
-            return
-        }
+        banner.push(this)
         refresh()
     }
 
@@ -266,24 +253,11 @@ class ConnectionPanel(
         // no-op
     }
 
+    @RequiresEdt
     override fun applyStyle(style: SessionEditorStyle) {
-        background = style.editorScheme.defaultBackground
         scroll.border = detailsBorder()
         revalidate()
         repaint()
-    }
-
-    override fun paintComponent(g: Graphics) {
-        val g2 = g.create() as Graphics2D
-        try {
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.color = background
-            val arc = JBUI.scale(SessionUiStyle.View.BLOCK_ARC)
-            g2.fillRoundRect(0, 0, width, height, arc, arc)
-        } finally {
-            g2.dispose()
-        }
-        super.paintComponent(g)
     }
 
     private fun detailsBorder() = JBUI.Borders.compound(

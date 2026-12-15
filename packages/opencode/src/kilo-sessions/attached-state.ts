@@ -52,13 +52,10 @@ export namespace AttachedState {
      *  is recorded into `lastSentKey` synchronously (the current union
      *  already includes any in-flight pending ids). */
     setPresence(ids: readonly string[]): void
-    /** Awaitable duplicate-safe announcement. No-ops when the id is already
-     *  present in either set. On heartbeat failure rolls back only its own
-     *  pending entry, does NOT touch `lastSentKey`, and re-throws — unless
-     *  presence adopted the id while the heartbeat was in flight, in which
-     *  case presence is authoritative and the attach resolves successfully.
-     *  On success advances `lastSentKey` to the current union. */
-    announce(id: string): Promise<void>
+    /** Remember a new root for the current relay lifecycle before registration. */
+    remember(id: string): void
+    /** Announce a session and, when requested, wait for the relay's acknowledgement. */
+    announce(id: string, opts?: { confirmOwnership: boolean }): Promise<void>
     /**
      * Awaitable session-detach. Removes the id from BOTH the presence and
      * pending sets and awaits a fresh heartbeat whose payload no longer
@@ -70,20 +67,19 @@ export namespace AttachedState {
      * caller is responsible for NOT sending the success response so the
      * CLI can keep the session attached and the process alive.
      *
-     * The id is also added to a suppression tombstone: until presence
-     * itself stops reporting the id, subsequent `setPresence` calls
-     * will NOT re-adopt it (this prevents an immediately-following
-     * presence replacement from instantly re-attaching a session that
-     * the remote just exited). The tombstone is released the moment
-     * `setPresence` receives a set that does not contain the id (i.e.
-     * presence has genuinely dropped it), so a later real reopen
-     * (a fresh announce after a legitimate re-open) is not blocked.
+     * The id is also added to a suppression tombstone: until an explicit
+     * re-attach (`announce`/`remember`) or a lifecycle `reset`, `setPresence`
+     * will NOT re-adopt it and the heartbeat leaves out its descendants.
+     * Presence updates never release it, so a child that is still attached
+     * cannot bring a detached root back.
      */
     detach(id: string): Promise<void>
     /** Current union of presence ∪ pending for the next heartbeat payload. */
     union(): ReadonlySet<string>
     /** True iff the id is in either the presence or pending set. */
     has(id: string): boolean
+    /** True while a detach of the id is in flight or its tombstone is held. */
+    isSuppressed(id: string): boolean
     /** Clear both sets across a connection lifecycle. The next setPresence
      *  call after reset will fire a heartbeat because the baseline key is
      *  empty. Also clears the suppressions. */
@@ -107,11 +103,9 @@ export namespace AttachedState {
     const presence = new Set<string>()
     const pending = new Set<string>()
     // kilocode_change - K1 W1: tombstones for ids that have been remotely
-    // detached but are still being reported by presence. While an id is in
-    // this set, setPresence MUST NOT re-adopt it, so a presence replacement
-    // that still includes a just-exited id cannot instantly re-attach it.
-    // The entry is released the first time presence reports a set that no
-    // longer includes the id (the upstream side has genuinely dropped it).
+    // detached. While an id is in this set, setPresence MUST NOT re-adopt it
+    // and the heartbeat leaves out its descendants. Only an explicit re-attach
+    // or a lifecycle reset releases it.
     const suppressed = new Set<string>()
     // kilocode_change - in-flight dedup. Concurrent announce(id) callers
     // share the same Promise so they observe one consistent outcome and
@@ -149,19 +143,18 @@ export namespace AttachedState {
         .catch((err) => options.log?.warn("attached-state heartbeat failed", { error: String(err) }))
     }
 
+    function remember(id: string) {
+      suppressed.delete(id)
+      pending.add(id)
+    }
+
     return {
+      remember,
       setPresence(ids) {
         const next = new Set(ids)
-        // kilocode_change - K1 W1: suppression tombstone. Any id in `next`
-        // that is currently suppressed (a remote detach is in-flight or
-        // was just completed) MUST be filtered out so presence does not
-        // re-adopt a session the mobile client has just exited. The
-        // tombstone is released once presence reports a set that no
-        // longer includes the id (genuine drop upstream).
-        for (const tombstone of [...suppressed]) {
-          if (!next.has(tombstone)) suppressed.delete(tombstone)
-          else next.delete(tombstone)
-        }
+        // kilocode_change - K1 W1: a remotely detached id stays out of
+        // presence until an explicit re-attach or a lifecycle reset.
+        for (const tombstone of suppressed) next.delete(tombstone)
         presence.clear()
         for (const id of next) presence.add(id)
         // Adopt any pending ids that presence now covers so the relay does
@@ -178,8 +171,7 @@ export namespace AttachedState {
         fireHeartbeat()
       },
 
-      async announce(id) {
-        if (presence.has(id)) return
+      async announce(id, opts) {
         // kilocode_change - join a same-kind in-flight announce so concurrent
         // callers share one heartbeat and one outcome.
         const existing = inflight.get(id)
@@ -196,7 +188,7 @@ export namespace AttachedState {
         const inflightDetach = detachInflight.get(id)
         if (inflightDetach) {
           await inflightDetach.catch(() => undefined)
-          if (presence.has(id)) return
+          if (presence.has(id) && !opts?.confirmOwnership) return
           // A concurrent announce may have started while we awaited; join it.
           const raced = inflight.get(id)
           if (raced) {
@@ -204,9 +196,8 @@ export namespace AttachedState {
             return
           }
         }
-        if (pending.has(id)) {
-          // A previous announce already resolved and is awaiting presence
-          // adoption. No further work to do.
+        if (presence.has(id) || pending.has(id)) {
+          if (opts?.confirmOwnership) await options.heartbeat({ requireSessionId: id })
           return
         }
         // kilocode_change - capture the lifecycle generation so a late
@@ -217,8 +208,7 @@ export namespace AttachedState {
           // kilocode_change - K1 W1: an explicit announce is a deliberate
           // (re)attach that overrides any lingering detach tombstone, so
           // presence can adopt this id again. No-op when not suppressed.
-          suppressed.delete(id)
-          pending.add(id)
+          remember(id)
           try {
             // kilocode_change - forward the announced id so the relay only
             // resolves the attach once a fresh heartbeat whose payload
@@ -231,16 +221,11 @@ export namespace AttachedState {
             // a `pending` entry a fresh post-reset announce for this id just
             // installed. Bail without mutating the new generation's sets (the
             // success path guards the same way before writing lastSentKey).
-            if (myGeneration !== generation) return
-            // Roll back only the entry this call added. If presence adopted
-            // the id while the heartbeat was in flight, presence is the
-            // authoritative owner and the attach succeeded from the
-            // caller's perspective — resolve cleanly and leave the union
-            // alone. Otherwise the id is truly unattached: drop the pending
-            // entry and surface the failure. lastSentKey is never touched
-            // here because the relay never observed the new union and a
-            // concurrent setPresence may have already advanced it.
-            if (presence.has(id)) return
+            if (myGeneration !== generation) {
+              if (opts?.confirmOwnership) throw err
+              return
+            }
+            if (presence.has(id) && !opts?.confirmOwnership) return
             pending.delete(id)
             throw err
           }
@@ -299,10 +284,7 @@ export namespace AttachedState {
           throw new Error(`detach: ${id} is not owned by this CLI`)
         }
         // Tombstone the id BEFORE removing it from the sets. While the id
-        // is in `suppressed`, subsequent setPresence calls that still
-        // report the id (a presence churn race) will NOT re-adopt it. The
-        // tombstone is released the first time presence reports a set that
-        // genuinely no longer contains the id.
+        // is in `suppressed`, setPresence will NOT re-adopt it.
         suppressed.add(id)
         if (wasInPresence) presence.delete(id)
         if (wasInPending) pending.delete(id)
@@ -335,12 +317,8 @@ export namespace AttachedState {
             throw err
           }
           if (myGeneration !== generation) return
-          // The relay no longer has the id. The tombstone is released
-          // by setPresence's suppression logic the first time presence
-          // reports a set that no longer includes the id; we keep it in
-          // place here so the case where presence churn keeps reporting
-          // it for a few cycles (before the upstream side drops it) is
-          // handled coherently.
+          // The relay no longer has the id. The tombstone stays until an
+          // explicit re-attach or a lifecycle reset.
           lastSentKey = keyOf(union())
         })()
         detachInflight.set(id, owned)
@@ -357,6 +335,10 @@ export namespace AttachedState {
 
       has(id) {
         return presence.has(id) || pending.has(id)
+      },
+
+      isSuppressed(id) {
+        return suppressed.has(id)
       },
 
       reset() {

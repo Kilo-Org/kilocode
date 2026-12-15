@@ -2,6 +2,7 @@ import type { APICallError } from "ai"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { isRecord } from "@/util/record"
 import { z } from "zod"
+import { ManagedInferenceError } from "./managed-inference"
 
 export type Frame = {
   type?: unknown
@@ -88,6 +89,7 @@ const AUTH_ERROR =
   "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project."
 
 export function hint(provider: ProviderV2.ID, error: APICallError) {
+  if (error instanceof ManagedInferenceError) return error.message
   if (provider !== ProviderV2.ID.make("google")) return
   if (error.statusCode !== 401) return
   if (error.message !== AUTH_ERROR) return

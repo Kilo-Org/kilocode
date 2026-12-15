@@ -112,17 +112,20 @@ describe("suggestion", () => {
 
         const list = await Suggestion.list()
         await Suggestion.accept({ requestID: list[0]!.id, index: 0 })
+        await expect(ask).resolves.toEqual({ label: "Review", prompt: "/review uncommitted --focus tests" })
 
         expect(track).toHaveBeenCalledTimes(1)
-        expect(track).toHaveBeenCalledWith({
-          sessionId: "ses_test",
-          requestId: list[0]!.id,
-          index: 0,
-          tool: "suggest",
-          command: "review",
-          actionCount: 1,
-        })
-        await expect(ask).resolves.toEqual({ label: "Review", prompt: "/review uncommitted --focus tests" })
+        expect(track).toHaveBeenCalledWith(
+          {
+            sessionId: "ses_test",
+            requestId: list[0]!.id,
+            index: 0,
+            tool: "suggest",
+            command: "review",
+            actionCount: 1,
+          },
+          null,
+        )
       },
     })
   })
@@ -140,63 +143,63 @@ describe("suggestion", () => {
         })
 
         const list = await Suggestion.list()
-
-        expect(track).toHaveBeenCalledTimes(1)
-        expect(track).toHaveBeenCalledWith({
-          sessionId: "ses_test",
-          requestId: list[0]!.id,
-          index: 0,
-          tool: "suggest",
-          command: "review",
-          actionCount: 1,
-        })
-
         await Suggestion.dismiss(list[0]!.id)
         await expect(ask).rejects.toBeInstanceOf(Suggestion.DismissedError)
+
+        expect(track).toHaveBeenCalledTimes(1)
+        expect(track).toHaveBeenCalledWith(
+          {
+            sessionId: "ses_test",
+            requestId: list[0]!.id,
+            index: 0,
+            tool: "suggest",
+            command: "review",
+            actionCount: 1,
+          },
+          null,
+        )
       },
     })
   })
 
-  test("show and accept parse branch review arguments as review", async () => {
+  test("show and accept preserve review metadata and the original telemetry scope", async () => {
     await using tmp = await tmpdir({ git: true })
     await provideTestInstance({
       directory: tmp.path,
       fn: async () => {
         const shown = spyOn(Telemetry, "trackSuggestionShown")
         const accepted = spyOn(Telemetry, "trackSuggestionAccepted")
-        const ask = Suggestion.show({
-          sessionID: "ses_test",
-          text: "Review release?",
-          actions: [
-            { label: "Review", prompt: "/review branch release focus on tests" },
-            { label: "Skip", prompt: "Skip this review." },
-          ],
-        })
+        const permit = { ...Telemetry.neutral, current: () => false }
+        const ask = Suggestion.show(
+          {
+            sessionID: "ses_test",
+            text: "Review release?",
+            actions: [
+              { label: "Review", prompt: "/review branch release focus on tests" },
+              { label: "Skip", prompt: "Skip this review." },
+            ],
+          },
+          permit,
+        )
 
         const list = await Suggestion.list()
-
-        expect(shown).toHaveBeenCalledTimes(1)
-        expect(shown).toHaveBeenCalledWith({
-          sessionId: "ses_test",
-          requestId: list[0]!.id,
-          index: 0,
-          tool: "suggest",
-          command: "review",
-          actionCount: 2,
-        })
-
         await Suggestion.accept({ requestID: list[0]!.id, index: 0 })
+        await expect(ask).resolves.toEqual({ label: "Review", prompt: "/review branch release focus on tests" })
 
-        expect(accepted).toHaveBeenCalledTimes(1)
-        expect(accepted).toHaveBeenCalledWith({
+        const data = {
           sessionId: "ses_test",
           requestId: list[0]!.id,
           index: 0,
           tool: "suggest",
           command: "review",
           actionCount: 2,
-        })
-        await expect(ask).resolves.toEqual({ label: "Review", prompt: "/review branch release focus on tests" })
+        }
+        expect(shown).toHaveBeenCalledTimes(1)
+        expect(shown).toHaveBeenCalledWith(data, permit)
+        expect(shown.mock.calls.at(0)?.at(1)).toBe(permit)
+        expect(accepted).toHaveBeenCalledTimes(1)
+        expect(accepted).toHaveBeenCalledWith(data, permit)
+        expect(accepted.mock.calls.at(0)?.at(1)).toBe(permit)
       },
     })
   })

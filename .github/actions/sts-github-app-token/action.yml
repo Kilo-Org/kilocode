@@ -1,0 +1,33 @@
+# kilocode_change - new file
+# Mints a short-lived GitHub App installation token from Kilo STS (POST /v1/ci/github-app-token).
+name: "STS GitHub App token"
+description: "Mint a scoped GitHub App installation token from Kilo STS with the GitHub OIDC token and set it as a masked step output"
+inputs:
+  repositories:
+    description: "Newline- or comma-separated owner/name repositories to request (must be a subset of the policy github-app-token grant)"
+    required: true
+  permissions:
+    description: "Newline-separated name: level pairs (for example contents: write, pull_requests: write) to request (must be a subset of the policy github-app-token grant)"
+    required: true
+  sts-url:
+    description: "STS origin, https://sts.kiloapps.io or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
+    required: false
+    default: "https://sts.kiloapps.io"
+outputs:
+  token:
+    description: "Short-lived GitHub App installation token (masked in the job log)"
+    value: ${{ steps.mint.outputs.token }}
+  expires-at:
+    description: "ISO-8601 expiry timestamp returned by GitHub"
+    value: ${{ steps.mint.outputs.expires-at }}
+runs:
+  using: "composite"
+  steps:
+    - name: Mint GitHub App token from STS
+      id: mint
+      shell: bash
+      env:
+        INPUT_REPOSITORIES: ${{ inputs.repositories }}
+        INPUT_PERMISSIONS: ${{ inputs.permissions }}
+        INPUT_STS_URL: ${{ inputs['sts-url'] }}
+      run: bash "$GITHUB_ACTION_PATH/sts-github-app-token.sh"

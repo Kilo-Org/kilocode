@@ -1,5 +1,5 @@
 import * as vscode from "vscode"
-import { ServerManager } from "./server-manager"
+import { ServerManager, type ServerInstance } from "./server-manager"
 import { createKiloClient, type EventSessionTurnClose, type KiloClient } from "@kilocode/sdk/v2/client"
 import { SdkSSEAdapter, type SSEPayload } from "./sdk-sse-adapter"
 import type { ServerConfig } from "./types"
@@ -15,7 +15,7 @@ type SSEEventFilter = (event: SSEPayload, directory?: string) => boolean
 type NotificationDismissListener = (notificationId: string) => void
 type SessionAcknowledgedListener = (sessionID: string, eventID: string) => void
 type LanguageChangeListener = (locale: string) => void
-type ProfileChangeListener = (data: unknown) => void
+type ProfileChangeListener = (msg: unknown) => void
 type FavoritesChangeListener = (favorites: Array<{ providerID: string; modelID: string }>) => void
 type ModelSelectorExpandedListener = (value: boolean) => void
 type ClearPendingPromptsListener = () => void
@@ -107,6 +107,7 @@ export class KiloConnectionService {
   private readonly completions = new Map<string, { id: string; event?: EventSessionTurnClose }>()
   private readonly languageChangeListeners: Set<LanguageChangeListener> = new Set()
   private readonly profileChangeListeners: Set<ProfileChangeListener> = new Set()
+  private readonly enrollmentChangeListeners = new Set<() => void>()
   private readonly favoritesChangeListeners: Set<FavoritesChangeListener> = new Set()
   private readonly modelSelectorExpandedListeners: Set<ModelSelectorExpandedListener> = new Set()
   private readonly clearPendingPromptsListeners: Set<ClearPendingPromptsListener> = new Set()
@@ -243,6 +244,11 @@ export class KiloConnectionService {
    */
   getServerInfo(): { port: number } | null {
     return this.info
+  }
+
+  /** The live CLI process identity, so state owned by an enrollment survives an SDK client replacement. */
+  getServerInstance(): ServerInstance | null {
+    return this.serverManager.getInstance()
   }
 
   /**
@@ -596,12 +602,23 @@ export class KiloConnectionService {
   }
 
   /**
-   * Broadcast a profile change event to all subscribed KiloProvider instances.
+   * Broadcast a profile message (`profileData` or `profileStatus`) to all subscribed KiloProvider instances.
    */
-  notifyProfileChanged(data: unknown): void {
+  notifyProfileChanged(msg: unknown): void {
     for (const listener of this.profileChangeListeners) {
-      listener(data)
+      listener(msg)
     }
+  }
+
+  onEnrollmentChanged(listener: () => void): () => void {
+    this.enrollmentChangeListeners.add(listener)
+    return () => {
+      this.enrollmentChangeListeners.delete(listener)
+    }
+  }
+
+  notifyEnrollmentChanged(): void {
+    for (const listener of this.enrollmentChangeListeners) listener()
   }
 
   /**

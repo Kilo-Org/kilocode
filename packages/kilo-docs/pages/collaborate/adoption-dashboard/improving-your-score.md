@@ -23,18 +23,18 @@ npm install -g @kilocode/cli
 
 Teams that use both IDE and CLI surfaces tend to show higher daily engagement because AI is available wherever they're working.
 
-### Start with Autocomplete
+### Start with Small Tasks
 
-Autocomplete is low-friction by design. It doesn't require explicit prompting—it just works in the background.
+Small, well-scoped agent tasks are low-friction ways to build the habit. They don't require long prompts or large changes.
 
-**Action:** Encourage your team to lean on autocomplete for:
+**Action:** Encourage your team to start with:
 
 - Boilerplate code
 - Repetitive patterns
-- Common syntax
 - Test scaffolding
+- Commit messages
 
-Building muscle memory with autocomplete leads to consistent daily usage without requiring behavior change.
+Building the habit with small tasks leads to consistent daily usage without requiring a big change in behavior.
 
 ### Tie AI to Existing Routines
 
@@ -141,7 +141,7 @@ Other ways to spread usage:
 | Pattern | Why It Works |
 |---|---|
 | **Pair AI with existing tools** | Developers don't have to learn new workflows |
-| **Start with quick wins** | Autocomplete and commit messages build confidence |
+| **Start with quick wins** | Commit messages and small agent tasks build confidence |
 | **Champion-led adoption** | Enthusiastic team members model effective usage |
 | **Weekly check-ins on AI usage** | Keeps AI top-of-mind without being prescriptive |
 | **Celebrate retained code** | Recognize when AI contributions ship to production |
@@ -164,8 +164,8 @@ Other ways to spread usage:
 
 1. Ensure all team members have access and are logged in
 2. Run a 30-minute "Getting Started" session
-3. Ask everyone to try autocomplete for one week
-4. Check back on completion rates
+3. Ask everyone to try the coding agent for one week
+4. Check back on your Frequency score
 
 ### If You're at 21–50 (Early Adoption)
 

@@ -151,10 +151,29 @@ object KiloCliDataParser {
         val obj = tryParseObject(data) ?: return null
 
         // SSE data is a GlobalEvent: { directory, payload: { type, properties } }
-        val payload = obj["payload"]?.jsonObject ?: obj
-        val props = payload["properties"]?.jsonObject ?: return null
+        val payload = if ("payload" in obj) obj["payload"] as? JsonObject ?: return null else obj
+        val props = payload["properties"] as? JsonObject ?: return null
 
         return when (type) {
+            "cloud.message.failed", "cloud.message.completed" -> {
+                val sid = (props["sessionID"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val mid = (props["messageId"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                val status = (props["status"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                    ?: return null
+                val delivery = (props["delivery"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                    ?: return null
+                val accepted = (props["accepted"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+                    ?: return null
+                if (delivery !in setOf("queued", "sent")) return null
+                if (type == "cloud.message.completed") {
+                    if (status != "completed" || delivery != "sent" || !accepted) return null
+                }
+                if (type == "cloud.message.failed" && status !in setOf("failed", "interrupted")) return null
+                ChatEventDto.MessageTerminal(sid, mid, status, delivery, accepted)
+            }
+
             "message.updated" -> {
                 val sid = props.str("sessionID") ?: return null
                 val info = props["info"]?.jsonObject ?: return null
@@ -498,7 +517,7 @@ object KiloCliDataParser {
         return arr.mapNotNull { elem ->
             val obj = elem.jsonObject
             val info = obj["info"]?.jsonObject ?: return@mapNotNull null
-            val msg = parseMessage(info)
+            val msg = parseMessage(info, history = true)
             val parts = obj["parts"]?.jsonArray ?: JsonArray(emptyList())
             MessageWithPartsDto(
                 info = msg,
@@ -613,6 +632,18 @@ object KiloCliDataParser {
         val disabled = obj["disabled_providers"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         val enabled = obj["enabled_providers"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
         return cfg to (disabled to enabled)
+    }
+
+    /**
+     * Extracts the raw project-scope config object from a GET /config/overlay response.
+     *
+     * The overlay reports what each config file itself contains, whereas the resolved
+     * `/config` body repeats values inherited from the global file, so only this raw
+     * object can tell a workspace-scoped setting from a global one.
+     */
+    fun parseConfigOverlayProject(raw: String): String? {
+        val project = tryParseObject(raw)?.get("project").obj() ?: return null
+        return json.encodeToString(JsonObject.serializer(), project)
     }
 
     /**
@@ -1020,6 +1051,10 @@ object KiloCliDataParser {
         }
         fields += "\"text\":${escape(part.text.orEmpty())}"
         if (part.synthetic == true) fields += "\"synthetic\":true"
+        val injected = part.injectedTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (injected != null) {
+            fields += "\"metadata\":{\"kilo\":{\"injected\":{\"title\":${escape(injected)}}}}"
+        }
         return "{${fields.joinToString(",")}}"
     }
 
@@ -1046,6 +1081,7 @@ object KiloCliDataParser {
             "\"command\":${escape(command)}",
             "\"arguments\":${escape(args)}",
         )
+        prompt.messageID?.let { fields += "\"messageID\":${escape(it)}" }
         prompt.agent?.let { fields += "\"agent\":${escape(it)}" }
         prompt.variant?.let { fields += "\"variant\":${escape(it)}" }
         val pid = prompt.providerID
@@ -1198,7 +1234,12 @@ object KiloCliDataParser {
         return json.encodeToString(JsonObject.serializer(), obj)
     }
 
-    fun buildProviderOAuthJson(method: String, inputs: Map<String, String> = emptyMap(), code: String? = null): String {
+    fun buildProviderOAuthJson(
+        method: String,
+        inputs: Map<String, String> = emptyMap(),
+        code: String? = null,
+        attemptID: String? = null,
+    ): String {
         val obj = buildJsonObject {
             val index = method.toLongOrNull()
             if (index != null) {
@@ -1208,6 +1249,7 @@ object KiloCliDataParser {
             }
             if (inputs.isNotEmpty()) put("inputs", buildJsonObject { inputs.forEach { (k, v) -> put(k, v) } })
             if (code != null) put("code", code)
+            if (attemptID != null) put("attemptID", attemptID)
         }
         return json.encodeToString(JsonObject.serializer(), obj)
     }
@@ -1288,6 +1330,9 @@ object KiloCliDataParser {
         return json.encodeToString(JsonObject.serializer(), root)
     }
 
+    /** The managed CLI attempt id, present only when the CLI runs the UTS opt-in. */
+    fun parseOAuthAttempt(raw: String): String? = tryParseObject(raw)?.str("attemptID")
+
     fun parseOAuthReady(raw: String): Triple<String?, String, String?> {
         val obj = tryParseObject(raw) ?: return Triple(null, "auto", null)
         return Triple(obj.str("url"), obj.str("method") ?: "auto", obj.str("instructions"))
@@ -1305,24 +1350,32 @@ object KiloCliDataParser {
     // Internal — message/part/session parsing
     // ================================================================
 
-    internal fun parseMessage(obj: JsonObject): MessageDto {
+    internal fun parseMessage(obj: JsonObject, history: Boolean = false): MessageDto {
         val time = obj["time"]?.jsonObject
         val tokens = obj["tokens"]?.jsonObject
         val error = obj["error"]?.jsonObject
         val raw = obj["summary"].obj()?.get("diffs")
         val summary = if (raw == null) null else MessageSummaryDto(parseDiffs(raw))
+        val role = obj.str("role") ?: "unknown"
+        fun JsonObject.hasId(key: String): Boolean =
+            (this[key] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true
+
+        // An old user message can be updated by SSE after the user has picked a new model.
+        val model = (obj["model"] as? JsonObject)
+            ?.takeIf { history && role == "user" && it.hasId("providerID") && it.hasId("modelID") }
+            ?: obj
 
         return MessageDto(
             id = obj.str("id") ?: "",
             sessionID = obj.str("sessionID") ?: "",
-            role = obj.str("role") ?: "unknown",
+            role = role,
             time = MessageTimeDto(
                 created = time?.num("created") ?: 0.0,
                 completed = time?.num("completed"),
             ),
             agent = obj.str("agent"),
-            providerID = obj.str("providerID"),
-            modelID = obj.str("modelID"),
+            providerID = model.str("providerID"),
+            modelID = model.str("modelID"),
             parentID = obj.str("parentID"),
             cost = obj.num("cost"),
             tokens = tokens?.let(::parseTokens),
@@ -1375,6 +1428,7 @@ object KiloCliDataParser {
             filename = obj.str("filename"),
             synthetic = obj.flagOrNull("synthetic"),
             source = parseSource(obj["source"]),
+            injectedTitle = injectedTitle(topMeta),
             tool = obj.str("tool"),
             callID = obj.str("callID"),
             state = state?.str("status"),
@@ -1482,8 +1536,8 @@ object KiloCliDataParser {
         )
     }
 
-    private fun parseTokens(obj: JsonObject): TokensDto {
-        val cache = obj["cache"]?.jsonObject
+    internal fun parseTokens(obj: JsonObject): TokensDto {
+        val cache = obj["cache"].obj()
         return TokensDto(
             input = obj.long("input") ?: 0,
             output = obj.long("output") ?: 0,
@@ -2129,6 +2183,11 @@ private fun JsonObject?.map(key: String): Map<String, String> {
         val text = value.scalar() ?: return@mapNotNull null
         name to text
     }.toMap()
+}
+
+private fun injectedTitle(meta: JsonObject?): String? {
+    val injected = meta?.get("kilo")?.obj()?.get("injected")?.obj() ?: return null
+    return injected.str("title")?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
 }
 
 private fun JsonObject?.time(key: String): PartTimeDto? {

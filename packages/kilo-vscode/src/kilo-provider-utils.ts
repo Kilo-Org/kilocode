@@ -1,4 +1,4 @@
-import type { Session, Agent, Event, ProviderListResponse } from "@kilocode/sdk/v2/client"
+import type { Session, Agent, Event, PermissionRequest, ProviderListResponse } from "@kilocode/sdk/v2/client"
 import type { SyncPayload } from "./services/cli-backend/sdk-sse-adapter"
 import { prettifyError } from "zod/v4"
 import type { CloudSessionMessage, IndexingStatus } from "./services/cli-backend/types"
@@ -24,6 +24,23 @@ type SyncEventSessionDeleted = Extract<SyncPayload, { name: "session.deleted.1" 
 
 /** A single provider entry as returned by the /provider list endpoint. */
 export type ProviderInfo = ProviderListResponse["all"][number]
+
+export function mapPermission(req: PermissionRequest) {
+  return {
+    type: "permissionRequest" as const,
+    permission: {
+      id: req.id,
+      sessionID: req.sessionID,
+      toolName: req.permission,
+      patterns: req.patterns ?? [],
+      always: req.always ?? [],
+      args: req.metadata,
+      message: `Permission required: ${req.permission}`,
+      tool: req.tool,
+      ...(req.managed ? { managed: req.managed } : {}),
+    },
+  }
+}
 
 /**
  * Extract a human-readable error message from an unknown error value.
@@ -697,19 +714,7 @@ export function mapSSEEventToWebviewMessage(event: StreamEvent, sessionID: strin
         ...(event.properties.parentID ? { parentID: event.properties.parentID } : {}),
       }
     case "permission.asked":
-      return {
-        type: "permissionRequest",
-        permission: {
-          id: event.properties.id,
-          sessionID: event.properties.sessionID,
-          toolName: event.properties.permission,
-          patterns: event.properties.patterns ?? [],
-          always: event.properties.always ?? [],
-          args: event.properties.metadata,
-          message: `Permission required: ${event.properties.permission}`,
-          tool: event.properties.tool,
-        },
-      }
+      return mapPermission(event.properties)
     case "permission.replied":
       return {
         type: "permissionResolved",

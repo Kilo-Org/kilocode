@@ -431,14 +431,14 @@
   }
 }
 
-/* Input overlay (highlight + ghost text) */
-.prompt-input-ghost-wrapper {
+/* Input overlay (highlight) */
+.prompt-input-overlay-wrapper {
   position: relative;
   flex: 1;
   min-width: 0;
 }
 
-.prompt-input-ghost-wrapper .prompt-input {
+.prompt-input-overlay-wrapper .prompt-input {
   display: block;
   position: relative;
   z-index: 1;
@@ -518,11 +518,6 @@
   box-shadow: 0 0 0 0.5px
     color-mix(in srgb, var(--vscode-textPreformat-foreground, var(--vscode-foreground)) 45%, transparent);
   text-decoration: underline;
-}
-
-.prompt-input-ghost-text {
-  color: var(--vscode-editorGhostText-foreground, rgba(255, 255, 255, 0.35));
-  display: inline-flex;
 }
 
 .prompt-input-hint {

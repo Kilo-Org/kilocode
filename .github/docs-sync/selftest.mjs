@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 import { sleepSync } from "./lib.mjs"
 import { mergeOrFallback, DEFAULT_BRANCH } from "./prepare-branch.mjs"
 import { isSurfaceBranch, surfaceNameFromBranch } from "./surfaces.mjs"
-import { applyCap, pickWatermark } from "./watermark.mjs"
+import { applyCap, findWatermark, pickWatermark } from "./watermark.mjs"
 import {
   computeUncovered,
   computeProcessedThrough,
@@ -27,9 +27,11 @@ import {
   nonContentFiles,
   resolveLearnedThrough,
   patchProcessedThrough,
+  patchLearnedThrough,
   renderBody,
   extractSectionRows,
   surfaceBranch,
+  clean,
 } from "./upsert-pr.mjs"
 import {
   revertTitleKind,
@@ -42,7 +44,6 @@ import {
   parseLearnings,
   renderLearnings,
   parseLearnedThrough,
-  patchMarkerIntoBody,
   parseDelta,
   validateDelta,
   applyDelta,
@@ -80,6 +81,25 @@ function writeExecutable(filePath, body) {
   fs.writeFileSync(filePath, body, { mode: 0o755 })
 }
 
+// Every `kilo run` mints a gateway key through this stub. runKilo calls the
+// real mint script with the step's GitHub OIDC request, which a selftest does
+// not have; the stub keeps the per-invocation call path intact. It lives
+// outside `temps`, because cleanup() runs after every case.
+const mintDir = fs.mkdtempSync(path.join(os.tmpdir(), "docs-sync-mint-"))
+const mintStub = path.join(mintDir, "mint.sh")
+process.on("exit", () => {
+  try {
+    fs.rmSync(mintDir, { recursive: true, force: true })
+  } catch {
+    // best-effort
+  }
+})
+writeExecutable(
+  mintStub,
+  '#!/usr/bin/env bash\nset -euo pipefail\nprintf "token=fixture-gateway-token\\n" >> "$GITHUB_OUTPUT"\n',
+)
+process.env.KILO_MINT_SCRIPT = mintStub
+
 function makeStubKiloDir({ mode, callLog, stderrText = "event stream disconnected" }) {
   const dir = mktemp("docs-sync-kilo-")
   const kiloPath = path.join(dir, "kilo")
@@ -91,7 +111,7 @@ const mode = ${JSON.stringify(mode)};
 const callLog = ${JSON.stringify(callLog ?? "")};
 const stderrText = ${JSON.stringify(stderrText)};
 if (callLog) {
-  fs.appendFileSync(callLog, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }) + "\\n");
+  fs.appendFileSync(callLog, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), policy: process.env.KILO_CONFIG_CONTENT ?? null }) + "\\n");
 }
 if (mode === "stderr-exit0") {
   process.stderr.write(stderrText + "\\n");
@@ -475,16 +495,19 @@ function kiloStderrLogName(label) {
 }
 
 function case2b_autoFlag() {
-  console.log("case 2b: AC4a (--auto on every docs-sync kilo run)")
+  console.log("case 2b: AC4a (agent scope from the committed policy, never --auto)")
 
   // (i) region-scoped static check on triage.mjs / edit.mjs argv arrays
   for (const name of ["triage.mjs", "edit.mjs"]) {
     const src = fs.readFileSync(path.join(HERE, name), "utf8")
     const slice = extractArgsArraySlice(src)
-    assert.ok(slice.includes('"--auto"'), `${name} args array must contain "--auto"; got:\n${slice}`)
+    assert.ok(!slice.includes('"--auto"'), `${name} args array must not contain "--auto"; got:\n${slice}`)
+    assert.match(src, /mode: MODE\.(docsWrite|toolsDenied)/, `${name} must pass a policy mode to runKilo`)
   }
 
-  // (ii) Fix verify failures step: join the run: | block and require --auto on kilo run
+  // (ii) Fix verify failures step: no --auto, and the policy comes from the
+  // committed file. The rebuild lives in its own step now, so the guard check
+  // covers only the agent's pipeline.
   {
     const yml = fs.readFileSync(path.join(HERE, "..", "workflows", "docs-sync.yml"), "utf8")
     const stepIdx = yml.indexOf("Fix verify failures")
@@ -513,29 +536,24 @@ function case2b_autoFlag() {
       .replace(/\s+/g, " ")
     assert.match(joined, /kilo run\b/, `expected kilo run in Fix verify block:\n${joined}`)
     const kiloCmd = joined.match(/kilo run\b[^|]*/)?.[0] ?? ""
-    assert.ok(
-      /\s--auto\b/.test(kiloCmd) || /kilo run\s+--auto\b/.test(kiloCmd),
-      `Fix verify kilo run must contain --auto; got: ${kiloCmd}`,
-    )
+    assert.ok(!/\s--auto\b/.test(kiloCmd), `Fix verify kilo run must not contain --auto; got: ${kiloCmd}`)
+    assert.match(joined, /agent-policy\.mjs docs-write/, "Fix verify must export the docs-write policy")
 
     // The step runs under `set -o pipefail` + the default `bash -e`, so an
-    // unguarded kilo pipeline aborts the block before verify2.log is written
-    // once the CLI exits nonzero on a mid-stream error. The rebuild must decide
-    // this step's outcome, not the agent's exit code.
-    // Window is the end of the kilo pipeline → the rebuild, so a comment
-    // elsewhere in the block cannot satisfy the guard assertion.
+    // unguarded kilo pipeline aborts the block once the CLI exits nonzero on a
+    // mid-stream error. The agent's exit code must not decide the job.
     const teeIdx = joined.indexOf("tee -a docs-sync-out/edit-log.txt")
     assert.ok(teeIdx >= 0, `expected the kilo pipeline to tee edit-log.txt:\n${joined}`)
-    const kiloPipeline = joined.slice(teeIdx, joined.indexOf("bun run", teeIdx))
+    const kiloPipeline = joined.slice(teeIdx)
     assert.match(
       kiloPipeline,
       /\|\|\s*(echo|true)\b/,
-      `Fix verify kilo pipeline must be guarded (|| echo/true) so bash -e cannot skip the rebuild; got: ${kiloPipeline}`,
+      `Fix verify kilo pipeline must be guarded (|| echo/true) so bash -e cannot abort; got: ${kiloPipeline}`,
     )
-    assert.match(joined, /verify2\.log/, "Fix verify block must still write verify2.log")
   }
 
-  // (iii) authoritative: real stub invocations with callLog — every argv has --auto
+  // (iii) authoritative: real stub invocations with callLog — every argv is
+  // --auto-free and carries the docs-write policy the CLI enforces.
   {
     const prs = [1, 2, 3, 4, 5].map((n) => samplePr(n))
     const worthy = prs
@@ -568,11 +586,18 @@ function case2b_autoFlag() {
     const lines = fs.readFileSync(callLog, "utf8").trim().split("\n").filter(Boolean)
     assert.ok(lines.length > 0, "callCount > 0 required (vacuous empty log forbidden)")
     for (const line of lines) {
-      const { argv } = JSON.parse(line)
+      const { argv, policy } = JSON.parse(line)
       assert.ok(
-        Array.isArray(argv) && argv.includes("--auto"),
-        `every kilo argv must include --auto; got ${JSON.stringify(argv)}`,
+        Array.isArray(argv) && !argv.includes("--auto"),
+        `every kilo argv must omit --auto; got ${JSON.stringify(argv)}`,
       )
+      assert.ok(typeof policy === "string" && policy.length > 0, "every kilo invocation must carry KILO_CONFIG_CONTENT")
+      const permission = JSON.parse(policy).permission
+      assert.equal(permission.edit["*"], "deny", "the edit policy must deny writes by default")
+      assert.equal(permission.edit["packages/kilo-docs/pages/*.md"], "allow", "the edit policy must allow the docs pages")
+      assert.equal(permission.edit["packages/kilo-docs/lib/nav/*"], "allow", "the edit policy must allow the docs navigation")
+      assert.equal(permission.read, "allow", "the edit policy must allow read, which the CLI uses for a -f attachment")
+      assert.equal(permission.bash["git *"], "deny", "the edit policy must deny git")
     }
   }
 }
@@ -1136,6 +1161,30 @@ function case4_routing() {
     })
     assert.ok(!forgedRows.skippedRows[0].includes("<!--"), "clean() must strip <!-- from reasons")
     assert.ok(!forgedRows.skippedRows[0].includes("-->"), "clean() must strip --> from reasons")
+    // One pass over `<!<!----` leaves a new `<!--`; clean() repeats until stable.
+    assert.equal(clean("<!<!----"), "", "clean() must not leave a marker that one pass rebuilds")
+    const nested = clean("a <!<!-- docs-sync:x -->--> b")
+    assert.ok(!nested.includes("<!--") && !nested.includes("-->"), `nested markers must not survive; got ${nested}`)
+    const multiline = routeRows({
+      summary: [{ pr: 10, url: "https://github.com/Kilo-Org/cloud/pull/10", action: "added\n| forged | row |" }],
+      triage: [],
+      uncovered: [],
+    })
+    assert.ok(!multiline.changesRows[0].includes("\n"), "a change row must stay on one line")
+    // A lone carriage return also splits a markdown table row.
+    const lineBreaks = /[\r\n]/
+    const lonelyCr = routeRows({
+      summary: [
+        { pr: 11, url: "https://github.com/Kilo-Org/cloud/pull/11", action: "added\r| forged | row |" },
+        { pr: 12, url: "https://github.com/Kilo-Org/cloud/pull/12", action: "skipped", reason: "no docs\r| forged | row |" },
+      ],
+      triage: [],
+      uncovered: [{ url: "https://github.com/Kilo-Org/cloud/pull/13", reason: "pending\r| forged | row |" }],
+    })
+    for (const row of [...lonelyCr.changesRows, ...lonelyCr.skippedRows, ...lonelyCr.pendingRows]) {
+      assert.ok(!lineBreaks.test(row), `a lone \\r must not split a row; got ${JSON.stringify(row)}`)
+    }
+    assert.equal(lonelyCr.changesRows.length + lonelyCr.skippedRows.length + lonelyCr.pendingRows.length, 3)
     const forgedBody = renderBody({
       date: "2026-07-27",
       since: "s",
@@ -1886,6 +1935,7 @@ function case10_learnings() {
   }
 
   const githubBotEmail = "41898282+github-actions[bot]@users.noreply.github.com"
+  const kiloMaintainerBotEmail = "kilo-maintainer[bot]@users.noreply.github.com"
   const kiloconnectBotEmail = "240665456+kiloconnect[bot]@users.noreply.github.com"
 
   // 10a — three commit classes
@@ -1911,6 +1961,12 @@ function case10_learnings() {
     fs.writeFileSync(path.join(dir, "packages", "kilo-docs", "pages", "y.md"), "# y\n")
     gitIn(dir, ["add", "packages/kilo-docs/pages/y.md"])
     gitIn(dir, ["commit", "-m", "docs: add y page"])
+    // 2b. kilo-maintainer[bot] commit, the identity the docs branches carry once
+    // the publish job pushes with its installation token
+    gitIn(dir, ["config", "user.email", kiloMaintainerBotEmail])
+    fs.writeFileSync(path.join(dir, "packages", "kilo-docs", "pages", "y2.md"), "# y2\n")
+    gitIn(dir, ["add", "packages/kilo-docs/pages/y2.md"])
+    gitIn(dir, ["commit", "-m", "docs: add y2 page"])
     // 3. Merge commit (non-merge filter)
     gitIn(dir, ["config", "user.email", "someone@example.com"])
     gitIn(dir, ["checkout", "-b", "tmp-merge"])
@@ -1952,8 +2008,9 @@ function case10_learnings() {
     })
 
     // Assert: input file written, exactly one correction — kiloconnect only.
-    // github-actions[bot] commit excluded (criterion 5), merge commit excluded
-    // via --no-merges, main-reachable commit excluded by origin/main range (criterion 6).
+    // github-actions[bot] and kilo-maintainer[bot] commits excluded (criterion 5),
+    // merge commit excluded via --no-merges, main-reachable commit excluded by
+    // origin/main range (criterion 6).
     const inputFile = path.join(dir, "docs-sync-out", "learnings-input.json")
     assert.ok(fs.existsSync(inputFile), `expected ${inputFile}`)
     const input = JSON.parse(fs.readFileSync(inputFile, "utf8"))
@@ -2095,7 +2152,8 @@ function case10_learnings() {
     const cwd = setupLearnRepo(dir)
     const body = `<!-- docs-sync: learned-through commit=${tip} comment=${tipDate} -->`
     const fixturePath = writeFixture(cwd, {
-      pr: { number: 1, head: { ref: "docs/auto-sync" }, body, user: { login: "github-actions[bot]" } },
+      // The app identity: from the token switch on, the surface PRs carry it.
+      pr: { number: 1, head: { ref: "docs/auto-sync" }, body, user: { login: "kilo-maintainer[bot]" } },
       comments: [],
     })
 
@@ -2746,11 +2804,11 @@ Just prose, not a rule line.
     })
     assert.equal(fs.readFileSync(learningsPath, "utf8"), before, "LEARNINGS.md must be byte-unchanged after apply")
 
-    // patchMarkerIntoBody: existing marker → replaced in place
+    // patchLearnedThrough (the publish job's marker PATCH): existing marker → replaced in place
     {
       const oldBody = "some text\n<!-- docs-sync: learned-through commit=old comment=old -->\nmore text\n"
       const newLine = "<!-- docs-sync: learned-through commit=abc comment=2026-01-01 -->"
-      const patched = patchMarkerIntoBody(oldBody, newLine)
+      const patched = patchLearnedThrough(oldBody, newLine)
       assert.ok(patched.includes(newLine), "new marker must be in body")
       assert.ok(!patched.includes("commit=old"), "old marker must be gone")
       assert.equal(
@@ -2760,11 +2818,11 @@ Just prose, not a rule line.
       )
     }
 
-    // patchMarkerIntoBody: no marker → appended
+    // patchLearnedThrough: no marker → appended
     {
       const oldBody = "no marker here\n"
       const newLine = "<!-- docs-sync: learned-through commit=abc comment=2026-01-01 -->"
-      const patched = patchMarkerIntoBody(oldBody, newLine)
+      const patched = patchLearnedThrough(oldBody, newLine)
       assert.ok(patched.includes(newLine))
     }
   }
@@ -3219,11 +3277,11 @@ Just prose, not a rule line.
     assert.ok(!fs.existsSync(editPath), "an empty learnings file must remove learnings-edit.md")
   }
 
-  // 10t — the direct marker PATCH must not overwrite a concurrent body edit
-  // The body read at step 1 predates the extraction call, so learn.mjs must re-read
-  // the body immediately before the PATCH.
+  // 10t — the handed-over marker PATCH must not overwrite a concurrent body edit
+  // learn.mjs makes no GitHub write: it hands the marker over, and the publish
+  // job (upsert-pr.mjs) re-reads each body immediately before its PATCH.
   {
-    console.log("  10t — marker PATCH preserves a concurrent body edit")
+    console.log("  10t — learn hands the marker over; the publish PATCH preserves a concurrent body edit")
     const dir = mktemp("docs-sync-learn-t-")
     initRepoWithIdentity(dir)
     fs.writeFileSync(path.join(dir, "base.txt"), "base\n")
@@ -3232,7 +3290,7 @@ Just prose, not a rule line.
     gitIn(dir, ["checkout", "-b", "docs/auto-sync/cli"])
 
     // github-actions[bot] authored the only branch commit, so there is no candidate
-    // correction and no model call. The run goes straight to the direct marker PATCH.
+    // correction and no model call. The run goes straight to the marker handoff.
     const learningsPath = path.join(dir, "packages", "kilo-docs", "LEARNINGS.md")
     fs.mkdirSync(path.dirname(learningsPath), { recursive: true })
     fs.writeFileSync(learningsPath, renderLearnings([]))
@@ -3268,7 +3326,9 @@ const server = http.createServer((req, res) => {
       return json(res, {
         number: 1,
         body,
-        head: { ref: "docs/auto-sync/cli" },
+        state: "open",
+        head: { ref: "docs/auto-sync/cli", repo: { full_name: "acme/repo" } },
+        labels: [{ name: "auto-docs" }],
         user: { login: "github-actions[bot]" },
       })
     }
@@ -3314,8 +3374,32 @@ server.listen(0, "127.0.0.1", () => fs.writeFileSync(process.env.PORT_FILE, Stri
         },
       })
       assert.equal(result.status, 0, `learn.mjs must succeed against the stub API: ${result.output}`)
+      assert.ok(!fs.existsSync(patchFile), "learn.mjs must not PATCH: its token is read-only")
 
-      assert.ok(fs.existsSync(patchFile), "the run must PATCH the pull request body")
+      const outputs = fs.readFileSync(path.join(dir, "gh-output-t"), "utf8")
+      const marker = outputs.match(/^marker_patch=(.*)$/m)?.[1] ?? ""
+      assert.ok(marker.includes(tip), `learn.mjs must hand over a marker with the new tip; got ${outputs}`)
+      const markerPrs = outputs.match(/^marker_prs=(.*)$/m)?.[1] ?? ""
+      assert.equal(markerPrs, "1", "learn.mjs must hand over the PR numbers it read")
+
+      const publish = runNodeScript(UPSERT_SCRIPT, {
+        cwd,
+        env: {
+          GITHUB_REPOSITORY: "acme/repo",
+          GH_TOKEN: "stub-token",
+          DOCS_SYNC_API_BASE: `http://127.0.0.1:${port}`,
+          PROCESSED_THROUGH: "2026-09-01T00:00:00.000Z",
+          SINCE: "2026-08-01T00:00:00.000Z",
+          HAS_EDITS: "false",
+          MARKER_PATCH: marker,
+          MARKER_PRS: markerPrs,
+          GITHUB_OUTPUT: path.join(dir, "gh-output-t-publish"),
+          GITHUB_STEP_SUMMARY: path.join(dir, "gh-summary-t-publish"),
+        },
+      })
+      assert.equal(publish.status, 0, `upsert-pr.mjs must succeed against the stub API: ${publish.output}`)
+
+      assert.ok(fs.existsSync(patchFile), "the publish run must PATCH the pull request body")
       const patchedBody = JSON.parse(fs.readFileSync(patchFile, "utf8")).body
       assert.ok(patchedBody.includes(humanEdit), "the concurrent body edit must survive the marker PATCH")
       assert.ok(patchedBody.includes(tip), "the PATCH must carry the new tip SHA")
@@ -3501,7 +3585,15 @@ const server = http.createServer((req, res) => {
     if (req.method === "GET" && pullMatch) {
       const n = Number(pullMatch[1])
       const pr = (config.openPrs || []).find((p) => p.number === n) || {}
-      return send(res, 200, { number: n, head: { ref: pr.head || "" }, body: pr.body || "", html_url: "https://example.test/pull/" + n })
+      const repoName = (config.forkPrs || []).includes(n) ? "fork/repo" : "acme/repo"
+      return send(res, 200, {
+        number: n,
+        state: "open",
+        head: { ref: pr.head || "", repo: { full_name: repoName } },
+        labels: [{ name: "auto-docs" }],
+        body: pr.body || "",
+        html_url: "https://example.test/pull/" + n,
+      })
     }
     if (req.method === "GET" && /\\/pulls\\/\\d+\\/comments$/.test(path)) return send(res, 200, [])
     if (req.method === "GET" && path.endsWith("/commits")) {
@@ -3534,6 +3626,79 @@ const server = http.createServer((req, res) => {
     if (req.method === "POST" && path.endsWith("/labels")) return send(res, 201, {})
     if (req.method === "POST" && path.endsWith("/assignees")) return send(res, 200, {})
     if (req.method === "POST" && path.endsWith("/requested_reviewers")) return send(res, 200, {})
+    if (path.indexOf("/git/") >= 0) {
+      const fsPath = require("node:path")
+      const originDir = fs.readFileSync(fsPath.join(__dirname, "origin"), "utf8").trim()
+      const identity = {
+        GIT_AUTHOR_NAME: "docs-sync",
+        GIT_AUTHOR_EMAIL: "docs-sync@example.test",
+        GIT_COMMITTER_NAME: "docs-sync",
+        GIT_COMMITTER_EMAIL: "docs-sync@example.test",
+      }
+      const run = (args, extra) =>
+        require("node:child_process")
+          .execFileSync("git", args, Object.assign({ cwd: originDir, env: Object.assign({}, process.env, identity) }, extra || {}))
+          .toString()
+          .trim()
+      if (req.method === "POST" && path.indexOf("/git/blobs") >= 0) {
+        const sha = require("node:child_process")
+          .execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: originDir, input: Buffer.from(body.content, "base64") })
+          .toString()
+          .trim()
+        return send(res, 201, { sha: sha })
+      }
+      if (req.method === "POST" && path.indexOf("/git/trees") >= 0) {
+        const dir = fs.mkdtempSync(fsPath.join(require("node:os").tmpdir(), "docs-stub-"))
+        const env = Object.assign({}, process.env, identity, { GIT_INDEX_FILE: fsPath.join(dir, "index") })
+        run(["read-tree", body.base_tree], { env: env })
+        for (const entry of body.tree || []) {
+          if (entry.sha === null) {
+            run(["update-index", "--index-info"], { env: env, input: "0 0000000000000000000000000000000000000000\\t" + entry.path + "\\n" })
+          } else {
+            run(["update-index", "--add", "--cacheinfo", entry.mode + "," + entry.sha + "," + entry.path], { env: env })
+          }
+        }
+        const sha = run(["write-tree"], { env: env })
+        fs.rmSync(dir, { recursive: true, force: true })
+        return send(res, 201, { sha: sha })
+      }
+      if (req.method === "POST" && path.indexOf("/git/commits") >= 0) {
+        const args = ["commit-tree", body.tree]
+        for (const parent of body.parents || []) args.push("-p", parent)
+        args.push("-m", body.message)
+        return send(res, 201, { sha: run(args) })
+      }
+      if (req.method === "POST" && path.indexOf("/git/refs") >= 0) {
+        let exists = ""
+        try {
+          exists = run(["rev-parse", "--verify", "-q", body.ref])
+        } catch (err) {
+          exists = ""
+        }
+        if (exists) return send(res, 422, { message: "Reference already exists" })
+        run(["update-ref", body.ref, body.sha])
+        return send(res, 201, { ref: body.ref, object: { sha: body.sha } })
+      }
+      if (req.method === "PATCH" && path.indexOf("/git/refs/heads/") >= 0) {
+        const name = "refs/" + path.slice(path.indexOf("/git/refs/") + "/git/refs/".length)
+        let current = ""
+        try {
+          current = run(["rev-parse", "--verify", "-q", name])
+        } catch (err) {
+          return send(res, 422, { message: "Reference does not exist" })
+        }
+        if (body.force !== true) {
+          try {
+            run(["merge-base", "--is-ancestor", current, body.sha])
+          } catch (err) {
+            return send(res, 422, { message: "Update is not a fast forward" })
+          }
+        }
+        run(["update-ref", name, body.sha])
+        return send(res, 200, { ref: name, object: { sha: body.sha } })
+      }
+      return send(res, 404, { message: "unhandled git route " + req.method + " " + req.url })
+    }
     send(res, 404, { message: "unhandled " + req.method + " " + req.url })
   })
 })
@@ -3605,21 +3770,47 @@ function setupSurfaceRepo() {
     fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, "# new\n")
   }
+  // The stub API writes the surface commits into this origin, as GitHub would.
   return { root, repoDir }
 }
 
-function runUpsert(repoDir, root, port, extraEnv = {}) {
+// The agent job commits the docs diff (handoff.mjs pack) and the publish job
+// passes the commit and the integration tip it built on (the push lease) to
+// upsert; do the same here before each run.
+function runUpsert(repoDir, root, stub, extraEnv = {}) {
+  // The stub API writes the surface commits into this origin, as GitHub would.
+  fs.writeFileSync(path.join(stub.dir, "origin"), gitIn(repoDir, ["remote", "get-url", "origin"]))
+  const dirty = gitIn(repoDir, ["status", "--porcelain", "--", "packages/kilo-docs"]) !== ""
+  if (dirty) {
+    gitIn(repoDir, ["add", "packages/kilo-docs"])
+    gitIn(repoDir, ["commit", "-q", "-m", "docs: sync with merged PRs (test)"])
+  }
+  let durableBase = ""
+  try {
+    durableBase = gitIn(repoDir, ["rev-parse", "--verify", "-q", "refs/remotes/origin/docs/auto-sync-integration"])
+  } catch {
+    durableBase = ""
+  }
+  let baseMain = ""
+  try {
+    baseMain = gitIn(repoDir, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main"])
+  } catch {
+    baseMain = ""
+  }
   return runNodeScript(UPSERT_SCRIPT, {
     cwd: repoDir,
     env: {
       GITHUB_REPOSITORY: "acme/repo",
       GH_TOKEN: "stub-token",
-      DOCS_SYNC_API_BASE: `http://127.0.0.1:${port}`,
+      DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
       PROCESSED_THROUGH: SURFACE_NOW,
       SINCE: "2026-08-01T00:00:00.000Z",
       VERIFIED: "true",
       BRANCH: "docs/auto-sync",
-      PREP_MODE: "update",
+      DURABLE_BASE: dirty ? durableBase : "",
+      BASE_MAIN: dirty ? baseMain : "",
+      HAS_EDITS: dirty ? "true" : "false",
+      INTEGRATION_SHA: dirty ? gitIn(repoDir, ["rev-parse", "HEAD"]) : "",
       GITHUB_OUTPUT: path.join(root, "gh-output"),
       GITHUB_STEP_SUMMARY: path.join(root, "gh-summary"),
       ...extraEnv,
@@ -3640,7 +3831,7 @@ function case12_surfaceSegmentation() {
   })
   try {
     const { root, repoDir } = setupSurfaceRepo()
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -3714,7 +3905,7 @@ function case13_surfaceFailureIsolated() {
   })
   try {
     const { root, repoDir } = setupSurfaceRepo()
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `run must exit 0 when one surface fails: ${result.output}`)
     assert.match(result.output, /surface cli failed/, "the failure must be warned, not thrown")
 
@@ -3828,7 +4019,7 @@ function case15_surfaceUpdate() {
     gitIn(repoDir, ["checkout", "-q", "docs/auto-sync"])
     gitIn(repoDir, ["branch", "-D", "human-tmp"])
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -3869,7 +4060,7 @@ function case16_surfaceDeletion() {
     gitIn(repoDir, ["rm", "-q", "packages/kilo-docs/pages/gateway/base.md"])
     gitIn(repoDir, ["commit", "-m", "remove gateway base page"])
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0 with a deletion: ${result.output}`)
     assert.ok(!/surface gateway failed/.test(result.output), `a deletion must not fail its surface: ${result.output}`)
 
@@ -4033,78 +4224,9 @@ function case17_learnAllSurfaces() {
 }
 
 // ---------------------------------------------------------------------------
-// Case 18 — a lingering legacy ref is deleted without an open legacy PR
-// ---------------------------------------------------------------------------
-function case18_legacyRefDeletedWithoutPr() {
-  console.log("case 18 — a lingering legacy ref is deleted without an open legacy PR")
-  const root = mktemp("docs-sync-prep-legacy-")
-  const originDir = path.join(root, "origin.git")
-  gitIn(root, ["init", "--bare", "origin.git"])
-  const repoDir = path.join(root, "repo")
-  fs.mkdirSync(repoDir)
-  initRepoWithIdentity(repoDir)
-
-  const write = (rel, text) => {
-    const p = path.join(repoDir, rel)
-    fs.mkdirSync(path.dirname(p), { recursive: true })
-    fs.writeFileSync(p, text)
-  }
-  write("packages/kilo-docs/pages/getting-started/base.md", "# base\n")
-  gitIn(repoDir, ["add", "packages/kilo-docs"])
-  gitIn(repoDir, ["commit", "-m", "base"])
-  gitIn(repoDir, ["remote", "add", "origin", originDir])
-  gitIn(repoDir, ["push", "-q", "origin", "main"])
-
-  gitIn(repoDir, ["checkout", "-q", "-b", "docs/auto-sync-integration"])
-  write("packages/kilo-docs/pages/getting-started/integ.md", "# integ\n")
-  gitIn(repoDir, ["add", "packages/kilo-docs"])
-  gitIn(repoDir, ["commit", "-m", "integ"])
-  gitIn(repoDir, ["push", "-q", "origin", "docs/auto-sync-integration"])
-
-  // A legacy docs/auto-sync branch lingers on origin with no open legacy PR.
-  // It must be pushed from a temp branch: origin (like a local repo) refuses to
-  // hold both `docs/auto-sync` and `docs/auto-sync/cli`.
-  gitIn(repoDir, ["checkout", "-q", "-b", "legacy-tmp", "main"])
-  write("packages/kilo-docs/pages/getting-started/legacy.md", "# legacy\n")
-  gitIn(repoDir, ["add", "packages/kilo-docs"])
-  gitIn(repoDir, ["commit", "-m", "legacy"])
-  const legacySha = gitIn(repoDir, ["rev-parse", "HEAD"])
-  gitIn(repoDir, ["push", "-q", "origin", "HEAD:refs/heads/docs/auto-sync"])
-
-  // actions/checkout leaves the remote-tracking ref for every origin branch.
-  gitIn(repoDir, ["update-ref", "refs/remotes/origin/docs/auto-sync", legacySha])
-  gitIn(repoDir, ["checkout", "-q", "main"])
-  gitIn(repoDir, ["branch", "-D", "legacy-tmp"])
-
-  const stub = startSurfaceStub({ openPrs: [{ number: 7, head: "docs/auto-sync/cli", body: "" }] })
-  try {
-    const outputFile = path.join(root, "gh-output")
-    const result = runNodeScript(PREP_SCRIPT, {
-      cwd: repoDir,
-      env: {
-        GITHUB_REPOSITORY: "acme/repo",
-        GH_TOKEN: "stub-token",
-        DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
-        GITHUB_OUTPUT: outputFile,
-      },
-    })
-    assert.equal(result.status, 0, `prepare-branch must exit 0: ${result.output}`)
-
-    const remote = gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync"])
-    assert.equal(remote, "", `the lingering legacy remote branch must be deleted; got:\n${remote}`)
-    assert.throws(
-      () => gitIn(repoDir, ["rev-parse", "--verify", "refs/remotes/origin/docs/auto-sync"]),
-      "the stale remote-tracking ref must be removed",
-    )
-  } finally {
-    stub.child.kill()
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Case 19 — watermark pick and processed-through refresh helpers
 // ---------------------------------------------------------------------------
-function case19_watermarkAndMarkerHelpers() {
+async function case19_watermarkAndMarkerHelpers() {
   console.log("case 19 — watermark pick and processed-through refresh")
 
   const mk = (iso, number) => ({
@@ -4113,20 +4235,65 @@ function case19_watermarkAndMarkerHelpers() {
     body: `x\n<!-- docs-sync: processed-through ${iso} -->\n`,
   })
 
-  assert.equal(pickWatermark([]), null)
+  const noLookup = {
+    isSurfacePr: () => {
+      throw new Error("a github-actions[bot] or untrusted PR must not be looked up")
+    },
+  }
+  assert.equal(await pickWatermark([], noLookup), null)
   assert.equal(
-    pickWatermark([
-      { number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" },
-    ]),
+    await pickWatermark(
+      [{ number: 1, user: { login: "human" }, body: "<!-- docs-sync: processed-through 2026-01-01T00:00:00.000Z -->" }],
+      noLookup,
+    ),
     null,
     "an untrusted author's marker must be ignored",
   )
 
   // The search is updated-desc, so the first trusted entry is the latest run's
-  // marker even when a later entry carries a larger (stale) one.
-  const picked = pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)])
+  // marker even when a later entry carries a larger (stale) one. Legacy
+  // github-actions[bot] markers are trusted without a head lookup.
+  const picked = await pickWatermark([mk("2026-08-01T00:00:00.000Z", 2), mk("2026-09-01T00:00:00.000Z", 1)], noLookup)
   assert.equal(picked.number, 2)
   assert.equal(picked.marker.toISOString(), "2026-08-01T00:00:00.000Z")
+
+  // kilo-maintainer[bot] also opens release and pin PRs, and anyone with triage
+  // access can label one auto-docs: only an app PR on this repository's
+  // docs/auto-sync/<surface> head may set the watermark. A newer non-docs app
+  // PR with a planted marker sits ahead of the genuine surface PR.
+  const app = (iso, number) => ({ ...mk(iso, number), user: { login: "kilo-maintainer[bot]" } })
+  const items = [
+    { number: 10, user: { login: "kilo-maintainer[bot]" }, body: "release notes, no marker" },
+    app("2026-11-20T00:00:00.000Z", 9),
+    app("2026-11-15T00:00:00.000Z", 8),
+    app("2026-10-01T00:00:00.000Z", 3),
+  ]
+  const heads = {
+    9: { ref: "release/v7.3.0", repo: { full_name: "acme/repo" } },
+    8: { ref: "docs/auto-sync/cli", repo: { full_name: "fork/repo" } },
+    3: { ref: "docs/auto-sync/cli", repo: { full_name: "acme/repo" } },
+  }
+  const lookups = []
+  const queries = []
+  const since = await findWatermark({
+    r: "acme/repo",
+    search: async (query) => {
+      queries.push(query)
+      return items
+    },
+    get: async (url) => {
+      lookups.push(url)
+      const n = Number(url.match(/^\/repos\/acme\/repo\/pulls\/(\d+)$/)?.[1])
+      return { number: n, head: heads[n] }
+    },
+  })
+  assert.equal(since?.toISOString(), "2026-10-01T00:00:00.000Z", "only the genuine surface PR's marker may count")
+  assert.deepEqual(
+    lookups,
+    ["/repos/acme/repo/pulls/9", "/repos/acme/repo/pulls/8", "/repos/acme/repo/pulls/3"],
+    "only app PRs with a marker are looked up, newest first, stopping at the first surface PR",
+  )
+  assert.equal(queries.length, 1, "the open search already found the watermark")
 
   // patchProcessedThrough replaces in place, appends when absent, exactly one marker.
   const replaced = patchProcessedThrough(
@@ -4174,7 +4341,7 @@ function case20_upsertRefreshesSkippedMarker() {
     }
 
     const learned = "<!-- docs-sync: learned-through commit=newtip comment=2026-09-01T00:00:00Z -->"
-    const result = runUpsert(repoDir, root, stub.port, { LEARNED_THROUGH: learned })
+    const result = runUpsert(repoDir, root, stub, { LEARNED_THROUGH: learned })
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const patched = readStubLog(stub.logFile).find((e) => e.method === "PATCH" && e.url.includes("/pulls/42"))
@@ -4215,7 +4382,7 @@ function case21_twoSurfacesOneUnmapped() {
     // unmapped community page: drop the third product surface's file.
     fs.rmSync(path.join(repoDir, SURFACE_PAGE_FILES.gateway))
 
-    const result = runUpsert(repoDir, root, stub.port)
+    const result = runUpsert(repoDir, root, stub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -4319,7 +4486,7 @@ function case22_cloudSurfacePrFromCloudHistory() {
     const { root, repoDir } = setupSurfaceRepo()
     addCloudPage(repoDir, MOBILE_PAGE)
 
-    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "cloud-token" })
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "cloud-token" })
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const entries = readStubLog(stub.logFile)
@@ -4334,7 +4501,7 @@ function case22_cloudSurfacePrFromCloudHistory() {
     assert.deepEqual(reviewers, ["nina", "omar"], "cloud-mobile reviewers come from cloud-repo history")
     assert.match(create.body.body, /ranked from `Kilo-Org\/cloud` git history over `apps\/mobile\/`/)
     assert.ok(create.body.body.includes("Kilo-Org/cloud"), "the PR body must name the cloud repo")
-    assert.ok(create.body.body.includes("CROSS_REPO_ACCESS_TOKEN"), "the PR body must name the cloud token secret")
+    assert.ok(create.body.body.includes("mints a Kilo Maintainer app token"), "the PR body must name the app token")
     console.log(`  cloud-mobile PR reviewers: ${reviewers.join(", ")}`)
   } finally {
     stub.child.kill()
@@ -4353,7 +4520,7 @@ function case23_cloudHistoryUnreachableFallsBack() {
     const { root, repoDir } = setupSurfaceRepo()
     addCloudPage(repoDir, MOBILE_PAGE)
 
-    const result = runUpsert(repoDir, root, stub.port, { CLOUD_REPO_TOKEN: "cloud-token" })
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "cloud-token" })
     assert.equal(result.status, 0, `run must exit 0: ${result.output}`)
 
     const { create, reviewers } = createdPair(readStubLog(stub.logFile), `${SURFACE_PREFIX}cloud-mobile`)
@@ -4363,7 +4530,7 @@ function case23_cloudHistoryUnreachableFallsBack() {
       "an unreachable cloud history must fall back to the fixed other pair",
     )
     assert.match(create.body.body, /fixed `other` reviewers/i, "the body must name the fallback")
-    assert.ok(create.body.body.includes("CROSS_REPO_ACCESS_TOKEN"), "the body must name the required secret")
+    assert.ok(create.body.body.includes("metadata: read"), "the body must name the app token permission")
     assert.ok(create.body.body.includes("Kilo-Org/cloud"), "the body must name the cloud repo")
     console.log(`  unreachable cloud history -> reviewers: ${reviewers.join(", ")}`)
   } finally {
@@ -4468,7 +4635,7 @@ function case24_legacyDatedPrIgnored() {
   write("packages/kilo-docs/pages/getting-started/new.md", "# new\n")
   const upsertStub = startSurfaceStub({ openPrs: [{ number: 14043, head: "docs/auto-sync-2026-09-11", body: "" }] })
   try {
-    const result = runUpsert(repoDir, root, upsertStub.port)
+    const result = runUpsert(repoDir, root, upsertStub)
     assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
 
     const log = readStubLog(upsertStub.logFile)
@@ -4500,13 +4667,13 @@ function case25_surfaceBranchRecognized() {
 }
 
 // ---------------------------------------------------------------------------
-// Case 26/27 — learn.mjs against the live API path
+// Case 26/27 — learn.mjs against the live API path, then the publish job's marker PATCH
 // ---------------------------------------------------------------------------
 
 /**
  * Repo with a bare origin, `main`, and one bot-authored commit per branch. The
  * only commits past main are the sync job's own, so every branch yields no
- * candidate correction and the run takes the direct marker-PATCH route.
+ * candidate correction and the run takes the marker-handoff route.
  */
 function setupLearnLiveRepo(branches) {
   const root = mktemp("docs-sync-learn-live-")
@@ -4558,22 +4725,72 @@ function runLearnLive(repoDir, root, port) {
   })
 }
 
+/**
+ * The publish half of the marker route: assert learn.mjs made no GitHub write,
+ * then run upsert-pr.mjs with the marker and PR numbers it handed over and no
+ * docs commit. Returns the run and the requests the publish run made.
+ */
+function runPublishMarker(repoDir, root, port, logFile) {
+  const learnLog = readStubLog(logFile)
+  assert.ok(!learnLog.some((e) => e.method !== "GET"), "learn.mjs must make no GitHub write: its token is read-only")
+  const outputs = fs.readFileSync(path.join(root, "gh-output"), "utf8")
+  const marker = outputs.match(/^marker_patch=(.*)$/m)?.[1] ?? ""
+  const markerPrs = outputs.match(/^marker_prs=(.*)$/m)?.[1] ?? ""
+  assert.ok(marker.startsWith("<!-- docs-sync: learned-through"), "learn.mjs must hand over the marker")
+  const result = runNodeScript(UPSERT_SCRIPT, {
+    cwd: repoDir,
+    env: {
+      GITHUB_REPOSITORY: "acme/repo",
+      GH_TOKEN: "stub-token",
+      DOCS_SYNC_API_BASE: `http://127.0.0.1:${port}`,
+      PROCESSED_THROUGH: SURFACE_NOW,
+      SINCE: "2026-08-01T00:00:00.000Z",
+      HAS_EDITS: "false",
+      MARKER_PATCH: marker,
+      MARKER_PRS: markerPrs,
+      GITHUB_OUTPUT: path.join(root, "gh-output-publish"),
+      GITHUB_STEP_SUMMARY: path.join(root, "gh-summary-publish"),
+    },
+  })
+  return { ...result, markerPrs, requests: readStubLog(logFile).slice(learnLog.length) }
+}
+
 // ---------------------------------------------------------------------------
 // Case 26 — a legacy dated auto-sync PR is not a learnings target
 // ---------------------------------------------------------------------------
 function case26_learnIgnoresLegacyPr() {
   console.log("case 26 — learn.mjs ignores a legacy dated auto-sync PR")
-  const { root, repoDir } = setupLearnLiveRepo(["docs/auto-sync/cli", "docs/auto-sync-2026-09-11"])
+  const { root, repoDir } = setupLearnLiveRepo([
+    "docs/auto-sync/cli",
+    "docs/auto-sync/vscode",
+    "docs/auto-sync-2026-09-11",
+  ])
 
+  // #99 has a surface head but comes from a fork: learn may read it, publish
+  // must not write to it.
   const stub = startSurfaceStub({
     openPrs: [
       { number: 14043, head: "docs/auto-sync-2026-09-11", body: "" },
       { number: 77, head: "docs/auto-sync/cli", body: "" },
+      { number: 99, head: "docs/auto-sync/vscode", body: "" },
     ],
+    forkPrs: [99],
   })
   try {
     const result = runLearnLive(repoDir, root, stub.port)
     assert.equal(result.status, 0, `learn.mjs must exit 0: ${result.output}`)
+    const publish = runPublishMarker(repoDir, root, stub.port, stub.logFile)
+    assert.equal(publish.status, 0, `upsert must exit 0: ${publish.output}`)
+    assert.equal(publish.markerPrs, "77,99", "learn hands over exactly the surface PRs it read")
+    assert.ok(
+      !publish.requests.some((e) => e.url.startsWith("/search/issues")),
+      "publish must not search again: it re-reads only the handed-over PRs",
+    )
+    assert.ok(!publish.requests.some((e) => e.url.includes("/pulls/14043")), "publish must not read the dated PR")
+    assert.ok(
+      !publish.requests.some((e) => e.method === "PATCH" && e.url.includes("/pulls/99")),
+      "publish must not write to a PR whose head is in another repository",
+    )
 
     const log = readStubLog(stub.logFile)
     assert.ok(
@@ -4609,13 +4826,209 @@ function case27_patchFailureIsolated() {
   })
   try {
     const result = runLearnLive(repoDir, root, stub.port)
-    assert.equal(result.status, 0, `a failed marker PATCH must not fail the run: ${result.output}`)
+    assert.equal(result.status, 0, `learn.mjs must exit 0: ${result.output}`)
+    const publish = runPublishMarker(repoDir, root, stub.port, stub.logFile)
+    assert.equal(publish.status, 0, `a failed marker PATCH must not fail the run: ${publish.output}`)
 
     const log = readStubLog(stub.logFile)
     assert.ok(
       log.some((e) => e.method === "PATCH" && e.url.includes("/pulls/2")),
       "the remaining target's marker must still be published",
     )
+
+    // The marker handoff names at most 50 pull requests; 51 fails the run
+    // before any request.
+    const before = readStubLog(stub.logFile).length
+    const tooMany = runNodeScript(UPSERT_SCRIPT, {
+      cwd: repoDir,
+      env: {
+        GITHUB_REPOSITORY: "acme/repo",
+        GH_TOKEN: "stub-token",
+        DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
+        PROCESSED_THROUGH: SURFACE_NOW,
+        SINCE: "2026-08-01T00:00:00.000Z",
+        HAS_EDITS: "false",
+        MARKER_PATCH: "<!-- docs-sync: learned-through commit=none comment=none -->",
+        MARKER_PRS: Array.from({ length: 51 }, (_, i) => i + 1).join(","),
+        GITHUB_OUTPUT: path.join(root, "gh-output-too-many"),
+        GITHUB_STEP_SUMMARY: path.join(root, "gh-summary-too-many"),
+      },
+    })
+    assert.notEqual(tooMany.status, 0, "51 marker PR numbers must be refused")
+    assert.match(tooMany.output, /MARKER_PRS must list 1 to 50 pull request numbers/)
+    assert.equal(readStubLog(stub.logFile).length, before, "a refused list makes no request")
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Case 28 — a durable branch that moved during the run is not overwritten
+// ---------------------------------------------------------------------------
+function case28_movedDurableBranchRefused() {
+  console.log("case 28 — a durable branch that moved during the run is not overwritten")
+  const stub = startSurfaceStub({ openPrs: [] })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    // The agent job saw no integration branch (empty lease); someone pushed one
+    // while the run was going.
+    const mainSha = gitIn(repoDir, ["rev-parse", "main"])
+    gitIn(repoDir, ["push", "-q", "origin", "main:refs/heads/docs/auto-sync-integration"])
+    gitIn(repoDir, ["update-ref", "-d", "refs/remotes/origin/docs/auto-sync-integration"])
+
+    const result = runUpsert(repoDir, root, stub)
+    assert.notEqual(result.status, 0, `the lease must refuse the push: ${result.output}`)
+    assert.match(result.output, /stale info|rejected/, "git must report the refused lease")
+    const remote = gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"])
+    assert.ok(remote.startsWith(mainSha), `the moved branch must keep its tip; got ${remote}`)
+    assert.ok(
+      !readStubLog(stub.logFile).some((e) => e.kind === "create"),
+      "no surface PR may be opened after a refused integration push",
+    )
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Case 29 — surface branches build on the handed-over main, not a newer one
+// ---------------------------------------------------------------------------
+// handoff.mjs check fetches main as it is now, which may be newer than the main
+// the integration tree was built on. A surface branch built on that newer main
+// with the integration's whole files would silently revert main's later edits
+// to those files; built on base_main, the PR shows a conflict instead.
+function case29_surfaceBaseIsHandedOverMain() {
+  console.log("case 29 — surface branches build on the handed-over main, not a newer one")
+  const stub = startSurfaceStub({ openPrs: [] })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    for (const name of ["vscode", "gateway", "other"]) fs.rmSync(path.join(repoDir, SURFACE_PAGE_FILES[name]))
+    const baseMain = gitIn(repoDir, ["rev-parse", "refs/remotes/origin/main"])
+
+    // Main moves on between the jobs and edits the same page the agent wrote.
+    const other = path.join(root, "other")
+    gitIn(root, ["clone", "-q", "-b", "main", path.join(root, "origin.git"), "other"])
+    gitIn(other, ["config", "user.name", "docs-sync-selftest"])
+    gitIn(other, ["config", "user.email", "docs-sync-selftest@example.com"])
+    gitIn(other, ["config", "commit.gpgsign", "false"])
+    const page = path.join(other, SURFACE_PAGE_FILES.cli)
+    fs.mkdirSync(path.dirname(page), { recursive: true })
+    fs.writeFileSync(page, "# written on main after the agent job started\n")
+    gitIn(other, ["add", "-A"])
+    gitIn(other, ["commit", "-q", "-m", "main moves on"])
+    gitIn(other, ["push", "-q", "origin", "HEAD:refs/heads/main"])
+    gitIn(repoDir, ["fetch", "-q", "origin", "main"]) // what handoff.mjs check does
+    const newerMain = gitIn(repoDir, ["rev-parse", "refs/remotes/origin/main"])
+    assert.notEqual(newerMain, baseMain)
+
+    const result = runUpsert(repoDir, root, stub, { BASE_MAIN: baseMain })
+    assert.equal(result.status, 0, `upsert must exit 0: ${result.output}`)
+    const cli = gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync/cli"]).split("\t")[0]
+    assert.ok(cli, "the cli surface branch must be pushed")
+    assert.equal(gitIn(repoDir, ["rev-parse", `${cli}^`]), baseMain, "the surface branch must start from base_main")
+    assert.throws(
+      () => gitIn(repoDir, ["merge-base", "--is-ancestor", newerMain, cli]),
+      "the surface branch must not be built on the newer main",
+    )
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Case 30 — a report-only publish needs no token and calls no API
+// ---------------------------------------------------------------------------
+// The workflow reads no credential for a handoff with neither a docs commit nor
+// a marker (handoff.mjs check: writes=false), so the upsert step runs with an
+// empty GH_TOKEN. It must still write the report and warning, without a call.
+function case30_reportOnlyPublishHoldsNoToken() {
+  console.log("case 30 — a report-only publish writes its report with no token and no API call")
+  const stub = startSurfaceStub({ openPrs: [] })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    const url = "https://github.com/Kilo-Org/kilocode/pull/7"
+    fs.mkdirSync(path.join(repoDir, "docs-sync-out"), { recursive: true })
+    fs.writeFileSync(path.join(repoDir, "docs-sync-out", "worthy.json"), JSON.stringify([{ url, number: 7 }]))
+    const summaryFile = path.join(root, "gh-summary-report")
+    const result = runNodeScript(UPSERT_SCRIPT, {
+      cwd: repoDir,
+      env: {
+        GITHUB_REPOSITORY: "acme/repo",
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        CLOUD_REPO_TOKEN: "",
+        DOCS_SYNC_API_BASE: `http://127.0.0.1:${stub.port}`,
+        PROCESSED_THROUGH: SURFACE_NOW,
+        SINCE: "2026-08-01T00:00:00.000Z",
+        SINCE_OVERRIDE: "true",
+        HAS_EDITS: "false",
+        MARKER_PATCH: "",
+        MARKER_PRS: "",
+        GITHUB_OUTPUT: path.join(root, "gh-output-report"),
+        GITHUB_STEP_SUMMARY: summaryFile,
+      },
+    })
+    assert.equal(result.status, 0, `a report-only publish must exit 0 without a token: ${result.output}`)
+    assert.ok(!result.output.includes("GH_TOKEN"), `no step may ask for a token: ${result.output}`)
+    assert.deepEqual(readStubLog(stub.logFile), [], "a report-only publish must make no GitHub call")
+    const summary = fs.readFileSync(summaryFile, "utf8")
+    assert.match(summary, /no docs changes/, "the report must reach the job summary")
+    assert.ok(summary.includes(url), "the report must name the uncovered PR")
+    assert.match(result.output, /::warning::docs-sync since-override replay left uncovered PRs/)
+    assert.equal(
+      gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"]),
+      "",
+      "a report-only publish pushes nothing",
+    )
+  } finally {
+    stub.child.kill()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Case 31 — a refused cloud mint still publishes, with the fixed reviewers
+// ---------------------------------------------------------------------------
+// The cloud token is optional (continue-on-error in the workflow): a refused
+// mint leaves CLOUD_REPO_TOKEN empty. The durability push and every surface PR
+// still happen with the committer token, and the cloud surface keeps the fixed
+// `other` reviewers without a call to the cloud repository.
+function case31_refusedCloudMintStillPublishes() {
+  console.log("case 31 — a refused cloud mint still pushes the durability ref and opens the PRs")
+  const stub = startSurfaceStub({
+    openPrs: [],
+    commits: {
+      "Kilo-Org/cloud|apps/mobile/": [stubCommit("nina", 1)],
+      "packages/opencode/": [stubCommit("alice", 1), stubCommit("bob", 5)],
+    },
+    permissions: { nina: "write", alice: "write", bob: "write" },
+  })
+  try {
+    const { root, repoDir } = setupSurfaceRepo()
+    addCloudPage(repoDir, MOBILE_PAGE)
+
+    const result = runUpsert(repoDir, root, stub, { CLOUD_REPO_TOKEN: "" })
+    assert.equal(result.status, 0, `a refused cloud mint must not fail the publish: ${result.output}`)
+    const integrationSha = gitIn(repoDir, ["rev-parse", "HEAD"])
+    assert.ok(
+      gitIn(repoDir, ["ls-remote", "--heads", "origin", "docs/auto-sync-integration"]).startsWith(integrationSha),
+      "the durability ref must carry the run's docs commit",
+    )
+
+    const entries = readStubLog(stub.logFile)
+    assert.ok(
+      !entries.some((e) => e.url?.startsWith("/repos/Kilo-Org/cloud/")),
+      "no call may reach the cloud repository without its token",
+    )
+    assert.ok(
+      entries.filter((e) => e.method).every((e) => e.auth === "Bearer stub-token"),
+      "every GitHub call must use the committer token",
+    )
+    const mobile = createdPair(entries, `${SURFACE_PREFIX}cloud-mobile`)
+    assert.deepEqual(mobile.reviewers, ["lambertjosh", "intentionally-left-nil"], "the cloud surface keeps the fixed pair")
+    assert.match(mobile.create.body.body, /fixed `other` reviewers/i, "the body must name the fallback")
+    assert.match(mobile.create.body.body, /CLOUD_REPO_TOKEN/, "the body must name the missing token")
+    const cli = createdPair(entries, `${SURFACE_PREFIX}cli`)
+    assert.deepEqual(cli.reviewers, ["alice", "bob"], "a local surface still ranks from this repository")
   } finally {
     stub.child.kill()
   }
@@ -4624,7 +5037,7 @@ function case27_patchFailureIsolated() {
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
-function main() {
+async function main() {
   const cases = [
     case1_mergeOrFallback,
     case2_defectB,
@@ -4651,7 +5064,6 @@ function main() {
     case15_surfaceUpdate,
     case16_surfaceDeletion,
     case17_learnAllSurfaces,
-    case18_legacyRefDeletedWithoutPr,
     case19_watermarkAndMarkerHelpers,
     case20_upsertRefreshesSkippedMarker,
     case21_twoSurfacesOneUnmapped,
@@ -4661,11 +5073,15 @@ function main() {
     case25_surfaceBranchRecognized,
     case26_learnIgnoresLegacyPr,
     case27_patchFailureIsolated,
+    case28_movedDurableBranchRefused,
+    case29_surfaceBaseIsHandedOverMain,
+    case30_reportOnlyPublishHoldsNoToken,
+    case31_refusedCloudMintStillPublishes,
   ]
   let failed = 0
   for (const fn of cases) {
     try {
-      fn()
+      await fn()
       console.log(`  ok: ${fn.name}`)
     } catch (err) {
       failed++
@@ -4682,4 +5098,4 @@ function main() {
   console.log("\nselftest: all cases passed")
 }
 
-main()
+await main()
