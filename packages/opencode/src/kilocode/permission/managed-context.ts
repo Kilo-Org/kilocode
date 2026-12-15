@@ -657,7 +657,11 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
 
 export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
   const state = yield* resolve(auth, cfg)
-  if (state.status === "unavailable") yield* new AccountContextError(state.denial ?? invalid(state))
+  // Local work did not require an account lookup. Only gate session admission for a known organization.
+  // Managed provider and tool paths still enforce account and policy availability independently.
+  if (state.status === "unavailable" && state.organization !== "unknown") {
+    yield* new AccountContextError(state.denial ?? invalid(state))
+  }
 })
 
 export function matches(expected: WorkPin | null, current?: WorkPin) {

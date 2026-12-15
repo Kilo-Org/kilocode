@@ -332,6 +332,50 @@ function seedOldConfig(home: string) {
 
 if (process.platform !== "win32") {
   cliIt.live(
+    "allows local shell admission but refuses known organization work when the account store is unavailable",
+    ({ home, opencode }) =>
+      Effect.gen(function* () {
+        const env = { ...environment(home), KILO_ORG_ID: "", KILO_ORGANIZATION_SCOPE: "", KILO_ORGANIZATION_ID: "" }
+        const dir = accountLocation(process.platform, env, home).dir
+        mkdirSync(dir, { recursive: true })
+        const file = join(dir, "development.keyring.sqlite")
+        writeFileSync(file, "not private")
+        chmodSync(file, 0o644)
+
+        for (const org of ["", randomUUID()]) {
+          const server = yield* opencode.serve({ hostname: "127.0.0.1", env: { ...env, KILO_ORG_ID: org } })
+          const req = (path: string, body: object) =>
+            fetch(server.url + path, {
+              method: "POST",
+              headers: { "x-kilo-directory": home, "content-type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(15_000),
+            })
+          const session = yield* Effect.promise(() => req("/session", {}))
+          const id: unknown = (yield* Effect.promise(() => session.json())).id
+          if (typeof id !== "string") throw new Error("Missing session ID")
+          const name = org ? "scoped-probe" : "local-probe"
+          const result = yield* Effect.promise(() =>
+            req(`/session/${id}/shell`, {
+              agent: "code",
+              command: `touch ./${name}`,
+              model: { providerID: "test", modelID: "test-model" },
+            }),
+          )
+          if (org) {
+            expect(result.status).toBeGreaterThanOrEqual(400)
+            expect(yield* Effect.promise(() => result.text())).toContain("Kilo account metadata is not private")
+          } else {
+            expect(result.status).toBe(200)
+            yield* Effect.promise(() => result.text())
+          }
+          expect(existsSync(join(home, name))).toBe(!org)
+        }
+      }),
+    90_000,
+  )
+
+  cliIt.live(
     "serves scoped v2 policy and refuses unenforceable session work before shell dispatch",
     ({ home, opencode }) =>
       Effect.gen(function* () {
