@@ -1,5 +1,11 @@
 # kilo-code
 
+## 7.9.0
+
+### Patch Changes
+
+- [#17003](https://github.com/Kilo-Org/kilocode/pull/17003) [`648e193`](https://github.com/Kilo-Org/kilocode/commit/648e1936d3066ad8b165177cd296280d4a0551de) - Accept `kilo account personal`, show organization selection instead of an unavailable state for signed-in org-only accounts in VS Code, clear remembered workspace organizations on sign-out, and improve TUI `/profile`, `/teams`, and `/connect` messages when signed out or already signed in.
+
 ## 7.8.44
 
 ### Patch Changes
