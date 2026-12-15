@@ -26,6 +26,8 @@ let revokes = 0
 let inactive = false
 let lockedOrg: string | undefined
 let personalDisabled = false
+let profileSubjectOverride: string | undefined
+let profileGate: { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined
 
 function token(sub: string, sid: string, org?: string, scope = org ? POLICY_SCOPE : PROFILE_SCOPE) {
   const jwt =
@@ -182,9 +184,14 @@ function startProfile() {
       const sub = subjects.get(bearer)
       expect(sub).toBeDefined()
       if (url.searchParams.get("client_context") === "v1") {
+        if (profileGate) {
+          const gate = profileGate
+          gate.entered.resolve()
+          await gate.release.promise
+        }
         const known = [...new Set([...grants.values()].flatMap((grant) => (grant.org ? [grant.org] : [])))]
         return Response.json({
-          user: { id: sub, email: emails.get(sub!), name: "Synthetic" },
+          user: { id: profileSubjectOverride ?? sub, email: emails.get(sub!), name: "Synthetic" },
           organizations: known.map((id) => ({ id, name: "Synthetic Org", role: "member" })),
           hasPersonalAccount: !personalDisabled && !lockedOrg,
           clientContext: {
@@ -434,6 +441,82 @@ linux("account personal refuses extra arguments", async () => {
   expect(rejected.stderr).toContain("Usage:")
 })
 
+linux("account status reports the selected organization and returns to Personal after switching back", async () => {
+  const dir = home("kilo-cli-status-org-")
+  expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
+
+  const initial = await run(dir, ["account", "status"])
+  expect(initial.exit).toBe(0)
+  expect(initial.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
+
+  const org = randomUUID()
+  const storeDir = join(dir, "data", "kilo-uts")
+  await withAccountStore(storeDir, "development", async (store) => {
+    const record = await store.read()
+    if (record?.phase !== "active") throw new Error("Fixture account is not signed in")
+    const sid = randomUUID()
+    const refresh =
+      "kilo_rt_" +
+      Buffer.from(sid.replaceAll("-", ""), "hex").toString("base64url") +
+      randomBytes(32).toString("base64url")
+    const policy = { sub: record.grant.sub, key: record.grant.key, org, sid, refresh }
+    grants.set(refresh, { sub: policy.sub, sid, org })
+    await store.rememberPolicy(policy)
+    store.verify(record.grant.sub)
+    await store.write({ ...record, policy })
+  }, fileCredentials(storeDir))
+
+  const selected = await run(dir, ["account", "status"])
+  expect(selected.exit).toBe(0)
+  expect(selected.stdout.trim()).toBe(`Signed in to Kilo\nSelected organization: Synthetic Org (${org})`)
+  expect(selected.stdout).not.toContain("personal account")
+
+  expect((await run(dir, ["account", "personal"])).exit).toBe(0)
+  const restored = await run(dir, ["account", "status"])
+  expect(restored.exit).toBe(0)
+  expect(restored.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
+
+  try {
+    personalDisabled = true
+    const orgOnly = await run(dir, ["account", "status"])
+    expect(orgOnly.exit).toBe(0)
+    expect(orgOnly.stdout.trim()).toBe(
+      "Signed in to Kilo\nSelected organization: none (personal account disabled; run `kilo account select-organization <id>`)",
+    )
+    personalDisabled = false
+
+    profileSubjectOverride = "foreign-subject"
+    const mismatched = await run(dir, ["account", "status"])
+    expect(mismatched.exit).toBe(1)
+    expect(mismatched.stdout.trim()).toBe("")
+    expect(mismatched.stderr).toContain("Unexpected Kilo profile identity")
+    profileSubjectOverride = undefined
+
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    profileGate = { entered, release }
+    const pendingStatus = run(dir, ["account", "status"])
+    const reachedGate = await Promise.race([
+      entered.promise.then(() => true),
+      pendingStatus.then(() => false),
+    ])
+    expect(reachedGate).toBe(true)
+    // Status releases the account-store lock before fetching profile metadata, so logout does not hit account_busy.
+    const logout = await run(dir, ["account", "logout"])
+    release.resolve()
+    const staleStatus = await pendingStatus
+    expect(logout.exit).toBe(0)
+    expect(staleStatus.exit).toBe(1)
+    expect(staleStatus.stdout.trim()).toBe("")
+    expect(staleStatus.stderr).toContain("The Kilo account changed")
+  } finally {
+    personalDisabled = false
+    profileSubjectOverride = undefined
+    profileGate?.release.resolve()
+    profileGate = undefined
+  }
+}, 120_000)
+
 async function prepareOrganizationDevice(dir: string) {
   expect((await run(dir, ["account", "login", "--device"])).exit).toBe(0)
   const storeDir = join(dir, "data", "kilo-uts")
@@ -615,6 +698,7 @@ linux(
     expect(login.stderr).not.toContain("Approve the Kilo account")
     const status = await run(dir, ["account", "status"])
     expect(status.exit).toBe(0)
+    expect(status.stdout.trim()).toBe("Signed in to Kilo\nSelected account: Personal")
     const profile = await run(dir, ["account", "profile"])
     expect(profile.exit).toBe(0)
     expect(JSON.parse(profile.stdout).email).toContain("@example.invalid")
