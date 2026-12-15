@@ -19,16 +19,12 @@ import {
   type BackgroundJob,
 } from "../components/chat/background-agents"
 import { useLanguage } from "../context/language"
-import { getVSCodeAPI } from "../context/vscode"
+import { clearedAgents, dismissAgents } from "./cleared-agents"
 import { useV2 } from "./client"
 import { readListed } from "../../../src/shared/plugin-inventory"
 import { visibleMessages } from "./revert"
 
 const EMPTY: readonly SessionMessageInfo[] = []
-/** Sessions whose cleared agents the webview state keeps, the most recently cleared last. */
-const CLEARED_SESSIONS = 100
-
-type StoredAgents = { clearedAgents?: Record<string, readonly string[]> }
 type LoadedJobs = { readonly sessionID: string; readonly jobs: BackgroundJob[] }
 
 function errorType(error: unknown) {
@@ -48,9 +44,6 @@ export function createBackgroundJobs(input: { session: Accessor<string | undefin
     const id = input.session()
     return current && current.sessionID === id ? current.jobs : undefined
   }
-  const vscode = getVSCodeAPI()
-  const stored = () => (vscode.getState() as StoredAgents | undefined)?.clearedAgents ?? {}
-  const [hidden, setHidden] = createSignal(stored())
   let reads = 0
   let touched = new Set<string>()
   let unsupported = false
@@ -142,7 +135,7 @@ export function createBackgroundJobs(input: { session: Accessor<string | undefin
     if (!id) return []
     const list = jobs()
     if (!list) return transcriptAgents(messages(), running, waiting)
-    const hide = new Set([...(hidden()[id] ?? []), ...reverted()])
+    const hide = new Set([...clearedAgents(id), ...reverted()])
     return jobAgents(list, id, waiting).filter((agent) => showBackgroundAgent(agent, hide))
   })
   // Each event and list answer builds new agent objects. Reconciling by ID keeps each agent the same object while it
@@ -188,20 +181,10 @@ export function createBackgroundJobs(input: { session: Accessor<string | undefin
         })
         .catch(report)
     },
-    /** Hide finished agents of the open session, for good. */
-    dismiss: (ids: string[]) => {
+    /** Hide finished jobs and released workers of the open session. */
+    dismiss: (keys: string[]) => {
       const id = input.session()
-      if (!id) return
-      // Start from the saved state, not this view's copy: another view of this webview may have cleared agents since.
-      const current = stored()
-      const next = Object.fromEntries(
-        [
-          ...Object.entries(current).filter(([key]) => key !== id),
-          [id, [...new Set([...(current[id] ?? []), ...(hidden()[id] ?? []), ...ids])]] as const,
-        ].slice(-CLEARED_SESSIONS),
-      )
-      setHidden(next)
-      vscode.setState({ ...(vscode.getState() as Record<string, unknown> | undefined), clearedAgents: next })
+      if (id) dismissAgents(id, keys)
     },
   }
 }

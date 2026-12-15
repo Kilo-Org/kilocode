@@ -1000,6 +1000,9 @@ export const dict = {
     "Glasovni unos nije dostupan u udaljenim prozorima. Otvorite Kilo u lokalnom prozoru da biste koristili mikrofon.",
   "settings.models.speechToTextModel.title": "Model govora u tekst",
   "settings.models.speechToTextModel.description": "Odaberite Kilo Gateway model za transkripciju za glasovni unos.",
+  "settings.experimental.swarmWorktrees.title": "Worktree-i za Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Dozvolite da Kilo dodjeljuje zadatke agentima u odvojenim Git worktree-ima i prati njihove pull requestove.",
   "settings.experimental.nativeNotebookTools.title": "Izvorni alati za bilježnice",
   "settings.experimental.nativeNotebookTools.description":
     "Omogući eksperimentalne alate za čitanje, uređivanje i izvršavanje VS Code bilježnica",

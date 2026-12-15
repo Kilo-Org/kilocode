@@ -16,6 +16,8 @@ export const STATE_GATED = new Set<string>([
   "agentManager.addSessionToWorktree",
   "agentManager.closeSession",
   "agentManager.persistSession",
+  "agentManager.scratchpad.list",
+  "agentManager.scratchpad.reveal",
   "agentManager.forgetSession",
   "agentManager.renameWorktree",
   "agentManager.requestBranches",

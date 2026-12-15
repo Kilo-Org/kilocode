@@ -121,9 +121,13 @@ describe("WorktreeStateManager", () => {
       })
       manager.armAutoName(wt.id, "session-1")
 
+      manager.updateWorktreePR(wt.id, 42, "https://github.com/o/r/pull/42", "merged")
       expect(manager.updateWorktreeBranch(wt.id, "my-manual-name")).toBe(true)
       expect(manager.getWorktree(wt.id)).toMatchObject({
         branch: "my-manual-name",
+        prNumber: undefined,
+        prUrl: undefined,
+        prState: undefined,
         originalBranch: "quiet-river",
         autoNameSessionId: undefined,
       })
@@ -167,6 +171,50 @@ describe("WorktreeStateManager", () => {
     it("adds session with null worktreeId", () => {
       const s = manager.addSession("local-1", null)
       expect(s.worktreeId).toBeNull()
+    })
+
+    it("restores owned worktrees and released conversations under the same parent", async () => {
+      manager.addSession("lead", null)
+      const api = manager.addWorktree({ branch: "api", path: "/tmp/api", parentBranch: "main" })
+      const web = manager.addWorktree({ branch: "web", path: "/tmp/web", parentBranch: "main" })
+      for (const wt of [api, web]) {
+        manager.addSession(wt.branch, wt.id, "lead")
+        manager.ownWorktree(wt.id, wt.branch)
+      }
+      manager.addSession("guest", api.id, "lead")
+      const nested = manager.addWorktree({ branch: "nested", path: "/tmp/nested", parentBranch: "api" })
+      manager.addSession("nested", nested.id, "api")
+      manager.ownWorktree(nested.id, "nested")
+      manager.freeWorktree(nested.id)
+      manager.updateWorktreePR(api.id, 9, "https://github.com/o/r/pull/9", "merged")
+      manager.freeWorktree(api.id)
+      await manager.flush()
+      const reopened = new WorktreeStateManager(root, () => {})
+      await reopened.load()
+      expect(reopened.getWorktrees()).toMatchObject([{ id: web.id, ownerSessionId: "web" }])
+      expect(reopened.getSession("web")?.parentSessionId).toBe("lead")
+      expect(reopened.getFreed()).toMatchObject([
+        { id: "nested", parentSessionId: "lead", branch: "nested" },
+        { id: "api", parentSessionId: "lead", prNumber: 9, prState: "merged" },
+      ])
+    })
+
+    it("ignores malformed freed children without losing the parent or its other children", async () => {
+      const createdAt = new Date().toISOString()
+      fs.writeFileSync(
+        path.join(root, ".kilo2", "agent-manager.json"),
+        JSON.stringify({
+          sessions: { parent: { worktreeId: null, createdAt } },
+          freed: {
+            bad: null,
+            other: { parentSessionId: 123 },
+            child: { parentSessionId: "parent", branch: "topic", createdAt, freedAt: createdAt },
+          },
+        }),
+      )
+      expect((await manager.load()).status).toBe("loaded")
+      expect(manager.getSession("parent")).toBeDefined()
+      expect(manager.getFreed().map((entry) => entry.id)).toEqual(["child"])
     })
 
     it("drops obsolete session prefs while loading state", async () => {

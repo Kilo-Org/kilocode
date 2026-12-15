@@ -12,6 +12,7 @@ import {
 } from "../src/routes/session/find"
 import type { SessionRow } from "../src/routes/session/rows"
 import { createAppFixture } from "./fixture/app"
+import { waitForHighlightedFrame } from "./fixture/frame" // kilocode_change(ci)
 import { directory, json } from "./fixture/tui-client"
 
 const chunk = (text: string): TextChunk => ({ __isChunk: true, text })
@@ -326,10 +327,11 @@ test("Find highlights prompts and markdown, moves between matches, and clears on
     id: "evt_find_stream",
     created: 100,
     type: "session.text.delta",
-    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```sh\necho typescript\n```" },
+    // kilocode_change(ci) - Use the bundled TypeScript grammar so painting the match needs no Bash parser download.
+    data: { sessionID, assistantMessageID: "message-01a", ordinal: 0, delta: "\n\n```ts\nconst typescript = 1\n```" }, // kilocode_change(ci)
   })
   await app.waitForFrame((frame) => frame.includes("Find · 1 of 2"))
-  await app.waitFor(() => painted("typescript").length === 2)
+  await waitForHighlightedFrame(app, () => painted("typescript").length === 2) // kilocode_change(ci)
   app.mockInput.pressEscape()
   await app.waitForFrame((frame) => frame.includes("Demo Model"))
   await search("foobar")

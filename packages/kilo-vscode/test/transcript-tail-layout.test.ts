@@ -43,7 +43,7 @@ test("the permission card renders at the end of the transcript only", () => {
 
   expect(composer).toBeDefined()
   expect(composer).not.toContain("PermissionDock")
-  expect(sessionView).toContain("<PermissionDock request={request} onPreview={props.onPreviewEdit} />")
+  expect(sessionView).toContain("<PermissionDock request={request} onPreview={props.onPreviewEdit}")
   expect(inTranscriptTail("{props.permission}")).toBe(true)
 })
 
@@ -51,7 +51,7 @@ test("the permission card renders at the end of the transcript only", () => {
 test("a permission or /btw slot keeps the transcript lane while the transcript is empty", () => {
   expect(messages).toContain("!props.tail?.()")
   expect(messages).toContain('"message-list-content-empty"')
-  expect(sessionView).toContain("tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state())}")
+  expect(sessionView).toContain("tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state()")
 })
 
 test("the permission card keeps the transcript readable lane", () => {

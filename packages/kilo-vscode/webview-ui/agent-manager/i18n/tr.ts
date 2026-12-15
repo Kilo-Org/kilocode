@@ -180,6 +180,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Genel",
   "agentManager.shortcuts.previousItem": "Önceki öğe",
   "agentManager.shortcuts.nextItem": "Sonraki öğe",
+  "agentManager.shortcuts.expandWorkers": "Alt ajan grubunu genişlet",
+  "agentManager.shortcuts.collapseWorkers": "Alt ajan grubunu daralt",
   "agentManager.shortcuts.newWorktree": "Yeni worktree",
   "agentManager.shortcuts.advancedWorktree": "Yeni worktree yapılandır",
   "agentManager.shortcuts.openWorktree": "Worktree aç",
@@ -435,6 +437,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Sonuna geldiniz!",
 
   "agentManager.documents.title": "Belgeler",
+  "agentManager.documents.scratchpad": "Ortak not defteri",
+  "agentManager.documents.scratchpadEmpty": "Not defterinde henüz dosya yok.",
   "agentManager.documents.toggle": "Belge panelini aç/kapat",
   "agentManager.documents.tabs": "Açık belgeler",
   "agentManager.documents.empty": "Burada önizlemek için sohbetten veya diff üzerinden bir dosya açın.",
@@ -562,4 +566,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "{{count}} klasörü sil ({{size}})",
   "agentManager.orphans.cancel": "İptal",
   "agentManager.error.title": "Agent Manager hatası",
+  "agentManager.coordination.expand": "Agent'larını göster",
+  "agentManager.coordination.collapse": "Agent'larını gizle",
+  "agentManager.coordination.working": "{{count}} çalışıyor",
+  "agentManager.coordination.merged": "{{count}} birleştirildi",
+  "agentManager.coordination.needsYou": "Sizi bekliyor",
+  "agentManager.coordination.freed": "Worktree serbest bırakıldı. Konuşmayı okumak için tıklayın.",
 }

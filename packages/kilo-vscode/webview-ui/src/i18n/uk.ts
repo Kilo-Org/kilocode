@@ -991,6 +991,9 @@ export const dict = {
     "Голосове введення недоступне у віддалених вікнах. Відкрийте Kilo у локальному вікні, щоб використовувати мікрофон.",
   "settings.models.speechToTextModel.title": "Модель мовлення в текст",
   "settings.models.speechToTextModel.description": "Виберіть модель транскрипції Kilo Gateway для голосового введення.",
+  "settings.experimental.swarmWorktrees.title": "Робочі дерева Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Дозволити Kilo доручати завдання агентам в окремих робочих деревах Git і відстежувати їхні пул-реквести.",
   "settings.experimental.nativeNotebookTools.title": "Власні інструменти для блокнотів",
   "settings.experimental.nativeNotebookTools.description":
     "Увімкнути експериментальні інструменти для читання, редагування та виконання блокнотів VS Code",

@@ -6,6 +6,8 @@ const MAX_JUMP_INDEX = 9
 export const defaultBindings: Record<string, string> = {
   previousSession: isMac ? "⌘⌥↑" : "Ctrl+Alt+↑",
   nextSession: isMac ? "⌘⌥↓" : "Ctrl+Alt+↓",
+  expandWorkers: isMac ? "⌘⌥⇧→" : "Ctrl+Alt+Shift+→",
+  collapseWorkers: isMac ? "⌘⌥⇧←" : "Ctrl+Alt+Shift+←",
   previousTab: isMac ? "⌘⌥←" : "Ctrl+Alt+←",
   nextTab: isMac ? "⌘⌥→" : "Ctrl+Alt+→",
   previousTerminal: isMac ? "⌘⇧[" : "Ctrl+Shift+[",

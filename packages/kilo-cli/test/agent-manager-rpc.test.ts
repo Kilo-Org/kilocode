@@ -1,12 +1,19 @@
+import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode, type RpcClient } from "@opencode/client"
+import { Agent } from "@opencode/core/agent"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
+import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Project } from "@opencode/core/project"
 import { Tool } from "@opencode/core/tool"
-import { Agent } from "@opencode/schema/agent"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
+import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
+import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Location } from "@opencode/schema/location"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -16,10 +23,11 @@ import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
 import { Context, Effect, Fiber, Layer, References } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { KiloHost } from "../src/host"
+import { loadPlugins } from "./lib/plugins"
 
 type Closable = { readonly type: string; readonly data?: Record<string, unknown> }
 
@@ -40,9 +48,11 @@ const boot =
       KILO_API_URL: process.env.KILO_API_URL,
       KILO_API_KEY: process.env.KILO_API_KEY,
       KILO_AGENT_MANAGER_HOST: process.env.KILO_AGENT_MANAGER_HOST,
+      KILO_SWARM_WORKTREES: process.env.KILO_SWARM_WORKTREES,
     }
     // The extension is the Agent Manager host, and only a host gets the tool that calls its RPC.
     process.env.KILO_AGENT_MANAGER_HOST = "1"
+    process.env.KILO_SWARM_WORKTREES = "1"
     process.env.KILO_API_URL = backend.url
     delete process.env.KILO_API_KEY
     try {
@@ -158,6 +168,7 @@ test(
           )
           const result = yield* Fiber.join(toolFiber)
           expect(JSON.parse(result.output ?? "")).toMatchObject({ sections: [], ungrouped: [] })
+          expect(result.output).not.toContain("action=reopen")
           expect(yield* Effect.promise(() => rpc.list({}, { location }))).toEqual([])
 
           const rejected = yield* agentManager
@@ -190,7 +201,7 @@ test(
           yield* Effect.promise(() =>
             waitFor(() =>
               events().some(
-                (event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.mode === "local",
+                (event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.mode === "local" && event.data.swarm === false,
               ),
             ),
           )
@@ -232,6 +243,112 @@ test(
           "rpc.kilocode.agent-manager.start",
         ]),
       )
+    }),
+  ),
+  30_000,
+)
+
+test(
+  "Code delegates across worktrees without sharing its board or notes with unrelated sessions",
+  boot(({ client, directory }) =>
+    Effect.gen(function* () {
+      const context = yield* Effect.context<LocationServiceMap.Service>()
+      const global = yield* Global.Service
+      const workerDir = path.join(directory, "worker")
+      // Separate non-Git directories are different projects and cannot share a board.
+      yield* Effect.promise(async () => {
+        await $`git init -q -b main ${directory}`.quiet()
+        await $`git -C ${directory} -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init`.quiet()
+        await $`git -C ${directory} worktree add -q -b worker ${workerDir}`.quiet()
+      })
+      const participant = Effect.fnUntraced(function* (
+        dir: string,
+        options: { parentID?: Session.ID; metadata?: Record<string, string> } = {},
+      ) {
+        yield* loadPlugins(context, dir)
+        const location = { directory: dir }
+        const agent = Agent.ID.make(options.parentID ? "explore" : "code")
+        const session = yield* Effect.promise(() => client.session.create({ location, agent, ...options }))
+        const sessionID = Session.ID.make(session.id)
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
+        return yield* Effect.gen(function* () {
+          const agents = yield* Agent.Service
+          const info = yield* agents.get(agent)
+          if (!info) throw new Error(`Missing ${agent}`)
+          const tools = yield* Tool.Service
+          const snapshot = yield* tools.snapshot(PermissionPolicy.fromRules(info.permissions), { sessionID })
+          const hooks = yield* PluginHooks.Service
+          const prompt = Effect.gen(function* () {
+            const system: Array<{ type: "text"; text: string }> = []
+            yield* hooks.trigger("session", "context", {
+              sessionID, agent, system, messages: [], options: {},
+              model: { providerID: Provider.ID.make("kilo"), id: Model.ID.make("test") },
+              tools: Object.fromEntries(snapshot.definitions.map((t) => [t.name, { description: t.description, input: t.inputSchema }])),
+            })
+            return system.map((part) => part.text).join("\n")
+          })
+          const run = (name: string, input: Record<string, unknown>) =>
+            snapshot.execute({
+              sessionID, agent, messageID: SessionMessage.ID.create(),
+              call: { type: "tool-call", id: `call_${crypto.randomUUID()}`, name, input },
+            }).pipe(Effect.map((result) => result.content.flatMap((p) => p.type === "text" ? [p.text] : []).join("")))
+          const board = Effect.promise(() => client.rpc(KiloBoardRpc.Definition).get({ sessionID }, { location }))
+          return { sessionID, prompt, run, board }
+        }).pipe(Effect.provide(LocationServiceMap.Service.get(ref)))
+      })
+
+      const metadata = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" }
+      const parent = yield* participant(directory, { metadata })
+      const folder = path.join(global.data, "scratchpads", parent.sessionID)
+      expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
+      const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
+      expect(workflow).toContain('mode: "worktree"')
+      expect(workflow).toContain("## Supervise PRs")
+      expect(yield* Effect.promise(() => exists(folder))).toBe(false)
+
+      const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
+      const worker = yield* participant(workerDir, {
+        metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
+      })
+      const local = yield* participant(workerDir, { metadata: notes })
+      const sub = yield* participant(workerDir, { parentID: worker.sessionID })
+      const solo = yield* participant(directory)
+      expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
+      for (const action of ["release", "reopen"]) {
+        const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)
+        expect(error.message).toContain("only in Agent Manager")
+      }
+      expect(yield* solo.prompt).not.toContain("swarm-worktrees")
+      expect(yield* worker.prompt).toContain(folder)
+      expect(yield* parent.prompt).toContain("Swarm board across worktrees")
+      yield* worker.run("board_post", { to: "main", type: "RESULT", body: "Ready" })
+      expect((yield* parent.board).messages).toMatchObject([{ from: worker.sessionID, body: "Ready" }])
+      expect(yield* local.prompt).toContain(folder)
+      expect((yield* local.board).messages).toEqual([])
+
+      const own = path.join(directory, "parent.ts")
+      yield* parent.run("write", { path: own, content: "export const x = 1\n" })
+      expect(yield* Effect.promise(() => Bun.file(own).text())).toContain("export const x = 1")
+      const plan = path.join(folder, "AGENTS.md")
+      yield* parent.run("write", { path: plan, content: "Run the smoke test" })
+      yield* worker.run("write", { path: path.join(folder, "skills", "ui.md"), content: "UI checks\nDetails here" })
+      expect(yield* sub.run("read", { path: plan })).toContain("Run the smoke test")
+      const shared = yield* worker.prompt
+      expect(shared).toContain("Run the smoke test")
+      expect(shared).toContain("UI checks")
+      expect(shared).not.toContain("Details here")
+      expect(yield* solo.prompt).not.toContain(folder)
+      expect((yield* solo.run("write", { path: plan, content: "overwrite" }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
+      yield* Effect.promise(() => symlink(directory, path.join(folder, "outside"), "junction"))
+      const escape = path.join(folder, "outside", "other.ts")
+      expect((yield* worker.run("write", { path: escape, content: "escape" }).pipe(Effect.flip)).message).toContain(folder)
+
+      const rpc = client.rpc(KiloAgentManagerRpc.Definition)
+      const remove = (sessionID: Session.ID) => Effect.promise(() => rpc.removeScratchpad({ sessionID }, { location: { directory } }))
+      expect(yield* remove(worker.sessionID)).toEqual({ removed: false })
+      expect(yield* remove(parent.sessionID)).toEqual({ removed: true })
+      expect(yield* Effect.promise(() => exists(folder))).toBe(false)
+      expect((yield* worker.board).messages).toEqual([])
     }),
   ),
   30_000,

@@ -105,7 +105,6 @@ export function createHostAutoApprove(input: {
   }
 
   const sweep = () => {
-    sync()
     if (!enabled()) return
     const directories = new Set([...(hostState ? [hostState.directory] : []), ...input.directories()])
     void input
@@ -116,6 +115,7 @@ export function createHostAutoApprove(input: {
             api.permission.request.list({ location: { directory } }).catch(() => undefined),
           ),
         )
+        sync()
         for (const list of lists) if (list) controller.approve(list.data)
       })
       .catch((error: unknown) => input.log(`Auto-approve sweep failed: ${String(error)}`))

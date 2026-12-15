@@ -2,6 +2,9 @@ import type { JSX } from "solid-js"
 import type { LocalGitStats, WorktreeGitStats } from "../src/types/messages/agent-manager"
 import { SessionActionsRow } from "../src/v2/session-actions-row"
 import { freezeValue, useViewActive } from "../src/v2/view-active"
+import { linkChildren, type ChildDeps } from "./coordination/ChildDock"
+export { childDeps } from "./coordination/ChildDock"
+import { provideLinkedAgents } from "../src/components/chat/linked-agents"
 import { LOCAL } from "./navigate"
 
 export function createSessionActionsRenderer(deps: {
@@ -21,7 +24,10 @@ export function createSessionActionsRenderer(deps: {
   onConfigureWorktree: () => void
   onMoveToWorktree: (id: string) => void
   onShowChanges: () => void
+  /** The children of a coordinating session, shown alongside its background agents. */
+  children: ChildDeps
 }) {
+  provideLinkedAgents(linkChildren(deps.children))
   return (hasMessages: boolean, todos: JSX.Element, agents: JSX.Element) => {
     const active = useViewActive()
     const id = freezeValue(active, deps.sessionId)

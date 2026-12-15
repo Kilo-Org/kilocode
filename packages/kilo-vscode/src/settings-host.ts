@@ -58,6 +58,7 @@ export const KILO_SETTING_KEYS = [
   "integratedBrowser",
   "agentManager.browser.useSystemChrome",
   "agentManager.browser.openLinksIn",
+  "experimental.swarmWorktrees",
   "experimental.nativeNotebookTools",
   "experimental.conversationPromptHistory",
 ] as const

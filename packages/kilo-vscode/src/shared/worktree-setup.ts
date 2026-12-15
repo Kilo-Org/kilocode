@@ -26,6 +26,8 @@ export interface AgentManagerWorktreeSetupMessage {
 
 export interface PendingCheckoutReservation {
   checkoutId: string
+  /** Group a delegated checkout before its worker session exists. */
+  parentSessionId?: string
   branch?: string
   label?: string
 }

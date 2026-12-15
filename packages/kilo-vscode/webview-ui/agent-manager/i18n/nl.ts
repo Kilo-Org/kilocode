@@ -176,6 +176,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Globaal",
   "agentManager.shortcuts.previousItem": "Vorig item",
   "agentManager.shortcuts.nextItem": "Volgend item",
+  "agentManager.shortcuts.expandWorkers": "Subagentgroep uitvouwen",
+  "agentManager.shortcuts.collapseWorkers": "Subagentgroep samenvouwen",
   "agentManager.shortcuts.newWorktree": "Nieuwe worktree",
   "agentManager.shortcuts.advancedWorktree": "Nieuwe worktree configureren",
   "agentManager.shortcuts.openWorktree": "Worktree openen",
@@ -430,6 +432,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Je hebt het einde bereikt!",
 
   "agentManager.documents.title": "Documenten",
+  "agentManager.documents.scratchpad": "Gedeeld kladblok",
+  "agentManager.documents.scratchpadEmpty": "Er staan nog geen bestanden in het kladblok.",
   "agentManager.documents.toggle": "Documentenpaneel tonen/verbergen",
   "agentManager.documents.tabs": "Geopende documenten",
   "agentManager.documents.empty": "Open een bestand vanuit de chat of diff om het hier te bekijken.",
@@ -558,4 +562,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "{{count}} mappen verwijderen ({{size}})",
   "agentManager.orphans.cancel": "Annuleren",
   "agentManager.error.title": "Agent Manager-fout",
+  "agentManager.coordination.expand": "Toon de agents",
+  "agentManager.coordination.collapse": "Verberg de agents",
+  "agentManager.coordination.working": "{{count}} aan het werk",
+  "agentManager.coordination.merged": "{{count}} samengevoegd",
+  "agentManager.coordination.needsYou": "Heeft je nodig",
+  "agentManager.coordination.freed": "Worktree vrijgegeven. Klik om het gesprek te lezen.",
 }

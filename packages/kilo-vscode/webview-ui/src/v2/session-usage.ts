@@ -11,8 +11,9 @@ import type {
   SessionMessageInfo,
   TokenUsageInfo,
 } from "@opencode/client"
-import { lastAssistantWithUsage } from "@opencode/client/solid"
+import { lastAssistantWithUsage, type Data } from "@opencode/client/solid"
 import { revertedChildren } from "../components/chat/background-agents"
+import type { LinkedAgents } from "../components/chat/linked-agents"
 import { visibleMessages } from "./revert"
 
 type UsageTokens = TokenUsageInfo
@@ -36,6 +37,32 @@ const LABEL_CAP = 24
 const VISIBLE_CHILDREN = 8
 // The subagent tool is named `subagent`; older sessions can still carry `task`.
 const CHILD_TOOLS: ReadonlySet<string> = new Set(["subagent", "task"])
+
+/** A worktree worker is a separate session root. Follow only the dock's ownership links, never the whole project. */
+export function usageTree(id: string, session: Data["session"], linked?: LinkedAgents) {
+  const roots = new Map([[id, session]])
+  const members = new Map<string, SessionInfo>()
+  const workers = new Map<string, Data["session"]>()
+  const labels = new Map<string, string>()
+  for (const [root, store] of roots) {
+    // Keep the worker's store even before its first sync, including after a move back to Local.
+    if (root !== id) workers.set(root, store)
+    const family = [...new Set([root, ...store.family(root)])].flatMap((key) => store.get(key) ?? [])
+    const visible = revertedMembers(family, store.message.list)
+    for (const member of sessionSubtree(visible, root)) {
+      members.set(member.id, member)
+      if (root !== id) workers.set(member.id, store)
+    }
+    for (const child of linked?.agents(root) ?? []) {
+      if (roots.has(child.id)) continue
+      const source = linked?.store(child.id)
+      if (!source) continue
+      roots.set(child.id, source)
+      if (child.description) labels.set(child.id, child.description)
+    }
+  }
+  return { members: [...members.values()], workers, labels }
+}
 
 export function sessionSubtree(family: readonly SessionInfo[], sessionID: string): SessionInfo[] {
   const members = new Map(family.map((item) => [item.id, item]))

@@ -169,6 +169,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Globalno",
   "agentManager.shortcuts.previousItem": "Prethodni element",
   "agentManager.shortcuts.nextItem": "Sljedeći element",
+  "agentManager.shortcuts.expandWorkers": "Proširi grupu podagenata",
+  "agentManager.shortcuts.collapseWorkers": "Skupi grupu podagenata",
   "agentManager.shortcuts.newWorktree": "Novi Worktree",
   "agentManager.shortcuts.advancedWorktree": "Konfiguriši novi worktree",
   "agentManager.shortcuts.openWorktree": "Otvori worktree",
@@ -422,6 +424,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Došli ste do kraja!",
 
   "agentManager.documents.title": "Dokumenti",
+  "agentManager.documents.scratchpad": "Zajednička bilježnica",
+  "agentManager.documents.scratchpadEmpty": "Još nema datoteka u bilježnici.",
   "agentManager.documents.toggle": "Prikaži/sakrij panel dokumenata",
   "agentManager.documents.tabs": "Otvoreni dokumenti",
   "agentManager.documents.empty": "Otvorite datoteku iz chata ili diff da biste je ovdje pregledali.",
@@ -549,4 +553,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "Izbriši {{count}} foldera ({{size}})",
   "agentManager.orphans.cancel": "Otkaži",
   "agentManager.error.title": "Greška Agent Managera",
+  "agentManager.coordination.expand": "Prikaži njene agente",
+  "agentManager.coordination.collapse": "Sakrij njene agente",
+  "agentManager.coordination.working": "{{count}} radi",
+  "agentManager.coordination.merged": "{{count}} spojeno",
+  "agentManager.coordination.needsYou": "Čeka te",
+  "agentManager.coordination.freed": "Worktree oslobođen. Klikni da pročitaš konverzaciju.",
 }

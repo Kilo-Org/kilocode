@@ -984,6 +984,9 @@ export const dict = {
     "ورودی صوتی در پنجره‌های راه دور در دسترس نیست. برای استفاده از میکروفون، Kilo را در یک پنجره محلی باز کنید.",
   "settings.models.speechToTextModel.title": "مدل تبدیل گفتار به متن",
   "settings.models.speechToTextModel.description": "مدل رونویسی Kilo Gateway را برای ورودی صوتی انتخاب کنید.",
+  "settings.experimental.swarmWorktrees.title": "worktreeهای Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "به Kilo اجازه دهید کارها را به عامل‌ها در worktreeهای جداگانهٔ Git واگذار کند و درخواست‌های ادغام آن‌ها را پیگیری کند.",
   "settings.experimental.nativeNotebookTools.title": "ابزارهای بومی Notebook",
   "settings.experimental.nativeNotebookTools.description":
     "ابزارهای آزمایشی برای خواندن، ویرایش و اجرای VS Code notebooks را فعال کنید",

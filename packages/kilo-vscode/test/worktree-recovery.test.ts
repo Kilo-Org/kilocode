@@ -57,7 +57,7 @@ describe("worktree recovery", () => {
         calls.push("reconcile")
         return ctx.report
       },
-      refresh: (worktreeId) => calls.push(`refresh:${worktreeId}`),
+      refresh: (worktreeId, projectId) => calls.push(`refresh:${projectId}:${worktreeId}`),
       reveal: (path) => calls.push(`reveal:${path}`),
       teardown: async (_root, path) => {
         calls.push(`teardown:${path}`)
@@ -90,7 +90,7 @@ describe("worktree recovery", () => {
     expect(ctx.stale.has(id)).toBe(false)
     // The refresh has to happen: the failures recorded while the directory was gone would otherwise
     // keep the worktree parked for up to the full quarantine window after the user repaired it.
-    expect(calls).toEqual(["reconcile", `refresh:${id}`, "push"])
+    expect(calls).toEqual(["reconcile", `refresh:${ctx.id}:${id}`, "push"])
   })
 
   it("reports a failed restore without clearing anything", async () => {

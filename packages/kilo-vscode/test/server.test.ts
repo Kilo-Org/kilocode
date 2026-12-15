@@ -124,6 +124,14 @@ describe("indexingEnvironment", () => {
 describe("settingsEnvironment", () => {
   const editor = "Visual Studio Code 1.114.0"
 
+  test("Swarm worktrees require an explicit opt-in even if inherited from the shell", () => {
+    const settings = { claudeCodeCompat: false, extraCaCerts: "", editor }
+    const off = environment({ KILO_SWARM_WORKTREES: "1" }, settingsEnvironment(settings))
+    expect(off.KILO_AGENT_MANAGER_HOST).toBe("1")
+    expect(off.KILO_SWARM_WORKTREES).toBeUndefined()
+    expect(settingsEnvironment({ ...settings, swarmWorktrees: true }).KILO_SWARM_WORKTREES).toBe("1")
+  })
+
   test("reports the editor to the Gateway and disables Claude Code loading by default", () => {
     expect(settingsEnvironment({ claudeCodeCompat: false, extraCaCerts: "", editor })).toEqual({
       KILOCODE_EDITOR_NAME: editor,
