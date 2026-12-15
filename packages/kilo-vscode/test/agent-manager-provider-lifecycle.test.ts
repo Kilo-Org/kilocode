@@ -101,7 +101,6 @@ describe("Agent Manager worktree lifecycle", () => {
       abort: async (ids) => {
         calls.push(`abort:${ids.join(",")}`)
       },
-      unsaved: async () => undefined,
       push: () => calls.push("push"),
       register: () => undefined,
       skipStats: (_, projectId) => calls.push(projectId === ctx.id ? "stats:skip" : "wrong project"),
@@ -670,6 +669,16 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getFreed()).toEqual([])
     })
 
+    it("explicitly deleting the parent removes a child that normal release protects", async () => {
+      const lead = parent()
+      const child = worker("api")
+      const agents = children({ files: 2, commits: 1 })
+      expect(await agents.free(api)).toContain("2 uncommitted files and 1 commit")
+      await deleteLifecycleWorktree(ctx, host, lead.id)
+      expect(ctx.worktreeManager().detachWorktree).toHaveBeenCalledWith(child.path, child.branch)
+      expect(state.getWorktrees()).toEqual([])
+    })
+
     it("checks all descendants first, then deletes deepest first without touching guest worktrees", async () => {
       const lead = parent()
       const child = worker("api")
@@ -685,10 +694,6 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(detach).not.toHaveBeenCalled()
 
       client.session.active.mockResolvedValue({})
-      host.unsaved = async (wt) => wt.id === other.id ? "uncommitted work" : undefined
-      await deleteLifecycleWorktree(ctx, host, lead.id)
-      expect(detach).not.toHaveBeenCalled()
-      host.unsaved = async () => undefined
       host.clearRun = async (id) => id !== other.id
       await deleteLifecycleWorktree(ctx, host, lead.id)
       expect(state.getWorktree(lead.id)).toBeDefined()

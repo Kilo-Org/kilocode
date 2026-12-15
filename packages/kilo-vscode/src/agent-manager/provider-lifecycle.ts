@@ -119,7 +119,6 @@ export interface LifecycleHost {
     requestId?: string,
   ) => void
   abort: (sessionIds: string[]) => Promise<void>
-  unsaved: (worktree: Worktree, projectId: string) => Promise<string | undefined>
   push: () => void
   register: (sessionId: string, dir: string) => void
   skipStats: (worktreeId: string, projectId: string) => void
@@ -326,10 +325,11 @@ async function teardownDescendants(
   if (descendants.length === 0) return undefined
   const state = ctx.peekState()
   if (!state) return undefined
-  const blocked = await preflightCascade(host, state, descendants, parent, ctx.id)
+  const blocked = await preflightCascade(host, state, descendants, parent)
   if (blocked) return blocked
+  // Explicit deletion covers local changes in every owned checkout, just as it does in the parent.
   for (const child of descendants) {
-    const error = await teardownWorktree(ctx, host, child.id, { check: (wt) => host.unsaved(wt, ctx.id) })
+    const error = await teardownWorktree(ctx, host, child.id, {})
     if (error) return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
   }
   return undefined
@@ -340,7 +340,6 @@ async function preflightCascade(
   state: WorktreeStateManager,
   descendants: readonly Worktree[],
   parent: Worktree,
-  projectId: string,
 ): Promise<string | undefined> {
   try {
     const client = await host.client()
@@ -351,10 +350,6 @@ async function preflightCascade(
         if (wt === parent) return checked.error
         return `Cannot delete worktree while child worktree "${wt.label ?? wt.branch}" is active or waiting for input`
       }
-      // Only the parent was explicitly selected for deletion.
-      if (wt === parent) continue
-      const kept = await host.unsaved(wt, projectId)
-      if (kept) return `Cannot delete child worktree "${wt.label ?? wt.branch}": ${kept}`
     }
     return undefined
   } catch (error) {
