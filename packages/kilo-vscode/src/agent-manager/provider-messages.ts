@@ -3,6 +3,7 @@
 import * as vscode from "vscode"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type { AgentManagerConnection } from "./connection"
+import type { ScratchpadDocuments } from "./coordination/scratchpad"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -83,6 +84,7 @@ export interface MessageHost {
   openWorktreeFile: (id: string, filePath: string, line?: number, column?: number) => Promise<void>
   copyFilePath: (id: string, filePath: string) => Promise<void>
   readDocument: (sessionId: string, file: string, contextKey?: string) => Promise<void>
+  scratchpad: ScratchpadDocuments
   validateFiles: (id: string, sessionId: string, paths: string[]) => Promise<void>
   runKey: (worktreeId: string) => string
   view: (sessionIds: string[]) => void
@@ -112,6 +114,8 @@ export async function handleMessage(m: AgentManagerInMessage, host: MessageHost)
   }
   await host.scope.run(ctx, async () => {
     if (await shouldWaitForState(m, ctx, host)) return
+    if (m.type === "agentManager.scratchpad.list" || m.type === "agentManager.scratchpad.reveal")
+      return host.scratchpad.handle(m, ctx.peekState())
     if (await handleWorktree(m, ctx, host)) return
     if (await handleSession(m, ctx, host)) return
     if (handleUi(m, host)) return

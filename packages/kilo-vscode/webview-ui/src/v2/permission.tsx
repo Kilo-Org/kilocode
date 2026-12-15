@@ -25,6 +25,7 @@ const LABELS: Record<string, string> = {
 
 export function PermissionDock(props: {
   request: PermissionRequest
+  beforeReply?: () => Promise<void> | undefined
   /** Opens the proposed file changes of an edit request; the Agent Manager shows them in its edit preview. */
   onPreview?: (files: FileDiffInfo[], sessionID: string) => void
 }) {
@@ -60,8 +61,10 @@ export function PermissionDock(props: {
 
   const wider = () => widerRule(props.request)
 
-  const answer = (decision: "once" | "always" | "reject", broader?: string, message?: string) => {
+  const answer = async (decision: "once" | "always" | "reject", broader?: string, message?: string) => {
     const request = props.request
+    const binding = props.beforeReply?.()
+    if (binding) await binding
     const trimmed = message?.trim()
     const reply = (input: {
       sessionID: string

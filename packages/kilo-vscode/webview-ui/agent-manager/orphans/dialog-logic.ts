@@ -60,6 +60,17 @@ export function formatOrphanBytes(bytes: number): string {
 
 export type RevealPlatform = "mac" | "windows" | "linux"
 
+const REVEAL_KEYS = {
+  mac: "agentManager.orphans.revealMac",
+  windows: "agentManager.orphans.revealWindows",
+  linux: "agentManager.orphans.revealLinux",
+} as const
+
+export function revealLabelKey(userAgent: string | undefined) {
+  if (userAgent === undefined) return "agentManager.orphans.reveal"
+  return REVEAL_KEYS[revealPlatform(userAgent)]
+}
+
 /** OS-family detection for the reveal button's platform-specific label. */
 export function revealPlatform(userAgent: string): RevealPlatform {
   if (/Mac|iPhone|iPad/.test(userAgent)) return "mac"

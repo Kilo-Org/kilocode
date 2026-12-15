@@ -116,7 +116,14 @@ describe("host auto-approve sweep", () => {
       log: () => undefined,
     })
 
+    auto.event(asked("per_tree", "/repo/.kilo/worktrees/one"))
     auto.sweep()
+    await tick()
+    expect(replied).toEqual([])
+
+    enabled = true
+    auto.sweep()
+    enabled = false // The user switched it off while requests were being fetched.
     await tick()
     expect(replied).toEqual([])
 

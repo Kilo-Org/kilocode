@@ -171,7 +171,13 @@ function action(message: BrowserControlMessage, browser: BrowserBroker, surface:
   const { sessionId, projectId } = surface
   if (message.kind === "state") {
     const current = browser.get(sessionId, projectId)
-    if (current) surface.state(current)
+    if (current) {
+      surface.state(current)
+      return true
+    }
+    // Both surfaces request state when a session's browser panel first mounts.
+    const directory = surface.openDirectory?.()
+    if (directory) void browser.prepare({ sessionId, projectId, directory })
     return true
   }
   if (streaming(message, browser, surface)) return true

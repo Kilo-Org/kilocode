@@ -21,8 +21,9 @@ import type { ScriptTerminalManager } from "./ScriptTerminalManager"
 import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { CreateWorktreeOnDiskOptions, CreateWorktreeOnDiskResult } from "./worktree-create"
-import type { GitStatsPoller } from "./GitStatsPoller"
-import type { PRStatusBridge } from "./pr-status-bridge"
+import type { GitOps } from "./GitOps"
+import { unsaved } from "./coordination/release"
+import type { ProjectPollers } from "./project/pollers"
 import { clearScriptTerminals } from "./script-terminal-runtime"
 import type { Timing } from "./creation-timing"
 import type { CreationBoot } from "./provider-lifecycle"
@@ -40,8 +41,8 @@ export interface ProviderHostsSource {
   readonly terminalRouter: TerminalRouter
   readonly scripts: { manager: ScriptTerminalManager }
   readonly run: RunController
-  readonly statsPoller: GitStatsPoller
-  readonly prBridge: PRStatusBridge
+  readonly gitOps: GitOps
+  readonly projectPollers: ProjectPollers
   readonly panel: PanelContext | undefined
   readonly context: ProjectContext | undefined
   readonly state: WorktreeStateManager | undefined
@@ -102,6 +103,7 @@ export interface ProviderHostsSource {
   openWorktreeFile(id: string, file: string, line?: number, column?: number): Promise<void>
   copyFilePath(id: string, file: string): Promise<void>
   readDocument(sessionId: string, file: string, contextKey?: string): Promise<void>
+  readonly scratchpad: MessageHost["scratchpad"]
   validateFiles(id: string, sessionId: string, paths: string[]): Promise<void>
   runKey(id: string): string
   trackOpenSessions(ids: string[]): void
@@ -157,6 +159,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     openWorktreeFile: (id, file, line, column) => p.openWorktreeFile(id, file, line, column),
     copyFilePath: (id, file) => p.copyFilePath(id, file),
     readDocument: (sessionId, file, contextKey) => p.readDocument(sessionId, file, contextKey),
+    scratchpad: p.scratchpad,
     validateFiles: (id, sessionId, paths) => p.validateFiles(id, sessionId, paths),
     runKey: (id) => p.runKey(id),
     view: (ids) => p.connection.view(ids),
@@ -178,11 +181,12 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
       p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
+    unsaved: (wt, projectId) => unsaved(p, wt, projectId),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),
-    skipStats: (id) => p.statsPoller.skipWorktree(id),
-    unskipStats: (id) => p.statsPoller.unskipWorktree(id),
-    removePR: (id) => p.prBridge.remove(id),
+    skipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.skipWorktree(id),
+    unskipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.unskipWorktree(id),
+    removePR: (id, projectId) => p.projectPollers.get(projectId)?.pr.remove(id),
     removeRun: (id) => p.run.remove(id),
     clearRun: (id) => clearScriptTerminals(p.scripts.manager, id, p.context?.id),
     forgetName: (id) => p.naming.forget(id),

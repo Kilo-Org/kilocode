@@ -31,16 +31,16 @@ import {
   mergeModelUsage,
   modelLabel,
   modelUsage,
-  revertedMembers,
-  sessionSubtree,
   sessionUsage,
   sumCost,
   sumTokens,
+  usageTree,
   type ModelUsage,
 } from "../../v2/session-usage"
 import { TaskTimeline } from "./TaskTimeline"
 import { ContextProgress } from "./ContextProgress"
 import { TaskUsage } from "./TaskUsage"
+import { linkedAgents } from "./linked-agents"
 import { renderable } from "../../utils/timeline/timeline-parts"
 
 interface TaskHeaderProps {
@@ -70,23 +70,16 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
   const money = createMemo(() => new Intl.NumberFormat(language.locale(), { style: "currency", currency: "USD" }))
   const fmt = (n: number) => money().format(n)
 
-  // The viewed session plus its descendants. `family` returns session IDs, so resolve each one first.
-  const members = createMemo(() => {
-    const id = props.sessionID
-    const ids = new Set([id, ...v2.data.session.family(id)])
-    const list = [...ids].flatMap((memberID) => {
-      const member = v2.data.session.get(memberID)
-      return member ? [member] : []
-    })
-    return sessionSubtree(
-      revertedMembers(list, (memberID) => v2.data.session.message.list(memberID)),
-      id,
+  const tree = createMemo(() => usageTree(props.sessionID, v2.data.session, linkedAgents()))
+  const members = () => tree().members
+  const store = (id: string) => tree().workers.get(id) ?? v2.data.session
+  const labels = createMemo(() => {
+    const labels = childLabels(
+      members().map((member) => visibleMessages(store(member.id).message.list(member.id), member.revert)),
     )
+    for (const [id, name] of tree().labels) labels.set(id, name)
+    return labels
   })
-
-  const labels = createMemo(() =>
-    childLabels(members().map((member) => visibleMessages(v2.data.session.message.list(member.id), member.revert))),
-  )
 
   const breakdown = createMemo(() =>
     costBreakdown(members(), labels(), props.sessionID, language.t("context.stats.thisSession")),
@@ -102,7 +95,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
 
   const costTooltip = createMemo(() => {
     const items = breakdown()
-    if (items.length <= 1) return <span>{language.t("context.usage.sessionCost")}</span>
+    if (items.length <= 1 && !tree().workers.size) return <span>{language.t("context.usage.sessionCost")}</span>
     const collapsed = collapseCostBreakdown(items, (n) =>
       language.t("context.usage.olderSessions", { count: String(n) }),
     )
@@ -189,11 +182,23 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
     setTaskTimelineVisible(next)
   }
 
+  // Unopened worktrees receive live usage in their own store only once their sessions are known. Sync just the
+  // session records, not transcripts. Each store caches family reads and registers newly discovered descendants.
+  createEffect(() => {
+    if (!viewActive() || v2.connection.status() !== "connected") return
+    for (const [id, source] of tree().workers) void source.sync(id, { children: true }).catch(() => {})
+  })
+
   // The per-model detail is recomputed from the server history, so reverted and finished messages are always
   // reflected. Reads are bounded: 20 pages of 200 messages per member, one member at a time, and the messages are
   // released after their rows are computed.
   const [detailModels, setDetailModels] = createSignal<readonly ModelUsage[]>([])
-  const [revision, setRevision] = createSignal(0)
+  // An idle timestamp changes when any member finishes, even if the parent stayed idle the whole time.
+  const revision = createMemo(() =>
+    members()
+      .map((member) => `${member.id}:${member.time.idle}:${member.revert?.messageID}:${member.revert?.partID}`)
+      .join(","),
+  )
   const synced = new Set<string>()
   let run = 0
   let controller: AbortController | undefined
@@ -214,32 +219,12 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
       },
     ),
   )
-  // A finished turn is when the server history can hold new messages. A revert changes the tree without an idle
-  // transition, so watch the revert flag of every member too.
-  createEffect(
-    on(
-      () => v2.data.session.status(props.sessionID),
-      (status) => {
-        if (status === "idle") setRevision((value) => value + 1)
-      },
-      { defer: true },
-    ),
-  )
-  createEffect(
-    on(
-      () =>
-        members()
-          .map((member) => `${member.id}:${member.revert ? "1" : "0"}`)
-          .join(","),
-      () => setRevision((value) => value + 1),
-      { defer: true },
-    ),
-  )
 
   // Load the descendants' session infos so the subtree includes nested subagents, not only the members that were
   // already opened. The depth and the visited set stop a cycle or a runaway tree.
   const syncFamily = async (version: number) => {
-    let frontier = untrack(() => members().map((member) => member.id))
+    const native = () => members().filter((member) => !tree().workers.has(member.id)).map((member) => member.id)
+    let frontier = untrack(native)
     const attempted = new Set<string>()
     for (let depth = 0; depth < 4 && frontier.length; depth++) {
       const pending = frontier.filter((id) => !synced.has(id) && !attempted.has(id))
@@ -251,8 +236,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
           .then(() => synced.add(id))
           .catch(() => {})
       }
-      const known = untrack(() => new Set([props.sessionID, ...v2.data.session.family(props.sessionID)]))
-      frontier = [...known]
+      frontier = untrack(native)
     }
   }
 
@@ -275,7 +259,7 @@ export const TaskHeader: Component<TaskHeaderProps> = (props) => {
             const messages = await fetchSessionMessages(v2.api, member.id, next.signal).catch((error: unknown) => {
               // A session created here is not on the server until its create request settles. Skip only that
               // member: the next idle revision loads the usage again.
-              if (sessionMissing(error) && v2.data.session.get(member.id)) return undefined
+              if (sessionMissing(error) && store(member.id).get(member.id)) return undefined
               throw error
             })
             if (next.signal.aborted || version !== run) return

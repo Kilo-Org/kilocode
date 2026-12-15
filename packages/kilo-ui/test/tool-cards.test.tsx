@@ -477,3 +477,42 @@ test("the shell card keeps a title when the first line is only a cd prefix", asy
   const summary = await waitFor(() => card.host.querySelector('[data-slot="shell-submessage-value"]'))
   expect(summary.textContent).toBe("cd /work/tree &&")
 })
+
+test("todowrite renders done, started and hidden rows of a compact view", async () => {
+  const todos = [
+    { content: "Task 1", status: "completed" },
+    { content: "Task 2", status: "completed" },
+    { content: "Task 3", status: "completed" },
+    { content: "Task 4", status: "in_progress" },
+    { content: "Task 5", status: "completed" },
+    { content: "Task 6", status: "pending" },
+  ]
+  const card = mountTool("todowrite", {
+    input: { todos },
+    metadata: {
+      todos,
+      view: {
+        mode: "compact",
+        todos: [
+          { content: "Task 4", status: "in_progress", started: true, changed: true },
+          { content: "Task 5", status: "completed", done: true, changed: true },
+        ],
+        hiddenBefore: 3,
+        hiddenAfter: 1,
+        changed: 2,
+      },
+    },
+    partID: "todos-compact",
+  })
+  mounted.push(card)
+  await waitFor(() => card.host.querySelector('[data-component="todos"]'))
+
+  const hidden = [...card.host.querySelectorAll('[data-slot="message-part-todo-hidden"]')].map((row) => row.textContent)
+  expect(hidden).toEqual(["3 earlier to-dos hidden", "1 later to-do hidden"])
+  const boxes = [...card.host.querySelectorAll('[data-component="checkbox"]')]
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0]?.hasAttribute("data-started")).toBe(true)
+  expect(boxes[1]?.hasAttribute("data-done")).toBe(true)
+  expect(card.host.querySelectorAll('[data-slot="message-part-todo-content"][data-changed="changed"]')).toHaveLength(2)
+  expect(card.host.querySelector('[data-slot="basic-tool-tool-subtitle"]')?.textContent).toBe("4/6")
+})

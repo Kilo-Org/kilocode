@@ -1,16 +1,14 @@
-/**
- * The Agent Manager message contract between the panel webview and the extension host.
- *
- */
+/** The Agent Manager message contract between the panel webview and the extension host. */
 
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../../../../src/shared/agent-documents"
 import type { BrowserElement } from "../../../../src/services/browser-automation"
 import type {
   AgentManagerMultiVersionProgressMessage,
   AgentManagerWorktreeSetupMessage,
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
-import type { WorktreeBase } from "../../../../src/agent-manager/worktree-base"
+import type { FreedChild, ManagedSession, Section, WorktreeState } from "../../../../src/agent-manager/worktree-state-types"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
@@ -106,36 +104,8 @@ export interface TerminalFont {
 /** Where a terminal lives: main tab strip or right-side inspector panel. */
 export type { TerminalPlacement }
 
-/** Worktree state as the host persists it. */
-export interface WorktreeState extends WorktreeBase {
-  id: string
-  branch: string
-  path: string
-  createdAt: string
-  /** Shared identifier for worktrees created together via multi-version mode. */
-  groupId?: string
-  /** User-provided display name for the worktree. */
-  label?: string
-  /** Cached PR number for instant badge display on reload. */
-  prNumber?: number
-  /** Cached PR URL for instant badge display on reload. */
-  prUrl?: string
-  /** Cached PR state for correct badge color on reload (open/merged/closed/draft). */
-  prState?: string
-  /** Section this worktree belongs to, or undefined for ungrouped. */
-  sectionId?: string
-  /** Pinned worktrees show at the top of the sidebar, above sections. */
-  pinned?: boolean
-}
-
-export interface SectionState {
-  id: string
-  name: string
-  /** Color label (e.g. "Red", "Blue") or null for default. */
-  color: string | null
-  order: number
-  collapsed: boolean
-}
+export type { WorktreeState }
+export type SectionState = Section
 
 export type RunState = "idle" | "running" | "stopping"
 
@@ -160,11 +130,8 @@ export interface AgentManagerCaffeinationMessage extends CaffeinationState {
   type: "agentManager.caffeination"
 }
 
-export interface ManagedSessionState {
-  id: string
-  worktreeId: string | null
-  createdAt: string
-}
+export type ManagedSessionState = ManagedSession
+export type FreedChildState = FreedChild & { id: string }
 
 export interface BranchInfo {
   name: string
@@ -309,6 +276,7 @@ export interface AgentManagerStateMessage {
   terminals?: TerminalSnapshot
   worktrees: WorktreeState[]
   sessions: ManagedSessionState[]
+  freed?: FreedChildState[]
   sections?: SectionState[]
   staleWorktreeIds?: string[]
   /** Why each unhealthy worktree is unhealthy; healthy worktrees are omitted. */
@@ -355,6 +323,7 @@ export interface AgentProjectSnapshot {
   expanded: boolean
   initialized: boolean
   missing: boolean
+  restricted?: boolean
   avatar?: string
 }
 
@@ -515,19 +484,7 @@ export interface AgentManagerValidateFilesResultMessage {
   existing: string[]
 }
 
-/** One document preview for the Documents panel: the canonical path plus the content, or the read error. */
-export interface AgentManagerDocumentMessage {
-  type: "agentManager.document"
-  sessionId: string
-  contextKey?: string
-  file: string
-  requestedFile?: string
-  content?: string
-  kind?: "text" | "image"
-  mime?: string
-  data?: string
-  error?: string
-}
+export type { AgentManagerDocumentMessage }
 
 export interface AgentManagerWorktreeDiffFileMessage {
   type: "agentManager.worktreeDiffFile"
@@ -780,6 +737,7 @@ export type AgentManagerExtensionMessage =
   | AgentManagerWorktreeDiffMessage
   | AgentManagerWorktreeDiffFileMessage
   | AgentManagerDocumentMessage
+  | ScratchpadMessage
   | AgentManagerValidateFilesResultMessage
   | AgentManagerWorktreeDiffLoadingMessage
   | AgentManagerWorktreeDiffNoticeMessage
@@ -1460,6 +1418,7 @@ export type AgentManagerWebviewMessage =
   | TerminalRequest
   | AgentManagerOpenFileRequest
   | AgentManagerRequestDocumentRequest
+  | ScratchpadRequest
   | AgentManagerValidateFilesRequest
   | AgentManagerCopyFilePathRequest
   | CreateMultiVersionRequest

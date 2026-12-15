@@ -5,13 +5,9 @@
 import type { WorktreeState, SectionState } from "../src/types/messages/agent-manager"
 import { applyTabOrder } from "./tab-order"
 
-export type TopLevelItem = { kind: "section"; section: SectionState } | { kind: "worktree"; wt: WorktreeState }
-
 export type PendingRowItem<P extends { id: string; worktreeId?: string; groupId?: string }> =
   | { kind: "worktree"; wt: WorktreeState }
   | { kind: "pending"; item: P }
-
-export type SidebarItem = { type: "local" | "wt" | "session"; id: string }
 
 /** Apply persisted order while keeping multi-version worktrees adjacent. */
 export function sortWorktrees<T extends { id: string; groupId?: string }>(all: T[], order: string[]): T[] {
@@ -126,65 +122,22 @@ export function sidebarRows<P extends { id: string; worktreeId?: string; groupId
   return { pinned, top, sections }
 }
 
-/**
- * Build the top-level list with ungrouped worktrees before sections.
- * Pinned worktrees are left out: they render in their own block above this list.
- */
-export function buildTopLevelItems(
-  secs: SectionState[],
-  ungrouped: WorktreeState[],
-  all: WorktreeState[],
-  order: string[],
-): TopLevelItem[] {
-  if (secs.length === 0) {
-    return all.filter((wt) => !wt.pinned).map((wt) => ({ kind: "worktree" as const, wt }))
-  }
+export function sortSections(sections: SectionState[], order: string[]) {
   const rank = new Map(order.map((id, idx) => [id, idx] as const))
-  const sort = <T extends { id: string }>(items: T[]) =>
-    [...items].sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
-  return [
-    ...sort(ungrouped.filter((wt) => !wt.pinned)).map((wt) => ({ kind: "worktree" as const, wt })),
-    ...sort(secs).map((section) => ({ kind: "section" as const, section })),
-  ]
+  return [...sections].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity))
 }
 
-/**
- * Build the flat visual order of all sidebar items matching what the user sees.
- * LOCAL is always first, then pinned worktrees, then worktrees in visual order (ungrouped first,
- * then sections, skipping collapsed sections). Sessions are reachable through the history view,
- * not the tree.
- */
-export function buildSidebarOrder(
-  items: TopLevelItem[],
-  sorted: WorktreeState[],
-  sections: SectionState[],
-  members: (id: string) => WorktreeState[],
-  anchor?: string,
-): SidebarItem[] {
-  const result: SidebarItem[] = [{ type: "local", id: "local" }]
-  for (const wt of sorted) {
-    if (wt.pinned) result.push({ type: "wt", id: wt.id })
-  }
-  if (sections.length > 0) {
-    for (const item of items) {
-      if (item.kind === "section") {
-        if (!item.section.collapsed || anchor) {
-          for (const wt of members(item.section.id)) {
-            if (wt.pinned) continue
-            if (item.section.collapsed && wt.id !== anchor) continue
-            result.push({ type: "wt", id: wt.id })
-          }
-        }
-      } else if (!item.wt.pinned) {
-        result.push({ type: "wt", id: item.wt.id })
-      }
-    }
-  } else {
-    for (const wt of sorted) {
-      if (!wt.pinned) result.push({ type: "wt", id: wt.id })
-    }
-  }
-  return result
+/** Flatten the same blocks the sidebar renders. Never re-sort a multi-version group by individual rank. */
+export function buildSidebarOrder(trees: WorktreeState[], sections: SectionState[], order: string[], anchor?: string) {
+  const rows = sidebarRows<never>(sortWorktrees(trees, order), [], new Set())
+  return [
+    ...rows.pinned,
+    ...rows.top,
+    ...sortSections(sections, order).flatMap((section) => {
+      const members = rows.sections.get(section.id) ?? []
+      return section.collapsed ? members.filter((wt) => wt.id === anchor) : members
+    }),
+  ]
 }
 
 /** Build a map from sidebar item id → 1-based shortcut number (1 for LOCAL, 2+ for worktrees). */

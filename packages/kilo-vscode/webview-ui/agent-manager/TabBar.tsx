@@ -58,6 +58,7 @@ export interface TabBarProps {
   onTogglePR: () => void
   documentsOpen: () => boolean
   documentsAvailable: () => boolean
+  scratchpadCount: () => number
   onToggleDocuments: () => void
   subagentsAvailable: () => boolean
   subagentsOpen: () => boolean
@@ -132,6 +133,11 @@ export const TabBar: Component<TabBarProps> = (props) => (
               return state.status === "checking" || state.status === "applying"
             }
             const panels = () => props.documentsAvailable() || props.subagentsAvailable()
+            const documentsLabel = () => {
+              const count = props.scratchpadCount()
+              const label = props.t("agentManager.documents.toggle")
+              return count ? `${label} · ${props.t("agentManager.documents.scratchpad")} (${count})` : label
+            }
             return (
               <>
                 {/* Session panels: re-open handles for panels this session produced.
@@ -139,16 +145,21 @@ export const TabBar: Component<TabBarProps> = (props) => (
                 <Show when={panels()}>
                   <span class="am-tab-session-panels">
                     <Show when={props.documentsAvailable()}>
-                      <Tooltip value={props.t("agentManager.documents.toggle")} placement="bottom" openDelay={0}>
+                      <Tooltip value={documentsLabel()} placement="bottom" openDelay={0}>
                         <IconButton
                           icon="book-open-check"
+                          class="am-documents-toggle"
                           size="small"
                           variant="ghost"
-                          aria-label={props.t("agentManager.documents.toggle")}
+                          aria-label={documentsLabel()}
                           aria-pressed={props.documentsOpen()}
                           data-active={props.documentsOpen() ? "" : undefined}
                           onClick={props.onToggleDocuments}
-                        />
+                        >
+                          <Show when={props.scratchpadCount()}>
+                            <span class="am-document-count">{props.scratchpadCount()}</span>
+                          </Show>
+                        </IconButton>
                       </Tooltip>
                     </Show>
                     <Show when={props.subagentsAvailable()}>

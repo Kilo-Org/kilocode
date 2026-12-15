@@ -1,42 +1,13 @@
 import { expect, test } from "bun:test"
-import { build } from "esbuild"
 import path from "node:path"
-import { chromium, type Locator } from "playwright-core"
-import { createSolidPlugin } from "../../script/solid-cache"
-import { executable, launchTimeout } from "../fixtures/chromium"
+import type { Locator } from "playwright-core"
+import { executable } from "../fixtures/chromium"
+import { withWebview } from "./fixture"
 
 test.skipIf(!executable)(
   "the Swarm dock, board and inspector use the transcript's agent identities",
-  async () => {
-    const root = path.resolve(import.meta.dir, "../..")
-    const bundle = await build({
-      entryPoints: [path.join(import.meta.dir, "swarm-avatar-colors.tsx")],
-      outfile: "swarm-avatar-colors.js",
-      bundle: true,
-      minify: true,
-      platform: "browser",
-      loader: { ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "text" },
-      plugins: [
-        createSolidPlugin({ root }),
-        {
-          name: "webview-workers",
-          setup(ctx) {
-            ctx.onResolve({ filter: /pierre\/worker$/ }, () => ({
-              path: path.join(root, "webview-ui/pierre-worker.ts"),
-            }))
-            ctx.onResolve({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({
-              path: "markdown",
-              namespace: "url",
-            }))
-            ctx.onLoad({ filter: /.*/, namespace: "url" }, () => ({ contents: 'export default ""' }))
-          },
-        },
-      ],
-      write: false,
-    })
-    const browser = await chromium.launch({ executablePath: executable, timeout: launchTimeout })
-    try {
-      const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+  () =>
+    withWebview("swarm-avatar-colors", 1000, async (page, files) => {
       page.setDefaultTimeout(15_000)
       await page.route("http://webview.test/", (route) =>
         route.fulfill({
@@ -52,7 +23,7 @@ test.skipIf(!executable)(
             <script defer src="swarm-avatar-colors.js"></script><body></body>`,
         }),
       )
-      for (const file of bundle.outputFiles) {
+      for (const file of files) {
         const contentType = file.path.endsWith(".css") ? "text/css" : "text/javascript"
         await page.route(`http://webview.test/${path.basename(file.path)}`, (route) =>
           route.fulfill({ contentType, body: file.text }),
@@ -116,9 +87,6 @@ test.skipIf(!executable)(
       const full = page.locator(".task-board-list")
       expect(await settled(boardAvatar(full, "Agent 1"))).toEqual(first)
       expect(await settled(boardAvatar(full, "Agent 2"))).toEqual(second)
-    } finally {
-      await browser.close()
-    }
-  },
+    }),
   40_000,
 )

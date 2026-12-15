@@ -2,7 +2,7 @@
  * Sidebar worktree item with inline delete confirmation, HoverCard, rename, and stats.
  * Extracted from AgentManagerApp for reuse and visual-regression testing via Storybook.
  */
-import { Component, For, Match, Show, Switch, createEffect, createSignal, onCleanup, type ParentProps } from "solid-js"
+import { Component, For, Show, createEffect, createSignal, onCleanup, type JSX, type ParentProps } from "solid-js"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Tooltip, TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
@@ -20,10 +20,14 @@ import { comparisonBase } from "../../src/agent-manager/worktree-base"
 import { formatRelativeDate } from "../src/utils/date"
 
 import { parseBindingTokens } from "../src/utils/keybind-tokens"
+import { PRBadge, reviews } from "./coordination/PRBadge"
+import "./coordination/coordination.css"
+
+export { prBadgeIndicator, prChecksRunning, type PRBadgeIndicator } from "./coordination/PRBadge"
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
-type WorktreeHealth = "absent-restorable" | "absent-gone" | "unregistered" | "unavailable"
+export type WorktreeHealth = "absent-restorable" | "absent-gone" | "unregistered" | "unavailable"
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
 /**
@@ -47,19 +51,34 @@ function healthNote(t: Translate, health: WorktreeHealth, branch: string): strin
   return t(`agentManager.worktree.health.${health}Note`, { branch })
 }
 
+export function HealthBadge(props: { health?: WorktreeHealth; branch: string }) {
+  const { t } = useLanguage()
+  return (
+    <Tooltip
+      value={props.health ? healthNote(t, props.health, props.branch) : t("agentManager.worktree.staleTooltip")}
+      placement="top"
+      contentClass="am-tooltip-wrap"
+    >
+      <span class="am-worktree-stale-badge" data-health={props.health}>
+        <Icon name={props.health === "unavailable" ? "help" : "warning"} size="small" />
+      </span>
+    </Tooltip>
+  )
+}
+
 /**
  * Health details and recovery actions inside the hover card.
  *
  * Its own component so the reasons and the actions can grow without pushing the row component past
  * its complexity budget.
  */
-const HealthSection: Component<{
+export const HealthSection: Component<{
   t: Translate
   health?: WorktreeHealth
   branch: string
   sessions: number
   onRestore?: () => void
-  onRemoveStale: () => void
+  onRemoveStale?: () => void
   onRemoveKeepSessions?: () => void
 }> = (props) => {
   const label = () => (props.health ? healthLabel(props.t, props.health) : props.t("agentManager.worktree.stale"))
@@ -84,7 +103,7 @@ const HealthSection: Component<{
       </div>
       <div class="am-hover-card-note">{note()}</div>
       {/* No actions for `unavailable`: nothing is known to be wrong, so there is nothing to fix. */}
-      <Show when={actionable(props.health) || props.health === undefined}>
+      <Show when={props.onRemoveStale && (actionable(props.health) || props.health === undefined)}>
         <div class="am-hover-card-actions">
           <Show when={props.health === "absent-restorable" && props.onRestore}>
             <Button variant="ghost" size="small" onClick={click(props.onRestore)}>
@@ -135,7 +154,7 @@ interface WorktreeItemProps {
    * Why this worktree is unhealthy, when the health reconcile knows. Refines the generic "stale"
    * badge into something actionable, and decides which recovery actions are offered.
    */
-  health?: "absent-restorable" | "absent-gone" | "unregistered" | "unavailable"
+  health?: WorktreeHealth
   /** Re-create the worktree folder from its surviving branch. */
   onRestore?: () => void
   /** Drop the entry but keep its sessions, moving them to Local. */
@@ -181,6 +200,8 @@ interface WorktreeItemProps {
   pinned?: boolean
   /** Toggle the pin. Shift+click on the row calls it too. */
   onTogglePin?: () => void
+  /** The summary of the agents a session in this worktree coordinates, on the second line. */
+  summary?: JSX.Element
 
   onClick: () => void
   onDelete: (e: MouseEvent) => void
@@ -201,33 +222,52 @@ const MAX_SHORTCUT = 9
 const hasStats = (s: WorktreeGitStats | undefined): s is WorktreeGitStats =>
   !!s && (s.files > 0 || s.additions > 0 || s.deletions > 0 || s.ahead > 0 || s.behind > 0)
 
-/**
- * Accent color for a PR badge, derived from the PR's lifecycle state
- * (open/draft/merged/closed). The one exception is an open PR with checks still
- * running, which uses amber and pulses its background (see prChecksRunning) — a
- * transient, unambiguous signal since no lifecycle state uses amber. Terminal CI
- * and review results are conveyed by a separate status icon (see prBadgeIndicator)
- * so a failing check is not mistaken for a closed PR.
- */
-/** True while an open PR's checks are still running — drives the pulsing amber badge. */
-export function prChecksRunning(pr: PRStatus): boolean {
-  return pr.state === "open" && pr.checks.status === "pending"
+const counts = {
+  behind: { class: "am-worktree-behind", prefix: "↓" },
+  ahead: { class: "am-worktree-commits", prefix: "↑" },
+  additions: { class: "am-stat-additions", prefix: "+" },
+  deletions: { class: "am-stat-deletions", prefix: "−" },
 }
 
-export type PRBadgeIndicator = "failure" | "changes" | "approved" | "none"
+function GitCount(props: { stats: WorktreeGitStats; field: keyof typeof counts; from?: number }) {
+  const value = () => props.stats[props.field]
+  return (
+    <Show when={value() > 0}>
+      <span class={counts[props.field].class}>
+        {counts[props.field].prefix}<CountUp value={value()} from={props.from} />
+      </span>
+    </Show>
+  )
+}
 
-/**
- * Terminal CI/review status shown as an icon overlaid on the PR badge, independent
- * of the badge's state-based accent color. Running checks are not represented here —
- * they are shown by the pulsing amber background instead. Terminal PRs (merged/closed)
- * show no indicator since their checks are no longer actionable.
- */
-export function prBadgeIndicator(pr: PRStatus): PRBadgeIndicator {
-  if (pr.state === "merged" || pr.state === "closed") return "none"
-  if (pr.checks.status === "failure") return "failure"
-  if (pr.review === "changes_requested") return "changes"
-  if (pr.review === "approved") return "approved"
-  return "none"
+export function WorktreeStats(props: { stats?: WorktreeGitStats }) {
+  const start = createCountStart(() => props.stats !== undefined)
+  return (
+    <Show
+      when={props.stats}
+      fallback={
+        <div class="am-worktree-stats-skeleton">
+          <div class="am-worktree-stats-skeleton-row" />
+        </div>
+      }
+    >
+      {(stats) => (
+        <Show when={hasStats(stats())}>
+          <div class="am-worktree-stats">
+            <GitCount stats={stats()} field="behind" from={start()} />
+            <GitCount stats={stats()} field="ahead" from={start()} />
+            <GitCount stats={stats()} field="additions" from={start()} />
+            <GitCount stats={stats()} field="deletions" from={start()} />
+            <Show when={stats().files > 0 && !stats().additions && !stats().deletions}>
+              <span class="am-stat-files">
+                <CountUp value={stats().files} from={start()} />f
+              </span>
+            </Show>
+          </div>
+        </Show>
+      )}
+    </Show>
+  )
 }
 
 function prStateLabel(state: PRStatus["state"]): string {
@@ -235,12 +275,6 @@ function prStateLabel(state: PRStatus["state"]): string {
   if (state === "merged") return "Merged"
   if (state === "closed") return "Closed"
   return "Open"
-}
-
-function reviewLabel(review: string): string {
-  if (review === "approved") return "Approved"
-  if (review === "changes_requested") return "Changes Requested"
-  return "Pending"
 }
 
 function runAccent(status: RunStatus | undefined): "running" | "stopping" | "success" | "error" | undefined {
@@ -262,6 +296,36 @@ function RunBadge(props: { status?: RunStatus }) {
         </Show>
       </span>
     </Show>
+  )
+}
+
+export function WorktreeSubtitle(
+  props: Pick<
+    WorktreeItemProps,
+    "subtitle" | "summary" | "stats" | "pr" | "runStatus" | "onOpenPR" | "onOpenComments"
+  > & {
+    onOverComments: (over: boolean) => void
+  },
+) {
+  return (
+    <div class="am-wt-row2">
+      {props.summary ?? (
+        <Show when={props.subtitle}>
+          <span class="am-worktree-subtitle">{props.subtitle}</span>
+        </Show>
+      )}
+      <RunBadge status={props.runStatus} />
+      <Show when={props.pr} fallback={props.stats === undefined && <div class="am-pr-badge-skeleton" />}>
+        {(pr) => (
+          <PRBadge
+            pr={pr()}
+            onOpenPR={() => props.onOpenPR?.()}
+            onOverComments={props.onOverComments}
+            onOpenComments={props.onOpenComments}
+          />
+        )}
+      </Show>
+    </div>
   )
 }
 
@@ -341,13 +405,110 @@ function Completion(props: ParentProps<{ completed?: boolean; onEnd?: () => void
   )
 }
 
+function Detail(props: ParentProps<{ label: string; diff?: boolean }>) {
+  return (
+    <div class="am-hover-card-row">
+      <span class="am-hover-card-row-label">{props.label}</span>
+      <span class="am-hover-card-row-value" classList={{ "am-hover-card-diff-stats": props.diff }}>
+        {props.children}
+      </span>
+    </div>
+  )
+}
+
+/** Both kinds of worktree show the same details. Only a standalone worktree supplies management actions. */
+export function WorktreeDetails(
+  props: ParentProps<
+    Pick<WorktreeItemProps, "worktree" | "sessions" | "activity" | "stats" | "pr" | "onOpenPR" | "navHint">
+  >,
+) {
+  const { t } = useLanguage()
+  const name = () =>
+    props.worktree.path
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .at(-1)
+  return (
+    <>
+      <div class="am-hover-card-header">
+        <div>
+          <div class="am-hover-card-label">{t("agentManager.hoverCard.branch")}</div>
+          <div class="am-hover-card-branch">{props.worktree.branch}</div>
+          <div class="am-hover-card-meta">{formatRelativeDate(props.worktree.createdAt)}</div>
+        </div>
+        <Show when={props.navHint}>
+          <span class="am-hover-card-keybind">{props.navHint}</span>
+        </Show>
+      </div>
+      <Show when={props.activity !== "idle"}>
+        <div class="am-hover-card-divider" />
+        <div class="am-hover-card-label">{t(label(props.activity))}</div>
+        <div class="am-hover-card-note">{t(description(props.activity))}</div>
+      </Show>
+      <div class="am-hover-card-divider" />
+      <Detail label={t("agentManager.hoverCard.worktree")}>{name()}</Detail>
+      <Show when={props.worktree.parentBranch}>
+        <div class="am-hover-card-divider" />
+        <Detail label={t("agentManager.hoverCard.base")}>{comparisonBase(props.worktree)}</Detail>
+      </Show>
+      <div class="am-hover-card-divider" />
+      <Detail label={t("agentManager.hoverCard.sessions")}>{props.sessions}</Detail>
+      {props.children}
+      <Show when={hasStats(props.stats) && props.stats}>
+        {(stats) => (
+          <>
+            <div class="am-hover-card-divider" />
+            <Show when={stats().files > 0}>
+              <Detail label={t("agentManager.hoverCard.files")}>
+                <CountUp value={stats().files} />
+              </Detail>
+            </Show>
+            <Show when={stats().additions > 0 || stats().deletions > 0}>
+              <Detail label={t("agentManager.hoverCard.changes")} diff>
+                <GitCount stats={stats()} field="additions" />
+                <GitCount stats={stats()} field="deletions" />
+              </Detail>
+            </Show>
+            <Show when={stats().ahead > 0 || stats().behind > 0}>
+              <Detail label={t("agentManager.hoverCard.commits")} diff>
+                <GitCount stats={stats()} field="ahead" />
+                <GitCount stats={stats()} field="behind" />
+              </Detail>
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={props.pr}>
+        {(pr) => (
+          <>
+            <div class="am-hover-card-divider" />
+            <Detail label={`#${pr().number}`}>
+              <span class="am-pr-link" onClick={() => props.onOpenPR?.()}>
+                <Icon name="link" size="small" />
+              </span>
+              {prStateLabel(pr().state)}
+            </Detail>
+            <Show when={pr().review}>
+              {(review) => <Detail label={t("common.review")}>{t(reviews[review()])}</Detail>}
+            </Show>
+            <Show when={pr().checks.status !== "none"}>
+              <Detail label={t("agentManager.pr.checks.title")}>
+                {t("agentManager.pr.summary.checksPassed", { passed: pr().checks.passed, total: pr().checks.total })}
+              </Detail>
+            </Show>
+          </>
+        )}
+      </Show>
+    </>
+  )
+}
+
 export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
   const { t } = useLanguage()
   const [hovered, setHovered] = createSignal(false)
   const [overAction, setOverAction] = createSignal(false)
   let card: HTMLDivElement | undefined
   let trash: HTMLButtonElement | undefined
-  const start = createCountStart(() => props.stats !== undefined)
   const state = () =>
     strongest([
       props.activity,
@@ -355,8 +516,6 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
     ])
   /** Any health problem worth surfacing on the row, actionable or merely indeterminate. */
   const problem = () => props.stale || props.health !== undefined
-  /** `unavailable` is "not checked", so it gets a question mark rather than a warning triangle. */
-  const badge = () => (props.health === "unavailable" ? "help" : "warning")
   const pinnable = () => props.onTogglePin !== undefined
   const pin = () => (props.pinned ? "true" : undefined)
   const unpinnable = () => pinnable() && props.pinned === true && !props.pendingDelete
@@ -403,19 +562,6 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
     })
   })
 
-  const handleOpenPR = (e: MouseEvent) => {
-    e.stopPropagation()
-    e.preventDefault()
-    props.onOpenPR?.()
-  }
-
-  /** Worktree directory basename shown in the hover card (e.g. "decorous-taker"). */
-  const name = () => {
-    const p = props.worktree.path.replace(/[\\/]+$/, "")
-    const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"))
-    return i >= 0 ? p.slice(i + 1) : p
-  }
-
   return (
     <Completion completed={props.completed} onEnd={props.onCompletionEnd}>
       <Show when={props.groupStart}>
@@ -457,22 +603,9 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                   <ActivityIcon state={state()} idle={<Icon name="branch" size="small" />} />
                 </div>
                 <div class="am-wt-content">
-                  {/* Row 1: label + stale badge + stats/hover-actions overlay */}
                   <div class="am-wt-row1">
                     <Show when={problem()}>
-                      <Tooltip
-                        value={
-                          props.health
-                            ? healthNote(t, props.health, props.worktree.branch)
-                            : t("agentManager.worktree.staleTooltip")
-                        }
-                        placement="top"
-                        contentClass="am-tooltip-wrap"
-                      >
-                        <span class="am-worktree-stale-badge" data-health={props.health}>
-                          <Icon name={badge()} size="small" />
-                        </span>
-                      </Tooltip>
+                      <HealthBadge health={props.health} branch={props.worktree.branch} />
                     </Show>
                     <Show
                       when={props.renaming}
@@ -516,48 +649,8 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                         }
                       />
                     </Show>
-                    {/* Grid cell: stats visible by default, hover actions on top */}
                     <div class="am-wt-actions-cell">
-                      <Show when={props.stats === undefined}>
-                        <div class="am-worktree-stats-skeleton">
-                          <div class="am-worktree-stats-skeleton-row" />
-                        </div>
-                      </Show>
-                      <Show when={hasStats(props.stats)}>
-                        <div class="am-worktree-stats">
-                          <Show when={props.stats!.behind > 0}>
-                            <span class="am-worktree-behind">
-                              ↓<CountUp value={props.stats!.behind} from={start()} />
-                            </span>
-                          </Show>
-                          <Show when={props.stats!.ahead > 0}>
-                            <span class="am-worktree-commits">
-                              ↑<CountUp value={props.stats!.ahead} from={start()} />
-                            </span>
-                          </Show>
-                          <Show
-                            when={props.stats!.additions > 0 || props.stats!.deletions > 0}
-                            fallback={
-                              <Show when={props.stats!.files > 0}>
-                                <span class="am-stat-files">
-                                  <CountUp value={props.stats!.files} from={start()} />f
-                                </span>
-                              </Show>
-                            }
-                          >
-                            <Show when={props.stats!.additions > 0}>
-                              <span class="am-stat-additions">
-                                +<CountUp value={props.stats!.additions} from={start()} />
-                              </span>
-                            </Show>
-                            <Show when={props.stats!.deletions > 0}>
-                              <span class="am-stat-deletions">
-                                −<CountUp value={props.stats!.deletions} from={start()} />
-                              </span>
-                            </Show>
-                          </Show>
-                        </div>
-                      </Show>
+                      <WorktreeStats stats={props.stats} />
                       <Show when={props.pendingDelete && !blocked()}>
                         <Button
                           class="am-worktree-delete-hint"
@@ -613,215 +706,34 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                       </div>
                     </div>
                   </div>
-                  {/* Row 2: branch subtitle + PR badge */}
-                  <div class="am-wt-row2">
-                    <Show when={props.subtitle}>
-                      <span class="am-worktree-subtitle">{props.subtitle}</span>
-                    </Show>
-                    <RunBadge status={props.runStatus} />
-                    <Show
-                      when={props.pr}
-                      fallback={
-                        <Show when={props.stats === undefined}>
-                          <div class="am-pr-badge-skeleton" />
-                        </Show>
-                      }
-                    >
-                      {(pr) => {
-                        const indicator = () => prBadgeIndicator(pr())
-                        const count = () => pr().unresolvedThreads ?? pr().comments?.unresolved ?? 0
-                        const tooltip = () =>
-                          t(
-                            count() === 1
-                              ? "agentManager.pr.comment.unresolvedThread"
-                              : "agentManager.pr.comment.unresolvedThreads",
-                            { count: count() },
-                          )
-                        return (
-                          <span
-                            class="am-pr-badge"
-                            classList={{
-                              "am-pr-accent-draft": pr().state === "draft",
-                              "am-pr-accent-merged": pr().state === "merged",
-                              "am-pr-accent-closed": pr().state === "closed",
-                              "am-pr-accent-pending": pr().state === "open" && pr().checks.status === "pending",
-                              "am-pr-accent-open": pr().state === "open" && pr().checks.status !== "pending",
-                              "am-pr-badge-pending": prChecksRunning(pr()),
-                            }}
-                            onClick={handleOpenPR}
-                          >
-                            <Icon name="pull-request" size="small" />
-                            <span class="am-pr-badge-number">#{pr().number}</span>
-                            <Switch>
-                              <Match when={indicator() === "failure"}>
-                                <Icon
-                                  name="circle-x-outline"
-                                  size="small"
-                                  class="am-pr-badge-status"
-                                  data-status="failure"
-                                />
-                              </Match>
-                              <Match when={indicator() === "changes"}>
-                                <Icon name="warning" size="small" class="am-pr-badge-status" data-status="changes" />
-                              </Match>
-                              <Match when={indicator() === "approved"}>
-                                <Icon
-                                  name="circle-check"
-                                  size="small"
-                                  class="am-pr-badge-status"
-                                  data-status="approved"
-                                />
-                              </Match>
-                            </Switch>
-                            <Show when={count() > 0}>
-                              <Tooltip value={tooltip()} placement="top">
-                                <Button
-                                  class="am-pr-badge-comments"
-                                  variant="ghost"
-                                  size="small"
-                                  aria-label={tooltip()}
-                                  onMouseEnter={() => setOverAction(true)}
-                                  onMouseLeave={() => setOverAction(false)}
-                                  onClick={(e: MouseEvent) => {
-                                    e.stopPropagation()
-                                    e.preventDefault()
-                                    setHovered(false)
-                                    props.onOpenComments?.()
-                                  }}
-                                >
-                                  <Icon name="speech-bubble" size="small" />
-                                  <span>{count()}</span>
-                                </Button>
-                              </Tooltip>
-                            </Show>
-                          </span>
-                        )
-                      }}
-                    </Show>
-                  </div>
+                  <WorktreeSubtitle
+                    {...props}
+                    onOverComments={setOverAction}
+                    onOpenComments={() => {
+                      setHovered(false)
+                      props.onOpenComments?.()
+                    }}
+                  />
                 </div>
               </div>
             </ContextMenu.Trigger>
           }
         >
           <div class="am-hover-card">
-            <div class="am-hover-card-header">
-              <div>
-                <div class="am-hover-card-label">{t("agentManager.hoverCard.branch")}</div>
-                <div class="am-hover-card-branch">{props.worktree.branch}</div>
-                <div class="am-hover-card-meta">{formatRelativeDate(props.worktree.createdAt)}</div>
-              </div>
-              <Show when={props.navHint}>
-                <span class="am-hover-card-keybind">{props.navHint}</span>
+            <WorktreeDetails {...props} activity={state()}>
+              <HomeSection t={t} pinned={props.pinned} id={props.currentSectionId} sections={props.sections} />
+              <Show when={problem()}>
+                <HealthSection
+                  t={t}
+                  health={props.health}
+                  branch={props.worktree.branch}
+                  sessions={props.sessions}
+                  onRestore={props.onRestore}
+                  onRemoveStale={props.onRemoveStale}
+                  onRemoveKeepSessions={props.onRemoveKeepSessions}
+                />
               </Show>
-            </div>
-            <Show when={state() !== "idle"}>
-              <div class="am-hover-card-divider" />
-              <div class="am-hover-card-label">{t(label(state()))}</div>
-              <div class="am-hover-card-note">{t(description(state()))}</div>
-            </Show>
-            <div class="am-hover-card-divider" />
-            <div class="am-hover-card-row">
-              <span class="am-hover-card-row-label">{t("agentManager.hoverCard.worktree")}</span>
-              <span class="am-hover-card-row-value">{name()}</span>
-            </div>
-            <Show when={props.worktree.parentBranch}>
-              <div class="am-hover-card-divider" />
-              <div class="am-hover-card-row">
-                <span class="am-hover-card-row-label">{t("agentManager.hoverCard.base")}</span>
-                <span class="am-hover-card-row-value">{comparisonBase(props.worktree)}</span>
-              </div>
-            </Show>
-            <div class="am-hover-card-divider" />
-            <div class="am-hover-card-row">
-              <span class="am-hover-card-row-label">{t("agentManager.hoverCard.sessions")}</span>
-              <span class="am-hover-card-row-value">{props.sessions}</span>
-            </div>
-            <HomeSection t={t} pinned={props.pinned} id={props.currentSectionId} sections={props.sections} />
-            <Show when={problem()}>
-              <HealthSection
-                t={t}
-                health={props.health}
-                branch={props.worktree.branch}
-                sessions={props.sessions}
-                onRestore={props.onRestore}
-                onRemoveStale={props.onRemoveStale}
-                onRemoveKeepSessions={props.onRemoveKeepSessions}
-              />
-            </Show>
-            <Show when={hasStats(props.stats)}>
-              <div class="am-hover-card-divider" />
-              <Show when={props.stats!.files > 0}>
-                <div class="am-hover-card-row">
-                  <span class="am-hover-card-row-label">{t("agentManager.hoverCard.files")}</span>
-                  <span class="am-hover-card-row-value">
-                    <CountUp value={props.stats!.files} />
-                  </span>
-                </div>
-              </Show>
-              <Show when={props.stats!.additions > 0 || props.stats!.deletions > 0}>
-                <div class="am-hover-card-row">
-                  <span class="am-hover-card-row-label">{t("agentManager.hoverCard.changes")}</span>
-                  <span class="am-hover-card-row-value am-hover-card-diff-stats">
-                    <Show when={props.stats!.additions > 0}>
-                      <span class="am-stat-additions">
-                        +<CountUp value={props.stats!.additions} />
-                      </span>
-                    </Show>
-                    <Show when={props.stats!.deletions > 0}>
-                      <span class="am-stat-deletions">
-                        −<CountUp value={props.stats!.deletions} />
-                      </span>
-                    </Show>
-                  </span>
-                </div>
-              </Show>
-              <Show when={props.stats!.ahead > 0 || props.stats!.behind > 0}>
-                <div class="am-hover-card-row">
-                  <span class="am-hover-card-row-label">{t("agentManager.hoverCard.commits")}</span>
-                  <span class="am-hover-card-row-value am-hover-card-diff-stats">
-                    <Show when={props.stats!.ahead > 0}>
-                      <span class="am-worktree-commits">
-                        ↑<CountUp value={props.stats!.ahead} />
-                      </span>
-                    </Show>
-                    <Show when={props.stats!.behind > 0}>
-                      <span class="am-worktree-behind">
-                        ↓<CountUp value={props.stats!.behind} />
-                      </span>
-                    </Show>
-                  </span>
-                </div>
-              </Show>
-            </Show>
-            <Show when={props.pr}>
-              {(pr) => (
-                <>
-                  <div class="am-hover-card-divider" />
-                  <div class="am-hover-card-row">
-                    <span class="am-hover-card-row-label">PR #{pr().number}</span>
-                    <span class="am-hover-card-row-value">
-                      <span class="am-pr-link" onClick={handleOpenPR}>
-                        <Icon name="link" size="small" />
-                      </span>
-                      {prStateLabel(pr().state)}
-                    </span>
-                  </div>
-                  <Show when={pr().review}>
-                    <div class="am-hover-card-row">
-                      <span class="am-hover-card-row-label">Review</span>
-                      <span class="am-hover-card-row-value">{reviewLabel(pr().review!)}</span>
-                    </div>
-                  </Show>
-                  <div class="am-hover-card-row">
-                    <span class="am-hover-card-row-label">Checks</span>
-                    <span class="am-hover-card-row-value">
-                      {pr().checks.passed}/{pr().checks.total} passed
-                    </span>
-                  </div>
-                </>
-              )}
-            </Show>
+            </WorktreeDetails>
             <div class="am-hover-card-divider" />
             <div class="am-hover-card-hint">
               <Icon name="edit" size="small" />

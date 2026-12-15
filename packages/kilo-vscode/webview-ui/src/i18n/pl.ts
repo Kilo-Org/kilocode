@@ -961,6 +961,9 @@ export const dict = {
   "settings.models.speechToTextModel.title": "Model mowy na tekst",
   "settings.models.speechToTextModel.description":
     "Wybierz model transkrypcji Kilo Gateway dla wprowadzania głosowego.",
+  "settings.experimental.swarmWorktrees.title": "Drzewa robocze Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Pozwól Kilo delegować zadania agentom w osobnych drzewach roboczych Git i monitorować ich pull requesty.",
   "settings.experimental.nativeNotebookTools.title": "Natywne narzędzia notatników",
   "settings.experimental.nativeNotebookTools.description":
     "Włącz eksperymentalne narzędzia do odczytu, edycji i uruchamiania notatników VS Code",

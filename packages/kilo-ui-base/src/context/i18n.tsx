@@ -11,6 +11,8 @@ export const UI_PLURAL_KEYS = [
   "ui.messagePart.context.list",
   "ui.tool.execute.calls",
   "ui.tool.execute.more",
+  "ui.tool.todos.hiddenEarlier",
+  "ui.tool.todos.hiddenLater",
 ] as const
 export type UiI18nPluralKey = (typeof UI_PLURAL_KEYS)[number]
 export type UiPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other"

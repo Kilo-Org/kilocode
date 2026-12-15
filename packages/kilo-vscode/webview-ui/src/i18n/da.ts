@@ -1001,6 +1001,9 @@ export const dict = {
     "Stemmeinput er ikke tilgængelig i fjernvinduer. Åbn Kilo i et lokalt vindue for at bruge mikrofonen.",
   "settings.models.speechToTextModel.title": "Model til tale til tekst",
   "settings.models.speechToTextModel.description": "Vælg Kilo Gateway-transskriptionsmodellen til stemmeinput.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees til Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Lad Kilo uddelegere opgaver til agenter i separate Git-worktrees og følge deres pull requests.",
   "settings.experimental.nativeNotebookTools.title": "Indbyggede notebook-værktøjer",
   "settings.experimental.nativeNotebookTools.description":
     "Aktivér eksperimentelle værktøjer til at læse, redigere og køre VS Code-notebooks",

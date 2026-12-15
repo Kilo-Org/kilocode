@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "モデルに接続しています…",
+  "session.model.switch": "モデルを切り替え…",
+  "session.provider.unavailable": "プロバイダーを一時的に利用できません",
+  "session.retry.countdown": "{{seconds}} 秒後に再試行します",
+  "session.model.connectionFailed": "Kilo は {{model}} に接続できませんでした。",
+  "session.model.unavailable": "Kilo は {{model}} に接続できませんでした。再試行するか、別のモデルを選択してください。",
+
   "settings.aboutKiloCode.sessionSync.title": "セッションを Kilo Cloud と同期",
   "settings.aboutKiloCode.sessionSync.description":
     "会話をバックアップして、スマートフォンで確認したり、Cloud Agent で続きを進めたりできます。Remote コントロールを有効にすると、スマートフォンやブラウザーから実行中のデスクトップセッションを操作することもできます。",

@@ -17,22 +17,10 @@ import {
   defaultOrphanSelection,
   formatOrphanBytes,
   orphanSelectionStats,
-  revealPlatform,
+  revealLabelKey,
   type OrphanSelectionStats,
 } from "./dialog-logic"
 import type { OrphanDirectory } from "../project/store"
-
-const REVEAL_KEYS = {
-  mac: "agentManager.orphans.revealMac",
-  windows: "agentManager.orphans.revealWindows",
-  linux: "agentManager.orphans.revealLinux",
-} as const
-
-/** OS-specific label, or the generic fallback when `navigator` cannot be read (e.g. SSR/tests). */
-function revealLabelKey(userAgent: string | undefined): string {
-  if (userAgent === undefined) return "agentManager.orphans.reveal"
-  return REVEAL_KEYS[revealPlatform(userAgent)]
-}
 
 /**
  * Header explanation, mirroring the JetBrains dialog's banner: the list comes from a heuristic over a

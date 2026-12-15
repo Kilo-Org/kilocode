@@ -991,6 +991,9 @@ export const dict = {
     "Sesli giriş uzak pencerelerde kullanılamaz. Mikrofonu kullanmak için Kilo'yu yerel bir pencerede açın.",
   "settings.models.speechToTextModel.title": "Sesten metne modeli",
   "settings.models.speechToTextModel.description": "Sesli giriş için Kilo Gateway transkripsiyon modelini seçin.",
+  "settings.experimental.swarmWorktrees.title": "Swarm çalışma ağaçları",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo'nun ayrı Git çalışma ağaçlarındaki aracılara görev devretmesine ve bu aracıların pull request'lerini izlemesine izin verin.",
   "settings.experimental.nativeNotebookTools.title": "Yerel Not Defteri Araçları",
   "settings.experimental.nativeNotebookTools.description":
     "VS Code not defterlerini okumak, düzenlemek ve çalıştırmak için deneysel araçları etkinleştir",

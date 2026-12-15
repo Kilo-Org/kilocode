@@ -436,7 +436,22 @@
 
 /* Same treatment for the retry countdown: it ticks every second, so it is a
    fixed-width sibling of the label instead of part of the morphing text. */
+.working-retry {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  min-width: 0;
+}
+
+.working-retry-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
 .working-count {
+  display: block;
   flex-shrink: 0;
   min-width: 5ch;
   font-variant-numeric: tabular-nums;

@@ -34,6 +34,44 @@
 @import "./high-contrast.css";
 @import "./brand.css";
 
+.epic-messages {
+  container-type: inline-size;
+}
+
+.epic-message {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-weak-base);
+  border-radius: 6px;
+  background: var(--surface-raised-base);
+}
+
+.epic-message[data-event] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-weak);
+}
+
+.epic-message-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.epic-message-header > [aria-expanded="true"] [data-slot="icon-svg"] {
+  transform: rotate(90deg);
+}
+
+.epic-message-body:not([data-open]) {
+  max-height: 5lh;
+  overflow: clip;
+}
+
+.epic-message-body[inert] {
+  mask-image: linear-gradient(to bottom, black 65%, transparent);
+}
+
 .agent-manager-attribution {
   display: flex;
   flex-wrap: wrap;

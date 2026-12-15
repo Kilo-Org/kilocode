@@ -959,6 +959,9 @@ export const dict = {
     "远程窗口中无法使用语音输入。请在本地窗口中打开 Kilo 以使用麦克风。",
   "settings.models.speechToTextModel.title": "语音转文本模型",
   "settings.models.speechToTextModel.description": "选择用于语音输入的 Kilo Gateway 转录模型。",
+  "settings.experimental.swarmWorktrees.title": "Swarm 工作树",
+  "settings.experimental.swarmWorktrees.description":
+    "允许 Kilo 将任务委派给在独立 Git 工作树中工作的智能体，并跟踪它们的拉取请求。",
   "settings.experimental.nativeNotebookTools.title": "原生笔记本工具",
   "settings.experimental.nativeNotebookTools.description": "启用用于读取、编辑和执行 VS Code 笔记本的实验性工具",
   "settings.experimental.globIncludeIgnored.title": "搜索被忽略的路径",

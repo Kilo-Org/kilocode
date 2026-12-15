@@ -37,6 +37,7 @@ function fakeState() {
   return {
     getWorktrees: () => worktrees,
     getSessions: () => [],
+    getFreed: () => [],
     getSections: () => [],
     getTabOrder: () => [],
     getPinnedTabs: () => [],
@@ -112,7 +113,7 @@ async function setup(options: { fail?: string; hold?: string } = {}) {
     activity: { sync: () => {} },
     statsPoller: { syncSkips: () => undefined, setEnabled: () => {} },
     prBridge: { poller: { setEnabled: () => {} }, replay: () => {}, reset: () => {} },
-    projectPollers: { sync: () => {}, replay: () => {} },
+    projectPollers: { sync: () => {}, background: () => {}, replay: () => {} },
     run: { state: () => ({ runStatuses: [] }) },
     terminalRouter: { snapshot: () => ({ tabs: [], layouts: {} }) },
     scripts: { manager: { snapshot: async () => {} } },

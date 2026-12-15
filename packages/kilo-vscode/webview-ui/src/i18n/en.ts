@@ -1021,6 +1021,9 @@ export const dict = {
   "settings.models.speechToTextApiKey.description":
     "Bearer token sent to the custom transcription base URL. Stored in your Kilo config file.",
   "settings.models.speechToTextApiKey.placeholder": "sk-...",
+  "settings.experimental.swarmWorktrees.title": "Swarm worktrees",
+  "settings.experimental.swarmWorktrees.description":
+    "Let Kilo delegate tasks to agents in separate Git worktrees and monitor their pull requests.",
   "settings.experimental.nativeNotebookTools.title": "Native Notebook Tools",
   "settings.experimental.nativeNotebookTools.description":
     "Enable experimental tools for reading, editing, and executing VS Code notebooks",

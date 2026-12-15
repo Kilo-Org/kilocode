@@ -318,6 +318,12 @@
           "scope": "application",
           "markdownDescription": "Enable the Integrated Browser tab and the Agent Manager browser panel, and expose the `browser_open` tool to sessions. Enabled by default."
         },
+        "kilo-code.v2.experimental.swarmWorktrees": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Let Kilo delegate tasks to agents in separate Git worktrees and monitor their pull requests."
+        },
         "kilo-code.v2.experimental.nativeNotebookTools": {
           "type": "boolean",
           "default": false,
@@ -453,6 +459,16 @@
       {
         "command": "kilo-code.v2.agentManager.nextSession",
         "title": "Agent Manager: Next Session",
+        "category": "Kilo Code (v2)"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.expandWorkers",
+        "title": "Agent Manager: Expand Subagent Group",
+        "category": "Kilo Code (v2)"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.collapseWorkers",
+        "title": "Agent Manager: Collapse Subagent Group",
         "category": "Kilo Code (v2)"
       },
       {
@@ -707,6 +723,18 @@
         "key": "ctrl+alt+down",
         "mac": "cmd+alt+down",
         "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel'"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.expandWorkers",
+        "key": "ctrl+alt+shift+right",
+        "mac": "cmd+alt+shift+right",
+        "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel' && !kilo-code.v2.sidebarFocused"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.collapseWorkers",
+        "key": "ctrl+alt+shift+left",
+        "mac": "cmd+alt+shift+left",
+        "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel' && !kilo-code.v2.sidebarFocused"
       },
       {
         "command": "kilo-code.v2.agentManager.previousTab",

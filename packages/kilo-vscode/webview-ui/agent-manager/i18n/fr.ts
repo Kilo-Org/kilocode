@@ -176,6 +176,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Global",
   "agentManager.shortcuts.previousItem": "Élément précédent",
   "agentManager.shortcuts.nextItem": "Élément suivant",
+  "agentManager.shortcuts.expandWorkers": "Développer le groupe de sous-agents",
+  "agentManager.shortcuts.collapseWorkers": "Réduire le groupe de sous-agents",
   "agentManager.shortcuts.newWorktree": "Nouveau Worktree",
   "agentManager.shortcuts.advancedWorktree": "Configurer un nouveau worktree",
   "agentManager.shortcuts.openWorktree": "Ouvrir le worktree",
@@ -430,6 +432,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "Vous êtes arrivé à la fin !",
 
   "agentManager.documents.title": "Documents",
+  "agentManager.documents.scratchpad": "Bloc-notes partagé",
+  "agentManager.documents.scratchpadEmpty": "Le bloc-notes ne contient pas encore de fichiers.",
   "agentManager.documents.toggle": "Afficher/masquer le panneau des documents",
   "agentManager.documents.tabs": "Documents ouverts",
   "agentManager.documents.empty": "Ouvrez un fichier depuis le chat ou le diff pour en afficher un aperçu ici.",
@@ -559,4 +563,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "Supprimer {{count}} dossiers ({{size}})",
   "agentManager.orphans.cancel": "Annuler",
   "agentManager.error.title": "Erreur Agent Manager",
+  "agentManager.coordination.expand": "Afficher ses agents",
+  "agentManager.coordination.collapse": "Masquer ses agents",
+  "agentManager.coordination.working": "{{count}} au travail",
+  "agentManager.coordination.merged": "{{count}} fusionnées",
+  "agentManager.coordination.needsYou": "A besoin de vous",
+  "agentManager.coordination.freed": "Worktree libéré. Cliquez pour lire la conversation.",
 }

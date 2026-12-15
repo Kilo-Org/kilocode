@@ -1,4 +1,11 @@
 export const dict = {
+  "session.model.connecting": "Modele bağlanılıyor…",
+  "session.model.switch": "Model değiştir…",
+  "session.provider.unavailable": "Sağlayıcı geçici olarak kullanılamıyor",
+  "session.retry.countdown": "{{seconds}} sn sonra yeniden denenecek",
+  "session.model.connectionFailed": "Kilo, {{model}} modeline bağlanamadı.",
+  "session.model.unavailable": "Kilo, {{model}} modeline bağlanamadı. Yeniden deneyin veya başka bir model seçin.",
+
   "settings.aboutKiloCode.sessionSync.title": "Oturumları Kilo Cloud ile eşitle",
   "settings.aboutKiloCode.sessionSync.description":
     "Konuşmalarınızı yedekleyin, telefonunuzda görüntüleyin veya Cloud Agent ile devam edin. Remote kontrolü açıkken telefonunuzdan ya da tarayıcınızdan etkin bir masaüstü oturumunda da çalışabilirsiniz.",

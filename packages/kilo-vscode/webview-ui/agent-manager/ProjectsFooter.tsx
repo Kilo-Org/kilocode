@@ -13,6 +13,23 @@ interface ProjectsFooterProps {
   onClone: () => void
 }
 
+export const ProjectStart: Component<ProjectsFooterProps> = (props) => (
+  <div class="am-project-start">
+    <div class="am-project-start-label">{props.t("agentManager.settings.project.empty")}</div>
+    <div class="am-project-start-actions">
+      <Button variant="ghost" size="small" icon="folder" onClick={props.onAdd}>
+        {props.t("agentManager.project.openLocal")}
+      </Button>
+      <Button variant="ghost" size="small" icon="download" onClick={props.onClone}>
+        {props.t("agentManager.project.clone")}
+      </Button>
+      <Button variant="ghost" size="small" icon="plus" onClick={props.onCreate}>
+        {props.t("agentManager.project.new")}
+      </Button>
+    </div>
+  </div>
+)
+
 /** Project actions stay visible below the scrolling project list. */
 export const ProjectsFooter: Component<ProjectsFooterProps> = (props) => {
   let footer: HTMLDivElement | undefined

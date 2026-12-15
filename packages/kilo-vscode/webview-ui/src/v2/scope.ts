@@ -12,6 +12,7 @@ import { listDirectorySessions } from "./history-directory"
 import { createKiloCatalog, failureNeedsSignIn } from "./kilo-catalog"
 import { createKiloModels } from "./kilo-models"
 import { createModelDrafts } from "./model-draft"
+import { createModelReadiness } from "./model-retry"
 import { createWakeups } from "./wakeups"
 
 type Connection = ReturnType<typeof createClientConnection>
@@ -214,6 +215,7 @@ export function createV2Scope(input: {
     kiloModels,
     /** The composer's uncommitted model and effort per session; the next prompt commits it. */
     drafts,
+    connecting: createModelReadiness(input.event),
     /** Whether a Session holds a future wakeup, shown as `scheduled` instead of idle. */
     scheduled: input.scheduled ?? wakeups?.scheduled ?? (() => false),
     clearError: () => setFailure(undefined),

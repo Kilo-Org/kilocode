@@ -52,6 +52,7 @@ export type KiloSettingKey =
   | "integratedBrowser"
   | "agentManager.browser.useSystemChrome"
   | "agentManager.browser.openLinksIn"
+  | "experimental.swarmWorktrees"
   | "experimental.nativeNotebookTools"
   | "experimental.conversationPromptHistory"
 

@@ -199,6 +199,7 @@ export function activate(context: ExtensionContext) {
     return {
       ...settingsEnvironment({
         claudeCodeCompat: values.claudeCodeCompat === true,
+        swarmWorktrees: values["experimental.swarmWorktrees"] === true,
         extraCaCerts: typeof values.extraCaCerts === "string" ? values.extraCaCerts : "",
         editor: `${env.appName} ${version}`,
       }),
@@ -391,6 +392,7 @@ export function activate(context: ExtensionContext) {
     onSpeechAuthChange: speechAuth.subscribe,
   })
   const agentManager = new AgentManagerProvider(agentHost, connection, agentPanel, undefined, broker)
+  agentManager.setSwarmWorktrees(readKiloSettings()["experimental.swarmWorktrees"] === true)
   agentManagerRef = agentManager
   agentManager.onBrowserDebug = (...args) =>
     output.appendLine(`Browser AM: ${args.map((item) => String(item)).join(" ")}`)
@@ -475,6 +477,8 @@ export function activate(context: ExtensionContext) {
   const agentCommands = [
     ["previousSession", "sessionPrevious"],
     ["nextSession", "sessionNext"],
+    ["expandWorkers", "expandWorkers"],
+    ["collapseWorkers", "collapseWorkers"],
     ["previousTerminal", "terminalPrevious"],
     ["nextTerminal", "terminalNext"],
     ["search", "search"],
@@ -584,11 +588,13 @@ export function activate(context: ExtensionContext) {
     // The webview reconnects on its own: its event stream fails, and the next request starts a new server.
     commands.registerCommand("kilo-code.v2.restartServer", () => server.stop()),
     commands.registerCommand("kilo-code.v2.openBrowser", () => browserTab?.openFor(sidebarSession())),
-    // Claude Code compatibility and the extra CA certificates are server start environment, so a change needs a new
-    // server. The next request starts one with the current settings.
+    // Settings passed through the server environment take effect on the next start.
     workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("kilo-code.v2.maxCost")) alerts.setLimit(readKiloSettings().maxCost)
+      const swarm = event.affectsConfiguration("kilo-code.v2.experimental.swarmWorktrees")
+      if (swarm) agentManager.setSwarmWorktrees(readKiloSettings()["experimental.swarmWorktrees"] === true)
       if (
+        swarm ||
         event.affectsConfiguration("kilo-code.v2.claudeCodeCompat") ||
         event.affectsConfiguration("kilo-code.v2.extraCaCerts") ||
         event.affectsConfiguration("kilo-code.v2.integratedBrowser") ||

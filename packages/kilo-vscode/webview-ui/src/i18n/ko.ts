@@ -991,6 +991,9 @@ export const dict = {
     "음성 입력은 원격 창에서 사용할 수 없습니다. 마이크를 사용하려면 로컬 창에서 Kilo를 여세요.",
   "settings.models.speechToTextModel.title": "음성 텍스트 변환 모델",
   "settings.models.speechToTextModel.description": "음성 입력에 사용할 Kilo Gateway 변환 모델을 선택하세요.",
+  "settings.experimental.swarmWorktrees.title": "Swarm 작업 트리",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo가 별도의 Git 작업 트리에서 작업하는 에이전트에게 작업을 위임하고 각 에이전트의 풀 리퀘스트를 추적하도록 허용합니다.",
   "settings.experimental.nativeNotebookTools.title": "네이티브 노트북 도구",
   "settings.experimental.nativeNotebookTools.description":
     "VS Code 노트북을 읽고, 편집하고, 실행하는 실험적 도구를 활성화합니다",

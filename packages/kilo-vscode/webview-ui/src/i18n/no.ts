@@ -963,6 +963,9 @@ export const dict = {
     "Taleinndata er ikke tilgjengelig i eksterne vinduer. Åpne Kilo i et lokalt vindu for å bruke mikrofonen.",
   "settings.models.speechToTextModel.title": "Tale-til-tekst-modell",
   "settings.models.speechToTextModel.description": "Velg Kilo Gateway-transkripsjonsmodellen for taleinndata.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees for Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "La Kilo delegere oppgaver til agenter i separate Git-worktrees og følge med på pull requestene deres.",
   "settings.experimental.nativeNotebookTools.title": "Innebygde notatbok-verktøy",
   "settings.experimental.nativeNotebookTools.description":
     "Aktiver eksperimentelle verktøy for å lese, redigere og kjøre VS Code-notatbøker",

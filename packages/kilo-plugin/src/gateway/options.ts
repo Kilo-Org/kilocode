@@ -57,7 +57,7 @@ const decode = Schema.decodeUnknownOption(
 // Native settings remain authoritative when they are supplied explicitly.
 export function lower(provider: KiloModels.AISDKProvider | undefined, options: Readonly<Record<string, unknown>>) {
   const shared = Option.getOrUndefined(decode(options))
-  if (!shared || !provider || provider === "openrouter") return { ...options }
+  if (!shared || !provider || provider === "openrouter" || provider === "google") return { ...options }
   if (provider === "anthropic")
     return {
       ...(shared.reasoning?.enabled !== undefined
@@ -96,4 +96,14 @@ export function request(
       lower(provider, Object.fromEntries(Object.entries(layer ?? {}).filter(([key]) => keys.has(key)))),
     ),
   )
+}
+
+// kilo_port(gateway:742c02b40457) v1 kilo.ts created one Kilo SDK for all models; v2 picks the dialect per model.
+export function packageFor(aiSDKProvider?: KiloModels.AISDKProvider): string {
+  if (aiSDKProvider === "anthropic") return "@opencode/ai/providers/anthropic"
+  if (aiSDKProvider === "google") return "@opencode/ai/providers/google"
+  if (aiSDKProvider === "openai") return "@opencode/ai/providers/openai"
+  if (aiSDKProvider === "openai-compatible") return "@opencode/ai/providers/openai-compatible"
+  // kilo_port(gateway:0278ba0eb6aa) v1 sent Gateway provider options under the `openrouter` key.
+  return "@opencode/ai/providers/openrouter"
 }

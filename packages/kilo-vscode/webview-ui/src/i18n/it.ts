@@ -837,6 +837,9 @@ export const dict = {
   "settings.experimental.imageGenerationModel.description": "Modello di generazione di immagini",
   "settings.experimental.imageGenerationModel.placeholder": "Predefinito (Auto Router)",
 
+  "settings.experimental.swarmWorktrees.title": "Worktree di Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Consenti a Kilo di delegare attività ad agenti in worktree Git separati e di monitorare le loro pull request.",
   "settings.experimental.nativeNotebookTools.title": "Strumenti nativi per notebook",
   "settings.experimental.nativeNotebookTools.description":
     "Abilita strumenti sperimentali per leggere, modificare ed eseguire i notebook di VS Code",

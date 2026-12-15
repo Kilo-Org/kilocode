@@ -13,72 +13,15 @@ import * as path from "path"
 import * as fs from "fs"
 import { pathKey } from "./project/paths"
 import type { SidebarTarget } from "./project/route"
-import type { WorktreeBase } from "./worktree-base"
+import { validTarget, type FreedChild, type ManagedSession, type Section, type Worktree } from "./worktree-state-types"
 
-/** Accept a persisted sidebar target only when its shape matches a known kind. */
-function validTarget(value: unknown): SidebarTarget | undefined {
-  if (!value || typeof value !== "object") return undefined
-  const target = value as Record<string, unknown>
-  if (typeof target.projectId !== "string") return undefined
-  if (target.kind === "local") return { projectId: target.projectId, kind: "local" }
-  if (target.kind === "worktree" && typeof target.worktreeId === "string") {
-    return { projectId: target.projectId, kind: "worktree", worktreeId: target.worktreeId }
-  }
-  if (target.kind === "session" && typeof target.sessionId === "string") {
-    return { projectId: target.projectId, kind: "session", sessionId: target.sessionId }
-  }
-  return undefined
-}
-
-export interface Worktree extends WorktreeBase {
-  id: string
-  branch: string
-  path: string
-  createdAt: string
-  /** Shared identifier for worktrees created together via multi-version mode. */
-  groupId?: string
-  /** User-provided display name for the worktree. */
-  label?: string
-  /** Cached PR number for instant badge display on reload. */
-  prNumber?: number
-  /** Cached PR URL for instant badge display on reload. */
-  prUrl?: string
-  /** Cached PR state for correct badge color on reload (open/merged/closed/draft). */
-  prState?: string
-  /** Original branch created with the worktree, used for cleanup after a manual branch change. */
-  originalBranch?: string
-  /** Whether Agent Manager created and may safely clean up this branch. Undefined preserves legacy behavior. */
-  branchOwned?: boolean
-  /** Initial session whose prompts may name this placeholder branch once. */
-  autoNameSessionId?: string
-  /** Number of prompts observed for the armed session; bounds rename attempts. */
-  autoNamePromptCount?: number
-  /** Section this worktree belongs to, or undefined for ungrouped. */
-  sectionId?: string
-  /** Pinned worktrees show at the top of the sidebar. The section is kept for when the pin is removed. */
-  pinned?: boolean
-}
-
-export interface Section {
-  id: string
-  name: string
-  /** Color label (e.g. "Red", "Blue") mapped to VS Code theme CSS vars at render time, or null for default. */
-  color: string | null
-  /** Position among sections. Ungrouped worktrees are always rendered above sections. */
-  order: number
-  collapsed: boolean
-}
-
-export interface ManagedSession {
-  id: string
-  worktreeId: string | null
-  createdAt: string
-}
+export type { FreedChild, ManagedSession, Section, Worktree } from "./worktree-state-types"
 
 interface StateFile {
   version?: number
   worktrees: Record<string, Omit<Worktree, "id">>
   sessions: Record<string, Omit<ManagedSession, "id">>
+  freed?: Record<string, FreedChild>
   closedSessions?: Record<string, string | null>
   sections?: Record<string, Omit<Section, "id">>
   tabOrder?: Record<string, string[]>
@@ -118,6 +61,7 @@ export class WorktreeStateManager {
   private readonly file: string
   private worktrees = new Map<string, Worktree>()
   private sessions = new Map<string, ManagedSession>()
+  private freed = new Map<string, FreedChild>()
   private closed = new Map<string, string | null>()
   private sections = new Map<string, Section>()
   private tabOrder: Record<string, string[]> = {}
@@ -178,6 +122,30 @@ export class WorktreeStateManager {
 
   getSession(id: string): ManagedSession | undefined {
     return this.sessions.get(id)
+  }
+
+  /** Children whose worktrees were freed, with their session IDs. */
+  getFreed(): Array<FreedChild & { id: string }> {
+    return [...this.freed].map(([id, child]) => ({ id, ...child }))
+  }
+
+  getFreedChild(id: string): FreedChild | undefined {
+    return this.freed.get(id)
+  }
+
+  /** Stop listing a freed child under its parent. */
+  forgetFreed(id: string): void {
+    if (this.freed.delete(id)) void this.save()
+  }
+
+  private pruneFreed(parents: ReadonlySet<string>): void {
+    for (const [id, child] of this.freed) {
+      if (!parents.has(child.parentSessionId)) continue
+      // When the parent itself was released, keep its released children under the surviving coordinator.
+      const parent = this.freed.get(child.parentSessionId)
+      if (parent) child.parentSessionId = parent.parentSessionId
+      else this.freed.delete(id)
+    }
   }
 
   isSessionClosed(id: string): boolean {
@@ -270,11 +238,7 @@ export class WorktreeStateManager {
     if (!wt || wt.branch === branch) return false
     if (!wt.originalBranch && wt.branchOwned !== false) wt.originalBranch = wt.branch
     this.log(`Updated worktree ${id} branch: ${wt.branch} → ${branch}`)
-    wt.branch = branch
-    wt.autoNameSessionId = undefined
-    wt.autoNamePromptCount = undefined
-    void this.save()
-    return true
+    return this.changeBranch(wt, branch)
   }
 
   armAutoName(id: string, sessionId: string): void {
@@ -306,11 +270,15 @@ export class WorktreeStateManager {
   renameOwnedBranch(id: string, current: string, branch: string): boolean {
     const wt = this.worktrees.get(id)
     if (!wt || wt.branch !== current || wt.branchOwned !== true) return false
-    wt.branch = branch
     wt.originalBranch = undefined
-    wt.autoNameSessionId = undefined
-    wt.autoNamePromptCount = undefined
     this.log(`Automatically renamed worktree ${id} branch: ${current} → ${branch}`)
+    return this.changeBranch(wt, branch)
+  }
+
+  private changeBranch(wt: Worktree, branch: string): boolean {
+    wt.branch = branch
+    wt.prNumber = wt.prUrl = wt.prState = undefined
+    wt.autoNameSessionId = wt.autoNamePromptCount = undefined
     void this.save()
     return true
   }
@@ -327,6 +295,14 @@ export class WorktreeStateManager {
     const wt = this.worktrees.get(id)
     if (!wt || wt.diffBase === branch) return
     wt.diffBase = branch
+    void this.save()
+  }
+
+  /** Record that Agent Manager created the worktree for this child session. */
+  ownWorktree(id: string, sessionId: string): void {
+    const wt = this.worktrees.get(id)
+    if (!wt || wt.ownerSessionId === sessionId) return
+    wt.ownerSessionId = sessionId
     void this.save()
   }
 
@@ -352,11 +328,30 @@ export class WorktreeStateManager {
     void this.save()
   }
 
+  freeWorktree(id: string): void {
+    const wt = this.worktrees.get(id)
+    if (!wt) return
+    const freedAt = new Date().toISOString()
+    for (const s of this.getSessions(id)) {
+      if (!s.parentSessionId || (wt.ownerSessionId && wt.ownerSessionId !== s.id)) continue
+      this.freed.set(s.id, {
+        parentSessionId: s.parentSessionId,
+        createdAt: s.createdAt,
+        freedAt,
+        branch: wt.branch,
+        label: wt.label,
+        prNumber: wt.prNumber,
+        prUrl: wt.prUrl,
+        prState: wt.prState,
+      })
+    }
+    this.removeWorktree(id)
+  }
+
   removeWorktree(id: string): ManagedSession[] {
     const removed = this.worktrees.delete(id)
     if (!removed) return []
 
-    // Collect and remove all sessions belonging to this worktree
     const orphaned: ManagedSession[] = []
     for (const s of this.sessions.values()) {
       if (s.worktreeId === id) {
@@ -368,11 +363,10 @@ export class WorktreeStateManager {
     for (const [session, worktree] of this.closed) {
       if (worktree === id) this.closed.delete(session)
     }
+    if (orphaned.length > 0) this.pruneFreed(new Set(orphaned.map((s) => s.id)))
 
-    // Clean up tab order for this worktree
     delete this.tabOrder[id]
     delete this.pinnedTabs[id]
-
     this.setNormalizedWorktreeOrder(this.worktreeOrder.filter((item) => item !== id))
 
     this.log(`Removed worktree ${id}, removed ${orphaned.length} sessions`)
@@ -380,9 +374,13 @@ export class WorktreeStateManager {
     return orphaned
   }
 
-  addSession(sessionId: string, worktreeId: string | null): ManagedSession {
+  addSession(sessionId: string, worktreeId: string | null, parentSessionId?: string): ManagedSession {
     this.closed.delete(sessionId)
-    const session: ManagedSession = { id: sessionId, worktreeId, createdAt: new Date().toISOString() }
+    // A freed child filed again, such as by Reopen, is its parent's child again.
+    const parent = parentSessionId ?? this.freed.get(sessionId)?.parentSessionId
+    this.freed.delete(sessionId)
+    const created = new Date().toISOString()
+    const session: ManagedSession = { id: sessionId, worktreeId, createdAt: created, parentSessionId: parent }
     this.sessions.set(sessionId, session)
     const worktree = worktreeId ? this.worktrees.get(worktreeId) : undefined
     if (worktree?.autoNameSessionId && worktreeId && this.getSessions(worktreeId).length > 1) {
@@ -439,6 +437,7 @@ export class WorktreeStateManager {
 
   removeSession(id: string): void {
     this.sessions.delete(id)
+    this.pruneFreed(new Set([id]))
 
     // Remove this session from any tab order arrays
     for (const [key, order] of Object.entries(this.tabOrder)) {
@@ -803,6 +802,9 @@ export class WorktreeStateManager {
 
     this.loadWorktrees(data.worktrees)
     const pruned = this.loadSessions(data.sessions)
+    // A freed child shows under its parent only, so it goes with the parent.
+    const freed = Object.entries(data.freed ?? {}).filter(([, child]) => this.sessions.has(child?.parentSessionId))
+    this.freed = new Map(freed)
     this.restoreClosed(data.closedSessions)
     for (const [id, sec] of Object.entries(data.sections ?? {})) {
       this.sections.set(id, { id, ...sec })
@@ -847,13 +849,10 @@ export class WorktreeStateManager {
     let pruned = 0
     for (const [id, s] of Object.entries(sessions ?? {})) {
       const ref = s.worktreeId
-      const session: ManagedSession = { id, worktreeId: s.worktreeId, createdAt: s.createdAt }
-      if (ref === null) {
-        this.sessions.set(id, session)
-        continue
-      }
-      // Skip orphaned sessions referencing a deleted worktree.
-      if (!ref || !this.worktrees.has(ref)) {
+      const parent = s.parentSessionId
+      const session: ManagedSession = { id, worktreeId: ref, createdAt: s.createdAt, parentSessionId: parent }
+      // Skip orphaned sessions referencing a deleted worktree; local sessions have none.
+      if (ref !== null && (!ref || !this.worktrees.has(ref))) {
         pruned++
         continue
       }
@@ -933,6 +932,7 @@ export class WorktreeStateManager {
       const { id: _, ...rest } = s
       data.sessions[id] = rest
     }
+    if (this.freed.size > 0) data.freed = Object.fromEntries(this.freed)
     if (this.closed.size > 0) data.closedSessions = Object.fromEntries(this.closed)
     if (this.sections.size > 0) {
       data.sections = {}

@@ -87,6 +87,8 @@ async function one(wt: Worktree, host: SeedHost): Promise<Item | undefined> {
     () => undefined,
   )
   if (host.stale() || !branch) return undefined
+  // Stacked workers start at another PR's head. Only query their own branch.
+  if (wt.ownerSessionId) return { id: wt.id, branch, cwd: wt.path }
   const head = await host.git(["rev-parse", "HEAD"], wt.path).then(
     (out) => out.trim() || undefined,
     () => undefined,

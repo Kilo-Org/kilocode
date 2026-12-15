@@ -58,6 +58,8 @@ export type Participant = {
 export type Member = {
   id: string
   parentID?: string
+  /** Managed workers carry the Swarm root's ID, not a native subagent parentID. */
+  epic?: string
   projectID: string
   directory: string
   title?: string
@@ -66,6 +68,7 @@ export type Member = {
 }
 
 export interface Runtime {
+  readonly worktrees?: boolean
   readonly storage: Pick<StorageDomain, "get" | "set" | "scan">
   readonly session: (sessionID: string) => Effect.Effect<Member | undefined>
   /** Direct children of a session, every page. */
@@ -109,7 +112,7 @@ const decodeMeta = Schema.decodeUnknownOption(Meta)
 const decodeRow = Schema.decodeUnknownOption(Row)
 const decodeSeq = Schema.decodeUnknownOption(Schema.Int)
 
-type Line = { root: string; current: Member }
+type Line = { root: string; current: Member; worker?: string }
 
 export type ReadResult = {
   observedAt: number
@@ -233,7 +236,7 @@ export const post = Effect.fn("BoardStore.post")(function* (
     )
   const labels = titles(line.root, target.member ? [line.current, target.member] : [line.current])
   const call = input.callID ?? ""
-  const audience = yield* availability(runtime, { sessionID: input.sessionID, to: target.id })
+  const peers = yield* audience(runtime, line, target.id)
   return yield* locked(
     line.root,
     Effect.gen(function* () {
@@ -248,10 +251,10 @@ export const post = Effect.fn("BoardStore.post")(function* (
           existing.reply_to !== input.reply_to
         )
           return yield* fail("The trusted board tool call was retried with different arguments")
-        return { message: enrich(message(existing, line.root), labels), availability: audience }
+        return { message: enrich(message(existing, line.root), labels), availability: peers }
       }
 
-      const reason = cannotPost(audience)
+      const reason = cannotPost(peers)
       if (reason) return yield* fail(reason)
 
       if (input.reply_to && (yield* lookup(runtime, line.root, input.reply_to)) === undefined)
@@ -296,7 +299,7 @@ export const post = Effect.fn("BoardStore.post")(function* (
         message_count: board.message_count + 1,
         message_bytes: board.message_bytes + bytes,
       })
-      return { message: enrich(value, labels), availability: audience }
+      return { message: enrich(value, labels), availability: peers }
     }),
   )
 })
@@ -323,16 +326,47 @@ export const activity = Effect.fn("BoardStore.activity")(function* (
   return { cursor: Math.max(input.after, board.next_seq - 1), message: latest }
 })
 
+/** Managed workers have no subagent job. Avoid loading every worktree and job on every model step. */
+export const access = Effect.fn("BoardStore.access")(function* (runtime: Runtime, sessionID: string) {
+  const line = yield* walk(runtime, sessionID)
+  const prefix = `board/${line.root}/worker/`
+  if (line.worker) {
+    // Index the managed session, not a native subagent running inside it.
+    const key = prefix + line.worker
+    if (!(yield* runtime.storage.get(key))) yield* runtime.storage.set(key, line.worker)
+    return "epic"
+  }
+  // A normal session can gain worktree peers mid-conversation. The index is for discovery
+  // only: reads and posts check current membership, including project and lineage.
+  if (runtime.worktrees) {
+    const index = yield* runtime.storage.scan({ prefix, limit: 1 })
+    if (index.entries.length) return "epic"
+  }
+  const peers = yield* audience(runtime, line, ALL, undefined, false)
+  if (!peers.total) return "solo"
+  return cannotPost(peers) ? "readOnly" : "full"
+})
+
 /** How many participants other than the sender could be reached by a post to `to` at this moment. */
 export const availability = Effect.fn("BoardStore.availability")(function* (
   runtime: Runtime,
   input: { sessionID: string; to: string; snapshot?: Snapshot },
 ) {
   const line = yield* walk(runtime, input.sessionID)
-  const members = yield* family(runtime, line.root)
-  const snapshot = input.snapshot ?? (yield* runtime.execution(members.map((member) => member.id)))
-  const target = input.to === "main" ? line.root : input.to
-  const counted = members.filter((member) => member.id !== input.sessionID && (target === ALL || member.id === target))
+  return yield* audience(runtime, line, input.to, input.snapshot)
+})
+
+const audience = Effect.fn("BoardStore.audience")(function* (
+  runtime: Runtime,
+  line: Line,
+  to: string,
+  known?: Snapshot,
+  includeWorkers = true,
+) {
+  const members = yield* family(runtime, line.root, includeWorkers)
+  const snapshot = known ?? (yield* runtime.execution(members.map((member) => member.id)))
+  const target = to === "main" ? line.root : to
+  const counted = members.filter((member) => member.id !== line.current.id && (target === ALL || member.id === target))
   const states = counted.map((member) => snapshot.sessions.get(member.id)?.state ?? "unknown")
   const active = states.filter(available).length
   const inactive = states.filter((state) => state !== "unknown" && !available(state)).length
@@ -489,7 +523,14 @@ function ascend(runtime: Runtime, start: Member, node: Member, seen: Set<string>
   if (seen.has(node.id)) return fail(`Session lineage is cyclic: ${start.id}`)
   seen.add(node.id)
   const parentID = node.parentID
-  if (!parentID) return Effect.succeed({ root: node.id, current: start })
+  if (!parentID) {
+    if (!node.epic || node.epic === node.id) return Effect.succeed({ root: node.id, current: start })
+    return runtime.session(node.epic).pipe(
+      Effect.map((owner) =>
+        owner && belongs(owner, node) ? { root: owner.id, current: start, worker: node.id } : { root: node.id, current: start },
+      ),
+    )
+  }
   return runtime.session(parentID).pipe(
     Effect.flatMap((parent) => {
       if (!parent) return fail(`Session lineage parent is missing: ${parentID}`)
@@ -506,8 +547,52 @@ function routed(line: Line, directory: string) {
   return Effect.void
 }
 
-/** The root and every descendant in the root's project and directory. */
-function family(runtime: Runtime, root: string) {
+function belongs(owner: Member, worker: Member) {
+  return (
+    (!owner.epic || owner.epic === owner.id) &&
+    !owner.parentID &&
+    !worker.parentID &&
+    worker.epic === owner.id &&
+    worker.projectID === owner.projectID &&
+    worker.directory !== owner.directory &&
+    worker.id !== owner.id
+  )
+}
+
+function workers(runtime: Runtime, owner: Member, after?: string): Effect.Effect<Member[]> {
+  return Effect.gen(function* () {
+    const page = yield* runtime.storage.scan({ prefix: `board/${owner.id}/worker/`, after, limit: 1000 })
+    const members = yield* Effect.forEach(page.entries, ({ value }) =>
+      typeof value === "string" ? runtime.session(value) : Effect.succeed(undefined),
+    )
+    const valid = members.filter((member): member is Member => !!member && belongs(owner, member))
+    return page.next ? [...valid, ...(yield* workers(runtime, owner, page.next))] : valid
+  })
+}
+
+/** Explicit scratchpad cleanup can run for a live session. It must leave ordinary boards alone. */
+export const removeEpic = Effect.fn("BoardStore.removeEpic")(function* (storage: StorageDomain, root: string) {
+  const index = yield* storage.scan({ prefix: `board/${root}/worker/`, limit: 1 })
+  if (index.entries.length) yield* remove(storage, root)
+})
+
+/** Delete only the session's own keys. A worker's shared history belongs to its root. */
+export const remove = Effect.fn("BoardStore.remove")(function* (storage: StorageDomain, root: string) {
+  const prefix = `board/${root}/`
+  yield* locked(
+    root,
+    Effect.gen(function* () {
+      while (true) {
+        const page = yield* storage.scan({ prefix, limit: 1000 })
+        yield* Effect.forEach(page.entries, (entry) => storage.remove(entry.key), { discard: true })
+        if (!page.next) return
+      }
+    }),
+  )
+})
+
+/** Native descendants stay in their parent's directory. Only an epic can span worktrees. */
+function family(runtime: Runtime, root: string, includeWorkers = true) {
   return Effect.gen(function* () {
     const top = yield* runtime.session(root)
     if (!top) return []
@@ -526,7 +611,11 @@ function family(runtime: Runtime, root: string) {
         ),
         Effect.map((groups) => groups.flat()),
       )
-    return [top, ...(yield* descend(top))]
+    const managed = runtime.worktrees && includeWorkers ? yield* workers(runtime, top) : []
+    const groups = yield* Effect.forEach([top, ...managed], (parent) =>
+      descend(parent).pipe(Effect.map((rest) => [parent, ...rest])),
+    )
+    return groups.flat()
   })
 }
 

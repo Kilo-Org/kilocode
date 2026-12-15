@@ -133,17 +133,27 @@ export class PRStatusBridge {
 
   /** Replay cached PR statuses to a freshly-connected webview. */
   replay(): void {
+    this.discardStale()
     this.cache.forEach((msg) => this.host.postToWebview(msg))
     if (this.lastErrorNotified === "gh_auth" || this.lastErrorNotified === "gh_missing")
       this.error(this.lastErrorNotified)
   }
 
   snapshot(): Map<string, PRStatus> {
+    this.discardStale()
     const result = new Map<string, PRStatus>()
     for (const [id, msg] of this.cache) {
       if (msg.type === "agentManager.prStatus" && msg.pr) result.set(id, msg.pr)
     }
     return result
+  }
+
+  private discardStale(): void {
+    if (!this.branches.size) return
+    const current = new Map(this.host.getWorktrees().map((wt) => [wt.id, wt.branch]))
+    for (const [id, branch] of this.branches) {
+      if (current.get(id) !== branch) this.remove(id)
+    }
   }
 
   /** Handle an incoming webview message. Returns true if handled. */
@@ -357,7 +367,9 @@ function bridgePollerOpts(bridge: PRStatusBridge, host: PRBridgeHost) {
     getWorktrees: () => host.getWorktrees(),
     getWorkspaceRoot: () => host.getWorkspaceRoot(),
     semaphore: host.semaphore,
-    onStatus: (id: string, pr: PRStatus | null, err?: "gh_missing" | "gh_auth" | "fetch_failed") => {
+    onStatus: (id: string, pr: PRStatus | null, err?: "gh_missing" | "gh_auth" | "fetch_failed", branch?: string) => {
+      // The checkout may have switched branches while GitHub was answering.
+      if (branch && host.getWorktrees().find((wt) => wt.id === id)?.branch !== branch) return
       if (err) {
         reportError(bridge, host, id, err)
         return

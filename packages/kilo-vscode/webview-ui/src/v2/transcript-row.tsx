@@ -4,10 +4,12 @@ import { Match, Show, Switch } from "solid-js"
 import type { TimelineHighlight } from "../utils/timeline/highlight"
 import { AssistantMessage, ErrorCard } from "./assistant"
 import type { TranscriptRow } from "./transcript"
-import { UserMessage } from "./user"
+import type { ModelRecovery } from "./model-retry"
+import { AgentMessages, UserMessage } from "./user"
 
 export function TranscriptRowView(props: {
   row: TranscriptRow
+  recovery?: ModelRecovery
   session: string
   actions?: ToolActions
   /** Instruction files one read loaded, by read tool part ID. */
@@ -61,6 +63,7 @@ export function TranscriptRowView(props: {
         <Match when={props.row.type === "assistant" && props.row}>
           {(row) => (
             <AssistantMessage
+              recovery={props.recovery}
               message={row().message}
               session={props.session}
               actions={props.actions}
@@ -79,7 +82,8 @@ export function TranscriptRowView(props: {
         <Match when={props.row.type === "notice" && props.row}>
           {(row) => (
             <div
-              class="vscode-session-turn vscode-session-notice"
+              class="vscode-session-turn"
+              classList={{ "vscode-session-notice": !row().agents }}
               data-row="notice"
               data-message={row().message.id}
               data-row-key={row().key}
@@ -88,7 +92,9 @@ export function TranscriptRowView(props: {
               <Show when={row().message.metadata?.source === "goal"}>
                 <Icon name="target" size="small" />
               </Show>
-              <span>{row().text}</span>
+              <Show when={row().agents} fallback={<span>{row().text}</span>}>
+                {(agents) => <AgentMessages rows={agents()} onSelect={props.onSelectSession} />}
+              </Show>
             </div>
           )}
         </Match>
@@ -101,7 +107,7 @@ export function TranscriptRowView(props: {
               data-row-key={row().key}
               data-search-active={props.searchActive ? "" : undefined}
             >
-              <ErrorCard error={row().error} />
+              <ErrorCard error={row().error} recovery={props.recovery} />
             </div>
           )}
         </Match>

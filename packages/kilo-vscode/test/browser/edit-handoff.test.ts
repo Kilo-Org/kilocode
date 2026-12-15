@@ -1,49 +1,12 @@
 import { expect, test } from "bun:test"
-import { build } from "esbuild"
-import path from "node:path"
-import { chromium } from "playwright-core"
-import { createSolidPlugin } from "../../script/solid-cache"
 import { executable, launchTimeout } from "../fixtures/chromium"
+import { mountInline, withWebview } from "./fixture"
 
 test.skipIf(!executable)(
   "steering keeps expanded edit and write previews visible as their rows move into history",
-  async () => {
-    const root = path.resolve(import.meta.dir, "../..")
-    const bundle = await build({
-      entryPoints: [path.join(import.meta.dir, "edit-handoff.tsx")],
-      outfile: "edit-handoff.js",
-      bundle: true,
-      minify: true,
-      platform: "browser",
-      loader: { ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "text" },
-      plugins: [
-        createSolidPlugin({ root }),
-        {
-          name: "webview-workers",
-          setup(ctx) {
-            // Exercise the production loader's main-thread fallback: no host injects a worker URI in this page.
-            ctx.onResolve({ filter: /pierre\/worker$/ }, () => ({
-              path: path.join(root, "webview-ui/pierre-worker.ts"),
-            }))
-            ctx.onResolve({ filter: /markdown-shiki\.worker\.ts\?worker&url$/ }, () => ({
-              path: "markdown",
-              namespace: "url",
-            }))
-            ctx.onLoad({ filter: /.*/, namespace: "url" }, () => ({ contents: 'export default ""' }))
-          },
-        },
-      ],
-      write: false,
-    })
-    const browser = await chromium.launch({ executablePath: executable, timeout: launchTimeout })
-    try {
-      const page = await browser.newPage({ viewport: { width: 480, height: 700 } })
-      await page.route("http://webview.test/", (route) =>
-        route.fulfill({ contentType: "text/html", body: "<!doctype html><body></body>" }),
-      )
-      await page.goto("http://webview.test/")
-      await page.addStyleTag({ content: bundle.outputFiles.find((f) => f.path.endsWith(".css"))!.text })
-      await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith(".js"))!.text })
+  () =>
+    withWebview("edit-handoff", 480, async (page, files) => {
+      await mountInline(page, files)
 
       const editLine = page.locator('[data-row-key="edit"] [data-line]').filter({ hasText: "export const NAME" })
       const writeLine = page.locator('[data-row-key="write"] [data-line]').filter({ hasText: "Fixture content." })
@@ -99,9 +62,6 @@ test.skipIf(!executable)(
       })
       await editLine.waitFor()
       await writeLine.waitFor()
-    } finally {
-      await browser.close()
-    }
-  },
+    }),
   launchTimeout + 20_000,
 )

@@ -976,6 +976,9 @@ export const dict = {
     "الإدخال الصوتي غير متاح في النوافذ البعيدة. افتح Kilo في نافذة محلية لاستخدام الميكروفون.",
   "settings.models.speechToTextModel.title": "نموذج تحويل الصوت إلى نص",
   "settings.models.speechToTextModel.description": "اختر نموذج نسخ Kilo Gateway للإدخال الصوتي.",
+  "settings.experimental.swarmWorktrees.title": "أشجار عمل Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "اسمح لـ Kilo بتفويض المهام إلى وكلاء في أشجار عمل Git منفصلة ومتابعة طلبات السحب الخاصة بهم.",
   "settings.experimental.nativeNotebookTools.title": "أدوات الدفاتر الأصلية",
   "settings.experimental.nativeNotebookTools.description":
     "تمكين الأدوات التجريبية لقراءة دفاتر VS Code وتحريرها وتنفيذها",

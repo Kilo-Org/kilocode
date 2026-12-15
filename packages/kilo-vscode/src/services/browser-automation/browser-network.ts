@@ -156,7 +156,7 @@ interface Options {
   approve: (url: URL) => Promise<boolean>
   blocked: (message: string) => void
   /** Called when the main frame commits a new document. Same-document navigations, such as pushState, do not call it. */
-  committed?: () => void
+  committed?: (loaderId?: string) => void
   log: (...args: unknown[]) => void
 }
 
@@ -317,12 +317,12 @@ export class BrowserNetwork {
     }
   }
 
-  private readonly navigated = (event: { frame: { id: string; parentId?: string } }) => {
+  private readonly navigated = (event: { frame: { id: string; parentId?: string; loaderId?: string } }) => {
     if (event.frame.parentId) return
     if (this.root !== event.frame.id) this.removed({ frameId: this.root, reason: "remove" })
     this.root = event.frame.id
     this.documents.set(this.root, undefined)
-    if (this.active) this.opts.committed?.()
+    if (this.active) this.opts.committed?.(event.frame.loaderId)
   }
 
   private readonly lost = () => {

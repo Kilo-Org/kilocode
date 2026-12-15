@@ -1076,6 +1076,18 @@
     "note": "packages/kilo-plugin/test/todo-tool.test.ts asserts the v1 description phrases on the Kilo todowrite tool, and the Kilo host registers that tool unconditionally through KiloPlugins.",
     "by": "composer-todos"
   },
+  "module:packages/opencode/src/kilocode/todo-view.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/src/todo/todo-view.ts",
+    "note": "TodoView.calculate is ported into the Kilo todo plugin as a pure module over v2's content/status todo items. It keeps the same changed-item diff window, the full-list fallback for first creation, structural edits, terminal lists and no-op updates, and the changed, done and started markers plus hiddenBefore/hiddenAfter counts.",
+    "by": "stealth-camp"
+  },
+  "module:packages/opencode/test/kilocode/todo-view.test.ts": {
+    "state": "ported",
+    "v2": "packages/kilo-plugin/test/todo-view.test.ts",
+    "note": "The v1 TodoView suite is carried by packages/kilo-plugin/test/todo-view.test.ts for first creation, compact context windows, terminal lists, completed/started markers, rewritten content, added items and no-op updates; packages/kilo-plugin/test/todo-tool.test.ts covers metadata.view emitted by the Kilo todowrite tool from session history and the full-list fallback when history is unavailable.",
+    "by": "stealth-camp"
+  },
   "module:packages/opencode/src/kilocode/tool/browser-open.ts": {
     "state": "ported",
     "note": "packages/kilo-plugin/src/browser/index.ts KiloBrowserToolPlugin registers the browser_open tool on the ToolEditor when the extension host passes KILO_BROWSER_BROKER_URL and KILO_BROWSER_BROKER_TOKEN to the v2 server. The tool keeps the v1 URL policy (public HTTPS, loopback HTTP, 0.0.0.0 as localhost, no credentials), asks the browser_open permission with navigate:<origin> resources, saves only the origin on Always allow and lists navigate:* in metadata.rules for the broader choice, and POSTs to the host broker at /browser/open. packages/kilo-plugin/test/browser.test.ts covers the endpoint guard, destination policy, request shape and broker error text; packages/kilo-plugin/test/browser-permission.test.ts covers the permission request and the saved-origin evaluation.",

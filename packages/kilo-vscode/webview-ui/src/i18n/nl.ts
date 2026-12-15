@@ -994,6 +994,9 @@ export const dict = {
     "Spraakinvoer is niet beschikbaar in externe vensters. Open Kilo in een lokaal venster om de microfoon te gebruiken.",
   "settings.models.speechToTextModel.title": "Spraak-naar-tekst-model",
   "settings.models.speechToTextModel.description": "Kies het Kilo Gateway-transcriptiemodel voor spraakinvoer.",
+  "settings.experimental.swarmWorktrees.title": "Worktrees voor Swarm",
+  "settings.experimental.swarmWorktrees.description":
+    "Laat Kilo taken delegeren aan agents in afzonderlijke Git-worktrees en hun pull requests volgen.",
   "settings.experimental.nativeNotebookTools.title": "Native notebooktools",
   "settings.experimental.nativeNotebookTools.description":
     "Experimentele tools inschakelen voor het lezen, bewerken en uitvoeren van VS Code-notebooks",

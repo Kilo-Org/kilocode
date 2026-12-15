@@ -1,6 +1,7 @@
 // Progress belongs to the project sidebar. A foreground ready event remembers the current tab before navigating.
 import { describe, expect, it } from "bun:test"
 import { applyMultiVersion, applySetupMessage } from "../webview-ui/agent-manager/app-messages"
+import { families } from "../webview-ui/agent-manager/coordination/children"
 import { createLaunchGuard, panelLaunchId, type LaunchSnapshot } from "../webview-ui/agent-manager/launch-focus"
 import { clearMultiVersionBusy } from "../webview-ui/agent-manager/project/progress"
 import { createProjectStore } from "../webview-ui/agent-manager/project/store"
@@ -47,6 +48,36 @@ function scene(selection: string | null) {
 }
 
 describe("worktree setup selection", () => {
+  it("keeps a delegated checkout under its parent before and after the worker session arrives", () => {
+    const { store, deps } = scene("local")
+    const parent = { id: "ses_lead", worktreeId: null, createdAt: "2026-01-01" }
+    const base = { type: "agentManager.state" as const, sessions: [parent] }
+    const family = () => families(store.managedSessions(), store.worktrees(), [], store.pending())
+    store.applyState({ ...base, worktrees: [] })
+    applyMultiVersion(
+      {
+        type: "agentManager.multiVersionProgress",
+        status: "creating",
+        total: 1,
+        completed: 0,
+        pending: [{ checkoutId: "a", parentSessionId: parent.id }],
+      },
+      { ...deps, creation: { abandon: () => undefined } },
+    )
+    const creating = { type: "agentManager.worktreeSetup", status: "creating", message: "" } as const
+    applySetupMessage({ ...creating, checkoutId: "a", worktreeId: "wt-a" }, deps)
+    store.applyState({ ...base, worktrees: [wt("wt-a")] })
+    expect(family().starting.get(null)).toMatchObject([{ id: "a" }])
+    expect(family().grouped.has("wt-a")).toBe(true)
+    store.applyState({
+      ...base,
+      sessions: [parent, { id: "ses_a", worktreeId: "wt-a", parentSessionId: parent.id, createdAt: "2026-01-02" }],
+      worktrees: [{ ...wt("wt-a"), ownerSessionId: "ses_a" }],
+    })
+    expect(store.pending()).toEqual([])
+    expect(family().rows.get(null)).toEqual(["wt-a"])
+  })
+
   it("tracks overlapping checkouts in place until state swaps in the real worktree atomically", () => {
     const test = scene("local")
     const creating = { type: "agentManager.worktreeSetup", status: "creating", message: "Creating git worktree..." } as const

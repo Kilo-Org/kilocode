@@ -1,7 +1,7 @@
 // The v2 transcript: a virtualized, turn-based list with load-earlier, the last
 // live turn as a direct tail, queued prompts outside the virtual window and
 // scroll-to-bottom.
-import type { FormInfo, SessionInboxUser } from "@opencode/client"
+import type { SessionInboxUser } from "@opencode/client"
 import { createAutoScroll } from "@kilocode/kilo-ui/hooks"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import type { ToolActions, UserMessagePending } from "@kilocode/kilo-ui/message-part"
@@ -17,7 +17,6 @@ import { onTimelineHighlight, type TimelineHighlight } from "../utils/timeline/h
 import { partKey } from "../utils/timeline/timeline-parts"
 import { useV2 } from "./client"
 import { collectInstructionFiles, sameInstructionFiles } from "./instruction-files"
-import { QuestionDock } from "./question"
 import { revertedCount, visibleMessages } from "./revert"
 import type { Selection } from "./selectors"
 import { sessionStarting } from "./session-loading"
@@ -45,6 +44,7 @@ import {
 import { createTranscriptLayout } from "./transcript-layout"
 import { createRowHandoff } from "./transcript-row-handoff"
 import { TranscriptRowView } from "./transcript-row"
+import type { ModelRecovery } from "./model-retry"
 import { VirtualBox } from "./transcript-virtual-box"
 import { useTranscriptSearch } from "./transcript-search"
 import { applyTranscriptHighlights, clearTranscriptHighlights } from "./transcript-search-highlight"
@@ -79,6 +79,7 @@ export function MessageList(props: {
   empty?: () => JSX.Element
   /** Selects the model a notification offers; without it the header shows no model action. */
   selection?: Selection
+  recovery?: ModelRecovery
   /** Receives the handler the session dock calls to scroll to the bottom. */
   onScrollToBottomReady?: (handler: (() => void) | undefined) => void
   /** Opens the files changed by one turn. */
@@ -92,10 +93,10 @@ export function MessageList(props: {
   permission?: JSX.Element
   /** The answer of a /btw side question, appended after the transcript so it scrolls with it like the recap. */
   btw?: JSX.Element
-  /** Whether a permission or /btw slot is present, so the empty layout keeps the readable lane for it. */
+  /** Whether a dock or /btw slot is present, so the empty layout keeps the readable lane for it. */
   tail?: () => boolean
   /** The question awaiting an answer, appended to the transcript so it scrolls with it as in v1. */
-  question?: () => FormInfo | undefined
+  question?: JSX.Element
 }) {
   const v2 = useV2()
   const viewActive = useViewActive()
@@ -785,6 +786,7 @@ export function MessageList(props: {
       return (
         <TranscriptRowView
           row={row()}
+          recovery={props.recovery?.failure === row().message.id ? props.recovery : undefined}
           session={props.session ?? ""}
           actions={props.actions}
           instructionFiles={(partID) => instructions().byRead.get(partID)}
@@ -833,7 +835,7 @@ export function MessageList(props: {
           // A pending question keeps the transcript lane: the empty layout centers its children in a row, which
           // would put the dock beside the welcome screen and drop its max-width and centering.
           class={
-            empty() && !starting() && !props.question?.() && !props.tail?.()
+            empty() && !starting() && !props.tail?.()
               ? "message-list-content-empty"
               : "message-list-content"
           }
@@ -951,9 +953,7 @@ export function MessageList(props: {
               first page loads, and the server only asks one once the session has messages. */}
           {props.permission}
           {props.btw}
-          <Show when={props.question?.()} keyed>
-            {(form) => <QuestionDock form={form} />}
-          </Show>
+          {props.question}
         </div>
       </div>
       <PromptRail

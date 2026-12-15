@@ -175,6 +175,8 @@ describe("KiloAgentPlugin", () => {
       expect(effect("question", "*")).toBe("allow")
       expect(effect("skill", "review")).toBe("allow")
       expect(effect("external_directory", path.join(global.data, "tool-output", "*"))).toBe("allow")
+      expect(effect("external_directory", path.join(global.data, "scratchpads", "ses_parent", "*"))).toBe("allow")
+      expect(effect("edit", path.join(global.data, "scratchpads", "ses_parent", "plan.md"))).toBe("deny")
       expect(effect("external_directory", "/outside/*")).toBe("deny")
     }),
   )

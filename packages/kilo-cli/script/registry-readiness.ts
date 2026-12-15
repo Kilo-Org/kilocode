@@ -39,8 +39,9 @@ type InstallDocument = {
 const install = "application/vnd.npm.install-v1+json"
 
 const defaults = {
-  // Platform tarballs can lag behind npm's publish acknowledgment by several minutes.
-  attempts: 60,
+  // 45 minutes. npm has taken up to 26 minutes to list a platform version after acknowledging the publish, and a
+  // listed version can keep answering 404 for its tarball for 5 more minutes.
+  attempts: 270,
   delay: 10_000,
   timeout: 15_000,
   registry: "https://registry.npmjs.org",
