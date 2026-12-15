@@ -452,7 +452,7 @@ jobs:
               export KILO_CONFIG_CONTENT='{"enabled_providers":["anthropic"]}'
               export ANTHROPIC_API_KEY=dummy
               "$binary" --pure __pty-smoke # kilocode_change
-              "$binary" --pure models anthropic | grep -q '^anthropic/'
+              "$binary" --pure models anthropic | grep '^anthropic/' >/dev/null
             )
           }
 
@@ -491,7 +491,7 @@ jobs:
               export KILO_DISABLE_PROJECT_CONFIG=1
               export KILO_CONFIG_CONTENT='\''{"enabled_providers":["anthropic"]}'\''
               export ANTHROPIC_API_KEY=dummy
-              "$binary" --pure models anthropic | grep -q "^anthropic/"
+              "$binary" --pure models anthropic | grep "^anthropic/" >/dev/null # kilocode_change - drain stdout to avoid EPIPE
             '
 
   validate-cli-windows:
