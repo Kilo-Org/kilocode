@@ -4,43 +4,11 @@ import { Icon } from "@kilocode/kilo-ui/icon"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import { useLanguage } from "../../src/context/language"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
+import { prDisplay, prTitle, reviews } from "./pr-status"
 
-/** Running checks pulse the open badge. Draft and terminal PRs keep their lifecycle color. */
-export function prChecksRunning(pr: PRStatus): boolean {
-  return pr.state === "open" && pr.checks.status === "pending"
-}
-
-export type PRBadgeIndicator = "failure" | "changes" | "approved" | "none"
-
-/** A check failure takes priority over review feedback. Terminal PRs need no action. */
-export function prBadgeIndicator(pr: PRStatus): PRBadgeIndicator {
-  if (pr.state === "merged" || pr.state === "closed") return "none"
-  if (pr.checks.status === "failure") return "failure"
-  if (pr.review === "changes_requested") return "changes"
-  if (pr.review === "approved") return "approved"
-  return "none"
-}
+export { prTitle, reviews }
 
 const icons = { failure: "circle-x-outline", changes: "warning", approved: "circle-check" } as const
-
-export const reviews = {
-  approved: "agentManager.pr.summary.approved",
-  changes_requested: "agentManager.pr.summary.changesRequested",
-  pending: "agentManager.pr.summary.reviewPending",
-}
-
-/** Number, state, title, review and checks in one line for tooltips and accessible names. */
-export function prTitle(pr: PRStatus, t: (key: string) => string): string {
-  return [
-    `#${pr.number}`,
-    pr.state,
-    pr.title,
-    pr.review && t(reviews[pr.review]),
-    pr.checks.status !== "none" && t(`agentManager.pr.checks.status.${pr.checks.status}`),
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
 
 /** Worktrees and the chat stack share the same review, checks and thread actions. */
 export const PRBadge: Component<{
@@ -51,9 +19,10 @@ export const PRBadge: Component<{
   onOverComments?: (over: boolean) => void
 }> = (props) => {
   const { t } = useLanguage()
-  const pending = () => prChecksRunning(props.pr)
+  const display = () => prDisplay(props.pr)
+  const pending = () => display().running
   const indicator = () => {
-    const status = prBadgeIndicator(props.pr)
+    const status = display().indicator
     if (status !== "none") return status
   }
   const count = () => props.pr.unresolvedThreads ?? props.pr.comments?.unresolved ?? 0

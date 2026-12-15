@@ -23,8 +23,6 @@ import { parseBindingTokens } from "../src/utils/keybind-tokens"
 import { PRBadge, reviews } from "./coordination/PRBadge"
 import "./coordination/coordination.css"
 
-export { prBadgeIndicator, prChecksRunning, type PRBadgeIndicator } from "./coordination/PRBadge"
-
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 export type WorktreeHealth = "absent-restorable" | "absent-gone" | "unregistered" | "unavailable"
