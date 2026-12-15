@@ -3,6 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { once } from "node:events"
 import {
+  Agent,
   createServer,
   request as send,
   validateHeaderName,
@@ -14,6 +15,7 @@ import {
 } from "node:http"
 import { connect, isIP, type Socket } from "node:net"
 import type { Duplex } from "node:stream"
+import { callbackify } from "node:util"
 import { parse } from "./browser-policy"
 
 interface Options {
@@ -28,6 +30,17 @@ const LIMIT = 16 * 1024
 export const UNREACHABLE = "x-kilo-browser-unreachable"
 
 class Unreachable extends Error {}
+class Denied extends Error {}
+
+// Each proxy serves one local origin. Reuse its sockets, but let only the validated dialer open new ones.
+function localPool() {
+  const agent = new Agent({ keepAlive: true, maxFreeSockets: 6, timeout: 5000 })
+  agent.createConnection = (options, callback) => {
+    if (!callback || !options.createConnection) throw new Error("Missing browser proxy dialer")
+    return options.createConnection(options, callback)
+  }
+  return agent
+}
 
 function authority(value: string, scheme: "http" | "https") {
   if (!/^(?:\[[\da-f:]+\]|[^\s:/?#@\\]+):\d+$/i.test(value)) {
@@ -253,6 +266,7 @@ export class BrowserProxy {
   readonly proxy: Readonly<{ server: string; bypass: "<-loopback>" }>
   readonly credentials: Readonly<{ username: string; password: string; origin: string; realm: string }>
   private readonly sockets = new Set<Socket>()
+  private readonly pool = localPool()
   private readonly stop = new AbortController()
   private closing: Promise<void> | undefined
 
@@ -271,7 +285,7 @@ export class BrowserProxy {
       realm: `kilo-browser-${randomBytes(16).toString("hex")}`,
     })
     server.on("connection", (socket) => this.track(socket))
-    server.on("request", (request, response) => void this.forward(request, response))
+    server.on("request", (request, response) => this.forward(request, response))
     server.on("upgrade", (request, client, head) => void this.upgrade(request, client, head))
     server.on("connect", (request, client, head) => this.tunnel(request, client, head))
     server.on("clientError", (_error, socket) => {
@@ -318,6 +332,7 @@ export class BrowserProxy {
     const closed = Promise.withResolvers<void>()
     this.closing = closed.promise
     this.stop.abort()
+    this.pool.destroy()
     for (const socket of this.sockets) socket.destroy()
     this.server.close(() => closed.resolve())
     return this.closing
@@ -384,7 +399,7 @@ export class BrowserProxy {
           (url.protocol === "https:" ? !isPublicAddress(entry.address) : !["127.0.0.1", "::1"].includes(entry.address)),
       )
     ) {
-      throw new Error("Browser proxy denied a non-public or unapproved address")
+      throw new Denied("Browser proxy denied a non-public or unapproved address")
     }
     const timeout = addresses.length > 1 ? Math.min(5_000, this.timeout / addresses.length) : this.timeout
     let err: unknown = new Error("Browser proxy could not connect")
@@ -463,7 +478,7 @@ export class BrowserProxy {
     client.resume()
   }
 
-  private async forward(request: IncomingMessage, response: ServerResponse) {
+  private forward(request: IncomingMessage, response: ServerResponse) {
     if (!this.authenticated(request)) {
       response.writeHead(407, { ...this.challenge(), connection: "close" }).end()
       return
@@ -477,15 +492,17 @@ export class BrowserProxy {
     try {
       const url = this.target(request.url ?? "")
       local(request, url)
-      const peer = await this.dial(url, state.signal)
       const upstream = send({
-        hostname: peer.host,
-        family: peer.family,
+        hostname: url.hostname,
+        agent: this.pool,
         port: Number(url.port || 80),
         method: request.method,
         path: `${url.pathname}${url.search}`,
         headers: headers(request.headers, url.host),
-        createConnection: () => peer.socket,
+        createConnection: (_options, done) => {
+          callbackify(async () => (await this.dial(url, state.signal)).socket)(done)
+          return undefined
+        },
         signal: state.signal,
       })
       upstream.on("response", (incoming) => {
@@ -494,19 +511,17 @@ export class BrowserProxy {
         incoming.on("error", () => response.destroy())
         incoming.pipe(response)
       })
-      upstream.on("error", () => {
-        if (!response.headersSent) response.writeHead(502)
+      upstream.on("error", (error) => {
+        if (!response.headersSent) {
+          const status = error instanceof Denied ? 403 : 502
+          response.writeHead(status, error instanceof Unreachable ? { [UNREACHABLE]: "1" } : {})
+        }
         response.end()
       })
       request.pipe(upstream)
-    } catch (error) {
+    } catch {
       state.close()
-      if (!response.headersSent) {
-        response.writeHead(
-          error instanceof Unreachable ? 502 : 403,
-          error instanceof Unreachable ? { connection: "close", [UNREACHABLE]: "1" } : { connection: "close" },
-        )
-      }
+      if (!response.headersSent) response.writeHead(403, { connection: "close" })
       response.end()
     }
   }

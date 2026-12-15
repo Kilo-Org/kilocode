@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, jest, test } from "bun:test"
 import { EventEmitter } from "node:events"
 import { createServer, request, type IncomingMessage } from "node:http"
 import { connect } from "node:net"
@@ -725,6 +725,54 @@ describe("BrowserBroker", () => {
     expect(retired).toEqual([0])
     expect(broker.get("one")).toBeUndefined()
     expect(broker.get("two")?.status).toBe("ready")
+  })
+
+  test("shares panel startup with navigation and releases Chrome only when no page is needed", async () => {
+    const route = { sessionId: "one", directory: "/tmp/project" }
+    const url = "http://localhost:3000/"
+    const events: string[] = []
+    const broker = makeBroker({
+      log: () => {},
+      network,
+      launch: async () => {
+        events.push("launch")
+        return {
+          close: async () => void events.push("exit"),
+          newContext: async () => {
+            events.push("context")
+            return {
+              close: async () => {},
+              newPage: async () =>
+                Object.assign(new EventEmitter(), {
+                  url: () => url,
+                  title: async () => "Local app",
+                  goto: async () => undefined,
+                }),
+            }
+          },
+        }
+      },
+    })
+    brokers.push(broker)
+    broker.bind((input) => (input.directory === route.directory ? input : undefined))
+    jest.useFakeTimers()
+    try {
+      await broker.prepare({ ...route, directory: "/tmp/other" })
+      expect(events).toEqual([])
+      await broker.prepare(route)
+      expect(events).toEqual(["launch"])
+      expect(broker.sessions()).toEqual([])
+      jest.advanceTimersByTime(15_000)
+      expect(events).toEqual(["launch", "exit"])
+      await Promise.all([broker.prepare(route), broker.open(route, url, false)])
+      jest.advanceTimersByTime(30_000)
+      expect(events).toEqual(["launch", "exit", "launch", "context"])
+      await broker.close(route.sessionId)
+      jest.advanceTimersByTime(15_000)
+      expect(events).toEqual(["launch", "exit", "launch", "context", "exit"])
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test("rejects disabled and untrusted browser sessions before launching Chrome", async () => {

@@ -806,6 +806,8 @@ export class BrowserStream {
     if (!session || this.closed || this.view !== view || this.casting !== view || this.started) return
     const epoch = this.epoch
     if (this.capture?.enabled) {
+      // The worker discards every pre-commit frame. Navigation or synchronize() rebinds it at commit.
+      if (this.scope.committed !== undefined && this.scope.committed !== this.scope.navigation) return
       const handled = await this.capture.start(session, view, this.scope, (pixels) => {
         this.synchronize()
         if (this.epoch === epoch) this.frame(pixels, view)

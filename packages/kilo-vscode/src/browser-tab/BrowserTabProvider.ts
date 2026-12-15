@@ -174,7 +174,10 @@ export class BrowserTabProvider {
     const entry = this.panels.get(sessionId)
     if (!entry) return false
     if (entry.ready) this.navigate(entry, route, url)
-    else entry.pendingUrl = url
+    else {
+      entry.pendingUrl = url
+      void this.opts.browser.prepare(route)
+    }
     return true
   }
 

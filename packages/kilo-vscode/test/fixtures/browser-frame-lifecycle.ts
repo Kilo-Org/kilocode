@@ -116,9 +116,15 @@ test("ACKs invalid frames, transfers exact JPEGs, and retains only the newest fr
   assert.equal(readyMsg.type, "ready")
   const start = once(f.events, "start")
   const started = once(worker, "message")
-  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1 })
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 0, epoch: 0 })
   const [socket] = await start
-  assert.deepEqual(await started, [{ type: "started", epoch: 1 }])
+  assert.deepEqual(await started, [{ type: "started", epoch: 0 }])
+  const pending = once(f.events, "ack:0")
+  send(socket, frame(0))
+  await pending
+  const committed = once(worker, "message")
+  worker.postMessage({ type: "start", view, navigation: 1, committed: 1, epoch: 1 })
+  assert.deepEqual(await committed, [{ type: "started", epoch: 1 }])
   send(socket, frame(1, 638))
   send(socket, { ...frame(2), data: "data:image/png;base64,cG5n" })
   const wrongSize = frame(3)
@@ -139,7 +145,7 @@ test("ACKs invalid frames, transfers exact JPEGs, and retains only the newest fr
   worker.postMessage("credit")
   const [last] = await latest
   assert.equal(Buffer.from(last.data).at(-1), 6)
-  assert.equal(messages.length, 4)
+  assert.equal(messages.length, 5)
   const exit = once(worker, "exit")
   socket.close()
   assert.deepEqual(await exit, [0])
@@ -153,10 +159,9 @@ test("never promotes old pixels into a new navigation or revision, and detaches 
   await received
   send(first, frame(2))
   f.scope.navigation++
-  const loading = await f.bind(() => f.stream.configure({ ...view, revision: 2 }))
-  const ack = once(f.events, "ack:3")
-  send(loading, frame(3))
-  await ack
+  await f.stream.configure({ ...view, revision: 2 })
+  assert.equal(f.url(), undefined)
+  assert.equal(f.calls.filter((method) => method === "Target.getTargetInfo").length, 1)
   const committed = await f.bind(() => {
     f.scope.committed++
     f.stream.synchronize()
