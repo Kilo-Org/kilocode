@@ -79,7 +79,8 @@ const layer = Layer.effect(
   Effect.gen(function* () {
     const runner = yield* SessionRunnerModel.Service
     const bus = yield* Bus.Service
-    const resolve = withModelAvailability(bus, runner)
+    const catalog = yield* Model.Service
+    const recovery = withModelAvailability(bus, catalog, runner)
     const rpc = yield* Rpc.Service
     const diagnostic = rpc
       .client(KiloGatewayRpc.Definition)
@@ -93,9 +94,9 @@ const layer = Layer.effect(
         }),
       )
     return SessionRunnerModel.Service.of({
-      select: runner.select,
+      select: recovery.select,
       resolve: (session, available, request) =>
-        resolve(session, available, request).pipe(
+        recovery.resolve(session, available, request).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
               if (
@@ -118,5 +119,5 @@ const layer = Layer.effect(
 export const node = makeLocationNode({
   service: SessionRunnerModel.Service,
   layer,
-  deps: [base, Rpc.node, Bus.node],
+  deps: [base, Rpc.node, Bus.node, Model.node],
 })

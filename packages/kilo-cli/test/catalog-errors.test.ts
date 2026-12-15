@@ -11,7 +11,7 @@ import { Project } from "@opencode/schema/project"
 import { Provider } from "@opencode/schema/provider"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Session } from "@opencode/schema/session"
-import { SessionEvent } from "@opencode/schema/session-event"
+import { SessionStatusEvent } from "@opencode/schema/session-status-event"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { DateTime, Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -71,6 +71,38 @@ const choice = {
   model: { providerID: selected.providerID, id: selected.id, variant: Model.VariantID.make("high") },
 }
 const primary = { kind: "primary", agent: Agent.ID.make("build") } as const
+const peer = { ...selected, id: Model.ID.make("peer") }
+const prepare = (models: SessionRunnerModel.Interface) => models.select(choice, () => Effect.succeed([selected]))
+
+it.effect("does not wait for cold, unprepared, disabled or disconnected selections", () =>
+  Effect.gen(function* () {
+    const rpc = yield* Rpc.Service
+    yield* Effect.gen(function* () {
+      const models = yield* SessionRunnerModel.Service
+      const unavailable = (rows: Model.Info[]) =>
+        models.resolve(choice, () => Effect.succeed(rows), primary).pipe(Effect.flip)
+      expect(yield* unavailable([peer])).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      yield* prepare(models)
+      expect(yield* unavailable([])).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      yield* prepare(models)
+      expect(yield* unavailable([peer, { ...selected, enabled: false }])).toBeInstanceOf(
+        SessionRunnerModel.ModelUnavailableError,
+      )
+      // The next prompt cannot use another preparation's successful preflight.
+      expect(yield* unavailable([peer])).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+    }).pipe(
+      Effect.provide(
+        runner(
+          {
+            resolve: () => Effect.undefined,
+            resolveModel: () => Effect.die("Unexpected model resolution"),
+          },
+          rpc,
+        ),
+      ),
+    )
+  }),
+)
 
 it.effect("closes the gap between a miss and subscription without delaying title requests", () =>
   Effect.gen(function* () {
@@ -78,12 +110,13 @@ it.effect("closes the gap between a miss and subscription without delaying title
     const resolved = SessionRunnerModel.resolved(yield* ModelResolver.fromCatalogModel(selected), selected)
     yield* Effect.gen(function* () {
       const models = yield* SessionRunnerModel.Service
+      yield* prepare(models)
       const title = yield* models
         .resolve(choice, () => Effect.succeed([]), { ...primary, kind: "title" })
         .pipe(Effect.flip)
       expect(title).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
       let reads = 0
-      expect(yield* models.resolve(choice, () => Effect.succeed(reads++ ? [selected] : []), primary)).toBe(resolved)
+      expect(yield* models.resolve(choice, () => Effect.succeed(reads++ ? [selected] : [peer]), primary)).toBe(resolved)
     }).pipe(
       Effect.provide(
         runner(
@@ -106,19 +139,16 @@ it.effect("rechecks the exact selection on catalog updates before resolving one 
     yield* Effect.gen(function* () {
       const models = yield* SessionRunnerModel.Service
       const bus = yield* Bus.Service
-      const retry = yield* bus
-        .subscribe(SessionEvent.RetryScheduled)
-        .pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
-      const rows = [
-        { ...selected, enabled: false },
-        { ...selected, providerID: kilo },
-      ]
+      const statuses: SessionStatusEvent.Info[] = []
+      yield* bus.subscribe(SessionStatusEvent.Status).pipe(
+        Stream.runForEach(({ data }) => Effect.sync(() => statuses.push(data.status))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const rows = [peer, { ...selected, providerID: kilo }]
+      yield* prepare(models)
       const pending = yield* models.resolve(choice, () => Effect.succeed(rows), primary).pipe(Effect.forkScoped())
-      expect((yield* Fiber.join(retry))[0]?.data).toMatchObject({
-        sessionID: choice.id,
-        attempt: 1,
-        error: { type: "provider.no-route" },
-      })
+      yield* TestClock.adjust("1 second")
+      expect(statuses[0]).toMatchObject({ type: "retry", attempt: 1, message: "provider.no-route" })
       yield* bus.publish(Model.Event.Updated, {})
       yield* TestClock.adjust("8 seconds")
       expect(calls).toHaveLength(0)
@@ -126,6 +156,8 @@ it.effect("rechecks the exact selection on catalog updates before resolving one 
       yield* bus.publish(Model.Event.Updated, {})
       expect(yield* Fiber.join(pending)).toBe(resolved)
       expect(calls).toEqual([selected])
+      yield* TestClock.adjust("1 second")
+      expect(statuses.map((status) => status.type)).toEqual(["retry", "busy"])
     }).pipe(
       Effect.provide(
         runner(
@@ -150,20 +182,45 @@ it.effect("keeps the original deadline across updates, and cancellation prevents
     yield* Effect.gen(function* () {
       const models = yield* SessionRunnerModel.Service
       const bus = yield* Bus.Service
-      const rows: Model.Info[] = []
-      const resolve = models.resolve(choice, () => Effect.succeed(rows), primary)
+      const rows: Model.Info[] = [peer]
+      let reads = 0
+      const resolve = prepare(models).pipe(
+        Effect.flatMap(() =>
+          models.resolve(
+            choice,
+            () =>
+              Effect.sync(() => {
+                reads++
+                return rows
+              }),
+            primary,
+          ),
+        ),
+      )
+      const statuses: string[] = []
+      yield* bus.subscribe(SessionStatusEvent.Status).pipe(
+        Stream.runForEach(({ data }) => Effect.sync(() => statuses.push(data.status.type))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
       const pending = yield* resolve.pipe(Effect.flip, Effect.forkScoped())
       yield* TestClock.adjust("25 seconds")
       yield* bus.publish(Model.Event.Updated, {})
       yield* TestClock.adjust("5 seconds")
       expect(yield* Fiber.join(pending)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      const timedOutReads = reads
+      yield* bus.publish(Model.Event.Updated, {})
+      yield* TestClock.adjust("1 second")
+      expect(reads).toBe(timedOutReads)
       const cancelled = yield* resolve.pipe(Effect.forkScoped())
       yield* TestClock.adjust("1 second")
       yield* Fiber.interrupt(cancelled)
+      const interruptedReads = reads
       rows.push(selected)
       yield* bus.publish(Model.Event.Updated, {})
       yield* TestClock.adjust("30 seconds")
       expect((yield* Fiber.await(cancelled))._tag).toBe("Failure")
+      expect(reads).toBe(interruptedReads)
+      expect(statuses).toEqual(["retry", "busy", "retry", "busy"])
     }).pipe(
       Effect.provide(
         runner(
