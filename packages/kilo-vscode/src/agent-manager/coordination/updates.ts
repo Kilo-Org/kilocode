@@ -5,6 +5,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { runningFromEvent } from "../../session-status"
 import { agentResult } from "../prompt-attribution"
 import { bot } from "../pr/am-pr-utils"
+import { parseSessionRequestEvent, type SessionRequestEvent } from "../session-activity-events"
 import type { PRStatus } from "../types"
 
 export interface Child {
@@ -137,11 +138,11 @@ export class AgentUpdates {
   private event(event: OpenCodeEvent): void {
     const running = runningFromEvent(event)
     if (running) this.activity(running.sessionID, running.running, event.type)
-    const ask = asked(event)
+    const ask = parseSessionRequestEvent(event.type, event.data)
     if (ask) this.ask(ask)
   }
 
-  private ask(ask: { sessionID: string; id: string; kind: "permission" | "question"; add: boolean }): void {
+  private ask(ask: SessionRequestEvent): void {
     if (!this.expecting.has(ask.sessionID)) return
     const open = this.asks.get(ask.sessionID) ?? new Set<string>()
     if (ask.add) open.add(ask.id)
@@ -572,33 +573,4 @@ function reviewSignals(prior: Seen | undefined, now: Seen) {
   if (fresh) details.push(`New feedback: ${now.threads} unresolved review ${now.threads === 1 ? "thread" : "threads"}`)
   else if (now.commented.some((login) => !prior?.commented.includes(login))) details.push("New review feedback")
   return details
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined
-}
-
-function string(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined
-}
-
-/** A permission or question that starts or stops waiting for the user. */
-function asked(
-  event: OpenCodeEvent,
-): { sessionID: string; id: string; kind: "permission" | "question"; add: boolean } | undefined {
-  const data = record(event.data)
-  if (event.type === "form.created") {
-    const form = record(data?.form)
-    const id = string(form?.id)
-    const sessionID = string(form?.sessionID)
-    return id && sessionID ? { sessionID, id, kind: "question", add: true } : undefined
-  }
-  const sessionID = string(data?.sessionID)
-  const id = event.type === "permission.asked" ? string(data?.id) : (string(data?.requestID) ?? string(data?.id))
-  if (!sessionID || !id) return undefined
-  if (event.type === "permission.asked") return { sessionID, id, kind: "permission", add: true }
-  if (event.type === "permission.replied") return { sessionID, id, kind: "permission", add: false }
-  if (event.type === "form.replied" || event.type === "form.cancelled")
-    return { sessionID, id, kind: "question", add: false }
-  return undefined
 }
