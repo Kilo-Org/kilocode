@@ -548,6 +548,64 @@ test.each([false, true])("owner capture waits for another account instance on a 
   }
 })
 
+test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "invalid-policy"])(
+  "fresh enrollment applies only a silently verified organization: %s",
+  async (scenario) => {
+    const { account, issuer, issued, storeState } = fixture()
+    const first = randomUUID()
+    const second = randomUUID()
+    const organizations = [first, second].map((id) => ({ id, name: id, role: "member", managed: true }))
+    const hasPersonalAccount = scenario !== "no-personal"
+    const selectedOrganizationId = ["stale", "no-personal"].includes(scenario) ? "missing" : second
+    const expiresAt = Date.now() + 60_000
+    issuer.organizations = async () => ({
+      expiresAt,
+      account: sub,
+      profile: { ...profile, organizations, selectedOrganizationId, hasPersonalAccount },
+      state: {
+        status: "available",
+        organizations,
+        hasPersonalAccount,
+        ...(["locked", "blocked"].includes(scenario)
+          ? {
+              lockedOrganizationId: first,
+              lockedOrganization: { name: first, status: scenario === "blocked" ? "access_blocked" as const : "available" as const },
+            }
+          : { lockedOrganizationId: null }),
+      },
+    })
+    const mints: string[] = []
+    issuer.silentPolicy = async (org) => {
+      mints.push(org)
+      return scenario === "consent" ? undefined : { ...grant, org }
+    }
+    const interactive = spyOn(issuer, "acquirePolicy")
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const org = new URL(req.url).pathname.split("/")[3]
+        return Response.json(
+          { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: scenario !== "invalid-policy", policy: {} },
+          { headers: { etag: '"login"' } },
+        )
+      },
+    })
+    issuer.policy = async () => ({ origin: server.url.origin, access: randomUUID(), expiresAt })
+    const challenge = await account.start("device")
+    issued.resolve(grant)
+    await account.complete(challenge.attemptID)
+    const target = ["locked", "no-personal"].includes(scenario) ? first : second
+    const expected = ["selected", "locked", "no-personal"].includes(scenario) ? target : undefined
+    expect(mints).toEqual(["stale", "blocked"].includes(scenario) ? [] : [target])
+    expect(interactive).not.toHaveBeenCalled()
+    expect(storeState.record?.phase === "active" && storeState.record.policy?.org).toBe(expected)
+    const snapshot = await account.read()
+    expect(snapshot.state).toEqual(signedIn)
+    expect("organization" in snapshot ? snapshot.organization : undefined).toBe(expected)
+  },
+)
+
 test("refuses concurrent enrollment and correlates authorize, callback, and cancellation", async () => {
   const { account, issued, events } = fixture()
   expect(await account.read()).toEqual({ state: { state: "signed_out" } })

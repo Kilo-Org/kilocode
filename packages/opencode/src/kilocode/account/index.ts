@@ -76,7 +76,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
         return 0
       }
       if (action === "login") {
-        await enroll(
+        const { policy } = await enroll(
           store,
           oauth,
           loginFlow(option === "--device", process.stdin.isTTY && process.stdout.isTTY),
@@ -92,7 +92,7 @@ export async function runAccount(args: string[], binary: string): Promise<number
           },
           true,
         )
-        console.log("Signed in to the Kilo personal account")
+        console.log(policy ? `Signed in to Kilo organization ${policy.org}` : "Signed in to the Kilo personal account")
         return 0
       }
       const record = await store.read(signal)

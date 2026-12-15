@@ -3,6 +3,7 @@ import { lstat, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join, win32 } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { defaultOrganizationId } from "@kilocode/kilo-gateway"
 import { createPolicyClient } from "@kilocode/kilo-gateway/permission-policy"
 import { AccountContextError } from "../permission/account-context-wire"
 import {
@@ -101,11 +102,14 @@ export async function enroll<T>(
     signal.throwIfAborted()
     const { result, subject } = await beforePublish(grant)
     signal.throwIfAborted()
+    // A preference is optional. Never start a second consent flow or publish an unverified policy.
+    const policy = await loginPolicy(oauth, grant, signal).catch(() => undefined)
+    signal.throwIfAborted()
     // Only a callback that verified the issuer profile names the subject that may be published.
     store.verify(subject)
-    await store.write({ phase: "active", grant }, signal)
+    await store.write({ phase: "active", grant, policy }, signal)
     signal.throwIfAborted()
-    return result
+    return { result, policy }
   } catch (error) {
     if (grant) {
       // A rejected or cancelled enrollment must not leave the minted grant and its signing key cached for later use.
@@ -117,6 +121,18 @@ export async function enroll<T>(
     } else await store.clear()
     throw error
   }
+}
+
+async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSignal) {
+  const { state, profile, expiresAt } = await oauth.organizations(grant, signal, true)
+  if (state.status !== "available" || !profile || Date.now() >= expiresAt) return
+  if (state.lockedOrganizationId && state.lockedOrganization.status === "access_blocked") return
+  const org = state.lockedOrganizationId ?? defaultOrganizationId(profile)
+  if (!org || !state.organizations.some((item) => item.id === org)) return
+  const policy = await oauth.silentPolicy(org, grant, signal)
+  if (!policy) return
+  await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
+  return policy
 }
 
 async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) => Promise<T>) {
