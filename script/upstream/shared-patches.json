@@ -1,10 +1,10 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 211,
-    "markedLines": 5376,
-    "unmarkedLines": 1068,
-    "deletedFiles": 0
+    "files": 213,
+    "markedLines": 5377,
+    "unmarkedLines": 1160,
+    "deletedFiles": 1
   },
   "files": {
     "packages/core/src/config/plugin/skill.ts": {
@@ -170,6 +170,10 @@
       "rung": 3,
       "seam": "Root `dev` script runs script/dev-isolated.ts, which starts the Kilo host entry (packages/kilo-cli) with an isolated profile, so `bun dev` never uses the installed OpenCode or Kilo data. Stays after U-E0-01: `bun dev` from the root reads the upstream root package.json, and upstream's script runs the upstream CLI with the real data. Root `extension` script runs packages/kilo-vscode/script/launch.ts (Kilo-owned), which builds the v2 VS Code extension and opens it in a separate VS Code instance with an isolated profile, as `bun run extension` does on v1. Root `lint` script runs only `oxlint`: its ast-grep and `script/sdk-docs.ts` steps check upstream's GUI plugin package (`packages/gui-extensions`, renamed to `packages/gui-plugins` in v2.2), which Kilo removed (`skipFiles`). Root `install:alpha` script runs script/kilocode/install-alpha.ts (Kilo-owned), which installs the host executable built by the `kilo-v2` workflow; it goes away when v2 is mainline. Root devDependency `@types/node` (catalog version): TypeScript searches `node_modules/@types` in every parent directory before it follows a package's own dependencies, and Agent Manager worktrees live inside another checkout (`.kilo/worktrees/<name>`). Without a root copy, packages that do not declare `@types/node` (ai, cli, tui, server and others) load the parent checkout's version, so a worktree's typecheck depends on what another checkout installed. No lower rung: the root manifest decides what the root `node_modules/@types` contains, and `bunfig.toml` and the package tsconfigs are upstream files too. `patchedDependencies` registers `patches/virtua@0.49.1.patch` (Kilo-owned, the same patch as v1), which adds `VirtualizerHandle.measure()` and clamps the rendered range to the data length; the v2 VS Code transcript (packages/kilo-vscode/webview-ui/src/v2/messages.tsx) uses `measure()` to re-pin the bottom when the live turn is handed to the virtualizer. No seam: bun reads patches only from the root package.json. `overrides` raises `@xmldom/xmldom` to the patched 0.9 line for the DOCX reader, and `patchedDependencies` registers `patches/mammoth@1.12.0.patch`, which adapts mammoth to the 0.9 API. Both are the v1 dependency decisions; bun reads overrides and patches only from the root manifest. Root dependency `playwright-core` 1.57.0: the Kilo browser plugin (packages/kilo-plugin) bundles a newer `playwright-core` for its Playwright backend, and without a root copy a filtered workspace install can hoist that version to the root, so packages/kilo-vscode (which declares 1.57.0) loads the newer one and its Chromium launch tests time out. No lower rung: the root manifest decides which version the root `node_modules` holds; an `overrides` entry would also force the plugin's own version down. The root also pins `playwright-core` 1.57.0 for the VS Code tests while `@playwright/mcp@0.0.81` pins 1.64.0-alpha-2026-09-14 exactly and loads that build's `coreBundle`, which is why `packages/kilo-plugin` declares the alpha as its own dependency. Its unmarked dependency line is one of the two that raise unmarkedLines from 331 to 333. The root `workspaces.packages` list also drops the globs of product areas Kilo does not ship (`packages/data/*` from upstream v2.3.0), so the preserved `services/*` entry is the one unmarked line JSON cannot annotate.",
       "unmarked": "JSON has no comments."
+    },
+    "packages/cli/vite.node.config.ts": {
+      "rung": 3,
+      "seam": "FFF 0.12 bundles its Node loader, so the old binary.js rewrite no longer runs. Pass the extracted native asset through FFF_C_LIB instead. Only the Node bundle bootstrap knows the extraction path; a plugin or host cannot set it before the loader runs."
     },
     "packages/cli/package.json": {
       "rung": 3,
@@ -668,6 +672,11 @@
     "packages/client/test/solid-message-start.test.ts": {
       "rung": 4,
       "seam": "Covers the page-completeness signal added in packages/client/src/solid/data.ts, so the VS Code transcript hides Load earlier when the loaded page reaches the start of the session history."
+    },
+    "patches/@ff-labs%2Ffff-bun@0.12.1.patch": {
+      "rung": 3,
+      "seam": "Replace the upstream 0.10.5 NodeNext import patch and its root patchedDependencies key for FFF 0.12.1. Pin both core adapters and the CLI native assets together so file search honors .git/info/exclude and skips nested worktrees. Bun resolves these manifests and the SDK's relative imports before any plugin or host runs.",
+      "unmarked": "Generated by bun patch; comments would change the patch."
     },
     "patches/virtua@0.49.1.patch": {
       "rung": 4,
