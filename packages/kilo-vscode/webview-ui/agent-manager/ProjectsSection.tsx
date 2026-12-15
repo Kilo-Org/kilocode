@@ -17,7 +17,7 @@ import { DragDropProvider, DragDropSensors, DragOverlay, createDraggable, type D
 import { Icon } from "@kilocode/kilo-ui/icon"
 import type { LanguageContextValue } from "../src/context/language"
 import type { AgentProjectSnapshot } from "../src/types/messages/agent-manager"
-import { ProjectsFooter } from "./ProjectsFooter"
+import { ProjectsFooter, ProjectStart } from "./ProjectsFooter"
 import { SidebarSectionHeader } from "./SidebarSectionHeader"
 import { ProjectRowActions } from "./ProjectRowActions"
 import { ProjectAvatar } from "./ProjectAvatar"
@@ -129,7 +129,10 @@ export const ProjectsSection: Component<ProjectsSectionProps> = (props) => {
         <DragDropSensors />
         <ConstrainDragXAxis />
         <div ref={list} class="am-projects-list">
-          <For each={projects().map((project) => project.id)}>
+          <For
+            each={projects().map((project) => project.id)}
+            fallback={<ProjectStart t={props.t} onCreate={props.onCreateProject} onAdd={props.onAdd} onClone={props.onClone} />}
+          >
             {(id) => {
               const project = () => projects().find((item) => item.id === id)!
               // The pinned workspace project is not part of the stored catalog order.
@@ -217,7 +220,9 @@ export const ProjectsSection: Component<ProjectsSectionProps> = (props) => {
           })()}
         </DragOverlay>
       </DragDropProvider>
-      <ProjectsFooter t={props.t} onCreate={props.onCreateProject} onAdd={props.onAdd} onClone={props.onClone} />
+      <Show when={projects().length > 0}>
+        <ProjectsFooter t={props.t} onCreate={props.onCreateProject} onAdd={props.onAdd} onClone={props.onClone} />
+      </Show>
     </div>
   )
 }

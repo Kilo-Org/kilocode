@@ -164,6 +164,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "ทั่วไป",
   "agentManager.shortcuts.previousItem": "รายการก่อนหน้า",
   "agentManager.shortcuts.nextItem": "รายการถัดไป",
+  "agentManager.shortcuts.expandWorkers": "ขยายกลุ่มเอเจนต์ย่อย",
+  "agentManager.shortcuts.collapseWorkers": "ยุบกลุ่มเอเจนต์ย่อย",
   "agentManager.shortcuts.newWorktree": "Worktree ใหม่",
   "agentManager.shortcuts.advancedWorktree": "กำหนดค่า worktree ใหม่",
   "agentManager.shortcuts.openWorktree": "เปิด Worktree",
@@ -415,6 +417,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "คุณมาถึงท้ายสุดแล้ว!",
 
   "agentManager.documents.title": "เอกสาร",
+  "agentManager.documents.scratchpad": "สมุดบันทึกที่ใช้ร่วมกัน",
+  "agentManager.documents.scratchpadEmpty": "ยังไม่มีไฟล์ในสมุดบันทึก",
   "agentManager.documents.toggle": "สลับแผงเอกสาร",
   "agentManager.documents.tabs": "เอกสารที่เปิดอยู่",
   "agentManager.documents.empty": "เปิดไฟล์จากแชทหรือ diff เพื่อดูตัวอย่างที่นี่",
@@ -541,4 +545,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "ลบ {{count}} โฟลเดอร์ ({{size}})",
   "agentManager.orphans.cancel": "ยกเลิก",
   "agentManager.error.title": "ข้อผิดพลาด Agent Manager",
+  "agentManager.coordination.expand": "แสดงเอเจนต์ของเซสชันนี้",
+  "agentManager.coordination.collapse": "ซ่อนเอเจนต์ของเซสชันนี้",
+  "agentManager.coordination.working": "{{count}} กำลังทำงาน",
+  "agentManager.coordination.merged": "รวมแล้ว {{count}}",
+  "agentManager.coordination.needsYou": "ต้องการคุณ",
+  "agentManager.coordination.freed": "Worktree ถูกปล่อยแล้ว คลิกเพื่ออ่านการสนทนา",
 }

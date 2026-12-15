@@ -13,6 +13,7 @@ import type { SessionEvent } from "@opencode/schema/session-event"
 import { Global } from "@opencode/util/global"
 import { KiloConfigFiles } from "@opencode/util/kilocode/config/files"
 import { KiloOrganizationModes } from "../gateway/modes"
+import { Scratchpad } from "../agent-manager/scratchpad"
 import { PlanFile } from "../plan/plan-file"
 import { Effect, Option, Stream } from "effect"
 import path from "path"
@@ -172,7 +173,9 @@ const probe = Agent.ID.make("kilo-config-permissions")
 export const Plugin = define({
   id: "kilo.agent",
   effect: Effect.fn(function* (ctx) {
-    const guard = guards(yield* Global.Service, ctx.location)
+    const global = yield* Global.Service
+    const scratchpad = rule("external_directory", Scratchpad.pattern(global.data), "allow")
+    const guard = guards(global, ctx.location)
     // Agents that exist before user config. Only their catch-all edit rule describes them reliably.
     const builtins = new Set<string>()
 
@@ -186,7 +189,7 @@ export const Plugin = define({
         item.name = Agent.Name.make("Code")
         // Only the Plan agent runs the Kilo plan handoff; other agents must not expose plan_exit. open_plan is a
         // read-only document action and stays available to them, inside Code Mode where it can execute.
-        item.permissions.push(...rules("shell", shell), ...planTools)
+        item.permissions.push(...rules("shell", shell), ...planTools, scratchpad)
       })
       // kilo_port(unattributed:agent:6f9571fe6129)
       // kilo_port(unattributed:agent:a91ca8efa1b6)
@@ -204,7 +207,7 @@ export const Plugin = define({
 
       if (editor.get(general))
         editor.update(general, (item) =>
-          item.permissions.push(...rules("shell", shell), ...planTools),
+          item.permissions.push(...rules("shell", shell), ...planTools, scratchpad),
         )
 
       // Native Explore allows a broad shell. Append the read-only shell table so the later rules win
@@ -392,10 +395,13 @@ export const Ceiling = define({
 
 /** Kilo rules for the agents whose limits config must not widen. */
 function guards(global: Global.Interface, location: Location.Info) {
-  // Read-only agents still need the files where long tool and shell output is stored.
-  const output = [ToolOutput.DIRECTORY, Shell.DIRECTORY].map((dir) =>
-    rule("external_directory", path.join(global.data, dir, "*"), "allow"),
-  )
+  // Read-only agents still need the files where long tool and shell output and epic scratchpads are stored.
+  const output = [
+    ...[ToolOutput.DIRECTORY, Shell.DIRECTORY].map((dir) =>
+      rule("external_directory", path.join(global.data, dir, "*"), "allow"),
+    ),
+    rule("external_directory", Scratchpad.pattern(global.data), "allow"),
+  ]
   const read = rules("read", { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" })
   // The Kilo plan storage. Edits inside the session's workspace arrive as relative paths: the project-relative form
   // is the workspace form for root sessions, the parent form for a session started in a subdirectory.

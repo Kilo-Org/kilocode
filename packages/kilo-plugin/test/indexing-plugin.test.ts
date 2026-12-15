@@ -7,9 +7,8 @@ import { Global } from "@opencode/util/global"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Effect, Fiber, Stream } from "effect"
 import { $ } from "bun"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
-import os from "node:os"
 import path from "node:path"
+import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { KiloGatewayAccounts } from "../src/gateway/accounts"
 import { ManagedAccount, type ManagedAccountController } from "../src/gateway/managed"
 import {
@@ -26,7 +25,15 @@ import { IndexingWorker } from "../src/indexing/indexing-worker-client"
 import { primaryWorktree } from "../src/indexing/primary-worktree"
 import { IndexingRuntime } from "../src/indexing/runtime"
 
-const dirs: string[] = []
+const dirs: AsyncDisposable[] = []
+
+// The shared fixture retries EBUSY while Windows releases the Git probe's working directory.
+async function workspace(prefix: string) {
+  const dir = await tmpdir(prefix)
+  dirs.push(dir)
+  return dir.path
+}
+
 // A shell inside VS Code exports KILO_PLATFORM=vscode, which gates indexing on consent.
 const platform = process.env.KILO_PLATFORM
 delete process.env.KILO_PLATFORM
@@ -37,7 +44,7 @@ afterEach(async () => {
   delete process.env.KILO_PLATFORM
   IndexingRuntime.resetConsent()
   IndexingWorker.override()
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.all(dirs.splice(0).map((dir) => dir[Symbol.asyncDispose]()))
 })
 
 type Editor = {
@@ -65,8 +72,7 @@ async function run(
     dispose: async () => {},
   }),
 ) {
-  const directory = location ?? (await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-"))))
-  if (location === undefined) dirs.push(directory)
+  const directory = location ?? (await workspace("kilo-indexing-plugin-"))
   IndexingWorker.override((_directory, _root, hooks) => worker(hooks))
   const unregister = provider
     ? KiloGatewayAccounts.register(directory, provider)
@@ -153,8 +159,7 @@ test("does not offer semantic_search while indexing is disabled", async () => {
 })
 
 test("a new worktree session in VS Code gets semantic_search from the consent of its main checkout", async () => {
-  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-wt-")))
-  dirs.push(root)
+  const root = await workspace("kilo-indexing-plugin-wt-")
   const main = path.join(root, "main")
   const linked = path.join(root, "linked")
   await $`git init -q -b main ${main}`.quiet()
@@ -378,8 +383,7 @@ test("a managed engine remints on an account change and never reaches another or
     return Response.json({ data: [{ embedding: [0.1, 0.2, 0.3, 0.4] }] })
   })
   const baseURL = `${pinned.url.origin}/api/v1`
-  const location = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-plugin-pin-")))
-  dirs.push(location)
+  const location = await workspace("kilo-indexing-plugin-pin-")
   let mints = 0
   let mintsBeforeChange = 0
   let armed = false
@@ -483,8 +487,7 @@ function policyServer(hits: string[], forbid: (hits: string[]) => boolean) {
 }
 
 async function expiryCase(forbid: (hits: string[]) => boolean) {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-expiry-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-expiry-")
   const hits: string[] = []
   const server = policyServer(hits, forbid)
   const statuses: IndexingStatus[] = []
@@ -545,8 +548,7 @@ const completeStatus: IndexingStatus = {
 type MutableIndexing = { current: KiloConfigPolicy.Info["indexing"] }
 
 test("a guarded worker authorizes against the live policy, not a config that switched to the managed embedder", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-guard-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-guard-")
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -633,8 +635,7 @@ test("a guarded worker authorizes against the live policy, not a config that swi
 })
 
 test("closing the Location during an expiry refresh neither rearms the timer nor restarts a worker", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-close-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-close-")
   const reached = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
   const hits: string[] = []
@@ -701,8 +702,7 @@ test("closing the Location during an expiry refresh neither rearms the timer nor
 })
 
 test("retries a transient policy failure at expiry and resumes indexing once the endpoint recovers", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-retry-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-retry-")
   const hits: string[] = []
   const resumed = Promise.withResolvers<void>()
   const server = Bun.serve({
@@ -802,8 +802,7 @@ function signedOutPolicyAccount(): ManagedAccountController {
 }
 
 test("answers a policy reply that settles after disposal false, never an authorization", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-verify-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-verify-")
   const gate = Promise.withResolvers<boolean>()
   const started = Promise.withResolvers<void>()
   let hooks: IndexingWorker.Hooks | undefined
@@ -828,8 +827,7 @@ test("answers a policy reply that settles after disposal false, never an authori
 })
 
 test("does not restart or reinitialize when disposal lands while the previous engine is awaited", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-restart-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-restart-")
   const disposing = Promise.withResolvers<void>()
   const gate = Promise.withResolvers<void>()
   const started = Promise.withResolvers<void>()
@@ -867,8 +865,7 @@ test("does not restart or reinitialize when disposal lands while the previous en
 })
 
 test("treats an unpublished policy on a managed host as unverified, never personal", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-unsettled-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-unsettled-")
   // A managed host whose identity the registry hides: signed out, or its required organization is not selected.
   const provider: KiloGatewayAccounts.Provider = {
     managed: true,
@@ -946,8 +943,7 @@ test("treats an unpublished policy on a managed host as unverified, never person
 })
 
 test("does not create a second boot when disposal lands during restart's replacement start", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-boot-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-boot-")
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   let configs = 0
@@ -980,8 +976,7 @@ test("does not create a second boot when disposal lands during restart's replace
 })
 
 test("interrupting policy activation during its first load leaks no refresher or snapshot", async () => {
-  const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-indexing-interrupt-")))
-  dirs.push(directory)
+  const directory = await workspace("kilo-indexing-interrupt-")
   const loading = Promise.withResolvers<void>()
   let statusCalls = 0
   const account: ManagedAccountController = {

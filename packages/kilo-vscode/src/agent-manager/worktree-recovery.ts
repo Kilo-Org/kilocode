@@ -26,7 +26,7 @@ export interface RecoveryHost {
    * user just repaired can sit parked for the rest of a quarantine window — up to half an hour of
    * badges that do not move, which is the symptom the recovery action was clicked to end.
    */
-  refresh: (worktreeId: string) => void
+  refresh: (worktreeId: string, projectId: string) => void
   /** Reveal a path in the OS file manager. A no-op on hosts where that is meaningless. */
   reveal: (path: string) => void
   /** Tear down backend PTYs/instance state rooted at a worktree before its directory is staged. */
@@ -75,7 +75,7 @@ export async function restoreWorktree(ctx: ProjectContext, host: RecoveryHost, w
   }
   ctx.stale.delete(worktreeId)
   await host.reconcile(ctx)
-  host.refresh(worktreeId)
+  host.refresh(worktreeId, ctx.id)
   host.push()
   host.log(`Restored worktree ${worktreeId} (${worktree.branch})`)
 }

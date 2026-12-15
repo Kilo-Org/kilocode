@@ -12,6 +12,7 @@ import {
   type ManagedSetOrganizationResult,
 } from "./managed"
 import { runAccountStatus } from "./status"
+import { loginRecord } from "./managed-organization"
 import { withAccountStore, type LegacyCleanup } from "./store"
 
 const ACTIONS = ["login", "select-organization", "status", "profile", "balance", "models", "logout"] as const
@@ -280,7 +281,8 @@ export async function runAccount(args: string[], binary: string, services: Accou
           verifying = true
           cleanup = await verifyReconnect(expected, grant)
           signal.throwIfAborted()
-          await store.write({ phase: "active", grant }, signal, cleanup)
+          const login = await loginRecord(oauth, grant, signal)
+          await store.write(login, signal, cleanup)
         } catch (error) {
           if (verifying) await store.fenceRevocation().catch(() => undefined)
           try {
@@ -294,7 +296,7 @@ export async function runAccount(args: string[], binary: string, services: Accou
           throw error
         }
         if (cleanup && !(await finishCleanup(cleanup))) return 1
-        console.log("Signed in to the Kilo personal account")
+        console.log("Signed in to Kilo")
         return 0
       }
     })

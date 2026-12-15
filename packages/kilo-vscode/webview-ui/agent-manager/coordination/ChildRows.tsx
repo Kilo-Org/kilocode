@@ -1,0 +1,296 @@
+// Only owned worktrees appear here. Pending and released agents have no live checkout to inspect.
+import { Index, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js"
+import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
+import { HoverCard } from "@kilocode/kilo-ui/hover-card"
+import { Icon } from "@kilocode/kilo-ui/icon"
+import { useBridge } from "../v2/vscode"
+import type { RunStatus, WorktreeGitStats, WorktreeState } from "../../src/types/messages/agent-manager"
+import { ActivityIcon } from "../../src/components/shared/ActivityIcon"
+import { ClearFinished } from "../../src/components/chat/AgentStack"
+import { dismissAgents } from "../../src/v2/cleared-agents"
+import { label, running } from "../v2/activity"
+import {
+  HealthBadge,
+  HealthSection,
+  WorktreeDetails,
+  WorktreeStats,
+  WorktreeSubtitle,
+  type WorktreeHealth,
+} from "../WorktreeItem"
+import { PRBadge } from "./PRBadge"
+import { summary, type ChildRow } from "./children"
+import "./coordination.css"
+
+type Translate = (key: string, params?: Record<string, string | number>) => string
+
+const FACES = 3
+
+/** The single count is the size of the whole group, including pending and released agents. */
+export const ChildSummary: Component<{
+  rows: ChildRow[]
+  expanded: boolean
+  onToggle: () => void
+  shortcut?: string
+  t: Translate
+}> = (props) => {
+  const counts = createMemo(() => summary(props.rows))
+  const label = () => {
+    const action = props.t(props.expanded ? "agentManager.coordination.collapse" : "agentManager.coordination.expand")
+    return `${action} (${counts().total})`
+  }
+  const title = () =>
+    [
+      label(),
+      counts().working && props.t("agentManager.coordination.working", { count: counts().working }),
+      counts().attention && `${props.t("agentManager.coordination.needsYou")}: ${counts().attention}`,
+      counts().merged && props.t("agentManager.coordination.merged", { count: counts().merged }),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  const faces = createMemo(() =>
+    props.rows
+      .filter((row) => row.sessionId)
+      .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity)))
+      .slice(0, FACES),
+  )
+  return (
+    <button
+      type="button"
+      class="am-coord-summary"
+      aria-expanded={props.expanded}
+      aria-label={label()}
+      title={title()}
+      on:pointerdown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        props.onToggle()
+      }}
+    >
+      <Icon name="chevron-right" size="small" />
+      <Show when={faces().length > 0}>
+        <span class="am-coord-faces">
+          <Index each={faces()}>
+            {(row) => <AgentAvatar id={row().sessionId!} status={running(row().activity) ? "running" : undefined} />}
+          </Index>
+        </span>
+      </Show>
+      <span class="am-coord-count">{counts().total}</span>
+      <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>
+    </button>
+  )
+}
+
+export interface SidebarChild extends ChildRow {
+  createdAt?: string
+  worktree?: WorktreeState
+  sessions?: number
+  stats?: WorktreeGitStats
+  runStatus?: RunStatus
+  health?: WorktreeHealth
+  stale?: boolean
+  active: boolean
+  navHint?: string
+  freedBranch?: string
+}
+
+interface RowActions {
+  /** The project the rows belong to, which also prefixes their sidebar IDs for keyboard navigation and scrolling. */
+  project?: string
+  t: Translate
+  onOpenPR: (worktreeId: string) => void
+  onOpenComments: (worktreeId: string) => void
+  /** Select the worker's own session until release, then inspect it beside its parent. */
+  onView: (row: SidebarChild) => void
+}
+
+export const ChildRows: Component<RowActions & {
+  rows: SidebarChild[]
+  showMerged: boolean
+  setShowMerged: (open: boolean) => void
+}> = (props) => {
+  onCleanup(() => props.setShowMerged(false))
+  const live = createMemo(() => props.rows.filter((row) => row.pr?.state !== "merged"))
+  // The Local row can group workers from several parent conversations.
+  const clearable = createMemo(() => {
+    const groups = new Map<string, string[]>()
+    for (const row of props.rows) {
+      if (!row.clearKey || !row.parentSessionId) continue
+      groups.set(row.parentSessionId, [...(groups.get(row.parentSessionId) ?? []), row.clearKey])
+    }
+    return groups
+  })
+  // Cleanup moves workers between host lists. Keep their original order and conversation buttons in place.
+  const merged = createMemo(() =>
+    props.rows
+      .filter((row) => row.pr?.state === "merged")
+      .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "")),
+  )
+  const reveal = createMemo(() =>
+    merged().find((row) => row.active || running(row.activity) || row.activity === "waiting")?.sessionId,
+  )
+  createEffect(() => {
+    if (reveal()) props.setShowMerged(true)
+  })
+  const row = (item: () => SidebarChild) => (
+    <Show when={item().worktree} fallback={<CompactChild {...props} item={item()} />}>
+      {(worktree) => <LiveChild {...props} item={item()} worktree={worktree()} />}
+    </Show>
+  )
+  return (
+    <div class="am-coord-children" role="group" on:pointerdown={(event) => event.stopPropagation()}>
+      <Index each={live()}>{row}</Index>
+      <Show when={merged().length > 0}>
+        <button
+          type="button"
+          class="am-coord-merged"
+          aria-expanded={props.showMerged}
+          onClick={() => props.setShowMerged(!props.showMerged)}
+        >
+          <span class="am-wt-icon">
+            <Icon name="git-merge" size="small" />
+          </span>
+          <span class="am-coord-child-title">
+            {props.t("agentManager.coordination.merged", { count: merged().length })}
+          </span>
+        </button>
+      </Show>
+      <Show when={clearable().size > 0}>
+        <ClearFinished onClick={() => clearable().forEach((keys, parent) => dismissAgents(parent, keys))} />
+      </Show>
+      <Show when={merged().length > 0 && props.showMerged}>
+        <div class="am-coord-children-merged">
+          <Index each={merged()}>{(item) => <CompactChild {...props} item={item()} />}</Index>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+/** Render the same git and PR details as a normal worktree, without its lifecycle controls. */
+const LiveChild: Component<RowActions & { item: SidebarChild; worktree: WorktreeState }> = (props) => {
+  const [hovered, setHovered] = createSignal(false)
+  const [dismissed, setDismissed] = createSignal(false)
+  const id = () => props.worktree.id
+  const problem = () => props.item.stale || props.item.health !== undefined
+  const openPR = () => props.onOpenPR(id())
+  return (
+    <HoverCard
+      class="am-worktree-hover-card"
+      openDelay={0}
+      closeDelay={0}
+      placement="right-start"
+      gutter={8}
+      open={hovered() && !dismissed()}
+      onOpenChange={setHovered}
+      trigger={
+        <div
+          class="am-worktree-item am-coord-child"
+          classList={{ "am-worktree-item-active": props.item.active }}
+          data-sidebar-id={props.project ? `${props.project}:${id()}` : id()}
+          on:pointerenter={() => setDismissed(false)}
+          on:pointerdown={() => setDismissed(true)}
+          onClick={() => props.onView(props.item)}
+        >
+          <div class="am-wt-icon" data-activity={props.item.activity} aria-label={props.t(label(props.item.activity))}>
+            <AgentAvatar
+              id={props.item.sessionId ?? id()}
+              status={running(props.item.activity) ? "running" : undefined}
+            />
+            <Show when={props.item.activity !== "idle" && !running(props.item.activity)}>
+              <ActivityIcon state={props.item.activity} />
+            </Show>
+          </div>
+          <div class="am-wt-content">
+            <div class="am-wt-row1">
+              <Show when={problem()}>
+                <HealthBadge health={props.item.health} branch={props.worktree.branch} />
+              </Show>
+              <button type="button" class="am-worktree-branch">
+                <span class="am-wt-name">{props.item.title}</span>
+              </button>
+              <WorktreeStats stats={props.item.stats} />
+            </div>
+            <WorktreeSubtitle
+              subtitle={props.worktree.branch}
+              stats={props.item.stats}
+              runStatus={props.item.runStatus}
+              pr={props.item.pr}
+              onOpenPR={openPR}
+              onOverComments={setDismissed}
+              onOpenComments={() => props.onOpenComments(id())}
+            />
+          </div>
+        </div>
+      }
+    >
+      <div class="am-hover-card">
+        <WorktreeDetails
+          worktree={props.worktree}
+          navHint={props.item.navHint}
+          activity={props.item.activity}
+          sessions={props.item.sessions ?? 1}
+          stats={props.item.stats}
+          pr={props.item.pr}
+          onOpenPR={openPR}
+        >
+          <Show when={problem()}>
+            <HealthSection
+              t={props.t}
+              health={props.item.health}
+              branch={props.worktree.branch}
+              sessions={props.item.sessions ?? 1}
+            />
+          </Show>
+        </WorktreeDetails>
+      </div>
+    </HoverCard>
+  )
+}
+
+const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => {
+  const vscode = useBridge()
+  const worktree = () => props.item.worktree?.id
+  return (
+    <div
+      class="am-coord-child am-coord-compact"
+      classList={{ "am-coord-child-freed": !!props.item.freedBranch, "am-worktree-item-active": props.item.active }}
+      data-sidebar-id={worktree() && props.project ? `${props.project}:${worktree()}` : worktree()}
+    >
+      <button
+        type="button"
+        class="am-coord-conversation"
+        disabled={!props.item.sessionId}
+        title={
+          props.item.freedBranch
+            ? `${props.item.freedBranch} · ${props.t("agentManager.coordination.freed")}`
+            : props.item.worktree?.branch ?? props.item.title
+        }
+        onClick={() => props.onView(props.item)}
+      >
+        <span class="am-wt-icon" data-activity={props.item.activity} aria-label={props.t(label(props.item.activity))}>
+          <Show
+            when={props.item.activity !== "waiting" && props.item.activity !== "error" && props.item.sessionId}
+            fallback={<ActivityIcon state={props.item.activity} />}
+          >
+            {(id) => <AgentAvatar id={id()} status={running(props.item.activity) ? "running" : undefined} />}
+          </Show>
+        </span>
+        <span class="am-coord-child-title">{props.item.title}</span>
+      </button>
+      <Show when={props.item.pr}>
+        {(pr) => (
+          <PRBadge
+            pr={pr()}
+            compact
+            onOpenComments={worktree() ? () => props.onOpenComments(worktree()!) : undefined}
+            onOpenPR={() => {
+              const id = worktree()
+              if (id) return props.onOpenPR(id)
+              vscode.postMessage({ type: "agentManager.openExternal", url: pr().url })
+            }}
+          />
+        )}
+      </Show>
+    </div>
+  )
+}

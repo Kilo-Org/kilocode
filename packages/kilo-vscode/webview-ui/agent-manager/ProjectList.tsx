@@ -19,7 +19,10 @@ import { ProjectsSection } from "./ProjectsSection"
 import { ProjectSidebarBody } from "./ProjectSidebarBody"
 import { SidebarSearchMenu, type SidebarSearchMenuRef } from "./SidebarSearchMenu"
 import type { SidebarSearchItem } from "./sidebar-search"
-import { label, type Activity } from "./v2/activity"
+import { label, running, type Activity } from "./v2/activity"
+import { families } from "./coordination/children"
+import type { ProjectNav } from "./project-nav"
+import { openSubagent } from "../src/v2/open-subagent"
 import { LOCAL } from "./navigate"
 import { NewProjectDialog } from "./NewProjectDialog"
 import { CloneProjectDialog } from "./CloneProjectDialog"
@@ -68,16 +71,31 @@ interface Props {
   onDelete?: (projectId: string, worktreeId: string) => void
   onShortcuts: () => void
   onHistory: (projectId: string) => void
-  shortcutMap?: () => Map<string, number>
+  nav: ProjectNav
 }
 
 export const ProjectList: Component<Props> = (props) => {
   const vscode = useBridge()
   const dialog = useDialog()
+  const [conversation, setConversation] = createSignal<{
+    projectId: string
+    sessionID: string
+    parentSessionID: string
+    title: string
+  }>()
   const select = (target: AgentManagerSidebarTarget, restore?: boolean) => {
+    setConversation(undefined)
     if (props.onSelect) return props.onSelect(target, restore)
     vscode.postMessage({ type: "agentManager.activateSelection", target, restore })
   }
+  // Switching projects is asynchronous. The inspector accepts the event only once it owns the parent session.
+  createEffect(() => {
+    const target = conversation()
+    if (!target || target.projectId !== props.selectedProject || target.parentSessionID !== props.currentSessionID?.())
+      return
+    setConversation(undefined)
+    openSubagent({ ...target, surface: "inspector", post: vscode.postMessage })
+  })
   const stores = new Map<string, ProjectStore>()
   const store = (id: string) => {
     if (!props.projects.some((project) => project.id === id)) return
@@ -92,12 +110,30 @@ export const ProjectList: Component<Props> = (props) => {
     if (props.store) return
     for (const [id, state] of Object.entries(props.states)) store(id)?.applyState(state)
   })
+  const childBlocked = (projectId: string, id: string) => {
+    const current = store(projectId)
+    if (!current) return false
+    const family = families(current.managedSessions(), current.worktrees(), [], current.pending())
+    if (family.grouped.has(id)) return true
+    const children = family.rows.get(id) ?? []
+    return children.some((childId) => {
+      const state = props.activityFor(projectId, childId)
+      return (
+        props.blocked(projectId, childId) ||
+        props.busy(projectId, childId) ||
+        operationBusy(current, childId) ||
+        running(state) ||
+        state === "waiting"
+      )
+    })
+  }
+  const blocked = (projectId: string, id: string) => props.blocked(projectId, id) || childBlocked(projectId, id)
   const deletion = createWorktreeDelete({
     store,
     project: () => props.selectedProject,
     selection: () => props.selection,
     busy: (projectId, id) => props.busy(projectId, id) || store(projectId)?.busy().has(id) === true,
-    blocked: (projectId, id) => props.blocked(projectId, id),
+    blocked,
     select,
     remove: (projectId, worktreeId) => {
       props.onDelete?.(projectId, worktreeId)
@@ -145,6 +181,15 @@ export const ProjectList: Component<Props> = (props) => {
       })
     }
     return result
+  })
+  createEffect(() => {
+    const projects = new Set(props.projects.map((project) => project.id))
+    // The catalog can be empty during a refresh, and collapsed projects may not have sent their worktrees yet.
+    if (!projects.size) return
+    const loaded = catalogs()
+    props.nav.expanded.prune(
+      (project, row) => projects.has(project) && (row === "local" || (loaded.get(project)?.byId.has(row) ?? true)),
+    )
   })
   const search = createMemo(() => {
     const items: SidebarSearchItem[] = []
@@ -329,17 +374,20 @@ export const ProjectList: Component<Props> = (props) => {
       count={(projectId) => {
         const current = store(projectId)
         if (!props.states[projectId] || !current) return undefined
-        return current.worktrees().length + current.pending().length + 1
+        const ids = new Set(current.worktrees().map((wt) => wt.id))
+        return ids.size + current.pending().filter((item) => !item.worktreeId || !ids.has(item.worktreeId)).length + 1
       }}
       body={(project) => (
         <ProjectSidebarBody
           project={project}
+          nav={props.nav}
           state={props.states[project.id]}
           store={store(project.id)!}
           deletion={deletion}
           busy={(id) => props.busy(project.id, id)}
-          blocked={(id) => props.blocked(project.id, id)}
+          blocked={(id) => blocked(project.id, id)}
           activityFor={(id) => props.activityFor(project.id, id)}
+          sessionActivity={props.sessionActivity}
           stats={props.stats[project.id]}
           local={props.local[project.id]}
           prs={props.prs[project.id]}
@@ -352,13 +400,24 @@ export const ProjectList: Component<Props> = (props) => {
           t={props.t}
           onSelectLocal={(projectId) => select({ projectId, kind: "local" })}
           onSelectWorktree={(projectId, worktreeId) => select({ projectId, kind: "worktree", worktreeId })}
+          onViewChild={(child) => {
+            if (!child.sessionId) return
+            if (child.worktree) return select({ projectId: project.id, kind: "session", sessionId: child.sessionId })
+            if (!child.parentSessionId) return
+            select({ projectId: project.id, kind: "session", sessionId: child.parentSessionId })
+            setConversation({
+              projectId: project.id,
+              sessionID: child.sessionId,
+              parentSessionID: child.parentSessionId,
+              title: child.title,
+            })
+          }}
           onOpenComments={props.onOpenComments}
           resetReview={props.resetReview}
           onOpenPR={props.onOpenPR}
           onCreateSection={(worktreeIds) => newSection(project.id, worktreeIds)}
           renamingSection={renamingSection}
           onRenameEnd={() => setRenamingSection(undefined)}
-          shortcutMap={props.shortcutMap}
         />
       )}
     />

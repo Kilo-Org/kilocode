@@ -27,6 +27,7 @@ export interface ProjectSnapshot {
   expanded: boolean
   initialized: boolean
   missing: boolean
+  restricted?: boolean
   /** Organization avatar URL derived from the GitHub origin remote. */
   avatar?: string
 }
@@ -249,6 +250,7 @@ export class ProjectContexts {
     const root = ctx?.root ?? stored!.root
     const pinned = ctx?.pinned ?? false
     const missing = ctx ? ctx.missing() : !(this.opts.deps.exists ?? fs.existsSync)(root)
+    const restricted = isRestrictedRoot(root)
     return {
       id,
       root,
@@ -258,8 +260,9 @@ export class ProjectContexts {
       expanded: !missing && this.isExpanded(id),
       initialized: ctx?.loaded ?? false,
       missing,
+      restricted,
       avatar:
-        missing || isRestrictedRoot(root) ? undefined : avatar(root, () => this.opts.changed?.(), this.opts.deps.log),
+        missing || restricted ? undefined : avatar(root, () => this.opts.changed?.(), this.opts.deps.log),
     }
   }
 

@@ -21,18 +21,19 @@ function updatePending(
   msg: AgentManagerWorktreeSetupMessage,
   worktrees: WorktreeState[],
 ): PendingWorktree[] {
+  const done = msg.status === "ready" || msg.status === "error"
   const id = msg.checkoutId
   if (!id) return prev
-  const done = msg.status === "ready" || msg.status === "error"
-  const present = !!msg.worktreeId && worktrees.some((wt) => wt.id === msg.worktreeId)
+  const index = prev.findIndex((item) => item.id === id)
+  const existing = prev[index]
+  const present = !existing?.parentSessionId && !!msg.worktreeId && worktrees.some((wt) => wt.id === msg.worktreeId)
   if (done || present) {
     const next = prev.filter((item) => item.id !== id)
     return next.length === prev.length ? prev : next
   }
-  const index = prev.findIndex((item) => item.id === id)
-  const existing = index >= 0 ? prev[index] : undefined
   const entry: PendingWorktree = {
     id,
+    parentSessionId: existing?.parentSessionId,
     worktreeId: msg.worktreeId ?? existing?.worktreeId,
     groupId: msg.groupId ?? existing?.groupId,
     label: msg.label ?? existing?.label,
@@ -58,6 +59,7 @@ export function reservePending(
       existing.add(item.checkoutId)
       added.push({
         id: item.checkoutId,
+        parentSessionId: item.parentSessionId,
         groupId,
         branch: item.branch,
         label: item.label,

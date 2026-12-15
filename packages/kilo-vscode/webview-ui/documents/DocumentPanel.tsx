@@ -1,4 +1,5 @@
 import { Dynamic } from "solid-js/web"
+import type { JSX } from "solid-js"
 import { Component, Show, Accessor, createMemo, createSignal, createEffect, onCleanup, on } from "solid-js"
 import { MarkdownPane } from "../diff-viewer/MarkdownDiffView"
 import { documentPath, isMarkdownPath, type DocumentData, type DocumentTab } from "./state"
@@ -8,6 +9,7 @@ import { useCodeComponent } from "@kilocode/kilo-ui/context/code"
 import { FileIcon } from "@kilocode/kilo-ui/file-icon"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
+import { ResizeHandle } from "@kilocode/kilo-ui/resize-handle"
 import { Button } from "@kilocode/kilo-ui/button"
 import { Tooltip, TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import { ContextMenu } from "@kilocode/kilo-ui/context-menu"
@@ -28,12 +30,15 @@ import { getFilename, lineCount } from "../diff-viewer/review-comments"
 import { useLanguage } from "../src/context/language"
 
 export interface DocumentPanelProps {
+  fileList?: (onPick: () => void) => JSX.Element
+  activeFileListed?: boolean
   tabs: Accessor<DocumentTab[]>
   active: Accessor<string | undefined>
   getData: (file: string) => DocumentData | undefined
   comments: ReviewComment[]
   onCommentsChange: (comments: ReviewComment[]) => void
   onSelect: (id: string) => void
+  onPin?: (id: string) => void
   onClose: (id: string) => void
   onCloseOthers: (id: string) => void
   onReorder: (from: string, to: string) => void
@@ -103,7 +108,36 @@ function handleSelectAllKeyDown(event: KeyboardEvent, content: HTMLElement | und
   selection.addRange(range)
 }
 
+function createExplorer(props: DocumentPanelProps) {
+  const [width, setWidth] = createSignal(0)
+  const [size, setSize] = createSignal<number>()
+  const [collapsed, setCollapsed] = createSignal(false)
+  const [browsing, setBrowsing] = createSignal(false)
+  // For unrelated documents the file list is an explicit picker, never a sidebar.
+  const canSplit = createMemo(() => !!props.activeFileListed && width() >= 540)
+  const visible = () => !!props.fileList && (!props.active() || (canSplit() ? !collapsed() : browsing()))
+  const max = () => Math.floor(width() * 0.49)
+  const observe = (el: HTMLElement) => {
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width))
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  }
+  createEffect(on([props.active, canSplit, props.visible], () => setBrowsing(false)))
+  return {
+    observe,
+    visible,
+    split: () => visible() && canSplit(),
+    reading: () => !!props.active() && (canSplit() || !visible()),
+    toggle: () => (canSplit() ? setCollapsed((value) => !value) : setBrowsing((value) => !value)),
+    pick: () => setBrowsing(false),
+    size: () => Math.min(max(), size() ?? Math.max(220, Math.min(310, Math.round(width() * 0.32)))),
+    max,
+    setSize,
+  }
+}
+
 export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
+  const explorer = createExplorer(props)
   const { t } = useLanguage()
   const code = useCodeComponent()
   const [source, setSource] = createSignal(false)
@@ -218,6 +252,8 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
     })
   const gutter = (range: SelectedLineRange) => {
     if (draft()) return
+    const tab = selected()
+    if (tab?.preview) props.onPin?.(tab.id)
     const side: AnnotationSide = "additions"
     const next = { file: file(), side, line: range.start, endLine: range.end }
     draftMeta = { type: "draft", comment: null, ...next }
@@ -249,7 +285,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
   )
   createEffect(
     on(
-      () => [file(), props.tabs()] as const,
+      props.active,
       () => {
         setDraft(null)
         setEditing(null)
@@ -267,6 +303,12 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
     if (props.tabs().length > 0) focus.restore()
   }
 
+  const select = (id: string) => {
+    props.onPin?.(id)
+    props.onSelect(id)
+    explorer.pick()
+  }
+
   return (
     <section
       class="am-document-panel"
@@ -281,85 +323,102 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
       tabIndex={-1}
       ref={rootRef}
     >
-      <header class="am-document-header">
-        <div class="am-document-heading">
-          <Icon name="book-open-check" size="small" />
-          <span>{t("agentManager.documents.title")}</span>
-          <span class="am-document-count">{props.tabs().length}</span>
-        </div>
-        <div class="am-document-actions">
-          <Show when={selected()}>
-            <Tooltip
-              value={source() ? t("agentManager.documents.preview") : t("agentManager.documents.source")}
-              placement="top"
-            >
-              <IconButton
-                icon={source() ? "eye" : "code"}
-                size="small"
-                variant="ghost"
-                label={source() ? t("agentManager.documents.preview") : t("agentManager.documents.source")}
-                onClick={() => setSource((value) => !value)}
-              />
-            </Tooltip>
-            <Tooltip value={t("agentManager.diff.openFile")} placement="top">
-              <IconButton
-                icon="go-to-file"
-                size="small"
-                variant="ghost"
-                label={t("agentManager.diff.openFile")}
-                onClick={() => props.onOpenFile(openPath(), selected()?.line, selected()?.column)}
-              />
-            </Tooltip>
-            <Show when={canCopy()}>
-              <Tooltip value={t("agentManager.documents.copy")} placement="top">
-                <IconButton
-                  icon={copied() === file() ? "check" : "copy"}
-                  size="small"
-                  variant="ghost"
-                  label={t("agentManager.documents.copy")}
-                  onClick={copy}
-                />
-              </Tooltip>
-            </Show>
-          </Show>
-          <IconButton
-            icon="close"
-            size="small"
-            variant="ghost"
-            label={t("common.close")}
-            onClick={props.onClosePanel}
-          />
-        </div>
-      </header>
       <InspectorTabStrip
         ids={() => props.tabs().map((tab) => tab.id)}
         active={props.active}
         label={t("agentManager.documents.tabs")}
         overlay={(id) => props.tabs().find((tab) => tab.id === id)?.file ?? ""}
-        onSelect={props.onSelect}
+        onSelect={select}
         onReorder={props.onReorder}
+        action={() => (
+          <>
+            <Show when={!selected()}>
+              <div class="am-document-heading">
+                <Icon name="book-open-check" size="small" />
+                <span>{t("agentManager.documents.title")}</span>
+              </div>
+            </Show>
+            <div class="am-document-actions">
+              <Show when={explorer.reading()}>
+                <Show when={isMarkdownPath(file())}>
+                  <Tooltip
+                    value={source() ? t("agentManager.documents.preview") : t("agentManager.documents.source")}
+                    placement="top"
+                  >
+                    <IconButton
+                      icon={source() ? "eye" : "code"}
+                      size="small"
+                      variant="ghost"
+                      label={source() ? t("agentManager.documents.preview") : t("agentManager.documents.source")}
+                      onClick={() => setSource((value) => !value)}
+                    />
+                  </Tooltip>
+                </Show>
+                <Tooltip value={t("agentManager.diff.openFile")} placement="top">
+                  <IconButton
+                    icon="go-to-file"
+                    size="small"
+                    variant="ghost"
+                    label={t("agentManager.diff.openFile")}
+                    onClick={() => props.onOpenFile(openPath(), selected()?.line, selected()?.column)}
+                  />
+                </Tooltip>
+                <Show when={canCopy()}>
+                  <Tooltip value={t("agentManager.documents.copy")} placement="top">
+                    <IconButton
+                      icon={copied() === file() ? "check" : "copy"}
+                      size="small"
+                      variant="ghost"
+                      label={t("agentManager.documents.copy")}
+                      onClick={copy}
+                    />
+                  </Tooltip>
+                </Show>
+              </Show>
+              <Show when={props.fileList && selected()}>
+                <Tooltip value={t("agentManager.documents.scratchpad")} placement="top">
+                  <IconButton
+                    icon="layout-right"
+                    size="small"
+                    variant="ghost"
+                    label={t("agentManager.documents.scratchpad")}
+                    aria-pressed={explorer.visible()}
+                    onClick={explorer.toggle}
+                  />
+                </Tooltip>
+              </Show>
+              <IconButton
+                icon="close"
+                size="small"
+                variant="ghost"
+                label={t("common.close")}
+                onClick={props.onClosePanel}
+              />
+            </div>
+          </>
+        )}
         drag={(id) => {
           const tab = props.tabs().find((item) => item.id === id)
           return tab ? { kind: "file", path: tab.file } : undefined
         }}
         renderTab={(id, api) => {
-          const tab = props.tabs().find((item) => item.id === id)!
-          const path = () => documentPath(tab, props.getData)
+          const tab = () => props.tabs().find((item) => item.id === id)!
+          const path = () => documentPath(tab(), props.getData)
           return (
             <SortableClosableTab
               id={id}
-              class="am-document-tab"
+              class={tab().preview ? "am-document-tab am-document-preview" : "am-document-tab"}
               label={getFilename(path())}
-              tooltip={tab.file}
+              tooltip={tab().preview ? `${tab().file} · ${t("agentManager.tab.pin")}` : tab().file}
               icon="open-file"
-              iconNode={<FileIcon node={{ path: tab.file, type: "file" }} class="am-document-tab-icon" />}
+              iconNode={<FileIcon node={{ path: tab().file, type: "file" }} class="am-document-tab-icon" />}
               showKeybind={false}
               active={props.active() === id}
               role="tab"
               selected={props.active() === id}
               tabIndex={props.active() === id ? 0 : -1}
               onKeyDown={(event) => api.focus.key(id, event)}
-              onSelect={() => props.onSelect(id)}
+              onSelect={() => select(id)}
               onMiddleClick={(event) => {
                 if (event.button !== 1) return
                 event.preventDefault()
@@ -381,9 +440,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
                     <Icon name="copy" size="small" />
                     <ContextMenu.ItemLabel>{t("agentManager.documents.copyFileName")}</ContextMenu.ItemLabel>
                   </ContextMenu.Item>
-                  <ContextMenu.Item
-                    onSelect={() => props.onOpenFile(documentPath(tab, props.getData), tab.line, tab.column)}
-                  >
+                  <ContextMenu.Item onSelect={() => props.onOpenFile(path(), tab().line, tab().column)}>
                     <Icon name="go-to-file" size="small" />
                     <ContextMenu.ItemLabel>{t("agentManager.diff.openFile")}</ContextMenu.ItemLabel>
                   </ContextMenu.Item>
@@ -393,38 +450,62 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
           )
         }}
       />
-      <Show when={selected()} fallback={<div class="am-document-empty">{t("agentManager.documents.empty")}</div>}>
-        <Show when={data()?.loading}>
-          <div class="am-document-state">{t("agentManager.documents.loading")}</div>
-        </Show>
-        <Show when={data()?.error}>{(error) => <div class="am-document-state am-document-error">{error()}</div>}</Show>
-        <Show when={!data()?.loading && !data()?.error && isImage()}>
-          <div class="am-document-image-wrap">
-            <img src={`data:${data()?.mime};base64,${data()?.data}`} alt={file()} class="am-document-image" />
-          </div>
-        </Show>
-        <Show when={!data()?.loading && !data()?.error && !isImage()}>
-          <div class="am-document-content" ref={contentRef}>
-            <Show
-              when={!source() && isMarkdownPath(file())}
-              fallback={
-                <Dynamic component={code} file={{ name: file(), contents: content() }} class="am-document-code" />
-              }
-            >
-              <MarkdownPane
-                text={content()}
-                side="additions"
-                cache={`${file()}:document`}
-                annotations={annotations()}
-                renderAnnotation={renderAnnotation}
-                enableGutterUtility={true}
-                onGutterUtilityClick={gutter}
-                onLineNumberClick={(event) => props.onOpenFile(openPath(), event.lineNumber)}
-              />
+      <div class="am-document-body" ref={explorer.observe}>
+        <div class="am-document-reader" hidden={explorer.visible() && !explorer.split()}>
+          <Show when={selected()} fallback={<div class="am-document-empty">{t("agentManager.documents.empty")}</div>}>
+            <Show when={data()?.loading}>
+              <div class="am-document-state">{t("agentManager.documents.loading")}</div>
             </Show>
-          </div>
+            <Show when={data()?.error}>
+              {(error) => <div class="am-document-state am-document-error">{error()}</div>}
+            </Show>
+            <Show when={!data()?.loading && !data()?.error && isImage()}>
+              <div class="am-document-image-wrap">
+                <img src={`data:${data()?.mime};base64,${data()?.data}`} alt={file()} class="am-document-image" />
+              </div>
+            </Show>
+            <Show when={!data()?.loading && !data()?.error && !isImage()}>
+              <div class="am-document-content" ref={contentRef}>
+                <Show
+                  when={!source() && isMarkdownPath(file())}
+                  fallback={
+                    <Dynamic component={code} file={{ name: file(), contents: content() }} class="am-document-code" />
+                  }
+                >
+                  <MarkdownPane
+                    text={content()}
+                    side="additions"
+                    cache={`${file()}:document`}
+                    annotations={annotations()}
+                    renderAnnotation={renderAnnotation}
+                    enableGutterUtility={true}
+                    onGutterUtilityClick={gutter}
+                    onLineNumberClick={(event) => props.onOpenFile(openPath(), event.lineNumber)}
+                  />
+                </Show>
+              </div>
+            </Show>
+          </Show>
+        </div>
+        <Show when={explorer.visible() && props.fileList} keyed>
+          {(list) => (
+            <div class="am-document-explorer" style={{ width: explorer.split() ? `${explorer.size()}px` : "100%" }}>
+              <Show when={explorer.split()}>
+                <ResizeHandle
+                  direction="horizontal"
+                  edge="start"
+                  size={explorer.size()}
+                  min={180}
+                  max={explorer.max()}
+                  onResize={explorer.setSize}
+                  onDblClick={() => explorer.setSize(undefined)}
+                />
+              </Show>
+              {list(explorer.pick)}
+            </div>
+          )}
         </Show>
-      </Show>
+      </div>
       <Show when={props.comments.length > 0}>
         <div class="am-diff-comments-footer">
           <span class="am-diff-comments-count">

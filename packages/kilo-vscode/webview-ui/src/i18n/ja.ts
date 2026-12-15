@@ -997,6 +997,9 @@ export const dict = {
     "音声入力はリモートウィンドウでは利用できません。マイクを使用するには、ローカルウィンドウで Kilo を開いてください。",
   "settings.models.speechToTextModel.title": "音声認識モデル",
   "settings.models.speechToTextModel.description": "音声入力に使用するKilo Gateway文字起こしモデルを選択します。",
+  "settings.experimental.swarmWorktrees.title": "Swarm のワークツリー",
+  "settings.experimental.swarmWorktrees.description":
+    "Kilo が個別の Git ワークツリーで作業するエージェントにタスクを委任し、各エージェントのプルリクエストを追跡できるようにします。",
   "settings.experimental.nativeNotebookTools.title": "ネイティブノートブックツール",
   "settings.experimental.nativeNotebookTools.description":
     "VS Codeノートブックの読み取り、編集、実行を行う実験的なツールを有効にします",

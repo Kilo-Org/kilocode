@@ -161,6 +161,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "全域",
   "agentManager.shortcuts.previousItem": "上一個項目",
   "agentManager.shortcuts.nextItem": "下一個項目",
+  "agentManager.shortcuts.expandWorkers": "展開子代理群組",
+  "agentManager.shortcuts.collapseWorkers": "收合子代理群組",
   "agentManager.shortcuts.newWorktree": "新建 Worktree",
   "agentManager.shortcuts.advancedWorktree": "配置新 worktree",
   "agentManager.shortcuts.openWorktree": "開啟 Worktree",
@@ -410,6 +412,8 @@ export const dict = {
   "agentManager.review.endOfLongDiff": "你已經到最後了！",
 
   "agentManager.documents.title": "文件",
+  "agentManager.documents.scratchpad": "共用記事本",
+  "agentManager.documents.scratchpadEmpty": "記事本中尚無檔案。",
   "agentManager.documents.toggle": "切換文件面板",
   "agentManager.documents.tabs": "已開啟的文件",
   "agentManager.documents.empty": "從聊天或 diff 中開啟檔案，即可在此處預覽。",
@@ -530,4 +534,10 @@ export const dict = {
   "agentManager.orphans.deleteButton": "刪除 {{count}} 個資料夾 ({{size}})",
   "agentManager.orphans.cancel": "取消",
   "agentManager.error.title": "Agent Manager 錯誤",
+  "agentManager.coordination.expand": "顯示其代理",
+  "agentManager.coordination.collapse": "隱藏其代理",
+  "agentManager.coordination.working": "{{count}} 個進行中",
+  "agentManager.coordination.merged": "已合併 {{count}}",
+  "agentManager.coordination.needsYou": "需要你",
+  "agentManager.coordination.freed": "Worktree 已釋放。點擊即可閱讀對話。",
 }

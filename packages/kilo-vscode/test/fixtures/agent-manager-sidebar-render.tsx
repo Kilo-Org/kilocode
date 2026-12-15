@@ -1,0 +1,422 @@
+import assert from "node:assert/strict"
+import { Window } from "happy-dom"
+import type { AgentManagerStateMessage, PRStatus } from "../../webview-ui/src/types/messages/agent-manager"
+import type { WorktreeDelete } from "../../webview-ui/agent-manager/worktree-delete"
+import type { ProjectNav } from "../../webview-ui/agent-manager/project-nav"
+
+const window = new Window({ url: "http://localhost" })
+const posted: Array<Record<string, unknown>> = []
+const errors: unknown[] = []
+let saved = { childrenExpanded: ["p:deleted", "p:local", "cold:parent", "removed:local"], other: "keep" }
+window.addEventListener("error", (event) => errors.push(event.error))
+Object.assign(globalThis, {
+  window,
+  document: window.document,
+  navigator: window.navigator,
+  Node: window.Node,
+  NodeFilter: window.NodeFilter,
+  Element: window.Element,
+  HTMLElement: window.HTMLElement,
+  HTMLHeadElement: window.HTMLHeadElement,
+  HTMLInputElement: window.HTMLInputElement,
+  HTMLButtonElement: window.HTMLButtonElement,
+  SVGElement: window.SVGElement,
+  MutationObserver: window.MutationObserver,
+  ResizeObserver: window.ResizeObserver,
+  IntersectionObserver: window.IntersectionObserver,
+  CustomEvent: window.CustomEvent,
+  PointerEvent: window.PointerEvent,
+  getComputedStyle: window.getComputedStyle.bind(window),
+  matchMedia: window.matchMedia.bind(window),
+  requestAnimationFrame: window.requestAnimationFrame.bind(window),
+  cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+  acquireVsCodeApi: () => ({
+    postMessage: (msg: Record<string, unknown>) => posted.push(msg),
+    getState: () => saved,
+    setState: (value: typeof saved) => (saved = value),
+  }),
+})
+
+const { render } = await import("solid-js/web")
+const { createMemo, createSignal } = await import("solid-js")
+const { OpenCode } = await import("@opencode/client")
+const { createData } = await import("@opencode/client/solid")
+const { events } = await import("../../webview-ui/src/v2/events")
+const { sumCost, usageTree } = await import("../../webview-ui/src/v2/session-usage")
+const { dismissAgents } = await import("../../webview-ui/src/v2/cleared-agents")
+const { VSCodeProvider } = await import("../../webview-ui/src/context/vscode")
+const { LanguageProvider, useLanguage } = await import("../../webview-ui/src/context/language")
+const { DialogProvider } = await import("@kilocode/kilo-ui/context/dialog")
+const { ProjectList } = await import("../../webview-ui/agent-manager/ProjectList")
+const { AgentStack, useAgentStack } = await import("../../webview-ui/src/components/chat/AgentStack")
+const { dockWorkers, provideLinkedAgents } = await import("../../webview-ui/src/components/chat/linked-agents")
+const { linkChildren } = await import("../../webview-ui/agent-manager/coordination/ChildDock")
+const { createModeRouter } = await import("../../webview-ui/agent-manager/mode-router")
+const { createProjectStore } = await import("../../webview-ui/agent-manager/project/store")
+const { createProjectNav } = await import("../../webview-ui/agent-manager/project-nav")
+const { createExpanded } = await import("../../webview-ui/agent-manager/coordination/state")
+const { useBridge } = await import("../../webview-ui/agent-manager/v2/vscode")
+const { worktreePR } = await import("../../webview-ui/agent-manager/coordination/children")
+
+const createdAt = new Date(0).toISOString()
+const tree = (id: string) => ({
+  id,
+  createdAt,
+  path: `/repo/${id}`,
+  branch: `branch-${id}`,
+  label: `Label ${id}`,
+  parentBranch: "base",
+  remote: "origin",
+})
+const project = {
+  id: "p",
+  label: "App",
+  root: "/repo",
+  pinned: true,
+  active: true,
+  expanded: true,
+  initialized: true,
+  missing: false,
+}
+const [projects, setProjects] = createSignal([
+  project, { ...project, id: "cold", active: false, expanded: false, initialized: false, pinned: false },
+])
+const url = "https://github.com/acme/app/pull/42"
+const parent = { id: "lead", createdAt, worktreeId: "parent" }
+const state: AgentManagerStateMessage = {
+  type: "agentManager.state",
+  sessions: [
+    parent,
+    { id: "worker", worktreeId: "child", createdAt, parentSessionId: "lead" },
+    { id: "other", worktreeId: "solo", createdAt },
+    { id: "guest", worktreeId: "solo", createdAt, parentSessionId: "lead" },
+  ],
+  worktrees: [
+    { ...tree("parent"), prNumber: 40, prState: "open", prUrl: "https://github.com/acme/app/pull/40" },
+    tree("solo"),
+    { ...tree("child"), ownerSessionId: "worker", diffBase: "origin/custom" },
+  ],
+  worktreeHealth: { child: "unavailable" },
+  freed: [
+    {
+      id: "released",
+      parentSessionId: "lead",
+      createdAt,
+      freedAt: createdAt,
+      branch: "old-branch",
+      prNumber: 42,
+      prUrl: url,
+      prState: "merged",
+    },
+  ],
+}
+const store = createProjectStore(project.id)
+store.applyState(state)
+store.setPending([{ id: "checkout", parentSessionId: "lead", label: "Starting" }])
+const pr = worktreePR({ prNumber: 1, prUrl: "https://github.com/acme/app/pull/1", prState: "open" })!
+const child: PRStatus = {
+  ...pr,
+  number: 2,
+  review: "changes_requested",
+  unresolvedThreads: 3,
+  checks: { ...pr.checks, status: "pending", pending: 1, total: 2, passed: 1 },
+}
+store.setPrStatuses({ child })
+const [current, setCurrent] = createSignal("other")
+const [activity, setActivity] = createSignal<"idle" | "waiting">("idle")
+const [selection, select] = createSignal("solo")
+const actions: string[] = []
+const conversations: unknown[] = []
+window.addEventListener("agentManager.openSubagent", (event) => conversations.push(event.detail))
+let deletion: WorktreeDelete | undefined
+const noop = () => undefined
+function Dock() {
+  const api = OpenCode.make({ baseUrl: "http://kilo.invalid" })
+  const event = events()
+  const lead = createData({ api: () => api, directory: "/repo/parent", event: events() }).session
+  const worker = createData({ api: () => api, directory: "/repo/child", event }).session
+  const tokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+  const info = { projectID: "p", time: { created: 1, updated: 1 }, tokens, location: { directory: "/repo/parent" } }
+  lead.remember({ ...info, id: "lead", cost: 1 })
+  lead.remember({ ...info, id: "released", cost: 2 })
+  lead.remember({ ...info, id: "guest", cost: 100 })
+  const child = { ...info, location: { directory: "/repo/child" } }
+  worker.remember({ ...child, id: "worker", cost: 3 })
+  worker.remember({ ...child, id: "nested", parentID: "worker", cost: 4 })
+  const linked = linkChildren({
+    registry: { active: () => store },
+    activity: () => "idle",
+    sessionActivity: activity,
+    sessions: () => ({}),
+    store: (id) => (id === "worker" ? worker : lead),
+    openPR: (target) => actions.push(`pr:${target.projectId}:${target.worktreeId}`),
+  })
+  const usage = createMemo(() => usageTree("lead", lead, linked))
+  const total = createMemo(() => sumCost(usage().members))
+  assert.equal(usage().labels.get("worker"), "Label child")
+  assert.equal(total(), 10)
+  event.emit({ type: "session.usage.updated", id: "evt_1", created: 2, data: { sessionID: "worker", cost: 5, tokens } })
+  assert.equal(total(), 12)
+  assert.equal(sumCost(usageTree("worker", worker, linked).members), 9)
+  const job = { id: "job", description: "Local job", status: "running" as const, startedAt: 1, waiting: false }
+  provideLinkedAgents(linked)
+  const workers = dockWorkers(current)
+  const stack = useAgentStack({
+    session: current,
+    agents: () => [job, ...workers],
+    open: (id) => actions.push(`open:${id}`),
+    stop: noop,
+    dismiss: (keys) => dismissAgents(current(), keys),
+  })
+  return (
+    <div data-cost={total()}>
+      <AgentStack state={stack} />
+    </div>
+  )
+}
+
+let nav!: ProjectNav
+const bindings = { expandWorkers: "⌘⌥⇧→", collapseWorkers: "⌘⌥⇧←", previousSession: "⌘⇧↑", nextSession: "⌘⇧↓" }
+function Sidebar() {
+  const { t } = useLanguage()
+  nav = createProjectNav(
+    {
+      projects,
+      store: () => store,
+      activeProjectId: () => "p",
+      selection,
+      currentSessionID: current,
+      expanded: createExpanded(useBridge()),
+      bindings: () => bindings,
+    },
+    (target) => {
+      if (target.kind === "session") {
+        setCurrent(target.sessionId)
+        select(store.managedSessions().find((s) => s.id === target.sessionId)?.worktreeId ?? "local")
+        return
+      }
+      select(target.kind === "local" ? "local" : target.worktreeId)
+    },
+    noop,
+  )
+  return (
+    <ProjectList
+      nav={nav}
+      projects={projects()}
+      store={() => store}
+      states={{ p: state }}
+      stats={{
+        p: {
+          parent: { worktreeId: "parent", files: 1, additions: 10, deletions: 0, behind: 0, ahead: 1 },
+          child: { worktreeId: "child", files: 5, additions: 52, deletions: 8, behind: 4, ahead: 3 },
+        },
+      }}
+      local={{ p: { branch: "local-branch", files: 1, additions: 7, deletions: 0, ahead: 0, behind: 0 } }}
+      prs={{ p: store.prStatuses() }}
+      sessions={{ p: [] }}
+      selectedProject="p"
+      selection={selection()}
+      currentSessionID={current}
+      mode={createModeRouter()}
+      onSelect={(target) => {
+        if (target.kind === "worktree") actions.push(`select:${target.worktreeId}`)
+        if (target.kind === "session") actions.push(`session:${target.sessionId}`)
+      }}
+      onOpenPR={(project, id) => actions.push(`pr:${project}:${id}`)}
+      onOpenComments={(project, id) => actions.push(`threads:${project}:${id}`)}
+      onDeleteRef={(value) => {
+        deletion = value
+      }}
+      resetReview={noop}
+      busy={() => false}
+      blocked={() => false}
+      activityFor={(_, id) => (id === "child" ? "busy" : "idle")}
+      sessionActivity={activity}
+      bindings={bindings}
+      t={t}
+      onSearchRef={noop}
+      onShortcuts={noop}
+      onHistory={noop}
+    />
+  )
+}
+const unmount = render(
+  () => (
+    <VSCodeProvider>
+      <LanguageProvider>
+        <DialogProvider>
+          <Sidebar />
+          <Dock />
+        </DialogProvider>
+      </LanguageProvider>
+    </VSCodeProvider>
+  ),
+  document.body,
+)
+
+const find = (selector: string, root: ParentNode = document) => {
+  const el = root.querySelector<HTMLElement>(selector)
+  assert.ok(el, `Missing ${selector}`)
+  return el
+}
+const card = (id: string) => find(`[data-sidebar-id="p:${id}"]`)
+const hover = async (item: HTMLElement) => {
+  const trigger = item.closest<HTMLElement>('[data-slot="hover-card-trigger"]')!
+  trigger.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))
+  await window.happyDOM.waitUntilComplete()
+  const details = find(".am-worktree-hover-card[data-expanded] .am-hover-card")
+  trigger.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }))
+  document.body.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true, clientX: 1 }))
+  await window.happyDOM.waitUntilComplete()
+  return details
+}
+assert.equal(find(".am-worktree-subtitle", card("solo")).textContent, "branch-solo")
+assert.equal(find(".am-worktree-stats", card("parent")).textContent, "↑1+10")
+assert.equal(find(".am-pr-badge-number", card("parent")).textContent, "#40")
+store.setPrStatuses({ child, parent: null })
+assert.equal(card("parent").querySelector(".am-pr-badge"), null)
+assert.equal(find(".am-hover-card-branch", await hover(card("parent"))).textContent, "branch-parent")
+const summary = find(".am-coord-summary", card("parent"))
+assert.equal(summary.textContent, "3")
+assert.equal(document.querySelector(".am-coord-child"), null)
+summary.click()
+assert.equal(find(".am-coord-compact > button:disabled").textContent, "Starting")
+
+const worker = card("child")
+assert.equal(find(".am-wt-name", worker).textContent, "Label child")
+assert.equal(find(".am-worktree-stats", worker).textContent, "↓4↑3+52−8")
+assert.equal(find(".am-worktree-subtitle", worker).textContent, "branch-child")
+assert.equal(find(".am-pr-badge-number", worker).textContent, "#2")
+const details = await hover(worker)
+assert.match(details.textContent, /Status unavailable/)
+assert.match(details.textContent, /origin\/custom/)
+assert.match(details.textContent, /Changes requested/)
+assert.ok(deletion)
+deletion.arm("p", "child")
+assert.equal(deletion.pending(), undefined)
+assert.equal(find(".am-pr-badge-comments", worker).textContent, "3")
+find(".am-pr-badge-comments", worker).click()
+find(".am-pr-badge-main", worker).click()
+find(".am-worktree-subtitle", worker).click()
+find(".am-worktree-branch", worker).click()
+assert.deepEqual(actions, ["threads:p:child", "pr:p:child", "session:worker", "session:worker"])
+
+find(".am-coord-merged").click()
+find(".am-coord-child-freed .am-pr-badge-main").click()
+assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url })
+find(".am-coord-child-freed > button").click()
+assert.equal(actions.at(-1), "session:lead")
+assert.deepEqual(conversations, [])
+setCurrent("lead")
+assert.deepEqual(conversations, [{ sessionID: "released", parentSessionID: "lead", title: "old-branch" }])
+
+// The dock uses the same project data, but counts only workers with a PR.
+assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "1/2")
+const trigger = find('[data-component="agent-stack"]')
+trigger.click()
+await window.happyDOM.waitUntilComplete()
+const main = find('[data-slot="agent-panel-main"]:has([title="Label child"])')
+main.focus()
+store.setPrStatuses({ child: { ...child, review: "approved" } })
+assert.ok(document.activeElement === main, "A PR refresh moved focus off the linked worker")
+find('.am-coord-pr:has([data-status="approved"])')
+store.setPrStatuses({ child })
+find('.am-coord-pr:has([data-status="changes"])').click()
+assert.equal(actions.at(-1), "pr:p:child")
+trigger.click()
+await window.happyDOM.waitUntilComplete()
+assert.equal(document.querySelector('[aria-label="Open all background agents"]'), null)
+find('[data-slot="agent-panel-main"]:has([title="old-branch"])').click()
+assert.equal(actions.at(-1), "open:released")
+store.setPrStatuses({ child: { ...child, state: "merged" } })
+assert.equal(document.querySelectorAll(".am-coord-children-merged .am-coord-compact").length, 2)
+find(".am-coord-conversation", card("child")).click()
+assert.equal(actions.at(-1), "session:worker")
+assert.equal(conversations.length, 1)
+
+// Both PRs are merged, but only one checkout has actually been released.
+trigger.click()
+await window.happyDOM.waitUntilComplete()
+find('[data-slot="agent-panel-header"] [aria-label="Clear finished"]').click()
+assert.equal(summary.textContent, "2")
+assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "1/1")
+assert.equal(find("[data-cost]").dataset.cost, "12")
+assert.equal(document.querySelector('[data-slot="agent-panel-clear"]'), null)
+setActivity("waiting")
+assert.equal(summary.textContent, "3")
+assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "2/2")
+assert.equal(document.querySelector('[data-slot="agent-panel-clear"]'), null)
+setActivity("idle")
+find('[data-slot="agent-panel-main"]:has([title="Label child"])').click()
+assert.equal(actions.at(-1), "open:worker")
+
+// A reopened worker and its next release must not inherit the previous dismissal.
+const released = { ...state.freed![0]!, freedAt: new Date(1).toISOString() }
+const reopened = { id: released.id, parentSessionId: "lead", worktreeId: "back", createdAt }
+store.applyState({
+  ...state,
+  freed: [released],
+  sessions: [...state.sessions, reopened],
+  worktrees: [...state.worktrees, { ...tree("back"), ownerSessionId: released.id }],
+})
+find(".am-worktree-branch", card("back")).click()
+assert.equal(actions.at(-1), "session:released")
+assert.equal(document.querySelector('[data-slot="agent-panel-clear"]'), null)
+store.applyState({ ...state, freed: [released] })
+assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "2/2")
+find('.am-coord-children [data-slot="agent-panel-clear"]').click()
+assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "1/1")
+store.setPrStatuses({ child: null })
+assert.equal(document.querySelector('[data-slot="agent-stack-progress"]'), null)
+
+summary.click()
+assert.equal(document.querySelector(".am-coord-child"), null)
+select("child")
+assert.ok(card("child").classList.contains("am-worktree-item-active"))
+summary.click()
+store.setPrStatuses({ child })
+assert.equal(document.querySelector(".am-coord-child"), null)
+deletion.select("p", "parent")
+assert.equal(actions.at(-1), "select:solo")
+// Expansion is independent of selection. Steps follow the visible rows in both directions.
+nav.jump(1)
+assert.equal(selection(), "parent")
+assert.equal(find(".am-coord-key", summary).textContent, bindings.expandWorkers)
+assert.ok(!summary.title.includes(bindings.expandWorkers))
+assert.equal(find(".am-hover-card-keybind", await hover(card("solo"))).textContent, bindings.nextSession)
+nav.step("down")
+assert.equal(selection(), "solo")
+nav.step("up")
+nav.setExpanded(true)
+nav.setExpanded(true)
+assert.equal(selection(), "parent")
+assert.equal(summary.getAttribute("aria-expanded"), "true")
+assert.equal(find(".am-coord-key", summary).textContent, bindings.collapseWorkers)
+assert.equal(card("child").querySelector("kbd"), null)
+assert.equal(find(".am-hover-card-keybind", await hover(card("child"))).textContent, bindings.nextSession)
+nav.step("down")
+assert.equal(current(), "worker")
+assert.ok(card("child").classList.contains("am-worktree-item-active"))
+nav.step("down")
+assert.equal(selection(), "solo")
+nav.step("up")
+assert.equal(selection(), "child")
+nav.step("up")
+assert.equal(selection(), "parent")
+nav.jump(2)
+assert.equal(selection(), "solo")
+nav.step("up")
+nav.setExpanded(false)
+nav.setExpanded(false)
+assert.equal(selection(), "child")
+assert.equal(current(), "worker")
+assert.equal(summary.getAttribute("aria-expanded"), "false")
+nav.step("down")
+assert.equal(selection(), "solo")
+assert.equal(summary.getAttribute("aria-expanded"), "false")
+setProjects([])
+assert.deepEqual(saved.childrenExpanded, ["p:local", "cold:parent"])
+assert.equal(saved.other, "keep")
+assert.deepEqual(errors, [])
+unmount()
+await window.happyDOM.close()

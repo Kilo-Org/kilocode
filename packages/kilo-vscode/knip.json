@@ -19,6 +19,7 @@
     "test/browser/sidebar-search.tsx",
     "test/browser/swarm-avatar-colors.tsx",
     "test/browser/virtua-prepend.tsx",
+    "test/fixtures/agent-manager-sidebar-render.tsx",
     "test/fixtures/agent-stack-render.tsx",
     "test/fixtures/auth-recovery-render.tsx",
     "test/fixtures/browser-frame-lifecycle.ts",
@@ -44,6 +45,7 @@
     "test/fixtures/revert-banner-render.tsx",
     "test/fixtures/settings-search-focus.tsx",
     "test/fixtures/signed-out-render.tsx",
+    "test/fixtures/swarm-board-status.ts",
     "test/fixtures/terminal-tab-selection.tsx",
     "test/fixtures/worktree-command-project.ts"
   ],
