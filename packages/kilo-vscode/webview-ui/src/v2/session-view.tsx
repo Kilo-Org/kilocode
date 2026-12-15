@@ -48,6 +48,7 @@ import { MessageList } from "./messages"
 import { PermissionDock } from "./permission"
 import { createPermissionPresentation } from "./permission-presentation"
 import { PromptInput, setPromptDraft, type SendTarget } from "./prompt"
+import { QuestionDock } from "./question"
 import { answerQuestion } from "./question-answer"
 import { createRevertQueue, EMPTY_DRAFT, redoTarget, restoredDraft, type ComposerDraft } from "./revert"
 import { sendBinding } from "./send-binding"
@@ -425,6 +426,12 @@ export function SessionView(props: {
     return !!id && (v2.data.session.message.list(id).length > 0 || working.submitting())
   })
 
+  // Answering a dock resumes the existing run without sending a prompt. Bind the open root even for a child's ask.
+  const beforeReply = () => {
+    const id = session()
+    if (id && kiloSettings()["experimental.swarmWorktrees"] === true) return bindSurface(v2.api, id, !!props.manager)
+  }
+
   // Prompts and slash commands share the same session binding and delivery rules.
   const begin = async (mode: SendMode, target?: SendTarget) => {
     // A workspace restore can take a while and the composer stays enabled, so the send is bound to the session and
@@ -677,7 +684,9 @@ export function SessionView(props: {
                     reply={props.readOnly ? undefined : reply()}
                     permission={
                       <Show when={props.readOnly ? undefined : visiblePermission()} keyed>
-                        {(request) => <PermissionDock request={request} onPreview={props.onPreviewEdit} />}
+                        {(request) => (
+                          <PermissionDock request={request} onPreview={props.onPreviewEdit} beforeReply={beforeReply} />
+                        )}
                       </Show>
                     }
                     btw={
@@ -685,8 +694,12 @@ export function SessionView(props: {
                         {(item) => <BtwBanner btw={item()} onDismiss={btw.dismiss} />}
                       </Show>
                     }
-                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state())}
-                    question={() => (props.readOnly ? undefined : forms()[0])}
+                    tail={() => !props.readOnly && (!!visiblePermission() || !!btw.state() || !!forms()[0])}
+                    question={
+                      <Show when={props.readOnly ? undefined : forms()[0]} keyed>
+                        {(form) => <QuestionDock form={form} beforeReply={beforeReply} />}
+                      </Show>
+                    }
                   />
                 </div>
               </ToolChildSessionProvider>

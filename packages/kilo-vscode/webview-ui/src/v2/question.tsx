@@ -10,7 +10,7 @@ import { composerDraft, type Draft, formAnswer, hasCustomOption, usesComposerRep
 import { registerQuestionAnswer } from "./question-answer"
 import { useViewActive } from "./view-active"
 
-export function QuestionDock(props: { form: FormInfo }) {
+export function QuestionDock(props: { form: FormInfo; beforeReply?: () => Promise<void> | undefined }) {
   const v2 = useV2()
   const viewActive = useViewActive()
   const language = useLanguage()
@@ -130,19 +130,19 @@ export function QuestionDock(props: { form: FormInfo }) {
     if (!multi()) select(tab() + 1)
   }
   const focus = () => requestAnimationFrame(() => window.dispatchEvent(new Event("focusPrompt")))
-  const submit = async (next = result()) => {
-    if (sending() || (!confirm() && !answered(next))) return false
-    if (next.errors.length) {
+  const respond = async (next?: ReturnType<typeof result>) => {
+    if (sending() || (next && !confirm() && !answered(next))) return false
+    if (next?.errors.length) {
       v2.report(next.errors.join("\n"))
       return false
     }
     setSending(true)
+    const target = { sessionID: props.form.sessionID, formID: props.form.id }
     try {
-      await v2.data.session.form.reply({
-        sessionID: props.form.sessionID,
-        formID: props.form.id,
-        answer: next.answer,
-      })
+      const binding = props.beforeReply?.()
+      if (binding) await binding
+      if (next) await v2.data.session.form.reply({ ...target, answer: next.answer })
+      else await v2.data.session.form.cancel(target)
       focus()
       return true
     } catch (error) {
@@ -152,15 +152,8 @@ export function QuestionDock(props: { form: FormInfo }) {
       setSending(false)
     }
   }
-  const reject = () => {
-    if (sending()) return
-    setSending(true)
-    void v2.data.session.form
-      .cancel({ sessionID: props.form.sessionID, formID: props.form.id })
-      .then(focus)
-      .catch(v2.report)
-      .finally(() => setSending(false))
-  }
+  const submit = (next = result()) => respond(next)
+  const reject = () => void respond()
   const answerCustom = (text: string) => {
     if (sending() || confirm()) return
     const draft = composerDraft(field(), text, values(), custom())

@@ -39,7 +39,7 @@ const { answerQuestion } = await import("../../webview-ui/src/v2/question-answer
 
 const replies: unknown[] = []
 const errors: unknown[] = []
-function dock(form: FormInfo, reply = async (input: unknown) => void replies.push(input)) {
+function dock(form: FormInfo, reply = async (input: unknown) => void replies.push(input), beforeReply?: () => Promise<void>) {
   const scope = {
     report: (error: unknown) => void errors.push(error),
     directory: "/preview",
@@ -54,7 +54,7 @@ function dock(form: FormInfo, reply = async (input: unknown) => void replies.pus
         <VSCodeProvider>
           <LanguageProvider>
             <V2Scope value={scope}>
-              <QuestionDock form={form} />
+              <QuestionDock form={form} beforeReply={beforeReply} />
             </V2Scope>
           </LanguageProvider>
         </VSCodeProvider>
@@ -100,8 +100,13 @@ const options = [
     id: "frm_single",
     fields: [{ key: "q0", title: "Action", description: "What should happen?", type: "string", options, custom: true }],
   })
-  const view = dock(form)
-  assert.equal(await answerQuestion(form, " Also cover the login page "), true, "the dock takes the typed answer")
+  const binding = Promise.withResolvers<void>()
+  const view = dock(form, undefined, () => binding.promise)
+  const sent = answerQuestion(form, " Also cover the login page ")
+  await Promise.resolve()
+  assert.deepEqual(replies, [], "the question must not resume until the answering view is bound")
+  binding.resolve()
+  assert.equal(await sent, true, "the dock takes the typed answer")
   assert.deepEqual(
     replies,
     [{ sessionID: "ses_1", formID: "frm_single", answer: { q0: "Also cover the login page" } }],

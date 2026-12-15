@@ -41,6 +41,7 @@ const { PermissionDock } = await import("../../webview-ui/src/v2/permission")
 const { BrowserPermission } = await import("../../../kilo-plugin/src/browser/permission")
 
 const replies: unknown[] = []
+const binding = Promise.withResolvers<void>()
 const scope = {
   report: () => undefined,
   directory: "/preview",
@@ -63,7 +64,7 @@ function renderDock(request: PermissionRequest) {
         <VSCodeProvider>
           <LanguageProvider>
             <V2Scope value={scope}>
-              <PermissionDock request={request} />
+              <PermissionDock request={request} beforeReply={() => binding.promise} />
             </V2Scope>
           </LanguageProvider>
         </VSCodeProvider>
@@ -92,6 +93,9 @@ await wait(20)
 assert.deepEqual(grant.buttons(), ["Allow once", "Allow always", "Deny"], "a class grant offers Allow always")
 assert.ok(!grant.host.textContent?.includes("Reason:"), "a request without a reason shows none")
 grant.host.querySelectorAll("button")[1]?.click()
+await Promise.resolve()
+assert.equal(replies.length, 0, "approval must wait for the answering view to be bound")
+binding.resolve()
 await wait(20)
 assert.deepEqual(
   replies,

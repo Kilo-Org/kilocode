@@ -8,7 +8,7 @@ import { documentExists, plansDir, readDocument } from "../src/documents/documen
 import type { ScratchpadMessage } from "../src/shared/agent-documents"
 
 function fixture() {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-scratchpad-")))
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "am-scratchpad-")))
   const home = process.env.XDG_DATA_HOME
   const data = path.join(root, "data")
   process.env.XDG_DATA_HOME = data

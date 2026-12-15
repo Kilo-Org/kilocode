@@ -18,7 +18,11 @@ const board = (input: Partial<SwarmBoard>): SwarmBoard =>
 it("recovers a cold board RPC when the cached worktree becomes active", () => {
   // Isolate the browser Solid runtime and webview context mocks from the other extension tests.
   const fixture = path.join(import.meta.dir, "fixtures/swarm-board-status.ts")
-  const child = Bun.spawnSync([process.execPath, "--conditions=browser", fixture], { stdout: "pipe", stderr: "pipe" })
+  // The fixture only exercises the hook. Don't inject React imports for the unused JSX in SwarmBoard.tsx.
+  const child = Bun.spawnSync([process.execPath, "--conditions=browser", "--jsx-runtime=classic", fixture], {
+    stdout: "pipe",
+    stderr: "pipe",
+  })
   expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
 })
 
