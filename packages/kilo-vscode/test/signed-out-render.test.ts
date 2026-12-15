@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { unlinkSync } from "node:fs"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { rmSync } from "node:fs"
 import path from "node:path"
 import { build } from "esbuild"
 import { createSolidPlugin } from "../script/solid-cache"
@@ -8,14 +8,17 @@ const root = path.resolve(import.meta.dir, "..")
 const webview = path.join(root, "webview-ui")
 
 describe("signed-out UI", () => {
-  test("renders ErrorCard signed-out prompt, DeviceAuthCard 10:00 fallback, and ProfilePanel auto-login", async () => {
+  const file = path.join(root, `.signed-out-render-${crypto.randomUUID()}.mjs`)
+
+  // Keep cold Solid compilation on Windows out of the render test's timeout.
+  beforeAll(async () => {
     const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
     const aliases: Record<string, string> = {
       "solid-js": path.join(solid, "dist/solid.js"),
       "solid-js/web": path.join(solid, "web/dist/web.js"),
       "solid-js/store": path.join(solid, "store/dist/store.js"),
     }
-    const result = await build({
+    await build({
       entryPoints: [path.join(root, "test/fixtures/signed-out-render.tsx")],
       bundle: true,
       conditions: ["browser"],
@@ -36,15 +39,14 @@ describe("signed-out UI", () => {
         createSolidPlugin({ root }),
       ],
       target: "es2022",
-      write: false,
+      outfile: file,
     })
-    const file = path.join(root, `.signed-out-render-${crypto.randomUUID()}.mjs`)
-    await Bun.write(file, result.outputFiles[0]!.contents)
-    try {
-      const child = Bun.spawnSync([process.execPath, file], { cwd: webview, stdout: "pipe", stderr: "pipe" })
-      expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
-    } finally {
-      unlinkSync(file)
-    }
+  }, 60_000)
+
+  afterAll(() => rmSync(file, { force: true }))
+
+  test("renders ErrorCard signed-out prompt, DeviceAuthCard 10:00 fallback, and ProfilePanel auto-login", () => {
+    const child = Bun.spawnSync([process.execPath, file], { cwd: webview, stdout: "pipe", stderr: "pipe" })
+    expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
   })
 })

@@ -19,12 +19,11 @@
     opacity: 1;
   }
 
-  /* While running, the glyph stays solid and the frame dots shimmer around
-     it. The peak is bright enough to read as activity at a glance, while the
-     desynced phases keep the lit glyph recognizable. */
-  &[data-status="running"] circle:not([data-lit]) {
-    animation: agent-avatar-pulse 1.4s ease-in-out infinite both;
-    animation-delay: var(--agent-avatar-delay);
+  /* The same worker appears in several surfaces at once. A ring marks it
+     as running without continuously restyling every dot in every copy. */
+  &[data-status="running"] {
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px currentColor;
   }
 
   /* Eight well-separated hues: the six VS Code chart colors plus teal and pink,
@@ -85,22 +84,5 @@
     flex: 0 0 18px;
     width: 18px;
     height: 18px;
-  }
-}
-
-@keyframes agent-avatar-pulse {
-  0%,
-  100% {
-    opacity: 0.12;
-  }
-  50% {
-    opacity: 0.65;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-component="agent-avatar"][data-status="running"] circle:not([data-lit]) {
-    animation: none;
-    opacity: 0.35;
   }
 }

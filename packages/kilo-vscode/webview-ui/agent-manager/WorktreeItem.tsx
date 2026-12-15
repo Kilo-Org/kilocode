@@ -23,6 +23,9 @@ import { parseBindingTokens } from "../src/utils/keybind-tokens"
 import { PRBadge, reviews } from "./coordination/PRBadge"
 import "./coordination/coordination.css"
 
+// Let pointerleave cancel the card before mounting and positioning it on rows crossed in transit.
+export const WORKTREE_HOVER_DELAY = 180
+
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
 export type WorktreeHealth = "absent-restorable" | "absent-gone" | "unregistered" | "unavailable"
@@ -574,7 +577,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
       <ContextMenu>
         <HoverCard
           class="am-worktree-hover-card"
-          openDelay={0}
+          openDelay={WORKTREE_HOVER_DELAY}
           closeDelay={0}
           placement="right-start"
           gutter={8}

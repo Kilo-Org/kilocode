@@ -41,7 +41,6 @@ export const PRBadge: Component<{
         "am-pr-accent-closed": props.pr.state === "closed",
         "am-pr-accent-pending": pending(),
         "am-pr-accent-open": props.pr.state === "open" && !pending(),
-        "am-pr-badge-pending": pending(),
       }}
       onClick={(event) => {
         event.stopPropagation()

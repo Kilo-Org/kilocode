@@ -216,22 +216,6 @@
   }
 }
 
-.am-coord-cell-spin {
-  animation: am-coord-spin 1.1s linear infinite;
-}
-
-@keyframes am-coord-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .am-coord-cell-spin {
-    animation: none;
-  }
-}
-
 /* Changes requested has no PR badge accent; its cell keeps the orange status color. */
 .am-coord-cell:has([data-status="changes"]) {
   --am-coord-cell: var(--vscode-charts-orange, #fb923c);

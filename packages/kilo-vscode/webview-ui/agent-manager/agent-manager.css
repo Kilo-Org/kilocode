@@ -728,7 +728,6 @@ body.am-project-dragging-active * {
   color: var(--text-base);
   min-width: 0;
   width: 100%;
-  transition: background 200ms ease;
 }
 
 /* Left icon column — shrink-0, vertically centered with first row */
@@ -1571,27 +1570,6 @@ body.am-project-dragging-active * {
 }
 .am-pr-badge-status[data-status="approved"] {
   color: var(--vscode-testing-iconPassed, #34d399);
-}
-
-/* Checks still running — pulse the whole amber badge. */
-.am-pr-badge.am-pr-badge-pending {
-  animation: am-pr-pulse 1.5s ease-in-out infinite;
-}
-@keyframes am-pr-pulse {
-  0%,
-  100% {
-    opacity: 0.9;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .am-pr-badge.am-pr-badge-pending {
-    animation: none;
-    opacity: 0.9;
-  }
 }
 
 .am-worktree-item-active .am-pr-badge {
