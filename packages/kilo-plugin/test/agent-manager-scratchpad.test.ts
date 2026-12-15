@@ -89,3 +89,19 @@ test("indexes skill prefixes and bounds both frontmatter and body summaries", ()
     { name: "long", description: "Epic-specific skill." },
   ])
 })
+
+test.each([
+  ["broken.md", "---\nname: [broken\n---\nBody", "broken", "Epic-specific skill."],
+  ["colon.md", "---\ndescription: Runs checks: fast and safe\n---\nBody", "colon", "Runs checks: fast and safe"],
+  ["empty.md", '---\nname: " "\ndescription: ""\n---', "empty", "Epic-specific skill."],
+  ["folded.md", "---\ndescription: >-\n  Folded: value\n  text\n---\nBody", "folded", "Folded: value text"],
+  ["named.md", "---\nname: Named\n---\n# Heading\nSummary after frontmatter", "Named", "Summary after frontmatter"],
+  ["quoted.md", "---\nname: \"Q: Skill\"\ndescription: 'Quoted: value'\n---\nBody", "Q: Skill", "Quoted: value"],
+  ["summary/SKILL.md", "# Heading\n\nFirst summary line\nSecond line", "summary", "First summary line"],
+])("parses %s skill metadata with fallbacks", (file, content, name, description) => {
+  const skills = path.join(fixture().dir, "skills")
+  const target = path.join(skills, file)
+  fs.mkdirSync(path.dirname(target), { recursive: true })
+  fs.writeFileSync(target, content)
+  expect(Scratchpad.discoverSkills(path.dirname(skills))).toMatchObject([{ name, description }])
+})
