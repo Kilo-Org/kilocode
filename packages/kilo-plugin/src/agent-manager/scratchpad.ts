@@ -1,5 +1,6 @@
 export * as Scratchpad from "./scratchpad"
 
+import { SkillFile } from "@opencode/core/config/plugin/skill-file"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { Session } from "@opencode/schema/session"
@@ -302,45 +303,25 @@ function resolveSkillCandidate(
 function parseSkillFile(file: string, fallbackName: string): EpicSkill | undefined {
   const raw = readPrefix(file, MAX_SKILL_BYTES)?.text
   if (!raw) return undefined
-  const meta = parseFrontmatter(raw)
-  const name = meta.name?.trim() || fallbackName
-  const description = meta.description?.trim() || firstSummaryLine(meta.body) || "Epic-specific skill."
+  const parsed = hasMalformedFrontmatter(raw) ? undefined : SkillFile.parse(path.dirname(file), file, raw)
+  const skill = parsed?._tag === "Parsed" ? parsed.skill : undefined
+  const name = skill?.name.trim() || fallbackName
+  const description = skill?.description?.trim() || firstSummaryLine(skill?.content ?? "") || "Epic-specific skill."
   return { name: shorten(name, 64), description: shorten(description, 200), file }
+}
+
+// Unclosed frontmatter is parsed as data by gray-matter, but scratchpad skills treat it as malformed.
+function hasMalformedFrontmatter(raw: string) {
+  return /^---\r?\n/.test(raw) && !/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.test(raw)
 }
 
 function shorten(value: string, limit: number) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
 }
 
-function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
-  if (!match) return { body: /^---\r?\n/.test(raw) ? "" : raw }
-  let name: string | undefined
-  let description: string | undefined
-  for (const line of match[1]!.split(/\r?\n/)) {
-    const pair = line.match(/^(name|description)\s*:\s*(.+)$/)
-    if (!pair) continue
-    const value = stripQuotes(pair[2]!.trim())
-    if (pair[1] === "name") name = value
-    if (pair[1] === "description") description = value
-  }
-  return { name, description, body: match[2] ?? "" }
-}
-
-function stripQuotes(value: string): string {
-  if (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
-  )
-    return value.slice(1, -1)
-  return value
-}
-
-function firstSummaryLine(body: string): string | undefined {
-  for (const line of body.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith("#")) continue
-    return trimmed
-  }
-  return undefined
+function firstSummaryLine(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith("#"))
 }
