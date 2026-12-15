@@ -23,9 +23,9 @@ Before using Cloud Agents:
 
 ## Cost
 
-Hourly compute billing rolls out across individual accounts in January 2027. Once it reaches your account, you pay an [hourly compute rate](https://kilo.ai/pricing#cloud-compute-pricing) for the time a Kilo-hosted Cloud Agent container is awake. Kilo measures usage in whole seconds, with no minimum usage charge. Teams and Enterprise organizations pay no hourly compute fee.
+Hourly compute billing starts rolling out to individual accounts in January 2027. Once your account is included, you pay an [hourly rate](https://kilo.ai/pricing#cloud-compute-pricing) while a Kilo-hosted Cloud Agent container is awake. Usage is measured by the second, with no minimum charge. Teams and Enterprise organizations do not pay for compute.
 
-Model inference is separate on all plans. Bringing your own provider key covers inference only; it does not waive the compute fee. The $5 balance required to launch a container is not a charge or minimum spend.
+Model inference is charged separately on every plan. If you bring your own provider key, it covers inference only, so you still pay for compute. You need a $5 balance to launch a container, but that is not a charge or a minimum spend.
 
 ### Session cost display
 
