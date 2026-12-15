@@ -428,7 +428,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "Još nema datoteka u bilježnici.",
   "agentManager.documents.keepOpen": "Dvaput kliknite da ostane otvoreno",
   "agentManager.documents.toggle": "Prikaži/sakrij panel dokumenata",
-  "agentManager.preview.toggle": "Prikaži/sakrij pregled slike",
+  "agentManager.preview.toggle": "Prikaži/sakrij pregled",
   "agentManager.documents.tabs": "Otvoreni dokumenti",
   "agentManager.documents.empty": "Otvorite datoteku iz chata ili diff da biste je ovdje pregledali.",
   "agentManager.documents.loading": "Učitavanje dokumenta...",

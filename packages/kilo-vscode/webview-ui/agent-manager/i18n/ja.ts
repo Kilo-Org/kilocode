@@ -429,7 +429,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "メモ帳にはまだファイルがありません。",
   "agentManager.documents.keepOpen": "ダブルクリックで開いたままにする",
   "agentManager.documents.toggle": "ドキュメントパネルを切り替え",
-  "agentManager.preview.toggle": "画像プレビューを切り替え",
+  "agentManager.preview.toggle": "プレビューを切り替え",
   "agentManager.documents.tabs": "開いているドキュメント",
   "agentManager.documents.empty": "チャットまたは diff からファイルを開くと、ここでプレビューできます。",
   "agentManager.documents.loading": "ドキュメントを読み込み中...",

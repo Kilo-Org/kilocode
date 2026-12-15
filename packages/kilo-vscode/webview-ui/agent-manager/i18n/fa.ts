@@ -431,7 +431,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "هنوز فایلی در دفترچه یادداشت نیست.",
   "agentManager.documents.keepOpen": "برای باز نگه داشتن، دوبار کلیک کنید",
   "agentManager.documents.toggle": "نمایش/پنهان کردن پنل اسناد",
-  "agentManager.preview.toggle": "نمایش/پنهان کردن پیش‌نمایش تصویر",
+  "agentManager.preview.toggle": "نمایش/پنهان کردن پیش‌نمایش",
   "agentManager.documents.tabs": "اسناد باز",
   "agentManager.documents.empty": "برای پیش‌نمایش فایل در اینجا، آن را از چت یا diff باز کنید.",
   "agentManager.documents.loading": "در حال بارگذاری سند...",

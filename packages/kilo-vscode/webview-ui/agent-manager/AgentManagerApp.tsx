@@ -184,7 +184,7 @@ import { createSidePanel, sideHostNeeded } from "./side-panel-state"
 import { isMarkdownPath } from "../documents/state"
 import { chunkPaths } from "../src/v2/validate-paths"
 import { SubagentPanel } from "./SubagentPanel"
-import { PreviewPanelHost } from "./PreviewPanel"
+import { PreviewPanelHost, previewIcon } from "./PreviewPanel"
 import { createPreviewState } from "./preview"
 import { attachSubagentEvent, createSubagentController } from "./subagent-tabs"
 import {
@@ -2657,6 +2657,7 @@ const AgentManagerContent: Component = () => {
         onToggleDocuments={documentInspector.toggle}
         previewOpen={() => sidePanel() === SidePanel.Preview}
         previewAvailable={() => !!activePreview.preview()}
+        previewIcon={() => previewIcon(activePreview.preview()?.kind)}
         onTogglePreview={() => activePreview.toggle(sidePanel() === SidePanel.Preview)}
         subagentsAvailable={() => subagentCtl.tabs.tabs().length > 0 || subagentCtl.toolbar.available().length > 0}
         subagentsOpen={() => sidePanel() === SidePanel.Subagents}

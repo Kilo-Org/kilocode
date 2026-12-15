@@ -89,6 +89,34 @@ test("a user message image goes to the preview host", () => {
   expect(document.body.querySelector('[data-component="image-preview"]')).toBeNull()
 })
 
+test("an explicit onOpenImage handler runs before the preview host", () => {
+  const opened: PreviewRequest[] = []
+  const handled: string[] = []
+  const view = mountRich(() => (
+    <PreviewHostProvider
+      value={{
+        openPreview: (preview) => {
+          opened.push(preview)
+          return true
+        },
+      }}
+    >
+      <UserMessageDisplay
+        message={message}
+        onOpenImage={(_uri, name) => {
+          handled.push(name ?? "")
+          return true
+        }}
+      />
+    </PreviewHostProvider>
+  ))
+  mounted.push(view)
+  view.host.querySelector<HTMLElement>('[data-slot="user-message-attachment"]')!.click()
+  expect(handled).toEqual(["photo.png"])
+  expect(opened).toEqual([])
+  expect(document.body.querySelector('[data-component="image-preview"]')).toBeNull()
+})
+
 test("without a preview host, a user message image opens the ImagePreview dialog", async () => {
   const view = mountRich(() => <UserMessageDisplay message={message} />)
   mounted.push(view)

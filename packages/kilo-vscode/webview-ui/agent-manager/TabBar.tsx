@@ -1,6 +1,6 @@
 import { For, Show, type Component, type JSX } from "solid-js"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
-import { Icon } from "@kilocode/kilo-ui/icon"
+import { Icon, type IconProps } from "@kilocode/kilo-ui/icon"
 import { CountUp } from "@kilocode/kilo-ui/count-up"
 import { Tooltip, TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
 import { DropdownMenu } from "@kilocode/kilo-ui/dropdown-menu"
@@ -62,6 +62,7 @@ export interface TabBarProps {
   onToggleDocuments: () => void
   previewAvailable: () => boolean
   previewOpen: () => boolean
+  previewIcon: () => IconProps["name"]
   onTogglePreview: () => void
   subagentsAvailable: () => boolean
   subagentsOpen: () => boolean
@@ -168,7 +169,7 @@ export const TabBar: Component<TabBarProps> = (props) => (
                     <Show when={props.previewAvailable()}>
                       <Tooltip value={props.t("agentManager.preview.toggle")} placement="bottom" openDelay={0}>
                         <IconButton
-                          icon="photo"
+                          icon={props.previewIcon()}
                           class="am-preview-toggle"
                           size="small"
                           variant="ghost"

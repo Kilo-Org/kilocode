@@ -2,6 +2,7 @@ import type { PreviewRequest } from "@kilocode/kilo-ui/preview"
 import { createEffect, createSignal, on, type Accessor } from "solid-js"
 
 export type ActivePreview = PreviewRequest & { session: string }
+export type PreviewKind = ActivePreview["kind"]
 
 interface Options {
   session: Accessor<string | undefined>

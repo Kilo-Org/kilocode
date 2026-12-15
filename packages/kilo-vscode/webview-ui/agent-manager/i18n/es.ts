@@ -434,7 +434,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "Aún no hay archivos en el bloc de notas.",
   "agentManager.documents.keepOpen": "Haga doble clic para mantenerlo abierto",
   "agentManager.documents.toggle": "Mostrar u ocultar el panel de documentos",
-  "agentManager.preview.toggle": "Mostrar u ocultar la vista previa de la imagen",
+  "agentManager.preview.toggle": "Mostrar u ocultar la vista previa",
   "agentManager.documents.tabs": "Documentos abiertos",
   "agentManager.documents.empty": "Abre un archivo desde el chat o el diff para previsualizarlo aquí.",
   "agentManager.documents.loading": "Cargando documento...",

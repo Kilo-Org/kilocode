@@ -421,7 +421,7 @@ export const dict = {
   "agentManager.documents.scratchpadEmpty": "ยังไม่มีไฟล์ในสมุดบันทึก",
   "agentManager.documents.keepOpen": "ดับเบิลคลิกเพื่อเปิดค้างไว้",
   "agentManager.documents.toggle": "สลับแผงเอกสาร",
-  "agentManager.preview.toggle": "สลับตัวอย่างรูปภาพ",
+  "agentManager.preview.toggle": "สลับตัวอย่าง",
   "agentManager.documents.tabs": "เอกสารที่เปิดอยู่",
   "agentManager.documents.empty": "เปิดไฟล์จากแชทหรือ diff เพื่อดูตัวอย่างที่นี่",
   "agentManager.documents.loading": "กำลังโหลดเอกสาร...",

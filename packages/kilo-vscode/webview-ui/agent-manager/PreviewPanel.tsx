@@ -1,14 +1,22 @@
 import { ImagePreviewContent } from "@kilocode/kilo-ui/image-preview"
-import { Icon } from "@kilocode/kilo-ui/icon"
+import { Icon, type IconProps } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Match, Show, Switch, type Accessor, type Component } from "solid-js"
 import { useLanguage } from "../src/context/language"
-import type { ActivePreview, PreviewState } from "./preview"
+import type { ActivePreview, PreviewKind, PreviewState } from "./preview"
 
 interface Props {
   preview: Accessor<ActivePreview | undefined>
   visible: Accessor<boolean>
   onClose: () => void
+}
+
+const icons: Record<PreviewKind, IconProps["name"]> = {
+  image: "photo",
+}
+
+export function previewIcon(kind: PreviewKind | undefined): IconProps["name"] {
+  return kind ? icons[kind] : "photo"
 }
 
 function PreviewContent(props: { preview: ActivePreview }) {
@@ -33,7 +41,7 @@ export const PreviewPanel: Component<Props> = (props) => {
     <section
       class="am-preview-panel"
       classList={{ "am-preview-panel-visible": props.visible() }}
-      aria-label={props.preview()?.title ?? t("ui.imagePreview.alt")}
+      aria-label={props.preview()?.title}
       aria-hidden={!props.visible()}
       inert={!props.visible()}
     >
@@ -42,7 +50,7 @@ export const PreviewPanel: Component<Props> = (props) => {
           <>
             <header class="am-preview-header">
               <div class="am-preview-heading">
-                <Icon name="photo" size="small" />
+                <Icon name={previewIcon(preview().kind)} size="small" />
                 <span class="am-preview-title">{preview().title}</span>
               </div>
               <IconButton
