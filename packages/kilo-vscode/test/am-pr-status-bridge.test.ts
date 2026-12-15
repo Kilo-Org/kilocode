@@ -1639,6 +1639,69 @@ describe("PRStatusPoller batched full sync", () => {
 
   afterAll(() => git.mockRestore())
 
+  it("verifies two workers in one batch and sends the same results to the project sidebar", async () => {
+    const { bridge, sent, worktrees } = harness({ projectId: "secondary" })
+    Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })
+    worktrees.push({ id: "wt2", path: process.cwd(), branch: "ui", ownerSessionId: "ses_ui" })
+    worktrees.push({ id: "wt3", path: process.cwd(), branch: "unrelated" })
+    const calls: string[][] = []
+    const route = ghRouter([], batchNode)
+    execute.mockImplementation(async (args: string[]) => {
+      if (args[0] === "repo" || args[1]?.startsWith("repos/")) return route(args)
+      calls.push(args)
+      const merged = { ...batchNode, state: "MERGED", reviewThreads: { totalCount: 0, nodes: [] } }
+      const contexts = { totalCount: 1, nodes: [{ context: "build", state: "PENDING" }] }
+      const pending = {
+        ...batchNode,
+        number: 8,
+        headRefName: "ui",
+        reviewDecision: "APPROVED",
+        reviewThreads: { totalCount: 2, nodes: [{ isResolved: true }, { isResolved: false }] },
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+      }
+      const repository = { b0: { nodes: [merged] }, b1: { nodes: [pending] } }
+      return { stdout: JSON.stringify({ data: { repository } }), stderr: "" }
+    })
+    const fresh = await bridge.poller.refreshPRs(["wt1", "wt2", "wt2"])
+    expect(calls).toHaveLength(1)
+    expect(graphQuery(calls[0]!)).toContain("reviewThreads")
+    expect(graphQuery(calls[0]!)).not.toMatch(/unrelated|associatedPullRequests|timelineItems/)
+    expect(fresh.get("wt1")?.state).toBe("merged")
+    expect(fresh.get("wt2")).toMatchObject({
+      state: "open",
+      review: "approved",
+      checks: { status: "pending" },
+      unresolvedThreads: 1,
+    })
+    expect(fresh).toEqual(bridge.snapshot())
+    expect(sent).toEqual(
+      ["wt1", "wt2"].map((id) => ({
+        type: "agentManager.prStatus", projectId: "secondary", worktreeId: id, pr: fresh.get(id)!,
+      })),
+    )
+  })
+
+  it("keeps the previous badge but never returns it as fresh after a failed batch or branch switch", async () => {
+    const { bridge, worktrees, onStatus, sent } = harness()
+    const wt = worktrees[0]!
+    wt.path = process.cwd()
+    onStatus(wt.id, pr)
+    const route = ghRouter([], { ...batchNode, state: "MERGED" })
+    execute.mockImplementation(async (args: string[]) => {
+      if (graphQuery(args)) throw new Error("rate limited")
+      return route(args)
+    })
+    expect((await bridge.poller.refreshPRs([wt.id])).size).toBe(0)
+    expect(bridge.snapshot().get(wt.id)).toEqual(pr)
+    execute.mockImplementation(async (args: string[]) => {
+      wt.branch = "replacement"
+      return route(args)
+    })
+    expect((await bridge.poller.refreshPRs([wt.id])).size).toBe(0)
+    expect(bridge.snapshot().has(wt.id)).toBe(false)
+    expect(sent).toHaveLength(1)
+  })
+
   it("does not give a stacked worker its base PR in a full sync or an individual refresh", async () => {
     const { bridge, worktrees } = harness()
     Object.assign(worktrees[0], { path: process.cwd(), ownerSessionId: "ses_api" })

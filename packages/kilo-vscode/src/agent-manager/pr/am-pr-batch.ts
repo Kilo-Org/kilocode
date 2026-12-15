@@ -19,6 +19,7 @@ export interface BatchNode {
   state?: string
   headRefOid?: string
   isCrossRepository?: boolean
+  reviewThreads?: { totalCount: number; nodes: { isResolved: boolean }[] }
   [key: string]: unknown
 }
 
@@ -33,8 +34,8 @@ const FIELDS =
 const RICH = `${FIELDS} mergeable mergeStateStatus autoMergeRequest { mergeMethod } reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login avatarUrl } ... on Team { name } } } } reviews(first: 100) { nodes { author { login avatarUrl } state } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } }`
 
 /** Build one GraphQL document for a chunk of worktrees. */
-export function query(items: BatchItem[], rich: boolean): string {
-  const fields = rich ? RICH : FIELDS
+export function query(items: BatchItem[], rich: boolean, summary = false): string {
+  const fields = summary ? `${RICH} reviewThreads(first: 100) { totalCount nodes { isResolved } }` : rich ? RICH : FIELDS
   const aliases: string[] = []
   items.forEach((item, index) => {
     if (item.branch && item.branch !== "HEAD") {
@@ -178,6 +179,7 @@ function selection(value: unknown): unknown[] | undefined {
 function flatten(node: BatchNode): unknown[] | undefined {
   const commits = selection(node.commits)
   const first = commits?.at(0) as { commit?: { statusCheckRollup?: { contexts?: unknown } } } | undefined
+  if (first?.commit?.statusCheckRollup === null) return []
   const contexts = selection(first?.commit?.statusCheckRollup?.contexts)
   if (!contexts) return undefined
   return contexts.map((item) => {

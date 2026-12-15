@@ -18,6 +18,8 @@ import { parsePRResult } from "./am-pr-utils"
 
 /** Everything the seed needs from the poller, as plain callbacks. */
 export interface SeedHost {
+  /** One-shot verification includes thread counts and never fans out to per-PR requests. */
+  summary?: boolean
   branch(wt: Worktree): Promise<string | undefined>
   /** Run a read-only git command and return stdout. Rejects on failure. */
   git(args: string[], cwd: string): Promise<string>
@@ -103,7 +105,7 @@ async function chunk(
   host: SeedHost,
   seeds: Seeds,
 ): Promise<void> {
-  const doc = query(items, host.rich())
+  const doc = query(items, host.rich(), host.summary)
   if (!doc) return
   const args = ["api", "graphql", "-f", `query=${doc}`, "-F", `owner=${repo.owner}`, "-F", `repo=${repo.name}`]
   try {
@@ -121,10 +123,10 @@ async function chunk(
     // on a command that already proved it does not answer. Named as a timeout so the log says which
     // failure this was — the per-worktree fallback below is what records it against a worktree.
     if (isTimeout(err)) {
-      host.log("Batched PR lookup timed out, falling back to per-worktree lookups:", msg)
+      host.log("Batched PR lookup timed out:", msg)
       return
     }
-    if (host.rich() && unknown(msg)) {
+    if (!host.summary && host.rich() && unknown(msg)) {
       host.degrade()
       await chunk(items, repo, host, seeds)
       return
@@ -138,7 +140,13 @@ async function resolve(item: Item, result: BatchResult | undefined, host: SeedHo
   // Like gh, a default-branch worktree must not show its latest merged PR.
   const node = pick(result.nodes, item.head, item.branch !== result.home)
   if (node) {
-    seeds.set(item.id, parsePRResult(JSON.stringify(reshape(node))))
+    const pr = parsePRResult(JSON.stringify(reshape(node)))
+    const threads = node.reviewThreads
+    // An incomplete page can't establish that all review threads are resolved.
+    if (pr && threads && threads.nodes.length === threads.totalCount) {
+      pr.unresolvedThreads = threads.nodes.filter((thread) => !thread.isResolved).length
+    }
+    seeds.set(item.id, pr)
     return
   }
   // Ambiguous candidates stay unresolved so the legacy per-worktree path decides.

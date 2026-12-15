@@ -67,6 +67,7 @@ function ref(providerID: string, id: string, variant?: string) {
 
 function answer(input: ManagerInput): KiloAgentManagerRpc.Result {
   if (input.operation === "overview") return { operation: "overview", overview: { sections: [], ungrouped: [] } }
+  if (input.operation === "refresh") return { operation: "refresh", branches: {} }
   if (input.operation === "prompt") return { operation: "prompt", sessionID: input.targetSessionID, delivered: true }
   if (input.operation === "stop") return { operation: "stop", sessionID: input.targetSessionID, stopped: true }
   if (input.operation === "move")
@@ -177,6 +178,7 @@ describe("agent_manager tool", () => {
     expect(JSON.stringify(definition(tool).inputSchema)).not.toMatch(/release"|reopen|new PRs/)
     const input = tool.input["~standard"]
     expect((await input.validate({ mode: "worktree", tasks: [{ prompt: "Fix" }] })).issues).toBeUndefined()
+    expect((await input.validate({ action: "refresh" })).issues).toBeUndefined()
     expect((await input.validate({ action: "release", sessionID: "ses_worker" })).issues).toBeDefined()
   })
 
@@ -199,7 +201,7 @@ describe("agent_manager tool", () => {
     expect(schema.allOf).toBeUndefined()
     const action = schema.properties?.action
     expect(action?.anyOf?.[0]).toEqual(
-      expect.objectContaining({ enum: ["list", "prompt", "stop", "move", "answer", "release", "reopen"] }),
+      expect.objectContaining({ enum: ["list", "prompt", "stop", "move", "answer", "refresh", "release", "reopen"] }),
     )
     expect(action?.description).toContain("Use list first")
     expect(action?.description).toContain("Never edit")
@@ -502,6 +504,16 @@ describe("agent_manager tool", () => {
     })
     expect(subject.requests[0]).toMatchObject({ replyTo: "amr_request" })
     expect(result.output).toContain("does not wait for completion")
+  })
+
+  test("refresh uses the caller's scope and returns only host-verified branch results", async () => {
+    const branches = { api: { number: 7, state: "open", checks: "pending" }, ui: "unavailable" } as const
+    const subject = makeRuntime({ onRequest: () => ({ operation: "refresh", branches }) })
+    const input = Schema.decodeUnknownSync(Params)({ action: "refresh", sessionID: "ses_other", state: "merged" })
+    const result = await Effect.runPromise(subject.agentManager.execute(input, ctx))
+    expect(subject.permissions[0]?.resources).toEqual(["refresh"])
+    expect(subject.requests).toEqual([{ operation: "refresh", sessionID: ctx.sessionID, swarm: true }])
+    expect(result.output).toBe(JSON.stringify(branches))
   })
 
   test("stops, moves, and answers with their mutation patterns", async () => {
