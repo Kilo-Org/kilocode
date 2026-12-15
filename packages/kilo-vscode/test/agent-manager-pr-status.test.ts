@@ -1,10 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import type { PRStatus } from "../webview-ui/src/types/messages/agent-manager"
+import { dict } from "../webview-ui/agent-manager/i18n/en"
 import {
   partitionPRs,
-  prBadgeIndicator,
-  prCell,
-  prChecksRunning,
   prDisplay,
   prMeta,
   prTitle,
@@ -15,19 +13,18 @@ import {
 type ReviewKey = "none" | "pending" | "approved" | "changes_requested"
 type CheckKey = PRStatus["checks"]["status"]
 
-const reviewKeys: ReviewKey[] = ["none", "pending", "approved", "changes_requested"]
-const checkKeys: CheckKey[] = ["none", "pending", "success", "failure"]
+const reviews: ReviewKey[] = ["none", "pending", "approved", "changes_requested"]
+const checks: CheckKey[] = ["none", "pending", "success", "failure"]
+const t = (key: string) => (dict as Record<string, string>)[key] ?? key
 
-const reviewValue = (review: ReviewKey): PRStatus["review"] => (review === "none" ? null : review)
-
-function pr(state: PRStatus["state"], review: PRStatus["review"], check: CheckKey): PRStatus {
+function pr(state: PRStatus["state"], review: PRStatus["review"], checks: CheckKey): PRStatus {
   return {
     number: 42,
     title: "Fix the rail",
     url: "https://github.com/acme/app/pull/42",
     state,
     review,
-    checks: { status: check, total: 0, passed: 0, failed: 0, pending: 0, checks: [] },
+    checks: { status: checks, total: 0, passed: 0, failed: 0, pending: 0, checks: [] },
     reviewers: [],
     additions: 1,
     deletions: 2,
@@ -35,7 +32,7 @@ function pr(state: PRStatus["state"], review: PRStatus["review"], check: CheckKe
   }
 }
 
-const activeIndicators: Record<ReviewKey, Record<CheckKey, PRBadgeIndicator>> = {
+const indicators: Record<ReviewKey, Record<CheckKey, PRBadgeIndicator>> = {
   none: { none: "none", pending: "none", success: "none", failure: "failure" },
   pending: { none: "none", pending: "none", success: "none", failure: "failure" },
   approved: { none: "approved", pending: "approved", success: "approved", failure: "failure" },
@@ -49,54 +46,32 @@ const openCells: Record<ReviewKey, Record<CheckKey, PRCell>> = {
   changes_requested: { none: "changes", pending: "changes", success: "changes", failure: "failing" },
 }
 
-describe("PR status display", () => {
-  it("keeps an approved PR with pending checks approved in the rail while the badge marks checks running", () => {
-    const status = pr("open", "approved", "pending")
-    expect(prCell(status)).toBe("approved")
-    expect(prBadgeIndicator(status)).toBe("approved")
-    expect(prChecksRunning(status)).toBe(true)
-    expect(prDisplay(status)).toEqual({ cell: "approved", indicator: "approved", running: true })
+describe("PR display", () => {
+  it("keeps approved PRs approved with pending checks while marking checks running", () => {
+    expect(prDisplay(pr("open", "approved", "pending"))).toEqual({
+      cell: "approved",
+      indicator: "approved",
+      running: true,
+    })
   })
 
-  it("derives every open PR combination with failure priority over review feedback", () => {
-    for (const review of reviewKeys) {
-      for (const check of checkKeys) {
-        const status = pr("open", reviewValue(review), check)
-        const expected = {
+  it("derives every open, draft and terminal combination", () => {
+    for (const review of reviews) {
+      for (const check of checks) {
+        const decision = review === "none" ? null : review
+        const running = check === "pending"
+        expect(prDisplay(pr("open", decision, check))).toEqual({
           cell: openCells[review][check],
-          indicator: activeIndicators[review][check],
-          running: check === "pending",
-        }
-        expect(prDisplay(status)).toEqual(expected)
-        expect(prCell(status)).toBe(expected.cell)
-        expect(prBadgeIndicator(status)).toBe(expected.indicator)
-        expect(prChecksRunning(status)).toBe(expected.running)
-      }
-    }
-  })
-
-  it("keeps draft PRs in the draft cell without running checks", () => {
-    for (const review of reviewKeys) {
-      for (const check of checkKeys) {
-        const status = pr("draft", reviewValue(review), check)
-        const expected = { cell: "draft" as const, indicator: activeIndicators[review][check], running: false }
-        expect(prDisplay(status)).toEqual(expected)
-        expect(prCell(status)).toBe(expected.cell)
-        expect(prBadgeIndicator(status)).toBe(expected.indicator)
-        expect(prChecksRunning(status)).toBe(false)
-      }
-    }
-  })
-
-  it("keeps merged and closed PRs terminal for every review and check state", () => {
-    for (const state of ["merged", "closed"] as const) {
-      for (const review of reviewKeys) {
-        for (const check of checkKeys) {
-          const status = pr(state, reviewValue(review), check)
-          expect(prDisplay(status)).toEqual({ cell: state, indicator: "none", running: false })
-          expect(prCell(status)).toBe(state)
-          expect(prBadgeIndicator(status)).toBe("none")
-          expect(prChecksRunning(status)).toBe(false)
+          indicator: indicators[review][check],
+          running,
+        })
+        expect(prDisplay(pr("draft", decision, check))).toEqual({
+          cell: "draft",
+          indicator: indicators[review][check],
+          running: false,
+        })
+        for (const state of ["merged", "closed"] as const) {
+          expect(prDisplay(pr(state, decision, check))).toEqual({ cell: state, indicator: "none", running: false })
         }
       }
     }
@@ -104,60 +79,51 @@ describe("PR status display", () => {
 
   it("shows an empty rail cell when there is no PR", () => {
     expect(prDisplay(undefined)).toEqual({ cell: "none", indicator: "none", running: false })
-    expect(prCell(undefined)).toBe("none")
   })
 })
 
-const labels: Record<string, string> = {
-  "agentManager.pr.summary.approved": "Approved",
-  "agentManager.pr.summary.changesRequested": "Changes requested",
-  "agentManager.pr.summary.reviewPending": "Pending review",
-  "agentManager.pr.checks.status.pending": "Running",
-  "agentManager.pr.checks.status.success": "Passed",
-  "agentManager.pr.checks.status.failure": "Failed",
-  "agentManager.coordination.noPR": "No pull request yet",
-}
-
-const t = (key: string) => labels[key] ?? key
-
 describe("PR formatting", () => {
-  it("formats badge titles and rail details from the same fields without changing copy", () => {
-    const approved = pr("open", "approved", "pending")
-    expect(prTitle(approved, t)).toBe("#42 · open · Fix the rail · Approved · Running")
-    expect(prMeta(approved, t)).toBe("#42 · Approved · Running")
-
-    const merged = pr("merged", "approved", "failure")
-    expect(prTitle(merged, t)).toBe("#42 · merged · Fix the rail · Approved · Failed")
-    expect(prMeta(merged, t)).toBe("#42 · merged")
-
-    const draft = pr("draft", "changes_requested", "failure")
-    expect(prTitle(draft, t)).toBe("#42 · draft · Fix the rail · Changes requested · Failed")
-    expect(prMeta(draft, t)).toBe("#42 · draft · Changes requested · Failed")
-
-    const clean = pr("open", null, "success")
-    expect(prTitle(clean, t)).toBe("#42 · open · Fix the rail · Passed")
-    expect(prMeta(clean, t)).toBe("#42")
-
+  it("formats badge titles and rail details with the English copy", () => {
+    const cases: Array<[PRStatus, string, string]> = [
+      [pr("open", "approved", "pending"), "#42 · open · Fix the rail · Approved · Running", "#42 · Approved · Running"],
+      [pr("merged", "approved", "failure"), "#42 · merged · Fix the rail · Approved · Failed", "#42 · merged"],
+      [
+        pr("draft", "changes_requested", "failure"),
+        "#42 · draft · Fix the rail · Changes requested · Failed",
+        "#42 · draft · Changes requested · Failed",
+      ],
+      [pr("open", null, "success"), "#42 · open · Fix the rail · Passed", "#42"],
+      [pr("open", "pending", "none"), "#42 · open · Fix the rail · Review pending", "#42 · Review pending"],
+      [
+        pr("closed", "changes_requested", "failure"),
+        "#42 · closed · Fix the rail · Changes requested · Failed",
+        "#42 · closed",
+      ],
+    ]
+    for (const [status, title, meta] of cases) {
+      expect(prTitle(status, t)).toBe(title)
+      expect(prMeta(status, t)).toBe(meta)
+    }
     expect(prMeta(undefined, t)).toBe("No pull request yet")
   })
 })
 
 describe("PR row partition", () => {
-  it("splits live and merged rows, sorting merged rows only with a comparator", () => {
+  it("sorts only merged rows by the comparator without mutating the input", () => {
     const merged = pr("merged", null, "success")
     const rows = [
-      { id: "none", pr: undefined, createdAt: "2026-01-01T00:00:00Z" },
       { id: "newer", pr: merged, createdAt: "2026-01-04T00:00:00Z" },
       { id: "open", pr: pr("open", null, "success"), createdAt: "2026-01-02T00:00:00Z" },
       { id: "older", pr: merged, createdAt: "2026-01-03T00:00:00Z" },
+      { id: "none", pr: undefined, createdAt: "2026-01-01T00:00:00Z" },
     ]
-
+    const ids = (items: typeof rows) => items.map((row) => row.id)
     const grouped = partitionPRs(rows)
-    expect(grouped.live.map((row) => row.id)).toEqual(["none", "open"])
-    expect(grouped.merged.map((row) => row.id)).toEqual(["newer", "older"])
-
+    expect(ids(grouped.live)).toEqual(["open", "none"])
+    expect(ids(grouped.merged)).toEqual(["newer", "older"])
     const sorted = partitionPRs(rows, (a, b) => a.createdAt.localeCompare(b.createdAt))
-    expect(sorted.live.map((row) => row.id)).toEqual(["none", "open"])
-    expect(sorted.merged.map((row) => row.id)).toEqual(["older", "newer"])
+    expect(ids(sorted.live)).toEqual(["open", "none"])
+    expect(ids(sorted.merged)).toEqual(["older", "newer"])
+    expect(ids(rows)).toEqual(["newer", "open", "older", "none"])
   })
 })

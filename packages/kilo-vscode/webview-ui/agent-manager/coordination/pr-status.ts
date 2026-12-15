@@ -5,12 +5,6 @@ export type PRBadgeIndicator = "failure" | "changes" | "approved" | "none"
 
 export type PRCell = "none" | "merged" | "closed" | "draft" | "failing" | "changes" | "running" | "approved" | "open"
 
-export interface PRDisplay {
-  cell: PRCell
-  indicator: PRBadgeIndicator
-  running: boolean
-}
-
 export const reviews = {
   approved: "agentManager.pr.summary.approved",
   changes_requested: "agentManager.pr.summary.changesRequested",
@@ -18,7 +12,9 @@ export const reviews = {
 }
 
 /** One derivation for the rail cell, badge indicator and running-checks pulse. */
-export function prDisplay(pr: PRStatus | undefined): PRDisplay {
+export function prDisplay(
+  pr: PRStatus | undefined,
+): { cell: PRCell; indicator: PRBadgeIndicator; running: boolean } {
   if (!pr) return { cell: "none", indicator: "none", running: false }
   const running = pr.state === "open" && pr.checks.status === "pending"
   const indicator = indicatorFor(pr)
@@ -44,53 +40,29 @@ function cellFor(pr: PRStatus, indicator: PRBadgeIndicator, running: boolean): P
   return "open"
 }
 
-/** Running checks pulse the open badge. Draft and terminal PRs keep their lifecycle color. */
-export function prChecksRunning(pr: PRStatus): boolean {
-  return prDisplay(pr).running
-}
-
-/** A check failure takes priority over review feedback. Terminal PRs need no action. */
-export function prBadgeIndicator(pr: PRStatus): PRBadgeIndicator {
-  return prDisplay(pr).indicator
-}
-
-/** One state per child PR for the card's PR rail, derived with the badge indicator. */
-export function prCell(pr: PRStatus | undefined): PRCell {
-  return prDisplay(pr).cell
-}
-
 type Translate = (key: string) => string
+type Part = string | false | null | undefined
 
-function prFields(pr: PRStatus, t: Translate) {
-  return {
-    number: `#${pr.number}`,
-    state: pr.state,
-    title: pr.title,
-    review: pr.review ? t(reviews[pr.review]) : undefined,
-    checks: pr.checks.status === "none" ? undefined : t(`agentManager.pr.checks.status.${pr.checks.status}`),
-  }
-}
-
-function joinPR(parts: Array<string | false | null | undefined>): string {
-  return parts.filter(Boolean).join(" · ")
-}
+const prNumber = (pr: PRStatus) => `#${pr.number}`
+const joinPR = (parts: Part[]) => parts.filter(Boolean).join(" · ")
+const reviewLabel = (pr: PRStatus, t: Translate) => (pr.review ? t(reviews[pr.review]) : undefined)
+const checkLabel = (pr: PRStatus, t: Translate) =>
+  pr.checks.status === "none" ? undefined : t(`agentManager.pr.checks.status.${pr.checks.status}`)
 
 /** Number, state, title, review and checks in one line for tooltips and accessible names. */
 export function prTitle(pr: PRStatus, t: Translate): string {
-  const fields = prFields(pr, t)
-  return joinPR([fields.number, fields.state, fields.title, fields.review, fields.checks])
+  return joinPR([prNumber(pr), pr.state, pr.title, reviewLabel(pr, t), checkLabel(pr, t)])
 }
 
 /** The number and what the PR waits on. Open state and passing checks are implied, so only exceptions are named. */
 export function prMeta(pr: PRStatus | undefined, t: Translate): string {
   if (!pr) return t("agentManager.coordination.noPR")
-  const fields = prFields(pr, t)
-  if (pr.state === "merged" || pr.state === "closed") return joinPR([fields.number, fields.state])
+  if (pr.state === "merged" || pr.state === "closed") return joinPR([prNumber(pr), pr.state])
   return joinPR([
-    fields.number,
-    pr.state === "draft" && fields.state,
-    fields.review,
-    (pr.checks.status === "pending" || pr.checks.status === "failure") && fields.checks,
+    prNumber(pr),
+    pr.state === "draft" && pr.state,
+    reviewLabel(pr, t),
+    (pr.checks.status === "pending" || pr.checks.status === "failure") && checkLabel(pr, t),
   ])
 }
 

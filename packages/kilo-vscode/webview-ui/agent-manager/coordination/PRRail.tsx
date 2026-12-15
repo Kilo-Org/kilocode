@@ -18,7 +18,7 @@ import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
 import type { SidebarChild } from "./ChildRows"
 import { prTitle } from "./PRBadge"
-import { partitionPRs, prCell, prMeta, type PRCell } from "./pr-status"
+import { partitionPRs, prDisplay, prMeta, type PRCell } from "./pr-status"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -175,7 +175,7 @@ export const PRRailDetails: Component<Actions & { rows: SidebarChild[] }> = (pro
               disabled={!row().pr && !row().sessionId}
               onClick={() => open(props, row())}
             >
-              <Square status={prCell(row().pr)} />
+              <Square status={prDisplay(row().pr).cell} />
               <span class="am-coord-pr-name">{row().title}</span>
               <span class="am-coord-pr-meta">{prMeta(row().pr, props.t)}</span>
             </button>
@@ -205,7 +205,7 @@ function Square(props: { status: PRCell }) {
 }
 
 const Cell: Component<Actions & { row: SidebarChild }> = (props) => {
-  const status = () => prCell(props.row.pr)
+  const status = () => prDisplay(props.row.pr).cell
   const label = () => {
     const pr = props.row.pr
     return `${props.row.title} · ${pr ? prTitle(pr, props.t) : props.t("agentManager.coordination.noPR")}`

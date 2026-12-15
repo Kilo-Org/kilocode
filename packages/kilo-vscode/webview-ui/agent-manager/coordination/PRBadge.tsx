@@ -6,7 +6,6 @@ import { useLanguage } from "../../src/context/language"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
 import { prDisplay, prTitle, reviews } from "./pr-status"
 
-export { prBadgeIndicator, prChecksRunning, type PRBadgeIndicator } from "./pr-status"
 export { prTitle, reviews }
 
 const icons = { failure: "circle-x-outline", changes: "warning", approved: "circle-check" } as const
