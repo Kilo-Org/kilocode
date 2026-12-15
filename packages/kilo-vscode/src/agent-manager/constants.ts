@@ -1,5 +1,6 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { agentManagerStateReady } from "./project/migration-hold"
 
 // TODO: Remove the legacy .kilocode -> .kilo migration helpers below after the
 // GA release cleanup tracked in https://github.com/Kilo-Org/kilocode/issues/6986.
@@ -53,6 +54,7 @@ export interface MigrationResult {
  * Idempotent: safe to call on every startup.
  */
 export async function migrateAgentManagerData(root: string, log: (msg: string) => void): Promise<MigrationResult> {
+  await agentManagerStateReady()
   const legacy = path.join(root, LEGACY_DIR)
   const target = path.join(root, KILO_DIR)
 

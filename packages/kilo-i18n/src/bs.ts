@@ -353,4 +353,6 @@ export const dict = {
   "tui.migration.error.lost": "Nije moguće doći do Kilo servera. Pokušajte ponovo.",
   "tui.migration.hint": "↑↓ odaberi · enter potvrdi · esc nazad · ctrl+c izlaz",
   "tui.migration.hint.continue": "enter nastavi · ctrl+c izlaz",
+  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  "vscode.migration.panel": "Završite prebacivanje na Kilo v2 u Kilo bočnoj traci.",
 }

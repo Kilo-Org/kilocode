@@ -1,0 +1,28 @@
+/* The sidebar while the machine still has to move to Kilo v2 (v2/migration.tsx). */
+.kilo-migration {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 12px;
+  font-size: var(--kilo-font-size-12);
+  line-height: 1.45;
+  color: var(--vscode-foreground);
+}
+
+.kilo-migration p {
+  margin: 0;
+}
+
+.kilo-migration-title {
+  margin: 0;
+  font-size: var(--kilo-font-size-13, 13px);
+  font-weight: 650;
+}
+
+.kilo-migration-warning {
+  color: var(--vscode-editorWarning-foreground, var(--vscode-foreground));
+}
+
+.kilo-migration-error {
+  color: var(--vscode-errorForeground, var(--vscode-foreground));
+}

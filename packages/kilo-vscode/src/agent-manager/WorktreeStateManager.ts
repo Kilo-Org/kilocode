@@ -103,6 +103,7 @@ import {
   migrateAgentManagerData,
   type MigrationResult,
 } from "./constants"
+import { agentManagerStateReady } from "./project/migration-hold"
 
 const STATE_VERSION = 1
 const CLOSED_LIMIT = 1_000
@@ -892,7 +893,10 @@ export class WorktreeStateManager {
 
     this.dirty = true
     this.failed = false
-    while (this.dirty && !this.failed) {
+    // Marked dirty first, so a flush during the hold waits for this save. Saves held together resume together: the
+    // first one writes, and the others wait for that write instead of returning before it lands.
+    await agentManagerStateReady()
+    while ((this.dirty || this.saving) && !this.failed) {
       await (this.saving ?? this.startSave())
     }
   }

@@ -46,6 +46,7 @@ import { managedSessions } from "./managed-sessions"
 import { promptKeybindings, promptSelection, watchPromptContext } from "./prompt-keybindings"
 import { readDisplaySettings } from "./display-settings"
 import { workStyleHost } from "./work-style-host"
+import type { MigrationWatch } from "./migration-watch"
 import { persistWorkspaceOrganization } from "./workspace-organization"
 import { SANDBOX_DEFAULT_KEY, SandboxPreference } from "./services/sandbox-preference"
 import { createSpeechToTextHost, type SpeechAuthSubscribe } from "./speech-to-text/host"
@@ -87,6 +88,8 @@ export type ChatWorktree = {
 export function chat(input: {
   context: ExtensionContext
   server: Manager
+  /** The move to Kilo v2: the sidebar shows it instead of the app until the server serves everything. */
+  migration?: MigrationWatch
   directory: string
   trackCostSession: (sessionID: string) => void
   diff: ToolDiff
@@ -227,6 +230,8 @@ function readInitialState(context: ExtensionContext): { KILO_INITIAL_STATE?: Kil
 export function wire(input: {
   context: ExtensionContext
   server: Manager
+  /** The move to Kilo v2, for the views that show it instead of their content while it is pending. */
+  migration?: MigrationWatch
   directory: string
   webview: Webview
   view: View
@@ -506,6 +511,12 @@ export function wire(input: {
     }
   }
   const handleServerStatus = (message: ToHost): boolean => {
+    if (message.type === "requestMigrationState") {
+      // Opening the sidebar starts the server as its first request always did, and the watch follows it.
+      input.migration?.start()
+      post({ type: "migrationState", snapshot: input.migration?.snapshot() ?? { phase: "open" } })
+      return true
+    }
     if (message.type !== "requestServerStatus") return false
     const current = input.server.status?.()
     if (current === "ready" || current === "failed") post({ type: "serverStatus", status: current })
@@ -579,6 +590,7 @@ export function wire(input: {
     return false
   }
 
+  const stopMigration = input.migration?.onChange((snapshot) => post({ type: "migrationState", snapshot }))
   const subscription = webview.onDidReceiveMessage((message: ToHost) => {
     input.onMessage?.()
     if (isWorkStyleMessage(message)) {
@@ -639,6 +651,8 @@ export function wire(input: {
     settings: readKiloSettings(),
     globals: {
       KILO_SERVER_READY: input.server.ready?.() ?? true,
+      // A view without the watch (an editor panel) mounts at once; the sidebar waits for the first answer.
+      KILO_MIGRATION_OPEN: !input.migration || input.migration.snapshot().phase === "open",
       ...readInitialState(input.context),
       ...input.globals,
     },
@@ -650,6 +664,7 @@ export function wire(input: {
     post,
     dispose() {
       stopServerStatus?.()
+      stopMigration?.()
       managed?.dispose()
       link.dispose()
       speech.dispose()

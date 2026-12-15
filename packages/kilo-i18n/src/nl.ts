@@ -354,4 +354,6 @@ export const dict = {
   "tui.migration.error.lost": "Kan de Kilo-server niet bereiken. Probeer het opnieuw.",
   "tui.migration.hint": "↑↓ kiezen · enter bevestigen · esc terug · ctrl+c afsluiten",
   "tui.migration.hint.continue": "enter doorgaan · ctrl+c afsluiten",
+  // VS Code while the move to Kilo v2 is pending: the editor panels point to the sidebar.
+  "vscode.migration.panel": "Rond de overstap naar Kilo v2 af in de Kilo-zijbalk.",
 }

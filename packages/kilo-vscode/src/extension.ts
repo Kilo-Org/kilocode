@@ -28,7 +28,18 @@ import { DiffSourceCatalog } from "./diff/sources/catalog"
 import { commitMessageCommand, commitMessageLanguage, connect, type GitExports } from "./commit-message"
 import { createCostAlerts } from "./cost-alert"
 import { local } from "./local"
-import { command, indexingEnvironment, manager, resolveServerCwd, serverPlans, settingsEnvironment } from "./server"
+import { holdAgentManagerState } from "./agent-manager/project/migration-hold"
+import { holdRestoredPanel, useMigrationWatch, whenMoved } from "./migration-panels"
+import { createMigrationWatch, readMigrationStatus } from "./migration-watch"
+import {
+  command,
+  indexingEnvironment,
+  manager,
+  resolveServerCwd,
+  serverPlans,
+  settingsEnvironment,
+  type Server,
+} from "./server"
 import { cleanHome } from "./util/env-paths"
 import { usePlanDir } from "./documents/document-reader"
 import { readKiloSettings } from "./settings-host"
@@ -199,6 +210,16 @@ export function activate(context: ExtensionContext) {
     }
   }
   const shutdown = createShutdown({ log: (text) => output.appendLine(text) })
+  // On a machine that still has to move to Kilo v2 the server serves only the move. Hold what would call it, or touch
+  // Kilo v1's Agent Manager file, until the move is done; the sidebar shows the move meanwhile.
+  const migration = createMigrationWatch({
+    status: readMigrationStatus({ server: () => server.get(), directory }),
+    log: (text) => output.appendLine(text),
+  })
+  holdAgentManagerState(migration.ready)
+  useMigrationWatch(migration)
+  context.subscriptions.push({ dispose: migration.dispose })
+  const live: { server?: Server } = {}
   const serverCommand = () => command({ extension: context.extensionPath, storage, env: process.env })
   // Plan mode writes plans outside a version-controlled project to the server's data directory, so plan links resolve there too.
   usePlanDir(serverPlans(serverCommand(), process.env))
@@ -211,8 +232,16 @@ export function activate(context: ExtensionContext) {
     log: (text) => output.append(text),
     onStart: (started) => {
       shutdown.started(started)
-      connection.started(started)
-      alerts.start(started)
+      live.server = started
+      migration.start()
+      // The event stream's listeners (the Agent Manager, the organization badge, the speech status), the cost alerts
+      // and the indexing consent call the server: they start once it serves everything, on this server only.
+      const moved = (run: () => void) =>
+        void migration.ready().then(() => {
+          if (live.server === started) run()
+        })
+      moved(() => connection.started(started))
+      moved(() => alerts.start(started))
       // Boot the workspace Location's plugins immediately in trusted workspaces so catalogs and Kilo RPCs warm up before webviews ask.
       if (workspace.isTrusted) {
         void local(new URL(`/api/plugin?location%5Bdirectory%5D=${encodeURIComponent(directory)}`, started.url), {
@@ -222,9 +251,10 @@ export function activate(context: ExtensionContext) {
           .catch(() => undefined)
       }
       // Consent lives in globalState; a fresh server starts without it, so re-send it for the workspace project.
-      void indexing?.sync()
+      moved(() => void indexing?.sync())
     },
     onStop: () => {
+      live.server = undefined
       shutdown.stopped()
       connection.stopped()
       alerts.stop()
@@ -258,8 +288,9 @@ export function activate(context: ExtensionContext) {
     env: process.env,
     log: (...args) => output.appendLine(`Browser settings: ${args.map((item) => String(item)).join(" ")}`),
   })
-  void browserSettings
-    .migrate()
+  void migration
+    .ready()
+    .then(() => browserSettings.migrate())
     .then((result) => {
       if (result.error) void window.showErrorMessage(`Browser settings migration failed: ${result.error}`)
     })
@@ -322,6 +353,7 @@ export function activate(context: ExtensionContext) {
   const view = chat({
     context,
     server,
+    migration,
     directory,
     trackCostSession: alerts.track,
     diff: diffs,
@@ -468,11 +500,13 @@ export function activate(context: ExtensionContext) {
     { dispose: () => diffs.dispose() },
     diffCatalog,
     changes,
-    commands.registerCommand("kilo-code.v2.showChanges", (arg?: Parameters<DiffViewerProvider["openFromCommand"]>[0]) =>
-      changes.openFromCommand(arg),
+    commands.registerCommand(
+      "kilo-code.v2.showChanges",
+      whenMoved((arg?: Parameters<DiffViewerProvider["openFromCommand"]>[0]) => changes.openFromCommand(arg)),
     ),
     window.registerWebviewPanelSerializer(DiffViewerProvider.viewType, {
-      deserializeWebviewPanel: async (panel, state) => changes.deserializePanel(panel, state),
+      deserializeWebviewPanel: async (panel, state) =>
+        holdRestoredPanel(panel, () => changes.deserializePanel(panel, state)),
     }),
     window.registerWebviewViewProvider("kilo-code.v2.chat", view.provider, {
       webviewOptions: { retainContextWhenHidden: true },
@@ -485,11 +519,20 @@ export function activate(context: ExtensionContext) {
       await commands.executeCommand("kilo-code.v2.chat.focus")
       await view.post({ type: "command", name: "history" })
     }),
-    commands.registerCommand("kilo-code.v2.profile", (opts?: { login?: boolean }) => profilePanel.open(opts)),
-    commands.registerCommand("kilo-code.v2.marketplace", () => marketplacePanel.open()),
-    commands.registerCommand("kilo-code.v2.openSubagent", (target?: SubagentPanelTarget) => {
-      if (target?.sessionID) subagents.open(target)
-    }),
+    commands.registerCommand(
+      "kilo-code.v2.profile",
+      whenMoved((opts?: { login?: boolean }) => profilePanel.open(opts)),
+    ),
+    commands.registerCommand(
+      "kilo-code.v2.marketplace",
+      whenMoved(() => marketplacePanel.open()),
+    ),
+    commands.registerCommand(
+      "kilo-code.v2.openSubagent",
+      whenMoved((target?: SubagentPanelTarget) => {
+        if (target?.sessionID) subagents.open(target)
+      }),
+    ),
     // One shortcut pair serves the sidebar and the Agent Manager. The sidebar focus state is more precise than
     // `isActive`, which stays true while the panel is the selected editor tab but the sidebar has focus.
     commands.registerCommand("kilo-code.v2.agentManager.previousTab", () => {
@@ -507,8 +550,14 @@ export function activate(context: ExtensionContext) {
       await commands.executeCommand("kilo-code.v2.chat.focus")
       await view.post({ type: "command", name: "showOpenTabs" })
     }),
-    commands.registerCommand("kilo-code.v2.settings", (...args: unknown[]) => panel.open(args)),
-    commands.registerCommand("kilo-code.v2.settingsSearch", () => panel.open([{ search: true }])),
+    commands.registerCommand(
+      "kilo-code.v2.settings",
+      whenMoved((...args: unknown[]) => panel.open(args)),
+    ),
+    commands.registerCommand(
+      "kilo-code.v2.settingsSearch",
+      whenMoved(() => panel.open([{ search: true }])),
+    ),
     panel,
     profilePanel,
     marketplacePanel,
@@ -552,30 +601,43 @@ export function activate(context: ExtensionContext) {
       }
     }),
     window.registerWebviewPanelSerializer(PANEL_TYPE, {
-      deserializeWebviewPanel: async (restored) => agentManager.deserializePanel(restored),
+      deserializeWebviewPanel: async (restored) =>
+        holdRestoredPanel(restored, () => agentManager.deserializePanel(restored)),
     }),
     documents,
     // A restored document tab reloads its own tabs from the messages it missed, so start it empty instead.
     window.registerWebviewPanelSerializer(DocumentViewerProvider.viewType, {
       deserializeWebviewPanel: async (restored) => restored.dispose(),
     }),
-    commands.registerCommand("kilo-code.v2.agentManager.open", () => agentManager.openPanel()),
-    commands.registerCommand("kilo-code.v2.agentManager.openInNewWindow", async () => {
-      agentManager.openPanel()
-      await commands.executeCommand("workbench.action.moveEditorToNewWindow")
-    }),
+    commands.registerCommand(
+      "kilo-code.v2.agentManager.open",
+      whenMoved(() => agentManager.openPanel()),
+    ),
+    commands.registerCommand(
+      "kilo-code.v2.agentManager.openInNewWindow",
+      whenMoved(async () => {
+        agentManager.openPanel()
+        await commands.executeCommand("workbench.action.moveEditorToNewWindow")
+      }),
+    ),
     ...agentCommands.map(([command, action]) =>
       commands.registerCommand(`kilo-code.v2.agentManager.${command}`, () => agentAction(action)),
     ),
     ...Array.from({ length: 9 }, (_, index) =>
       commands.registerCommand(`kilo-code.v2.agentManager.jumpTo${index + 1}`, () => agentAction(`jumpTo${index + 1}`)),
     ),
-    commands.registerCommand("kilo-code.v2.agentManager.advancedWorktree", () => agentManager.openAdvancedWorktree()),
-    commands.registerCommand("kilo-code.v2.agentManager.diagnostics", () => {
-      void agentManager.diagnose().catch((error: unknown) => {
-        output.appendLine(`Agent Manager diagnostics failed: ${String(error)}`)
-      })
-    }),
+    commands.registerCommand(
+      "kilo-code.v2.agentManager.advancedWorktree",
+      whenMoved(() => agentManager.openAdvancedWorktree()),
+    ),
+    commands.registerCommand(
+      "kilo-code.v2.agentManager.diagnostics",
+      whenMoved(() => {
+        void agentManager.diagnose().catch((error: unknown) => {
+          output.appendLine(`Agent Manager diagnostics failed: ${String(error)}`)
+        })
+      }),
+    ),
     agentManager,
     { dispose: () => connection.dispose() },
     { dispose: () => void shutdown.run(() => server.stop()) },
@@ -585,7 +647,7 @@ export function activate(context: ExtensionContext) {
 
   // `bun run extension` opens a development host: open the Agent Manager panel and show the chat right away.
   if (context.extensionMode === ExtensionMode.Development) {
-    agentManager.openPanel(true)
+    void whenMoved(() => agentManager.openPanel(true))()
     void commands.executeCommand("kilo-code.v2.chat.focus")
   }
 }

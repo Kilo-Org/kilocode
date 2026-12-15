@@ -364,6 +364,31 @@ worktree keeps its files without that conversation (Decision, 2026-12-14). The m
 - Not covered: a project the v1 store doesn't know, and a `.kilocode/agent-manager.json` v1 VS Code never moved into
   `.kilo/` (workbook Findings, 2026-12-14).
 
+## The VS Code welcome (step 13)
+
+VS Code shows the move in its sidebar, the way the TUI shows its welcome (Decisions, 2026-12-14 and 2026-12-15). The
+server decides; the extension only follows it through the `kilocode.migration` RPC and never reads Kilo v1's files.
+
+- **The watch** (`packages/kilo-vscode/src/migration-watch.ts`). On each server start the host asks `status` until the
+  server serves everything (`no_v1_data` or `done`), every 250 ms until the first answer and then every second. It
+  waits for the migration plugin: while the RPC says `rpc.unavailable` it asks again, and a plugin list that has
+  loaded without `kilocode.migration` means the server has no gate. During the restart onto `kilo.db` the call fails
+  for a moment and is asked again. The client waits; the server never does.
+- **The hold while the move is pending.** The event-stream listeners (the Agent Manager, the organization badge, the
+  speech status), the cost alerts, the indexing consent call and the browser settings migration start only once the
+  watch says the server serves everything. Every Agent Manager state access (project init, the load and its legacy
+  `.kilocode` move, every save) awaits `agentManagerStateReady` (`src/agent-manager/project/migration-hold.ts`), so
+  `.kilo/agent-manager.json`, its `.kilocode` copy and `.git/info/exclude` stay byte for byte until the move is done.
+  The work style probe reads a refused session list as "skipped", not as a machine without sessions.
+- **The sidebar** (`webview-ui/src/v2/migration.tsx`) mounts the app only once the host says the server serves
+  everything; it always waits for the first answer, because an app mounted on a gated server keeps the refusals it got.
+  The other panels (`src/migration-panels.ts`): while pending, the commands of the Agent Manager, Settings, Profile,
+  Marketplace, Changes and Subagent panels focus the sidebar, and a panel VS Code restores shows one line pointing to
+  the sidebar and loads once the move is done.
+- **Tests**: `migration-watch.test.ts` (the restart, a missing or loading plugin, a failed move), the byte-for-byte
+  `agent-manager-migration-hold.test.ts`, `migration-panels.test.ts`, `migration-gate-render.test.ts` and the 503 case
+  in `work-style-host.test.ts`.
+
 ## What the engine reuses from upstream
 
 | Upstream piece | Use |
