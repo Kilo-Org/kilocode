@@ -72,6 +72,8 @@ To fill empty seats or remove members ahead of seat deletion, see the [team mana
 
 Organizations can subscribe to [Kilo Pass](https://kilo.ai/pricing/kilo-pass) at the organization level, pooling the subscription's credit capacity across the team instead of each member holding a personal Kilo Pass. Personal Kilo Pass subscriptions stay separate and are not affected.
 
+An organization must have an active seat subscription before it can add Kilo Pass. Without one, **Add Kilo Pass** is disabled and the Subscriptions page explains that you need to purchase seats first.
+
 Kilo is not currently charging a payment-processing fee on Kilo Pass purchases, including recurring billing. A fee, when one is charged, is billed separately and does not increase the credits the pass provides.
 
 - **One pass per seat** — purchased capacity always matches your paid seat count and adjusts automatically as seats are added or removed.

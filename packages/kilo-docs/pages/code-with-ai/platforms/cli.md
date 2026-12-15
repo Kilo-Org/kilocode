@@ -709,6 +709,8 @@ The CLI supports overriding config values with environment variables. The suppor
 
 If you belong to a Kilo organization (Team or Enterprise), you can route CLI requests through that organization. The process differs slightly between interactive and non-interactive usage.
 
+To confirm which account the CLI is currently using, run `kilo account status`. It reports your signed-in Kilo account separately from the active selection, showing either the selected organization or `Selected account: Personal`. If an organization requires a selection you haven't made, the output names it and the `kilo account select-organization <id>` command to switch.
+
 ### Interactive Usage
 
 In an interactive CLI session, use the `/teams` command to select an organization from your membership list.

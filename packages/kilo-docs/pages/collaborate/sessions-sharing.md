@@ -72,6 +72,8 @@ Forking creates a new session in your account, with its own ID, and copies over 
 
 Kilo stores local session history and metadata in an SQLite database on the machine where Kilo runs. Cloud sessions and shared-session copies use Kilo's cloud services and are separate from the local database. If you share a session, Kilo keeps the shared copy for the link's lifetime while the original session remains private.
 
+When you belong to an organization, its owners and admins can stop members' local sessions from syncing to Kilo Cloud for the whole organization. This uses the **Allow members to sync local v2 sessions to Kilo Cloud** setting on the organization dashboard, which they may turn off to keep local session history off Kilo Cloud. Turning it off stops new local sessions from uploading; it does not delete sessions that are already synced.
+
 See [Session History and Search](/docs/code-with-ai/agents/session-history) to find the local database, search session titles or transcripts, and inspect sessions with the CLI or SQLite.
 
 Good practice:

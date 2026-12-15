@@ -25,7 +25,7 @@ This means newly added models and providers are automatically available to your 
 
 Navigate to your organization's **Providers & Models** page to configure access controls.
 
-The page has an **Auto routing** card followed by two tabs.
+The page has an **Auto routing** card, an **Advanced policies** tab, and the **Models** and **Providers** tabs. Every Enterprise organization has the [Advanced policies](/docs/collaborate/enterprise/advanced-policies) tab, which holds gateway routing policies.
 
 ### Auto routing Card
 
