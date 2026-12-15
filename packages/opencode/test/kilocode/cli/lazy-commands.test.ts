@@ -81,6 +81,15 @@ describe("lazy CLI command", () => {
       // Direct invocation without the program name, via an alias.
       await complete("d", "")
       expect(calls).toEqual(["alpha", "delta"])
+
+      // A global --log-level value is not the command word, even when the
+      // value happens to match a command name.
+      await complete("kilo", "--log-level", "alpha", "beta", "")
+      expect(calls).toEqual(["alpha", "delta", "beta"])
+
+      // --log-level with no command after it stays top-level.
+      await complete("kilo", "--log-level", "DEBUG", "")
+      expect(calls).toEqual(["alpha", "delta", "beta"])
     } finally {
       process.argv.length = size
     }
