@@ -52,6 +52,7 @@
     "./tag": "./src/components/tag.tsx",
     "./typewriter": "./src/components/typewriter.tsx",
     "./image-preview": "./src/components/image-preview.tsx",
+    "./mermaid-diagram": "./src/components/mermaid-diagram.tsx",
     "./inline-input": "./src/components/inline-input.tsx",
     "./line-comment": "./src/components/line-comment.tsx",
     "./message-nav": "./src/components/message-nav.tsx",

@@ -1,6 +1,7 @@
 import { useMarked } from "../context/marked"
 import { deferredHighlight, fnv1a } from "../context/marked" // kilocode_change
 import { useI18n } from "../context/i18n"
+import { usePreviewHost } from "../context/preview"
 import DOMPurify from "dompurify"
 import morphdom from "morphdom"
 import { checksum } from "@opencode/util/encode"
@@ -361,6 +362,7 @@ export function Markdown(
   const [local, others] = splitProps(props, ["text", "cacheKey", "streaming", "class", "classList"])
   const marked = useMarked()
   const i18n = useI18n()
+  const preview = usePreviewHost()
   const [root, setRoot] = createSignal<HTMLDivElement>()
   const owner = createUniqueId()
   const activeCodeKeys = new Set<string>()
@@ -501,6 +503,12 @@ export function Markdown(
 
   // kilocode_change start: Mermaid diagram rendering
   const mermaidState = { gen: 0, signal: { aborted: false } }
+  const openMermaid = (svg: string) =>
+    preview?.openPreview({
+      kind: "mermaid",
+      title: i18n.t("ui.mermaid.zoom"),
+      svg,
+    }) ?? false
   // kilocode_change end
 
   createEffect(() => {
@@ -624,7 +632,7 @@ export function Markdown(
     const gen = mermaidState.gen
     const signal = { aborted: false }
     mermaidState.signal = signal
-    void renderMermaid(container, signal, labels).catch((err) => {
+    void renderMermaid(container, signal, labels, openMermaid).catch((err) => {
       if (gen !== mermaidState.gen || signal.aborted) return
       console.warn("Mermaid render failed", err)
     })
