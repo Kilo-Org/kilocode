@@ -586,7 +586,7 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
       fetch(req) {
         const org = new URL(req.url).pathname.split("/")[3]
         return Response.json(
-          { schema_version: 1, organization_id: org, revision: 1, max_age_seconds: 60, managed: scenario !== "invalid-policy", policy: {} },
+          { schema_version: scenario === "invalid-policy" ? 1 : 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: scenario !== "invalid-policy", policy: {} },
           { headers: { etag: '"login"' } },
         )
       },
@@ -1633,7 +1633,7 @@ test("the organization picker verifies account context and policy before replaci
           await release.promise
         }
         return Response.json(
-          { schema_version: 1, organization_id: choice.id, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
+          { schema_version: 2, organization_id: choice.id, revision: 1, max_age_seconds: 60, managed: true, policy: {} },
           { headers: { etag: '"picker"' } },
         )
       }

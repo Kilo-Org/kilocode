@@ -17,7 +17,7 @@ import {
   type ClientContextResult,
   type ClientContextState,
 } from "@kilocode/kilo-gateway"
-import { createPolicyClient, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
+import { createPolicyClient, enforceable, unrestricted, type MemberPolicy } from "@kilocode/kilo-gateway/permission-policy"
 import { Global } from "@opencode-ai/core/global"
 import { Context, Effect } from "effect"
 import { createHash, randomUUID } from "node:crypto"
@@ -614,9 +614,11 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     }
   }
   const entry = result?.entry
+  const policy = entry?.policy
   // Enrollment and the effective policy are independent reads. Do not weaken an
   // enrolled organization on a contradictory response from the policy endpoint.
-  if (enrolled && !entry?.policy.managed) return invalidate(deny("policy_invalid", context), "invalid")
+  if (enrolled && !policy?.managed) return invalidate(deny("policy_invalid", context), "invalid")
+  if (policy && !enforceable(policy)) return invalidate(deny("policy_update_required", context), "update-required")
   const expiresAt = Math.min(
     use?.expiresAt ?? managed?.expiresAt ?? 0,
     entry ? entry.validatedAt + entry.policy.max_age_seconds * 1000 : Infinity,
@@ -649,14 +651,13 @@ export const resolve = Effect.fn("ManagedPermission.resolve")(function* (
     current: () =>
       states.get(lane) === state && state.stamp === stamp && (!managed || localAccountVersion() === managed.version),
   }
-  const policy = entry?.policy
   if (policy?.managed) return attributed({ ...snapshot, status: "active", policy }, data)
   return attributed({ ...snapshot, status: "disabled", ...(policy && { policy }) }, data)
 })
 
-export const admit = Effect.fn("ManagedPermission.admit")(function* () {
-  // UTS dispatch validates its own account version; the organization grant is policy-read only.
-  return undefined
+export const admit = Effect.fn("ManagedPermission.admit")(function* (auth: Auth.Interface, cfg: Config.Interface) {
+  const state = yield* resolve(auth, cfg)
+  if (state.status === "unavailable") yield* new AccountContextError(state.denial ?? invalid(state))
 })
 
 export function matches(expected: WorkPin | null, current?: WorkPin) {

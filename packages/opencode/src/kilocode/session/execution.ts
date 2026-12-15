@@ -113,14 +113,14 @@ export const make = Effect.fn("SessionBilling.make")(function* (
   }, Effect.orDie)
 
   const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
-    const active = yield* admit()
+    yield* admit(auth, cfg)
     const binding: WorkPin | null = null
     const row = yield* read(id).pipe(Effect.mapError(unavailable))
     const root = row?.source ?? id
     const saved = row?.source ? yield* read(root).pipe(Effect.mapError(unavailable)) : row
     if (saved?.pin) {
-      if (!matches(saved.pin.binding, active)) return yield* changed()
-      return active ?? null
+      if (!matches(saved.pin.binding)) return yield* changed()
+      return null
     }
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
@@ -136,8 +136,8 @@ export const make = Effect.fn("SessionBilling.make")(function* (
       .pipe(Effect.mapError(unavailable))
     const stored = yield* read(root).pipe(Effect.mapError(unavailable))
     if (!stored?.pin) return yield* unavailable()
-    if (!matches(stored.pin.binding, active)) return yield* changed()
-    return active ?? null
+    if (!matches(stored.pin.binding)) return yield* changed()
+    return null
   })
 
   return { create, check }
