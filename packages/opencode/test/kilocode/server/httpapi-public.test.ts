@@ -534,6 +534,7 @@ describe("Kilo PublicApi OpenAPI contract", () => {
       { method: "post", path: SessionPaths.viewed },
       { method: "get", path: ConfigConsolePaths.overlay },
       { method: "patch", path: ConfigConsolePaths.overlay },
+      { method: "delete", path: IndexingPaths.cache },
       { method: "get", path: IndexingPaths.status },
       { method: "get", path: IndexingPaths.models },
     ] satisfies Array<{ method: Method; path: string }>

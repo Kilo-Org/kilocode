@@ -7,6 +7,10 @@ import { denyUnsupportedKiloOperation } from "@/kilocode/account/http"
 export const indexingHandlers = HttpApiBuilder.group(InstanceHttpApi, "indexing", (handlers) =>
   Effect.gen(function* () {
     const mod = yield* Effect.promise(() => import("@/kilocode/indexing"))
+    const clear = Effect.fn("IndexingHttpApi.clear")(function* () {
+      yield* EffectBridge.fromPromise(() => mod.KiloIndexing.clear())
+      return true
+    })
     const status = Effect.fn("IndexingHttpApi.status")(function* () {
       return yield* EffectBridge.fromPromise(() => mod.KiloIndexing.current())
     })
@@ -23,6 +27,7 @@ export const indexingHandlers = HttpApiBuilder.group(InstanceHttpApi, "indexing"
     })
 
     return handlers
+      .handle("clear", clear)
       .handle("status", status)
       .handle("consent", consent)
       .handle("models", models)

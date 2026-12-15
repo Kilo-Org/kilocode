@@ -369,6 +369,7 @@ export namespace KiloIndexing {
   export const Warning = IndexingWarningEvent
 
   const cache = new Map<string, Cache>()
+  const clearing = new Map<string, Promise<void>>()
   const projects = new Map<string, string>()
 
   const inert = async (current: () => Status): Promise<Entry> => {
@@ -776,6 +777,7 @@ export namespace KiloIndexing {
   }
 
   function start(dir: string, attempt = 0, retiring?: Promise<void>) {
+    const pending = clearing.get(dir)
     const gate = Promise.withResolvers<Entry>()
     void gate.promise.catch(() => {})
     const next: Cache = {
@@ -784,6 +786,7 @@ export namespace KiloIndexing {
       reject: gate.reject,
       controller: new AbortController(),
       promise: Promise.resolve(retiring)
+        .then(() => pending)
         .then(Instance.bind(() => boot(next, attempt)))
         .then(
           Instance.bind(async (entry) => {
@@ -848,6 +851,29 @@ export namespace KiloIndexing {
     const entry = await hit().ready
     entry.scope(WorkspaceContext.workspaceID)
     return entry.current()
+  }
+
+  export function clear(): Promise<void> {
+    const dir = Instance.directory
+    const pending = clearing.get(dir)
+    if (pending) return pending
+    const previous = cache.get(dir)
+    cache.delete(dir)
+    const task = (async () => {
+      if (previous) {
+        await retire(previous)
+        await previous.promise
+      }
+      const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.get()))
+      const global = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
+      await IndexingWorker.clear(
+        dir,
+        path.join(Global.Path.state, "indexing"),
+        toIndexingConfigInput({ ...global.indexing, ...cfg.indexing }),
+      )
+    })().finally(() => clearing.delete(dir))
+    clearing.set(dir, task)
+    return task
   }
 
   export async function models() {

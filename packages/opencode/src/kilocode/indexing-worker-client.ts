@@ -60,6 +60,7 @@ export namespace IndexingWorker {
   type Outgoing =
     | Omit<Extract<Request, { method: "init" }>, "id">
     | Omit<Extract<Request, { method: "search" }>, "id">
+    | Omit<Extract<Request, { method: "clear" }>, "id">
     | Omit<Extract<Request, { method: "dispose" }>, "id">
 
   type Channel = {
@@ -279,6 +280,14 @@ export namespace IndexingWorker {
     const next = worker(directory, root, hooks)
     pool.set(key, next)
     return next
+  }
+
+  export function clear(directory: string, root: string, config: IndexingConfigInput) {
+    const key = zeroID(directory, root)
+    return call(channel(), { type: "request", key, method: "clear", input: { directory, root, config } }, (message) => {
+      if (message.ok && message.method === "clear") return message.value
+      throw new Error("Unexpected indexing worker clear response.")
+    })
   }
 
   export function override(next?: Factory) {

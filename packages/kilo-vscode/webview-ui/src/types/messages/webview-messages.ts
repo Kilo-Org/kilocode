@@ -626,6 +626,11 @@ export interface RequestIndexingSettingsMessage {
   projectId?: string
 }
 
+export interface ClearIndexingDataMessage {
+  type: "clearIndexingData"
+  projectId: string
+}
+
 export interface SetIndexingConsentMessage {
   type: "setIndexingConsent"
   projectId: string
@@ -1883,6 +1888,7 @@ export type WebviewMessage =
   | RequestGlobalConfigMessage
   | RequestIndexingStatusMessage
   | RequestIndexingSettingsMessage
+  | ClearIndexingDataMessage
   | SetIndexingConsentMessage
   | RequestChatSettingsMessage
   | RequestKiloEmbeddingModelsMessage

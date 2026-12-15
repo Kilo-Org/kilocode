@@ -304,6 +304,22 @@ These advanced settings live under the `indexing` key and are exposed in the CLI
 
 ## Troubleshooting
 
+### Reset indexing data
+
+If the index is corrupted or searches fail after switching embedding models, clear the workspace's index and file-hash cache:
+
+```bash
+kilo indexing clear
+# Or select another workspace:
+kilo indexing clear --workspace /path/to/project
+```
+
+Close other Kilo processes using that workspace before running the CLI command. Clearing uses the workspace's current vector store settings and also works when indexing is disabled or embedding credentials are unavailable.
+
+In VS Code, open **Codebase Indexing** settings, select the project, and click **Clear Index**. Confirm the prompt to delete its indexing data. The next indexing run rebuilds the index, which takes time and may consume embedding tokens.
+
+Clients connected to `kilo serve` can use `DELETE /indexing/cache` with the workspace directory context.
+
 ### Embeddings fail or indexing stalls (llama.cpp / Ollama)
 
 If your local embedding server is based on llama.cpp (including Ollama), indexing can fail with errors about `n_ubatch` or `GGML_ASSERT`. Ensure both batch size (`-b`) and micro-batch size (`-ub`) are set to the same value for embedding models, then restart the server. For Ollama, configure `num_batch` in your Modelfile or request options to match the same effective value.

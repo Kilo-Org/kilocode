@@ -32,6 +32,7 @@ const IndexingConsent = Schema.Struct({
 })
 
 export const IndexingPaths = {
+  cache: `${root}/cache`,
   status: `${root}/status`,
   consent: `${root}/consent`,
   models: `${root}/models`,
@@ -41,6 +42,18 @@ export const IndexingPaths = {
 export const IndexingApi = HttpApi.make("indexing")
   .add(
     HttpApiGroup.make("indexing")
+      .add(
+        HttpApiEndpoint.delete("clear", IndexingPaths.cache, {
+          query: WorkspaceRoutingQuery,
+          success: described(Schema.Boolean, "Index data cleared"),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "indexing.clear",
+            summary: "Clear indexing data",
+            description: "Delete cached codebase index data for the active workspace. A full re-index is required.",
+          }),
+        ),
+      )
       .add(
         HttpApiEndpoint.get("status", IndexingPaths.status, {
           query: WorkspaceRoutingQuery,

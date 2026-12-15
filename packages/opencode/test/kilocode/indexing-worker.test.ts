@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { IndexingWorker } from "../../src/kilocode/indexing-worker-client"
@@ -249,4 +250,43 @@ test("releases enabled workers after provider initialization errors", async () =
   expect(status.state).toBe("Disabled")
   expect(drivers.has(engine)).toBe(false)
   expect(drivers.size).toBe(3)
+})
+
+test("clears workspace data through the worker after initialization fails", async () => {
+  await using tmp = await tmpdir()
+  const dir = path.join(tmp.path, "project")
+  const hash = createHash("sha256").update(dir).digest("hex")
+  const file = path.join(tmp.path, "lancedb", `project-${hash.slice(0, 16)}`, "vector.lance", "corrupt")
+  await Bun.write(file, "corrupt database")
+  const cache = path.join(tmp.path, `roo-index-cache-${hash}.json`)
+  await Bun.write(cache, JSON.stringify({ "file.ts": "stale" }))
+
+  const engine = IndexingWorker.create(dir, tmp.path, {
+    status() {},
+    telemetry() {},
+    warning() {},
+    log() {},
+    failure() {},
+  })
+  try {
+    await expect(
+      engine.init({
+        enabled: true,
+        embedderProvider: "openai-compatible",
+        openAiCompatibleBaseUrl: "http://127.0.0.1:1",
+        modelId: "unknown-model",
+        vectorStoreProvider: "lancedb",
+      }),
+    ).rejects.toThrow("Cannot determine vector dimension")
+    await IndexingWorker.clear(dir, tmp.path, {
+      enabled: false,
+      embedderProvider: "openai",
+      vectorStoreProvider: "lancedb",
+    })
+  } finally {
+    await engine.dispose()
+  }
+
+  expect(await Bun.file(file).exists()).toBe(false)
+  expect(await Bun.file(cache).json()).toEqual({})
 })

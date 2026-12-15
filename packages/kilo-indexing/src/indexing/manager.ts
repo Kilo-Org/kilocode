@@ -14,6 +14,8 @@ import { Log } from "../util/log"
 import { loadIgnore } from "./shared/load-ignore"
 import { sanitizeErrorMessage } from "./shared/validation-helpers"
 import { WorktreeOverlay } from "./worktree-overlay"
+import { LanceDBVectorStore } from "./vector-store/lancedb-vector-store"
+import { QdrantVectorStore } from "./vector-store/qdrant-client"
 
 const log = Log.create({ service: "indexing-manager" })
 const BASELINE_CHECK_INTERVAL = 1_000
@@ -456,11 +458,23 @@ export class CodeIndexManager {
     this._telemetry.dispose()
   }
 
-  public async clearIndexData(): Promise<void> {
-    if (!this.isFeatureEnabled) return
-    this.assertInitialized()
-    await this._orchestrator!.clearIndexData()
-    await this._cacheManager!.clearCacheFile()
+  public async clearIndexData(input?: IndexingConfigInput): Promise<void> {
+    const cfg = input ? new CodeIndexConfigManager(input).getConfig() : this._configManager?.getConfig()
+    if (!cfg) throw new Error("Indexing configuration is required to clear index data.")
+    // Drain scans and watcher writes before deleting data. Clearing must also work
+    // when initialization failed, without validating or calling the embedder.
+    await this.dispose()
+    // Deletion only uses the workspace identity, so no embedding dimension is needed.
+    const store =
+      cfg.vectorStoreProvider === "lancedb"
+        ? new LanceDBVectorStore(
+            this.workspacePath,
+            1,
+            cfg.lancedbVectorStoreDirectoryPlaceholder ?? path.join(this.cacheDirectory, "lancedb"),
+          )
+        : new QdrantVectorStore(this.workspacePath, cfg.qdrantUrl ?? "http://localhost:6333", 1, cfg.qdrantApiKey)
+    await store.deleteCollection()
+    await new CacheManager(this.cacheDirectory, this.workspacePath).clearCacheFile()
   }
 
   public clearErrorState(): void {

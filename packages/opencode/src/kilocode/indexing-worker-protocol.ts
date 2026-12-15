@@ -26,11 +26,13 @@ export type Request =
       method: "search"
       input: { query: string; directoryPrefix?: string }
     }
+  | { type: "request"; id: number; key: string; method: "clear"; input: Omit<InitInput, "generation" | "managed"> }
   | { type: "request"; id: number; key: string; method: "dispose"; input: undefined }
 
 export type Result =
   | { type: "result"; id: number; method: "init"; ok: true; value: IndexingStatus }
   | { type: "result"; id: number; method: "search"; ok: true; value: VectorStoreSearchResult[] }
+  | { type: "result"; id: number; method: "clear"; ok: true; value: undefined }
   | { type: "result"; id: number; method: "dispose"; ok: true; value: undefined }
   | { type: "result"; id: number; method: Request["method"]; ok: false; error: WorkerError }
 
