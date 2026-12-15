@@ -243,6 +243,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatische Genehmigung ist deaktiviert. Klicken, um Berechtigungsanfragen automatisch zu genehmigen.",
   "prompt.action.autoApprove.sandboxExcluded": "Sandbox-Eskalationsanfragen sind immer ausgeschlossen.",
+  "prompt.action.autoApprove.managed":
+    "Deine Organisation verlangt manuelle Genehmigungen. Deine gespeicherte Einstellung bleibt unverändert.",
+  "prompt.action.autoApprove.unavailable":
+    "Die automatische Genehmigung ist erst verfügbar, wenn die Berechtigungsrichtlinie überprüft werden kann.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Deine Organisation erlaubt keinen uneingeschränkten Modus.",
   "prompt.action.enhanceDescription":
     "Die Schaltfläche 'Prompt verbessern' hilft, deine Anfrage durch zusätzlichen Kontext, Klarstellungen oder Umformulierungen zu verbessern. Versuche, hier eine Anfrage einzugeben und klicke erneut auf die Schaltfläche, um zu sehen, wie es funktioniert.",
   "prompt.action.sandbox.enable": "Sandbox aktivieren",
@@ -305,6 +310,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Melden Sie sich erneut bei ChatGPT an und senden Sie Ihre Nachricht noch einmal, um weiterhin Codex-Modelle zu verwenden.",
 
+  "provider.failure.unauthorized": "Anmeldedaten abgelehnt (HTTP {{status}}). Melden Sie sich erneut an.",
+  "provider.failure.unauthorizedNoStatus": "Anmeldedaten abgelehnt. Melden Sie sich erneut an.",
+  "provider.failure.unauthenticated": "Nicht angemeldet.",
+  "provider.failure.network": "Anbieter nicht erreichbar. Überprüfen Sie Ihre Verbindung.",
+  "provider.failure.http": "Anbieterfehler (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Anbieterfehler.",
+  "provider.failure.schema": "Unerwartete Antwort vom Anbieter.",
+
   "notification.permission.title": "Berechtigung erforderlich",
   "notification.permission.titleSubagent": "Berechtigung erforderlich (Subagent)",
   "notification.permission.titleSkillShell": "Shell-Befehle aus dem Skill „{{skill}}“ ausführen?",
@@ -312,6 +325,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Dies führt den gesamten Befehl mit entfernten Dateisystem- und Netzwerkeinschränkungen aus, nur für diesen Befehl. Git muss in .git schreiben, das in der Sandbox schreibgeschützt ist und bei einem verknüpften Worktree außerhalb des Worktrees liegt. Bash-Erlaubnisregeln und die automatische Genehmigung genehmigen diese Anfrage nie automatisch.",
   "ui.permission.manageAutoApprove": "Regeln für automatische Genehmigung verwalten",
+  "ui.permission.managedApproval": "Deine Organisation verlangt eine einmalige Genehmigung für diese Aktion.",
   "ui.permission.reject": "Ablehnen",
   "ui.permission.feedbackPlaceholder": "Teile Kilo mit, was es anders machen soll",
   "ui.permission.feedbackHint": "Enter zum Ablehnen, Esc zum Abbrechen",
@@ -321,6 +335,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Aus der Erlaubt-Liste entfernen",
   "ui.permission.rule.addToDenied": "Zur Verweigert-Liste hinzufügen",
   "ui.permission.rule.removeFromDenied": "Aus der Verweigert-Liste entfernen",
+  "ui.permission.rule.fromConfig": "Verwaltet von einer Konfigurationsdatei",
   "ui.permission.toolLabel.read": "Lesen",
   "ui.permission.toolLabel.edit": "Bearbeiten",
   "ui.permission.toolLabel.write": "Schreiben",
@@ -338,6 +353,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Todo lesen",
   "ui.permission.toolLabel.todoWrite": "Todo schreiben",
   "ui.permission.toolLabel.codeSearch": "Code-Suche",
+  "ui.permission.toolLabel.browserOpen": "Integrierter Browser",
   "ui.permission.copyCommand": "Kopieren",
   "ui.approval.auto": "Automatisch genehmigt",
   "ui.approval.manual": "Von dir genehmigt",
@@ -498,6 +514,8 @@ export const dict = {
   "settings.providers.section.popular": "Beliebte Anbieter",
   "settings.providers.select.placeholder": "Anbieter auswählen...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Ihre Organisation schränkt die Nutzung lokaler Zugangsdaten für die Inferenz ein. Wählen Sie für diesen Kontext ein Modell Ihrer Organisation.",
   "settings.providers.tag.environment": "Umgebung",
   "settings.providers.tag.config": "Konfiguration",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -620,6 +638,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Inhalt von einer URL abrufen",
   "settings.permissions.tool.websearch.description": "Das Web durchsuchen",
   "settings.permissions.tool.codesearch.description": "Code im Web durchsuchen",
+  "settings.permissions.tool.browser_open.description": "Eine Seite im Integrierten Browser öffnen",
   "settings.permissions.tool.external_directory.description": "Zugriff auf Dateien außerhalb des Projektverzeichnisses",
   "settings.permissions.tool.doom_loop.description": "Wiederholte Tool-Aufrufe mit identischer Eingabe erkennen",
 
@@ -693,6 +712,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Warten auf Autorisierung...",
   "deviceAuth.status.success": "Anmeldung erfolgreich!",
   "deviceAuth.status.failed": "Anmeldung fehlgeschlagen",
+  "deviceAuth.error.rateLimited": "Zu viele Anmeldeversuche. Versuche es in {{delay}} erneut.",
   "deviceAuth.error.detailsTitle": "Anmeldefehler-Details",
   "deviceAuth.status.cancelled": "Anmeldung abgebrochen",
   "deviceAuth.action.tryAgain": "Erneut versuchen",
@@ -706,7 +726,18 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Nicht angemeldet",
+  "profile.expired":
+    "Deine Kilo-Anmeldung ist abgelaufen oder wurde widerrufen. Melde dich erneut an, um fortzufahren.",
+  "profile.unavailable":
+    "Dein Kilo-Profil konnte nicht geladen werden. Kilo ist möglicherweise gerade nicht erreichbar.",
+  "profile.stale": "Dein Profil konnte nicht aktualisiert werden. Es werden die zuletzt geladenen Daten angezeigt.",
   "profile.action.login": "Mit Kilo Code anmelden",
+  "profile.reconnect.confirm.title": "Ist das dein Kilo-Konto?",
+  "profile.reconnect.confirm.description":
+    "Kilo konnte das auf diesem Gerät gespeicherte Konto nicht bestätigen und hat deshalb das Konto geprüft, mit dem du dich angemeldet hast. Wenn du es bestätigst, bleibt dasselbe Konto erhalten.",
+  "profile.reconnect.confirm.account": "Erneut verbinden als {account}",
+  "profile.reconnect.cancel": "Abbrechen",
+  "deviceAuth.title.reconnect": "Kilo-Konto wird erneut verbunden",
   "profile.balance.title": "Guthaben",
   "profile.balance.refresh": "Guthaben aktualisieren",
   "profile.usage.title": "Tarife & Nutzung",
@@ -766,9 +797,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Machen Sie die Websuche für Modelle aller Anbieter verfügbar.",
   "settings.checkpoints.title": "Prüfpunkte",
   "settings.display.title": "Anzeige",
-  "settings.autocomplete.title": "Autovervollständigung",
-  "settings.autocomplete.model.title": "Autocomplete-Modell",
-  "settings.autocomplete.model.description": "Wählen Sie das Modell für Inline-Code-Vervollständigungen",
   "settings.notifications.title": "Benachrichtigungen",
   "settings.context.title": "Kontext",
 
@@ -778,6 +806,11 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code ist ein KI-Programmierassistent. Bitten Sie ihn, Funktionen zu erstellen, Fehler zu beheben oder Ihre Codebasis zu erklären.",
+  "session.workspaceScope.description":
+    "Der Kilo-Chat verwendet nur „{{folder}}“, den ersten Ordner in diesem Arbeitsbereich.",
+  "session.workspaceScope.alternatives":
+    "Um mit einem anderen Ordner zu arbeiten, öffnen Sie ihn in einem eigenen Fenster oder fügen Sie ihn als Projekt im Agent Manager hinzu.",
+  "session.workspaceScope.dismiss": "Hinweis zum Umfang des Arbeitsbereichs ausblenden",
   "session.messages.scrollToBottom": "Nach unten scrollen",
   "session.messages.initializing": "Initialisierung...",
   "session.messages.taskStarting": "Wird gestartet...",
@@ -813,6 +846,7 @@ export const dict = {
   "session.costAlert.continue": "Fortfahren",
   "session.costAlert.question":
     "Diese Sitzung hat gerade deinen Warnschwellenwert pro Sitzung von {{limit}} überschritten und kostet {{cost}}. Weitermachen?",
+  "session.costAlert.question.hidden": "Die Kosten dieser Sitzung haben den Warnschwellenwert erreicht. Weitermachen?",
   "session.costAlert.stop": "Stopp",
 
   "ui.sessionTurn.cancel": "Abbrechen",
@@ -821,6 +855,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Keine Anbieter",
   "dialog.model.unavailable": "Kilo-Modelle nicht verfügbar",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) ist nicht verfügbar. Verbinden Sie den Anbieter erneut oder wählen Sie ein anderes Modell.",
+  "dialog.model.loadFailed": "Anbieter für dieses Projekt konnten nicht geladen werden.",
 
   "prompt.placeholder.connecting": "Verbindung zum Server wird hergestellt...",
   "prompt.placeholder.error":
@@ -875,8 +912,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetrie",
   "settings.aboutKiloCode.telemetry.description":
-    'Die Telemetrie wird durch die integrierte Telemetrie-Einstellung von VS Code gesteuert. Um sie zu deaktivieren, gehen Sie zu Einstellungen > Telemetrie > Telemetrie-Stufe und setzen Sie diese auf "off". Starten Sie VS Code neu, um die Änderung zu übernehmen.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Telemetrie-Einstellungen öffnen",
+    "Mit diesem Schalter ändern Sie Ihre Telemetrie-Einstellung in Kilo. Wenn VS Code oder die Umgebung die Telemetrie deaktiviert, bleibt sie ausgeschaltet.",
+  "settings.aboutKiloCode.telemetry.toggle": "Telemetrie aktivieren",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Die Telemetrie-Einstellung konnte nicht aktualisiert werden",
 
   "settings.agentBehaviour.subtab.agents": "Agenten",
   "settings.agentBehaviour.subtab.mcpServers": "MCP-Server",
@@ -902,16 +940,6 @@ export const dict = {
 
   "common.add": "Hinzufügen",
 
-  "settings.autocomplete.autoTrigger.title": "Automatische Inline-Vervollständigung aktivieren",
-  "settings.autocomplete.autoTrigger.description":
-    "Inline-Vervollständigungsvorschläge beim Tippen automatisch anzeigen",
-  "settings.autocomplete.smartKeybinding.title": "Intelligente Inline-Aufgaben-Tastenkombination aktivieren",
-  "settings.autocomplete.smartKeybinding.description":
-    "Eine intelligente Tastenkombination zum Auslösen von Inline-Aufgaben verwenden",
-  "settings.autocomplete.chatAutocomplete.title": "Chat-Textfeld-Autovervollständigung aktivieren",
-  "settings.autocomplete.chatAutocomplete.description": "Autovervollständigungsvorschläge im Chat-Textfeld anzeigen",
-  "settings.autocomplete.modelsHint":
-    "Um zu wählen, welches Modell für die Autovervollständigung verwendet wird, siehe Modelleinstellungen.",
   "settings.notifications.sounds": "Töne",
   "settings.notifications.enable.title": "Tonbenachrichtigungen aktivieren",
   "settings.notifications.enable.description":
@@ -972,6 +1000,9 @@ export const dict = {
   "settings.experimental.nativeNotebookTools.title": "Native Notebook-Tools",
   "settings.experimental.nativeNotebookTools.description":
     "Experimentelle Tools zum Lesen, Bearbeiten und Ausführen von VS Code-Notebooks aktivieren",
+  "settings.experimental.globIncludeIgnored.title": "Ignorierte Pfade durchsuchen",
+  "settings.experimental.globIncludeIgnored.description":
+    "Ordner oder Dateien, die das Glob-Tool auch dann durchsuchen soll, wenn .gitignore oder andere Ignore-Dateien sie ausschließen. Verwende Muster im gitignore-Stil relativ zum Arbeitsbereich; darin enthaltene ignorierte Ordner werden weiterhin übersprungen.",
   "settings.experimental.continueOnDeny.title": "Bei Ablehnung fortfahren",
   "settings.experimental.continueOnDeny.description":
     "Agent-Schleife fortsetzen, wenn eine Berechtigung abgelehnt wird",
@@ -989,6 +1020,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Prompt-Verlauf pro Unterhaltung",
   "settings.experimental.conversationPromptHistory.description":
     "Den Prompt-Verlauf (ArrowUp/ArrowDown) für jede Unterhaltung getrennt halten, statt einen gemeinsamen Verlauf für alle Unterhaltungen zu nutzen.",
+  "settings.experimental.agentManagerSplash.title": "Agent Manager-Startbildschirm",
+  "settings.experimental.agentManagerSplash.description":
+    "Die neue Agent Manager-Einführung mit Workflow-Beispielen ausprobieren. Wird sofort angewendet.",
   "settings.experimental.claudeMigration.title": "Claude-Code-Migration",
   "settings.experimental.claudeMigration.description":
     "Unterstützte globale CLAUDE.md-Anweisungen, einfache Skills und deaktivierte MCP-Definitionen einmalig importieren. Originale Claude-Dateien bleiben unverändert; Backend nach dem Aktivieren neu starten.",
@@ -1196,6 +1230,8 @@ export const dict = {
     "Aufgabenliste verwalten. Ermöglicht das Lesen und Aktualisieren der internen Aufgabenliste.",
   "settings.autoApprove.tool.webfetch": "URL abrufen. Erlaubt das Abrufen von Inhalten einer bestimmten URL.",
   "settings.autoApprove.tool.websearch": "Das Web durchsuchen. Ermöglicht die Durchführung externer Web-Suchen.",
+  "settings.autoApprove.tool.browser_open":
+    "Seiten im Integrierten Browser öffnen. Dies ist die Vorschau in der App, nicht die Playwright-Browserautomatisierung.",
   "settings.autoApprove.tool.external_directory":
     "Zugriff auf Dateien außerhalb des Arbeitsbereichs. Wird ausgelöst, wenn auf Dateien außerhalb des aktuellen Projektverzeichnisses zugegriffen wird.",
   "settings.autoApprove.tool.doom_loop":
@@ -1346,7 +1382,20 @@ export const dict = {
   "settings.providers.notSet": "Nicht festgelegt (Server-Standard verwenden)",
   "dialog.model.notSet": "Nicht festgelegt",
   "profile.personalAccount": "Persönliches Konto",
+  "profile.policyOrganization": "Organisationsrichtlinie",
+  "profile.policyOrganization.hint":
+    "Die ausgewählte Organisation bestimmt, welche Richtlinie lokal gilt und welche Modelle in Kilo Gateway verfügbar sind. Kilo Gateway verwendet diese Organisation für Anfragen und die Abrechnung. Der Cloud-Verlauf bleibt unverändert.",
+  "profile.policyOrganization.switchFailed": "Die Änderung der Organisationsrichtlinie konnte nicht bestätigt werden.",
+  "profile.policyOrganization.denied":
+    "Die Änderung der Organisationsrichtlinie wurde in deinem Browser nicht genehmigt.",
+  "profile.policyOrganization.expired":
+    "Die Frist zur Genehmigung im Browser ist abgelaufen. Versuche erneut, die Organisationsrichtlinie zu ändern.",
+  "profile.policyOrganization.accountMismatch":
+    "Genehmige die Änderung im Browser mit demselben Kilo-Konto wie in VS Code.",
   "profile.switchingAccount": "Konto wird gewechselt…",
+  "profile.unavailableAccount": "Nicht verfügbares Konto",
+  "profile.selectOrganization": "Organisation auswählen",
+  "profile.switchFailed": "Kontowechsel konnte nicht bestätigt werden.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/de.ts
 
@@ -1433,6 +1482,10 @@ export const dict = {
   "settings.saveBar.cancel": "Abbrechen",
   "settings.saveBar.saving": "Speichern…",
   "settings.saveBar.saveFailed": "Einstellungen konnten nicht gespeichert werden",
+  "settings.saveBar.dismissError": "Verwerfen",
+  "settings.saveBar.unconfirmedWrite": "„{{name}}“ wurde vom Erweiterungshost nicht bestätigt.",
+  "settings.saveBar.unconfirmedSave":
+    "Das Speichern wurde vom Erweiterungshost nicht bestätigt. Versuchen Sie es erneut.",
   "notifications.action.next": "Weiter",
   "notifications.action.close": "Schließen",
   "notifications.action.tryModel": "{{model}} ausprobieren",

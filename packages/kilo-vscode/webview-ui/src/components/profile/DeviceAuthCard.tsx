@@ -7,6 +7,7 @@ import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { Dialog } from "@kilocode/kilo-ui/dialog"
 import { useVSCode } from "../../context/vscode"
 import { useLanguage } from "../../context/language"
+import { localeToBcp47 } from "../../context/language-utils"
 import { generateQRCode } from "../../utils/qrcode"
 import type { DeviceAuthStatus } from "../../types/messages"
 
@@ -16,6 +17,9 @@ interface DeviceAuthCardProps {
   verificationUrl?: string
   expiresIn?: number
   error?: string
+  retryAfterSeconds?: number
+  /** Reconnect keeps the existing account; the card says so instead of offering a fresh sign-in. */
+  kind?: "reconnect"
   onCancel: () => void
   onRetry: () => void
 }
@@ -55,7 +59,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
   const vscode = useVSCode()
   const language = useLanguage()
   const dialog = useDialog()
-  const [timeRemaining, setTimeRemaining] = createSignal(props.expiresIn ?? 900)
+  const [timeRemaining, setTimeRemaining] = createSignal(props.expiresIn ?? 600)
   const [qrDataUrl, setQrDataUrl] = createSignal("")
 
   // Countdown timer
@@ -63,7 +67,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
     if (props.status !== "pending") {
       return
     }
-    setTimeRemaining(props.expiresIn ?? 900)
+    setTimeRemaining(props.expiresIn ?? 600)
     const interval = setInterval(() => {
       setTimeRemaining((prev) => Math.max(0, prev - 1))
     }, 1000)
@@ -98,7 +102,15 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
     }
   }
 
-  const errorSummary = () => compactError(props.error, language.t("deviceAuth.status.failed"))
+  const errorSummary = () => {
+    if (props.retryAfterSeconds === undefined) return compactError(props.error, language.t("deviceAuth.status.failed"))
+    const format = new Intl.NumberFormat(localeToBcp47(language.locale()), {
+      style: "unit",
+      unit: "second",
+      unitDisplay: "long",
+    })
+    return language.t("deviceAuth.error.rateLimited", { delay: format.format(props.retryAfterSeconds) })
+  }
 
   const hasErrorDetails = () => {
     if (!props.error) return false
@@ -159,6 +171,10 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               {language.t("deviceAuth.status.initiating")}
             </span>
           </div>
+          {/* The card must always be escapable: a preflight or confirmation can outlive its client. */}
+          <Button variant="ghost" onClick={props.onCancel} style={{ width: "100%" }}>
+            {language.t("common.cancel")}
+          </Button>
         </Card>
       </Match>
 
@@ -174,7 +190,7 @@ const DeviceAuthCard: Component<DeviceAuthCardProps> = (props) => {
               "text-align": "center",
             }}
           >
-            {language.t("deviceAuth.title")}
+            {language.t(props.kind === "reconnect" ? "deviceAuth.title.reconnect" : "deviceAuth.title")}
           </h3>
 
           {/* Step 1: URL */}

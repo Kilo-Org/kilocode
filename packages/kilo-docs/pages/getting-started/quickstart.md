@@ -104,7 +104,6 @@ kilo run --auto "fix the failing tests in test/auth.test.ts"
 
 Now that you've completed your first task, try these capabilities:
 
-- **[Autocomplete](/docs/code-with-ai/features/autocomplete)** — Get inline code suggestions as you type in your editor
 - **[Agents](/docs/code-with-ai/agents/using-agents)** — Switch between specialized agents for coding, architecture, debugging, and more
 - **[Git](/docs/code-with-ai/features/git-commit-generation)** — Auto-generate commit messages from your changes
 

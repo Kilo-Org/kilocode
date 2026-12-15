@@ -24,6 +24,7 @@ import com.intellij.ui.NewUI
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.ScrollingUtil
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.JBList
 import com.intellij.ui.popup.AbstractPopup
 import com.intellij.util.ui.JBUI
@@ -57,6 +58,11 @@ private val COLLAPSE: Icon = IconLoader.getIcon("/icons/collapse.svg", PickerPop
 internal class PickerPopup<T>(
     private val anchor: JComponent,
     private val placement: Placement,
+    /**
+     * Explicit screen anchor, overriding [placement]. Needed by a list row cell, which is a renderer
+     * stamp rather than a live component, so there is nothing to place the popup underneath.
+     */
+    private val at: RelativePoint? = null,
     private val rows: (String) -> List<T>,
     private val model: CollectionListModel<T>,
     private val renderer: PickerListRenderer<T>,
@@ -77,6 +83,8 @@ internal class PickerPopup<T>(
     private val maxVisibleRows: Int = 10,
     private val emptyListHeight: Int = 120,
     private val emptyText: String = KiloBundle.message("model.picker.no.matches"),
+    private val searchPlaceholder: String = KiloBundle.message("model.picker.search"),
+    private val status: JComponent? = null,
 ) {
     enum class Placement { ABOVE, BELOW, UNDERNEATH }
     enum class Mode { Single, Multi }
@@ -93,7 +101,7 @@ internal class PickerPopup<T>(
         cellRenderer = renderer
     }
     private val field = if (search) SearchTextField(false).apply {
-        textEditor.emptyText.text = KiloBundle.message("model.picker.search")
+        textEditor.emptyText.text = searchPlaceholder
     } else null
     private val expand = details?.let {
         HoverIcon().apply { cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) }
@@ -105,7 +113,8 @@ internal class PickerPopup<T>(
     private var foot: JComponent? = null
     private var shown = false
 
-    fun show(): JBPopup {
+    fun create(): JBPopup {
+        if (::popup.isInitialized) return popup
         installSearch()
         installKeys(list)
         installMouse()
@@ -157,11 +166,12 @@ internal class PickerPopup<T>(
             .setMovable(false)
             .createPopup()
         if (details is Disposable) Disposer.register(popup, details)
-        when (placement) {
-            Placement.ABOVE -> popup.show(PopupShowOptions.aboveComponent(anchor))
-            Placement.BELOW,
-            Placement.UNDERNEATH -> popup.showUnderneathOf(anchor)
-        }
+        return popup
+    }
+
+    fun show(): JBPopup {
+        create()
+        place()
         shown = true
         SwingUtilities.invokeLater {
             field?.let {
@@ -178,7 +188,8 @@ internal class PickerPopup<T>(
      * which leaves the selection empty when the remembered row is gone, a picker must always offer a
      * candidate to accept, so this falls back to the first row.
      */
-    fun refresh(prefer: Any? = selectedKey(), at: Int? = null) {
+    fun refresh(prefer: Any? = selectedKey(), at: Int? = null, message: String? = null) {
+        if (message != null) list.emptyText.text = message
         val data = rows(field?.text.orEmpty())
         model.replaceAll(data)
         val idx = at?.takeIf { it in data.indices }
@@ -187,10 +198,24 @@ internal class PickerPopup<T>(
             ?: -1
         if (idx >= 0) choose(idx) else list.clearSelection()
         preview()
+        if (message != null) resize()
     }
 
     fun repaint() {
         list.repaint()
+    }
+
+    private fun place() {
+        val point = at
+        if (point != null) {
+            popup.show(point)
+            return
+        }
+        when (placement) {
+            Placement.ABOVE -> popup.show(PopupShowOptions.aboveComponent(anchor))
+            Placement.BELOW,
+            Placement.UNDERNEATH -> popup.showUnderneathOf(anchor)
+        }
     }
 
     private fun header(): JComponent {
@@ -212,7 +237,9 @@ internal class PickerPopup<T>(
     }
 
     private fun footer(): JComponent? {
-        if (autoClose) return null
+        if (autoClose) return status?.apply {
+            border = JBUI.Borders.empty(UiStyle.Gap.sm(), UiStyle.Gap.pad())
+        }
         val btn = JButton(CommonBundle.getCloseButtonText()).apply {
             putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
             background = popupBackground
@@ -223,6 +250,7 @@ internal class PickerPopup<T>(
         return JPanel(BorderLayout()).apply {
             background = popupBackground
             border = JBUI.Borders.empty(UiStyle.Gap.pad(), UiStyle.Gap.pad(), UiStyle.Gap.pad(), UiStyle.Gap.pad())
+            status?.let { add(it, BorderLayout.WEST) }
             add(btn.align(HAlign.RIGHT, VAlign.CENTER), BorderLayout.CENTER)
         }
     }
@@ -236,14 +264,16 @@ internal class PickerPopup<T>(
         })
         editor.registerKeyboardAction({ move(-1) }, KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), JComponent.WHEN_FOCUSED)
         editor.registerKeyboardAction({ move(1) }, KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), JComponent.WHEN_FOCUSED)
-        installKeys(editor)
+        installKeys(editor, toggleWithSpace = false)
     }
 
-    private fun installKeys(component: JComponent) {
+    private fun installKeys(component: JComponent, toggleWithSpace: Boolean = true) {
         component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), JComponent.WHEN_FOCUSED)
         component.registerKeyboardAction({ popup.cancel() }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_FOCUSED)
         if (mode == Mode.Multi) {
-            component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), JComponent.WHEN_FOCUSED)
+            if (toggleWithSpace) {
+                component.registerKeyboardAction({ list.selectedValue?.let(::primary) }, KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), JComponent.WHEN_FOCUSED)
+            }
             return
         }
         if (onTrailing != null) {
@@ -356,13 +386,14 @@ internal class PickerPopup<T>(
         val bar = if (list.model.size > maxVisibleRows) scroll.verticalScrollBar.preferredSize.width else 0
         val listWidth = width + bar
         val detailWidth = if (expanded && details != null) width else 0
-        val footHeight = foot?.preferredSize?.height ?: 0
+        val footHeight = foot?.takeIf { it.isVisible }?.preferredSize?.height ?: 0
         val size = Dimension(listWidth + detailWidth, head.preferredSize.height + height + footHeight)
         scroll.preferredSize = Dimension(listWidth, height)
         return size
     }
 
     private fun computeListPreferredWidth(list: JList<T>): Int {
+        if (minWidth == maxWidth) return JBUI.scale(minWidth)
         val renderer = list.cellRenderer ?: return JBUI.scale(minWidth)
         val model = list.model
         val max = (0 until model.size).maxOfOrNull { idx ->

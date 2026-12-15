@@ -1,0 +1,32 @@
+# kilocode_change - new file
+# Caller: docs-build.yml (publish). The policy pins repository, ref, environment and workflow ref, so
+# the exchanged token opens only the one Vercel project this job deploys.
+name: "Vercel OIDC token"
+description: "Exchange the job's GitHub OIDC token for a short-lived Vercel CLI token through one Vercel OIDC policy and set it as a masked output"
+inputs:
+  policy-id:
+    description: "Vercel OIDC policy id (pol_...); the policy pins the audience, repository, ref, environment and workflow ref"
+    required: true
+  team-id:
+    description: "Vercel team id that owns the policy"
+    required: false
+    default: "team_ItxRShuUkJaEd9GmXMEEgunb"
+  audience:
+    description: "Audience of the GitHub OIDC token; it must equal the policy aud claim"
+    required: false
+    default: "https://github.com/Kilo-Org"
+outputs:
+  token:
+    description: "Short-lived Vercel access token of the policy (masked in the job log)"
+    value: ${{ steps.exchange.outputs.token }}
+runs:
+  using: "composite"
+  steps:
+    - name: Exchange the GitHub OIDC token for a Vercel token
+      id: exchange
+      shell: bash
+      env:
+        INPUT_POLICY_ID: ${{ inputs.policy-id }}
+        INPUT_TEAM_ID: ${{ inputs.team-id }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: bash "$GITHUB_ACTION_PATH/vercel-oidc-token.sh"

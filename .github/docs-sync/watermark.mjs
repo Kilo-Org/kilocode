@@ -11,7 +11,8 @@
  */
 
 import { pathToFileURL } from "node:url"
-import { appendOutput, appendSummary, repo, searchIssues } from "./lib.mjs"
+import { api, APP_LOGIN, appendOutput, appendSummary, BOT_LOGINS, repo, searchIssues } from "./lib.mjs"
+import { isSurfaceBranch } from "./surfaces.mjs"
 
 const FALLBACK_HOURS = 72
 const CAP_DAYS = 14
@@ -29,24 +30,44 @@ function extractMarker(body) {
  * `updated-desc`, so that PR is the one the latest run refreshed. Scanning in
  * `created-desc` order instead could read a surface PR that this run skipped
  * (its body still carries an older marker) and regress or pin the watermark.
+ *
+ * The Kilo Maintainer app also opens release and pin PRs, and anyone with
+ * triage access can label one of them auto-docs, so an app PR counts only when
+ * `isSurfacePr(number)` confirms it is a docs-sync surface PR. Search results
+ * carry no head, so only an app PR whose body holds a marker is looked up.
+ * github-actions[bot] PRs keep the trust they had before the switch.
  */
-export function pickWatermark(prs) {
+export async function pickWatermark(prs, { isSurfacePr }) {
   for (const pr of Array.isArray(prs) ? prs : []) {
     // Only trust markers on PRs authored by the bot itself: bodies are
     // editable and the label can be applied by anyone with triage access.
-    if (pr.user?.login !== "github-actions[bot]") continue
+    const login = pr.user?.login
+    if (!BOT_LOGINS.includes(login)) continue
     const marker = extractMarker(pr.body)
-    if (marker) return { number: pr.number, marker }
+    if (!marker) continue
+    if (login === APP_LOGIN && !(await isSurfacePr(pr.number))) {
+      console.log(`ignoring auto-docs PR #${pr.number}: not a docs-sync surface PR`)
+      continue
+    }
+    return { number: pr.number, marker }
   }
   return null
 }
 
-async function findWatermark() {
-  const r = repo()
+/**
+ * The watermark from the bot's latest open, else merged, auto-docs PR. A
+ * failed head lookup fails the run rather than skip a marker and regress the
+ * watermark.
+ */
+export async function findWatermark({ r = repo(), search = searchIssues, get = api } = {}) {
+  const isSurfacePr = async (number) => {
+    const detail = await get(`/repos/${r}/pulls/${number}`)
+    return detail?.head?.repo?.full_name === r && isSurfaceBranch(detail?.head?.ref)
+  }
   for (const state of ["open", "merged"]) {
     const query = `repo:${r} is:pr label:auto-docs sort:updated-desc ${state === "open" ? "is:open" : "is:merged"}`
-    const prs = await searchIssues(query, { maxPages: 1 })
-    const picked = pickWatermark(prs)
+    const prs = await search(query, { maxPages: 1 })
+    const picked = await pickWatermark(prs, { isSurfacePr })
     if (picked) {
       console.log(`watermark from ${state} PR #${picked.number}: ${picked.marker.toISOString()}`)
       return picked.marker

@@ -1,21 +1,22 @@
 ---
 title: "Using Mistral AI with Kilo Code"
-description: "Configure Mistral AI models, including Codestral, in Kilo Code. Guide to getting an API key and setup for VS Code and the CLI."
+description: "Configure Mistral AI models in Kilo Code. Guide to getting an API key and setup for VS Code and the CLI."
 sidebar_label: Mistral AI
 ---
 
 # Using Mistral AI With Kilo Code
 
-Kilo Code supports accessing models through the Mistral AI API, including both standard Mistral models and the code-specialized Codestral model.
+Kilo Code supports accessing models through the Mistral AI API, including Mistral's chat and reasoning models.
 
 **Website:** [https://mistral.ai/](https://mistral.ai/)
 
 ## Getting an API Key
 
-1.  **Sign Up/Sign In:** Go to the [Mistral Platform](https://console.mistral.ai/). Create an account or sign in. You may need to go through a verification process.
-2.  **Create an API Key:**
-    - [La Plateforme API Key](https://console.mistral.ai/api-keys/) and/or
-    - [Codestral API Key](https://console.mistral.ai/codestral)
+1. Sign in to [Mistral AI Studio](https://console.mistral.ai/).
+2. Open **API Keys** and create a standard Studio API key.
+3. Copy the key and store it securely. Mistral only shows the full key once.
+
+See Mistral's [API key setup guide](https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key) for the current steps.
 
 ## Configuration in Kilo Code
 
@@ -64,16 +65,4 @@ Then set your default model:
 
 Mistral's adjustable reasoning support is exposed only for reasoning-capable Mistral Small 4 models: `mistral-small-2603` and `mistral-small-latest`. When one of these models is selected, Kilo offers a `high` variant that sends `reasoningEffort: "high"` to the Mistral provider.
 
-Other Mistral models do not get automatic reasoning variants, even if they appear in the same provider. See Mistral's [reasoning documentation](https://docs.mistral.ai/studio-api/conversations/reasoning) for provider-level details.
-
-## Using Codestral
-
-[Codestral](https://docs.mistral.ai/vibe/code/overview) is a model specifically designed for code generation and interaction.
-Only for Codestral you could use different endpoints (Default: codestral.mistral.ai).
-For the La Platforme API Key change the **Codestral Base Url** to: https://api.mistral.ai
-
-To use Codestral:
-
-1.  **Select "Mistral" as the API Provider.**
-2.  **Select a Codestral Model**
-3.  **Enter your Codestral (codestral.mistral.ai) or La Plateforme (api.mistral.ai) API Key.**
+Other Mistral models do not get automatic reasoning variants, even if they appear in the same provider. See Mistral's [reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning) for provider-level details.

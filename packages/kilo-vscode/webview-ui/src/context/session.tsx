@@ -45,6 +45,7 @@ import type {
   ModelSelection,
   ModelUsageMap,
   ContextUsage,
+  CloudSessionImportFailedMessage,
   AgentInfo,
   SkillInfo,
   ExtensionMessage,
@@ -61,12 +62,7 @@ import { removeSessionPermissions, upsertPermission } from "./permission-queue"
 import {
   computeStatus,
   calcContextUsage,
-  buildFamilyCosts,
-  buildFamilyParentsFromTools,
-  buildFamilyLabelsFromTools,
-  buildCostBreakdown,
   buildSessionToolParts,
-  childID,
   ancestry,
   inUse,
   dropSet,
@@ -81,7 +77,7 @@ import {
   type MessagePageState,
 } from "./session-utils"
 import { Identifier } from "../utils/id"
-import { resolveModelSelection } from "./model-selection"
+import { resolveModelSelection, unavailableModelToast } from "./model-selection"
 import { COMPOSER, getAgentModel, getSelected } from "./session-model-store"
 import { isModelValid } from "./provider-utils"
 import { createSessionRecovery } from "./session-recovery"
@@ -105,6 +101,7 @@ import { goalControl } from "../../../src/kilo-provider/command-completion"
 import { continuation } from "./session-continuation"
 import { clearIfOn, createCloudPrune } from "./session-cloud-prune"
 import { isSameSessionTree } from "./model-usage"
+import { createSessionDollars, dollarBreakdown, visibleFamily } from "./session-dollars"
 import { createDraftAgentSeed, resolvePromptAgent, resolveScopeAgent } from "./session-agent"
 import { createModelSelector } from "./session-model-selector"
 import { createModelPreferences } from "./session-model-preferences"
@@ -127,7 +124,7 @@ interface SessionStore {
   recentModels: ModelSelection[]
   favoriteModels: ModelSelection[]
   modelUsageHistory: ModelUsageMap
-  modelUsage: Record<string, { requestID: string; data?: SessionModelUsage }>
+  modelUsage: Record<string, { requestID: string; data?: SessionModelUsage; dollarScope?: string }>
 }
 
 interface CloseState {
@@ -172,6 +169,14 @@ export const SessionProvider: ParentComponent = (props) => {
   const pendingSubmissions = new Map<string, string>()
   const recoveries = new Map<string, Set<string>>()
   const removedSessions = new Set<string>()
+  // Sessions whose cached transcript a closed panel released. Transcript events
+  // are dropped for them until the session is selected, so a child that keeps
+  // running cannot refill the cache that release dropped.
+  // Status, permission, question and suggestion events still arrive.
+  const releasedTranscripts = new Set<string>()
+  // Transcript arrival for a released session stays out of the store until the
+  // session is selected: a running child keeps streaming after its panel closes.
+  const transcriptDropped = (sessionID: string | undefined) => sessionID != null && releasedTranscripts.has(sessionID)
   const terminalPermissions = new Map<string, undefined>()
   const aborts = createAbortState()
 
@@ -250,8 +255,7 @@ export const SessionProvider: ParentComponent = (props) => {
   const [respondingPermissions, setRespondingPermissions] = createSignal<Set<string>>(new Set())
 
   // Pending questions
-  const [questions, setQuestions] = createSignal<QuestionRequest[]>([])
-  const cah = createCostAlertHandler(vscode.postMessage, handleQuestionRequest, handleQuestionResolved, language.t)
+  const [pendingQuestions, setQuestions] = createSignal<QuestionRequest[]>([])
 
   // Tracks question IDs that failed so the UI can reset sending state
   const [questionErrors, setQuestionErrors] = createSignal<Set<string>>(new Set())
@@ -379,14 +383,29 @@ export const SessionProvider: ParentComponent = (props) => {
     modelUsageHistory: {},
     modelUsage: {},
   })
-  const [modelUsageReady, setModelUsageReady] = createSignal(false)
+  const dollars = createSessionDollars({
+    session: currentSessionID,
+    cloud: cloudPreviewId,
+    connected: server.isConnected,
+    project: agentProjectId,
+    directory: server.workspaceDirectory,
+    active: vscode.active,
+    refreshUsage: refreshModelUsage,
+    post: vscode.postMessage,
+    listen: vscode.onMessage,
+  })
+  const cah = createCostAlertHandler(vscode.postMessage, language.t, (alert) => {
+    const route = dollars.current()?.route
+    return !!route && route === alert.route && alert.sessionID === currentSessionID()
+  })
+  const questions = createMemo(() => [...pendingQuestions(), ...cah.questions()])
   let modelUsageQueued = false
 
   function refreshModelUsage() {
     const sessionID = currentSessionID()
     if (!sessionID || sessionID.startsWith("cloud:")) return
     const requestID = crypto.randomUUID()
-    setStore("modelUsage", sessionID, { requestID, data: store.modelUsage[sessionID]?.data })
+    setStore("modelUsage", sessionID, { ...store.modelUsage[sessionID], requestID })
     vscode.postMessage({ type: "requestSessionModelUsage", sessionID, requestID })
   }
 
@@ -610,9 +629,9 @@ export const SessionProvider: ParentComponent = (props) => {
     if (pending.modelID) selectModel(KILO_PROVIDER_ID, pending.modelID)
   })
 
-  function submission(sessionID?: string, model = selected(sessionID)) {
+  function submission(sessionID: string | undefined, model: ModelSelection) {
     return {
-      model: model ? { providerID: model.providerID, modelID: model.modelID } : undefined,
+      model: { providerID: model.providerID, modelID: model.modelID },
       variant: variants.request(sessionID),
       agent: resolvePromptAgent({
         sessionID,
@@ -718,7 +737,7 @@ export const SessionProvider: ParentComponent = (props) => {
         handlePermissionResolved(message.permissionID)
         break
       case "permissionError":
-        handlePermissionError(message.permissionID, message.stale)
+        handlePermissionError(message.permissionID, message.stale, message.message)
         break
     }
   })
@@ -855,7 +874,11 @@ export const SessionProvider: ParentComponent = (props) => {
     if (message.type !== "sessionModelUsageLoaded") return false
     const state = store.modelUsage[message.sessionID]
     if (state?.requestID === message.requestID) {
-      setStore("modelUsage", message.sessionID, { requestID: message.requestID, data: message.data })
+      setStore("modelUsage", message.sessionID, {
+        requestID: message.requestID,
+        data: message.data,
+        dollarScope: message.dollarScope,
+      })
     }
     return true
   }
@@ -886,6 +909,18 @@ export const SessionProvider: ParentComponent = (props) => {
     if (message.type === "extensionDataReady") queueModelUsageRefresh()
   }
 
+  function handleCloudMessage(message: ExtensionMessage) {
+    if (message.type === "cloudSessionDataLoaded") {
+      batch(() => {
+        if (!dollars.acceptPreview(message)) return
+        handleCloudSessionDataLoaded(message.cloudSessionId, message.title, message.messages)
+      })
+    }
+    if (message.type === "cloudSessionImportFailed") {
+      if (!message.requestID || dollars.previewCurrent(message.cloudSessionId, message.requestID)) cloudFailed(message)
+    }
+  }
+
   function handleExtensionMessage(message: ExtensionMessage): void {
     // Route suggestion messages (extracted to stay within complexity limit)
     routeSuggestionMessage(message)
@@ -895,6 +930,7 @@ export const SessionProvider: ParentComponent = (props) => {
     handleCommandCompletion(message)
     handleResumeResult(message)
     cah.handleMessage(message)
+    handleCloudMessage(message)
     switch (message.type) {
       case "sessionCreated":
         handleSessionCreated(message.session, message.draftID)
@@ -1002,54 +1038,37 @@ export const SessionProvider: ParentComponent = (props) => {
         handleSendMessageFailed(message as unknown as SendMessageFailedMessage)
         break
 
-      case "cloudSessionDataLoaded":
-        handleCloudSessionDataLoaded(message.cloudSessionId, message.title, message.messages)
-        break
-
       case "cloudSessionImported":
         handleCloudSessionImported(message.cloudSessionId, message.session)
         break
-
-      case "cloudSessionImportFailed": {
-        const failedKey = `cloud:${message.cloudSessionId}`
-        pruneCloudOrphans(failedKey)
-        setStore(
-          "sessions",
-          produce((sessions) => {
-            delete sessions[failedKey]
-          }),
-        )
-        setStore(
-          "messages",
-          produce((messages) => {
-            delete messages[failedKey]
-          }),
-        )
-        setStore(
-          "toolParts",
-          produce((toolParts) => {
-            delete toolParts[failedKey]
-          }),
-        )
-        // cloudPreviewId stores the raw cloud session id (see selectCloudSession),
-        // not the synthetic "cloud:<id>" key used for session/draft ids.
-        clearIfOn(cloudPreviewId, () => setLoading(false), message.cloudSessionId)
-        clearIfOn(cloudPreviewId, () => setCloudPreviewId(null), message.cloudSessionId)
-        clearIfOn(currentSessionID, () => setCurrentSessionID(undefined), failedKey)
-        clearIfOn(draftSessionID, () => setDraftSessionID(undefined), failedKey)
-        showToast({
-          variant: "error",
-          title: language.t("session.cloud.import.failed") ?? "Failed to import cloud session",
-          description: message.error,
-        })
-        console.error("[Kilo New] Cloud session import failed:", message.error)
-        break
-      }
 
       case "worktreeStatsLoaded":
         setWorktreeStats({ files: message.files, additions: message.additions, deletions: message.deletions })
         break
     }
+  }
+
+  function cloudFailed(message: CloudSessionImportFailedMessage) {
+    const failedKey = `cloud:${message.cloudSessionId}`
+    pruneCloudOrphans(failedKey)
+    setStore(
+      produce((s) => {
+        delete s.sessions[failedKey]
+        delete s.messages[failedKey]
+        delete s.toolParts[failedKey]
+      }),
+    )
+    // The preview uses the raw id; the session and draft use the synthetic key.
+    clearIfOn(cloudPreviewId, () => setLoading(false), message.cloudSessionId)
+    clearIfOn(cloudPreviewId, () => setCloudPreviewId(null), message.cloudSessionId)
+    clearIfOn(currentSessionID, () => setCurrentSessionID(undefined), failedKey)
+    clearIfOn(draftSessionID, () => setDraftSessionID(undefined), failedKey)
+    showToast({
+      variant: "error",
+      title: language.t("session.cloud.import.failed") ?? "Failed to import cloud session",
+      description: message.error,
+    })
+    console.error("[Kilo New] Cloud session import failed:", message.error)
   }
 
   onMount(() => {
@@ -1063,7 +1082,6 @@ export const SessionProvider: ParentComponent = (props) => {
     const unsubscribe = vscode.onMessage((message) => {
       if (!isStaleAgentSession(message, agentProjectId())) frames.push(message)
     })
-    setModelUsageReady(true)
     onCleanup(() => {
       unsubscribeProject()
       unsubscribeAck()
@@ -1075,6 +1093,7 @@ export const SessionProvider: ParentComponent = (props) => {
   // Event handlers
   function handleSessionCreated(session: SessionInfo, draftID?: string) {
     removedSessions.delete(session.id)
+    releasedTranscripts.delete(session.id)
     freshSessions.add(session.id)
     if (draftID) aborts.move(draftID, session.id)
     batch(() => {
@@ -1234,6 +1253,11 @@ export const SessionProvider: ParentComponent = (props) => {
   ) {
     const mode = input.mode ?? "replace"
     const reset = mode === "prepend"
+    // A released session's rows come back only when the user asks for it: a
+    // selection clears the marker before it posts its fetch, so a snapshot that
+    // arrives on its own, such as the host re-syncing a still-running child,
+    // cannot rebuild the transcript behind a closed panel.
+    if (transcriptDropped(sessionID)) return
 
     if (submissionMap[sessionID]) {
       for (const message of messages) {
@@ -1372,6 +1396,7 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handleMessageCreated(message: Message) {
+    if (transcriptDropped(message.sessionID)) return
     if (message.role === "assistant") clearSessionDraftDiscarded(message.sessionID)
     // Message confirmed by server — no longer optimistic.
     // Keep placeholder parts until their canonical part.updated events arrive.
@@ -1430,6 +1455,8 @@ export const SessionProvider: ParentComponent = (props) => {
       console.warn("[Kilo New] Part updated without messageID:", part.id, part.type)
       return
     }
+
+    if (transcriptDropped(sessionID ?? part.sessionID)) return
 
     if (sessionID) patchPage(sessionID, { lastMutation: "update" })
     patchToolPart(sessionID, effectiveMessageID, part)
@@ -1495,6 +1522,7 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function handlePartRemoved(sessionID: string | undefined, messageID: string, partID: string) {
+    if (transcriptDropped(sessionID)) return
     if (sessionID) patchPage(sessionID, { lastMutation: "update" })
     dropToolPart(sessionID, partID)
     stash.removePart(messageID, partID)
@@ -1565,7 +1593,7 @@ export const SessionProvider: ParentComponent = (props) => {
     })
   }
 
-  function handlePermissionError(permissionID: string, stale?: boolean) {
+  function handlePermissionError(permissionID: string, stale?: boolean, message?: string) {
     setRespondingPermissions((prev) => {
       if (!prev.has(permissionID)) return prev
       const next = new Set(prev)
@@ -1577,10 +1605,7 @@ export const SessionProvider: ParentComponent = (props) => {
       setPermissions((prev) => prev.filter((p) => p.id !== permissionID))
       return
     }
-    showToast({
-      variant: "error",
-      title: language.t("settings.permissions.toast.updateFailed.title"),
-    })
+    showToast({ variant: "error", title: message ?? language.t("settings.permissions.toast.updateFailed.title") })
   }
 
   function handleQuestionRequest(question: QuestionRequest) {
@@ -1705,36 +1730,6 @@ export const SessionProvider: ParentComponent = (props) => {
     return tools.filter((part) => !part.messageID || ids.has(part.messageID))
   }
 
-  /**
-   * BFS walk over message parts to discover all session IDs in a session's
-   * family tree (self + subagents + sub-subagents). Reads directly from the
-   * store so it's reactive — automatically updates when new parts arrive.
-   */
-  function sessionIDs(rootID: string, source: (sessionID: string) => Message[]): Set<string> {
-    const ids = new Set<string>([rootID])
-    const queue = [rootID]
-    while (queue.length > 0) {
-      const sid = queue.pop()!
-      const tools = store.toolParts[sid]
-      if (!tools || tools.length === 0 || !tools.some((t) => t.tool === "task")) continue
-      for (const p of visibleToolParts(sid, source(sid))) {
-        const child = childID(
-          p as {
-            type: string
-            tool?: string
-            metadata?: { sessionId?: string }
-            state?: { metadata?: { sessionId?: string } }
-          },
-        )
-        if (child && !ids.has(child)) {
-          ids.add(child)
-          queue.push(child)
-        }
-      }
-    }
-    return ids
-  }
-
   const lineage = createMemo(() => ancestry(store.sessions, store.toolParts, closeMap))
 
   function sessionFamily(rootID: string): Set<string> {
@@ -1754,15 +1749,6 @@ export const SessionProvider: ParentComponent = (props) => {
     if (family.has(sessionID) || (!!parentID && family.has(parentID))) return true
     return isSameSessionTree(current, sessionID, (id) => store.sessions[id], parentID)
   }
-
-  function visibleFamily(rootID: string): Set<string> {
-    return sessionIDs(rootID, visible)
-  }
-
-  createEffect(() => {
-    if (!modelUsageReady() || !server.isConnected() || !currentSessionID()) return
-    untrack(refreshModelUsage)
-  })
 
   /** Return permissions scoped to the given session's family (self + subagents). */
   function scopedPermissions(sessionID: string | undefined): PermissionRequest[] {
@@ -1888,33 +1874,55 @@ export const SessionProvider: ParentComponent = (props) => {
       setSessions: (updater) => setStore("sessions", produce(updater)),
     })
     batch(() => {
+      for (const info of loaded) removedSessions.delete(info.id)
       for (const info of loaded) if (store.sessions[info.id]) recoverInfo(info)
     })
     paging.finish(hasMore ?? false)
     setSessionsProject(hasMore ? undefined : projectId)
   }
 
+  // Drops the cached transcript. Todos are session state, not transcript state:
+  // a release keeps them and only the delete path clears them. The session row,
+  // drafts and event suppression also belong to the delete path.
+  function dropTranscript(sessionID: string) {
+    const ids = (store.messages[sessionID] ?? []).map((m) => m.id)
+    for (const id of ids) optimisticParts.delete(id)
+    for (const id of ids) stash.remove(id)
+    clearHiddenErrors(ids)
+    setStore(
+      produce((s) => {
+        delete s.messages[sessionID]
+        for (const id of ids) delete s.parts[id]
+        delete s.toolParts[sessionID]
+      }),
+    )
+    // prettier-ignore
+    setPages(produce((map) => { delete map[sessionID] }))
+    // prettier-ignore
+    setLoaded((prev) => { if (!prev.has(sessionID)) return prev; const next = new Set(prev); next.delete(sessionID); return next })
+    pendingOptimistic.delete(sessionID)
+  }
+
+  // Release drops only the cached transcript: drafts, todos and the session's
+  // events stay. It is still current, so clear its latched loading signal.
+  function releaseSession(sessionID: string) {
+    releasedTranscripts.add(sessionID)
+    dropTranscript(sessionID)
+    if (sessionID === currentSessionID()) setLoading(false)
+  }
+
   function handleSessionDeleted(sessionID: string) {
     removedSessions.add(sessionID)
-    pendingOptimistic.delete(sessionID)
+    releasedTranscripts.delete(sessionID)
     freshSessions.delete(sessionID)
     aborts.clear(sessionID)
     confirmSubmissions(sessionID)
     batch(() => {
-      // Collect message IDs so we can clean up their parts (store + stash)
-      const msgs = store.messages[sessionID] ?? []
-      const msgIds = msgs.map((m) => m.id)
-      for (const id of msgIds) optimisticParts.delete(id)
-      for (const id of msgIds) stash.remove(id)
-      clearHiddenErrors(msgIds)
-
+      dropTranscript(sessionID)
       setStore(
         produce((s) => {
           delete s.sessions[sessionID]
-          delete s.messages[sessionID]
-          for (const id of msgIds) delete s.parts[id]
-          delete s.toolParts[sessionID]
-          delete s.todos[sessionID]
+          delete s.todos[sessionID] // session state, unlike the transcript
           for (const [id, state] of Object.entries(s.modelUsage)) {
             if (id === sessionID || state.data?.sessionIDs.includes(sessionID)) delete s.modelUsage[id]
           }
@@ -1923,8 +1931,6 @@ export const SessionProvider: ParentComponent = (props) => {
           for (const key of sessionVariantKeys(s.variantSelections, sessionID)) delete s.variantSelections[key]
         }),
       )
-      // prettier-ignore
-      setPages(produce((map) => { delete map[sessionID] }))
       // Clean up pending questions/errors for the deleted session
       const deleted = questions()
         .filter((q) => q.sessionID === sessionID)
@@ -1961,8 +1967,6 @@ export const SessionProvider: ParentComponent = (props) => {
         if (id.endsWith(suffix)) terminalPermissions.delete(id)
       }
       // prettier-ignore
-      setLoaded((prev) => { if (!prev.has(sessionID)) return prev; const next = new Set(prev); next.delete(sessionID); return next })
-      // prettier-ignore
       setStatusMap(produce((map) => { delete map[sessionID] }))
       clearClose(sessionID)
       // prettier-ignore
@@ -1980,6 +1984,7 @@ export const SessionProvider: ParentComponent = (props) => {
 
   // Splices the message from the store and deletes its parts.
   function handleMessageRemoved(sessionID: string, messageID: string) {
+    if (transcriptDropped(sessionID)) return
     pendingOptimistic.get(sessionID)?.delete(messageID)
     finishSubmission(messageID)
     optimisticParts.delete(messageID)
@@ -2189,16 +2194,11 @@ export const SessionProvider: ParentComponent = (props) => {
   }
 
   function available(selection: ModelSelection | null): selection is ModelSelection {
-    const resolved = resolveModelSelection({ ...environment(), session: selection })
+    const env = environment()
+    const resolved = resolveModelSelection({ ...env, session: selection })
     if (selection && resolved?.providerID === selection.providerID && resolved.modelID === selection.modelID)
       return true
-    // Say why the picker is empty when an organization's Kilo catalog failed to load.
-    const unavailable = provider.kiloUnavailable()
-    showToast({
-      variant: "error",
-      title: unavailable ? language.t("dialog.model.unavailable") : language.t("dialog.model.select.title"),
-      description: unavailable ? language.t("session.activity.retry") : undefined,
-    })
+    showToast(unavailableModelToast(selection, env.providers, provider.kiloUnavailable(), language.t))
     return false
   }
 
@@ -2444,6 +2444,7 @@ export const SessionProvider: ParentComponent = (props) => {
     response: "once" | "always" | "reject",
     approvedAlways: string[],
     deniedAlways: string[],
+    removedAlways: string[],
     feedback?: string,
   ): boolean {
     // The rendered request must still exist in this provider. Never fall back to
@@ -2453,10 +2454,8 @@ export const SessionProvider: ParentComponent = (props) => {
     if (isTerminalPermission(permissionId, permission.sessionID)) return false
     if (respondingPermissions().has(permissionId)) return false
 
-    // Mark as responding so the UI disables the buttons.
-    // The permission is removed when the server confirms via permission.replied SSE.
+    // Disable the buttons until the server confirms via the permission.replied event.
     setRespondingPermissions((prev) => new Set(prev).add(permissionId))
-
     const message = feedback?.trim()
     vscode.postMessage({
       type: "permissionResponse",
@@ -2465,6 +2464,7 @@ export const SessionProvider: ParentComponent = (props) => {
       response,
       approvedAlways,
       deniedAlways,
+      removedAlways,
       ...(message ? { feedback: message } : {}),
     })
     return true
@@ -2488,17 +2488,16 @@ export const SessionProvider: ParentComponent = (props) => {
     })
   }
 
-  function replyToQuestion(requestID: string, answers: string[][]) {
+  // A request must still exist in this provider, and its owning session is the
+  // only attribution: never fall back to the currently selected session. The
+  // boolean lets a still-mounted dock drop its sending state on a no-op.
+  function replyToQuestion(requestID: string, answers: string[][]): boolean {
     clearQuestionError(requestID)
+    if (cah.reply(requestID, "continue")) return true
     const question = questions().find((item) => item.id === requestID)
-    const sessionID = question?.sessionID ?? currentSessionID() ?? ""
-    if (cah.reply(requestID, "continue")) return
-    vscode.postMessage({
-      type: "questionReply",
-      requestID,
-      sessionID,
-      answers,
-    })
+    if (!question) return false
+    vscode.postMessage({ type: "questionReply", requestID, sessionID: question.sessionID, answers })
+    return true
   }
 
   function dismissQuestion(requestID: string) {
@@ -2510,39 +2509,30 @@ export const SessionProvider: ParentComponent = (props) => {
   function closeQuestion(id: string) {
     cah.close(id, dismissQuestion)
   }
-  function rejectQuestion(requestID: string) {
+  function rejectQuestion(requestID: string): boolean {
     clearQuestionError(requestID)
+    if (cah.reply(requestID, "stop")) return true
     const question = questions().find((item) => item.id === requestID)
-    const sessionID = question?.sessionID ?? currentSessionID() ?? ""
-    if (cah.reply(requestID, "stop")) return
-    vscode.postMessage({
-      type: "questionReject",
-      requestID,
-      sessionID,
-    })
+    if (!question) return false
+    vscode.postMessage({ type: "questionReject", requestID, sessionID: question.sessionID })
+    return true
   }
 
+  // Same rule as the replies above: look the record up, and use only its session.
   function acceptSuggestion(requestID: string, index: number) {
     clearSuggestionError(requestID)
+    const suggestion = suggestions().find((s) => s.id === requestID)
+    if (!suggestion) return
     setRespondingSuggestions((prev) => new Set(prev).add(requestID))
-    const sid = suggestions().find((s) => s.id === requestID)?.sessionID ?? currentSessionID() ?? ""
-    vscode.postMessage({
-      type: "suggestionAccept",
-      requestID,
-      sessionID: sid,
-      index,
-    })
+    vscode.postMessage({ type: "suggestionAccept", requestID, sessionID: suggestion.sessionID, index })
   }
 
   function dismissSuggestion(requestID: string) {
     clearSuggestionError(requestID)
+    const suggestion = suggestions().find((s) => s.id === requestID)
+    if (!suggestion) return
     setRespondingSuggestions((prev) => new Set(prev).add(requestID))
-    const sid = suggestions().find((s) => s.id === requestID)?.sessionID ?? currentSessionID() ?? ""
-    vscode.postMessage({
-      type: "suggestionDismiss",
-      requestID,
-      sessionID: sid,
-    })
+    vscode.postMessage({ type: "suggestionDismiss", requestID, sessionID: suggestion.sessionID })
   }
 
   function createSession() {
@@ -2607,6 +2597,7 @@ export const SessionProvider: ParentComponent = (props) => {
     // Always reassign: a later plain selection must clear a request that
     // MessageList never got to consume, or it would fire on a future switch.
     setScrollBottomID(options.scrollToBottom ? id : undefined)
+    releasedTranscripts.delete(id)
     const ready = loaded().has(id)
     batch(() => {
       agentDrafts.prune(draftSessionID())
@@ -2677,12 +2668,14 @@ export const SessionProvider: ParentComponent = (props) => {
     }
     const key = `cloud:${cloudSessionId}`
     agentDrafts.prune(draftSessionID())
-    setCloudPreviewId(cloudSessionId)
-    setCurrentSessionID(key)
-    setDraftSessionID(key)
-    setUserClearedSession(false)
-    setLoading(true)
-    vscode.postMessage({ type: "requestCloudSessionData", sessionId: cloudSessionId })
+    batch(() => {
+      setCloudPreviewId(cloudSessionId)
+      setCurrentSessionID(key)
+      setDraftSessionID(key)
+      setUserClearedSession(false)
+      setLoading(true)
+      dollars.reloadPreview()
+    })
   }
 
   function deleteSession(id: string) {
@@ -2854,38 +2847,20 @@ export const SessionProvider: ParentComponent = (props) => {
       .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
   )
 
-  /**
-   * Per-session **own cost** — reads `store.messages` for per-session
-   * propagated totals and task metadata as a fallback for parent links so each
-   * session's entry excludes the cost already propagated up from its
-   * descendants by the CLI backend.
-   */
-  const familyCosts = createMemo<Map<string, number>>(() => {
-    const id = currentSessionID()
-    if (!id) return new Map()
-    const family = visibleFamily(id)
-    const msgs: Record<string, Message[]> = {}
-    for (const sid of family) msgs[sid] = visible(sid)
-    const parents = buildFamilyParentsFromTools(family, (sid) => visibleToolParts(sid, msgs[sid] ?? []))
-    return buildFamilyCosts(family, msgs, store.sessions, parents)
-  })
-
-  /** Child session labels — only reads store.parts (not message costs). */
-  const familyLabels = createMemo<Map<string, string>>(() => {
-    const id = currentSessionID()
-    if (!id) return new Map()
-    const family = visibleFamily(id)
-    const msgs: Record<string, Message[]> = {}
-    for (const sid of family) msgs[sid] = visible(sid)
-    return buildFamilyLabelsFromTools(family, (sid) => visibleToolParts(sid, msgs[sid] ?? []))
-  })
-
-  /** Combined cost breakdown with labels. */
-  const costBreakdown = createMemo<Array<{ label: string; cost: number }>>(() => {
-    const id = currentSessionID()
-    const costs = familyCosts()
-    if (!id || costs.size === 0) return []
-    return buildCostBreakdown(id, costs, familyLabels(), language.t("context.stats.thisSession"))
+  const usage = () => store.modelUsage[currentSessionID() ?? ""]
+  const showsUsageCosts = () => {
+    const scope = dollars.current()?.scope
+    return !!scope && scope === usage()?.dollarScope
+  }
+  const costBreakdown = dollarBreakdown({
+    grant: dollars.current,
+    session: currentSessionID,
+    family: (id) => visibleFamily(id, (sid) => visibleToolParts(sid, visible(sid))),
+    members: () => (showsUsageCosts() ? usage()?.data?.sessionIDs : undefined),
+    messages: visible,
+    tools: visibleToolParts,
+    sessions: store.sessions,
+    label: () => language.t("context.stats.thisSession"),
   })
 
   // Status text derived from current turn's assistant message parts
@@ -2985,6 +2960,7 @@ export const SessionProvider: ParentComponent = (props) => {
     selectModel,
     trackScopes: memory.track,
     costBreakdown,
+    showsUsageCosts,
     contextUsage,
     modelUsage,
     agents,
@@ -3007,7 +2983,10 @@ export const SessionProvider: ParentComponent = (props) => {
     mcpBundles: mcp.bundles,
     refreshMcpBundles: mcp.refreshBundles,
     selectedAgent: agentForScope,
-    submission,
+    submission(id: string) {
+      const model = selected(id)
+      if (available(model)) return submission(id, model)
+    },
     selectAgent,
     getSessionAgent: (sessionID: string) => agentForScope(sessionID),
     setSessionModel: models.session,
@@ -3063,7 +3042,7 @@ export const SessionProvider: ParentComponent = (props) => {
     selectSession,
     scrollBottomID,
     consumeScrollBottom,
-    releaseSession: handleSessionDeleted,
+    releaseSession,
     deleteSession,
     renameSession,
     exportSessionTranscript,

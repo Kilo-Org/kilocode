@@ -23,13 +23,14 @@ import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "../../fixture/fixture"
 
-function fakeConn() {
+function fakeConn(onSend?: () => void) {
   const sent: any[] = []
   let beats = 0
   return {
     conn: {
       send(msg: any) {
         sent.push(msg)
+        onSend?.()
       },
       close() {},
       async heartbeat() {
@@ -69,7 +70,7 @@ const nolog = {
 function permissions(items: Permission.Request[] = []) {
   return {
     list: async () => items,
-    reply: async () => {},
+    reply: async () => true,
   }
 }
 
@@ -1092,6 +1093,7 @@ describe("RemoteSender", () => {
           default: {},
           connected: [],
           failed: [],
+          failures: [],
           protocolVersion: 1,
           truncated: false,
         },
@@ -1641,9 +1643,11 @@ describe("RemoteSender", () => {
     expect(sent[0]).toEqual({ type: "response", id: "req_q", result: {} })
   })
 
-  test("permission_respond sends response after work completes", async () => {
-    const { conn, sent } = fakeConn()
-    const calls: Permission.ReplyInput[] = []
+  test.each([true, false])("permission_respond reports settlement %s after work completes", async (settled) => {
+    const done = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<Permission.ReplyInput>()
+    const reply = Promise.withResolvers<boolean>()
+    const { conn, sent } = fakeConn(done.resolve)
     const sender = RemoteSender.create({
       conn,
       directory: "/tmp/test",
@@ -1651,24 +1655,28 @@ describe("RemoteSender", () => {
       subscribe: fakeBus().subscribe,
       provide: async <R>(input: { directory: string; init?: Effect.Effect<void>; fn: () => R }) => input.fn(),
       permission: {
-        list: async () => [],
-        reply: async (input) => {
-          calls.push(input)
+        ...permissions(),
+        reply: (input) => {
+          started.resolve(input)
+          return reply.promise
         },
       },
     })
 
-    sender.handle({
-      type: "command",
-      id: "req_permission",
-      command: "permission_respond",
-      data: { requestID: PermissionV1.ID.make("permission_1"), reply: "once" },
-    })
+    const data = { requestID: PermissionV1.ID.make("permission_1"), reply: "once" as const }
+    sender.handle({ type: "command", id: "req_permission", command: "permission_respond", data })
 
-    await new Promise((r) => setTimeout(r, 10))
-
-    expect(calls).toEqual([{ requestID: PermissionV1.ID.make("permission_1"), reply: "once" }])
-    expect(sent).toContainEqual({ type: "response", id: "req_permission", result: {} })
+    expect(await started.promise).toEqual(data)
+    expect(sent).toHaveLength(0)
+    reply.resolve(settled)
+    await done.promise
+    expect(sent).toEqual([
+      {
+        type: "response",
+        id: "req_permission",
+        ...(settled ? { result: {} } : { error: "Error: Permission reply was refused; the request is still pending." }),
+      },
+    ])
   })
 
   test("question_reply error sends error response", async () => {
@@ -3286,14 +3294,14 @@ describe("RemoteSender slash commands", () => {
     expect(flattened).not.toContain("token=")
   })
 
-  test("create_session returns a sanitized error and rolls back the session when the attach fails", async () => {
+  test("create_session keeps the new local session when its relay ownership is unconfirmed", async () => {
     const { conn, sent } = fakeConn()
     const logEntries: unknown[][] = []
     const removeCalls: string[] = []
     const sender = RemoteSender.create({
       conn,
       directory: "/tmp/process-default",
-      log: { ...nolog, error: (...args: unknown[]) => logEntries.push(args) },
+      log: { ...nolog, warn: (...args: unknown[]) => logEntries.push(args) },
       subscribe: fakeBus().subscribe,
       provide: async <R>(input: { directory: string; fn: () => R }) => input.fn(),
       session: {
@@ -3305,7 +3313,7 @@ describe("RemoteSender slash commands", () => {
         },
       },
       attachSession: async () => {
-        throw new Error("attach failed")
+        throw new Error("attach failed: credential=must-not-leak")
       },
     })
 
@@ -3320,53 +3328,16 @@ describe("RemoteSender slash commands", () => {
     await response.promise
     response.restore()
 
-    expect(sent).toEqual([{ type: "response", id: "req_spawn_failed", error: "failed to create session" }])
-    // The orphan rollback must have been attempted for the created session.
-    expect(removeCalls).toEqual(["ses_new"])
+    expect(sent).toEqual([
+      {
+        type: "response",
+        id: "req_spawn_failed",
+        error: "Remote ownership was not confirmed. The session was kept locally.",
+      },
+    ])
+    expect(removeCalls).toEqual([])
     expect(logEntries).toHaveLength(1)
-    expect(logEntries[0]?.[0]).toBe("create session failed")
-    const flattened = JSON.stringify(logEntries)
-    expect(flattened).not.toContain("must-not-leak")
-    expect(flattened).not.toContain("credential=")
-  })
-
-  test("create_session preserves the original attach error when the rollback itself fails", async () => {
-    const { conn, sent } = fakeConn()
-    const logEntries: unknown[][] = []
-    const sender = RemoteSender.create({
-      conn,
-      directory: "/tmp/process-default",
-      log: { ...nolog, error: (...args: unknown[]) => logEntries.push(args) },
-      subscribe: fakeBus().subscribe,
-      provide: async <R>(input: { directory: string; fn: () => R }) => input.fn(),
-      session: {
-        get: async (sessionID) => ({ id: sessionID, directory: "/workspace/project-a" }) as any,
-        children: async () => [],
-        create: async () => ({ id: SessionID.make("ses_new"), directory: "/workspace/project-a" }) as any,
-        remove: async () => {
-          throw new Error("cleanup secondary failure")
-        },
-      },
-      attachSession: async () => {
-        throw new Error("attach failed")
-      },
-    })
-
-    const response = expectResponse(conn, sent, "req_spawn_then_cleanup_fail")
-    sender.handle({
-      type: "command",
-      id: "req_spawn_then_cleanup_fail",
-      command: "create_session",
-      sessionId: "ses_current",
-      data: { protocolVersion: 1 },
-    })
-    await response.promise
-    response.restore()
-
-    // The caller sees the sanitized primary failure, not the cleanup error.
-    expect(sent).toEqual([{ type: "response", id: "req_spawn_then_cleanup_fail", error: "failed to create session" }])
-    const cleanupLog = logEntries.find((entry) => entry[0] === "create session cleanup failed")
-    expect(cleanupLog).toBeDefined()
+    expect(logEntries[0]?.[0]).toBe("create session kept locally")
     const flattened = JSON.stringify(logEntries)
     expect(flattened).not.toContain("must-not-leak")
     expect(flattened).not.toContain("credential=")
@@ -4101,7 +4072,7 @@ describe("RemoteSender slash commands", () => {
   test("create_session with cloneFromKiloSessionId imports in-process, attaches, and never creates", async () => {
     const { conn, sent } = fakeConn()
     const dirs: string[] = []
-    const importCalls: string[] = []
+    const importCalls: unknown[] = []
     const createCalls: unknown[] = []
     const attachCalls: SessionID[] = []
     const order: string[] = []
@@ -4127,8 +4098,8 @@ describe("RemoteSender slash commands", () => {
         attachCalls.push(input)
         order.push("attach")
       },
-      importFromCloud: async (cloneId) => {
-        importCalls.push(cloneId)
+      importFromCloud: async (cloneId, opts) => {
+        importCalls.push([cloneId, opts])
         return {
           session: { id: importedId, directory: "/workspace/project-a" } as any,
           finalize: async () => {
@@ -4150,11 +4121,84 @@ describe("RemoteSender slash commands", () => {
     response.restore()
 
     expect(dirs).toEqual(["/workspace/project-a"])
-    expect(importCalls).toEqual(["ses_cloud"])
+    expect(importCalls).toEqual([["ses_cloud", undefined]])
     expect(createCalls).toHaveLength(0)
     expect(attachCalls).toEqual([importedId])
     expect(order).toEqual(["attach", "finalize"])
     expect(sent).toEqual([{ type: "response", id: "req_clone", result: { protocolVersion: 1, sessionID: importedId } }])
+  })
+
+  test("create_session with cloneUpToMessageId forwards the cut to importFromCloud", async () => {
+    const { conn, sent } = fakeConn()
+    const importCalls: unknown[] = []
+    const importedId = SessionID.make("ses_imported")
+    const sender = RemoteSender.create({
+      conn,
+      directory: "/tmp/process-default",
+      log: nolog,
+      subscribe: fakeBus().subscribe,
+      provide: async <R>(input: { directory: string; fn: () => R }) => input.fn(),
+      session: {
+        get: async (sessionID) => ({ id: sessionID, directory: "/workspace/project-a" }) as any,
+        children: async () => [],
+        create: async () => ({ id: SessionID.make("ses_fresh") }) as any,
+      },
+      attachSession: async () => {},
+      importFromCloud: async (cloneId, opts) => {
+        importCalls.push([cloneId, opts])
+        return { session: { id: importedId, directory: "/workspace/project-a" } as any, finalize: async () => {} }
+      },
+    })
+
+    const response = expectResponse(conn, sent, "req_clone_cut")
+    sender.handle({
+      type: "command",
+      id: "req_clone_cut",
+      command: "create_session",
+      sessionId: "ses_current",
+      data: { protocolVersion: 1, cloneFromKiloSessionId: "ses_cloud", cloneUpToMessageId: "msg_002" },
+    })
+    await response.promise
+    response.restore()
+
+    expect(importCalls).toEqual([["ses_cloud", { upToMessageId: "msg_002" }]])
+    expect(sent).toEqual([
+      { type: "response", id: "req_clone_cut", result: { protocolVersion: 1, sessionID: importedId } },
+    ])
+  })
+
+  test("create_session rejects cloneUpToMessageId without cloneFromKiloSessionId", () => {
+    const { conn, sent } = fakeConn()
+    const createCalls: unknown[] = []
+    const importCalls: unknown[] = []
+    const sender = RemoteSender.create({
+      conn,
+      directory: "/tmp",
+      log: nolog,
+      subscribe: fakeBus().subscribe,
+      session: {
+        get: async (sessionID) => ({ id: sessionID, directory: "/tmp" }) as any,
+        children: async () => [],
+        create: async (input) => {
+          createCalls.push(input)
+          return { id: SessionID.make("ses_x"), directory: "/tmp" } as any
+        },
+      },
+      attachSession: async () => {},
+      importFromCloud: async (cloneId) => {
+        importCalls.push(cloneId)
+        return { session: { id: SessionID.make("ses_imported"), directory: "/tmp" } as any, finalize: async () => {} }
+      },
+    })
+    sender.handle({
+      type: "command",
+      id: "req_cut_only",
+      command: "create_session",
+      data: { protocolVersion: 1, cloneUpToMessageId: "msg_002" },
+    })
+    expect(sent).toEqual([{ type: "response", id: "req_cut_only", error: "invalid create_session command" }])
+    expect(createCalls).toHaveLength(0)
+    expect(importCalls).toHaveLength(0)
   })
 
   test("create_session with cloneFromKiloSessionId and no importFromCloud seam rejects without creating", () => {
@@ -4202,6 +4246,7 @@ describe("RemoteSender slash commands", () => {
         wire: "cloud session import unauthorized",
       },
       { error: { status: 403, error: "Import failed: 403" }, wire: "cloud session import access denied" },
+      { error: { _tag: "CloudSessionImportCutNotFound" }, wire: "cloud session cut not found" },
       { error: new Error("boom"), wire: "cloud session import failed" },
     ]
     for (const { error, wire } of cases) {

@@ -124,7 +124,6 @@ Más información sobre [agents y agents personalizados](https://kilo.ai/docs/co
 ### Qué hace
 
 - **Generación de código** desde lenguaje natural, en varios archivos.
-- **Autocompletado en línea** con sugerencias ghost-text y Tab para aceptar.
 - **Autoverificación** para que el agente revise y corrija su propio trabajo.
 - **Control de terminal y navegador** para ejecutar comandos y automatizar la web.
 - **Marketplace MCP** para encontrar y conectar servidores MCP que amplían lo que el agente puede hacer.

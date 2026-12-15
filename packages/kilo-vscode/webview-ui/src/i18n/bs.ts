@@ -236,6 +236,11 @@ export const dict = {
   "prompt.action.autoApprove.disabled":
     "Automatsko odobravanje je isključeno. Kliknite za automatsko odobravanje zahtjeva za dozvole.",
   "prompt.action.autoApprove.sandboxExcluded": "Zahtjevi za napuštanje sandboxa uvijek su izuzeti.",
+  "prompt.action.autoApprove.managed":
+    "Vaša organizacija zahtijeva ručno odobravanje. Sačuvana postavka nije promijenjena.",
+  "prompt.action.autoApprove.unavailable":
+    "Automatsko odobravanje nije dostupno dok se ne provjere pravila o dozvolama.",
+  "prompt.action.autoApprove.unrestrictedBlocked": "Vaša organizacija ne dozvoljava režim bez ograničenja.",
   "prompt.action.enhanceDescription":
     "Dugme 'Poboljšaj prompt' pomaže poboljšati vaš zahtjev pružajući dodatni kontekst, pojašnjenje ili preformulaciju. Pokušajte upisati zahtjev ovdje i ponovo kliknite na dugme da vidite kako funkcioniše.",
   "prompt.action.sandbox.enable": "Omogući sandbox",
@@ -296,6 +301,14 @@ export const dict = {
   "error.providerAuth.chatgpt.description":
     "Ponovo se prijavite na ChatGPT, a zatim ponovo pošaljite poruku da nastavite koristiti Codex modele.",
 
+  "provider.failure.unauthorized": "Vjerodajnice su odbijene (HTTP {{status}}). Prijavite se ponovo.",
+  "provider.failure.unauthorizedNoStatus": "Vjerodajnice su odbijene. Prijavite se ponovo.",
+  "provider.failure.unauthenticated": "Niste prijavljeni.",
+  "provider.failure.network": "Nije moguće doći do provajdera. Provjerite svoju vezu.",
+  "provider.failure.http": "Greška provajdera (HTTP {{status}}).",
+  "provider.failure.httpNoStatus": "Greška provajdera.",
+  "provider.failure.schema": "Neočekivan odgovor od provajdera.",
+
   "notification.permission.title": "Potrebna dozvola",
   "notification.permission.titleSubagent": "Potrebna dozvola (podagent)",
   "notification.permission.titleSkillShell": "Pokrenuti shell komande iz vještine „{{skill}}”?",
@@ -303,6 +316,7 @@ export const dict = {
   "notification.permission.descriptionSandboxEscalation":
     "Ovo izvršava cijelu komandu bez ograničenja datotečnog sistema i mreže, samo za ovu komandu. Git mora pisati u .git, koji je samo za čitanje u sandboxu i nalazi se izvan radnog stabla u povezanom worktreeu. Bash pravila dozvola i automatsko odobravanje nikada ne odobravaju ovaj upit automatski.",
   "ui.permission.manageAutoApprove": "Upravljanje pravilima automatskog odobravanja",
+  "ui.permission.managedApproval": "Vaša organizacija zahtijeva jednokratno odobrenje za ovu radnju.",
   "ui.permission.reject": "Odbij",
   "ui.permission.feedbackPlaceholder": "Recite Kilu šta da uradi drugačije",
   "ui.permission.feedbackHint": "Enter za odbijanje, Esc za otkazivanje",
@@ -312,6 +326,7 @@ export const dict = {
   "ui.permission.rule.removeFromAllowed": "Ukloni sa liste dozvoljenih",
   "ui.permission.rule.addToDenied": "Dodaj na listu odbijenih",
   "ui.permission.rule.removeFromDenied": "Ukloni sa liste odbijenih",
+  "ui.permission.rule.fromConfig": "Upravlja se konfiguracijskom datotekom",
   "ui.permission.toolLabel.read": "Čitaj",
   "ui.permission.toolLabel.edit": "Uredi",
   "ui.permission.toolLabel.write": "Piši",
@@ -329,6 +344,7 @@ export const dict = {
   "ui.permission.toolLabel.todoRead": "Čitanje liste zadataka",
   "ui.permission.toolLabel.todoWrite": "Ažuriranje liste zadataka",
   "ui.permission.toolLabel.codeSearch": "Pretraga koda",
+  "ui.permission.toolLabel.browserOpen": "Integrirani preglednik",
   "ui.permission.copyCommand": "Kopiraj",
   "ui.approval.auto": "Automatski odobreno",
   "ui.approval.manual": "Odobrili ste vi",
@@ -489,6 +505,8 @@ export const dict = {
   "settings.providers.section.popular": "Popularni provajderi",
   "settings.providers.select.placeholder": "Odaberi provajdera...",
   "settings.providers.tag.gateway": "Gateway",
+  "settings.providers.byokRestricted":
+    "Vaša organizacija ograničava upotrebu lokalnih pristupnih podataka za inferenciju. Odaberite model svoje organizacije za ovaj kontekst.",
   "settings.providers.tag.environment": "Okruženje",
   "settings.providers.tag.config": "Konfiguracija",
   "settings.providers.tag.chatgpt": "ChatGPT",
@@ -610,6 +628,7 @@ export const dict = {
   "settings.permissions.tool.webfetch.description": "Preuzmi sadržaj sa URL-a",
   "settings.permissions.tool.websearch.description": "Pretražuj web",
   "settings.permissions.tool.codesearch.description": "Pretraži kod na webu",
+  "settings.permissions.tool.browser_open.description": "Otvori stranicu u integriranom pregledniku",
   "settings.permissions.tool.external_directory.description": "Pristup datotekama izvan direktorija projekta",
   "settings.permissions.tool.doom_loop.description": "Otkriva ponovljene pozive alata sa identičnim unosom",
 
@@ -681,6 +700,7 @@ export const dict = {
   "deviceAuth.status.waiting": "Čekanje na autorizaciju...",
   "deviceAuth.status.success": "Prijava uspješna!",
   "deviceAuth.status.failed": "Prijava neuspješna",
+  "deviceAuth.error.rateLimited": "Previše pokušaja prijave. Vrijeme do ponovnog pokušaja: {{delay}}.",
   "deviceAuth.error.detailsTitle": "Detalji greške pri prijavi",
   "deviceAuth.status.cancelled": "Prijava otkazana",
   "deviceAuth.action.tryAgain": "Pokušajte ponovo",
@@ -694,7 +714,16 @@ export const dict = {
 
   "profile.title": "Profil",
   "profile.notLoggedIn": "Niste prijavljeni",
+  "profile.expired": "Vaša Kilo prijava je istekla ili je opozvana. Prijavite se ponovo da nastavite.",
+  "profile.unavailable": "Nije moguće učitati vaš Kilo profil. Kilo trenutno možda nije dostupan.",
+  "profile.stale": "Nije moguće osvježiti vaš profil. Prikazuju se posljednji učitani podaci.",
   "profile.action.login": "Prijavite se putem Kilo Code",
+  "profile.reconnect.confirm.title": "Je li ovo vaš Kilo račun?",
+  "profile.reconnect.confirm.description":
+    "Kilo nije mogao potvrditi račun sačuvan na ovom uređaju, pa je provjerio račun s kojim ste se prijavili. Odobravanje zadržava isti račun.",
+  "profile.reconnect.confirm.account": "Ponovo se poveži kao {account}",
+  "profile.reconnect.cancel": "Otkaži",
+  "deviceAuth.title.reconnect": "Ponovno povezivanje vašeg Kilo računa",
   "profile.balance.title": "Stanje",
   "profile.balance.refresh": "Osvježi stanje",
   "profile.usage.title": "Planovi i korištenje",
@@ -754,9 +783,6 @@ export const dict = {
   "settings.webTools.webSearch.description": "Omogućite web pretragu modelima svih pružalaca.",
   "settings.checkpoints.title": "Kontrolne tačke",
   "settings.display.title": "Prikaz",
-  "settings.autocomplete.title": "Automatsko dovršavanje",
-  "settings.autocomplete.model.title": "Model za automatsko dovršavanje",
-  "settings.autocomplete.model.description": "Odaberite model koji se koristi za inline dovršavanje koda",
   "settings.notifications.title": "Obavještenja",
   "settings.context.title": "Kontekst",
 
@@ -766,6 +792,10 @@ export const dict = {
 
   "session.messages.welcome":
     "Kilo Code je AI asistent za programiranje. Zatražite da gradi funkcionalnosti, ispravlja greške ili objasni vašu bazu koda.",
+  "session.workspaceScope.description": "Kilo razgovor koristi samo „{{folder}}“, prvi folder u ovom radnom prostoru.",
+  "session.workspaceScope.alternatives":
+    "Za rad s drugim folderom, otvorite ga u zasebnom prozoru ili ga dodajte kao projekt u Agent Manager.",
+  "session.workspaceScope.dismiss": "Zatvori savjet o opsegu radnog prostora",
   "session.messages.scrollToBottom": "Pomakni se na dno",
   "session.messages.initializing": "Inicijalizacija...",
   "session.messages.taskStarting": "Pokretanje...",
@@ -801,6 +831,7 @@ export const dict = {
   "session.costAlert.continue": "Nastavi",
   "session.costAlert.question":
     "Ova sesija je upravo prešla prag upozorenja po sesiji od {{limit}} i košta {{cost}}. Nastaviti?",
+  "session.costAlert.question.hidden": "Trošak ove sesije dostigao je prag upozorenja. Nastaviti?",
   "session.costAlert.stop": "Zaustavi",
 
   "ui.sessionTurn.cancel": "Otkaži",
@@ -809,6 +840,9 @@ export const dict = {
 
   "dialog.model.noProviders": "Nema pružatelja",
   "dialog.model.unavailable": "Kilo modeli nisu dostupni",
+  "dialog.model.selectedUnavailable":
+    "{{model}} ({{provider}}) nije dostupan. Ponovo se povežite s pružateljem ili odaberite drugi model.",
+  "dialog.model.loadFailed": "Nije moguće učitati pružatelje za ovaj projekat.",
 
   "prompt.placeholder.connecting": "Povezivanje na server...",
   "prompt.placeholder.error": "Povezivanje nije uspjelo. Provjerite panel za izlaz ili ponovo pokrenite ekstenziju.",
@@ -859,8 +893,9 @@ export const dict = {
 
   "settings.aboutKiloCode.telemetry.title": "Telemetrija",
   "settings.aboutKiloCode.telemetry.description":
-    'Telemetrija je kontrolisana ugrađenom postavkom za telemetriju u VS Code-u. Da biste je onemogućili, idite na Postavke > Telemetrija > Nivo telemetrije i postavite na "off". Ponovo pokrenite VS Code da biste primijenili promjenu.',
-  "settings.aboutKiloCode.telemetry.openSettings": "Otvori postavke telemetrije",
+    "Koristite ovaj prekidač za promjenu postavke telemetrije u Kilu. Telemetrija ostaje isključena ako je isključi VS Code ili okruženje.",
+  "settings.aboutKiloCode.telemetry.toggle": "Uključi telemetriju",
+  "settings.aboutKiloCode.telemetry.saveFailed": "Nije bilo moguće ažurirati postavku telemetrije",
 
   "settings.agentBehaviour.subtab.agents": "Agenti",
   "settings.agentBehaviour.subtab.mcpServers": "MCP serveri",
@@ -885,14 +920,6 @@ export const dict = {
 
   "common.add": "Dodaj",
 
-  "settings.autocomplete.autoTrigger.title": "Omogući automatsko inline dovršavanje",
-  "settings.autocomplete.autoTrigger.description": "Automatski prikaži prijedloge inline dovršavanja tokom tipkanja",
-  "settings.autocomplete.smartKeybinding.title": "Omogući pametnu prečicu inline zadatka",
-  "settings.autocomplete.smartKeybinding.description": "Koristi pametnu prečicu za pokretanje inline zadataka",
-  "settings.autocomplete.chatAutocomplete.title": "Omogući automatsko dovršavanje chata",
-  "settings.autocomplete.chatAutocomplete.description": "Prikaži prijedloge automatskog dovršavanja u polju chata",
-  "settings.autocomplete.modelsHint":
-    "Da odaberete koji se model koristi za automatsko dovršavanje, pogledajte postavke Modela.",
   "settings.notifications.sounds": "Zvukovi",
   "settings.notifications.enable.title": "Omogući zvučne obavijesti",
   "settings.notifications.enable.description":
@@ -952,6 +979,9 @@ export const dict = {
   "settings.experimental.nativeNotebookTools.title": "Izvorni alati za bilježnice",
   "settings.experimental.nativeNotebookTools.description":
     "Omogući eksperimentalne alate za čitanje, uređivanje i izvršavanje VS Code bilježnica",
+  "settings.experimental.globIncludeIgnored.title": "Pretraga ignorisanih putanja",
+  "settings.experimental.globIncludeIgnored.description":
+    "Direktoriji ili datoteke koje glob alat treba pretraživati čak i kada ih .gitignore ili druge ignore datoteke isključuju. Koristite obrasce u gitignore stilu relativne u odnosu na radni prostor; ignorisani direktoriji unutar njih ostaju preskočeni.",
   "settings.experimental.continueOnDeny.title": "Nastavi pri odbijanju",
   "settings.experimental.continueOnDeny.description": "Nastavi petlju agenta kada je dozvola odbijena",
   "settings.sandboxing.title": "Rad u izoliranom okruženju",
@@ -968,6 +998,9 @@ export const dict = {
   "settings.experimental.conversationPromptHistory.title": "Historija upita po razgovoru",
   "settings.experimental.conversationPromptHistory.description":
     "Čuvajte historiju upita (ArrowUp/ArrowDown) zasebno za svaki razgovor umjesto da dijelite jednu historiju među svim razgovorima.",
+  "settings.experimental.agentManagerSplash.title": "Početni ekran Agent Managera",
+  "settings.experimental.agentManagerSplash.description":
+    "Isprobajte novi uvod u Agent Manager s primjerima radnih tokova. Primjenjuje se odmah.",
   "settings.experimental.claudeMigration.title": "Claude Code migracija",
   "settings.experimental.claudeMigration.description":
     "Jednom uvezite podržane globalne CLAUDE.md upute, jednostavne vještine i onemogućene MCP definicije. Originalne Claude datoteke ostaju nepromijenjene; ponovo pokrenite backend nakon uključivanja.",
@@ -1175,6 +1208,8 @@ export const dict = {
     "Upravljanje listom zadataka. Dozvoljava čitanje i ažuriranje interne liste zadataka.",
   "settings.autoApprove.tool.webfetch": "Preuzimanje URL-a. Omogućava preuzimanje sadržaja sa određenog URL-a.",
   "settings.autoApprove.tool.websearch": "Pretražuj web. Dozvoljava izvršavanje eksternih pretraga weba.",
+  "settings.autoApprove.tool.browser_open":
+    "Otvori stranice u integriranom pregledniku. Ovo je pregled unutar aplikacije, a ne Playwright automatizacija preglednika.",
   "settings.autoApprove.tool.external_directory":
     "Pristup datotekama izvan radnog prostora. Pokreće se prilikom pristupa datotekama izvan trenutnog direktorija projekta.",
   "settings.autoApprove.tool.doom_loop":
@@ -1321,7 +1356,19 @@ export const dict = {
   "settings.providers.notSet": "Nije postavljeno (koristi zadano servera)",
   "dialog.model.notSet": "Nije postavljeno",
   "profile.personalAccount": "Osobni račun",
+  "profile.policyOrganization": "Pravila organizacije",
+  "profile.policyOrganization.hint":
+    "Odabrana organizacija određuje koja se pravila primjenjuju lokalno i koji su modeli dostupni u Kilo Gatewayu. Kilo Gateway koristi tu organizaciju za zahtjeve i naplatu. Historija u oblaku ostaje nepromijenjena.",
+  "profile.policyOrganization.switchFailed": "Nije moguće potvrditi promjenu pravila organizacije.",
+  "profile.policyOrganization.denied": "Promjena pravila organizacije nije odobrena u vašem pregledniku.",
+  "profile.policyOrganization.expired":
+    "Istekao je rok za odobrenje u pregledniku. Pokušajte ponovo promijeniti pravila organizacije.",
+  "profile.policyOrganization.accountMismatch":
+    "Odobrite promjenu u pregledniku koristeći isti Kilo račun kao u VS Codeu.",
   "profile.switchingAccount": "Prebacivanje računa…",
+  "profile.unavailableAccount": "Nedostupan račun",
+  "profile.selectOrganization": "Odaberite organizaciju",
+  "profile.switchFailed": "Nije moguće potvrditi promjenu računa.",
 
   // Agent Manager strings live in webview-ui/agent-manager/i18n/bs.ts
 
@@ -1407,6 +1454,9 @@ export const dict = {
   "settings.saveBar.cancel": "Otkaži",
   "settings.saveBar.saving": "Spremanje…",
   "settings.saveBar.saveFailed": "Postavke nije moguće spremiti",
+  "settings.saveBar.dismissError": "Odbaci",
+  "settings.saveBar.unconfirmedWrite": "Host ekstenzije nije potvrdio „{{name}}”.",
+  "settings.saveBar.unconfirmedSave": "Host ekstenzije nije potvrdio spremanje. Pokušaj ponovo.",
   "notifications.action.next": "Sljedeći",
   "notifications.action.close": "Zatvori",
   "notifications.action.tryModel": "Probaj {{model}}",

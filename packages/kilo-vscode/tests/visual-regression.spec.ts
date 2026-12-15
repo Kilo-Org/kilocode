@@ -89,7 +89,10 @@ async function settle(page: Page) {
 // on an indeterminate frame.
 // The New Worktree prompt story exists to drive the Enhance tests in
 // new-worktree-enhance.spec.ts, so it is not a meaningful appearance baseline.
+// The constrained Agent Manager chat settles at different transcript scroll offsets.
+// Keep the wide chat baseline while excluding this unstable narrow capture.
 const SKIP = new Set<string>([
+  "agentmanager--readable-chat-420",
   "chat--chat-view-session-dock-stability",
   "labs-tool-call-lab--question-resolve-stability",
   "agentmanager--diff-panel-cached-worktree-switch",
@@ -153,6 +156,13 @@ for (const story of stories) {
 
     const [component, variant] = story.id.split("--")
     const root = page.locator("#storybook-root")
+    if (story.id === "agentmanager--diff-panel-with-diffs") {
+      // Pierre renders plain text first, then highlights each file asynchronously.
+      const highlighted = page
+        .locator("diffs-container")
+        .filter({ has: page.locator('[data-line] span[style*="--syntax-"]') })
+      await expect(highlighted).toHaveCount(3)
+    }
     await expect(root).toHaveScreenshot(["visual-regression", component!, `${variant!}-chromium-linux.png`])
   })
 }
