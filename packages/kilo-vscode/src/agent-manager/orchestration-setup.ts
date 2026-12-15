@@ -18,8 +18,8 @@ export interface OrchestrationBridgeDeps {
   getState: () => WorktreeStateManager | undefined
   getStateReady: () => Promise<void> | undefined
   initStateReady: () => Promise<void>
-  getStats: () => Promise<{ worktrees: WorktreeStats[]; local?: LocalStats }>
-  getPrs: () => Map<string, PRStatus>
+  getStats: (projectId: string) => Promise<{ worktrees: WorktreeStats[]; local?: LocalStats }>
+  getPrs: (projectId: string) => Map<string, PRStatus>
   pushState: (ctx?: ProjectContext) => void
   hasPanelSession: (id: string) => boolean
   closeSession: (id: string) => Promise<unknown>
@@ -54,8 +54,14 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
       await ready
       return ctx ? ctx.peekState() : deps.getState()
     },
-    stats: () => deps.getStats(),
-    prs: () => deps.getPrs(),
+    stats: async (dir) => {
+      const ctx = project(dir)
+      return ctx ? deps.getStats(ctx.id) : { worktrees: [] }
+    },
+    prs: (dir) => {
+      const ctx = project(dir)
+      return ctx ? deps.getPrs(ctx.id) : new Map()
+    },
     push: (dir) => deps.pushState(project(dir)),
     resolve: (id, dir) => {
       const ctx = project(dir)

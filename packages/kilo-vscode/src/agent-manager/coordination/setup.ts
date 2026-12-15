@@ -1,7 +1,11 @@
-// Builds agent coordination from the Agent Manager provider. Kept out of the provider so its file does not grow.
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { STATE_DIR } from "../constants"
+import { isRestrictedRoot } from "../home-workspace"
+import type { ProjectContext } from "../project/context"
 import type { AgentManagerConnection } from "../connection"
 import type { ProjectContexts } from "../project/contexts"
-import type { PRStatusBridge } from "../pr-status-bridge"
+import type { ProjectPollers } from "../project/pollers"
 import { ownedLink } from "./links"
 import type { Children } from "./release"
 import { AgentUpdates, type Child } from "./updates"
@@ -9,16 +13,38 @@ import { AgentUpdates, type Child } from "./updates"
 interface Source {
   readonly connection: AgentManagerConnection
   readonly contexts: ProjectContexts
-  readonly prBridge: PRStatusBridge
+  readonly projectPollers: Pick<ProjectPollers, "get">
   readonly childWorktrees: Children
   log(...args: unknown[]): void
+}
+
+/** On reload, find saved workers without expanding or initializing every registered repository. */
+export async function restoreSupervision(p: {
+  contexts: ProjectContexts
+  panel: object | undefined
+  updates?: object
+  initExpanded(ctx: ProjectContext): void
+}) {
+  if (!p.panel || !p.updates) return
+  const projects = p.contexts.snapshots().filter(
+    (item) => !item.active && !item.expanded && !item.missing && !item.initialized && !isRestrictedRoot(item.root),
+  )
+  await Promise.all(
+    projects.map(async ({ id, root }) => {
+      // Only a hint: normal initialization loads the state and verifies ownership links.
+      const saved = await readFile(join(root, STATE_DIR, "agent-manager.json"), "utf8").catch(() => undefined)
+      if (!saved?.includes('"ownerSessionId"') || !p.panel || !p.updates) return
+      const ctx = p.contexts.resolve(id)
+      if (ctx && !ctx.loaded && !p.contexts.isActive(id)) p.initExpanded(ctx)
+    }),
+  )
 }
 
 export function createUpdates(p: Source): AgentUpdates {
   return new AgentUpdates({
     inventory: () => inventory(p.contexts),
-    prs: () => p.prBridge.snapshot(),
-    refresh: (id) => p.prBridge.poller.refreshChild(id),
+    prs: (projectId) => p.projectPollers.get(projectId)?.pr.snapshot() ?? new Map(),
+    refresh: async (projectId, id) => p.projectPollers.get(projectId)?.pr.poller.refreshChild(id),
     client: () => p.connection.client(),
     onEvent: (listener) => p.connection.onEvent(listener),
     free: (child) => p.childWorktrees.free({ sessionId: child.sessionId }),
@@ -45,6 +71,7 @@ function inventory(contexts: ProjectContexts) {
       retained.add(session.parentSessionId)
       if (session.worktreeId !== wt.id || !ownedLink(state, session)) continue
       children.push({
+        projectId: ctx.id,
         sessionId: session.id,
         parentSessionId: session.parentSessionId,
         worktreeId: wt.id,
@@ -56,7 +83,12 @@ function inventory(contexts: ProjectContexts) {
       retained.add(child.id)
       retained.add(child.parentSessionId)
       if (!state.getSession(child.parentSessionId)) continue
-      children.push({ sessionId: child.id, parentSessionId: child.parentSessionId, name: child.label ?? child.branch })
+      children.push({
+        projectId: ctx.id,
+        sessionId: child.id,
+        parentSessionId: child.parentSessionId,
+        name: child.label ?? child.branch,
+      })
     }
   }
   return { children, retained: loading ? undefined : retained }

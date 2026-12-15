@@ -5,7 +5,7 @@
  *
  * The active project is served by the singleton `stats`/`pr` pollers (their
  * getters follow the active context). `ProjectPollers` creates one poller pair
- * per expanded non-active project so every visible project accordion receives
+ * per expanded or supervised non-active project so every visible project accordion receives
  * live worktree stats, local stats, and PR statuses, each tagged with the
  * owning projectId. VS Code-free and unit-testable: the poller pair factory is
  * injectable.
@@ -24,9 +24,9 @@ import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { broken } from "../worktree-reconcile"
 
 export interface PollerPair {
-  stats: { setEnabled(enabled: boolean): void; setVisible(visible: boolean): void; stop(): void }
-  pr: {
-    poller: { setEnabled(enabled: boolean): void; setVisible(visible: boolean): void; stop(): void }
+  stats: Pick<GitStatsPoller, "setEnabled" | "setVisible" | "stop" | "snapshot">
+  pr: Pick<PRStatusBridge, "snapshot" | "remove"> & {
+    poller: Pick<PRStatusBridge["poller"], "setEnabled" | "setVisible" | "stop" | "refreshChild">
     replay?(): void
   }
 }
@@ -40,6 +40,8 @@ export type StatsOutMessage =
 type StatsMessage = Extract<AgentManagerOutMessage, { type: "agentManager.worktreeStats" | "agentManager.localStats" }>
 
 interface PollerDeps {
+  active?: (id: string) => PollerPair | undefined
+  supervising?: () => boolean
   dirtyFiles?: () => string[]
   git: GitOps
   semaphore: Semaphore
@@ -69,7 +71,7 @@ function hot(state: WorktreeStateManager | undefined): Set<string> {
 }
 
 /** Create the real poller pair for one project context. */
-function createPollerPair(ctx: ProjectContext, deps: PollerDeps): PollerPair {
+function createPollerPair(ctx: ProjectContext, deps: PollerDeps, expanded: () => boolean): PollerPair {
   const state = () => ctx.peekState()
   const stats = new GitStatsPoller({
     getWorktrees: () => state()?.getWorktrees() ?? [],
@@ -84,7 +86,10 @@ function createPollerPair(ctx: ProjectContext, deps: PollerDeps): PollerPair {
   })
   const pr = PRStatusBridge.create({
     dirtyFiles: deps.dirtyFiles,
-    getWorktrees: () => state()?.getWorktrees() ?? [],
+    getWorktrees: () => {
+      const worktrees = state()?.getWorktrees() ?? []
+      return expanded() ? worktrees : worktrees.filter((wt) => wt.ownerSessionId)
+    },
     getWorkspaceRoot: () => ctx.root,
     postToWebview: (m) => deps.post({ ...m, projectId: ctx.id } as StatsOutMessage),
     updateWorktreePR: (id, n, u, s) => state()?.updateWorktreePR(id, n, u, s),
@@ -109,8 +114,12 @@ export class ProjectPollers {
 
   constructor(
     private readonly deps: PollerDeps,
-    private readonly create: (ctx: ProjectContext, deps: PollerDeps) => PollerPair = createPollerPair,
+    private readonly create: typeof createPollerPair = createPollerPair,
   ) {}
+
+  get(id: string): PollerPair | undefined {
+    return this.deps.active?.(id) ?? this.pollers.get(id)
+  }
 
   /**
    * Record the latest stats per project on the way to the webview. A poller
@@ -140,33 +149,43 @@ export class ProjectPollers {
     }
   }
 
-  /**
-   * Reconcile pollers with the current expanded set: start pollers for
-   * expanded, non-active projects whose state is initialized, and
-   * stop pollers for projects that were collapsed, removed, or activated.
-   */
+  /** Collapsed projects only need PR polling while they own supervised checkouts. */
   sync(contexts: ProjectContexts): void {
-    const wanted = new Set<string>()
+    const remaining = new Set(this.pollers.keys())
     for (const snap of contexts.snapshots()) {
-      if (snap.active || !snap.expanded || snap.missing) continue
+      if (snap.active || snap.missing) continue
       const ctx = contexts.get(snap.id)
-      if (!ctx?.peekState()) continue
-      wanted.add(snap.id)
-      if (this.pollers.has(snap.id)) continue
-      const pair = this.create(ctx, this.recording(snap.id))
-      pair.stats.setVisible(this.deps.visible())
-      pair.pr.poller.setVisible(this.deps.visible())
-      pair.stats.setEnabled(true)
-      pair.pr.poller.setEnabled(true)
-      this.pollers.set(snap.id, pair)
+      if (!ctx) continue
+      remaining.delete(ctx.id)
+      this.background(contexts, ctx)
     }
-    for (const [id, pair] of [...this.pollers]) {
-      if (wanted.has(id)) continue
-      pair.stats.stop()
-      pair.pr.poller.stop()
-      this.pollers.delete(id)
-      this.cache.delete(id)
+    for (const id of remaining) this.stop(id)
+  }
+
+  /** A worker can start or finish after its project was collapsed. */
+  background(contexts: ProjectContexts, ctx: ProjectContext): void {
+    const state = ctx.peekState()
+    if (!state || contexts.get(ctx.id) !== ctx) return
+    const expanded = contexts.isExpanded(ctx.id)
+    if (!expanded && !(this.deps.supervising?.() && state.getWorktrees().some((wt) => wt.ownerSessionId))) {
+      return this.stop(ctx.id)
     }
+    const existing = this.pollers.get(ctx.id)
+    if (existing) return existing.stats.setEnabled(expanded)
+    const pair = this.create(ctx, this.recording(ctx.id), () => contexts.isExpanded(ctx.id))
+    pair.stats.setVisible(this.deps.visible())
+    pair.pr.poller.setVisible(this.deps.visible())
+    pair.stats.setEnabled(expanded)
+    pair.pr.poller.setEnabled(true)
+    this.pollers.set(ctx.id, pair)
+  }
+
+  private stop(id: string): void {
+    const pair = this.pollers.get(id)
+    pair?.stats.stop()
+    pair?.pr.poller.stop()
+    this.pollers.delete(id)
+    this.cache.delete(id)
   }
 
   setVisible(visible: boolean): void {
@@ -177,17 +196,13 @@ export class ProjectPollers {
   }
 
   dispose(): void {
-    for (const pair of this.pollers.values()) {
-      pair.stats.stop()
-      pair.pr.poller.stop()
-    }
-    this.pollers.clear()
-    this.cache.clear()
+    for (const id of this.pollers.keys()) this.stop(id)
   }
 }
 
 /** Create the provider's poller trio: singleton active-project pollers plus per-project background pollers. */
 export function createPollers(opts: {
+  supervising: () => boolean
   dirtyFiles?: () => string[]
   git: GitOps
   semaphore: Semaphore
@@ -244,6 +259,8 @@ export function createPollers(opts: {
     },
   })
   const projects = new ProjectPollers({
+    active: (id) => opts.activeId() === id ? { stats, pr } : undefined,
+    supervising: opts.supervising,
     dirtyFiles: opts.dirtyFiles,
     git: opts.git,
     semaphore: opts.semaphore,

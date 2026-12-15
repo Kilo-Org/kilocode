@@ -8,6 +8,7 @@ import { bot } from "../pr/am-pr-utils"
 import type { PRStatus } from "../types"
 
 export interface Child {
+  projectId: string
   sessionId: string
   parentSessionId: string
   /** Absent once the child's worktree has been freed. */
@@ -20,8 +21,8 @@ export interface UpdateDeps {
   /** Deliverable links, plus all owned sessions when project loading has settled. */
   inventory: () => { children: Child[]; retained: ReadonlySet<string> | undefined }
   /** PR status by worktree ID, as the PR poller last saw it. */
-  prs: () => Map<string, PRStatus>
-  refresh?: (worktreeId: string) => Promise<void>
+  prs: (projectId: string) => Map<string, PRStatus>
+  refresh?: (projectId: string, worktreeId: string) => Promise<void>
   client: () => Promise<OpenCodeClient>
   onEvent: (listener: (event: OpenCodeEvent) => void) => () => void
   /** Frees a merged child's worktree. Resolves with why it was kept, or nothing once it is freed. */
@@ -169,12 +170,12 @@ export class AgentUpdates {
     if (!this.expecting.has(sessionId) || this.busy.has(sessionId)) return
     const child = this.child(sessionId)
     if (!child?.worktreeId) return
-    if (!failed) await this.deps.refresh?.(child.worktreeId)
+    if (!failed) await this.deps.refresh?.(child.projectId, child.worktreeId)
     const replied = this.expecting.get(sessionId) === "replied"
     if (this.busy.has(sessionId) || !this.expecting.delete(sessionId)) return
     this.clearWait(sessionId)
     // Let PR supervision report the result once, after CI settles. Always surface execution errors.
-    const pr = this.deps.prs().get(child.worktreeId)
+    const pr = this.deps.prs(child.projectId).get(child.worktreeId)
     if (!failed && (replied || (pr && this.tracking(child, pr)))) return
     const text = await this.last(sessionId)
     const what = failed ? "stopped with an error" : pr?.state === "draft"
@@ -224,9 +225,10 @@ export class AgentUpdates {
         if (!retained.has(parent) && !batch.retry?.members.some((id) => retained.has(id))) this.due.delete(parent)
       }
     }
-    const prs = this.deps.prs()
     const children = inventory.children.filter((child) => child.worktreeId)
     for (const [parent, group] of Map.groupBy(children, (child) => child.parentSessionId)) {
+      // An owned link always resolves the parent in the child's own project.
+      const prs = this.deps.prs(group[0]!.projectId)
       // Recomputing a partial retry would replace its inbox ID even if the original delivery landed.
       const missing = this.due.get(parent)?.retry?.members.some((id) => {
         const child = inventory.children.find((item) => item.sessionId === id)

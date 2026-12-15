@@ -16,11 +16,13 @@ async function advance(ms: number) {
 
 function setup(failures = 0) {
   const children: Child[] = ["api", "web"].map((name) => ({
-    name, sessionId: `ses_${name}`, parentSessionId: "ses_parent", worktreeId: name,
+    projectId: "app", name, sessionId: `ses_${name}`, parentSessionId: "ses_parent", worktreeId: name,
   }))
   const prompts: { sessionID: string; text: string; metadata: unknown }[] = []
   const attempts: string[] = []
   const prs = new Map<string, PRStatus>()
+  const other = new Map<string, PRStatus>()
+  const refreshed: string[] = []
   const freed: string[] = []
   const hidden = new Set<string>()
   const project = { loading: false }
@@ -32,7 +34,8 @@ function setup(failures = 0) {
         hidden.has(item.sessionId) ? [item.sessionId] : [item.sessionId, item.parentSessionId],
       )),
     }),
-    prs: () => prs,
+    prs: (id) => id === "app" ? prs : other,
+    refresh: async (project, id) => { refreshed.push(`${project}:${id}`) },
     onEvent: (listener) => {
       dispatch = listener
       return () => undefined
@@ -57,7 +60,7 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, project, prs, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
@@ -154,6 +157,31 @@ const green: PRStatus = {
 const clean: NonNullable<PRStatus["merge"]> = {
   mergeable: "mergeable", state: "clean", auto: null, methods: ["merge"], method: "merge", canWrite: true, autoAllowed: false,
 }
+
+test("matching branch, worktree and PR numbers stay isolated across two concurrent parents", async () => {
+  using t = setup()
+  for (const child of [...t.children]) {
+    t.children.push({ ...child, sessionId: `other_${child.name}`, parentSessionId: "other_parent", projectId: "other" })
+  }
+  for (const child of t.children) {
+    t.updates.delegated(child.sessionId)
+    t.emit("session.execution.succeeded", child.sessionId)
+  }
+  for (const statuses of [t.prs, t.other]) {
+    statuses.set("api", pr)
+    statuses.set("web", { ...pr, number: 13 })
+  }
+  await advance(100)
+  expect(t.refreshed.sort()).toEqual(["app:api", "app:web", "other:api", "other:web"])
+  t.prs.set("api", { ...pr, checks: failed })
+  t.other.set("api", { ...pr, state: "merged" })
+  await advance(100)
+  await advance(600)
+  expect(t.freed).toEqual(["other_api"])
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts.find((p) => p.sessionID === "ses_parent")?.text).toContain("CI failed")
+  expect(t.prompts.find((p) => p.sessionID === "other_parent")?.text).toContain("worktree was freed")
+})
 
 test("a hidden link keeps user takeover, but removing the checkout ends its supervision", async () => {
   using t = setup()

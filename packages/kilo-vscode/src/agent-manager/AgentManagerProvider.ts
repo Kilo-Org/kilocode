@@ -122,7 +122,7 @@ import type { CreateWorktreeResult } from "./WorktreeManager"
 import type { ToolRequest } from "./tool-start"
 import type { SetupScriptService } from "./SetupScriptService"
 import { startTool, type ToolDepsSource } from "./tool-deps"
-import { createUpdates } from "./coordination/setup"
+import { createUpdates, restoreSupervision } from "./coordination/setup"
 import type { AgentUpdates } from "./coordination/updates"
 import { createChildren } from "./coordination/release"
 
@@ -330,14 +330,15 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       projectId: () => this.context?.id,
     })
     const pollers = createPollers({
+      supervising: () => !!this.updates,
       dirtyFiles: () => this.host.dirtyFiles(),
       git: this.gitOps,
       semaphore,
-      state: () => this.state,
-      root: () => this.getRoot(),
+      state: () => this.contexts.active()?.peekState(),
+      root: () => this.contexts.active()?.root,
       activeId: () => this.contexts.active()?.id,
       hot: () => hotWorktrees(this.stateHost()),
-      isUnhealthy: (id) => this.context?.report?.entries.some((e) => e.id === id && broken(e.health)) === true,
+      isUnhealthy: (id) => this.contexts.active()?.report?.entries.some((e) => e.id === id && broken(e.health)) === true,
       visible: () => this.panel?.visible ?? false,
       post: (message) => this.postToWebview(message),
       cache: (message) => {
@@ -361,8 +362,8 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       getState: () => this.state,
       getStateReady: () => this.stateReady,
       initStateReady: () => (this.stateReady = this.initializeState()),
-      getStats: () => this.statsPoller.snapshot(),
-      getPrs: () => this.prBridge.snapshot(),
+      getStats: async (id) => this.projectPollers.get(id)?.stats.snapshot() ?? { worktrees: [] },
+      getPrs: (id) => this.projectPollers.get(id)?.pr.snapshot() ?? new Map(),
       pushState: (ctx) => this.pushState(ctx),
       hasPanelSession: (id) => this.panelSessions.has(id),
       closeSession: (id) => this.onCloseSession(id),
@@ -484,6 +485,8 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     if (enabled === !!this.updates) return
     this.updates?.dispose()
     this.updates = enabled ? createUpdates(this) : undefined
+    void restoreSupervision(this)
+    if (this.panel) this.projectPollers.sync(this.contexts)
   }
 
   public browserAutomation(): boolean {
@@ -529,7 +532,6 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     this.scratchpad.dispose()
     this.panel = panel
     this.browser.attach(panel)
-    void this.statsPoller
     for (const poller of [this.statsPoller, this.projectPollers]) poller.setVisible(panel.visible)
     void this.diffs.setVisible(panel.visible)
     panel.onDidChangeVisibility((visible) => {
@@ -539,6 +541,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     })
     this.stateReady = this.initializeState()
     this.pushProjects()
+    void restoreSupervision(this)
     void this.sendRepoInfo()
     this.sendKeybindings()
     const keys = this.host.onDidChangeKeybindings?.(() => this.sendKeybindings())
@@ -613,7 +616,6 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       .then((result) => {
         if (!result.current) return
         this.pushState(ctx)
-        this.projectPollers.sync(this.contexts)
       })
       .catch((err) => this.log("Failed to initialize expanded project:", err))
   }

@@ -1,10 +1,14 @@
 import { describe, it, expect } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { restoreSupervision } from "../src/agent-manager/coordination/setup"
 import { ProjectPollers, type PollerPair, type StatsOutMessage } from "../src/agent-manager/project/pollers"
 import { ProjectContexts } from "../src/agent-manager/project/contexts"
 import type { StoredProject } from "../src/agent-manager/project/registry"
 import { projectIdFor } from "../src/agent-manager/project/paths"
 import type { GitOps } from "../src/agent-manager/GitOps"
-import type { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
+import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 
 const WORKSPACE = "/repo/main"
 const PINNED = projectIdFor(WORKSPACE)
@@ -13,7 +17,7 @@ function stored(id: string): StoredProject {
   return { id, root: `/repo/${id}`, order: 1, addedAt: new Date().toISOString() }
 }
 
-function setup(projects: StoredProject[]) {
+function setup(projects: StoredProject[], worktrees: { ownerSessionId?: string }[] = []) {
   const contexts = new ProjectContexts({
     workspaceRoot: () => WORKSPACE,
     registry: {
@@ -23,7 +27,7 @@ function setup(projects: StoredProject[]) {
     deps: {
       log: () => {},
       exists: () => true,
-      state: () => ({ flush: async () => {} }) as unknown as WorktreeStateManager,
+      state: () => ({ getWorktrees: () => worktrees, flush: async () => {} }) as unknown as WorktreeStateManager,
     } as never,
   })
   return contexts
@@ -49,12 +53,16 @@ function fakes() {
     const rec: FakePair = {
       pair: {
         stats: {
+          snapshot: async () => ({ worktrees: [] }),
           setEnabled: (v) => (rec.enabled.stats = v),
           setVisible: (v) => (rec.visible.stats = v),
           stop: () => (rec.stopped.stats = true),
         },
         pr: {
+          snapshot: () => new Map(),
+          remove: () => {},
           poller: {
+            refreshChild: async () => {},
             setEnabled: (v) => (rec.enabled.pr = v),
             setVisible: (v) => (rec.visible.pr = v),
             stop: () => (rec.stopped.pr = true),
@@ -81,6 +89,37 @@ function fakes() {
 }
 
 describe("ProjectPollers", () => {
+  it("restores only collapsed projects with saved workers without expanding them", async () => {
+    const root = await mkdtemp(join(tmpdir(), "supervision-"))
+    try {
+      const projects = ["owned", "ordinary"].map((id) => ({ ...stored(id), root: join(root, id) }))
+      for (const project of projects) {
+        const state = new WorktreeStateManager(project.root, () => {})
+        const wt = state.addWorktree({ path: join(project.root, "wt"), branch: "api", parentBranch: "main" })
+        if (project.id === "owned") {
+          state.addSession("parent", null)
+          state.addSession("child", wt.id, "parent")
+          state.ownWorktree(wt.id, "child")
+        }
+        await state.flush()
+      }
+      const contexts = setup(projects)
+      const initialized: string[] = []
+      await restoreSupervision({
+        contexts,
+        panel: {},
+        updates: {},
+        initExpanded: (ctx) => initialized.push(ctx.id),
+      })
+      expect(initialized).toEqual(["owned"])
+      expect(contexts.isExpanded("owned")).toBe(false)
+      expect(contexts.active()?.id).toBe(PINNED)
+      await contexts.dispose()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("starts pollers for an expanded background project", () => {
     const extra = stored("prj-extra")
     const contexts = setup([extra])
@@ -125,6 +164,40 @@ describe("ProjectPollers", () => {
     contexts.remove("prj-extra")
     pollers.sync(contexts)
     expect(made.get("prj-extra")!.stopped.stats).toBe(true)
+  })
+
+  it("keeps collapsed workers on their own PR bridge until release, even across project switches", () => {
+    const workers = [{ ownerSessionId: "ses_worker" }]
+    const contexts = setup([stored("extra")], workers)
+    expand(contexts, "extra")
+    contexts.active()?.stateManager()
+    const { made, create, deps } = fakes()
+    const foreground = create({ id: "foreground" })
+    const pollers = new ProjectPollers({
+      ...deps,
+      supervising: () => true,
+      active: (id) => contexts.isActive(id) ? foreground : undefined,
+    }, create)
+    pollers.sync(contexts)
+    const background = made.get("extra")!
+    contexts.collapse("extra")
+    pollers.sync(contexts)
+    expect(background.enabled).toEqual({ stats: false, pr: true })
+    expect(pollers.get("extra")).toBe(background.pair)
+    expect(pollers.get(PINNED)).toBe(foreground)
+    contexts.activate("extra")
+    pollers.sync(contexts)
+    expect(background.stopped.pr).toBe(true)
+    expect(pollers.get("extra")).toBe(foreground)
+    expect(pollers.get(PINNED)).toBe(made.get(PINNED)!.pair)
+    contexts.activate(PINNED)
+    pollers.sync(contexts)
+    expect(pollers.get("extra")).toBe(made.get("extra")!.pair)
+    workers.pop()
+    pollers.sync(contexts)
+    expect(pollers.get("extra")).toBeUndefined()
+    expect(made.get("extra")!.stopped.pr).toBe(true)
+    pollers.dispose()
   })
 
   it("skips projects whose state is not initialized yet", () => {
@@ -179,10 +252,11 @@ function recorder() {
   const replayed: string[] = []
   const create = (ctx: { id: string }, injected: { post: (msg: StatsOutMessage) => void }): PollerPair => {
     emit.set(ctx.id, injected.post)
+    const pair = fakes().create(ctx)
     return {
-      stats: { setEnabled: () => {}, setVisible: () => {}, stop: () => {} },
+      stats: pair.stats,
       pr: {
-        poller: { setEnabled: () => {}, setVisible: () => {}, stop: () => {} },
+        ...pair.pr,
         replay: () => replayed.push(ctx.id),
       },
     }

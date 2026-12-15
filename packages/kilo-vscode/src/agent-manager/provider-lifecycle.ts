@@ -119,12 +119,12 @@ export interface LifecycleHost {
     requestId?: string,
   ) => void
   abort: (sessionIds: string[]) => Promise<void>
-  unsaved: (worktree: Worktree) => Promise<string | undefined>
+  unsaved: (worktree: Worktree, projectId: string) => Promise<string | undefined>
   push: () => void
   register: (sessionId: string, dir: string) => void
   skipStats: (worktreeId: string) => void
   unskipStats: (worktreeId: string) => void
-  removePR: (worktreeId: string) => void
+  removePR: (worktreeId: string, projectId: string) => void
   removeRun: (worktreeId: string) => Promise<void>
   /** Stop the run script's terminal; false aborts the worktree removal. */
   clearRun: (worktreeId: string) => Promise<boolean>
@@ -326,10 +326,10 @@ async function teardownDescendants(
   if (descendants.length === 0) return undefined
   const state = ctx.peekState()
   if (!state) return undefined
-  const blocked = await preflightCascade(host, state, descendants, parent)
+  const blocked = await preflightCascade(host, state, descendants, parent, ctx.id)
   if (blocked) return blocked
   for (const child of descendants) {
-    const error = await teardownWorktree(ctx, host, child.id, { check: host.unsaved })
+    const error = await teardownWorktree(ctx, host, child.id, { check: (wt) => host.unsaved(wt, ctx.id) })
     if (error) return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
   }
   return undefined
@@ -340,6 +340,7 @@ async function preflightCascade(
   state: WorktreeStateManager,
   descendants: readonly Worktree[],
   parent: Worktree,
+  projectId: string,
 ): Promise<string | undefined> {
   try {
     const client = await host.client()
@@ -352,7 +353,7 @@ async function preflightCascade(
       }
       // Only the parent was explicitly selected for deletion.
       if (wt === parent) continue
-      const kept = await host.unsaved(wt)
+      const kept = await host.unsaved(wt, projectId)
       if (kept) return `Cannot delete child worktree "${wt.label ?? wt.branch}": ${kept}`
     }
     return undefined
@@ -473,7 +474,7 @@ export async function teardownWorktree(
     // Scratchpads and boards belong to these sessions. Only session deletion should clean them up.
     await moveSessionsToRoot(prepared.client, host, ctx.root, prepared.retained)
     state[opts.free ? "freeWorktree" : "removeWorktree"](worktreeId)
-    host.removePR(worktreeId)
+    host.removePR(worktreeId, ctx.id)
     host.forgetName(worktreeId)
     ctx.invalidateSessions()
     host.post({ type: "agentManager.worktreeDeleted", projectId: ctx.id, worktreeId })

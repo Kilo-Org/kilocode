@@ -24,7 +24,7 @@ import type { CreateWorktreeOnDiskOptions, CreateWorktreeOnDiskResult } from "./
 import type { GitStatsPoller } from "./GitStatsPoller"
 import type { GitOps } from "./GitOps"
 import { unsaved } from "./coordination/release"
-import type { PRStatusBridge } from "./pr-status-bridge"
+import type { ProjectPollers } from "./project/pollers"
 import { clearScriptTerminals } from "./script-terminal-runtime"
 import type { Timing } from "./creation-timing"
 import type { CreationBoot } from "./provider-lifecycle"
@@ -44,7 +44,7 @@ export interface ProviderHostsSource {
   readonly run: RunController
   readonly statsPoller: GitStatsPoller
   readonly gitOps: GitOps
-  readonly prBridge: PRStatusBridge
+  readonly projectPollers: ProjectPollers
   readonly panel: PanelContext | undefined
   readonly context: ProjectContext | undefined
   readonly state: WorktreeStateManager | undefined
@@ -183,12 +183,12 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
       p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
-    unsaved: (wt) => unsaved(p, wt),
+    unsaved: (wt, projectId) => unsaved(p, wt, projectId),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),
     skipStats: (id) => p.statsPoller.skipWorktree(id),
     unskipStats: (id) => p.statsPoller.unskipWorktree(id),
-    removePR: (id) => p.prBridge.remove(id),
+    removePR: (id, projectId) => p.projectPollers.get(projectId)?.pr.remove(id),
     removeRun: (id) => p.run.remove(id),
     clearRun: (id) => clearScriptTerminals(p.scripts.manager, id, p.context?.id),
     forgetName: (id) => p.naming.forget(id),

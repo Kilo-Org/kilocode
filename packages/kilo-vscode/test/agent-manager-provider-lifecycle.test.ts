@@ -463,7 +463,7 @@ describe("Agent Manager worktree lifecycle", () => {
         projectScope: new ProjectScope(),
         lifecycleHost: host,
         gitOps: { unsaved: async () => work },
-        prBridge: { snapshot: () => new Map() },
+        projectPollers: { get: () => undefined },
         panel: { visible: true },
         syncWorktrees: async () => undefined,
         pushState: () => undefined,
@@ -520,7 +520,10 @@ describe("Agent Manager worktree lifecycle", () => {
       state.updateWorktreePR(wt.id, 9, "https://github.com/o/r/pull/9", "merged")
       const gitOps = new GitOps({ log: host.log })
       const prs = new Map()
-      const agents = children(undefined, { gitOps, prBridge: { snapshot: () => prs } })
+      const agents = children(undefined, {
+        gitOps,
+        projectPollers: { get: (id) => id === ctx.id ? { pr: { snapshot: () => prs } } : undefined },
+      })
       expect(await agents.free(api)).toContain("never pushed")
       prs.set(wt.id, { state: "merged", headRefOid })
       await commit()
