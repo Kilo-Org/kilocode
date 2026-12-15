@@ -10,9 +10,9 @@ inputs:
     description: "Newline-separated bundle keys; each must be in the bundle and declared under outputs, and becomes the output of the same name"
     required: true
   sts-url:
-    description: "STS origin, https://sts.kiloapps.io or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
+    description: "STS origin, https://sts.kilo-sts.dev or https://sts-staging.kiloapps.io; also the audience of the GitHub OIDC token"
     required: false
-    default: "https://sts.kiloapps.io"
+    default: "https://sts.kilo-sts.dev"
 # One output per bundle key that a kilocode main STS policy grants (services/sts/policy/ci-kilocode-*.yaml
 # in Kilo-Org/cloud). A composite action passes on only declared outputs, and the script refuses a
 # requested key that is not declared here. A private key or certificate chain that its consumer

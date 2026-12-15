@@ -76,7 +76,7 @@ immutable subject and STS drops the exception (the steps are in the comment on
 
 ## What it does
 
-1. Requests a GitHub OIDC token with the audience `sts-url` (`https://sts.kiloapps.io`).
+1. Requests a GitHub OIDC token with the audience `sts-url` (`https://sts.kilo-sts.dev`).
 2. Sends it as the bearer token in `POST <sts-url>/v1/bundle` with the body `{}`. STS picks the
    policy from the token's claims and returns that policy's bundle.
 3. Masks every value in the bundle with `::add-mask::`, including keys the job did not request:
@@ -129,7 +129,7 @@ so a retry after a transport error can record two delivery audit rows for one ru
 |---|---|---|
 | `workload` | yes | The STS policy name of the job, for example `ci-kilocode-release` |
 | `secrets` | yes | One bundle key per line, spelled as the bundle returns it, for example `KILOCODE_AUR_KEY` or `KILOCODE_SECURITY_ALERTS_SLACK_WEBHOOK`. A key missing from the bundle fails the job |
-| `sts-url` | no | `https://sts.kiloapps.io` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
+| `sts-url` | no | `https://sts.kilo-sts.dev` (default) or `https://sts-staging.kiloapps.io`. Any other value fails the job, because that origin would receive the OIDC token |
 
 ## Outputs
 
