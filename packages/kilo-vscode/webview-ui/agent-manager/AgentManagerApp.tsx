@@ -16,7 +16,6 @@ import type {
   AgentManagerSidebarTarget,
   AgentManagerStateMessage,
   AgentManagerWorktreeSetupMessage,
-  AgentProjectSnapshot,
   ExtensionMessage,
   LocalGitStats,
   PRStatus,
@@ -44,6 +43,7 @@ import {
   showsSession,
 } from "./navigate"
 import { useBridge } from "./v2/vscode"
+import { createProjectCatalog, ProjectPrompt } from "./ProjectPrompt"
 import { MissingWorktreeBanner } from "./MissingWorktreeBanner"
 import { V2Scope } from "../src/v2/client"
 import { blurOnHide, freezeValue, skipInactiveFocus } from "../src/v2/view-active"
@@ -227,8 +227,7 @@ const AgentManagerContent: Component = () => {
   const [isGitRepo, setIsGitRepo] = createSignal(true)
   const [repoBranches, setRepoBranches] = createSignal<Record<string, string | undefined>>({})
   const repoDetectedBranch = () => repoBranches()[currentProjectId() ?? "single"]
-  const [projectList, setProjectList] = createSignal<AgentProjectSnapshot[]>([])
-  const [restricted, setRestricted] = createSignal(false)
+  const { projectList, sidebarProjects, setProjectList, setRestricted, restricted, needsProject } = createProjectCatalog()
   const [currentProjectId, setCurrentProjectId] = createSignal<string | undefined>()
   const [projectStates, setProjectStates] = createSignal<Record<string, AgentManagerStateMessage>>({})
   const worktreeLaunch = createWorktreeLaunchPreference(vscode)
@@ -862,7 +861,7 @@ const AgentManagerContent: Component = () => {
     locals: localSessionIDs, worktreeSessions: activeWorktreeSessions, managed: managedSessions, closed: closedSessions }))
   const showDetailStack = createMemo(
     () =>
-      !restricted() &&
+      !needsProject() &&
       keepTerminalStack(history(), selection(), contextEmpty(), terms.all().length + terms.sides().length),
   )
   const sideHostVisible = () =>
@@ -1926,7 +1925,7 @@ const AgentManagerContent: Component = () => {
             requestAnimationFrame(() => sidebarSearchMenu?.open())
           }
         },
-        showTerminal: () => sideCtl.toggle("keyboard_shortcut"),
+        showTerminal: () => !needsProject() && sideCtl.toggle("keyboard_shortcut"),
         toggleDiff: () => diffPanels.toggleCommand(),
         newTab: handleNewTabForCurrentSelection,
         closeTask: () => closeFocusedTask(visibleTabId(), tabLookup(), handleCloseTab),
@@ -1948,8 +1947,8 @@ const AgentManagerContent: Component = () => {
             review: setReviewActive,
             terminal: () => terms.setActiveId(undefined),
           }),
-        newTerminalTab: termHandlers.requestNew,
-        newSideTerminal: termHandlers.addSide,
+        newTerminalTab: () => !needsProject() && termHandlers.requestNew(),
+        newSideTerminal: () => !needsProject() && termHandlers.addSide(),
         cycleAgentMode: () => {
           if (!mode.dispatch(1)) appSession.panel.command("cycleAgentMode")
         },
@@ -2266,7 +2265,7 @@ const AgentManagerContent: Component = () => {
         }}
       />
       <ProjectList
-        projects={projectList()}
+        projects={sidebarProjects()}
         states={projectStates()}
         store={(id) => registry.ensure(id)}
         busy={(projectId, id) => registry.ensure(projectId).busy().has(id)}
@@ -2334,7 +2333,7 @@ const AgentManagerContent: Component = () => {
     />
   )
   // The list reads the host catalog, not the project root store, so history opens before that store resolves.
-  const renderHistory = () => <Show when={!restricted() && history()}>{historyView()}</Show>
+  const renderHistory = () => <Show when={!needsProject() && history()}>{historyView()}</Show>
 
   const renderMain = () => (
     <div class={`am-main-pane ${terms.activeId() ? "am-main-pane-terminal-active" : ""}`}>
@@ -2635,7 +2634,7 @@ const AgentManagerContent: Component = () => {
         t={t}
         bindings={kb}
         selection={selection}
-        empty={() => restricted() || (selection() === LOCAL && contextEmpty())}
+        empty={() => needsProject() || (selection() === LOCAL && contextEmpty())}
         collapsed={sidebarCollapsed()}
         onToggleSidebar={toggleSidebar}
         scroll={tabScroll}
@@ -2680,13 +2679,9 @@ const AgentManagerContent: Component = () => {
           sideCtl.toggle("tab_toolbar")
         }}
       />
-      <Show when={restricted()}>
-        <div class="am-empty-state am-restricted-state" role="status">
-          <div class="am-empty-state-text">{t("agentManager.project.restricted")}</div>
-        </div>
-      </Show>
+      <Show when={needsProject()}><ProjectPrompt restricted={restricted()} /></Show>
       {renderHistory()}
-      <Show when={!restricted() && showDetailStack()}>
+      <Show when={showDetailStack()}>
         <div class={`am-detail-stack ${history() ? "am-detail-stack-hidden" : ""}`} inert={history()}>
           <div
             class={`am-detail-content ${sidePanel() !== null ? "am-detail-split" : ""} ${reviewActive() ? "am-detail-content-hidden" : ""}`}
