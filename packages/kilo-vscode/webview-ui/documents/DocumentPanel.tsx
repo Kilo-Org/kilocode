@@ -304,7 +304,6 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
   }
 
   const select = (id: string) => {
-    props.onPin?.(id)
     props.onSelect(id)
     explorer.pick()
   }
@@ -409,7 +408,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
               id={id}
               class={tab().preview ? "am-document-tab am-document-preview" : "am-document-tab"}
               label={getFilename(path())}
-              tooltip={tab().preview ? `${tab().file} · ${t("agentManager.tab.pin")}` : tab().file}
+              tooltip={tab().preview ? `${tab().file} · ${t("agentManager.documents.keepOpen")}` : tab().file}
               icon="open-file"
               iconNode={<FileIcon node={{ path: tab().file, type: "file" }} class="am-document-tab-icon" />}
               showKeybind={false}
@@ -419,6 +418,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
               tabIndex={props.active() === id ? 0 : -1}
               onKeyDown={(event) => api.focus.key(id, event)}
               onSelect={() => select(id)}
+              onDoubleClick={() => props.onPin?.(id)}
               onMiddleClick={(event) => {
                 if (event.button !== 1) return
                 event.preventDefault()

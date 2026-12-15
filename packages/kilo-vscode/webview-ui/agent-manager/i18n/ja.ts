@@ -427,6 +427,7 @@ export const dict = {
   "agentManager.documents.title": "ドキュメント",
   "agentManager.documents.scratchpad": "共有メモ帳",
   "agentManager.documents.scratchpadEmpty": "メモ帳にはまだファイルがありません。",
+  "agentManager.documents.keepOpen": "ダブルクリックで開いたままにする",
   "agentManager.documents.toggle": "ドキュメントパネルを切り替え",
   "agentManager.documents.tabs": "開いているドキュメント",
   "agentManager.documents.empty": "チャットまたは diff からファイルを開くと、ここでプレビューできます。",

@@ -414,6 +414,7 @@ export const dict = {
   "agentManager.documents.title": "文档",
   "agentManager.documents.scratchpad": "共享记事本",
   "agentManager.documents.scratchpadEmpty": "记事本中还没有文件。",
+  "agentManager.documents.keepOpen": "双击以保持打开",
   "agentManager.documents.toggle": "切换文档面板",
   "agentManager.documents.tabs": "打开的文档",
   "agentManager.documents.empty": "从聊天或 diff 中打开文件，即可在此处预览。",

@@ -419,6 +419,7 @@ export const dict = {
   "agentManager.documents.title": "เอกสาร",
   "agentManager.documents.scratchpad": "สมุดบันทึกที่ใช้ร่วมกัน",
   "agentManager.documents.scratchpadEmpty": "ยังไม่มีไฟล์ในสมุดบันทึก",
+  "agentManager.documents.keepOpen": "ดับเบิลคลิกเพื่อเปิดค้างไว้",
   "agentManager.documents.toggle": "สลับแผงเอกสาร",
   "agentManager.documents.tabs": "เอกสารที่เปิดอยู่",
   "agentManager.documents.empty": "เปิดไฟล์จากแชทหรือ diff เพื่อดูตัวอย่างที่นี่",
