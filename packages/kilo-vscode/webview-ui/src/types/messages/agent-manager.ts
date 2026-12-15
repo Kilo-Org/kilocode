@@ -1,7 +1,4 @@
-/**
- * The Agent Manager message contract between the panel webview and the extension host.
- *
- */
+/** The Agent Manager message contract between the panel webview and the extension host. */
 
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
 import type { BrowserElement } from "../../../../src/services/browser-automation"
@@ -355,6 +352,7 @@ export interface AgentProjectSnapshot {
   expanded: boolean
   initialized: boolean
   missing: boolean
+  restricted?: boolean
   avatar?: string
 }
 

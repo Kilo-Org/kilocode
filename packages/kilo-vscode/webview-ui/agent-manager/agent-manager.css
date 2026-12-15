@@ -2295,6 +2295,15 @@ body.am-wt-dragging-active * {
   text-align: center;
 }
 
+.am-restricted-state .am-empty-state-text {
+  color: var(--text-strong);
+}
+
+.am-project-reason {
+  max-width: 48ch;
+  color: var(--text-base);
+}
+
 .am-empty-state-icon {
   width: 72px;
   height: 72px;
