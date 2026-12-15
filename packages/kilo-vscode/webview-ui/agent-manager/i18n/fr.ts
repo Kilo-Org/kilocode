@@ -176,6 +176,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Global",
   "agentManager.shortcuts.previousItem": "Élément précédent",
   "agentManager.shortcuts.nextItem": "Élément suivant",
+  "agentManager.shortcuts.expandWorkers": "Développer le groupe de sous-agents",
+  "agentManager.shortcuts.collapseWorkers": "Réduire le groupe de sous-agents",
   "agentManager.shortcuts.newWorktree": "Nouveau Worktree",
   "agentManager.shortcuts.advancedWorktree": "Configurer un nouveau worktree",
   "agentManager.shortcuts.openWorktree": "Ouvrir le worktree",

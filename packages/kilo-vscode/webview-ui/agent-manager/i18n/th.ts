@@ -164,6 +164,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "ทั่วไป",
   "agentManager.shortcuts.previousItem": "รายการก่อนหน้า",
   "agentManager.shortcuts.nextItem": "รายการถัดไป",
+  "agentManager.shortcuts.expandWorkers": "ขยายกลุ่มเอเจนต์ย่อย",
+  "agentManager.shortcuts.collapseWorkers": "ยุบกลุ่มเอเจนต์ย่อย",
   "agentManager.shortcuts.newWorktree": "Worktree ใหม่",
   "agentManager.shortcuts.advancedWorktree": "กำหนดค่า worktree ใหม่",
   "agentManager.shortcuts.openWorktree": "เปิด Worktree",

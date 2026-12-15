@@ -21,7 +21,7 @@ import { SidebarSearchMenu, type SidebarSearchMenuRef } from "./SidebarSearchMen
 import type { SidebarSearchItem } from "./sidebar-search"
 import { label, running, type Activity } from "./v2/activity"
 import { families } from "./coordination/children"
-import { createExpanded } from "./coordination/state"
+import type { ProjectNav } from "./project-nav"
 import { openSubagent } from "../src/v2/open-subagent"
 import { LOCAL } from "./navigate"
 import { NewProjectDialog } from "./NewProjectDialog"
@@ -71,7 +71,7 @@ interface Props {
   onDelete?: (projectId: string, worktreeId: string) => void
   onShortcuts: () => void
   onHistory: (projectId: string) => void
-  shortcutMap?: () => Map<string, number>
+  nav: ProjectNav
 }
 
 export const ProjectList: Component<Props> = (props) => {
@@ -182,13 +182,12 @@ export const ProjectList: Component<Props> = (props) => {
     }
     return result
   })
-  const expanded = createExpanded(vscode)
   createEffect(() => {
     const projects = new Set(props.projects.map((project) => project.id))
     // The catalog can be empty during a refresh, and collapsed projects may not have sent their worktrees yet.
     if (!projects.size) return
     const loaded = catalogs()
-    expanded.prune(
+    props.nav.expanded.prune(
       (project, row) => projects.has(project) && (row === "local" || (loaded.get(project)?.byId.has(row) ?? true)),
     )
   })
@@ -381,7 +380,7 @@ export const ProjectList: Component<Props> = (props) => {
       body={(project) => (
         <ProjectSidebarBody
           project={project}
-          expanded={expanded}
+          nav={props.nav}
           state={props.states[project.id]}
           store={store(project.id)!}
           deletion={deletion}
@@ -419,7 +418,6 @@ export const ProjectList: Component<Props> = (props) => {
           onCreateSection={(worktreeIds) => newSection(project.id, worktreeIds)}
           renamingSection={renamingSection}
           onRenameEnd={() => setRenamingSection(undefined)}
-          shortcutMap={props.shortcutMap}
         />
       )}
     />

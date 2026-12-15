@@ -1,5 +1,5 @@
 // Only owned worktrees appear here. Pending and released agents have no live checkout to inspect.
-import { Index, Show, createEffect, createMemo, createSignal, type Component } from "solid-js"
+import { Index, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js"
 import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
 import { HoverCard } from "@kilocode/kilo-ui/hover-card"
 import { Icon } from "@kilocode/kilo-ui/icon"
@@ -26,9 +26,13 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 const FACES = 3
 
 /** The single count is the size of the whole group, including pending and released agents. */
-export const ChildSummary: Component<{ rows: ChildRow[]; expanded: boolean; onToggle: () => void; t: Translate }> = (
-  props,
-) => {
+export const ChildSummary: Component<{
+  rows: ChildRow[]
+  expanded: boolean
+  onToggle: () => void
+  shortcut?: string
+  t: Translate
+}> = (props) => {
   const counts = createMemo(() => summary(props.rows))
   const label = () => {
     const action = props.t(props.expanded ? "agentManager.coordination.collapse" : "agentManager.coordination.expand")
@@ -71,6 +75,7 @@ export const ChildSummary: Component<{ rows: ChildRow[]; expanded: boolean; onTo
         </span>
       </Show>
       <span class="am-coord-count">{counts().total}</span>
+      <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>
     </button>
   )
 }
@@ -84,6 +89,7 @@ export interface SidebarChild extends ChildRow {
   health?: WorktreeHealth
   stale?: boolean
   active: boolean
+  navHint?: string
   freedBranch?: string
 }
 
@@ -97,8 +103,12 @@ interface RowActions {
   onView: (row: SidebarChild) => void
 }
 
-export const ChildRows: Component<RowActions & { rows: SidebarChild[] }> = (props) => {
-  const [showMerged, setShowMerged] = createSignal(false)
+export const ChildRows: Component<RowActions & {
+  rows: SidebarChild[]
+  showMerged: boolean
+  setShowMerged: (open: boolean) => void
+}> = (props) => {
+  onCleanup(() => props.setShowMerged(false))
   const live = createMemo(() => props.rows.filter((row) => row.pr?.state !== "merged"))
   // The Local row can group workers from several parent conversations.
   const clearable = createMemo(() => {
@@ -119,7 +129,7 @@ export const ChildRows: Component<RowActions & { rows: SidebarChild[] }> = (prop
     merged().find((row) => row.active || running(row.activity) || row.activity === "waiting")?.sessionId,
   )
   createEffect(() => {
-    if (reveal()) setShowMerged(true)
+    if (reveal()) props.setShowMerged(true)
   })
   const row = (item: () => SidebarChild) => (
     <Show when={item().worktree} fallback={<CompactChild {...props} item={item()} />}>
@@ -133,8 +143,8 @@ export const ChildRows: Component<RowActions & { rows: SidebarChild[] }> = (prop
         <button
           type="button"
           class="am-coord-merged"
-          aria-expanded={showMerged()}
-          onClick={() => setShowMerged(!showMerged())}
+          aria-expanded={props.showMerged}
+          onClick={() => props.setShowMerged(!props.showMerged)}
         >
           <span class="am-wt-icon">
             <Icon name="git-merge" size="small" />
@@ -147,7 +157,7 @@ export const ChildRows: Component<RowActions & { rows: SidebarChild[] }> = (prop
       <Show when={clearable().size > 0}>
         <ClearFinished onClick={() => clearable().forEach((keys, parent) => dismissAgents(parent, keys))} />
       </Show>
-      <Show when={merged().length > 0 && showMerged()}>
+      <Show when={merged().length > 0 && props.showMerged}>
         <div class="am-coord-children-merged">
           <Index each={merged()}>{(item) => <CompactChild {...props} item={item()} />}</Index>
         </div>
@@ -216,6 +226,7 @@ const LiveChild: Component<RowActions & { item: SidebarChild; worktree: Worktree
       <div class="am-hover-card">
         <WorktreeDetails
           worktree={props.worktree}
+          navHint={props.item.navHint}
           activity={props.item.activity}
           sessions={props.item.sessions ?? 1}
           stats={props.item.stats}

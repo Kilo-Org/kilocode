@@ -168,6 +168,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "전역",
   "agentManager.shortcuts.previousItem": "이전 항목",
   "agentManager.shortcuts.nextItem": "다음 항목",
+  "agentManager.shortcuts.expandWorkers": "서브에이전트 그룹 펼치기",
+  "agentManager.shortcuts.collapseWorkers": "서브에이전트 그룹 접기",
   "agentManager.shortcuts.newWorktree": "새 Worktree",
   "agentManager.shortcuts.advancedWorktree": "새 worktree 구성",
   "agentManager.shortcuts.openWorktree": "Worktree 열기",

@@ -172,6 +172,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "سراسری",
   "agentManager.shortcuts.previousItem": "مورد قبلی",
   "agentManager.shortcuts.nextItem": "مورد بعدی",
+  "agentManager.shortcuts.expandWorkers": "گسترش گروه زیرعامل‌ها",
+  "agentManager.shortcuts.collapseWorkers": "جمع‌کردن گروه زیرعامل‌ها",
   "agentManager.shortcuts.newWorktree": "Worktree جدید",
   "agentManager.shortcuts.advancedWorktree": "پیکربندی Worktree جدید",
   "agentManager.shortcuts.openWorktree": "باز کردن Worktree",

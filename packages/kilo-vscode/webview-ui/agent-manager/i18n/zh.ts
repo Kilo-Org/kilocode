@@ -161,6 +161,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "全局",
   "agentManager.shortcuts.previousItem": "上一项",
   "agentManager.shortcuts.nextItem": "下一项",
+  "agentManager.shortcuts.expandWorkers": "展开子代理组",
+  "agentManager.shortcuts.collapseWorkers": "折叠子代理组",
   "agentManager.shortcuts.newWorktree": "新建 Worktree",
   "agentManager.shortcuts.advancedWorktree": "配置新 worktree",
   "agentManager.shortcuts.openWorktree": "打开 Worktree",

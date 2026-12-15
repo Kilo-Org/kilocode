@@ -170,6 +170,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "グローバル",
   "agentManager.shortcuts.previousItem": "前の項目",
   "agentManager.shortcuts.nextItem": "次の項目",
+  "agentManager.shortcuts.expandWorkers": "サブエージェントのグループを展開",
+  "agentManager.shortcuts.collapseWorkers": "サブエージェントのグループを折りたたむ",
   "agentManager.shortcuts.newWorktree": "新しいWorktree",
   "agentManager.shortcuts.advancedWorktree": "新規 worktree の構成",
   "agentManager.shortcuts.openWorktree": "Worktreeを開く",

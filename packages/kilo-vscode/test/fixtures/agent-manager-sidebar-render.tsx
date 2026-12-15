@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { Window } from "happy-dom"
 import type { AgentManagerStateMessage, PRStatus } from "../../webview-ui/src/types/messages/agent-manager"
 import type { WorktreeDelete } from "../../webview-ui/agent-manager/worktree-delete"
+import type { ProjectNav } from "../../webview-ui/agent-manager/project-nav"
 
 const window = new Window({ url: "http://localhost" })
 const posted: Array<Record<string, unknown>> = []
@@ -52,6 +53,9 @@ const { dockWorkers, provideLinkedAgents } = await import("../../webview-ui/src/
 const { linkChildren } = await import("../../webview-ui/agent-manager/coordination/ChildDock")
 const { createModeRouter } = await import("../../webview-ui/agent-manager/mode-router")
 const { createProjectStore } = await import("../../webview-ui/agent-manager/project/store")
+const { createProjectNav } = await import("../../webview-ui/agent-manager/project-nav")
+const { createExpanded } = await import("../../webview-ui/agent-manager/coordination/state")
+const { useBridge } = await import("../../webview-ui/agent-manager/v2/vscode")
 const { worktreePR } = await import("../../webview-ui/agent-manager/coordination/children")
 
 const createdAt = new Date(0).toISOString()
@@ -171,10 +175,33 @@ function Dock() {
   )
 }
 
+let nav!: ProjectNav
+const bindings = { expandWorkers: "⌘⌥⇧→", collapseWorkers: "⌘⌥⇧←", previousSession: "⌘⇧↑", nextSession: "⌘⇧↓" }
 function Sidebar() {
   const { t } = useLanguage()
+  nav = createProjectNav(
+    {
+      projects,
+      store: () => store,
+      activeProjectId: () => "p",
+      selection,
+      currentSessionID: current,
+      expanded: createExpanded(useBridge()),
+      bindings: () => bindings,
+    },
+    (target) => {
+      if (target.kind === "session") {
+        setCurrent(target.sessionId)
+        select(store.managedSessions().find((s) => s.id === target.sessionId)?.worktreeId ?? "local")
+        return
+      }
+      select(target.kind === "local" ? "local" : target.worktreeId)
+    },
+    noop,
+  )
   return (
     <ProjectList
+      nav={nav}
       projects={projects()}
       store={() => store}
       states={{ p: state }}
@@ -205,7 +232,7 @@ function Sidebar() {
       blocked={() => false}
       activityFor={(_, id) => (id === "child" ? "busy" : "idle")}
       sessionActivity={activity}
-      bindings={{}}
+      bindings={bindings}
       t={t}
       onSearchRef={noop}
       onShortcuts={noop}
@@ -351,6 +378,42 @@ store.setPrStatuses({ child })
 assert.equal(document.querySelector(".am-coord-child"), null)
 deletion.select("p", "parent")
 assert.equal(actions.at(-1), "select:solo")
+// Expansion is independent of selection. Steps follow the visible rows in both directions.
+nav.jump(1)
+assert.equal(selection(), "parent")
+assert.equal(find(".am-coord-key", summary).textContent, bindings.expandWorkers)
+assert.ok(!summary.title.includes(bindings.expandWorkers))
+assert.equal(find(".am-hover-card-keybind", await hover(card("solo"))).textContent, bindings.nextSession)
+nav.step("down")
+assert.equal(selection(), "solo")
+nav.step("up")
+nav.setExpanded(true)
+nav.setExpanded(true)
+assert.equal(selection(), "parent")
+assert.equal(summary.getAttribute("aria-expanded"), "true")
+assert.equal(find(".am-coord-key", summary).textContent, bindings.collapseWorkers)
+assert.equal(card("child").querySelector("kbd"), null)
+assert.equal(find(".am-hover-card-keybind", await hover(card("child"))).textContent, bindings.nextSession)
+nav.step("down")
+assert.equal(current(), "worker")
+assert.ok(card("child").classList.contains("am-worktree-item-active"))
+nav.step("down")
+assert.equal(selection(), "solo")
+nav.step("up")
+assert.equal(selection(), "child")
+nav.step("up")
+assert.equal(selection(), "parent")
+nav.jump(2)
+assert.equal(selection(), "solo")
+nav.step("up")
+nav.setExpanded(false)
+nav.setExpanded(false)
+assert.equal(selection(), "child")
+assert.equal(current(), "worker")
+assert.equal(summary.getAttribute("aria-expanded"), "false")
+nav.step("down")
+assert.equal(selection(), "solo")
+assert.equal(summary.getAttribute("aria-expanded"), "false")
 setProjects([])
 assert.deepEqual(saved.childrenExpanded, ["p:local", "cold:parent"])
 assert.equal(saved.other, "keep")

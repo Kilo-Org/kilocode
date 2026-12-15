@@ -467,6 +467,16 @@
         "category": "Kilo Code (v2)"
       },
       {
+        "command": "kilo-code.v2.agentManager.expandWorkers",
+        "title": "Agent Manager: Expand Subagent Group",
+        "category": "Kilo Code (v2)"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.collapseWorkers",
+        "title": "Agent Manager: Collapse Subagent Group",
+        "category": "Kilo Code (v2)"
+      },
+      {
         "command": "kilo-code.v2.agentManager.previousTab",
         "title": "Previous Session Tab",
         "category": "Kilo Code (v2)"
@@ -718,6 +728,18 @@
         "key": "ctrl+alt+down",
         "mac": "cmd+alt+down",
         "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel'"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.expandWorkers",
+        "key": "ctrl+alt+shift+right",
+        "mac": "cmd+alt+shift+right",
+        "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel' && !kilo-code.v2.sidebarFocused"
+      },
+      {
+        "command": "kilo-code.v2.agentManager.collapseWorkers",
+        "key": "ctrl+alt+shift+left",
+        "mac": "cmd+alt+shift+left",
+        "when": "activeWebviewPanelId == 'kilo-code.v2.agentManagerPanel' && !kilo-code.v2.sidebarFocused"
       },
       {
         "command": "kilo-code.v2.agentManager.previousTab",

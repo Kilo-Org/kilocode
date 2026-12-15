@@ -169,6 +169,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Globalno",
   "agentManager.shortcuts.previousItem": "Prethodni element",
   "agentManager.shortcuts.nextItem": "Sljedeći element",
+  "agentManager.shortcuts.expandWorkers": "Proširi grupu podagenata",
+  "agentManager.shortcuts.collapseWorkers": "Skupi grupu podagenata",
   "agentManager.shortcuts.newWorktree": "Novi Worktree",
   "agentManager.shortcuts.advancedWorktree": "Konfiguriši novi worktree",
   "agentManager.shortcuts.openWorktree": "Otvori worktree",

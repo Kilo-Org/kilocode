@@ -119,8 +119,8 @@ import { createSidebarScrollPreserver } from "./sidebar-scroll"
 import { usePendingCreate } from "./pending-create"
 import { useLaunchGuard } from "./launch-focus"
 import { createNewTaskDrafts } from "./new-task-drafts"
-import { buildShortcutMap } from "./section-helpers"
-import { buildProjectNavEntries, createProjectNav } from "./project-nav"
+import { createExpanded } from "./coordination/state"
+import { createProjectNav } from "./project-nav"
 import { createTabPersistence } from "./tab-persistence"
 import { createTabDrag } from "./tab-drag"
 import { createTabOrderSync } from "./tab-order-sync"
@@ -919,14 +919,13 @@ const AgentManagerContent: Component = () => {
     worktrees: (id) => (id ? registry.ensure(id) : registry.active()).worktrees(),
     subscribe: onHostMessage,
   })
-  const projectShortcutMap = createMemo(() =>
-    buildShortcutMap(buildProjectNavEntries(projectList(), projectStates()).map((entry) => ({ id: entry.id }))),
-  )
   const scrollIntoView = (el: HTMLElement) => el.scrollIntoView({ block: "nearest", behavior: "smooth" })
   const projectNav = createProjectNav(
     {
       projects: projectList,
-      states: projectStates,
+      store: (id) => projectStates()[id] ? registry.ensure(id) : undefined,
+      expanded: createExpanded(vscode),
+      bindings: kb,
       activeProjectId,
       selection,
       currentSessionID: () => sessions.currentSessionID(),
@@ -1653,7 +1652,7 @@ const AgentManagerContent: Component = () => {
     registry,
     activePR,
     sidePanel,
-    nav: () => buildProjectNavEntries(projectList(), projectStates()),
+    nav: projectNav.order,
     activeProjectId,
     activity,
   })
@@ -1914,6 +1913,8 @@ const AgentManagerContent: Component = () => {
       handlers: {
         sessionPrevious: () => projectNav.step("up"),
         sessionNext: () => projectNav.step("down"),
+        expandWorkers: () => projectNav.setExpanded(true),
+        collapseWorkers: () => projectNav.setExpanded(false),
         tabPrevious: () => document.hasFocus() && stepTab("previous"),
         tabNext: () => document.hasFocus() && stepTab("next"),
         terminalPrevious: () => cycleTerminal("previous"),
@@ -2293,7 +2294,7 @@ const AgentManagerContent: Component = () => {
         onNewWorktree={showNewWorktreeDialog}
         onShortcuts={handleShowKeyboardShortcuts}
         onHistory={openHistory}
-        shortcutMap={projectShortcutMap}
+        nav={projectNav}
         activityFor={activity.project}
         sessionActivity={sessions.activityFor}
       />

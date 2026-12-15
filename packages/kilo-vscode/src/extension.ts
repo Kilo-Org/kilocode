@@ -522,6 +522,8 @@ export function activate(context: ExtensionContext) {
   const agentCommands = [
     ["previousSession", "sessionPrevious"],
     ["nextSession", "sessionNext"],
+    ["expandWorkers", "expandWorkers"],
+    ["collapseWorkers", "collapseWorkers"],
     ["previousTerminal", "terminalPrevious"],
     ["nextTerminal", "terminalNext"],
     ["search", "search"],

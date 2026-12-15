@@ -180,6 +180,8 @@ export const dict = {
   "agentManager.shortcuts.category.global": "Genel",
   "agentManager.shortcuts.previousItem": "Önceki öğe",
   "agentManager.shortcuts.nextItem": "Sonraki öğe",
+  "agentManager.shortcuts.expandWorkers": "Alt ajan grubunu genişlet",
+  "agentManager.shortcuts.collapseWorkers": "Alt ajan grubunu daralt",
   "agentManager.shortcuts.newWorktree": "Yeni worktree",
   "agentManager.shortcuts.advancedWorktree": "Yeni worktree yapılandır",
   "agentManager.shortcuts.openWorktree": "Worktree aç",

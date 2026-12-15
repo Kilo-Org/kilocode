@@ -2,7 +2,7 @@ import { createEffect, createSignal, on, onCleanup } from "solid-js"
 import type { AgentManagerSidebarTarget } from "../src/types/messages/agent-manager"
 import type { ProjectStore } from "./project/store"
 import { LOCAL, nextSelectionAfterDelete } from "./navigate"
-import { buildSidebarOrder, buildTopLevelItems, sortWorktrees } from "./section-helpers"
+import { buildSidebarOrder } from "./section-helpers"
 import { families } from "./coordination/children"
 
 const CONFIRM_MS = 2500
@@ -39,30 +39,16 @@ export function createWorktreeDelete(opts: {
   const select = (projectId: string, id: string) => {
     const store = opts.store(projectId)
     if (!store) return
-    const family = families(store.managedSessions(), store.worktrees())
+    const family = families(store.managedSessions(), store.worktrees(), [], store.pending())
     const owned = new Set(family.rows.get(id) ?? [])
     const selected = opts.selection()
     if (opts.project() !== projectId || (selected !== id && (!selected || !owned.has(selected)))) return
-    const sorted = sortWorktrees(
-      store.worktrees().filter((wt) => !family.grouped.has(wt.id)),
-      store.worktreeOrder(),
-    )
-    const sections = store.sections()
-    const top = buildTopLevelItems(
-      sections,
-      sorted.filter((wt) => !wt.sectionId),
-      sorted,
-      store.worktreeOrder(),
-    )
     const order = buildSidebarOrder(
-      top,
-      sorted,
-      sections,
-      (section) => sorted.filter((wt) => wt.sectionId === section),
+      store.worktrees().filter((wt) => !family.grouped.has(wt.id)),
+      store.sections(),
+      store.worktreeOrder(),
       id,
-    )
-      .filter((item) => item.type === "wt")
-      .map((item) => item.id)
+    ).map((wt) => wt.id)
     const ids = new Set(store.managedSessions().map((item) => item.worktreeId))
     const next = nextSelectionAfterDelete(
       id,

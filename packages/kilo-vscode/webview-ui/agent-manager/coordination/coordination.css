@@ -61,6 +61,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+.am-coord-key {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: inherit;
+  font-size: var(--kilo-font-size-11);
+}
+
+.am-show-shortcuts .am-coord-key {
+  display: inline;
+}
+
+.am-show-shortcuts .am-coord-summary:has(.am-coord-key) .am-coord-faces {
+  display: none;
+}
+
 .am-worktree-item-active .am-coord-summary,
 .am-local-item-active .am-coord-summary {
   color: inherit;
