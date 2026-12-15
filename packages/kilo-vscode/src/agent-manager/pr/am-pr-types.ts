@@ -133,4 +133,5 @@ export interface PRResult {
   files: number
   checks?: PRStatus["checks"]
   reviewers?: PRStatus["reviewers"]
+  unresolvedThreads?: number
 }

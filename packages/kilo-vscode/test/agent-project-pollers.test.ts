@@ -70,6 +70,7 @@ function fakes() {
             refreshAll: () => rec.refreshes.push("all"),
             refresh: (id) => rec.refreshes.push(`pr:${id}`),
             refreshChild: async () => {},
+            refreshPRs: async () => new Map(),
             setEnabled: (v) => (rec.enabled.pr = v),
             setVisible: (v) => (rec.visible.pr = v),
             stop: () => (rec.stopped.pr = true),

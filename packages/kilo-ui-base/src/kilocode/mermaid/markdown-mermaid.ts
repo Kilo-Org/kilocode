@@ -1,20 +1,7 @@
-import DOMPurify from "dompurify"
 import { fnv1a } from "../../context/marked"
 import { mountMermaidActions } from "./markdown-mermaid-actions"
 import { dataUrlToBlob } from "./markdown-mermaid-data-url"
-
-// DOMPurify >= 3.1.7 dropped foreignObject from the default HTML integration
-// points, which caused the inner <div> / <span> / <p> labels Mermaid renders
-// inside <foreignObject> to be stripped during sanitization, leaving every
-// shape with empty text. Restoring it via HTML_INTEGRATION_POINTS keeps the
-// labels while still sanitizing untrusted markup.
-const svgConfig = {
-  USE_PROFILES: { html: true, svg: true, svgFilters: true },
-  ADD_TAGS: ["foreignObject"],
-  HTML_INTEGRATION_POINTS: { foreignobject: true },
-  FORBID_TAGS: ["script"],
-  FORBID_CONTENTS: ["script"],
-}
+import { sanitizeMermaidSvg } from "./markdown-mermaid-sanitize"
 
 type Mermaid = typeof import("mermaid").default
 
@@ -189,11 +176,6 @@ function enqueue<T>(run: () => Promise<T>) {
   return next
 }
 
-function sanitize(svg: string) {
-  if (!DOMPurify.isSupported) return ""
-  return DOMPurify.sanitize(svg, svgConfig)
-}
-
 function message(err: unknown, labels: MermaidLabels) {
   if (err instanceof Error) return err.message
   if (typeof err === "string") return err
@@ -337,7 +319,14 @@ async function copyPng(svg: SVGSVGElement) {
   await writePngClipboard(svg)
 }
 
-function renderActions(el: HTMLDivElement, pre: HTMLPreElement, source: string, labels: MermaidLabels) {
+function renderActions(
+  el: HTMLDivElement,
+  pre: HTMLPreElement,
+  source: string,
+  labels: MermaidLabels,
+  safe: string,
+  onZoom?: (svg: string) => boolean,
+) {
   const svg = el.querySelector("svg")
   if (!(svg instanceof SVGSVGElement)) return
 
@@ -360,6 +349,7 @@ function renderActions(el: HTMLDivElement, pre: HTMLPreElement, source: string, 
       onCopyPng: () => copyPng(svg),
       onDownloadSvg: () => save(sourceSvgUrl(), "mermaid-diagram.svg", sessionID),
       onDownloadPng: async () => save(await png(svg), "mermaid-diagram.png", sessionID),
+      onZoom: onZoom ? () => onZoom(safe) : undefined,
     }),
   )
 }
@@ -390,7 +380,12 @@ async function svg(renderer: Mermaid, source: string, cfg: ReturnType<typeof con
   })
 }
 
-export async function renderMermaid(root: HTMLDivElement, signal: { aborted: boolean }, labels: MermaidLabels) {
+export async function renderMermaid(
+  root: HTMLDivElement,
+  signal: { aborted: boolean },
+  labels: MermaidLabels,
+  onZoom?: (svg: string) => boolean,
+) {
   const blocks = Array.from(root.querySelectorAll('pre > code[data-lang="mermaid"]'))
   if (blocks.length === 0) return
 
@@ -453,13 +448,13 @@ export async function renderMermaid(root: HTMLDivElement, signal: { aborted: boo
       const result = await svg(renderer, source, cfg)
       if (signal.aborted || !root.isConnected || !wrapper.isConnected) return
 
-      const safe = sanitize(result.svg)
+      const safe = sanitizeMermaidSvg(result.svg)
       if (!safe) throw new Error(labels.errorEmpty)
 
       cleanupActions(el)
       el.setAttribute("data-state", "rendered")
       el.innerHTML = safe
-      renderActions(el, pre, source, labels)
+      renderActions(el, pre, source, labels, safe, onZoom)
       wrapper.setAttribute("data-mermaid-state", "rendered")
       pre.hidden = true
     } catch (err) {

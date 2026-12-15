@@ -419,7 +419,9 @@ export const dict = {
   "agentManager.documents.title": "เอกสาร",
   "agentManager.documents.scratchpad": "สมุดบันทึกที่ใช้ร่วมกัน",
   "agentManager.documents.scratchpadEmpty": "ยังไม่มีไฟล์ในสมุดบันทึก",
+  "agentManager.documents.keepOpen": "ดับเบิลคลิกเพื่อเปิดค้างไว้",
   "agentManager.documents.toggle": "สลับแผงเอกสาร",
+  "agentManager.preview.toggle": "สลับตัวอย่าง",
   "agentManager.documents.tabs": "เอกสารที่เปิดอยู่",
   "agentManager.documents.empty": "เปิดไฟล์จากแชทหรือ diff เพื่อดูตัวอย่างที่นี่",
   "agentManager.documents.loading": "กำลังโหลดเอกสาร...",
@@ -551,4 +553,6 @@ export const dict = {
   "agentManager.coordination.merged": "รวมแล้ว {{count}}",
   "agentManager.coordination.needsYou": "ต้องการคุณ",
   "agentManager.coordination.freed": "Worktree ถูกปล่อยแล้ว คลิกเพื่ออ่านการสนทนา",
+  "agentManager.coordination.prs": "Pull request ของเอเจนต์ในเซสชันนี้",
+  "agentManager.coordination.noPR": "ยังไม่มี pull request",
 }

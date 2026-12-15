@@ -36,11 +36,13 @@ function empty(directory: string) {
 }
 
 type Overrides = Partial<{
+  swarmWorktrees: boolean
   root: (directory?: string) => string | undefined
   ready: (directory?: string) => Promise<WorktreeStateManager | undefined>
   state: (directory?: string) => WorktreeStateManager | undefined
   stats: (directory?: string) => Promise<{ worktrees: WorktreeStats[]; local?: LocalStats }>
   prs: (directory?: string) => Map<string, PRStatus>
+  refreshPRs: (directory: string, ids: string[]) => Promise<Map<string, PRStatus | null>>
   push: (directory?: string) => void
   resolve: (sessionID: string, directory?: string) => ManagedSession | undefined
   managed: (sessionID: string, directory?: string) => boolean
@@ -143,7 +145,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       },
     } as unknown as AgentManagerConnection
     const bridge = new AgentManagerOrchestrationBridge(connection, {
-      swarmWorktrees: () => true,
+      swarmWorktrees: () => overrides?.swarmWorktrees ?? true,
       root: (origin) => (overrides?.root ? overrides.root(origin) : root),
       ready: async (origin) => (overrides?.ready ? overrides.ready(origin) : state),
       state: (origin) => (overrides?.state ? overrides.state(origin) : state),
@@ -152,6 +154,7 @@ describe("AgentManagerOrchestrationBridge", () => {
         return overrides?.stats ? overrides.stats(origin) : { worktrees: [] }
       },
       prs: (origin) => (overrides?.prs ? overrides.prs(origin) : new Map()),
+      refreshPRs: overrides?.refreshPRs ?? (async () => new Map()),
       push: (origin) => (overrides?.push ? overrides.push(origin) : push()),
       resolve: (id, origin) => overrides?.resolve?.(id, origin),
       managed: (id, origin) => (overrides?.managed ? overrides.managed(id, origin) : managed.has(id)),
@@ -197,6 +200,63 @@ describe("AgentManagerOrchestrationBridge", () => {
     targetSessionID: "ses_target",
     prompt: "Continue",
   }
+
+  it("refreshes only direct owned workers together and never verifies from saved PR data", async () => {
+    const worker = state.getWorktrees()[0]!
+    const parent = state.addWorktree({ branch: "parent", path: path.join(root, "parent"), parentBranch: "main" })
+    const second = state.addWorktree({ branch: "api", path: path.join(root, "api"), parentBranch: "main" })
+    const guest = state.addWorktree({ branch: "unrelated", path: path.join(root, "guest"), parentBranch: "main" })
+    state.addSession("ses_caller", parent.id)
+    state.addSession("ses_target", worker.id, "ses_caller")
+    state.ownWorktree(worker.id, "ses_target")
+    state.addSession("ses_second", second.id, "ses_caller")
+    state.ownWorktree(second.id, "ses_second")
+    state.updateWorktreePR(second.id, 8, "https://github.com/x/y/pull/8", "merged")
+    state.addSession("ses_guest", guest.id, "ses_caller")
+    state.addSession("ses_nested", guest.id, "ses_target")
+    state.ownWorktree(guest.id, "ses_nested")
+    const refreshPRs = mock(async () => new Map([[worker.id, null]]))
+    const test = harness({ refreshPRs })
+    test.request({ id: "amr_refresh", sessionID: "ses_caller", operation: "refresh", swarm: true }, parent.path)
+    await waitFor(() => test.replies.length === 1)
+    expect(refreshPRs).toHaveBeenCalledWith(parent.path, [worker.id, second.id])
+    expect(test.replies[0]).toMatchObject({
+      result: { operation: "refresh", branches: { "fix/bridge": "no_pr", api: "unavailable" } },
+    })
+    expect(test.statsCalls).toEqual([])
+    test.bridge.dispose()
+  })
+
+  it.each([
+    { swarm: false, swarmWorktrees: true },
+    { swarm: true, swarmWorktrees: false },
+  ])("refreshes only the caller's checkout (session: $swarm, host: $swarmWorktrees)", async (scope) => {
+    const own = state.getWorktrees()[0]!
+    const worker = state.addWorktree({ branch: "worker", path: path.join(root, "worker"), parentBranch: "main" })
+    state.addSession("ses_child", worker.id, "ses_target")
+    state.ownWorktree(worker.id, "ses_child")
+    const pr: PRStatus = {
+      number: 7,
+      title: "PR",
+      url: "https://github.com/x/y/pull/7",
+      state: "open",
+      review: "approved",
+      checks: { status: "pending", checks: [], total: 1, passed: 0, pending: 1, failed: 0 },
+      unresolvedThreads: 1,
+      reviewers: [],
+      additions: 1,
+      deletions: 0,
+      files: 1,
+    }
+    const refreshPRs = mock(async () => new Map([[own.id, pr]]))
+    const test = harness({ refreshPRs, swarmWorktrees: scope.swarmWorktrees })
+    test.request({ id: "amr_own", sessionID: "ses_target", operation: "refresh", swarm: scope.swarm }, dir)
+    await waitFor(() => test.replies.length === 1)
+    expect(refreshPRs).toHaveBeenCalledWith(dir, [own.id])
+    const summary = { number: 7, state: "open", checks: "pending", review: "approved", unresolvedComments: 1 }
+    expect(test.replies[0]).toMatchObject({ result: { branches: { "fix/bridge": summary } } })
+    test.bridge.dispose()
+  })
 
   it("only attributes prompts from the worker's Swarm, even when a guest shares its checkout", async () => {
     const prompted = mock(() => {})
@@ -257,7 +317,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       getStateReady: () => Promise.resolve(),
       initStateReady: () => Promise.resolve(),
       getStats: async () => ({ worktrees: [] }),
-      getPrs: () => new Map(),
+      prBridge: () => undefined,
       pushState: () => undefined,
       hasPanelSession: () => false,
       closeSession: async () => undefined,
@@ -638,7 +698,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       getStateReady: () => Promise.resolve(),
       initStateReady: () => Promise.resolve(),
       getStats: async () => ({ worktrees: [] }),
-      getPrs: () => new Map(),
+      prBridge: () => undefined,
       pushState: () => undefined,
       hasPanelSession: () => false,
       closeSession: close,
@@ -752,7 +812,7 @@ describe("AgentManagerOrchestrationBridge", () => {
       getStateReady: () => Promise.resolve(),
       initStateReady: () => Promise.resolve(),
       getStats: async () => ({ worktrees: [] }),
-      getPrs: () => new Map(),
+      prBridge: () => undefined,
       pushState: () => undefined,
       hasPanelSession: () => false,
       closeSession: async () => undefined,

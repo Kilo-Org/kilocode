@@ -442,7 +442,9 @@ export const dict = {
   "agentManager.documents.title": "Документи",
   "agentManager.documents.scratchpad": "Спільний блокнот",
   "agentManager.documents.scratchpadEmpty": "У блокноті ще немає файлів.",
+  "agentManager.documents.keepOpen": "Двічі клацніть, щоб залишити відкритим",
   "agentManager.documents.toggle": "Показати або приховати панель документів",
+  "agentManager.preview.toggle": "Показати або приховати попередній перегляд",
   "agentManager.documents.tabs": "Відкриті документи",
   "agentManager.documents.empty": "Відкрийте файл із чату або diff, щоб переглянути його тут.",
   "agentManager.documents.loading": "Завантаження документа...",
@@ -575,4 +577,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} злито",
   "agentManager.coordination.needsYou": "Чекає на вас",
   "agentManager.coordination.freed": "Робоче дерево звільнено. Натисніть, щоб прочитати обговорення.",
+  "agentManager.coordination.prs": "Pull request'и її агентів",
+  "agentManager.coordination.noPR": "Pull request'а ще немає",
 }

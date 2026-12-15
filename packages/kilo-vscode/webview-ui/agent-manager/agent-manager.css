@@ -728,7 +728,6 @@ body.am-project-dragging-active * {
   color: var(--text-base);
   min-width: 0;
   width: 100%;
-  transition: background 200ms ease;
 }
 
 /* Left icon column — shrink-0, vertically centered with first row */
@@ -1479,7 +1478,7 @@ body.am-project-dragging-active * {
 }
 .am-pr-accent-merged,
 .am-pr-panel-badge.am-pr-accent-merged {
-  --am-pr-accent: var(--vscode-charts-purple, var(--vscode-foreground));
+  --am-pr-accent: var(--vscode-charts-purple, #b180d7);
 }
 .am-pr-accent-closed,
 .am-pr-panel-badge.am-pr-accent-closed {
@@ -1571,27 +1570,6 @@ body.am-project-dragging-active * {
 }
 .am-pr-badge-status[data-status="approved"] {
   color: var(--vscode-testing-iconPassed, #34d399);
-}
-
-/* Checks still running — pulse the whole amber badge. */
-.am-pr-badge.am-pr-badge-pending {
-  animation: am-pr-pulse 1.5s ease-in-out infinite;
-}
-@keyframes am-pr-pulse {
-  0%,
-  100% {
-    opacity: 0.9;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .am-pr-badge.am-pr-badge-pending {
-    animation: none;
-    opacity: 0.9;
-  }
 }
 
 .am-worktree-item-active .am-pr-badge {
@@ -6220,6 +6198,86 @@ body.vscode-high-contrast-light {
   flex-shrink: 0;
 }
 
+.am-preview-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: var(--surface-base);
+  will-change: opacity;
+}
+
+.am-preview-panel-visible {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.am-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-weak-base);
+  background: var(--surface-base);
+}
+
+.am-preview-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-base);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.am-preview-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.am-preview-close {
+  flex-shrink: 0;
+}
+
+.am-preview-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.am-preview-body [data-slot="image-preview-body"] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+.am-preview-body [data-slot="image-preview-image"] {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+}
+
 .am-edit-preview-files {
   display: flex;
   flex: 1;
@@ -6256,6 +6314,57 @@ body.vscode-high-contrast-light {
   padding: 16px;
   color: var(--text-weak);
   font-size: var(--font-size-small);
+}
+
+/* Swarm board inspector. It renders the dock's active board state over the
+   same absolute-panel pattern as the other inspector panels. */
+.am-board-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: var(--surface-base);
+  will-change: opacity;
+}
+
+.am-board-panel-visible {
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+/* Keep the first post clear of the header and let the list own vertical scrolling inside the inspector. */
+.am-board-panel .task-board-scroll {
+  box-sizing: border-box;
+  padding: 12px 20px 24px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-padding-block: 12px 24px;
+}
+
+.am-board-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 4px 0 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-weak-base);
+  background: var(--surface-base);
+}
+
+.am-board-panel-title {
+  min-width: 0;
+  color: var(--text-base);
+  font-size: var(--font-size-small);
+  font-weight: 600;
 }
 
 /* Document inspector. It remains mounted while another inspector mode is active

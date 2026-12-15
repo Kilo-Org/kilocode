@@ -470,7 +470,9 @@ export const dict = {
   "agentManager.documents.title": "Documents",
   "agentManager.documents.scratchpad": "Shared scratchpad",
   "agentManager.documents.scratchpadEmpty": "No files in the scratchpad yet.",
+  "agentManager.documents.keepOpen": "Double-click to keep open",
   "agentManager.documents.toggle": "Toggle document panel",
+  "agentManager.preview.toggle": "Toggle preview",
   "agentManager.documents.tabs": "Open documents",
   "agentManager.documents.empty": "Open a file from chat or the diff to preview it here.",
   "agentManager.documents.loading": "Loading document...",
@@ -561,4 +563,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} merged",
   "agentManager.coordination.needsYou": "Needs you",
   "agentManager.coordination.freed": "Worktree freed. Click to read its conversation.",
+  "agentManager.coordination.prs": "Pull requests of its agents",
+  "agentManager.coordination.noPR": "No pull request yet",
 }

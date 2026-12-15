@@ -363,7 +363,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       getStateReady: () => this.stateReady,
       initStateReady: () => (this.stateReady = this.initializeState()),
       getStats: async (id) => this.projectPollers.get(id)?.stats.snapshot() ?? { worktrees: [] },
-      getPrs: (id) => this.projectPollers.get(id)?.pr.snapshot() ?? new Map(),
+      prBridge: (id) => this.projectPollers.get(id)?.pr,
       pushState: (ctx) => this.pushState(ctx),
       hasPanelSession: (id) => this.panelSessions.has(id),
       closeSession: (id) => this.onCloseSession(id),

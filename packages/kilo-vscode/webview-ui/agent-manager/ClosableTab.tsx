@@ -39,6 +39,7 @@ export interface ClosableTabProps {
   tabIndex?: number
   onKeyDown?: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent>
   onSelect: () => void
+  onDoubleClick?: () => void
   onMiddleClick?: (event: MouseEvent) => void
   onClose: () => void
   trailing?: JSX.Element
@@ -64,6 +65,7 @@ export const ClosableTabChrome: Component<ClosableTabProps> = (props) => {
         aria-label={tooltip()}
         tabIndex={props.tabIndex}
         onClick={props.onSelect}
+        onDblClick={() => props.onDoubleClick?.()}
         onMouseDown={props.onMiddleClick}
         onKeyDown={props.onKeyDown}
       >
@@ -171,6 +173,7 @@ export const SortableClosableTab: Component<
         tabIndex={props.tabIndex}
         onKeyDown={props.onKeyDown}
         onSelect={props.onSelect}
+        onDoubleClick={props.onDoubleClick}
         onMiddleClick={props.onMiddleClick}
         onClose={props.onClose}
         trailing={props.trailing}

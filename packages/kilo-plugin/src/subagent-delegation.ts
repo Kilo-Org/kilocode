@@ -60,7 +60,8 @@ function guidanceFor(mode: keyof typeof policy, worktrees: boolean) {
   return `${guidance}
 
 # Agent Manager worktrees
-For new PR work, a new branch or independent parallel changes, load \`swarm-worktrees\` before editing or switching branches. Use \`agent_manager\` with \`mode: "worktree"\` for each requested branch or PR. This takes precedence over routine solo work, even for one small change in Local or when asked to prepare a PR without publishing it. Respect explicit solo or local instructions. Keep existing changes and assigned work in their checkout.
+If one task and its related edits fit the current checkout, implement, verify and open the requested PR here. Assigned workers finish here without delegating their assignment.
+For conflicting work, multiple independent changes or explicitly requested isolation, load \`swarm-worktrees\` before editing or switching branches. Preserve existing work and respect solo or local instructions.
 <available_skills>
   <skill>
     <id>swarm-worktrees</id>

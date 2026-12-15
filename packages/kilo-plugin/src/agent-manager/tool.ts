@@ -13,7 +13,7 @@ import { TaskParams, type Params } from "./params"
 import type { AgentManagerInterface, HostError } from "./service"
 
 type TaskInput = Schema.Schema.Type<typeof TaskParams>
-type WorktreeParams = Extract<Params, { action: "move" | "release" | "reopen" }>
+type WorktreeParams = Extract<Params, { action: "refresh" | "move" | "release" | "reopen" }>
 
 export interface Runtime {
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, unknown> }
@@ -326,9 +326,17 @@ function select(
   return { task: { ...base, ...selected, ...(variant ? { variant } : {}) } }
 }
 
-/** Moves, frees, or replaces the worktree of one managed session. */
 function worktree(runtime: Runtime, context: Tool.Context, params: WorktreeParams) {
   return Effect.gen(function* () {
+    if (params.action === "refresh") {
+      yield* ask(runtime, context, "refresh", { action: "refresh" })
+      const swarm = yield* runtime.session.swarm(context.sessionID)
+      const result = yield* run(runtime.manager.request({ operation: "refresh", sessionID: context.sessionID, swarm }))
+      if (result.operation !== "refresh")
+        return yield* Effect.die(new Error("Agent Manager returned the wrong result type"))
+      return { output: JSON.stringify(result.branches), metadata: { action: "refresh" } }
+    }
+
     if (params.action !== "move" && !(yield* runtime.session.swarm(context.sessionID)))
       return yield* new Tool.Error({ message: "Swarm worktrees are available only in Agent Manager." })
     if (params.action === "release") {

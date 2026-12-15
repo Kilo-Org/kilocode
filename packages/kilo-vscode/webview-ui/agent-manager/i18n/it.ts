@@ -438,7 +438,9 @@ export const dict = {
   "agentManager.documents.title": "Documenti",
   "agentManager.documents.scratchpad": "Blocco note condiviso",
   "agentManager.documents.scratchpadEmpty": "Il blocco note non contiene ancora file.",
+  "agentManager.documents.keepOpen": "Fai doppio clic per mantenere aperto",
   "agentManager.documents.toggle": "Mostra/nascondi il pannello dei documenti",
+  "agentManager.preview.toggle": "Mostra/nascondi l'anteprima",
   "agentManager.documents.tabs": "Documenti aperti",
   "agentManager.documents.empty": "Apri un file dalla chat o dal diff per visualizzarne qui l'anteprima.",
   "agentManager.documents.loading": "Caricamento del documento...",
@@ -575,4 +577,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} unite",
   "agentManager.coordination.needsYou": "Ha bisogno di te",
   "agentManager.coordination.freed": "Worktree liberato. Fai clic per leggere la conversazione.",
+  "agentManager.coordination.prs": "Pull request dei suoi agenti",
+  "agentManager.coordination.noPR": "Ancora nessuna pull request",
 }

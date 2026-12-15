@@ -427,7 +427,9 @@ export const dict = {
   "agentManager.documents.title": "Dokumenter",
   "agentManager.documents.scratchpad": "Fælles notesblok",
   "agentManager.documents.scratchpadEmpty": "Der er ingen filer i notesblokken endnu.",
+  "agentManager.documents.keepOpen": "Dobbeltklik for at holde den åben",
   "agentManager.documents.toggle": "Slå dokumentpanelet til/fra",
+  "agentManager.preview.toggle": "Slå forhåndsvisningen til/fra",
   "agentManager.documents.tabs": "Åbnede dokumenter",
   "agentManager.documents.empty": "Åbn en fil fra chatten eller diff for at få vist en forhåndsvisning her.",
   "agentManager.documents.loading": "Indlæser dokument...",
@@ -562,4 +564,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} flettet",
   "agentManager.coordination.needsYou": "Har brug for dig",
   "agentManager.coordination.freed": "Worktree frigivet. Klik for at læse samtalen.",
+  "agentManager.coordination.prs": "Pull requests fra dens agenter",
+  "agentManager.coordination.noPR": "Ingen pull request endnu",
 }

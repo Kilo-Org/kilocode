@@ -427,7 +427,9 @@ export const dict = {
   "agentManager.documents.title": "ドキュメント",
   "agentManager.documents.scratchpad": "共有メモ帳",
   "agentManager.documents.scratchpadEmpty": "メモ帳にはまだファイルがありません。",
+  "agentManager.documents.keepOpen": "ダブルクリックで開いたままにする",
   "agentManager.documents.toggle": "ドキュメントパネルを切り替え",
+  "agentManager.preview.toggle": "プレビューを切り替え",
   "agentManager.documents.tabs": "開いているドキュメント",
   "agentManager.documents.empty": "チャットまたは diff からファイルを開くと、ここでプレビューできます。",
   "agentManager.documents.loading": "ドキュメントを読み込み中...",
@@ -562,4 +564,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} 件マージ済み",
   "agentManager.coordination.needsYou": "対応が必要",
   "agentManager.coordination.freed": "Worktree を解放しました。クリックすると会話を閲覧できます。",
+  "agentManager.coordination.prs": "このセッションのエージェントの Pull request",
+  "agentManager.coordination.noPR": "Pull request はまだありません",
 }

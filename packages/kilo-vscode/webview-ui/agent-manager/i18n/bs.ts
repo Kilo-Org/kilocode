@@ -426,7 +426,9 @@ export const dict = {
   "agentManager.documents.title": "Dokumenti",
   "agentManager.documents.scratchpad": "Zajednička bilježnica",
   "agentManager.documents.scratchpadEmpty": "Još nema datoteka u bilježnici.",
+  "agentManager.documents.keepOpen": "Dvaput kliknite da ostane otvoreno",
   "agentManager.documents.toggle": "Prikaži/sakrij panel dokumenata",
+  "agentManager.preview.toggle": "Prikaži/sakrij pregled",
   "agentManager.documents.tabs": "Otvoreni dokumenti",
   "agentManager.documents.empty": "Otvorite datoteku iz chata ili diff da biste je ovdje pregledali.",
   "agentManager.documents.loading": "Učitavanje dokumenta...",
@@ -559,4 +561,6 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} spojeno",
   "agentManager.coordination.needsYou": "Čeka te",
   "agentManager.coordination.freed": "Worktree oslobođen. Klikni da pročitaš konverzaciju.",
+  "agentManager.coordination.prs": "Pull requestovi njenih agenata",
+  "agentManager.coordination.noPR": "Još nema pull requesta",
 }

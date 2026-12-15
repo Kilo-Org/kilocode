@@ -113,11 +113,13 @@ test("user takeover silences a worker until its parent delegates again", async (
   expect(t.prompts[0]?.text).toContain("stopped with an error")
 })
 
-test("reports a sustained permission wait once and ignores quickly answered requests", async () => {
+test("reports sustained waits once and ignores quickly answered requests", async () => {
   using t = setup()
   t.updates.delegated("ses_api")
   t.emit("permission.asked", "ses_api", { id: "per_1" })
   t.emit("permission.replied", "ses_api", { requestID: "per_1" })
+  t.emit("form.created", "ses_api", { form: { id: "frm_1", sessionID: "ses_api" } })
+  t.emit("form.replied", "ses_api", { id: "frm_1" })
   await advance(400)
   expect(t.prompts).toEqual([])
   t.emit("permission.asked", "ses_api", { id: "per_2" })
@@ -125,6 +127,14 @@ test("reports a sustained permission wait once and ignores quickly answered requ
   await advance(400)
   expect(epicMessages(t.prompts[0]!.metadata)).toMatchObject([{ from: "ses_api", event: true }])
   expect(t.prompts[0]!.text).toContain("waits for the user")
+  t.emit("permission.replied", "ses_api", { requestID: "per_2" })
+  t.emit("permission.replied", "ses_api", { requestID: "per_3" })
+  t.emit("form.created", "ses_api", { form: { id: "frm_2", sessionID: "ses_api" } })
+  t.emit("form.cancelled", "ses_api", { id: "frm_2" })
+  t.emit("form.created", "ses_api", { form: { id: "frm_3", sessionID: "ses_api" } })
+  await advance(400)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1]!.text).toContain("answer a question")
 })
 
 test("retries queued completions without repeating a wait that was answered while offline", async () => {
