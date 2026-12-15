@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { createSignal } from "solid-js"
 import type { SessionMessageUser } from "@opencode/client"
 import { MermaidActions } from "../../kilo-ui-base/src/kilocode/mermaid/markdown-mermaid-actions"
 import { MermaidDiagramContent } from "../src/components/mermaid-diagram"
@@ -207,6 +208,42 @@ test("without a host callback, Mermaid Zoom opens the existing overlay and close
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
   expect(document.body.querySelector('[data-component="markdown-mermaid-zoom"]')).toBeNull()
   expect(document.activeElement).toBe(zoom)
+})
+
+test("an embedded Mermaid diagram sanitizes untrusted SVG before writing it to the canvas", async () => {
+  const [markup, setMarkup] = createSignal(
+    '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect data-shape="one" /><script>alert(1)</script></svg>',
+  )
+  const view = mountRich(() => <MermaidDiagramContent svg={() => markup()} labels={mermaidLabels} />)
+  mounted.push(view)
+  const canvas = view.host.querySelector<HTMLElement>('[data-slot="markdown-mermaid-zoom-canvas"]')!
+  expect(canvas.innerHTML).toContain("<svg")
+  expect(canvas.innerHTML).toContain('data-shape="one"')
+  expect(canvas.innerHTML).not.toContain("<script")
+
+  setMarkup(
+    '<svg xmlns="http://www.w3.org/2000/svg"><circle data-shape="two" /><script>alert(1)</script></svg>',
+  )
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(canvas.innerHTML).toContain('data-shape="two"')
+  expect(canvas.innerHTML).not.toContain("<script")
+})
+
+test("unmounting an embedded Mermaid diagram does not steal focus from another control", () => {
+  const previous = document.createElement("button")
+  const next = document.createElement("button")
+  document.body.append(previous, next)
+  previous.focus()
+  const view = mountRich(() => <MermaidDiagramContent svg={() => mermaidSvg} labels={mermaidLabels} />)
+  mounted.push(view)
+  const root = view.host.querySelector<HTMLElement>('[data-component="markdown-mermaid-diagram"]')!
+  expect(document.activeElement).toBe(root)
+  next.focus()
+  view.dispose()
+  mounted = mounted.filter((item) => item !== view)
+  expect(document.activeElement).toBe(next)
+  previous.remove()
+  next.remove()
 })
 
 test("an embedded Mermaid diagram fills its host without a portal and keeps zoom and focus behavior", () => {

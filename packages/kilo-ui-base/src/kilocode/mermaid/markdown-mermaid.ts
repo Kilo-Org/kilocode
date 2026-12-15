@@ -1,20 +1,7 @@
-import DOMPurify from "dompurify"
 import { fnv1a } from "../../context/marked"
 import { mountMermaidActions } from "./markdown-mermaid-actions"
 import { dataUrlToBlob } from "./markdown-mermaid-data-url"
-
-// DOMPurify >= 3.1.7 dropped foreignObject from the default HTML integration
-// points, which caused the inner <div> / <span> / <p> labels Mermaid renders
-// inside <foreignObject> to be stripped during sanitization, leaving every
-// shape with empty text. Restoring it via HTML_INTEGRATION_POINTS keeps the
-// labels while still sanitizing untrusted markup.
-const svgConfig = {
-  USE_PROFILES: { html: true, svg: true, svgFilters: true },
-  ADD_TAGS: ["foreignObject"],
-  HTML_INTEGRATION_POINTS: { foreignobject: true },
-  FORBID_TAGS: ["script"],
-  FORBID_CONTENTS: ["script"],
-}
+import { sanitizeMermaidSvg } from "./markdown-mermaid-sanitize"
 
 type Mermaid = typeof import("mermaid").default
 
@@ -187,11 +174,6 @@ function enqueue<T>(run: () => Promise<T>) {
     () => undefined,
   )
   return next
-}
-
-function sanitize(svg: string) {
-  if (!DOMPurify.isSupported) return ""
-  return DOMPurify.sanitize(svg, svgConfig)
 }
 
 function message(err: unknown, labels: MermaidLabels) {
@@ -466,7 +448,7 @@ export async function renderMermaid(
       const result = await svg(renderer, source, cfg)
       if (signal.aborted || !root.isConnected || !wrapper.isConnected) return
 
-      const safe = sanitize(result.svg)
+      const safe = sanitizeMermaidSvg(result.svg)
       if (!safe) throw new Error(labels.errorEmpty)
 
       cleanupActions(el)

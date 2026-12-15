@@ -67,6 +67,11 @@
   min-width: 0;
   min-height: 0;
   outline: none;
+
+  &:focus-visible {
+    outline: 1px solid var(--border-focus);
+    outline-offset: -2px;
+  }
 }
 
 [data-slot="markdown-mermaid-zoom-panel"] {

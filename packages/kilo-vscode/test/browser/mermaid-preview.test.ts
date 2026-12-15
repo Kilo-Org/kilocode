@@ -70,6 +70,12 @@ test.skipIf(!executable)("Mermaid Zoom uses the preview host and keeps the overl
     await page.locator('.host [data-component="markdown-mermaid"][data-state="rendered"] > svg').waitFor()
     await page.locator('.plain [data-component="markdown-mermaid"][data-state="rendered"] > svg').waitFor()
 
+    const malicious = page.locator('.malicious [data-slot="markdown-mermaid-zoom-canvas"]')
+    expect(await malicious.locator('svg [data-safe="true"]').count()).toBe(1)
+    expect(await malicious.locator("script").count()).toBe(0)
+    expect(await malicious.innerHTML()).not.toContain("onload")
+    expect(await page.evaluate(() => (window as unknown as { __mermaidXss?: boolean }).__mermaidXss)).toBeUndefined()
+
     const hostZoom = page.locator('.host [data-slot="markdown-mermaid-actions"] button', { hasText: "Zoom" }).first()
     await hostZoom.click()
     const opened = JSON.parse((await page.locator("#opened").textContent()) ?? "[]")
@@ -82,7 +88,9 @@ test.skipIf(!executable)("Mermaid Zoom uses the preview host and keeps the overl
     const hostActions = page.locator(".host [data-slot=\"markdown-mermaid-actions\"]")
     await hostActions.locator("button", { hasText: "Copy" }).click()
     await page.locator('[role="menuitem"]', { hasText: "Copy Mermaid source" }).click()
-    await page.waitForTimeout(100)
+    await page.waitForFunction(() =>
+      Boolean((window as unknown as { __copiedMermaidSource?: string }).__copiedMermaidSource),
+    )
     expect(
       await page.evaluate(() => (window as unknown as { __copiedMermaidSource?: string }).__copiedMermaidSource),
     ).toContain("graph TD")
@@ -97,7 +105,9 @@ test.skipIf(!executable)("Mermaid Zoom uses the preview host and keeps the overl
     })
     await hostActions.locator("button", { hasText: "Download" }).click()
     await page.locator('[role="menuitem"]', { hasText: "Download SVG" }).click()
-    await page.waitForTimeout(100)
+    await page.waitForFunction(
+      () => ((window as unknown as { __savedMermaid?: unknown[] }).__savedMermaid?.length ?? 0) === 1,
+    )
     expect(await page.evaluate(() => (window as unknown as { __savedMermaid: unknown[] }).__savedMermaid)).toEqual([
       { filename: "mermaid-diagram.svg", prefix: "data:image/svg+xml;bas" },
     ])
@@ -115,4 +125,4 @@ test.skipIf(!executable)("Mermaid Zoom uses the preview host and keeps the overl
   } finally {
     await browser.close()
   }
-})
+}, launchTimeout + 20_000)

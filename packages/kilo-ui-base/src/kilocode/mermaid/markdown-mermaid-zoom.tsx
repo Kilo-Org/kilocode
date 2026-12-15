@@ -1,6 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js"
 import { Portal } from "solid-js/web"
 import type { MermaidLabels } from "./markdown-mermaid"
+import { sanitizeMermaidSvg } from "./markdown-mermaid-sanitize"
 import { clampZoom, zoomBy, zoomLabel } from "./markdown-mermaid-zoom-state"
 
 export type MermaidDiagramLabels = Pick<MermaidLabels, "zoom" | "zoomIn" | "zoomOut" | "zoomReset">
@@ -175,7 +176,7 @@ export function MermaidDiagramContent(props: DiagramProps) {
     // Insert the sanitized SVG once. Pan and zoom only update the transform, so
     // the diagram is never re-serialized or re-parsed on pointer or wheel frames.
     rendered = props.svg()
-    if (canvas) canvas.innerHTML = rendered
+    if (canvas) canvas.innerHTML = sanitizeMermaidSvg(rendered)
   })
   createEffect(
     on(
@@ -183,7 +184,7 @@ export function MermaidDiagramContent(props: DiagramProps) {
       (markup) => {
         if (!canvas || markup === rendered) return
         rendered = markup
-        canvas.innerHTML = markup
+        canvas.innerHTML = sanitizeMermaidSvg(markup)
         reset()
       },
       { defer: true },
@@ -191,6 +192,10 @@ export function MermaidDiagramContent(props: DiagramProps) {
   )
   onCleanup(() => {
     if (props.modal) document.removeEventListener("keydown", keydown)
+    const active = document.activeElement
+    // Embedded previews should not yank focus back when the host replaces or clears them;
+    // restore only for the modal overlay or when focus is still inside the diagram.
+    if (!props.modal && !(active && container?.contains(active))) return
     if (restore instanceof HTMLElement && restore.isConnected) restore.focus()
   })
 

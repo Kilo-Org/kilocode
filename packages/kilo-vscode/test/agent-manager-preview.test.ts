@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
-import { unlinkSync } from "node:fs"
+import { rmSync } from "node:fs"
 import path from "node:path"
 import { build } from "esbuild"
 import { createSolidPlugin } from "../script/solid-cache"
@@ -225,12 +225,12 @@ describe("agent manager preview panel", () => {
       write: false,
     })
     const file = path.join(root, `.agent-manager-preview-render-${crypto.randomUUID()}.mjs`)
-    await Bun.write(file, result.outputFiles[0]!.contents)
     try {
+      await Bun.write(file, result.outputFiles[0]!.contents)
       const child = Bun.spawnSync([process.execPath, file], { cwd: webview, stdout: "pipe", stderr: "pipe" })
       expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
     } finally {
-      unlinkSync(file)
+      rmSync(file, { force: true })
     }
   }, 20_000)
 })

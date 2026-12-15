@@ -109,8 +109,18 @@ assert.equal(diagram.getAttribute("aria-label"), "Next")
 assert.ok(diagram.querySelector('[data-shape="two"]'), "the replacement diagram renders")
 assert.equal(percent(), "100%")
 
-panel.querySelector<HTMLButtonElement>(".am-preview-close")!.click()
+// Escape through PreviewPanel closes the preview and clears the diagram.
+diagram.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
 assert.equal(closed, 1)
+assert.equal(root.querySelector(".am-preview-header"), null, "Escape closes the preview")
+
+// Reopen and close through the header button.
+setPreview(createPreview())
+const reopened = root.querySelector<HTMLElement>(".am-preview-panel")
+assert.ok(reopened, "the preview reopens")
+assert.ok(reopened.querySelector('[data-component="markdown-mermaid-diagram"]'), "the preview reopens")
+reopened.querySelector<HTMLButtonElement>(".am-preview-close")!.click()
+assert.equal(closed, 2)
 assert.equal(root.querySelector(".am-preview-header"), null, "closing clears the preview")
 
 dispose()
