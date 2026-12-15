@@ -332,7 +332,7 @@ function seedOldConfig(home: string) {
 
 if (process.platform !== "win32") {
   cliIt.live(
-    "allows local shell admission but refuses known organization work when the account store is unavailable",
+    "allows local shell admission but refuses unresolved organization scope",
     ({ home, opencode }) =>
       Effect.gen(function* () {
         const env = { ...environment(home), KILO_ORG_ID: "", KILO_ORGANIZATION_SCOPE: "", KILO_ORGANIZATION_ID: "" }
@@ -342,8 +342,17 @@ if (process.platform !== "win32") {
         writeFileSync(file, "not private")
         chmodSync(file, 0o644)
 
-        for (const org of ["", randomUUID()]) {
-          const server = yield* opencode.serve({ hostname: "127.0.0.1", env: { ...env, KILO_ORG_ID: org } })
+        for (const scenario of [
+          { name: "local", opts: {}, message: "" },
+          { name: "scoped", opts: { KILO_ORG_ID: randomUUID() }, message: "Kilo account metadata is not private" },
+          { name: "malformed", opts: { KILO_ORG_ID: "not-an-organization" }, message: "credential_scope_mismatch" },
+          {
+            name: "window",
+            opts: { KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: randomUUID() },
+            message: "Kilo account metadata is not private",
+          },
+        ]) {
+          const server = yield* opencode.serve({ hostname: "127.0.0.1", env: { ...env, ...scenario.opts } })
           const req = (path: string, body: object) =>
             fetch(server.url + path, {
               method: "POST",
@@ -354,7 +363,7 @@ if (process.platform !== "win32") {
           const session = yield* Effect.promise(() => req("/session", {}))
           const id: unknown = (yield* Effect.promise(() => session.json())).id
           if (typeof id !== "string") throw new Error("Missing session ID")
-          const name = org ? "scoped-probe" : "local-probe"
+          const name = `${scenario.name}-probe`
           const result = yield* Effect.promise(() =>
             req(`/session/${id}/shell`, {
               agent: "code",
@@ -362,14 +371,14 @@ if (process.platform !== "win32") {
               model: { providerID: "test", modelID: "test-model" },
             }),
           )
-          if (org) {
+          if (scenario.message) {
             expect(result.status).toBeGreaterThanOrEqual(400)
-            expect(yield* Effect.promise(() => result.text())).toContain("Kilo account metadata is not private")
+            expect(yield* Effect.promise(() => result.text())).toContain(scenario.message)
           } else {
             expect(result.status).toBe(200)
             yield* Effect.promise(() => result.text())
           }
-          expect(existsSync(join(home, name))).toBe(!org)
+          expect(existsSync(join(home, name))).toBe(!scenario.message)
         }
       }),
     90_000,
@@ -406,6 +415,18 @@ if (process.platform !== "win32") {
         }
         const account = grant()
         const policy = { ...grant(org), org }
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            grants.delete(account.refresh)
+            grants.delete(policy.refresh)
+            for (const [token, subject] of subjects) {
+              if (subject !== sub) continue
+              subjects.delete(token)
+              policyTokens.delete(token)
+            }
+            policies.delete(org)
+          }),
+        )
         yield* Effect.promise(() =>
           withAccountStore(
             dir,
@@ -435,16 +456,10 @@ if (process.platform !== "win32") {
           if (prior === tag) return new Response(null, { status: 304, headers: { etag: tag } })
           return Response.json(body, { headers: { etag: tag } })
         })
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            policies.delete(org)
-          }),
-        )
-
         const server = yield* opencode.serve({ hostname: "127.0.0.1", env, readyTimeoutMs: 60_000 })
-        const req = (path: string, body?: object) =>
+        const req = (path: string, body?: object, url = server.url) =>
           Effect.promise(async () => {
-            const res = await fetch(server.url + path, {
+            const res = await fetch(url + path, {
               headers: { "x-kilo-directory": home, "content-type": "application/json" },
               ...(body && { method: "POST", body: JSON.stringify(body) }),
               signal: AbortSignal.timeout(15_000),
@@ -463,12 +478,12 @@ if (process.platform !== "win32") {
         expect(session.status).toBe(200)
         const id = session.body.id
         if (typeof id !== "string") throw new Error("Missing session ID")
-        const shell = () =>
-          req(`/session/${id}/shell`, {
-            agent: "code",
-            command: "touch ./policy-probe",
-            model: { providerID: "test", modelID: "test-model" },
-          })
+        const shell = (id: string, url = server.url) =>
+          req(
+            `/session/${id}/shell`,
+            { agent: "code", command: "touch ./policy-probe", model: { providerID: "test", modelID: "test-model" } },
+            url,
+          )
 
         for (const [label, next] of [
           ["shell", docs({ shell: layer.shell })],
@@ -484,9 +499,35 @@ if (process.platform !== "win32") {
             status: 200,
             body: { status: "unavailable", organization: org, reason: "update-required" },
           })
-          const result = yield* shell()
+          const result = yield* shell(id)
           expect(result.status).toBeGreaterThanOrEqual(400)
           expect(JSON.stringify(result.body)).toContain("Update Kilo")
+          expect(existsSync(join(home, "policy-probe"))).toBe(false)
+        }
+
+        const other = randomUUID()
+        for (const scenario of [
+          { opts: { KILO_ORG_ID: other }, reason: "credential_scope_mismatch" },
+          {
+            opts: {
+              KILO_ORGANIZATION_ID: other,
+              KILO_ORGANIZATION_SCOPE: "window",
+              KILO_CLI_UTS_DEV_PROFILE: "http://127.0.0.1:1/api/profile",
+            },
+            reason: "context_unavailable",
+          },
+        ]) {
+          const scoped = yield* opencode.serve({ hostname: "127.0.0.1", env: { ...env, ...scenario.opts } })
+          expect(yield* req("/permission/policy", undefined, scoped.url)).toMatchObject({
+            status: 200,
+            body: { status: "unavailable", organization: other },
+          })
+          const session = yield* req("/session", {}, scoped.url)
+          expect(session.status).toBe(200)
+          if (typeof session.body.id !== "string") throw new Error("Missing scoped session ID")
+          const denied = yield* shell(session.body.id, scoped.url)
+          expect(denied.status).toBeGreaterThanOrEqual(400)
+          expect(JSON.stringify(denied.body)).toContain(scenario.reason)
           expect(existsSync(join(home, "policy-probe"))).toBe(false)
         }
 
@@ -494,7 +535,7 @@ if (process.platform !== "win32") {
         body = neutral
         expect(yield* reload()).toMatchObject({ status: 200 })
         expect(yield* state()).toMatchObject({ status: 200, body: { status: "disabled", organization: org } })
-        expect(yield* shell()).toMatchObject({ status: 200 })
+        expect(yield* shell(id)).toMatchObject({ status: 200 })
         expect(existsSync(join(home, "policy-probe"))).toBe(true)
       }),
     90_000,

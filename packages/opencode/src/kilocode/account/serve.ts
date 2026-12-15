@@ -1150,6 +1150,7 @@ export function managedAccount(
     organization,
     selectedOrganization,
     windowSelection,
+    windowOrganization: () => preference?.org,
     windowScope: () => (preference === undefined ? "inherited" : preference.org === null ? "personal" : `org:${preference.org}`),
     identity,
     projectedVersion,

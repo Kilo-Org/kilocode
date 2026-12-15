@@ -101,6 +101,17 @@ describe("member policy schema and evaluator", () => {
     }
   })
 
+  test("refuses unsupported sections in later layers despite an earlier tool allow", () => {
+    for (const section of [
+      { shell: { allowed_shells: ["bash"], fallback: "allow", rules: [] } },
+      { mcp_tools: { fallback: "allow", rules: [] } },
+      { custom_tools: { fallback: "allow", rules: [] } },
+    ]) {
+      const parsed = policy({ schema_version: 2, tools: { edit: "allow" } }, { schema_version: 2, ...section })
+      expect(decide(parsed, { tool: "edit" }, match)).toBe("deny")
+    }
+  })
+
   test("matches layered decisions without changing local matcher input", () => {
     for (const row of fixtures.layered_expectations.tools) {
       const decision = decide(layered, { tool: row.tool, resources: row.resource ? [row.resource] : undefined }, match)
