@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "Сменить модель…",
   "session.provider.unavailable": "Провайдер временно недоступен",
   "session.retry.countdown": "Повторная попытка через {{seconds}} с",
+  "session.model.connectionFailed": "Kilo не удалось подключиться к модели {{model}}.",
   "session.model.unavailable":
     "Kilo не удалось подключиться к модели {{model}}. Повторите попытку или выберите другую модель.",
 

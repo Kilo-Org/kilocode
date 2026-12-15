@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "เปลี่ยนโมเดล…",
   "session.provider.unavailable": "ผู้ให้บริการไม่พร้อมใช้งานชั่วคราว",
   "session.retry.countdown": "ลองอีกครั้งใน {{seconds}} วินาที",
+  "session.model.connectionFailed": "Kilo ไม่สามารถเชื่อมต่อกับ {{model}} ได้",
   "session.model.unavailable": "Kilo ไม่สามารถเชื่อมต่อกับ {{model}} ได้ ลองอีกครั้งหรือเลือกโมเดลอื่น",
 
   "settings.aboutKiloCode.sessionSync.title": "ซิงค์เซสชันกับ Kilo Cloud",

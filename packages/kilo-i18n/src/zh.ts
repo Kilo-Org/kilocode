@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "切换模型…",
   "session.provider.unavailable": "提供商暂时不可用",
   "session.retry.countdown": "将在 {{seconds}} 秒后重试",
+  "session.model.connectionFailed": "Kilo 无法连接到 {{model}}。",
   "session.model.unavailable": "Kilo 无法连接到 {{model}}。请重试或选择其他模型。",
 
   "settings.aboutKiloCode.sessionSync.title": "与 Kilo Cloud 同步会话",

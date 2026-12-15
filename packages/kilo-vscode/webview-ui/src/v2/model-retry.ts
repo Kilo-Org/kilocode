@@ -6,6 +6,7 @@ import type { Translate } from "./error"
 
 export interface ModelRecovery {
   failure: string
+  busy: boolean
   retry: () => void
   switchModel: () => void
 }
@@ -22,6 +23,8 @@ export function createModelReadiness(event: CreateDataInput["event"]) {
     }),
   )
   for (const type of [
+    "session.deleted",
+    "session.moved",
     "session.step.started",
     "session.execution.failed",
     "session.execution.interrupted",

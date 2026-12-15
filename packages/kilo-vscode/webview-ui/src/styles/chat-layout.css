@@ -440,8 +440,14 @@
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
-  max-height: 6em;
-  overflow: auto;
+  min-width: 0;
+}
+
+.working-retry-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 .working-count {

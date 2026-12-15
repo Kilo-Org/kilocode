@@ -7,6 +7,7 @@ import { AgentAvatarPalette } from "@kilocode/kilo-ui/agent-avatar"
 import { BoardSessionsProvider } from "@kilocode/kilo-ui/context/board-navigation"
 import { ToolChildSessionProvider, type ToolChildSession } from "@kilocode/kilo-ui/tool-child-session"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { PromptAttachment, ToHost } from "../../../src/protocol"
 import { bindSurface, PLATFORM_METADATA } from "../../../src/agent-manager/session-create"
 import { REVERT_ERROR_CODE } from "../../../src/shared/revert-error"
@@ -534,25 +535,29 @@ export function SessionView(props: {
   )
   // The selectors listen for these events, so a slash action opens the same picker as a click.
   const picker = (name: string) => () => window.dispatchEvent(new CustomEvent(name))
-  const [retrying, setRetrying] = createSignal<string>()
+  const [retrying, setRetrying] = createStore<Record<string, boolean | undefined>>({})
   const recovery = createMemo(() => {
     const id = session()
     if (!id || props.readOnly || running() || working.submitting() || dockBlocked() || reverts.busy(id)) return
     if (v2.data.session.get(id)?.revert || v2.data.session.pending.list(id).length) return
     const failure = retryTarget(v2.data.session.message.list(id))
-    if (!failure || retrying() === failure) return
+    if (!failure) return
     return {
       failure,
+      get busy() {
+        return !!retrying[failure]
+      },
       switchModel: picker("openModelPicker"),
       async retry() {
-        if (recovery()?.failure !== failure) return
-        setRetrying(failure)
+        if (recovery()?.failure !== failure || retrying[failure]) return
+        setRetrying(failure, true)
         try {
           await selection.commit(id, selection.draft(id))
           await v2.api.session.synthetic(retryInput(id, failure))
         } catch (error) {
-          setRetrying(undefined)
           v2.report(error)
+        } finally {
+          setRetrying(failure, undefined)
         }
       },
     }

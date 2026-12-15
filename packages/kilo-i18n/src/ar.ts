@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "تبديل النموذج…",
   "session.provider.unavailable": "المزوّد غير متاح مؤقتًا",
   "session.retry.countdown": "إعادة المحاولة بعد {{seconds}} ث",
+  "session.model.connectionFailed": "تعذّر على Kilo الاتصال بالنموذج {{model}}.",
   "session.model.unavailable": "تعذّر على Kilo الاتصال بالنموذج {{model}}. أعد المحاولة أو اختر نموذجًا آخر.",
 
   "settings.aboutKiloCode.sessionSync.title": "مزامنة الجلسات مع Kilo Cloud",

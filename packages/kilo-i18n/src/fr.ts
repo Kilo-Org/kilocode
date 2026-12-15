@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "Changer de modèle…",
   "session.provider.unavailable": "Fournisseur temporairement indisponible",
   "session.retry.countdown": "Nouvelle tentative dans {{seconds}} s",
+  "session.model.connectionFailed": "Kilo n’a pas pu se connecter à {{model}}.",
   "session.model.unavailable": "Kilo n’a pas pu se connecter à {{model}}. Réessayez ou choisissez un autre modèle.",
 
   "settings.aboutKiloCode.sessionSync.title": "Synchroniser les sessions avec Kilo Cloud",

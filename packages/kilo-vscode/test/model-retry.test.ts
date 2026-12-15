@@ -51,6 +51,21 @@ test("model readiness before the first step is scoped to its session and ends at
     expect(next("ses_b")).toBe(20)
     stream.emit({ ...event, type: "session.execution.failed", data: { sessionID: "ses_b", error } })
     expect(next("ses_b")).toBeUndefined()
+    stream.emit({ ...event, type: "session.status", data })
+    stream.emit({
+      ...event,
+      type: "session.moved",
+      data: { sessionID: "ses_a", location: { directory: "/new" }, projectID: "project" },
+    })
+    expect(next("ses_a")).toBeUndefined()
+    stream.emit({ ...event, type: "session.status", data })
+    stream.emit({
+      ...event,
+      type: "session.deleted",
+      durable: { ...event.durable, version: 2 },
+      data: { sessionID: "ses_a" },
+    })
+    expect(next("ses_a")).toBeUndefined()
     dispose()
   })
 })
@@ -58,8 +73,29 @@ test("model readiness before the first step is scoped to its session and ends at
 test("only the current failure can resume and each failure has one stable continuation ID", () => {
   const failed: SessionMessageIdle = { id: "msg_1", type: "idle", outcome: "failed", error, time: { created: 1 } }
   expect(unavailableModel(error)).toBe("example/demo-1.2")
+  expect(
+    unavailableModel({
+      ...error,
+      message:
+        "Model unavailable: azure-cognitive-services/demo. This provider has been deprecated; use azure/demo instead.",
+    }),
+  ).toBe("azure-cognitive-services/demo")
   expect(unavailableModel({ ...error, type: "provider.auth" })).toBeUndefined()
   expect(retryTarget([failed])).toBe(failed.id)
+  expect(
+    retryTarget([
+      {
+        type: "assistant",
+        id: "msg_step",
+        agent: "code",
+        model: { providerID: "example", id: "demo" },
+        time: { created: 0 },
+        content: [],
+        error,
+      },
+      failed,
+    ]),
+  ).toBe("msg_step")
   expect(retryTarget([failed, { ...failed, id: "msg_2", outcome: "succeeded", error: undefined }])).toBeUndefined()
   const first = retryInput("ses_a", failed.id)
   expect(retryInput("ses_a", failed.id).id).toBe(first.id)

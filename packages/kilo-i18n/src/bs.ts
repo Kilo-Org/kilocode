@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "Promijeni model…",
   "session.provider.unavailable": "Pružalac usluge je privremeno nedostupan",
   "session.retry.countdown": "Novi pokušaj za {{seconds}} s",
+  "session.model.connectionFailed": "Kilo se ne može povezati s modelom {{model}}.",
   "session.model.unavailable":
     "Kilo se ne može povezati s modelom {{model}}. Pokušajte ponovo ili odaberite drugi model.",
 

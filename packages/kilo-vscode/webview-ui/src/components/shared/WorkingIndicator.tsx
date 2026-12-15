@@ -105,7 +105,9 @@ export const WorkingIndicator: Component<WorkingIndicatorProps> = (props) => {
         <Spinner />
         <Show when={isRetrying()} fallback={<StatusText text={statusText()} />}>
           <span class="working-retry">
-            {statusText()}
+            <span class="working-retry-message" title={statusText()}>
+              {statusText()}
+            </span>
             <Show when={retryCountdown() > 0}>
               <span class="working-count">{language.t("session.retry.countdown", { seconds: retryCountdown() })}</span>
             </Show>

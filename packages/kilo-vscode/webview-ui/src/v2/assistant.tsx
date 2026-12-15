@@ -251,7 +251,8 @@ export function ErrorCard(props: {
   const v2 = useV2Optional()
   const reason = () => {
     const model = unavailableModel(props.error)
-    return model ? language.t("session.model.unavailable", { model }) : readableMessage(props.error, language.t)
+    if (!model) return readableMessage(props.error, language.t)
+    return language.t(props.recovery ? "session.model.unavailable" : "session.model.connectionFailed", { model })
   }
   const kilo = () => v2?.data.location.provider.list()?.find((item) => item.id === "kilo")?.name ?? "Kilo Gateway"
   const signIn = () => vscode.postMessage({ type: "openProfile", login: true } satisfies ToHost as never)
@@ -259,18 +260,25 @@ export function ErrorCard(props: {
     <Show
       when={isSignedOutError(props.error)}
       fallback={
-        <Card variant="error" class="error-card" role="alert">
+        <Card variant="error" class="error-card">
           <div class="error-card-body">
             <Icon name="warning" size="small" />
-            <div class="error-card-message">{reason()}</div>
+            <div class="error-card-message" role="alert">
+              {reason()}
+            </div>
           </div>
           <Show when={props.recovery}>
             {(actions) => (
-              <div class="error-card-actions">
-                <Button variant="primary" size="small" onClick={() => actions().retry()}>
+              <div class="error-card-actions" aria-busy={actions().busy}>
+                <Button variant="primary" size="small" disabled={actions().busy} onClick={() => actions().retry()}>
                   {language.t("common.retry")}
                 </Button>
-                <Button variant="secondary" size="small" onClick={() => actions().switchModel()}>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={actions().busy}
+                  onClick={() => actions().switchModel()}
+                >
                   {language.t("session.model.switch")}
                 </Button>
               </div>

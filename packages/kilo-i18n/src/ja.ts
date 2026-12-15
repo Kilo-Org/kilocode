@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "モデルを切り替え…",
   "session.provider.unavailable": "プロバイダーを一時的に利用できません",
   "session.retry.countdown": "{{seconds}} 秒後に再試行します",
+  "session.model.connectionFailed": "Kilo は {{model}} に接続できませんでした。",
   "session.model.unavailable": "Kilo は {{model}} に接続できませんでした。再試行するか、別のモデルを選択してください。",
 
   "settings.aboutKiloCode.sessionSync.title": "セッションを Kilo Cloud と同期",

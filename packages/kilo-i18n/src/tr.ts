@@ -3,6 +3,7 @@ export const dict = {
   "session.model.switch": "Model değiştir…",
   "session.provider.unavailable": "Sağlayıcı geçici olarak kullanılamıyor",
   "session.retry.countdown": "{{seconds}} sn sonra yeniden denenecek",
+  "session.model.connectionFailed": "Kilo, {{model}} modeline bağlanamadı.",
   "session.model.unavailable": "Kilo, {{model}} modeline bağlanamadı. Yeniden deneyin veya başka bir model seçin.",
 
   "settings.aboutKiloCode.sessionSync.title": "Oturumları Kilo Cloud ile eşitle",

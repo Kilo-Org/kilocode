@@ -5,6 +5,7 @@ export const dict = {
   "session.model.switch": "Model wisselen…",
   "session.provider.unavailable": "Provider tijdelijk niet beschikbaar",
   "session.retry.countdown": "Nieuwe poging over {{seconds}} s",
+  "session.model.connectionFailed": "Kilo kon geen verbinding maken met {{model}}.",
   "session.model.unavailable":
     "Kilo kon geen verbinding maken met {{model}}. Probeer het opnieuw of kies een ander model.",
 
