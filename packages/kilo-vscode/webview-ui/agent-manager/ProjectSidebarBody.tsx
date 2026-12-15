@@ -366,6 +366,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     // Reveal a newly selected worker, but let the user collapse it without leaving its chat.
     const selected = createMemo(() => items().find((child) => child.active)?.sessionId)
     const open = () => expanded.has(key)
+    const [faces, setFaces] = createSignal<number>()
     const shortcut = () => {
       if (props.nav.group() !== key) return
       return open() ? props.bindings.collapseWorkers : props.bindings.expandWorkers
@@ -394,9 +395,10 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
               expanded={open()}
               onToggle={() => expanded.toggle(key)}
               shortcut={shortcut()}
+              faces={faces()}
               t={props.t}
             />
-            <PRRail rows={items()} {...actions} />
+            <PRRail rows={items()} onFaces={setFaces} {...actions} />
           </>
         ) : undefined,
       details: () => <PRRailDetails rows={items()} {...actions} />,

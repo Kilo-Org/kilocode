@@ -125,23 +125,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The PR rail: one cell per agent between the summary and the parent's own PR badge. As the row narrows, the
- * summary gives up its faces first, then the cells lose their glyphs, then the merged count goes. */
-.am-wt-row2:has(.am-coord-prs) {
-  container: am-coord-row / inline-size;
-}
-
-/* The faces shrink first, but the chevron and count always stay. */
+/* The PR rail: one cell per agent between the summary and the parent's own PR badge. As the row narrows, merged
+ * PRs fold and the summary gives up its faces (measured in PRRail.tsx), then the cells lose their glyphs, then the
+ * merged count goes. The chevron and count always stay. */
 .am-wt-row2:has(.am-coord-prs) .am-coord-summary {
   flex-shrink: 100;
   min-width: auto;
-}
-
-@container am-coord-row (max-width: 230px) {
-  .am-coord-faces,
-  .am-coord-more {
-    display: none;
-  }
 }
 
 .am-coord-prs {

@@ -1,5 +1,5 @@
 import "@kilocode/kilo-ui/styles"
-import { For, Show } from "solid-js"
+import { For, Show, createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import type { PRStatus } from "../../webview-ui/src/types/messages/agent-manager"
@@ -48,12 +48,16 @@ function group(kinds: Kind[], working: number): SidebarChild[] {
 // A few live PRs between merged ones fit at full size; a group that never cleared its 25 merged agents does not.
 const mixed: Kind[] = ["merged", "approved", "merged", "running", "failing", "changes", "draft", "none"]
 const crowded: Kind[] = [...Array<Kind>(25).fill("merged"), "running", "approved", "failing", "running", "none"]
+// A small group keeps its working agents' faces beside the rail until the row is too narrow for both.
+const small: Kind[] = ["approved", "running", "merged", "merged"]
 
 const scenarios = [
   { id: "mixed", title: "Settings migration", rows: group(mixed, 2), parent: true, width: 300 },
   { id: "mixed-narrow", title: "Settings migration", rows: group(mixed, 2), parent: true, width: 200 },
   { id: "crowded", title: "Swarm feature 30 PRs", rows: group(crowded, 3), parent: false, width: 300 },
   { id: "crowded-narrow", title: "Swarm feature 30 PRs", rows: group(crowded, 3), parent: false, width: 190 },
+  { id: "small", title: "Duplicate code", rows: group(small, 2), parent: false, width: 200 },
+  { id: "small-narrow", title: "Duplicate code", rows: group(small, 2), parent: false, width: 160 },
 ]
 
 const actions = { t, onOpenPR: () => {}, onView: () => {}, onShowMerged: () => {} }
@@ -62,32 +66,35 @@ render(
   () => (
     <div class="fixture">
       <For each={scenarios}>
-        {(item) => (
-          <div class="sidebar" data-scenario={item.id} style={{ width: `${item.width}px` }}>
-            <div class="am-worktree-item">
-              <div class="am-wt-icon">
-                <Icon name="branch" size="small" />
-              </div>
-              <div class="am-wt-content">
-                <div class="am-wt-row1">
-                  <span class="am-worktree-branch">
-                    <span class="am-wt-name">{item.title}</span>
-                  </span>
+        {(item) => {
+          const [faces, setFaces] = createSignal<number>()
+          return (
+            <div class="sidebar" data-scenario={item.id} style={{ width: `${item.width}px` }}>
+              <div class="am-worktree-item">
+                <div class="am-wt-icon">
+                  <Icon name="branch" size="small" />
                 </div>
-                <div class="am-wt-row2">
-                  <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} t={t} />
-                  <PRRail rows={item.rows} {...actions} />
-                  <Show when={item.parent}>
-                    <span class="am-pr-badge am-pr-accent-open">
-                      <Icon name="pull-request" size="small" />
-                      <span class="am-pr-badge-number">#72</span>
+                <div class="am-wt-content">
+                  <div class="am-wt-row1">
+                    <span class="am-worktree-branch">
+                      <span class="am-wt-name">{item.title}</span>
                     </span>
-                  </Show>
+                  </div>
+                  <div class="am-wt-row2">
+                    <ChildSummary rows={item.rows} expanded={false} onToggle={() => {}} faces={faces()} t={t} />
+                    <PRRail rows={item.rows} onFaces={setFaces} {...actions} />
+                    <Show when={item.parent}>
+                      <span class="am-pr-badge am-pr-accent-open">
+                        <Icon name="pull-request" size="small" />
+                        <span class="am-pr-badge-number">#72</span>
+                      </span>
+                    </Show>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          )
+        }}
       </For>
       <For each={[scenarios[0]!, scenarios[2]!]}>
         {(item) => (

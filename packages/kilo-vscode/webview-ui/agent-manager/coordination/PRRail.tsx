@@ -1,6 +1,7 @@
 // The PR rail on a parent's card: one cell per agent in the group, so every child PR is visible without expanding.
 // When the cells no longer fit at full size, merged PRs fold into one count like the expanded rows do. People who never
-// clear finished agents would otherwise squeeze the PRs that still need attention.
+// clear finished agents would otherwise squeeze the PRs that still need attention. The working agents' faces on the
+// summary stay as long as they fit, and go one at a time only after the merged PRs have folded.
 import {
   Index,
   Show,
@@ -18,7 +19,7 @@ import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
 import type { SidebarChild } from "./ChildRows"
 import { prTitle, reviews } from "./PRBadge"
-import { prCell, type PRCell } from "./children"
+import { FACES, activeAgents, prCell, type PRCell } from "./children"
 
 type Translate = (key: string, params?: Record<string, string | number>) => string
 
@@ -30,9 +31,8 @@ interface Actions {
   onShowMerged: () => void
 }
 
-/** Full cell width and the gap between cells, as in coordination.css. */
+/** Full cell width, as in coordination.css. */
 const CELL = 12
-const GAP = 2
 /** The hover list folds merged agents once the whole group would need to scroll. */
 const LIST = 8
 
@@ -49,18 +49,34 @@ function split(rows: SidebarChild[]) {
   }
 }
 
-export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => {
+export const PRRail: Component<
+  Actions & {
+    rows: SidebarChild[]
+    /** Report how many of the summary's faces fit beside the rail; undefined when there is no rail. */
+    onFaces?: (count: number | undefined) => void
+  }
+> = (props) => {
   const groups = createMemo(() => split(props.rows))
   const [fold, setFold] = createSignal(false)
   const [ref, setRef] = createSignal<HTMLElement>()
   const cells = () => (fold() && groups().merged.length > 1 ? groups().live : props.rows)
   createEffect(() => {
+    if (!props.rows.some((row) => row.pr)) props.onFaces?.(undefined)
+  })
+  createEffect(() => {
     const el = ref()
-    if (!el?.parentElement || typeof ResizeObserver === "undefined") return
-    const measure = () => setFold(folded(el, untrack(fold), untrack(groups).merged.length))
+    const row = el?.parentElement
+    if (!el || !row || typeof ResizeObserver === "undefined") return
+    const measure = () =>
+      layout(el, row, untrack(groups).merged.length, Math.min(FACES, activeAgents(untrack(() => props.rows)).length), {
+        fold: setFold,
+        faces: (count) => props.onFaces?.(count),
+      })
     const observer = new ResizeObserver(measure)
     observer.observe(el)
-    observer.observe(el.parentElement)
+    observer.observe(row)
+    const summary = row.querySelector(".am-coord-summary")
+    if (summary) observer.observe(summary)
     let frame = 0
     onCleanup(() => {
       observer.disconnect()
@@ -101,25 +117,40 @@ export const PRRail: Component<Actions & { rows: SidebarChild[] }> = (props) => 
 }
 
 /**
- * Fold once full cells no longer fit: a cell shrinks, or the working agents' faces get squeezed out. Unfold only when
- * the row's free space covers the merged cells again, so the decision does not flip back and forth.
+ * Apply the first layout that fits, in order of what the card gives up: merged cells fold into a count, then faces go
+ * one at a time. When even that does not fit, the cells shrink. Each candidate is applied and measured, so the result
+ * depends only on the row's width and content, never on the previous layout, and cannot flip back and forth.
  */
-function folded(el: HTMLElement, current: boolean, merged: number) {
-  const row = el.parentElement
-  // One merged cell is narrower than the count that would replace it. Without layout, there is nothing to measure.
-  if (merged < 2 || !row || row.clientWidth === 0) return false
-  if (!current) {
-    const cell = el.querySelector(".am-coord-cell")
-    const faces = row.querySelector<HTMLElement>(".am-coord-faces")
-    const shrunk = !!cell && cell.getBoundingClientRect().width < CELL - 0.5
-    return shrunk || (!!faces && faces.scrollHeight > faces.clientHeight + 1)
-  }
-  const gap = parseFloat(getComputedStyle(row).columnGap) || 0
-  const items = [...row.children]
-  const used = items.reduce((sum, item) => sum + item.getBoundingClientRect().width, 0) + gap * (items.length - 1)
-  const count = el.querySelector(".am-coord-merged-count")?.getBoundingClientRect().width ?? 0
-  const inner = parseFloat(getComputedStyle(el).columnGap) || 0
-  return row.clientWidth - used < merged * (CELL + GAP) - count - inner + 1
+function layout(
+  el: HTMLElement,
+  row: HTMLElement,
+  merged: number,
+  faces: number,
+  apply: { fold: (fold: boolean) => void; faces: (count: number) => void },
+) {
+  // Without layout, there is nothing to measure.
+  if (row.clientWidth === 0) return
+  // One merged cell is narrower than the count that would replace it.
+  const foldable = merged > 1
+  const candidates = [
+    ...(foldable ? [{ fold: false, faces }] : []),
+    ...Array.from({ length: faces + 1 }, (_, index) => ({ fold: foldable, faces: faces - index })),
+  ]
+  candidates.find((candidate) => {
+    apply.fold(candidate.fold)
+    apply.faces(candidate.faces)
+    return fits(el, row)
+  })
+}
+
+/** Every cell keeps its full size and every shown face stays on the summary's single line. */
+function fits(el: HTMLElement, row: HTMLElement) {
+  const faces = row.querySelector<HTMLElement>(".am-coord-faces")
+  if (faces && faces.scrollHeight > faces.clientHeight + 1) return false
+  if (row.scrollWidth > row.clientWidth) return false
+  return [...el.querySelectorAll(".am-coord-rail .am-coord-cell")].every(
+    (cell) => cell.getBoundingClientRect().width >= CELL - 0.5,
+  )
 }
 
 const Merged: Component<Actions & { rows: SidebarChild[] }> = (props) => {
