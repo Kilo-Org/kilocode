@@ -1,4 +1,8 @@
 import { describe, expect, it, mock } from "bun:test"
+import { unlinkSync } from "node:fs"
+import path from "node:path"
+import { build } from "esbuild"
+import { createSolidPlugin } from "../script/solid-cache"
 
 // The preview clears through a Solid effect; the package resolves the server build outside a renderer, where
 // effects never run. Use the client build so session and selection changes clear the preview.
@@ -10,6 +14,9 @@ const { createSidePanel } = await import("../webview-ui/agent-manager/side-panel
 const { createPreviewState } = await import("../webview-ui/agent-manager/preview")
 
 const image = (src: string, title = "shot.png") => ({ kind: "image" as const, title, src, alt: title })
+const mermaid = (svg: string, title = "Zoom") => ({ kind: "mermaid" as const, title, svg })
+const imageSrc = (preview: { kind: string; src?: string } | undefined) =>
+  preview?.kind === "image" ? preview.src : undefined
 
 function setup() {
   const [selection, setSelection] = createSignal<string | null>("wt-a")
@@ -47,7 +54,7 @@ describe("agent manager preview panel", () => {
       })
 
       expect(state.preview.open(image("two.png", "two.png"))).toBe(true)
-      expect(state.preview.preview()?.src).toBe("two.png")
+      expect(imageSrc(state.preview.preview())).toBe("two.png")
       expect(state.panels.panel()).toBe(SidePanel.Preview)
       dispose()
     })
@@ -126,12 +133,104 @@ describe("agent manager preview panel", () => {
       state.preview.open(image("one.png"))
       state.preview.toggle(true)
       expect(state.panels.panel()).toBeNull()
-      expect(state.preview.preview()?.src).toBe("one.png")
+      expect(imageSrc(state.preview.preview())).toBe("one.png")
 
       state.preview.toggle(false)
       expect(state.panels.panel()).toBe(SidePanel.Preview)
-      expect(state.preview.preview()?.src).toBe("one.png")
+      expect(imageSrc(state.preview.preview())).toBe("one.png")
       dispose()
     })
   })
+
+  it("opens a Mermaid preview, replaces the active preview, and clears it on close", () => {
+    createRoot((dispose) => {
+      const state = setup()
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>diagram</title></svg>'
+      expect(state.preview.open(image("one.png"))).toBe(true)
+      expect(state.preview.open(mermaid(svg))).toBe(true)
+      expect(state.panels.panel()).toBe(SidePanel.Preview)
+      expect(state.preview.preview()).toEqual({
+        session: "ses-a",
+        kind: "mermaid",
+        title: "Zoom",
+        svg,
+      })
+
+      const next = '<svg xmlns="http://www.w3.org/2000/svg"><title>next</title></svg>'
+      expect(state.preview.open(mermaid(next, "Next"))).toBe(true)
+      expect(state.preview.preview()).toEqual({
+        session: "ses-a",
+        kind: "mermaid",
+        title: "Next",
+        svg: next,
+      })
+
+      state.preview.close()
+      expect(state.preview.preview()).toBeUndefined()
+      expect(state.panels.panel()).toBeNull()
+      dispose()
+    })
+  })
+
+  it("clears a Mermaid preview when the selection changes", async () => {
+    let dispose!: () => void
+    let state!: ReturnType<typeof setup>
+    createRoot((d) => {
+      dispose = d
+      state = setup()
+    })
+    await Promise.resolve()
+    state.preview.open(mermaid("<svg></svg>"))
+    state.setSelection("wt-b")
+    expect(state.preview.preview()).toBeUndefined()
+    expect(state.panels.panel()).toBeNull()
+    dispose()
+  })
+
+  it("renders a Mermaid preview in the inspector panel without the full-screen overlay", async () => {
+    const root = path.resolve(import.meta.dir, "..")
+    const webview = path.join(root, "webview-ui")
+    const solid = path.dirname(Bun.resolveSync("solid-js/package.json", webview))
+    const aliases: Record<string, string> = {
+      "solid-js": path.join(solid, "dist/solid.js"),
+      "solid-js/web": path.join(solid, "web/dist/web.js"),
+      "solid-js/store": path.join(solid, "store/dist/store.js"),
+    }
+    const result = await build({
+      entryPoints: [path.join(root, "test/fixtures/agent-manager-preview-render.tsx")],
+      bundle: true,
+      conditions: ["browser"],
+      external: ["happy-dom"],
+      format: "esm",
+      platform: "node",
+      logLevel: "silent",
+      loader: { ".css": "empty", ".svg": "text" },
+      plugins: [
+        {
+          name: "solid-dedupe",
+          setup(ctx) {
+            ctx.onResolve({ filter: /^solid-js(\/web|\/store)?$/ }, (args) => ({ path: aliases[args.path] }))
+          },
+        },
+        {
+          name: "worker-url",
+          setup(ctx) {
+            ctx.onResolve({ filter: /\?worker(&url)?$/ }, (args) => ({ path: args.path, namespace: "worker-url" }))
+            ctx.onLoad({ filter: /.*/, namespace: "worker-url" }, () => ({ contents: "export default ''" }))
+          },
+        },
+        createSolidPlugin({ root }),
+      ],
+      target: "es2022",
+      write: false,
+    })
+    const file = path.join(root, `.agent-manager-preview-render-${crypto.randomUUID()}.mjs`)
+    await Bun.write(file, result.outputFiles[0]!.contents)
+    try {
+      const child = Bun.spawnSync([process.execPath, file], { cwd: webview, stdout: "pipe", stderr: "pipe" })
+      expect(child.exitCode, child.stdout.toString() + child.stderr.toString()).toBe(0)
+    } finally {
+      unlinkSync(file)
+    }
+  }, 20_000)
 })

@@ -337,7 +337,14 @@ async function copyPng(svg: SVGSVGElement) {
   await writePngClipboard(svg)
 }
 
-function renderActions(el: HTMLDivElement, pre: HTMLPreElement, source: string, labels: MermaidLabels) {
+function renderActions(
+  el: HTMLDivElement,
+  pre: HTMLPreElement,
+  source: string,
+  labels: MermaidLabels,
+  safe: string,
+  onZoom?: (svg: string) => boolean,
+) {
   const svg = el.querySelector("svg")
   if (!(svg instanceof SVGSVGElement)) return
 
@@ -360,6 +367,7 @@ function renderActions(el: HTMLDivElement, pre: HTMLPreElement, source: string, 
       onCopyPng: () => copyPng(svg),
       onDownloadSvg: () => save(sourceSvgUrl(), "mermaid-diagram.svg", sessionID),
       onDownloadPng: async () => save(await png(svg), "mermaid-diagram.png", sessionID),
+      onZoom: onZoom ? () => onZoom(safe) : undefined,
     }),
   )
 }
@@ -390,7 +398,12 @@ async function svg(renderer: Mermaid, source: string, cfg: ReturnType<typeof con
   })
 }
 
-export async function renderMermaid(root: HTMLDivElement, signal: { aborted: boolean }, labels: MermaidLabels) {
+export async function renderMermaid(
+  root: HTMLDivElement,
+  signal: { aborted: boolean },
+  labels: MermaidLabels,
+  onZoom?: (svg: string) => boolean,
+) {
   const blocks = Array.from(root.querySelectorAll('pre > code[data-lang="mermaid"]'))
   if (blocks.length === 0) return
 
@@ -459,7 +472,7 @@ export async function renderMermaid(root: HTMLDivElement, signal: { aborted: boo
       cleanupActions(el)
       el.setAttribute("data-state", "rendered")
       el.innerHTML = safe
-      renderActions(el, pre, source, labels)
+      renderActions(el, pre, source, labels, safe, onZoom)
       wrapper.setAttribute("data-mermaid-state", "rendered")
       pre.hidden = true
     } catch (err) {

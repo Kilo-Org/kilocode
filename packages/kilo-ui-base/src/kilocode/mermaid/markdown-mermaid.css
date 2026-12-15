@@ -60,6 +60,15 @@
   background: hsl(from var(--background-base) h s l / 0.6);
 }
 
+[data-component="markdown-mermaid-diagram"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+
 [data-slot="markdown-mermaid-zoom-panel"] {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,7 @@
 import { ImagePreviewContent } from "@kilocode/kilo-ui/image-preview"
 import { Icon, type IconProps } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
+import { MermaidDiagramContent } from "@kilocode/kilo-ui/mermaid-diagram"
 import { Match, Show, Switch, type Accessor, type Component } from "solid-js"
 import { useLanguage } from "../src/context/language"
 import type { ActivePreview, PreviewKind, PreviewState } from "./preview"
@@ -13,17 +14,33 @@ interface Props {
 
 const icons: Record<PreviewKind, IconProps["name"]> = {
   image: "photo",
+  mermaid: "eye",
 }
 
 export function previewIcon(kind: PreviewKind | undefined): IconProps["name"] {
   return kind ? icons[kind] : "photo"
 }
 
-function PreviewContent(props: { preview: ActivePreview }) {
+function PreviewContent(props: { preview: ActivePreview; onClose: () => void }) {
+  const { t } = useLanguage()
   return (
     <Switch>
       <Match when={props.preview.kind === "image" ? props.preview : undefined}>
         {(preview) => <ImagePreviewContent src={preview().src} alt={preview().alt} />}
+      </Match>
+      <Match when={props.preview.kind === "mermaid" ? props.preview : undefined}>
+        {(preview) => (
+          <MermaidDiagramContent
+            svg={() => preview().svg}
+            labels={{
+              zoom: preview().title,
+              zoomIn: t("ui.mermaid.zoomIn"),
+              zoomOut: t("ui.mermaid.zoomOut"),
+              zoomReset: t("ui.mermaid.zoomReset"),
+            }}
+            onClose={props.onClose}
+          />
+        )}
       </Match>
     </Switch>
   )
@@ -64,7 +81,7 @@ export const PreviewPanel: Component<Props> = (props) => {
               />
             </header>
             <div class="am-preview-body">
-              <PreviewContent preview={preview()} />
+              <PreviewContent preview={preview()} onClose={props.onClose} />
             </div>
           </>
         )}

@@ -1,7 +1,7 @@
 import { createContext, useContext, type ParentProps } from "solid-js"
 import type { PreviewHost } from "../preview"
 
-export type { ImagePreviewRequest, PreviewHost, PreviewRequest } from "../preview"
+export type { ImagePreviewRequest, MermaidPreviewRequest, PreviewHost, PreviewRequest } from "../preview"
 
 const Context = createContext<PreviewHost>()
 
