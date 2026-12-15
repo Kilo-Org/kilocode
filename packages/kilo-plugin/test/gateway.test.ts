@@ -1480,7 +1480,7 @@ describe("KiloGatewayPlugin", () => {
                   },
                 },
                 {
-                  // The Gemini 3 default level of the other dialects must not meet a variant's zero budget.
+                  // The other dialects' Gemini 3 preset is a shared `reasoning` setting, which generateContent doesn't read.
                   id: gemini3,
                   name: "Gemini 3",
                   context_length: 128000,
@@ -1567,7 +1567,7 @@ describe("KiloGatewayPlugin", () => {
                 expect(sent.echo.body.contents).toEqual([{ role: "user", parts: [{ text: "Hello" }] }])
                 expect(sent.echo.body.generationConfig?.thinkingConfig).toEqual(variant.thinkingConfig)
               }
-              expect((yield* models.get(kilo, gemini3))?.settings).not.toHaveProperty("thinkingConfig")
+              expect((yield* models.get(kilo, gemini3))?.settings).not.toHaveProperty("reasoning")
               for (const [variant, thinkingConfig] of [
                 [undefined, undefined],
                 ["none", off],
@@ -1606,11 +1606,6 @@ describe("KiloGatewayPlugin", () => {
       provider: "openai-compatible",
       native: { reasoningEffort: "high", textVerbosity: "low" },
       body: { reasoning_effort: "high" },
-    },
-    {
-      provider: "google",
-      native: { thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" } },
-      body: { generationConfig: { thinkingConfig: { includeThoughts: true, thinkingLevel: "HIGH" } } },
     },
   ]) {
     it.live(`lowers shared ${dialect.provider} config and event options through every session request hook`, () =>
@@ -1675,9 +1670,7 @@ describe("KiloGatewayPlugin", () => {
                   expect(override.options).toMatchObject(
                     dialect.provider === "anthropic"
                       ? { thinking: { type: "disabled" }, effort: "high" }
-                      : dialect.provider === "google"
-                        ? { thinkingConfig: { includeThoughts: false, thinkingBudget: 0 } }
-                        : {
+                      : {
                           reasoningEffort: "medium",
                           textVerbosity: "high",
                           ...(dialect.provider === "openai" ? { forceReasoning: false } : {}),

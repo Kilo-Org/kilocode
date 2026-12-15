@@ -23,13 +23,11 @@ export const Plugin = define({
         const provider =
           model.package === "@opencode/ai/providers/anthropic"
             ? "anthropic"
-            : model.package === "@opencode/ai/providers/google"
-              ? "google"
-              : model.package === "@opencode/ai/providers/openai"
-                ? "openai"
-                : model.package === "@opencode/ai/providers/openai-compatible"
-                  ? "openai-compatible"
-                  : undefined
+            : model.package === "@opencode/ai/providers/openai"
+              ? "openai"
+              : model.package === "@opencode/ai/providers/openai-compatible"
+                ? "openai-compatible"
+                : undefined
         if (!provider) continue
         model.settings = {
           ...model.settings,
@@ -49,7 +47,6 @@ const decode = Schema.decodeUnknownOption(
       Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
         effort: Schema.optionalKey(Schema.String),
-        max_tokens: Schema.optionalKey(Schema.Unknown),
       }),
     ),
     verbosity: Schema.optionalKey(Schema.String),
@@ -60,7 +57,7 @@ const decode = Schema.decodeUnknownOption(
 // Native settings remain authoritative when they are supplied explicitly.
 export function lower(provider: KiloModels.AISDKProvider | undefined, options: Readonly<Record<string, unknown>>) {
   const shared = Option.getOrUndefined(decode(options))
-  if (!shared || !provider || provider === "openrouter") return { ...options }
+  if (!shared || !provider || provider === "openrouter" || provider === "google") return { ...options }
   if (provider === "anthropic")
     return {
       ...(shared.reasoning?.enabled !== undefined
@@ -69,11 +66,6 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
       ...(shared.verbosity !== undefined ? { effort: shared.verbosity } : {}),
       ...options,
     }
-  // generateContent has no verbosity setting.
-  if (provider === "google") {
-    const thinkingConfig = shared.reasoning === undefined ? undefined : geminiThinking(shared.reasoning)
-    return { ...(thinkingConfig ? { thinkingConfig } : {}), ...options }
-  }
   return {
     ...(shared.reasoning?.effort !== undefined ? { reasoningEffort: shared.reasoning.effort } : {}),
     ...(shared.verbosity !== undefined ? { textVerbosity: shared.verbosity } : {}),
@@ -82,19 +74,6 @@ export function lower(provider: KiloModels.AISDKProvider | undefined, options: R
       : {}),
     ...options,
   }
-}
-
-// The Gateway's own Gemini mapping: off is a zero budget, and Gemini's highest thinking level serves xhigh and max.
-function geminiThinking(reasoning: { enabled?: boolean; effort?: string; max_tokens?: unknown }) {
-  const effort = reasoning.effort?.trim().toLowerCase() || undefined
-  const budget = Number.isInteger(reasoning.max_tokens) && Number(reasoning.max_tokens) >= 0 ? Number(reasoning.max_tokens) : undefined
-  if (reasoning.enabled === false || effort === "none" || (effort === undefined && budget === 0))
-    return { includeThoughts: false, thinkingBudget: 0 }
-  if (effort !== undefined)
-    return { includeThoughts: true, thinkingLevel: effort === "xhigh" || effort === "max" ? "HIGH" : effort.toUpperCase() }
-  if (budget !== undefined) return { includeThoughts: true, thinkingBudget: budget }
-  if (reasoning.enabled) return { includeThoughts: true }
-  return undefined
 }
 
 export function request(
@@ -109,7 +88,6 @@ export function request(
     "reasoningEffort",
     "textVerbosity",
     "forceReasoning",
-    "thinkingConfig",
     "store",
   ])
   return Object.assign(
