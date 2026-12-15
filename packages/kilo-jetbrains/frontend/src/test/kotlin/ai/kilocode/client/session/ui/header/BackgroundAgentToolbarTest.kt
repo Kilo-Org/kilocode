@@ -222,55 +222,29 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         val toolbar = toolbar()
         toolbar.update(listOf(agent("job1", BackgroundAgentStatus.RUNNING)))
         layout(toolbar, 400)
-        var intercepted: JBPopup? = null
-        UiInterceptors.register(object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
-            override fun doIntercept(component: JBPopup) {
-                intercepted = component
-            }
-        })
+        val intercepted = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("job1"))) })
 
         click(checkNotNull(toolbar.triggerAvatar("job1")))
-
-        assertNotNull(intercepted)
-        click(checkNotNull(toolbar.triggerAvatar("job1")))
-        assertTrue(intercepted!!.isDisposed)
+        assertTrue(intercepted.isDisposed)
     }
 
     fun `test host padding ignores double click and opens on single click`() {
         val toolbar = toolbar()
         toolbar.update(listOf(agent("job1", BackgroundAgentStatus.RUNNING)))
         layout(toolbar, 400)
-        var intercepted: JBPopup? = null
-        val interceptor = object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
-            override fun doIntercept(component: JBPopup) {
-                intercepted = component
-            }
-        }
-        val possible = Disposer.newDisposable()
-        UiInterceptors.registerPossible(possible, interceptor)
 
-        click(toolbar, count = 2, x = toolbar.width - 1)
-        assertNull(intercepted)
-        Disposer.dispose(possible)
+        assertNull(capturePopup { click(toolbar, count = 2, x = toolbar.width - 1) })
 
-        UiInterceptors.register(interceptor)
-        click(toolbar, x = toolbar.width - 1)
-        assertNotNull(intercepted)
-        intercepted!!.cancel()
+        val intercepted = checkNotNull(capturePopup { click(toolbar, x = toolbar.width - 1) })
+        intercepted.cancel()
     }
 
     fun `test detached popup content does not steal live popup sync state`() {
         val toolbar = toolbar()
         toolbar.update(listOf(agent("job1", BackgroundAgentStatus.RUNNING)))
         layout(toolbar, 400)
-        var intercepted: JBPopup? = null
-        UiInterceptors.register(object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
-            override fun doIntercept(component: JBPopup) {
-                intercepted = component
-            }
-        })
-        click(checkNotNull(toolbar.triggerAvatar("job1")))
-        val live = Tree(checkNotNull(intercepted).content)
+        val intercepted = checkNotNull(capturePopup { click(checkNotNull(toolbar.triggerAvatar("job1"))) })
+        val live = Tree(intercepted.content)
         val detached = popup(toolbar)
 
         toolbar.update(
@@ -285,7 +259,7 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertEquals(1, detached.items().size)
 
         toolbar.update(emptyList())
-        assertTrue(intercepted!!.isDisposed)
+        assertTrue(intercepted.isDisposed)
     }
 
     fun `test waiting agent is prioritized and excluded from clear finished`() {
@@ -343,6 +317,25 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
                 MouseEvent.BUTTON1,
             ),
         )
+    }
+
+    private fun capturePopup(action: () -> Unit): JBPopup? {
+        var captured: JBPopup? = null
+        val disposable = Disposer.newDisposable()
+        UiInterceptors.registerPossible(
+            disposable,
+            object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
+                override fun doIntercept(component: JBPopup) {
+                    captured = component
+                }
+            },
+        )
+        return try {
+            action()
+            captured
+        } finally {
+            Disposer.dispose(disposable)
+        }
     }
 
     private fun layout(toolbar: BackgroundAgentToolbar, width: Int) {

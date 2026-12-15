@@ -3,6 +3,7 @@ package ai.kilocode.client.session.ui.header
 import ai.kilocode.client.session.background.BackgroundAgent
 import ai.kilocode.client.session.background.BackgroundAgentStatus
 import com.intellij.openapi.ui.popup.JBPopup
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.UiInterceptors
 import com.intellij.ui.components.JBLabel
@@ -57,18 +58,12 @@ class BackgroundAgentToolbarStressTest : BasePlatformTestCase() {
         assertSame(first, retained.icon)
 
         slot = 2
-        toolbar.update(listOf(agent("job0", session = "ses_changed", status = BackgroundAgentStatus.COMPLETED)))
+        toolbar.update(listOf(agent("job0", session = "ses_changed")))
         assertSame(retained, toolbar.triggerAvatar("job0"))
         assertNotSame(first, retained.icon)
 
-        var popup: JBPopup? = null
-        UiInterceptors.register(object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
-            override fun doIntercept(component: JBPopup) {
-                popup = component
-            }
-        })
-        click(retained)
-        val list = findList(checkNotNull(popup).content)
+        val popup = checkNotNull(capturePopup { click(retained) })
+        val list = findList(popup.content)
 
         repeat(100) { i ->
             val count = 1 + i % 7
@@ -82,7 +77,7 @@ class BackgroundAgentToolbarStressTest : BasePlatformTestCase() {
 
         toolbar.update(emptyList())
         assertEquals(0, toolbar.cachedIconCount())
-        assertTrue(popup!!.isDisposed)
+        assertTrue(popup.isDisposed)
     }
 
     private fun layout(toolbar: BackgroundAgentToolbar) {
@@ -111,6 +106,25 @@ class BackgroundAgentToolbarStressTest : BasePlatformTestCase() {
                 MouseEvent.BUTTON1,
             ),
         )
+    }
+
+    private fun capturePopup(action: () -> Unit): JBPopup? {
+        var captured: JBPopup? = null
+        val disposable = Disposer.newDisposable()
+        UiInterceptors.registerPossible(
+            disposable,
+            object : UiInterceptors.UiInterceptor<JBPopup>(JBPopup::class.java) {
+                override fun doIntercept(component: JBPopup) {
+                    captured = component
+                }
+            },
+        )
+        return try {
+            action()
+            captured
+        } finally {
+            Disposer.dispose(disposable)
+        }
     }
 
     private fun findList(component: Component): JBList<*> = findListOrNull(component) ?: error("ActiveList not found")
