@@ -21,7 +21,6 @@ import type { ScriptTerminalManager } from "./ScriptTerminalManager"
 import type { RunController } from "./run/controller"
 import type { RecoveryMessage } from "./worktree-recovery"
 import type { CreateWorktreeOnDiskOptions, CreateWorktreeOnDiskResult } from "./worktree-create"
-import type { GitStatsPoller } from "./GitStatsPoller"
 import type { GitOps } from "./GitOps"
 import { unsaved } from "./coordination/release"
 import type { ProjectPollers } from "./project/pollers"
@@ -42,7 +41,6 @@ export interface ProviderHostsSource {
   readonly terminalRouter: TerminalRouter
   readonly scripts: { manager: ScriptTerminalManager }
   readonly run: RunController
-  readonly statsPoller: GitStatsPoller
   readonly gitOps: GitOps
   readonly projectPollers: ProjectPollers
   readonly panel: PanelContext | undefined
@@ -186,8 +184,8 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     unsaved: (wt, projectId) => unsaved(p, wt, projectId),
     push: () => p.pushState(),
     register: (sid, dir) => p.registerWorktreeSession(sid, dir),
-    skipStats: (id) => p.statsPoller.skipWorktree(id),
-    unskipStats: (id) => p.statsPoller.unskipWorktree(id),
+    skipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.skipWorktree(id),
+    unskipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.unskipWorktree(id),
     removePR: (id, projectId) => p.projectPollers.get(projectId)?.pr.remove(id),
     removeRun: (id) => p.run.remove(id),
     clearRun: (id) => clearScriptTerminals(p.scripts.manager, id, p.context?.id),

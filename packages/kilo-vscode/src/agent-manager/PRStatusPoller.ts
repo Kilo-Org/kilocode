@@ -130,23 +130,20 @@ export class PRStatusPoller {
     if (this.visible === visible) return
     this.visible = visible
     if (!this.active) return
-    if (visible) {
-      // Resume — expire all PR caches and fetch all worktrees once to catch up,
-      // then resume the normal active-only poll cycle.
-      if (this.timer) clearTimeout(this.timer)
-      this.timer = undefined
-      this.prCache.clear()
-      this.lastHash.clear()
-      this.lastFullSync = 0
-      void this.poll()
-      return
-    }
-    // Pause — cancel pending timer
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timer = undefined
-    }
+    if (visible) return this.refreshAll()
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
     this.clearRefreshTimers()
+  }
+
+  refreshAll(): void {
+    if (!this.active || !this.visible) return
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
+    this.prCache.clear()
+    this.lastHash.clear()
+    this.lastFullSync = 0
+    void this.poll()
   }
 
   stop(): void {
@@ -415,6 +412,7 @@ export class PRStatusPoller {
         number: pr.number,
         baseRefName: pr.baseRefName,
         baseRefOid: pr.baseRefOid,
+        headRefName: pr.headRefName,
         headRefOid: pr.headRefOid,
         title: pr.title,
         body: pr.body,

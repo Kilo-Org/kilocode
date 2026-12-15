@@ -122,8 +122,8 @@ export interface LifecycleHost {
   unsaved: (worktree: Worktree, projectId: string) => Promise<string | undefined>
   push: () => void
   register: (sessionId: string, dir: string) => void
-  skipStats: (worktreeId: string) => void
-  unskipStats: (worktreeId: string) => void
+  skipStats: (worktreeId: string, projectId: string) => void
+  unskipStats: (worktreeId: string, projectId: string) => void
   removePR: (worktreeId: string, projectId: string) => void
   removeRun: (worktreeId: string) => Promise<void>
   /** Stop the run script's terminal; false aborts the worktree removal. */
@@ -431,11 +431,11 @@ export async function teardownWorktree(
   // Stop pollers before cleanup. State is removed only after PTYs and disk are gone so a failed
   // process cleanup cannot leave a live shell rooted in an untracked worktree.
   try {
-    host.skipStats(worktreeId)
+    host.skipStats(worktreeId, ctx.id)
     host.stopDiffs(worktree.path, managed)
     await host.removeRun(worktreeId)
   } catch (error) {
-    host.unskipStats(worktreeId)
+    host.unskipStats(worktreeId, ctx.id)
     host.log(`Failed to stop worktree services: ${error}`)
     return "Failed to stop worktree services before deletion"
   }
@@ -444,7 +444,7 @@ export async function teardownWorktree(
     return false
   })
   if (!cleared) {
-    host.unskipStats(worktreeId)
+    host.unskipStats(worktreeId, ctx.id)
     return "Failed to stop the Run script before deleting the worktree"
   }
   const branch = worktree.branchOwned === false ? undefined : (worktree.originalBranch ?? worktree.branch)
@@ -454,13 +454,13 @@ export async function teardownWorktree(
     releasePtyCleanup = await host.acquirePtyCleanup(worktree.path)
   } catch (error) {
     host.log(`Failed to stop worktree processes: ${error}`)
-    host.unskipStats(worktreeId)
+    host.unskipStats(worktreeId, ctx.id)
     return `Failed to stop worktree processes: ${getErrorMessage(error)}`
   }
   try {
     const kept = await beforeDetach(prepared.client, prepared.retained, worktree, opts)
     if (kept) {
-      host.unskipStats(worktreeId)
+      host.unskipStats(worktreeId, ctx.id)
       return kept
     }
     // The rename is the point of no return. Git bookkeeping (prune, branch delete) finishes under
@@ -489,7 +489,7 @@ export async function teardownWorktree(
       )
     })
   } catch (error) {
-    host.unskipStats(worktreeId)
+    host.unskipStats(worktreeId, ctx.id)
     host.log(`Failed to delete worktree ${worktreeId}: ${error}`)
     return `Failed to delete worktree: ${getErrorMessage(error)}`
   } finally {

@@ -245,6 +245,56 @@ test("a sibling snapshot cannot replace an alert's retry ID while its worker or 
   expect(t.attempts[1]).toBe(t.attempts[0])
 })
 
+test("completions that settle before ownership loads are delivered once, preserving failures", async () => {
+  using t = setup()
+  t.project.loading = true
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.hidden.add(id)
+    t.emit(id === "ses_api" ? "session.execution.succeeded" : "session.execution.failed", id)
+  }
+  await advance(500)
+  expect(t.attempts).toEqual([])
+  t.project.loading = false
+  t.hidden.clear()
+  await advance(100)
+  await advance(1_000)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_api")
+  expect(t.prompts[0].text).toContain("stopped with an error")
+  expect(t.refreshed).toEqual(["app:api"])
+})
+
+for (const reason of ["removed", "takeover", "reassigned", "running"]) {
+  test(`drops a deferred completion when the worker is ${reason}`, async () => {
+    using t = setup()
+    const id = "ses_api"
+    t.updates.delegated(id)
+    t.hidden.add(id)
+    t.emit("session.execution.failed", id)
+    await advance(100)
+    if (reason === "removed") {
+      const child = t.children.shift()!
+      await advance(100)
+      t.children.push(child)
+    }
+    if (reason === "takeover") t.updates.userPrompted(id)
+    if (reason === "reassigned") t.updates.delegated(id)
+    if (reason === "running") t.emit("session.execution.started", id)
+    t.hidden.clear()
+    await advance(100)
+    await advance(500)
+    expect(t.prompts).toEqual([])
+    if (reason === "reassigned" || reason === "running") {
+      t.emit("session.execution.succeeded", id)
+      await advance(10)
+      await advance(300)
+      expect(t.prompts).toHaveLength(1)
+      expect(t.prompts[0].text).not.toContain("stopped with an error")
+    }
+  })
+}
+
 test("a completion hidden during reload backs off and survives an incomplete inventory", async () => {
   using t = setup()
   t.updates.delegated("ses_api")

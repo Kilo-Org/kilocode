@@ -121,9 +121,13 @@ describe("WorktreeStateManager", () => {
       })
       manager.armAutoName(wt.id, "session-1")
 
+      manager.updateWorktreePR(wt.id, 42, "https://github.com/o/r/pull/42", "merged")
       expect(manager.updateWorktreeBranch(wt.id, "my-manual-name")).toBe(true)
       expect(manager.getWorktree(wt.id)).toMatchObject({
         branch: "my-manual-name",
+        prNumber: undefined,
+        prUrl: undefined,
+        prState: undefined,
         originalBranch: "quiet-river",
         autoNameSessionId: undefined,
       })

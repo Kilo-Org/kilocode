@@ -24,9 +24,9 @@ import type { WorktreeStateManager } from "../WorktreeStateManager"
 import { broken } from "../worktree-reconcile"
 
 export interface PollerPair {
-  stats: Pick<GitStatsPoller, "setEnabled" | "setVisible" | "stop" | "snapshot">
+  stats: Pick<GitStatsPoller, "setEnabled" | "setVisible" | "stop" | "snapshot" | "revive" | "skipWorktree" | "unskipWorktree">
   pr: Pick<PRStatusBridge, "snapshot" | "remove"> & {
-    poller: Pick<PRStatusBridge["poller"], "setEnabled" | "setVisible" | "stop" | "refreshChild">
+    poller: Pick<PRStatusBridge["poller"], "setEnabled" | "setVisible" | "stop" | "refreshChild" | "refresh" | "refreshAll">
     replay?(): void
   }
 }
@@ -110,6 +110,7 @@ function createPollerPair(ctx: ProjectContext, deps: PollerDeps, expanded: () =>
 
 export class ProjectPollers {
   private readonly pollers = new Map<string, PollerPair>()
+  private readonly collapsed = new Set<string>()
   private readonly cache = new Map<string, { worktrees?: StatsOutMessage; local?: StatsOutMessage }>()
 
   constructor(
@@ -119,6 +120,12 @@ export class ProjectPollers {
 
   get(id: string): PollerPair | undefined {
     return this.deps.active?.(id) ?? this.pollers.get(id)
+  }
+
+  revive(projectId: string, worktreeId: string): void {
+    const pair = this.get(projectId)
+    pair?.stats.revive(worktreeId)
+    pair?.pr.poller.refresh(worktreeId, true)
   }
 
   /**
@@ -171,7 +178,12 @@ export class ProjectPollers {
       return this.stop(ctx.id)
     }
     const existing = this.pollers.get(ctx.id)
-    if (existing) return existing.stats.setEnabled(expanded)
+    if (!expanded) this.collapsed.add(ctx.id)
+    if (existing) {
+      existing.stats.setEnabled(expanded)
+      if (expanded && this.collapsed.delete(ctx.id)) existing.pr.poller.refreshAll()
+      return
+    }
     const pair = this.create(ctx, this.recording(ctx.id), () => contexts.isExpanded(ctx.id))
     pair.stats.setVisible(this.deps.visible())
     pair.pr.poller.setVisible(this.deps.visible())
@@ -185,6 +197,7 @@ export class ProjectPollers {
     pair?.stats.stop()
     pair?.pr.poller.stop()
     this.pollers.delete(id)
+    this.collapsed.delete(id)
     this.cache.delete(id)
   }
 

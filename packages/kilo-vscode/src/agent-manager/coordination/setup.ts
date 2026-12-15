@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { STATE_DIR } from "../constants"
 import { isRestrictedRoot } from "../home-workspace"
@@ -29,15 +29,22 @@ export async function restoreSupervision(p: {
   const projects = p.contexts.snapshots().filter(
     (item) => !item.active && !item.expanded && !item.missing && !item.initialized && !isRestrictedRoot(item.root),
   )
-  await Promise.all(
-    projects.map(async ({ id, root }) => {
-      // Only a hint: normal initialization loads the state and verifies ownership links.
-      const saved = await readFile(join(root, STATE_DIR, "agent-manager.json"), "utf8").catch(() => undefined)
-      if (!saved?.includes('"ownerSessionId"') || !p.panel || !p.updates) return
-      const ctx = p.contexts.resolve(id)
-      if (ctx && !ctx.loaded && !p.contexts.isActive(id)) p.initExpanded(ctx)
-    }),
-  )
+  // Probe one file at a time. Larger projects still load normally when explicitly opened.
+  for (const { id, root } of projects) {
+    const saved = await hasWorkers(join(root, STATE_DIR, "agent-manager.json"))
+    if (!p.panel || !p.updates) return
+    if (!saved || p.contexts.isActive(id) || p.contexts.isExpanded(id)) continue
+    const ctx = p.contexts.resolve(id)
+    if (ctx && !ctx.loaded) p.initExpanded(ctx)
+  }
+}
+
+async function hasWorkers(path: string) {
+  const file = await lstat(path).catch(() => undefined)
+  if (!file?.isFile() || file.size > 4 * 1024 * 1024) return false
+  // Only a hint: normal initialization loads the state and verifies ownership links.
+  const saved = await readFile(path, "utf8").catch(() => undefined)
+  return saved?.includes('"ownerSessionId"')
 }
 
 export function createUpdates(p: Source): AgentUpdates {

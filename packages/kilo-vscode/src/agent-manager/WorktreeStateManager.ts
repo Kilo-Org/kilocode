@@ -233,11 +233,7 @@ export class WorktreeStateManager {
     if (!wt || wt.branch === branch) return false
     if (!wt.originalBranch && wt.branchOwned !== false) wt.originalBranch = wt.branch
     this.log(`Updated worktree ${id} branch: ${wt.branch} → ${branch}`)
-    wt.branch = branch
-    wt.autoNameSessionId = undefined
-    wt.autoNamePromptCount = undefined
-    void this.save()
-    return true
+    return this.changeBranch(wt, branch)
   }
 
   armAutoName(id: string, sessionId: string): void {
@@ -269,11 +265,15 @@ export class WorktreeStateManager {
   renameOwnedBranch(id: string, current: string, branch: string): boolean {
     const wt = this.worktrees.get(id)
     if (!wt || wt.branch !== current || wt.branchOwned !== true) return false
-    wt.branch = branch
     wt.originalBranch = undefined
-    wt.autoNameSessionId = undefined
-    wt.autoNamePromptCount = undefined
     this.log(`Automatically renamed worktree ${id} branch: ${current} → ${branch}`)
+    return this.changeBranch(wt, branch)
+  }
+
+  private changeBranch(wt: Worktree, branch: string): boolean {
+    wt.branch = branch
+    wt.prNumber = wt.prUrl = wt.prState = undefined
+    wt.autoNameSessionId = wt.autoNamePromptCount = undefined
     void this.save()
     return true
   }

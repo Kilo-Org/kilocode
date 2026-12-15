@@ -1169,6 +1169,19 @@ describe("PRStatusBridge onStatus", () => {
     expect(sent).toEqual([expect.objectContaining({ type: "agentManager.prStatus", worktreeId: "wt1", pr: null })])
   })
 
+  it("excludes stale merges from supervision, replay and late responses after a branch switch", () => {
+    const { bridge, sent, onStatus, worktrees } = harness()
+    const merged = { ...pr, state: "merged", headRefName: "feature" }
+    onStatus("wt1", merged, undefined, "feature")
+    expect(bridge.snapshot().has("wt1")).toBe(true)
+    worktrees[0]!.branch = "other"
+    sent.length = 0
+    onStatus("wt1", merged, undefined, "feature")
+    expect(bridge.snapshot().has("wt1")).toBe(false)
+    bridge.replay()
+    expect(sent).toEqual([])
+  })
+
   it("reports the PR again after a branch switch back", () => {
     const { bridge, onStatus, worktrees } = harness()
     onStatus("wt1", pr)

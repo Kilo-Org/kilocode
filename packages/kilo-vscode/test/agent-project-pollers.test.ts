@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { restoreSupervision } from "../src/agent-manager/coordination/setup"
@@ -40,6 +40,7 @@ function expand(contexts: ProjectContexts, id: string, ready = true): void {
 }
 
 interface FakePair {
+  refreshes: string[]
   pair: PollerPair
   enabled: { stats: boolean; pr: boolean }
   visible: { stats: boolean; pr: boolean }
@@ -51,8 +52,12 @@ function fakes() {
   const made = new Map<string, FakePair>()
   const create = (ctx: { id: string }): PollerPair => {
     const rec: FakePair = {
+      refreshes: [],
       pair: {
         stats: {
+          skipWorktree: () => {},
+          unskipWorktree: () => {},
+          revive: (id) => rec.refreshes.push(`stats:${id}`),
           snapshot: async () => ({ worktrees: [] }),
           setEnabled: (v) => (rec.enabled.stats = v),
           setVisible: (v) => (rec.visible.stats = v),
@@ -62,6 +67,8 @@ function fakes() {
           snapshot: () => new Map(),
           remove: () => {},
           poller: {
+            refreshAll: () => rec.refreshes.push("all"),
+            refresh: (id) => rec.refreshes.push(`pr:${id}`),
             refreshChild: async () => {},
             setEnabled: (v) => (rec.enabled.pr = v),
             setVisible: (v) => (rec.visible.pr = v),
@@ -89,6 +96,37 @@ function fakes() {
 }
 
 describe("ProjectPollers", () => {
+  it("does not restore disabled, already loaded, expanded or newly active projects", async () => {
+    const root = await mkdtemp(join(tmpdir(), "supervision-"))
+    try {
+      const projects = ["expanded", "loaded", "switch", "missing", "large", "link"].map((id) => ({
+        ...stored(id), root: join(root, id),
+      }))
+      const file = (id: string) => join(root, id, ".kilo2", "agent-manager.json")
+      for (const project of projects) {
+        await mkdir(join(project.root, ".kilo2"), { recursive: true })
+        if (project.id === "missing") continue
+        if (project.id === "link") await symlink(file("switch"), file("link"))
+        else await writeFile(file(project.id), '{"worktrees":{"wt":{"ownerSessionId":"worker"}}}')
+      }
+      await truncate(file("large"), 5 * 1024 * 1024)
+      const contexts = setup(projects)
+      contexts.expand("expanded")
+      contexts.resolve("loaded")?.stateManager()
+      const initialized: string[] = []
+      const source = { contexts, panel: {}, updates: {}, initExpanded: (ctx: { id: string }) => initialized.push(ctx.id) }
+      await restoreSupervision({ ...source, panel: undefined })
+      await restoreSupervision({ ...source, updates: undefined })
+      const restoring = restoreSupervision(source)
+      contexts.activate("switch")
+      await restoring
+      expect(initialized).toEqual([])
+      await contexts.dispose()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("restores only collapsed projects with saved workers without expanding them", async () => {
     const root = await mkdtemp(join(tmpdir(), "supervision-"))
     try {
@@ -185,6 +223,13 @@ describe("ProjectPollers", () => {
     expect(background.enabled).toEqual({ stats: false, pr: true })
     expect(pollers.get("extra")).toBe(background.pair)
     expect(pollers.get(PINNED)).toBe(foreground)
+    contexts.expand("extra")
+    pollers.sync(contexts)
+    pollers.sync(contexts)
+    pollers.revive("extra", "wt")
+    expect(background.refreshes).toEqual(["all", "stats:wt", "pr:wt"])
+    expect(made.get("foreground")!.refreshes).toEqual([])
+    contexts.collapse("extra")
     contexts.activate("extra")
     pollers.sync(contexts)
     expect(background.stopped.pr).toBe(true)

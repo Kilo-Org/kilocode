@@ -16,7 +16,7 @@ export interface ChildSource {
   readonly contexts: ProjectContexts
   readonly projectScope: ProjectScope
   readonly lifecycleHost: LifecycleHost
-  readonly gitOps: Pick<GitOps, "unsaved">
+  readonly gitOps: Pick<GitOps, "unsaved" | "currentBranch">
   readonly projectPollers: { get(id: string): { pr: { snapshot(): Map<string, PRStatus> } } | undefined }
   readonly panel: { readonly visible: boolean } | undefined
   syncWorktrees(): Promise<void>
@@ -65,7 +65,7 @@ async function free(p: ChildSource, input: { sessionId: string; caller?: string;
     free: true,
     keepOpen,
     interrupt: input.force ? input.sessionId : undefined,
-    check: input.force ? undefined : (wt) => unsaved(p, wt, found.ctx.id),
+    check: input.force ? undefined : (wt) => unsaved(p, wt, found.ctx.id, !input.caller),
   })
 }
 
@@ -151,8 +151,15 @@ export async function unsaved(
   p: Pick<ChildSource, "gitOps" | "projectPollers">,
   wt: Worktree,
   projectId: string,
+  automatic = false,
 ): Promise<string | undefined> {
   const pr = p.projectPollers.get(projectId)?.pr.snapshot().get(wt.id)
+  // Teardown runs this check both before stopping services and immediately before detach.
+  if (automatic) {
+    const branch = await p.gitOps.currentBranch(wt.path)
+    if (!branch || branch === "HEAD" || branch !== wt.branch || pr?.state !== "merged" || branch !== pr.headRefName)
+      return "the checkout could not be matched to the merged PR"
+  }
   const work = await p.gitOps.unsaved(wt.path, pr?.state === "merged" ? pr.headRefOid : undefined).catch(() => undefined)
   if (!work) return "Agent Manager could not check it for uncommitted work"
   const commits = work.commits

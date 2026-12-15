@@ -104,6 +104,7 @@ export interface PRStatus {
   number: number
   baseRefName?: string
   baseRefOid?: string
+  headRefName?: string
   headRefOid?: string
   title: string
   body?: string

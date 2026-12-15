@@ -103,8 +103,8 @@ describe("Agent Manager worktree lifecycle", () => {
       unsaved: async () => undefined,
       push: () => calls.push("push"),
       register: () => undefined,
-      skipStats: () => calls.push("stats:skip"),
-      unskipStats: () => calls.push("stats:unskip"),
+      skipStats: (_, projectId) => calls.push(projectId === ctx.id ? "stats:skip" : "wrong project"),
+      unskipStats: (_, projectId) => calls.push(projectId === ctx.id ? "stats:unskip" : "wrong project"),
       removePR: () => calls.push("pr"),
       removeRun: async () => {
         calls.push("run:remove")
@@ -462,12 +462,21 @@ describe("Agent Manager worktree lifecycle", () => {
         contexts: { values: () => [ctx].values(), active: () => ctx } as unknown as ProjectContexts,
         projectScope: new ProjectScope(),
         lifecycleHost: host,
-        gitOps: { unsaved: async () => work },
+        gitOps: { unsaved: async () => work, currentBranch: async () => "api" },
         projectPollers: { get: () => undefined },
         panel: { visible: true },
         syncWorktrees: async () => undefined,
         pushState: () => undefined,
         ...overrides,
+      })
+    }
+
+    function merged(id: string, branch = "api") {
+      const prs = new Map()
+      prs.set(id, { state: "merged", headRefName: "api" })
+      return children(undefined, {
+        gitOps: { unsaved: async () => ({ files: 0, commits: 0 }), currentBranch: async () => branch },
+        projectPollers: { get: () => ({ pr: { snapshot: () => prs } }) },
       })
     }
 
@@ -482,7 +491,7 @@ describe("Agent Manager worktree lifecycle", () => {
       await ctx.ensureReady(async () => ({ ok: true, refsFixed: 0 }))
       const wt = worker("api")
       state.updateWorktreePR(wt.id, 9, "https://github.com/o/r/pull/9", "merged")
-      const agents = children()
+      const agents = merged(wt.id)
       state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: wt.id })
       expect(await agents.free({ sessionId: "api" })).toContain("open")
       state.setActiveTarget({ projectId: ctx.id, kind: "worktree", worktreeId: parent().id })
@@ -525,12 +534,12 @@ describe("Agent Manager worktree lifecycle", () => {
         projectPollers: { get: (id) => id === ctx.id ? { pr: { snapshot: () => prs } } : undefined },
       })
       expect(await agents.free(api)).toContain("never pushed")
-      prs.set(wt.id, { state: "merged", headRefOid })
+      prs.set(wt.id, { state: "merged", headRefName: "api", headRefOid })
       await commit()
       expect(await agents.free({ sessionId: "api" })).toContain("never pushed")
       expect(await agents.stop(api)).toContain("never pushed")
       expect(calls).not.toContain("disk")
-      prs.set(wt.id, { state: "merged", headRefOid: await git.revparse(["HEAD"]) })
+      prs.set(wt.id, { state: "merged", headRefName: "api", headRefOid: await git.revparse(["HEAD"]) })
       fs.writeFileSync(path.join(wt.path, "new.txt"), "keep")
       expect(await agents.free(api)).toContain("uncommitted")
       fs.unlinkSync(path.join(wt.path, "new.txt"))
@@ -575,13 +584,43 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(state.getWorktree(wt.id)).toBeDefined()
     })
 
+    it("keeps a checkout if the current branch or merge cannot be verified", async () => {
+      const wt = worker("api")
+      for (const agents of [children(), merged(wt.id, ""), merged(wt.id, "HEAD"), merged(wt.id, "other")]) {
+        expect(await agents.free({ sessionId: "api" })).toContain("merged PR")
+      }
+      expect(calls).not.toContain("disk")
+    })
+
+    it("rechecks the actual branch before automatic detach, even at the same commit", async () => {
+      const wt = worker("api")
+      const git = simpleGit(wt.path)
+      await git.init(["-b", "api"])
+      await git.raw(["-c", "user.name=Test", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "--allow-empty", "-m", "change"])
+      const gitOps = new GitOps({ log: host.log })
+      const prs = new Map()
+      prs.set(wt.id, { state: "merged", headRefName: "api", headRefOid: await git.revparse(["HEAD"]) })
+      const agents = children(undefined, { gitOps, projectPollers: { get: () => ({ pr: { snapshot: () => prs } }) } })
+      host.acquirePtyCleanup = async () => {
+        await git.checkoutLocalBranch("other")
+        return () => calls.push("pty:release")
+      }
+      expect(await agents.free({ sessionId: "api" })).toContain("merged PR")
+      expect(calls).toContain("pty:release")
+      expect(calls).not.toContain("disk")
+      expect(state.getWorktree(wt.id)).toBeDefined()
+      gitOps.dispose()
+    })
+
     it("keeps a merged checkout selected during automatic release", async () => {
       const wt = worker("api")
       host.acquirePtyCleanup = async () => {
         state.setActiveTarget({ projectId: ctx.id, kind: "session", sessionId: "api" })
         return () => calls.push("pty:release")
       }
-      expect(await children().free({ sessionId: "api" })).toContain("open")
+      const agents = merged(wt.id)
+      expect(await agents.free({ sessionId: "api" })).toContain("open")
       expect(calls).toContain("stats:unskip")
       expect(calls).toContain("pty:release")
       expect(calls).not.toContain("disk")

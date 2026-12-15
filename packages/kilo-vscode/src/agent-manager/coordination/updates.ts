@@ -31,6 +31,8 @@ export interface UpdateDeps {
   timing?: { wake?: number; poll?: number; settle?: number; wait?: number; retry?: number; batch?: number; review?: number }
 }
 
+type Completion = { failed: boolean; deferred: boolean }
+
 type Seen = {
   number: number
   base?: string
@@ -62,6 +64,7 @@ const FINISHED = new Set(["session.execution.succeeded", "session.execution.fail
 export class AgentUpdates {
   /** Children on a turn their parent gave them. The user prompting a child takes it over until the parent prompts again. */
   private readonly expecting = new Map<string, "assigned" | "replied">()
+  private readonly completions = new Map<string, Completion>()
   private readonly busy = new Set<string>()
   /** Last acknowledged state. Leave changes unacknowledged while busy or collecting a batch. */
   private readonly seen = new Map<string, Seen | null>()
@@ -88,11 +91,13 @@ export class AgentUpdates {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     this.expecting.clear()
+    this.completions.clear()
     this.asks.clear()
   }
 
   /** A session was started for its parent, with the parent's first prompt. */
   delegated(sessionId: string): void {
+    this.completions.delete(sessionId)
     this.takenOver.delete(sessionId)
     this.expecting.set(sessionId, "assigned")
     if (!this.seen.has(sessionId)) this.seen.set(sessionId, null)
@@ -110,6 +115,7 @@ export class AgentUpdates {
 
   /** The user prompted a session in Agent Manager. */
   userPrompted(sessionId: string): void {
+    this.completions.delete(sessionId)
     const child = this.child(sessionId)
     if (child) {
       this.takenOver.add(sessionId)
@@ -153,31 +159,46 @@ export class AgentUpdates {
   }
 
   private activity(sessionId: string, running: boolean, type: string): void {
-    if (running) this.busy.add(sessionId)
-    if (!running) this.busy.delete(sessionId)
-    if (running || !this.expecting.has(sessionId)) return
+    if (running) {
+      this.completions.delete(sessionId)
+      this.busy.add(sessionId)
+      return
+    }
+    this.busy.delete(sessionId)
+    if (!this.expecting.has(sessionId)) return
     // The user stopped it, or it was removed: either way the parent's turn is over without a result to report.
     if (type === "session.execution.interrupted" || type === "session.deleted") return this.userPrompted(sessionId)
     if (!FINISHED.has(type)) return
     // A queued prompt can start the next turn right away; only a child that stays idle has finished.
-    setTimeout(
-      () => void this.finished(sessionId, type === "session.execution.failed"),
-      this.deps.timing?.settle ?? 3_000,
-    )
+    const completion = { failed: type === "session.execution.failed", deferred: false }
+    this.completions.set(sessionId, completion)
+    setTimeout(() => void this.finished(sessionId, completion), this.deps.timing?.settle ?? 3_000)
   }
 
-  private async finished(sessionId: string, failed: boolean): Promise<void> {
-    if (!this.expecting.has(sessionId) || this.busy.has(sessionId)) return
+  private async finished(sessionId: string, completion: Completion): Promise<void> {
+    if (this.completions.get(sessionId) !== completion) return
     const child = this.child(sessionId)
-    if (!child?.worktreeId) return
+    // A project reload or closed tab can hide a retained link before the settle timer fires.
+    if (!child?.worktreeId) {
+      completion.deferred = true
+      return
+    }
+    completion.deferred = false
+    const failed = completion.failed
     if (!failed) await this.deps.refresh?.(child.projectId, child.worktreeId)
+    if (this.completions.get(sessionId) !== completion) return
     const replied = this.expecting.get(sessionId) === "replied"
-    if (this.busy.has(sessionId) || !this.expecting.delete(sessionId)) return
+    this.expecting.delete(sessionId)
     this.clearWait(sessionId)
     // Let PR supervision report the result once, after CI settles. Always surface execution errors.
     const pr = this.deps.prs(child.projectId).get(child.worktreeId)
-    if (!failed && (replied || (pr && this.tracking(child, pr)))) return
+    if (!failed && (replied || (pr && this.tracking(child, pr)))) {
+      this.completions.delete(sessionId)
+      return
+    }
     const text = await this.last(sessionId)
+    if (this.completions.get(sessionId) !== completion) return
+    this.completions.delete(sessionId)
     const what = failed ? "stopped with an error" : pr?.state === "draft"
       ? `delivered draft PR #${pr.number}, not a ready PR. After promotion wait for a fresh readiness notice`
       : "finished the turn you gave it"
@@ -216,7 +237,7 @@ export class AgentUpdates {
     // PR snapshots and visible links can both disappear temporarily. Only ownership ends supervision.
     const retained = inventory.retained
     if (retained) {
-      const tracked = [this.expecting, this.busy, this.seen, this.takenOver, this.asks, this.reported, this.freeing]
+      const tracked = [this.expecting, this.completions, this.busy, this.seen, this.takenOver, this.asks, this.reported, this.freeing]
       for (const state of tracked) {
         for (const id of state.keys()) if (!retained.has(id)) state.delete(id)
       }
@@ -226,6 +247,10 @@ export class AgentUpdates {
       }
     }
     const children = inventory.children.filter((child) => child.worktreeId)
+    for (const child of children) {
+      const completion = this.completions.get(child.sessionId)
+      if (completion?.deferred) void this.finished(child.sessionId, completion)
+    }
     for (const [parent, group] of Map.groupBy(children, (child) => child.parentSessionId)) {
       // An owned link always resolves the parent in the child's own project.
       const prs = this.deps.prs(group[0]!.projectId)

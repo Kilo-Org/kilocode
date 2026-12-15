@@ -116,6 +116,7 @@ export interface PRResult {
   number: number
   baseRefName?: string
   baseRefOid?: string
+  headRefName?: string
   headRefOid?: string
   /** Commit that merged the PR into its base, for merged PRs only. */
   mergeCommit?: string

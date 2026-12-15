@@ -92,8 +92,8 @@ describe("parsePRResult", () => {
     })
   })
 
-  it("preserves both immutable PR refs", () => {
-    const refs = { baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) }
+  it("preserves the PR head branch and both immutable refs", () => {
+    const refs = { headRefName: "api", baseRefOid: "a".repeat(40), headRefOid: "b".repeat(40) }
     expect(parsePRResult(JSON.stringify({ number: 42, ...refs }))).toMatchObject(refs)
   })
 

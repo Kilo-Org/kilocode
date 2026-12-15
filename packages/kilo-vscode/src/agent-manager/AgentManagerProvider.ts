@@ -848,7 +848,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       push: () => this.pushState(),
       log: (...args) => this.log(...args),
       reconcile: (ctx) => this.reconcileAndPush(ctx),
-      refresh: (worktreeId) => (this.prBridge.poller.refresh(worktreeId, true), this.statsPoller.revive(worktreeId)),
+      refresh: (worktreeId, projectId) => this.projectPollers.revive(projectId, worktreeId),
       reveal: (target) => this.host.revealInOS(target),
       teardown: async (root, target) => {
         const client = await this.connection.client()
