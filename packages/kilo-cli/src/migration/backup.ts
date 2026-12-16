@@ -335,7 +335,7 @@ async function copyOne(from: string, to: string, relative: string, copies: Copie
   tick(info.size)
 }
 
-async function sha256(file: string) {
+export async function sha256(file: string) {
   const hash = createHash("sha256")
   for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) hash.update(chunk)
   return hash.digest("hex")
@@ -360,7 +360,7 @@ const Manifest = Schema.Struct({
   links: Schema.Array(Schema.Struct({ path: Schema.String, from: Schema.String, target: Schema.String })),
   missing: Schema.Array(Schema.String),
 })
-type Manifest = typeof Manifest.Type
+export type Manifest = typeof Manifest.Type
 
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest))
 
@@ -383,6 +383,12 @@ function makeManifest(input: Input, archive: string, written: MigrationTar.Diges
 
 /** The backup in `folder` when it is complete (it has a valid manifest), else undefined. */
 export function complete(folder: string): Result | undefined {
+  const found = manifest(folder)
+  return found ? summary(folder, found) : undefined
+}
+
+/** The manifest of the backup in `folder`, or undefined when there is no valid one. */
+export function manifest(folder: string): Manifest | undefined {
   const text = (() => {
     try {
       return readFileSync(path.join(folder, manifestFile), "utf8")
@@ -391,8 +397,8 @@ export function complete(folder: string): Result | undefined {
     }
   })()
   if (text === undefined) return undefined
-  const manifest = decodeManifest(text)
-  return manifest._tag === "Some" ? summary(folder, manifest.value) : undefined
+  const decoded = decodeManifest(text)
+  return decoded._tag === "Some" ? decoded.value : undefined
 }
 
 function summary(folder: string, manifest: Manifest): Result {

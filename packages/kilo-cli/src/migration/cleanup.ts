@@ -1,0 +1,235 @@
+// The check of what the cleanup after a move may remove (host composition, rung 2; Plan step 19, Decisions of
+// 2026-12-16). Only one list can ever go: the moved sessions' organization files (`storage/session-visibility`,
+// `storage/session-ingest-owner`) and their sandbox settings (`kilo-sandbox-policy`, `kilo-sandbox-preference`, in the
+// folder Kilo v1 was using), each only when Kilo v2 holds the same bytes (the session's organization record, the file
+// under `<state>/sandbox`) and the backup holds the same bytes too. Everything else the move leaves behind is kept and
+// named with a reason: what v2 reads, and what a later version may remove once it is checked again (step 24).
+//
+// Nothing is removable unless the move is verified: the user made a backup and it passed, no item failed and no
+// session was skipped, the move ran on `kilo.db` of the data folder, every moved session is in `session_v2`, and no
+// other program has the store open. That last one also fails while another Kilo v2 app is open, so it only waits: a
+// later server start checks again. The check reads only; it opens the store read-only.
+// Design: migration-tracking/technical-notes/v1-to-v2-migration.md, "Cleaning up after the move (step 19)".
+export * as MigrationCleanup from "./cleanup"
+
+import type { KiloMigrationRpc } from "@opencode/schema/kilocode/migration"
+import { createHash } from "node:crypto"
+import { existsSync, type Dirent } from "node:fs"
+import { lstat, readdir, readFile } from "node:fs/promises"
+import path from "node:path"
+import { KiloDatabase } from "../database"
+import { openReadonly } from "../sqlite-readonly"
+import { MigrationBackup } from "./backup"
+import { MigrationHolders } from "./holders"
+import { MigrationInventory } from "./inventory"
+import { MigrationItems } from "./items"
+import { MigrationOrganizations } from "./organizations"
+import { MigrationSandbox } from "./sandbox"
+
+export type Input = {
+  readonly paths: MigrationBackup.Paths
+  /** The session store of this server. */
+  readonly store: string
+  readonly choices: KiloMigrationRpc.Choices
+  readonly backup?: KiloMigrationRpc.Backup
+  readonly report: KiloMigrationRpc.Report
+}
+
+/** The items whose originals the cleanup may remove. */
+export const groups = ["session-organizations", "sandbox-settings"] as const
+type Group = (typeof groups)[number]
+
+/** A file verified as safe to remove, and the item it belongs to. */
+export type Candidate = { readonly id: Group; readonly path: string }
+
+export type Plan = {
+  readonly remove: readonly Candidate[]
+  readonly kept: readonly KiloMigrationRpc.Kept[]
+  /** Another program had the store open, so nothing can go now; a later server start checks again. */
+  readonly waiting: boolean
+}
+
+type Reason = KiloMigrationRpc.KeptReason
+
+/** An original of a group: the bytes Kilo v2 holds for it, or undefined when it isn't a moved session's file. */
+type Original = { readonly id: Group; readonly path: string; readonly v2?: () => Promise<Uint8Array | undefined> }
+
+/** What may be removed now, and what stays with its reason. */
+export async function plan(input: Input): Promise<Plan> {
+  const verdict = await verify(input)
+  const originals = await list(input, verdict.moved ?? [])
+  const kept: { id: string; reason: Reason }[] = []
+  const remove: Candidate[] = []
+  const manifest = input.backup ? MigrationBackup.manifest(input.backup.path) : undefined
+  const backed = new Map((manifest?.files ?? []).map((file) => [file.from, file]))
+  for (const original of originals) {
+    const reason = verdict.reason ?? (await check(original, backed, input.backup?.path ?? ""))
+    if (reason) kept.push({ id: original.id, reason })
+    else remove.push({ id: original.id, path: original.path })
+  }
+  return {
+    remove,
+    kept: [...items(input), ...count(kept)],
+    waiting: verdict.waiting === true,
+  }
+}
+
+/** The files of the groups, wherever they exist, refusing anything outside their folders. */
+export function roots(paths: MigrationBackup.Paths) {
+  const sandbox = MigrationSandbox.v1Roots(paths)
+  return [
+    ...MigrationOrganizations.storageFolders(paths.data),
+    ...["kilo-sandbox-policy", "kilo-sandbox-preference"].flatMap((name) => [
+      path.join(sandbox.active, name),
+      path.join(sandbox.unused, name),
+    ]),
+  ]
+}
+
+/** Whether `file` is inside one of the groups' folders. */
+export function inside(paths: MigrationBackup.Paths, file: string) {
+  return roots(paths).some((root) => {
+    const relative = path.relative(root, file)
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative)
+  })
+}
+
+type Verdict = { readonly reason?: Reason; readonly waiting?: boolean; readonly moved?: readonly string[] }
+
+/** Whether the move is verified; when it is, the moved sessions. */
+async function verify(input: Input): Promise<Verdict> {
+  if (!input.choices.backup) return { reason: "no_backup" }
+  if (input.backup?.state !== "passed" || !MigrationBackup.manifest(input.backup.path)) return { reason: "not_verified" }
+  if (input.report.items.some((item) => item.result === "failed")) return { reason: "not_verified" }
+  if (input.report.sessions.skipped.length > 0) return { reason: "not_verified" }
+  if (input.store !== KiloDatabase.v1Store(input.paths.data)) return { reason: "not_verified" }
+  const store = await MigrationInventory.scan(input.store)
+  const moved = [...MigrationInventory.chosen(store.sessions, input.choices.sessions)]
+  if (!converted(input.store, moved)) return { reason: "not_verified" }
+  const holders = await MigrationHolders.find(MigrationBackup.storeFiles(input.store))
+  if (holders.length > 0) return { reason: "not_verified", waiting: true }
+  return { moved }
+}
+
+/** Whether every one of `sessions` is in the store's `session_v2` table. */
+function converted(store: string, sessions: readonly string[]) {
+  const db = openReadonly(store).db
+  try {
+    db.run("PRAGMA busy_timeout = 5000")
+    const found = new Set(
+      db
+        .query<{ id: string }, []>("SELECT id FROM session_v2")
+        .all()
+        .map((row) => row.id),
+    )
+    return sessions.every((id) => found.has(id))
+  } finally {
+    db.close()
+  }
+}
+
+/** Why `original` must stay, or undefined when Kilo v2 and the backup both hold its exact bytes. */
+async function check(original: Original, backed: ReadonlyMap<string, MigrationBackup.Manifest["files"][number]>, backup: string) {
+  if (!original.v2) return "later_version" as const
+  if (!(await lstat(original.path).catch(() => undefined))?.isFile()) return "later_version" as const
+  const bytes = await readFile(original.path).catch(() => undefined)
+  if (!bytes) return "later_version" as const
+  const copy = await original.v2()
+  if (!copy || !Buffer.from(copy).equals(bytes)) return "differs_from_v2" as const
+  const entry = backed.get(original.path)
+  if (!entry || entry.sha256 !== hash(bytes)) return "not_in_backup" as const
+  const saved = await MigrationBackup.sha256(path.join(backup, entry.path)).catch(() => undefined)
+  if (saved !== entry.sha256) return "not_in_backup" as const
+  return undefined
+}
+
+/** Every original of the groups. A file of a session that wasn't moved, or of an unknown kind, has no `v2`. */
+async function list(input: Input, moved: readonly string[]): Promise<Original[]> {
+  return [...(await organizationFiles(input, moved)), ...(await sandboxFiles(input, moved))]
+}
+
+async function organizationFiles(input: Input, moved: readonly string[]): Promise<Original[]> {
+  const ids = new Map(moved.map((id) => [`${hash(id)}.json`, id]))
+  const records = moved.length
+    ? await MigrationOrganizations.records({ data: input.paths.data, store: input.store, sessions: moved })
+    : new Map<string, MigrationOrganizations.SessionRecord>()
+  const fields = { visibility: "visibility", ingestOwner: "ingestOwner" } as const
+  const found = await Promise.all(
+    (Object.keys(fields) as (keyof typeof fields)[]).map(async (field) => {
+      const folder = MigrationOrganizations.folder(input.paths.data, field)
+      return (await walk(folder)).map((file): Original => {
+        const id = ids.get(path.basename(file))
+        const text = id ? records.get(id)?.[fields[field]] : undefined
+        return {
+          id: "session-organizations",
+          path: file,
+          ...(id && path.dirname(file) === folder ? { v2: async () => (text === undefined ? undefined : Buffer.from(text, "utf8")) } : {}),
+        }
+      })
+    }),
+  )
+  return found.flat()
+}
+
+async function sandboxFiles(input: Input, moved: readonly string[]): Promise<Original[]> {
+  const v1 = MigrationSandbox.v1Roots(input.paths)
+  const v2 = MigrationSandbox.v2Root(input.paths)
+  const policies = new Set(moved.map(hash))
+  const setting = /^[0-9a-f]{64}\.json$/
+  const read = (file: string) => async () => readFile(file).catch(() => undefined)
+  const active = [
+    ...(await walk(path.join(v1.active, "kilo-sandbox-preference"))).map((file): Original => {
+      const name = path.basename(file)
+      const direct = path.dirname(file) === path.join(v1.active, "kilo-sandbox-preference") && setting.test(name)
+      return { id: "sandbox-settings", path: file, ...(direct ? { v2: read(path.join(v2, "preference", name)) } : {}) }
+    }),
+    ...(await walk(path.join(v1.active, "kilo-sandbox-policy"))).map((file): Original => {
+      const relative = path.relative(path.join(v1.active, "kilo-sandbox-policy"), file).split(path.sep)
+      const own = relative.length === 2 && policies.has(relative[0]!) && setting.test(relative[1]!)
+      return { id: "sandbox-settings", path: file, ...(own ? { v2: read(path.join(v2, "policy", ...relative)) } : {}) }
+    }),
+  ]
+  const unused = await Promise.all(
+    ["kilo-sandbox-policy", "kilo-sandbox-preference"].map((name) => walk(path.join(v1.unused, name))),
+  )
+  return [...active, ...unused.flat().map((file): Original => ({ id: "sandbox-settings", path: file }))]
+}
+
+/** The regular files under `folder`, without following symbolic links; none when `folder` is a link or missing. */
+async function walk(folder: string): Promise<string[]> {
+  const stat = await lstat(folder).catch(() => undefined)
+  if (!stat?.isDirectory()) return []
+  const entries: Dirent[] = await readdir(folder, { withFileTypes: true, recursive: true }).catch(() => [])
+  return entries.filter((entry) => !entry.isDirectory()).map((entry) => path.join(entry.parentPath, entry.name))
+}
+
+/** The other items the report lists, with why each stays, and the v1 session tables. */
+function items(input: Input): KiloMigrationRpc.Kept[] {
+  const used = new Set(["logins", "tui-config", "memory"])
+  const legacy = MigrationItems.legacyState(input.paths.data)
+  const prompts: Record<string, string> = { "prompt-history": "prompt-history.jsonl", "prompt-stash": "prompt-stash.jsonl" }
+  const rest = input.report.items
+    .filter((item) => !(groups as readonly string[]).includes(item.id))
+    .map((item): KiloMigrationRpc.Kept => {
+      const prompt = prompts[item.id]
+      if (prompt) return { id: item.id, reason: existsSync(path.join(legacy, prompt)) ? "later_version" : "used_by_v2" }
+      if (used.has(item.id) || item.handling === "carry") return { id: item.id, reason: "used_by_v2" }
+      return { id: item.id, reason: "later_version" }
+    })
+  return [{ id: "sessions", reason: "later_version" }, ...rest]
+}
+
+/** One entry per item and reason, with the number of files. */
+function count(kept: readonly { id: string; reason: Reason }[]): KiloMigrationRpc.Kept[] {
+  const counts = new Map<string, KiloMigrationRpc.Kept>()
+  for (const entry of kept) {
+    const key = `${entry.id}:${entry.reason}`
+    const current = counts.get(key)
+    counts.set(key, { id: entry.id, reason: entry.reason, count: (current?.count ?? 0) + 1 })
+  }
+  return [...counts.values()]
+}
+
+function hash(value: string | Uint8Array) {
+  return createHash("sha256").update(value).digest("hex")
+}

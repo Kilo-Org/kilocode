@@ -182,6 +182,36 @@ export const LeftWorktree = Schema.Struct({
 }).annotate({ identifier: "KiloMigration.LeftWorktree" })
 export type LeftWorktree = typeof LeftWorktree.Type
 
+/**
+ * Why the cleanup left a Kilo v1 item, or some of its files, where it is:
+ * - `used_by_v2`: Kilo v2 reads it, or shares it.
+ * - `later_version`: no v2 code reads it, but removing it needs more care; a later version may remove it.
+ * - `no_backup`: the user made no backup, so the cleanup removes nothing.
+ * - `not_verified`: the move couldn't be verified as successful (an item failed, a session was skipped or is missing,
+ *   the move ran on another store, or another program had the store open).
+ * - `not_in_backup`: the backup doesn't hold this file with the same content.
+ * - `differs_from_v2`: Kilo v2's copy of this file is missing or different.
+ * - `remove_failed`: removing the file failed.
+ */
+export const KeptReason = Schema.Literals([
+  "used_by_v2",
+  "later_version",
+  "no_backup",
+  "not_verified",
+  "not_in_backup",
+  "differs_from_v2",
+  "remove_failed",
+]).annotate({ identifier: "KiloMigration.KeptReason" })
+export type KeptReason = typeof KeptReason.Type
+
+/** A Kilo v1 item, or some of its files (`count`), that the cleanup left in place, and why. */
+export const Kept = Schema.Struct({
+  id: ItemID,
+  reason: KeptReason,
+  count: optional(Count),
+}).annotate({ identifier: "KiloMigration.Kept" })
+export type Kept = typeof Kept.Type
+
 /** The final report: what moved, what was skipped and why, the backup, and what cleanup removed. */
 export const Report = Schema.Struct({
   state: Schema.Literals(["done", "failed"]),
@@ -198,6 +228,8 @@ export const Report = Schema.Struct({
   backup: optional(Backup),
   /** Paths of v1-only files the cleanup removed. */
   removed: Schema.Array(Schema.String),
+  /** What the cleanup left in place, and why. Missing when the cleanup hasn't looked yet. */
+  kept: optional(Schema.Array(Kept)),
 }).annotate({ identifier: "KiloMigration.Report" })
 export type Report = typeof Report.Type
 

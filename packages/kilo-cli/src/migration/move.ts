@@ -249,7 +249,27 @@ export function make(ctx: Context) {
       backup: migration.backup,
       removed: [],
     }
-    await record((current) => ({ ...current, state: "done", progress: undefined, error: undefined, report }))
+    const kept = await cleanupCheck(migration, report)
+    await record((current) => ({
+      ...current,
+      state: "done",
+      progress: undefined,
+      error: undefined,
+      report: { ...report, ...(kept ? { kept } : {}) },
+    }))
+  }
+
+  /** What the cleanup would leave in place, and why; undefined when the check itself failed. */
+  async function cleanupCheck(migration: Migration, report: KiloMigrationRpc.Report) {
+    const { MigrationCleanup } = await import("./cleanup")
+    const plan = await MigrationCleanup.plan({
+      paths: ctx.paths,
+      store: ctx.store,
+      choices: migration.choices ?? { sessions: { kind: "none" }, backup: false },
+      backup: migration.backup,
+      report,
+    }).catch(() => undefined)
+    return plan?.kept
   }
 
   /** The Agent Manager worktrees with sessions that weren't moved: outside the chosen window, none chosen, or skipped. */

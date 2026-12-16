@@ -72,6 +72,27 @@ export async function copy(input: Input): Promise<MigrationExtras.Result | undef
       ingestOwner: await read(input.data, folders.ingestOwner, id),
     })),
   )
+  return withStore(input, write(texts, files.flat(), moved))
+}
+
+/** The records of `sessions` that v2's store holds, by session id. */
+export async function records(input: Input): Promise<Map<string, SessionRecord>> {
+  return withStore(
+    input,
+    Effect.gen(function* () {
+      const store = storage(yield* KV.Service, pluginID)
+      const found = new Map<string, SessionRecord>()
+      for (const id of input.sessions) {
+        const record = yield* store.get(id)
+        if (record !== undefined) found.set(id, record as SessionRecord)
+      }
+      return found
+    }),
+  )
+}
+
+/** Runs `effect` on its own connection to the store. */
+function withStore<A>(input: Input, effect: Effect.Effect<A, unknown, Database.Service | KV.Service>) {
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -81,10 +102,20 @@ export async function copy(input: Input): Promise<MigrationExtras.Result | undef
             Global.node.replace(Global.layerWith({ data: input.data })),
           ]),
         )
-        return yield* write(texts, files.flat(), moved).pipe(Effect.provide(context))
+        return yield* effect.pipe(Effect.provide(context))
       }),
     ).pipe(Effect.provideService(References.MinimumLogLevel, "Warn")),
   )
+}
+
+/** The folder of Kilo v1's per-session storage files of one kind. */
+export function folder(data: string, kind: keyof typeof folders) {
+  return path.join(data, "storage", folders[kind])
+}
+
+/** v1's per-session storage folders under the data folder. */
+export function storageFolders(data: string) {
+  return Object.values(folders).map((folder) => path.join(data, "storage", folder))
 }
 
 function write(
