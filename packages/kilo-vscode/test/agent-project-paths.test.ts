@@ -81,18 +81,17 @@ describe("project-paths", () => {
     }
   })
 
-  it("indexes tracked paths under folded keys and keeps the first match", async () => {
-    // The presence scan looks a worktree up in the index instead of canonicalizing every tracked key
-    // per worktree. Folding must match samePath, and duplicate folded keys keep the old first-wins
-    // iteration order.
+  it("indexes tracked paths with the host's case rules and keeps the first match", async () => {
+    // Resolving a path on Windows already folds drive-letter paths before the index is built.
     const tracked = new Map<string, string>([
       ["/repo/Feature", "first"],
       ["/repo/feature", "second"],
     ])
-    const index = await trackedPathIndex(tracked, "darwin")
-    expect(index.size).toBe(1)
-    expect(index.get(pathKey("/repo/FEATURE", "darwin"))).toBe("first")
-    expect((await trackedPathIndex(tracked, "linux")).size).toBe(2)
+    const index = await trackedPathIndex(tracked)
+    const folded = process.platform === "win32" || process.platform === "darwin"
+    expect(index.size).toBe(folded ? 1 : 2)
+    expect(index.get(pathKey("/repo/Feature"))).toBe("first")
+    expect(index.get(pathKey("/repo/feature"))).toBe(folded ? "first" : "second")
   })
 
   it("resolveProjectRoot maps a linked worktree to the primary checkout", async () => {
