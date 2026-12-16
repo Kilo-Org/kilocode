@@ -85,8 +85,27 @@ export interface ManagedSession {
  * It stays listed under its parent with the branch and pull request it had, and is filed as a session again when it
  * gets a worktree back.
  */
-export interface FreedChild extends Pick<Worktree, "branch" | "label" | "prNumber" | "prUrl" | "prState"> {
+export interface FreedChild extends Pick<Worktree, "branch" | "label" | "prNumber" | "prUrl" | "prState" | "addedByUser"> {
+  /** Older releases recorded only the worker branch. */
+  parentBranch?: string
+  remote?: string
   parentSessionId: string
   createdAt: string
   freedAt: string
+}
+
+export function freedChild(wt: Worktree, parentSessionId: string, createdAt: string, freedAt: string): FreedChild {
+  return {
+    parentSessionId,
+    createdAt,
+    freedAt,
+    branch: wt.branch,
+    addedByUser: wt.addedByUser,
+    parentBranch: wt.parentBranch,
+    remote: wt.remote,
+    label: wt.label,
+    prNumber: wt.prNumber,
+    prUrl: wt.prUrl,
+    prState: wt.prState,
+  }
 }

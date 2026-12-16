@@ -2,6 +2,7 @@
 import { Index, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component } from "solid-js"
 import { DragDropProvider, DragDropSensors, DragOverlay, createDraggable } from "@thisbeyond/solid-dnd"
 import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
+import { ContextMenu } from "@kilocode/kilo-ui/context-menu"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { useBridge } from "../v2/vscode"
 import type { RunStatus, WorktreeGitStats, WorktreeState } from "../../src/types/messages/agent-manager"
@@ -15,7 +16,7 @@ import {
   type PromptMentionDrop,
 } from "../../src/utils/prompt-mention-drop"
 import { label, running } from "../v2/activity"
-import { actionable, WorktreeRow, type WorktreeCommands, type WorktreeHealth } from "../WorktreeItem"
+import { actionable, RestartWorkerItem, WorktreeRow, type WorktreeCommands, type WorktreeHealth } from "../WorktreeItem"
 import type { WorktreeDelete } from "../worktree-delete"
 import type { WorktreeRename } from "../worktree-rename"
 import { PRBadge } from "./PRBadge"
@@ -186,10 +187,36 @@ export const ChildRows: Component<RowActions & {
     endPromptMentionDrop(source.drop)
     setDragging(undefined)
   }
+  const vscode = useBridge()
+  const restart = (sessionId: string) =>
+    vscode.postMessage({ type: "agentManager.restartWorker", sessionId, projectId: props.project })
   // Index can replace a live row with a freed one. Keep the checkout bound until the old actions are disposed.
   const row = (item: () => SidebarChild) => (
-    <Show keyed when={item().worktree} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
-      {(worktree) => <LiveChild {...props} item={item()} drag={drag} worktree={worktree} />}
+    <Show
+      keyed
+      when={item().worktree}
+      fallback={
+        <Show
+          keyed
+          when={item().freedBranch && !running(item().activity) && item().activity !== "waiting" && item().sessionId}
+          fallback={<CompactChild {...props} item={item()} drag={drag} />}
+        >
+          {(id) => (
+            <ContextMenu>
+              <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
+                <CompactChild {...props} item={item()} drag={drag} />
+              </ContextMenu.Trigger>
+              <ContextMenu.Portal>
+                <ContextMenu.Content class="am-ctx-menu">
+                  <RestartWorkerItem onSelect={() => restart(id)} />
+                </ContextMenu.Content>
+              </ContextMenu.Portal>
+            </ContextMenu>
+          )}
+        </Show>
+      }
+    >
+      {(worktree) => <LiveChild {...props} item={item()} drag={drag} worktree={worktree} restart={restart} />}
     </Show>
   )
   return (
@@ -238,7 +265,7 @@ export const ChildRows: Component<RowActions & {
 }
 
 /** Only children with their own checkout have worktree actions. */
-const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }> = (props) => {
+const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState; restart: (id: string) => void }> = (props) => {
   const id = () => props.worktree.id
   const worker = {
     drag: (el: HTMLDivElement) => props.drag(el, () => props.item),
@@ -275,6 +302,9 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }
       health={props.item.health}
       stale={!!props.item.stale || actionable(props.item.health)}
       blocked={props.blocked(id()) || props.item.activity === "waiting"}
+      onRestart={
+        props.item.pr?.state === "merged" && props.item.sessionId ? () => props.restart(props.item.sessionId!) : undefined
+      }
       pinned={props.worktree.pinned}
       pendingDelete={props.deletion.isPending(props.project, id())}
       onCancelDelete={props.deletion.cancel}

@@ -561,6 +561,7 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} flettet",
   "agentManager.coordination.needsYou": "Trenger deg",
   "agentManager.coordination.freed": "Worktree frigitt. Klikk for å lese samtalen.",
+  "agentManager.coordination.continueInNewWorktree": "Fortsett økten i et nytt Worktree",
   "agentManager.coordination.prs": "Pull requests fra agentene",
   "agentManager.coordination.noPR": "Ingen pull request ennå",
 }

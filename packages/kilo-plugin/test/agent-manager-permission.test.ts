@@ -19,7 +19,7 @@ import { location } from "../../core/test/fixture/location"
 import { testEffect } from "../../core/test/lib/effect"
 import { harden, installPermission } from "../src/agent-manager/permission"
 
-const SIDE_EFFECTS = ["prompt", "stop", "move", "answer", "release", "reopen"]
+const SIDE_EFFECTS = ["prompt", "stop", "move", "answer", "release", "reopen", "restart"]
 const broad: Permission.Ruleset = [{ action: "agent_manager", resource: "*", effect: "allow" }]
 
 describe("Agent Manager side-effect permissions", () => {
