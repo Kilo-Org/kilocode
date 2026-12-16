@@ -222,8 +222,8 @@ test("a new window inherits the last confirmed window organization without chang
   const fresh = account.window({ window: true })
   expect(organizationOf(await fresh.read())).toBe(org)
   expect(await fresh.windowSelection(grant)).toEqual({ org, policy: { ...grant, org } })
-  // An already-open window stays on Personal; an explicit workspace choice still overrides the default.
-  expect(organizationOf(await existing.read())).toBeNull()
+  // An already-open window stays on Personal even after a forced reload; an explicit workspace choice overrides too.
+  expect(organizationOf(await existing.read(false, true))).toBeNull()
   const personalOverride = account.window({ window: true, org: null })
   expect(organizationOf(await personalOverride.read())).toBeNull()
 
@@ -231,8 +231,8 @@ test("a new window inherits the last confirmed window organization without chang
   expect(await switcher.organization(null, noBrowser, AbortSignal.timeout(5_000))).toBe(true)
   const afterPersonal = account.window({ window: true })
   expect(organizationOf(await afterPersonal.read())).toBeNull()
-  // The earlier fresh window stays pinned on the organization it started with.
-  expect(organizationOf(await fresh.read())).toBe(org)
+  // The earlier fresh window stays pinned on the organization it started with across a forced reload.
+  expect(organizationOf(await fresh.read(false, true))).toBe(org)
 })
 
 test("explicit global Personal selection clears the window default and transient startup failures fail closed", async () => {
@@ -248,10 +248,10 @@ test("explicit global Personal selection clears the window default and transient
   await rejects(transient.selectedOrganization(), { reason: "unavailable" })
   expect(await transient.selectedOrganization()).toBe(org)
 
-  // A refused workspace override falls back cleanly to the stored selection without re-adopting window_default.
+  // A refused workspace override falls back cleanly to the stored selection without re-adopting window_default on reload.
   const refusedOverride = account.window({ window: true, org: randomUUID() })
   expect(organizationOf(await refusedOverride.read())).toBeNull()
-  expect(organizationOf(await refusedOverride.read())).toBeNull()
+  expect(organizationOf(await refusedOverride.read(false, true))).toBeNull()
 
   // An explicit global Personal selection (even when shared policy is already Personal) clears the window default.
   const cli = account.window({ window: false })
@@ -296,6 +296,50 @@ test("window defaults in SQLite are subject-bound and cleared atomically on acti
       },
       fileCredentials(dir),
     )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a fresh window that signs in via start() resolves windowSelection() immediately without failing closed", async () => {
+  const org = randomUUID()
+  const root = await mkdtemp(join(tmpdir(), "kilo-window-signin-"))
+  const dir = join(root, "store")
+  try {
+    const oauth: AccountClient = {
+      ...client(env, async () => {
+        throw new Error("Unexpected issuer request")
+      }),
+      async acquire(_flow, _key, display) {
+        display({ kind: "device", url: "https://issuer.invalid/device", code: "ABCD-1234", expiresAt: Date.now() + 60_000 })
+        return grant
+      },
+      async status() {
+        return true
+      },
+      async profile() {
+        return { profile: { email: "window@example.invalid", name: null }, expiresAt: Date.now() + 60_000 }
+      },
+      async organizations() {
+        return {
+          state: {
+            status: "available",
+            hasPersonalAccount: true,
+            organizations: [{ id: org, managed: false }],
+            lockedOrganizationId: null,
+          },
+          profile: { email: "window@example.invalid", organizations: [{ id: org, name: "Team", role: "member" }] },
+          account: sub,
+          expiresAt: Date.now() + 60_000,
+        }
+      },
+    }
+    const run: LocalAccount = (use) => withAccountStore(dir, env, (store) => use(store, oauth), fileCredentials(dir))
+    const fresh = managedAccount(run, () => accountStoreVersion(dir, env), Date.now, 600_000, { window: true })
+    const challenge = await fresh.start("device")
+    await fresh.complete(challenge.attemptID)
+    expect(await fresh.windowSelection(grant)).toBeUndefined()
+    expect(await fresh.selectedOrganization()).toBeUndefined()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

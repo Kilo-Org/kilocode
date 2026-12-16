@@ -3,4 +3,4 @@
 "kilo-code": patch
 ---
 
-Persist the account's last selected window organization in the managed account store so new VS Code windows inherit it while preserving per-workspace selections, and prevent organization switches right after device sign-in from failing while login cleanup finishes.
+New VS Code windows now open the organization you last selected while each workspace keeps its own selection, and switching organizations right after sign-in no longer fails while sign-in is finishing.

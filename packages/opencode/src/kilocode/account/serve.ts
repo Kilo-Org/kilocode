@@ -389,6 +389,7 @@ export function managedAccount(
           const organization = policy?.org
           const projection = project(profile, projectedVersion(version, organization), organization)
           // A window preference is resolved by the next read, so this sign-in never serves the stored selection instead.
+          if (scope.window && !preference) startupDefault = { sub: grant.sub, sid: grant.sid }
           cached = preference ? undefined : { lease: { version, grant, oauth, organization, policy }, projection, expiresAt }
           published = preference ? undefined : { version, organization }
           state = {
