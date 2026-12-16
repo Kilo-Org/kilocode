@@ -6456,6 +6456,34 @@ body.vscode-high-contrast-light {
   font-variant-numeric: tabular-nums;
 }
 
+.am-scratchpad-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border-weak-base);
+  font-size: var(--kilo-font-size-12);
+}
+
+.am-scratchpad-source > span:first-child {
+  color: var(--text-weak);
+  flex-shrink: 0;
+}
+
+.am-scratchpad-source > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-scratchpad-source [data-component="select"] {
+  min-width: 0;
+}
+
+.am-scratchpad-source [data-slot="select-select-trigger"] {
+  max-width: 100%;
+}
+
 .am-scratchpad {
   display: flex;
   flex-direction: column;

@@ -977,9 +977,7 @@ const AgentManagerContent: Component = () => {
     selectWorktreeAction(selectionDeps, worktreeId, sessionsForWorktree(worktreeId), ids)
     main.focus()
   }
-  // The session the chat shows. A worktree reads from the store of its own directory, so it never shows a session
-  // that runs elsewhere: setup progress or a stale host entry can select a worktree while the current session belongs
-  // to Local or another worktree, and that session would render without ever receiving its events.
+  // A stale filing can select a chat outside this worktree, whose directory store won't receive its events.
   const shownSession = createMemo(() => {
     const id = sessions.currentSessionID()
     if (!id || isPending(id)) return undefined
@@ -988,6 +986,8 @@ const AgentManagerContent: Component = () => {
   const documentInspector = createAgentDocuments({
     selection,
     session: shownSession,
+    target: visibleTabId,
+    owner: ownerOf,
     sessions,
     store: registry.active,
     project: currentProjectId,
