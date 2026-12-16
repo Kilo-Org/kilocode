@@ -79,7 +79,7 @@ function identity(origin: string, account: string) {
 const issue = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
-  binding: Managed.WorkPin | null | undefined,
+  binding: Managed.SessionPin | null | undefined,
   rev: string | undefined,
   expected?: string,
   bearer?: string,
@@ -95,7 +95,7 @@ const issue = Effect.fnUntraced(function* (
   const select = (state: typeof active) => {
     if (!state || state.status === "unavailable") return undefined
     if (binding !== undefined && !Managed.matches(binding, state.binding)) return undefined
-    if (binding === null && state.status !== "personal") return undefined
+    if (binding !== undefined && !Managed.isWorkPin(binding) && state.status !== "personal") return undefined
     if (bearer !== undefined && !state.matchesBearer?.(bearer)) return undefined
     const data = Managed.attribution(state)
     if (!data && (state.status !== "personal" || localAccountVersion() !== null)) return undefined
@@ -138,7 +138,7 @@ export const turn = Effect.fnUntraced(function* (
   auth: Auth.Interface,
   config: Config.Interface,
   id: SessionID,
-  binding: Managed.WorkPin | null,
+  binding: Managed.SessionPin | null,
   rev: string | undefined,
 ) {
   const location = yield* route

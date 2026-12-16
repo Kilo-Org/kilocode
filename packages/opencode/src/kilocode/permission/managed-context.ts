@@ -46,7 +46,9 @@ type Personal = {
 }
 export type WorkBinding = { origin: string; account: string; organization: string | null; locked: boolean }
 export type WorkPin = Omit<WorkBinding, "locked">
-export const Current = Context.Reference<WorkPin | null | undefined>("@kilo/CurrentWorkBinding", {
+export type SessionBinding = WorkBinding | { readonly anonymous: false }
+export type SessionPin = WorkPin | { readonly anonymous: false }
+export const Current = Context.Reference<SessionPin | null | undefined>("@kilo/CurrentWorkBinding", {
   defaultValue: () => undefined,
 })
 type Snapshot = {
@@ -684,13 +686,18 @@ export function activeBinding(state: PolicyState): WorkBinding | undefined {
     : undefined
 }
 
-export function matches(expected: WorkPin | null, current?: WorkPin) {
-  return expected === null
-    ? current === undefined
-    : !!current &&
-        expected.origin === current.origin &&
-        expected.account === current.account &&
-        expected.organization === current.organization
+export function isWorkPin(pin: SessionPin | null | undefined): pin is WorkPin {
+  return pin != null && "origin" in pin
+}
+
+export function matches(expected: SessionPin | null, current?: WorkPin) {
+  if (!isWorkPin(expected)) return current === undefined
+  return (
+    !!current &&
+    expected.origin === current.origin &&
+    expected.account === current.account &&
+    expected.organization === current.organization
+  )
 }
 
 export const catalog = Effect.fn("ManagedPermission.catalog")(function* () {

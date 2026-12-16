@@ -15,7 +15,14 @@ import {
   resolveKiloOpenRouterBaseUrl,
 } from "@kilocode/kilo-gateway"
 import { resolveKiloApiOrigin } from "@/kilocode/cloud/origin"
-import { activeBinding, Current, matches, resolve, type PolicyState, type WorkPin } from "@/kilocode/permission/managed-context"
+import {
+  activeBinding,
+  Current,
+  matches,
+  resolve,
+  type PolicyState,
+  type SessionPin,
+} from "@/kilocode/permission/managed-context"
 import type { WorkDenied } from "@/kilocode/permission/account-context-wire"
 import { loopbackGateway } from "./catalog"
 import { vertexOptions } from "./cloud-auth"
@@ -222,7 +229,7 @@ export type Check = (input: {
   headers?: unknown
   options?: unknown
   scope?: string
-  binding?: WorkPin | null
+  binding?: SessionPin | null
   verify?: (policy: Policy) => Effect.Effect<boolean>
 }) => Effect.Effect<string, ManagedInferenceError>
 
@@ -248,6 +255,15 @@ export const check = (auth: Auth.Interface, cfg: Config.Interface): Check =>
     const path = transport?.pathOrganization?.toLowerCase()
     const member = !!transport?.bearer && state.matchesBearer?.(transport.bearer)
     if (state.status === "personal") {
+      if (transport?.trusted && transport.bearer === "anonymous" && binding != null && "anonymous" in binding) {
+        return yield* Effect.fail(
+          new ManagedInferenceError("scope", {
+            reason: "session_scope_unknown",
+            message:
+              "The billing scope of this session could not be verified. Start a new session to use Kilo anonymously.",
+          }),
+        )
+      }
       if (
         (transport?.trusted &&
           (org ||

@@ -440,12 +440,27 @@ it.instance(
       const legacyHistoryErr = yield* billing.check(legacyHistoryOrg).pipe(Effect.flip)
       expect(legacyHistoryErr.reason).toBe("session_scope_changed")
 
-      // Pre-upgrade null-pinned session with no org history and undefined visibility stays usable (no stranding).
-      const legacyNoVis = SessionID.make("ses_legacy_null_pin_no_vis")
+      // Pre-upgrade null-pinned session with cleared/missing visibility stays admitted for signed-in/BYOK work
+      // without stranding, but returns { anonymous: false } so anonymous Kilo Gateway refuses retained history.
+      const legacyMixed = SessionID.make("ses_legacy_null_pin_mixed_no_vis")
       yield* db.run(
-        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyNoVis}', '{"fresh":true}', '{"binding":null}')`,
+        `INSERT INTO kilo_session_billing (id, history, pin) VALUES ('${legacyMixed}', '{"fresh":true}', '{"binding":null}')`,
       )
-      expect(yield* billing.check(legacyNoVis)).toBeNull()
+      const legacyMixedBinding = yield* billing.check(legacyMixed)
+      expect(legacyMixedBinding).toEqual({ anonymous: false })
+      const legacyMixedLang = yield* Provider.use
+        .getLanguage(free)
+        .pipe(Effect.provideService(ManagedContext.Current, legacyMixedBinding))
+      const legacyMixedErr = yield* Effect.promise(() =>
+        Promise.resolve(
+          legacyMixedLang.doGenerate({
+            prompt: [{ role: "user", content: [{ type: "text", text: "retained legacy mixed history" }] }],
+          }),
+        ).catch((err: unknown) => err),
+      )
+      expect(legacyMixedErr).toBeInstanceOf(Error)
+      expect(legacyMixedErr instanceof Error ? legacyMixedErr.message : "").toContain("billing scope")
+      expect(chatCalls).toBe(0)
 
       // Transient local store failure on an org-visible session returns retryable execution_unavailable.
       const admitSpy = spyOn(ManagedContext, "admit")
@@ -473,7 +488,7 @@ it.instance(
           account: "acct-1",
           current: () => true,
         })
-        let promotedBinding: ManagedContext.WorkBinding | null = null
+        let promotedBinding: ManagedContext.SessionBinding | null = null
         try {
           // Pre-upgrade null-pinned org session is accepted under its matching org and returns its durable org binding.
           admitSpy.mockReturnValueOnce(Effect.succeed(orgState))

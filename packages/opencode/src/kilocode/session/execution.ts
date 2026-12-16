@@ -1,7 +1,7 @@
 import type { Auth } from "@/auth"
 import type { Config } from "@/config/config"
 import { AccountContextError } from "@/kilocode/permission/account-context-wire"
-import { activeBinding, admit, matches, type WorkPin } from "@/kilocode/permission/managed-context"
+import { activeBinding, admit, matches, type SessionBinding, type WorkPin } from "@/kilocode/permission/managed-context"
 import * as Visibility from "@/kilocode/session/visibility"
 import type { SessionID } from "@/session/schema"
 import type { Storage } from "@/storage/storage"
@@ -10,7 +10,7 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { Effect } from "effect"
 
-type Pin = { binding: WorkPin | null }
+type Pin = { binding: WorkPin | null; verified?: true }
 type History = { fresh: true } | { organization?: string | null }
 
 const Table = sqliteTable("kilo_session_billing", {
@@ -74,7 +74,7 @@ export const assertUnbound = Effect.fn("SessionBilling.assertUnbound")(function*
   const prior = saved?.history ?? { organization: yield* Visibility.organization(storage, root) }
   if (!("fresh" in prior) && prior.organization !== undefined) yield* changed()
   if (reserve) {
-    const pin: Pin = { binding: null }
+    const pin: Pin = { binding: null, verified: true }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })
@@ -112,7 +112,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     yield* insert({ id, source: parent?.source ?? source })
   }, Effect.orDie)
 
-  const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID) {
+  const check = Effect.fn("SessionBilling.admit")(function* (id: SessionID): Effect.fn.Return<SessionBinding | null, AccountContextError> {
     const state = yield* admit(auth, cfg)
     const org = state.status === "active" || state.status === "disabled" ? state.organization : null
     const active = activeBinding(state) ?? null
@@ -129,6 +129,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     // Transient local account-store failure: fail retryably for org-scoped sessions, never claim scope changed or write a pin.
     if (state.status === "unavailable") {
       if (saved?.pin?.binding || visible != null || priorOrg != null) return yield* unavailable()
+      if (saved?.pin && !saved.pin.verified && visible === undefined) return { anonymous: false }
       return null
     }
     if (visible != null && visible !== org) return yield* changed()
@@ -139,7 +140,7 @@ export const make = Effect.fn("SessionBilling.make")(function* (
       if (saved.pin.binding === null && binding !== null) {
         yield* db
           .update(Table)
-          .set({ pin: { binding } })
+          .set({ pin: { binding, verified: true } })
           .where(and(eq(Table.id, root), sql`json_extract(${Table.pin}, '$.binding') IS NULL`))
           .run()
           .pipe(Effect.mapError(unavailable))
@@ -149,12 +150,15 @@ export const make = Effect.fn("SessionBilling.make")(function* (
         return active
       }
       if (!matches(saved.pin.binding, binding ?? undefined)) return yield* changed()
+      // Legacy pre-upgrade null pins with cleared/missing visibility stay usable for signed-in and BYOK work,
+      // but lack positive Personal provenance to send retained history over the anonymous Kilo Gateway.
+      if (saved.pin.binding === null && !saved.pin.verified && visible === undefined) return { anonymous: false }
       return active
     }
     const prior = saved?.history ?? (yield* history(root))
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
 
-    const pin: Pin = { binding }
+    const pin: Pin = { binding, verified: true }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })
