@@ -6,6 +6,7 @@ import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } fr
 import { sessionDrop } from "../../src/utils/prompt-mention-drop"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
+import { ownedWorker } from "../../../src/shared/worktree-ownership"
 
 export interface Families {
   /** Child worktrees by the row their parent runs in: its worktree ID, or null for the project's Local item. */
@@ -24,10 +25,7 @@ export interface Families {
 export function ownedChildren(sessions: ManagedSessionState[], worktrees: WorktreeState[]) {
   const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
   return sessions.flatMap((session) => {
-    const parentSessionId = session.parentSessionId
-    const worktree = session.worktreeId ? byId.get(session.worktreeId) : undefined
-    if (!parentSessionId || !worktree || worktree.ownerSessionId !== session.id) return []
-    return [{ session, parentSessionId, worktree }]
+    return ownedWorker(session, session.worktreeId ? byId.get(session.worktreeId) : undefined) ?? []
   })
 }
 

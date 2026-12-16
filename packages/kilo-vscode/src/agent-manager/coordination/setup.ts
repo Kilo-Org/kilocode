@@ -14,7 +14,7 @@ import { AgentUpdates, type Child } from "./updates"
 interface Source {
   readonly connection: AgentManagerConnection
   readonly contexts: ProjectContexts
-  readonly projectPollers: Pick<ProjectPollers, "get">
+  readonly projectPollers: Pick<ProjectPollers, "prs" | "refreshChild">
   readonly childWorktrees: Children
   log(...args: unknown[]): void
 }
@@ -61,8 +61,8 @@ async function hasWorkers(path: string) {
 export function createUpdates(p: Source): AgentUpdates {
   return new AgentUpdates({
     inventory: () => inventory(p.contexts),
-    prs: (projectId) => p.projectPollers.get(projectId)?.pr.snapshot() ?? new Map(),
-    refresh: async (projectId, id) => p.projectPollers.get(projectId)?.pr.poller.refreshChild(id),
+    prs: (projectId) => p.projectPollers.prs(projectId),
+    refresh: (projectId, id) => p.projectPollers.refreshChild(projectId, id),
     client: () => p.connection.client(),
     onEvent: (listener) => p.connection.onEvent(listener),
     free: (child) => p.childWorktrees.free({ sessionId: child.sessionId }),

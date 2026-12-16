@@ -43,11 +43,10 @@ Object.assign(globalThis, {
 })
 
 const { render } = await import("solid-js/web")
-const { VSCodeProvider } = await import("../../webview-ui/src/context/vscode")
+const { VSCodeProvider, useVSCode } = await import("../../webview-ui/src/context/vscode")
 const { LanguageProvider } = await import("../../webview-ui/src/context/language")
 const { SpeechToTextStatusProvider } = await import("../../webview-ui/src/components/speech-to-text/status")
 const { V2Scope } = await import("../../webview-ui/src/v2/client")
-const { createAutoApprove } = await import("../../webview-ui/src/v2/auto-approve")
 const { createSandbox } = await import("../../webview-ui/src/v2/sandbox")
 const { PromptInput } = await import("../../webview-ui/src/v2/prompt")
 
@@ -81,7 +80,7 @@ function Composer(props: {
   focusOnDraftChange?: () => boolean
   onFocusChange?: (focused: boolean) => void
 }) {
-  const autoApprove = createAutoApprove()
+  const autoApprove = useVSCode().autoApprove
   const confinement = createSandbox({ session: () => props.session })
   return (
     <PromptInput
