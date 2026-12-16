@@ -5903,7 +5903,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
               "type" in message &&
               message.type === "profileData"
             ) {
-              if (this.client === owner.client) this.postMessage(message)
+              if (this.client === owner.client) {
+                if (this.unsubscribeProfileChange) this.connectionService.notifyProfileChanged(message)
+                else this.postMessage(message)
+              }
             } else {
               this.postEnrollment(owner, message)
             }

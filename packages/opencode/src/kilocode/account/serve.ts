@@ -212,8 +212,10 @@ export function managedAccount(
 ) {
   let state: FlowState = { phase: "idle" }
   // This process's own organization choice and, once the issuer admitted it for one grant, the policy that serves it.
-  let preference = scope.org === undefined ? undefined : { org: scope.org }
+  let preference: { org: string | null; sub?: string; sid?: string } | undefined =
+    scope.org === undefined ? undefined : { org: scope.org }
   let resolved: { sub: string; sid: string; org: string | null; policy?: PolicyGrant } | undefined
+  let startupDefault: { sub: string; sid: string } | undefined
   // The store version and organization of the last verified snapshot. Unlike `cached`, an unrelated failed sign-in
   // does not clear it, so a live relay bound to that projection keeps its binding.
   let published: { version: string | null; organization?: string } | undefined
@@ -453,11 +455,12 @@ export function managedAccount(
     const signal = AbortSignal.timeout(40_000)
     const local = await coordinateStoreRead(() => {
       if (owner !== state) throw staleRead
-      return run(async (store, oauth) => ({
-        record: await store.read(signal),
-        version: store.version(),
-        oauth,
-      }))
+      return run(async (store, oauth) => {
+        const record = await store.read(signal)
+        const windowDefault =
+          scope.window && record?.phase === "active" ? store.windowOrganization?.(record.grant.sub) : undefined
+        return { record, version: store.version(), oauth, windowDefault }
+      })
     }, signal)
     if (!local.record || local.record.phase === "enrolling") {
       const settled = owner.settled?.result
@@ -485,7 +488,7 @@ export function managedAccount(
     if (legacyKiloPresent()) removeLegacyKiloAuth()
     const { profile, expiresAt } = await oauth.profile(grant, signal, check)
     check()
-    const selected = await effectiveOrganization(local.record, oauth, signal, check)
+    const selected = await effectiveOrganization(local.record, oauth, signal, check, local.windowDefault)
     check()
     return {
       lease: { version: local.version, grant, oauth, organization: selected.org, policy: selected.policy },
@@ -500,16 +503,37 @@ export function managedAccount(
    * dropped for this process; the stored selection was verified when it was published. Any other failure is
    * transient: the read fails and the preference is kept for the next one.
    */
+  function ownedPreference(sub: string, sid: string) {
+    if (!preference) return undefined
+    if (preference.sub !== undefined && (preference.sub !== sub || preference.sid !== sid)) return undefined
+    return preference
+  }
+
   async function effectiveOrganization(
     record: { grant: Grant; policy?: PolicyGrant },
     oauth: AccountClient,
     signal: AbortSignal,
     check: () => void,
+    windowDefault?: { org: string | null },
   ) {
+    const { sub, sid } = record.grant
+    // Discard any preference bound to an earlier account session (e.g. standalone CLI sign-out/sign-in).
+    if (preference && !ownedPreference(sub, sid)) {
+      preference = undefined
+      resolved = undefined
+    }
+    // A fresh window with no explicit workspace organization adopts this account's last confirmed window selection
+    // once; a window that started with an explicit workspace override also records startup as resolved for this
+    // session so a refused override falls back cleanly to the stored selection instead of looping.
+    if (scope.window && (startupDefault?.sub !== sub || startupDefault.sid !== sid)) {
+      startupDefault = { sub, sid }
+      if (!preference && windowDefault !== undefined) preference = { org: windowDefault.org, sub, sid }
+    }
+    // Bind an initial env preference to the first active session so a later replacement account cannot inherit it.
+    if (preference && preference.sub === undefined) preference = { org: preference.org, sub, sid }
     const wanted = preference
     const stored = record.policy?.org
     if (!wanted) return { org: stored, policy: record.policy }
-    const { sub, sid } = record.grant
     if (wanted.org === (stored ?? null)) {
       resolved = { sub, sid, org: wanted.org, policy: record.policy }
       return { org: stored, policy: record.policy }
@@ -671,8 +695,9 @@ export function managedAccount(
     check()
     // A global selection supersedes this process's preference; a window selection becomes it.
     const { sub, sid } = selected.account
-    preference = scope.window ? { org } : undefined
+    preference = scope.window ? { org, sub, sid } : undefined
     resolved = scope.window ? { sub, sid, org, policy: selected.policy } : undefined
+    startupDefault = scope.window ? { sub, sid } : undefined
     cached = undefined
     published = undefined
     selection = undefined
@@ -686,11 +711,19 @@ export function managedAccount(
    * for this grant fails closed instead of falling back to the stored selection.
    */
   async function windowSelection(grant: Grant) {
-    const held = () =>
-      resolved?.sub === grant.sub && resolved.sid === grant.sid && resolved.org === preference?.org ? resolved : undefined
-    if (!preference) return undefined
+    const current = () => ownedPreference(grant.sub, grant.sid)
+    const held = () => {
+      const pref = current()
+      return pref && resolved?.sub === grant.sub && resolved.sid === grant.sid && resolved.org === pref.org
+        ? resolved
+        : undefined
+    }
+    const needsAdopt = () =>
+      scope.window && !current() && (startupDefault?.sub !== grant.sub || startupDefault.sid !== grant.sid)
+    if (!current() && !needsAdopt()) return undefined
     if (!held()) await read()
-    if (!preference) return undefined
+    if (needsAdopt()) throw fail("unavailable")
+    if (!current()) return undefined
     const own = held()
     if (!own) throw fail("unavailable")
     return { org: own.org, policy: own.policy }
@@ -977,12 +1010,13 @@ export function managedAccount(
   // The stored organization selection per account store version, read locally: no issuer request and no policy mint.
   let selection: { stamp: string | null; org: string | undefined } | undefined
   async function selectedOrganization() {
-    if (preference) {
+    const unresolvedWindow = () => preference !== undefined || (scope.window && !startupDefault)
+    if (unresolvedWindow()) {
       const { state: status } = await read()
       const lease = cached?.lease
       if (lease && lease.version === version()) return lease.organization
       // An unresolved window preference never falls back to the stored selection; the read reports why.
-      if (preference) {
+      if (unresolvedWindow()) {
         if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
         if (status.state === "pending") throw fail("sign_in_in_progress")
         if (status.state === "signed_in") throw fail("unavailable")
@@ -1146,6 +1180,7 @@ export function managedAccount(
         // The next sign-in may be another account: no organization choice carries over to it. A failed logout keeps
         // the window's choice for the account that is still signed in.
         preference = undefined
+        startupDefault = undefined
         state = previous.phase === "cooldown" ? previous : { phase: "idle" }
         return outcome
       } catch (error) {
@@ -1180,6 +1215,7 @@ export function managedAccount(
     organization,
     selectedOrganization,
     windowSelection,
+    windowScoped: () => scope.window,
     windowOrganization: () => preference?.org,
     windowScope: () => (preference === undefined ? "inherited" : preference.org === null ? "personal" : `org:${preference.org}`),
     identity,

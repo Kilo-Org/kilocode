@@ -193,7 +193,9 @@ function header(headers: unknown) {
     .map(([, value]): unknown => value)
 }
 
-type PolicyRead = { record: AccountRecord | undefined; oauth: AccountClient } | undefined
+type PolicyRead =
+  | { record: AccountRecord | undefined; oauth: AccountClient; windowDefault?: { org: string | null } }
+  | undefined
 type PersonalCache = { key: string; sub: string; expiresAt: number }
 const policyReads = new Map<string, Promise<PolicyRead>>()
 // Bounded non-secret personal-account classification cache (monotonic clock) to avoid hot-path SQLite lock/keyring reads.
@@ -211,7 +213,12 @@ function readManagedPolicy(version: string) {
   if (pending) return pending
   const flight = localAccount(async (store, oauth) => {
     if (store.version() !== version) return undefined
-    return { record: await store.read(AbortSignal.timeout(10_000)), oauth }
+    const record = await store.read(AbortSignal.timeout(10_000))
+    const windowDefault =
+      serveAccount.windowScoped() && record?.phase === "active"
+        ? store.windowOrganization?.(record.grant.sub)
+        : undefined
+    return { record, oauth, windowDefault }
   }).finally(() => policyReads.delete(key))
   policyReads.set(key, flight)
   return flight
@@ -246,8 +253,10 @@ async function managedSelection(override?: string): Promise<Selection> {
     }
     const snapshot = await readManagedPolicy(version)
     if (!snapshot) return unresolved("unavailable")
-    const { record, oauth } = snapshot
-    if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) org ??= record.policy?.org
+    const { record, oauth, windowDefault } = snapshot
+    if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) {
+      org ??= record.policy?.org ?? (record.phase === "active" ? (windowDefault?.org ?? undefined) : undefined)
+    }
     if (localAccountVersion() !== version) return unresolved("unavailable")
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
