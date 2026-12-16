@@ -241,6 +241,9 @@ export interface AccountStore {
   cachePolicy?(policy: PolicyGrant): Promise<void>
   cachedPolicy?(org: string, grant: Grant, signal?: AbortSignal): Promise<PolicyGrant | undefined>
   evictPolicy?(org: string, sid: string): Promise<void>
+  windowOrganization?(sub: string): { org: string | null } | undefined
+  rememberWindowOrganization?(sub: string, org: string | null): void
+  clearWindowOrganization?(): void
   policyRevocations?(
     signal: AbortSignal,
     options?: { fallback?: PolicyGrant; except?: string; retiring?: boolean },

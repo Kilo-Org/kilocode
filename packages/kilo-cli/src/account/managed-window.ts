@@ -77,10 +77,11 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   const enabled = env.KILO_ORGANIZATION_SCOPE === "window"
   const raw = env.KILO_ORGANIZATION_ID
   const startup = enabled && raw !== undefined ? windowOrganization(raw) : undefined
-  // The window's desired organization: the startup override, then each confirmed in-window switch. `sub` binds it
-  // to the account it was chosen for, so a later account never inherits it; the startup value binds on first use.
-  let desired: { org: string | null; sub?: string } | undefined =
+  // The window's desired organization: the startup override, then each confirmed in-window switch or adopted default.
+  // `(sub, sid)` binds it to the exact signed-in session so a sign-out + re-login never carries it across sessions.
+  let desired: { org: string | null; sub?: string; sid?: string } | undefined =
     startup === undefined ? undefined : { org: startup === "personal" ? null : startup }
+  let adopted: { sub: string; sid: string } | undefined
   let scoped: WindowPolicy | undefined
   let pending: Promise<WindowPolicy | undefined> | undefined
   let client: AccountClient | undefined
@@ -158,15 +159,24 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   }
 
   async function resolve(sig: AbortSignal): Promise<WindowPolicy | undefined> {
-    const { oauth, record, meta } = await deps.snapshot(sig)
+    const { oauth, record, meta, windowDefault } = await deps.snapshot(sig)
     if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
     client = oauth
     const grant = record.grant
     const shared = record.policy
     if (shared && shared.sub !== grant.sub) throw new ManagedAccountError("account_busy")
-    const want = desired && (desired.sub === undefined || desired.sub === grant.sub) ? desired.org : undefined
+    if (desired && desired.sub !== undefined && (desired.sub !== grant.sub || desired.sid !== grant.sid)) {
+      desired = undefined
+    }
+    // A fresh window without an explicit workspace selection adopts this account's last confirmed window selection
+    // once; already-running windows keep their own scope when another window switches later.
+    if (!desired && (adopted?.sub !== grant.sub || adopted.sid !== grant.sid)) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
+    }
+    if (desired && desired.sub === undefined) desired = { org: desired.org, sub: grant.sub, sid: grant.sid }
+    const want = desired ? desired.org : undefined
     const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
-    if (desired && desired.sub === undefined) desired = { org: desired.org, sub: grant.sub }
     return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
   }
 
@@ -228,7 +238,8 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   function apply(ticket: number, handle: string, grant: Grant, policy: PolicyGrant | undefined) {
     if (ticket !== switches || (policy && policy.sub !== grant.sub)) throw new ManagedAccountError("account_busy")
     scoped = { handle, sub: grant.sub, sid: grant.sid, policy }
-    desired = { org: policy?.org ?? null, sub: grant.sub }
+    desired = { org: policy?.org ?? null, sub: grant.sub, sid: grant.sid }
+    adopted = { sub: grant.sub, sid: grant.sid }
     pending = undefined
     epoch++
   }
@@ -237,6 +248,7 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
   function reset() {
     drop()
     desired = undefined
+    adopted = undefined
     switches++
   }
 

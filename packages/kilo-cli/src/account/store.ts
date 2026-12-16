@@ -50,6 +50,9 @@ const CachedPolicyRow = z.object({
   sub: z.string().min(1),
   backend: Backend,
 })
+const WindowDefaultRow = z.object({
+  org: z.uuid().nullable(),
+})
 export type PolicyRecovery = "complete" | "incomplete" | "missing"
 export type PolicyRevocations = {
   grants: { sid: string; refresh: string }[]
@@ -176,6 +179,7 @@ export async function withAccountStore<T>(
         "CREATE TABLE IF NOT EXISTS mac_keychain_items (handle TEXT PRIMARY KEY, reference BLOB) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_revocations (handle TEXT PRIMARY KEY, backend TEXT, stored INTEGER NOT NULL DEFAULT 0, publication_version TEXT) STRICT;" +
         "CREATE TABLE IF NOT EXISTS policy_cache (org TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, sub TEXT NOT NULL, backend TEXT NOT NULL, used_at INTEGER NOT NULL) STRICT;" +
+        "CREATE TABLE IF NOT EXISTS window_default (id INTEGER PRIMARY KEY CHECK (id = 1), sub TEXT NOT NULL, org TEXT) STRICT;" +
         "INSERT OR IGNORE INTO account (id) VALUES (1);",
     )
     if (!metadata.query("SELECT 1 FROM pragma_table_info('account') WHERE name = 'revoking'").get()) {
@@ -302,6 +306,9 @@ function credentialStore(
       if (verified !== undefined) {
         metadata.run("UPDATE account SET verified_sub = ? WHERE id = 1", [verified])
         metadata.run("DELETE FROM policy_cache WHERE sub <> ?", [verified])
+        // Every active publish is either a new sign-in or a global organization switch; clear the window default
+        // atomically with the pointer so fresh windows follow the newly published shared account state.
+        metadata.run("DELETE FROM window_default")
       }
       metadata.run("DELETE FROM retired WHERE handle = ?", [next])
       // The retired item's custody, not the new selection's: a backend switch must clean the custody it is leaving.
@@ -319,6 +326,7 @@ function credentialStore(
   const clearPointer = metadata.transaction((handle: string | null, backend: Backend) => {
     metadata.run("UPDATE account SET handle = NULL, revoking = 0, legacy_cleanup = NULL WHERE id = 1")
     metadata.run("DELETE FROM policy_cache")
+    metadata.run("DELETE FROM window_default")
     if (handle) forgetRetired(handle, backend)
   })
 
@@ -489,6 +497,22 @@ function credentialStore(
     async evictPolicy(org: string, sid: string) {
       metadata.run("DELETE FROM policy_cache WHERE org = ? AND sid = ?", [org, sid])
       metadata.run("UPDATE policy_revocations SET publication_version = NULL WHERE handle = ?", [sid])
+    },
+    windowOrganization(sub: string) {
+      const row = WindowDefaultRow.safeParse(
+        metadata.query("SELECT org FROM window_default WHERE id = 1 AND sub = ?").get(sub),
+      ).data
+      return row ? { org: row.org } : undefined
+    },
+    rememberWindowOrganization(sub: string, org: string | null) {
+      const value = org === null ? null : z.uuid().parse(org).toLowerCase()
+      metadata.run(
+        "INSERT INTO window_default (id, sub, org) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET sub = excluded.sub, org = excluded.org",
+        [sub, value],
+      )
+    },
+    clearWindowOrganization() {
+      metadata.run("DELETE FROM window_default")
     },
     async policyRevocations(
       signal: AbortSignal,

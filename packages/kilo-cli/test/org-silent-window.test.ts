@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   createManagedAccount,
   type AccountClient,
@@ -10,7 +13,7 @@ import {
 import { client, PolicyGrant, type ClientContextResult, type Grant } from "../src/account/uts"
 import { OrganizationAccessBlockedError } from "../src/account/uts-loopback"
 import { scopeServeOrganization } from "../src/account/managed-window"
-import type { LegacyCleanup } from "../src/account/store"
+import { withAccountStore, type LegacyCleanup } from "../src/account/store"
 
 const signal = new AbortController().signal
 const issuer = "http://localhost:8800"
@@ -267,6 +270,7 @@ class MemoryStore implements AccountStore {
   legacyCleanup: LegacyCleanup | null = null
   policies = new Map<string, { refresh: string; publicationVersion?: string }>()
   cache = new Map<string, PolicyGrant>()
+  windowDefault: { sub: string; org: string | null } | undefined
 
   async metadata() {
     return {
@@ -298,6 +302,7 @@ class MemoryStore implements AccountStore {
     this.record = record
     this.pointer = randomUUID()
     this.revoking = false
+    if (record.phase === "active") this.windowDefault = undefined
     return this.pointer
   }
 
@@ -306,6 +311,19 @@ class MemoryStore implements AccountStore {
     this.pointer = null
     this.revoking = false
     this.cache.clear()
+    this.windowDefault = undefined
+  }
+
+  windowOrganization(sub: string) {
+    return this.windowDefault?.sub === sub ? { org: this.windowDefault.org } : undefined
+  }
+
+  rememberWindowOrganization(sub: string, org: string | null) {
+    this.windowDefault = { sub, org }
+  }
+
+  clearWindowOrganization() {
+    this.windowDefault = undefined
   }
 
   async rememberPolicy(policy: PolicyGrant, publicationVersion?: string) {
@@ -846,4 +864,92 @@ test("serve --org refuses an invalid value instead of running under another bill
   expect(env).toEqual({ KILO_ORGANIZATION_SCOPE: "window", KILO_ORGANIZATION_ID: org.toLowerCase() })
   scopeServeOrganization("personal", env)
   expect(env.KILO_ORGANIZATION_ID).toBe("personal")
+})
+
+test("a new window inherits the last confirmed window organization without changing the shared store or open windows", async () => {
+  const fixture = setup()
+  const grant = grantFor("sub-a")
+  fixture.store.seed({ phase: "active", grant })
+  const initialHandle = fixture.store.pointer
+  const org = randomUUID()
+  fixture.state.members.add(org)
+  fixture.state.context = issuerContext({ enrolled: [{ id: org, managed: false }] })
+
+  // Existing window starts on Personal before any window default exists.
+  windowEnv(undefined)
+  const existing = createManagedAccount(fixture.local)
+  const switcher = createManagedAccount(fixture.local)
+  expect((await existing.statusSnapshot(signal)).organizationID).toBeNull()
+  expect((await switcher.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // Switching in window scope records the account-bound default without changing the shared handle or policy.
+  await switcher.setOrganization(org, signal)
+  expect(fixture.store.pointer).toBe(initialHandle)
+  expect(fixture.store.record?.phase === "active" && fixture.store.record.policy).toBeUndefined()
+
+  // A new empty window inherits the organization silently; the already-open window stays on Personal.
+  windowEnv(undefined)
+  const fresh = createManagedAccount(fixture.local)
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBe(org)
+  expect((await existing.statusSnapshot(signal)).organizationID).toBeNull()
+  expect(fixture.acquireCalls).toEqual([])
+
+  // An explicit workspace selection overrides the default.
+  windowEnv("personal")
+  const personalOverride = createManagedAccount(fixture.local)
+  expect((await personalOverride.statusSnapshot(signal)).organizationID).toBeNull()
+
+  // An explicit global Personal selection (even when shared policy is already Personal) clears the window default.
+  await switcher.setOrganization(org, signal)
+  clearWindowEnv()
+  const globalAccount = createManagedAccount(fixture.local)
+  await globalAccount.setOrganization(null, signal)
+  windowEnv(undefined)
+  const afterGlobalPersonal = createManagedAccount(fixture.local)
+  expect((await afterGlobalPersonal.statusSnapshot(signal)).organizationID).toBeNull()
+  // The earlier fresh window stays pinned on the organization it started with.
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBe(org)
+
+  // Standalone sign-out and re-enrollment of the same subject (new sid) discards the prior session's adopted default.
+  await fixture.store.clear()
+  const reenrolled = grantFor("sub-a")
+  await fixture.store.write({ phase: "active", grant: reenrolled })
+  expect((await fresh.statusSnapshot(signal)).organizationID).toBeNull()
+})
+
+test("window defaults are bound to the account in SQLite and cleared atomically on publish or sign-out", async () => {
+  const first = randomUUID()
+  const second = randomUUID()
+  const grantA = grantFor("sub-a")
+  const grantB = grantFor("sub-b")
+  const root = await mkdtemp(join(tmpdir(), "kilo-v2-window-default-"))
+  const dir = join(root, "store")
+  try {
+    await withAccountStore(
+      dir,
+      "development",
+      async (store) => {
+        await store.write({ phase: "active", grant: grantA })
+        store.rememberWindowOrganization(grantA.sub, first)
+        expect(store.windowOrganization(grantA.sub)).toEqual({ org: first })
+        // Another subject cannot read it.
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        // Any active publish (global switch or replacement account) atomically clears window_default.
+        await store.write({ phase: "active", grant: grantA })
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        store.rememberWindowOrganization(grantA.sub, second)
+        await store.write({ phase: "active", grant: grantB })
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+        // Sign-out clears it.
+        store.rememberWindowOrganization(grantB.sub, first)
+        await store.clear()
+        expect(store.windowOrganization(grantB.sub)).toBeUndefined()
+      },
+      undefined,
+      "file",
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

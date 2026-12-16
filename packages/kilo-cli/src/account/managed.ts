@@ -186,11 +186,12 @@ export function createManagedAccount(
 
   async function snapshot(signal: AbortSignal) {
     return queued(() =>
-      local.run(async (store, oauth) => ({
-        oauth,
-        record: await store.read(signal),
-        meta: await store.metadata(),
-      })),
+      local.run(async (store, oauth) => {
+        const record = await store.read(signal)
+        const windowDefault =
+          windowScope && record?.phase === "active" ? store.windowOrganization?.(record.grant.sub) : undefined
+        return { oauth, record, meta: await store.metadata(), windowDefault }
+      }),
     )
   }
 
