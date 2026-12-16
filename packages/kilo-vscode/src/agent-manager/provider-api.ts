@@ -2,6 +2,7 @@
 // AgentManagerProvider so the class file stays readable. Every function receives the provider as a host value.
 import type { ProjectContext } from "./project/context"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { ProjectContexts } from "./project/contexts"
 import type { ProjectScope } from "./project/scope"
 import type { AgentManagerConnection } from "./connection"
@@ -63,7 +64,7 @@ export interface ProviderApiHost {
   createWorktreeOnDisk(opts?: CreateWorktreeOnDiskOptions): Promise<CreateWorktreeOnDiskResult | null>
   runSetupScriptForWorktree(path: string, branch: string | undefined, id: string): Promise<void>
   onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
-  onDeleteWorktree(id: string): Promise<null>
+  onDeleteWorktree(target: WorktreeDeletion): Promise<null>
   registerWorktreeSession(sessionId: string, directory: string): void
   notifyWorktreeReady(
     sessionId: string,
@@ -158,7 +159,7 @@ function worktreeContext(p: ProviderApiHost, root: string): ContinueContext {
     createWorktreeOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     runSetupScript: (target, branch, id) => p.runSetupScriptForWorktree(target, branch, id),
     cleanupWorktree: async (id) => {
-      await p.onDeleteWorktree(id)
+      await p.onDeleteWorktree({ worktreeId: id, scope: "family" })
     },
     notifyError: (error, result, id) => {
       p.postToWebview({

@@ -420,13 +420,15 @@ describe("KiloSessionTitle.node", () => {
       const store = yield* SessionStore.Service
       yield* addUserMessage(sessionID, "Fix flashing permission prompts during auto-approve")
       yield* title.generate(sessionID)
-      yield* addUserMessage(sessionID, "run tests")
+      expect(JSON.stringify(requests[0]?.system)).not.toContain("original objective")
+      yield* addUserMessage(sessionID, `${current}\nrun tests`)
       yield* addUserMessage(sessionID, "open a PR")
       const requested = yield* Deferred.make<void>()
       onStream = () => Deferred.succeed(requested, undefined).pipe(Effect.asVoid)
       yield* completeTurn(sessionID)
       yield* Deferred.await(requested)
       const prompt = JSON.stringify(requests[1]?.messages)
+      expect(prompt).toContain("run tests")
       expect(prompt).toContain(`Current title: ${current}`)
       expect(JSON.stringify(requests[1]?.system)).toContain("Return the current title exactly as written")
       expect(prompt).not.toContain("a different title")
@@ -680,6 +682,8 @@ describe("KiloSessionTitle.node", () => {
       yield* Effect.yieldNow
 
       expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1]?.messages)).toContain("Current title: User title before inner.generate")
+      expect(JSON.stringify(requests[1]?.system)).not.toContain("Return the current title exactly as written")
       expect((yield* store.get(sessionID))?.title).toBe("User title before inner.generate")
     }),
   )

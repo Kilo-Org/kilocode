@@ -382,6 +382,38 @@ test(
       expect((yield* unrelated.board).messages).toEqual([])
       expect(yield* otherParent.prompt).not.toContain("New Swarm activity")
 
+      // The worker is the only bridge. Native siblings share local context, not the worktree feed.
+      for (const child of [sub, general]) {
+        expect(yield* child.prompt).not.toMatch(/New Swarm activity|New local activity|Swarm board across worktrees/)
+        expect((yield* child.board).ownerSessionID).toBe(worker.sessionID)
+        expect((yield* child.board).messages).toEqual([])
+      }
+      const denied = yield* sub.run("board_read", { scope: "swarm" }).pipe(Effect.flip)
+      expect(denied.message).toContain("not a participant")
+      const fixture = { to: "ALL", type: "INFO", body: "Check parser case" }
+      const ambiguous = yield* worker.run("board_post", { ...fixture, scope: null }).pipe(Effect.flip)
+      expect(ambiguous.message).toContain("Two audiences")
+      yield* worker.run("board_post", { ...fixture, scope: "local" })
+      expect(yield* sub.prompt).toContain("New local activity")
+      expect(yield* sub.run("board_read", {})).toContain("Check parser case")
+      expect(yield* general.prompt).toContain("New local activity")
+      expect(yield* general.run("execute", { code: 'return await tools.board_read({scope:"local"})' })).toContain("Check parser case")
+      yield* sub.run("board_post", { to: "main", type: "INFO", body: "Parser case failed" })
+      expect(yield* worker.prompt).toContain("New local activity")
+      expect(yield* worker.run("board_read", { scope: "local" })).toContain("Parser case failed")
+      expect(yield* worker.prompt).not.toContain("New local activity")
+      for (const bridge of [parent, peer, worker]) {
+        expect(yield* bridge.prompt).not.toMatch(/New Swarm activity|New local activity/)
+        expect((yield* bridge.board).messages).toHaveLength(3)
+      }
+      yield* worker.run("board_post", { to: peer.sessionID, type: "INFO", body: "Use a client fallback" })
+      expect(yield* peer.prompt).toContain("New Swarm activity")
+      expect(yield* parent.prompt).not.toContain("New Swarm activity")
+      expect((yield* sub.board).messages).toMatchObject([
+        { from: "main", body: "Check parser case" },
+        { from: sub.sessionID, to: "main", body: "Parser case failed" },
+      ])
+
       const own = path.join(directory, "parent.ts")
       yield* parent.run("write", { path: own, content: "export const x = 1\n" })
       expect(yield* Effect.promise(() => Bun.file(own).text())).toContain("export const x = 1")

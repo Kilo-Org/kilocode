@@ -107,10 +107,10 @@ export const Plugin = define({
         }),
     }
 
-    const changed = (sessionID: SessionID) =>
-      BoardStore.head(store, sessionID).pipe(
+    const changed = (sessionID: SessionID, scope: BoardStore.Scope) =>
+      BoardStore.head(store, sessionID, scope).pipe(
         Effect.flatMap((head) =>
-          Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })),
+          head ? Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })) : Effect.void,
         ),
         Effect.ignore,
       )
@@ -176,7 +176,7 @@ export const Plugin = define({
         ctx.storage.scan({ prefix, ...(after ? { after } : {}), limit: 1000 }).pipe(
           Effect.flatMap((result) => {
             const items = result.entries.flatMap((entry): [string, BoardNotice.Marker][] =>
-              typeof entry.value === "number" || entry.value === "unavailable"
+              BoardNotice.isMarker(entry.value)
                 ? [[entry.key.slice(prefix.length), entry.value]]
                 : [],
             )
@@ -235,9 +235,11 @@ export const Plugin = define({
         const instructions = epic ? BoardContext.epic : BoardContext.instructions
         event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
         // A new or resumed worker can have a decision waiting before it runs its first tool.
-        if (!epic || event.messages.at(-1)?.role === "tool") return
+        if (event.messages.at(-1)?.role === "tool") return
         const marker = yield* notifier.start(event.sessionID)
-        if (typeof marker === "number") event.system.push({ type: "text", text: BoardContext.pending })
+        if (marker === undefined || marker === "unavailable") return
+        const text = marker === "both" ? BoardContext.both : marker === "swarm" ? BoardContext.pending : BoardContext.local
+        event.system.push({ type: "text", text })
       }),
     )
     yield* ctx.session.hook("experimental.idle", (event) => Effect.sync(() => notifier.settle(event.sessionID)))

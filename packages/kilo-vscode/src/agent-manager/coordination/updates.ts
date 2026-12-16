@@ -190,7 +190,15 @@ export class AgentUpdates {
     }
     completion.deferred = false
     const failed = completion.failed
-    if (!failed) await this.deps.refresh?.(child.projectId, child.worktreeId)
+    // A worker can go idle between native child results. Recheck even if a descendant
+    // stops silently; a worker wake supersedes this completion in activity().
+    if (!failed) {
+      const running = await this.hasSubagents(sessionId)
+      if (this.completions.get(sessionId) !== completion) return
+      completion.deferred = running !== false
+      if (completion.deferred) return
+      await this.deps.refresh?.(child.projectId, child.worktreeId)
+    }
     if (this.completions.get(sessionId) !== completion) return
     const replied = this.expecting.get(sessionId) === "replied"
     this.expecting.delete(sessionId)
@@ -213,6 +221,37 @@ export class AgentUpdates {
       body: text || (failed ? "Stopped with an error." : "Finished."),
       event: !text,
     })
+  }
+
+  private async hasSubagents(sessionID: string) {
+    return this.deps
+      .client()
+      .then(async (client) => {
+        const jobs = await client.experimental.job.list({ sessionID, descendants: true, kind: "subagent", status: "running" })
+        if (jobs.length) return true
+
+        // A grandchild's result can wake its parent after both jobs have been consumed.
+        const active = await client.session.active()
+        if (active[sessionID]) return true
+        if (!Object.keys(active).length) return false
+
+        // Native children inherit the worker's directory. Include idle and archived
+        // ancestors without fetching individual sessions from unrelated worktrees.
+        const worker = await client.session.get({ sessionID })
+        const sessions = await client.session.list({ directory: worker.location.directory, limit: Number.MAX_SAFE_INTEGER })
+        const parents = new Map(sessions.data.map((session) => [session.id, session.parentID]))
+        const pending = new Set(sessions.data.filter((session) => active[session.id]).map((session) => session.id))
+        for (const id of pending) {
+          const parent = parents.get(id)
+          if (parent === sessionID) return true
+          if (parent) pending.add(parent)
+        }
+        return false
+      })
+      .catch((error: unknown) => {
+        this.deps.log("Could not check running subagents:", error)
+        return undefined // Retry on the existing deferred completion pass.
+      })
   }
 
   private tracking(child: Child, pr: PRStatus) {

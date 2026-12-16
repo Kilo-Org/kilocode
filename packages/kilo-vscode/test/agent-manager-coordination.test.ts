@@ -25,7 +25,14 @@ function setup(failures = 0) {
   const refreshed: string[] = []
   const freed: string[] = []
   const hidden = new Set<string>()
-  const project = { loading: false }
+  const nested = new Set<string>()
+  const grandchildren = new Set<string>()
+  const active = new Set<string>()
+  const parents = new Map<string, string>()
+  const reads: string[] = []
+  const directories: string[] = []
+  const answers = new Map<string, string>()
+  const project = { loading: false, jobsOffline: false }
   let dispatch: (event: OpenCodeEvent) => void
   const updates = new AgentUpdates({
     inventory: () => ({
@@ -41,13 +48,30 @@ function setup(failures = 0) {
       return () => undefined
     },
     client: async () => ({
-      session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
-        attempts.push(input.id)
-        if (attempts.length <= failures) throw new Error("offline")
-        prompts.push(input)
-      } },
+      experimental: { job: { list: async (input: { sessionID: string; kind: string; status: string; descendants?: boolean }) => {
+        if (project.jobsOffline) throw new Error("offline")
+        if (input.kind !== "subagent" || input.status !== "running") return []
+        if (input.descendants && grandchildren.has(input.sessionID)) return [{ id: "ses_grandchild", sessionID: "ses_native" }]
+        return nested.has(input.sessionID) ? [{ id: "ses_native" }] : []
+      } } },
+      session: {
+        active: async () => Object.fromEntries([...active].map((id) => [id, { type: "running" }])),
+        get: async ({ sessionID }: { sessionID: string }) => {
+          reads.push(sessionID)
+          return { parentID: parents.get(sessionID), location: { directory: `/work/${sessionID}` } }
+        },
+        list: async ({ directory }: { directory: string }) => {
+          directories.push(directory)
+          return { data: [...parents].map(([id, parentID]) => ({ id, parentID })) }
+        },
+        synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
+          attempts.push(input.id)
+          if (attempts.length <= failures) throw new Error("offline")
+          prompts.push(input)
+        },
+      },
       message: { list: async ({ sessionID }: { sessionID: string }) => ({
-        data: [{ type: "assistant", content: [{ type: "text", text: `**Done** ${sessionID}` }] }],
+        data: [{ type: "assistant", content: [{ type: "text", text: answers.get(sessionID) ?? `**Done** ${sessionID}` }] }],
       }) },
     }) as never,
     free: async (child) => {
@@ -60,8 +84,113 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, reads, directories, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
+
+test("a descendant stopping without waking the worker releases its result once", async () => {
+  using t = setup()
+  t.parents.set("ses_quiet", "ses_api")
+  t.active.add("ses_quiet")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(400)
+  expect(t.prompts).toEqual([])
+  t.active.clear()
+  await advance(100)
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:api"])
+})
+
+test("unrelated active sessions cost one directory listing and no lookups outside the worker", async () => {
+  using t = setup()
+  for (let i = 0; i < 100; i++) t.active.add(`ses_other_${i}`)
+  t.parents.set("ses_other_0", "ses_other_tab")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.reads.filter((id) => id !== "ses_api")).toHaveLength(0)
+  expect(t.reads.length).toBeLessThanOrEqual(1)
+  expect(t.directories).toEqual(["/work/ses_api"])
+})
+
+for (const stage of ["grandchild job", "resumed child", "resumed grandchild"]) {
+  test(`reports only the final worker answer with a ${stage}`, async () => {
+    using t = setup()
+    t.updates.delegated("ses_api")
+    t.answers.set("ses_api", "Waiting for native results")
+    t.parents.set("ses_unrelated", "ses_web")
+    t.parents.set("ses_native", "ses_api")
+    t.parents.set("ses_grandchild", "ses_native")
+    t.active.add("ses_unrelated")
+    if (stage === "grandchild job") t.grandchildren.add("ses_api")
+    if (stage === "resumed child") t.active.add("ses_native")
+    if (stage === "resumed grandchild") t.active.add("ses_grandchild")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(300)
+    expect(t.prompts).toEqual([])
+    t.grandchildren.clear()
+    t.active.delete("ses_native")
+    t.active.delete("ses_grandchild")
+    t.emit("session.execution.started", "ses_api")
+    await advance(100)
+    await advance(300)
+    expect(t.prompts).toEqual([])
+    t.answers.set("ses_api", "Verified nested outcome")
+    t.emit("session.execution.succeeded", "ses_api")
+    await advance(10)
+    await advance(600)
+    expect(t.prompts).toHaveLength(1)
+    expect(t.prompts[0].sessionID).toBe("ses_parent")
+    expect(t.prompts[0].text).toContain("Verified nested outcome")
+    expect(t.prompts[0].text).not.toContain("Waiting")
+    expect(t.refreshed).toEqual(["app:api"])
+  })
+}
+
+test("a worker waiting on native subagents reports only its final result, without holding back its sibling", async () => {
+  using t = setup()
+  t.nested.add("ses_api")
+  for (const id of ["ses_api", "ses_web"]) {
+    t.updates.delegated(id)
+    t.emit("session.execution.succeeded", id)
+  }
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_web")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.nested.clear()
+  t.emit("session.execution.started", "ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:web", "app:api"])
+})
+
+test("a failed job lookup retries a success without hiding an execution failure", async () => {
+  using t = setup()
+  t.project.jobsOffline = true
+  t.updates.delegated("ses_api")
+  t.updates.delegated("ses_web")
+  t.emit("session.execution.succeeded", "ses_api")
+  t.emit("session.execution.failed", "ses_web")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts[0].text).toContain("stopped with an error")
+  expect(t.prompts[0].text).not.toContain("ses_api")
+  t.project.jobsOffline = false
+  await advance(100)
+  await advance(300)
+  expect(t.prompts[1].text).toContain("Done** ses_api")
+})
 
 test("two workers finishing together wake only their parent, once, with separate messages", async () => {
   using t = setup()

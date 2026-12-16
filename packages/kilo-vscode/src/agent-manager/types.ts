@@ -6,6 +6,7 @@
 import type { FileDiffInfo, SessionInfo } from "@opencode/client"
 import type { AgentManagerDocumentMessage, ScratchpadMessage, ScratchpadRequest } from "../shared/agent-documents"
 import type { KiloTerminalActivityRpc } from "@opencode/schema/kilocode/terminal-activity"
+import type { DeleteWorktreeRequest } from "../shared/worktree-ownership"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../shared/worktree-launch"
 import type {
   AgentManagerMultiVersionProgressMessage,
@@ -684,12 +685,6 @@ interface SetProjectOrderIn {
   order: string[]
 }
 
-interface DeleteWorktreeIn {
-  type: "agentManager.deleteWorktree"
-  projectId?: string
-  worktreeId: string
-}
-
 interface RemoveStaleWorktreeIn {
   type: "agentManager.removeStaleWorktree"
   projectId?: string
@@ -1326,7 +1321,7 @@ export type AgentManagerInMessage =
   | SetProjectExpandedIn
   | SetProjectOrderIn
   | BaseUpdateRequest
-  | DeleteWorktreeIn
+  | DeleteWorktreeRequest
   | RemoveStaleWorktreeIn
   | RestoreWorktreeIn
   | CleanOrphanDirectoriesIn

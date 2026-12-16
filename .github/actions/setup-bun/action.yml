@@ -97,15 +97,16 @@ runs:
 
     - name: Install dependencies
       # kilocode_change start - bun install has no network timeout, so a stalled download held the job for its full hour.
-      # A cold install takes about two minutes; stop an attempt after ten and try again.
+      # Use Node's timeout: killing a bash watchdog left sleep holding the Windows runner's output pipes open.
       run: |
         for attempt in 1 2 3; do
-          bun install --frozen-lockfile ${{ inputs.install-flags }} &
-          pid=$!
-          (sleep 600 && kill "$pid" 2>/dev/null) &
-          watchdog=$!
-          if wait "$pid"; then kill "$watchdog" 2>/dev/null || true; exit 0; fi
-          kill "$watchdog" 2>/dev/null || true
+          if node -e '
+            const result = require("node:child_process").spawnSync("bun", process.argv.slice(1), {
+              stdio: "inherit", timeout: 600_000, killSignal: "SIGKILL",
+            })
+            if (result.error) console.error(result.error)
+            process.exitCode = result.status ?? 1
+          ' -- install --frozen-lockfile ${{ inputs.install-flags }}; then exit 0; fi
           echo "::warning::bun install attempt $attempt failed or timed out"
         done
         exit 1

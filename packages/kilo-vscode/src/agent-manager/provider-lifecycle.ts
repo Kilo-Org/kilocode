@@ -20,6 +20,7 @@ import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 import { cascade, withDeleting } from "./coordination/cascade"
 import { ownedLink } from "./coordination/links"
+import { deletionScope, type WorktreeDeletion } from "../shared/worktree-ownership"
 
 export async function runLifecycleSetup(
   input: Parameters<typeof runWorktreeSetupScript>[0],
@@ -275,28 +276,33 @@ async function worktreeSessions(client: OpenCodeClient, directory: string, manag
   return [...listed]
 }
 
-/** Deleting a top-level row includes its descendants. Nested cards only authorize their own checkout. */
+/** Only an unowned checkout can be the root of an explicit family deletion. */
 export async function deleteLifecycleWorktree(
   ctx: ProjectContext,
   host: LifecycleHost,
-  worktreeId: string,
+  target: WorktreeDeletion,
 ): Promise<null> {
   const state = ctx.peekState()
   if (!state) return null
+  const worktreeId = target.worktreeId
   const worktree = state.getWorktree(worktreeId)
   if (!worktree) {
     host.log(`Worktree ${worktreeId} not found in state`)
     return null
   }
-  const owner = worktree.ownerSessionId && state.getSession(worktree.ownerSessionId)
-  const child = owner && ownedLink(state, owner)?.worktree.id === worktreeId
+  const fail = (message: string) =>
+    host.post({ type: "error", code: "agentManager.worktreeDeleteFailed", projectId: ctx.id, worktreeId, message })
+  if (target.scope !== deletionScope(worktree)) {
+    host.log(`Rejected ${target.scope} deletion of ${worktreeId}: worktree ownership changed or unavailable`)
+    // Cancel a stale confirmation and clear the row's optimistic busy state without attempting teardown.
+    fail("")
+    return null
+  }
+  const child = target.scope === "worker"
   const error = child
     ? await teardownChild(ctx, host, worktree, { check: (wt) => host.checkChild(wt, ctx.id) })
     : await deleteFamily(ctx, host, state, worktree)
-  if (error) {
-    const message = child ? childFailure(worktree, error) : error
-    host.post({ type: "error", code: "agentManager.worktreeDeleteFailed", projectId: ctx.id, worktreeId, message })
-  }
+  if (error) fail(child ? childFailure(worktree, error) : error)
   return null
 }
 
@@ -664,7 +670,7 @@ export async function promoteLifecycleSession(
       worktreeId: created.worktree.id,
     })
     // A move the server never queued leaves the worktree unused.
-    await deleteLifecycleWorktree(ctx, host, created.worktree.id)
+    await deleteLifecycleWorktree(ctx, host, { worktreeId: created.worktree.id, scope: "family" })
     host.push()
     return null
   }
