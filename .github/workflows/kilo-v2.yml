@@ -221,8 +221,9 @@ jobs:
       - name: Check the Kilo import rule
         run: bun placement.ts --imports
 
-  kilo-packages:
-    name: kilo packages
+  # Keep the startup measurements on a runner separate from the integration tests.
+  kilo-checks:
+    name: Kilo checks and startup ratchet
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
@@ -232,7 +233,8 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Setup Bun
+      - &setup-packages
+        name: Setup Bun
         uses: ./.github/actions/setup-bun
         with:
           cache: ${{ github.event_name == 'pull_request' }}
@@ -251,10 +253,43 @@ jobs:
           "$RUNNER_TEMP/context-budget/bin/pip" install -r script/kilocode/context-budget/requirements.txt
           "$RUNNER_TEMP/context-budget/bin/python" script/kilocode/context-budget/check.py
 
+      - name: Typecheck the VS Code extension
+        working-directory: packages/kilo-vscode
+        run: bun run typecheck
+
+      - name: Lint the VS Code extension
+        working-directory: packages/kilo-vscode
+        run: bun run lint
+
+      - name: Check the VS Code extension for dead code (Knip)
+        working-directory: packages/kilo-vscode
+        run: bun run knip
+
+      # Fails when Kilo plugin activation grows past packages/kilo-cli/startup-budget.json (#15244).
+      - name: Startup ratchet
+        working-directory: packages/kilo-cli
+        timeout-minutes: 2
+        run: bun run startup
+
+      - name: Test the sharded test runner
+        working-directory: script/kilocode/test
+        run: bun test
+
+  kilo-packages:
+    name: kilo packages
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - &checkout-tests
+        name: Checkout repository
+        uses: useblacksmith/checkout@41cdeedae8edb2e684ba22896a5fd2a3cb85db6b
+        env: { BLACKSMITH_VM_ID: "" }
+
+      - *setup-packages
+
       # Turborepo runs only the package tests that turbo.json lists. The Kilo packages run here instead, so
       # adding one needs no shared upstream patch. `@kilocode/gateway-core` stays in turbo.json.
-      # The Linux sandbox tests need Bubblewrap and unprivileged user namespaces, which Ubuntu 24.04 restricts with
-      # AppArmor by default. Build the same static Bubblewrap the release ships and point the sandbox at it.
+      # The sandbox engine, RPC and plugin tests all need the release Bubblewrap and unprivileged user namespaces.
       - name: Setup Zig for the Linux sandbox helper
         uses: ./.github/actions/setup-zig
 
@@ -289,39 +324,31 @@ jobs:
         working-directory: packages/kilo-cli
         run: bun run branding:audit
 
-      - name: Typecheck the VS Code extension
+  vscode-tests:
+    name: VS Code extension tests
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    defaults:
+      run:
         working-directory: packages/kilo-vscode
-        run: bun run typecheck
-
-      - name: Lint the VS Code extension
-        working-directory: packages/kilo-vscode
-        run: bun run lint
-
-      - name: Check the VS Code extension for dead code (Knip)
-        working-directory: packages/kilo-vscode
-        run: bun run knip
+    steps:
+      - *checkout-tests
+      - *setup-packages
 
       # BrowserStream inspects isolated-world listeners through CDP; use full Chromium, not the headless shell.
       - name: Install Chromium for the VS Code browser tests
-        working-directory: packages/kilo-vscode
         run: bun run playwright-core install --with-deps --no-shell chromium
 
+      # Limit file workers to three on four vCPUs to leave room for Chromium and child processes.
       - name: Test the VS Code extension
-        working-directory: packages/kilo-vscode
-        run: CHROME_PATH=$(node -p 'require("playwright-core").chromium.executablePath()') bun run test
+        run: |
+          CHROME_PATH=$(node -p 'require("playwright-core").chromium.executablePath()')
+          test -x "$CHROME_PATH"
+          export CHROME_PATH
+          bun run test --parallel=3
 
       - name: Test VS Code webview accessibility
-        working-directory: packages/kilo-vscode
         run: bun run test:accessibility
-
-      # Fails when Kilo plugin activation grows past packages/kilo-cli/startup-budget.json (#15244).
-      - name: Startup ratchet
-        working-directory: packages/kilo-cli
-        timeout-minutes: 2
-        run: bun run startup
-      - name: Test the sharded test runner
-        working-directory: script/kilocode/test
-        run: bun test
 
   # Required-check barrier for the v2-only lane: the host build, the macOS platform tests, the
   # shared-patch ratchets and the Kilo package tests are all critical, but a matrix job name and a
@@ -334,7 +361,9 @@ jobs:
       - macos
       - shared
       - upstream-tooling
+      - kilo-checks
       - kilo-packages
+      - vscode-tests
     if: always()
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
@@ -342,10 +371,13 @@ jobs:
       - name: Verify the Kilo v2 jobs passed
         run: |
           echo "workflows=${{ needs.workflows.result }} build=${{ needs.build.result }} macos=${{ needs.macos.result }} shared=${{ needs.shared.result }}"
-          echo "upstream-tooling=${{ needs.upstream-tooling.result }} kilo-packages=${{ needs.kilo-packages.result }}"
+          echo "upstream-tooling=${{ needs.upstream-tooling.result }} kilo-checks=${{ needs.kilo-checks.result }}"
+          echo "kilo-packages=${{ needs.kilo-packages.result }} vscode-tests=${{ needs.vscode-tests.result }}"
           test "${{ needs.workflows.result }}" = "success"
           test "${{ needs.build.result }}" = "success"
           test "${{ needs.macos.result }}" = "success"
           test "${{ needs.shared.result }}" = "success"
           test "${{ needs.upstream-tooling.result }}" = "success"
+          test "${{ needs.kilo-checks.result }}" = "success"
           test "${{ needs.kilo-packages.result }}" = "success"
+          test "${{ needs.vscode-tests.result }}" = "success"
