@@ -281,7 +281,7 @@ for (const file of scan("packages/kilo-vscode/{src,webview-ui}/**/*.{ts,tsx}")) 
     violations.push({
       file,
       rule: "kilo-vscode-plugin",
-      message: `Do not load ${specifier} in VS Code. Use a plugin RPC or share the contract through @opencode/schema/kilocode.`,
+      message: `Do not load ${specifier} in VS Code. Use a plugin RPC or a shared schema module such as @opencode/schema/kilocode/flow.`,
     })
   }
 }

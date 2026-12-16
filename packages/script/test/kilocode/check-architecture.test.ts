@@ -50,12 +50,11 @@ test("VS Code cannot load the plugin by package or relative path, but can use sh
     // import "@kilocode/kilo-plugin"
     import { KiloFlowRpc } from "@opencode/schema/kilocode/flow"
     import { BrowserPermission } from "../../../kilo-plugin/src/browser/permission"
-    await import("@kilocode/kilo-plugin")
   `
-  expect(vscodePluginImports(file, text)).toEqual([
-    "../../../kilo-plugin/src/browser/permission",
-    "@kilocode/kilo-plugin",
-  ])
+  expect(vscodePluginImports(file, text)).toEqual(["../../../kilo-plugin/src/browser/permission"])
+
+  const view = `export const View = () => <button onClick={() => import("@kilocode/kilo-plugin")}>Load</button>`
+  expect(vscodePluginImports("packages/kilo-vscode/webview-ui/src/view.tsx", view)).toEqual(["@kilocode/kilo-plugin"])
 })
 
 describe("ratchet", () => {
