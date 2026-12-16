@@ -212,11 +212,21 @@ export async function handleImportAndSend(
   const dir = ctx.getWorkspaceDirectory()
 
   const fail = (failure: CloudSessionFailure) => {
-    const error =
-      ctx.current?.() === false
-        ? "The account or workspace changed. Your message was not sent."
-        : failureMessage[failure]
-    ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error })
+    if (ctx.current?.() !== false) {
+      ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error: failureMessage[failure] })
+      return
+    }
+    // Stale import: report the unsent prompt without clearing a preview opened in the new scope.
+    ctx.postMessage({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text,
+      sessionID: `cloud:${cloudSessionId}`,
+      messageID,
+      files,
+      review: command ? undefined : review,
+      browserFeedback: command ? undefined : browserFeedback,
+    })
   }
   let session: Session | undefined
   try {

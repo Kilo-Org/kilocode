@@ -203,8 +203,12 @@ export namespace CloudSessionImportInProcess {
   ) {
     const checkCurrent = Effect.try({ try: check, catch: () => new Unauthorized() })
     const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
-    yield* checkCurrent
-    yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
+    // The session is already committed: an account change now only withholds the workspace restore.
+    const current = yield* checkCurrent.pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    )
+    if (current) yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
   })
 

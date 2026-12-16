@@ -145,7 +145,7 @@ describe("cloud session list handler", () => {
     expect(sent).toEqual([{ type: "cloudSessionsFailed", requestID: request.requestID, failure: "retryable" }])
   })
 
-  it("reports an unsent prompt when the scope changes during import", async () => {
+  it("reports a stale import as an unsent prompt without clearing the refreshed preview", async () => {
     const sent: unknown[] = []
     const imported = Promise.withResolvers<unknown>()
     let current = true
@@ -159,7 +159,7 @@ describe("cloud session list handler", () => {
       },
     } as unknown as CloudSessionContext["client"]
     const ctx = { ...context(sent), client, current: () => current }
-    const pending = handleImportAndSend(ctx, "cloud", "Continue")
+    const pending = handleImportAndSend(ctx, "cloud", "Continue", "message")
     current = false
     imported.resolve({ data: { id: "local", time: { created: 1, updated: 1 } } })
     await pending
@@ -167,9 +167,11 @@ describe("cloud session list handler", () => {
     expect(ctx.currentSession).toBeNull()
     expect(sent).toEqual([
       {
-        type: "cloudSessionImportFailed",
-        cloudSessionId: "cloud",
+        type: "sendMessageFailed",
         error: "The account or workspace changed. Your message was not sent.",
+        text: "Continue",
+        sessionID: "cloud:cloud",
+        messageID: "message",
       },
     ])
   })

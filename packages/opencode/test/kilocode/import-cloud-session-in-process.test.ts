@@ -44,7 +44,7 @@ const data = {
 }
 
 it.instance(
-  "an account change during persistence rolls back the import and restores no files",
+  "an account change rolls back an uncommitted import and withholds restore after commit",
   () =>
     Effect.gen(function* () {
       yield* seedProject
@@ -61,9 +61,18 @@ it.instance(
       }
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
 
+      checks = 0
+      const committed = yield* CloudSessionImportInProcess.importSession(data, null, () => {
+        if (++checks === 3) throw new Error("account changed")
+      })
+      expect(checks).toBe(3)
+      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: committed.id }])
+      expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
+
       const imported = yield* CloudSessionImportInProcess.importSession(data, null, () => {})
-      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
-      expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
+      const sessions = yield* db.select().from(SessionTable).all().pipe(Effect.orDie)
+      expect(sessions.map((row) => row.id).toSorted()).toEqual([committed.id, imported.id].toSorted())
+      expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(2)
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
     }),
   { git: true },
