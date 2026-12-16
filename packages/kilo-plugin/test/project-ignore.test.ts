@@ -3,7 +3,18 @@ import { Effect } from "effect"
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { deniedResource } from "../src/project-ignore"
+import { deniedResource, ignoredPaths } from "../src/project-ignore"
+
+test("project ignore denies and exceptions follow the local filesystem's case rules", () => {
+  const rules = "private/\n!private/public.txt"
+  const windows = ignoredPaths(rules, "win32")
+  expect(windows("PRIVATE\\Secret.txt")).toBe(true)
+  expect(windows("private\\PUBLIC.txt")).toBe(false)
+  expect(ignoredPaths(rules, "darwin")("PRIVATE/Secret.txt")).toBe(true)
+  const linux = ignoredPaths(rules, "linux")
+  expect(linux("PRIVATE/Secret.txt")).toBe(false)
+  expect(linux("private/PUBLIC.txt")).toBe(true)
+})
 
 test("repository file permissions use the worktree root and check every target", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "kilo-project-ignore-")))
