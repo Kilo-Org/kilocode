@@ -21,11 +21,13 @@ import {
   HealthSection,
   WORKTREE_HOVER_DELAY,
   WorktreeDetails,
+  WorktreeName,
   WorktreeActions,
   WorktreeSubtitle,
   type WorktreeHealth,
 } from "../WorktreeItem"
 import type { WorktreeDelete } from "../worktree-delete"
+import type { WorktreeRename } from "../worktree-rename"
 import { PRBadge } from "./PRBadge"
 import { childDrop, summary, type ChildRow } from "./children"
 import { partitionPRs } from "./pr-status"
@@ -118,6 +120,7 @@ interface RowActions {
   /** The project the rows belong to, which also prefixes their sidebar IDs for keyboard navigation and scrolling. */
   project: string
   deletion: WorktreeDelete
+  rename: WorktreeRename
   blocked: (id: string) => boolean
   closeKeybind: string
   t: Translate
@@ -263,7 +266,7 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }
       closeDelay={0}
       placement="right-start"
       gutter={8}
-      open={hovered() && !dismissed() && !pending()}
+      open={hovered() && !dismissed() && !pending() && !props.rename.draft(id())}
       onOpenChange={setHovered}
       trigger={
         <div
@@ -292,9 +295,7 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }
               <Show when={problem()}>
                 <HealthBadge health={props.item.health} branch={props.worktree.branch} />
               </Show>
-              <button type="button" class="am-worktree-branch">
-                <span class="am-wt-name">{props.item.title}</span>
-              </button>
+              <WorktreeName as="button" worktreeId={id()} label={props.item.title} rename={props.rename} />
               <WorktreeActions
                 stats={props.item.stats}
                 blocked={blocked()}
