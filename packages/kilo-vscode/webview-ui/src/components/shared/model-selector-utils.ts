@@ -111,8 +111,11 @@ export function autoChoices(
   if (!isAuto(model)) return []
   const ids = model.autoRouting?.models
   if (!ids?.length) return []
-  const names = new Map(catalog.map((item) => [item.id, stripSubProviderPrefix(sanitizeName(item.name))]))
-  return ids.map((id) => ({ id, name: names.get(id) ?? id }))
+  const names = new Map(catalog.map((item) => [item.id, item.name]))
+  return ids.map((id) => {
+    const name = names.get(id)
+    return { id, name: name === undefined ? id : stripSubProviderPrefix(sanitizeName(name)) }
+  })
 }
 
 export function autoSummary(model: Pick<PickerModel, "options">): string {
