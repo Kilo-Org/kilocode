@@ -8,7 +8,7 @@ import {
   type DocumentTransport,
 } from "../webview-ui/documents/state"
 
-function setup(epicSession?: () => string | undefined) {
+function setup(epicSession?: () => string | undefined, target?: () => string | undefined) {
   const [project, setProject] = createSignal<string | undefined>("project-a")
   const [selection, setSelection] = createSignal<string | null>("wt-a")
   const [open, setOpen] = createSignal(false)
@@ -41,11 +41,36 @@ function setup(epicSession?: () => string | undefined) {
     () => setOpen(true),
     () => setOpen(false),
     epicSession,
+    target,
   )
   return { inspector, project, setProject, selection, setSelection, open, setOpen, sent, opened, copied, watched }
 }
 
 describe("document inspector", () => {
+  it("keeps a shared preview but isolates review comments by destination and source", () => {
+    const [source, setSource] = createSignal("parent")
+    const [target, setTarget] = createSignal("parent")
+    const { inspector } = setup(source, target)
+    const file = "/scratch/parent/review.md"
+    inspector.documents.preview(file)
+    const preview = inspector.documents.active()
+    inspector.comments.setComments([{ id: "1", file, side: "additions", line: 1, comment: "Edit", selectedText: "" }])
+
+    for (const id of ["pending-1", "pending-2", "follow-up"]) {
+      setTarget(id)
+      expect(inspector.documents.active()).toBe(preview)
+      expect(inspector.comments.comments()).toEqual([])
+      inspector.comments.setComments([{ id, file, side: "additions", line: 1, comment: id, selectedText: "" }])
+    }
+    setSource("other")
+    expect(inspector.documents.tabs()).toEqual([])
+    expect(inspector.comments.comments()).toEqual([])
+    setSource("parent")
+    expect(inspector.comments.comments()[0]?.comment).toBe("follow-up")
+    setTarget("parent")
+    expect(inspector.comments.comments()[0]?.comment).toBe("Edit")
+  })
+
   it("reuses the scratchpad preview until pinned, retaining regular tabs and ignoring stale reads", () => {
     const state = setup(() => "ses_parent")
     const docs = state.inspector.documents

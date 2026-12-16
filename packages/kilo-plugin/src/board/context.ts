@@ -26,7 +26,7 @@ export const instructions = [
 export const epic = [
   "You share a persistent Swarm board across worktrees with the parent (main) and its workers.",
   ...communication,
-  "Agent Manager notifies the parent about worker outcomes, sustained waits for user input and actionable PR changes. Let it monitor CI. Keep lasting contracts in the shared scratchpad.",
+  "Agent Manager notifies the parent about worker outcomes, sustained waits for user input and actionable PR changes. Let it monitor CI. Reference relevant documents or sections instead of copying them.",
   "For authorized follow-up work use agent_manager for managed workers and subagent for your own native children. A broadcast alone does not start work.",
 ].join("\n")
 

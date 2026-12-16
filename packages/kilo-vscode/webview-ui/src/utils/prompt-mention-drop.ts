@@ -91,17 +91,7 @@ export function registerPromptMentionDrop(
   // after the incoming view has already registered. Only clear if still owning.
   if (!element && expected && target && target.element !== expected) return
   target = element && insert ? { element, insert } : undefined
-  if (target) return
-  // Unmounting mid-drag must not leak the pointer listener or the active drop.
-  // Otherwise ordinary pointer movement flips the highlight and keeps the tab
-  // constraint loose until an unrelated drag happens to end.
-  if (active) {
-    document.removeEventListener("pointermove", move)
-    active = undefined
-    point = undefined
-    setDragging(false)
-  }
-  setOver(false)
+  if (!target && active) cancelPromptMentionDrop(active)
 }
 
 export function beginPromptMentionDrop(drop: PromptMentionDrop) {
@@ -113,17 +103,22 @@ export function beginPromptMentionDrop(drop: PromptMentionDrop) {
   document.addEventListener("pointermove", move)
 }
 
-/** Resolve the drop. Returns true when the prompt inserted the mention. */
-export function endPromptMentionDrop(): boolean {
-  const drop = active
-  if (!drop) return false
+/** A disappearing source may only cancel the drag it started, even over the prompt. */
+export function cancelPromptMentionDrop(drop: PromptMentionDrop) {
+  if (active !== drop) return
   document.removeEventListener("pointermove", move)
-  const hit = point !== undefined && inside(point.x, point.y)
-  const insert = hit ? target?.insert : undefined
   active = undefined
   point = undefined
   setOver(false)
   setDragging(false)
+}
+
+/** Resolve the drop. Returns true when the prompt inserted the mention. */
+export function endPromptMentionDrop(drop = active): boolean {
+  if (!drop || drop !== active) return false
+  const hit = point !== undefined && inside(point.x, point.y)
+  const insert = hit ? target?.insert : undefined
+  cancelPromptMentionDrop(drop)
   return insert?.(drop) ?? false
 }
 

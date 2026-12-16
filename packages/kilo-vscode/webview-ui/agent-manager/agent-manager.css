@@ -2140,9 +2140,9 @@ body.am-project-dragging-active * {
   cursor: grab;
 }
 
-body.am-wt-dragging-active,
-body.am-wt-dragging-active * {
-  cursor: grabbing !important;
+/* Only the pointer capture target needs the drag cursor. */
+.am-wt-dragging-active {
+  cursor: grabbing;
 }
 
 .am-wt-sortable > [data-slot="hover-card-trigger"] {
@@ -2414,6 +2414,12 @@ body.am-wt-dragging-active * {
 .am-chat-wrapper.am-chat-slot.am-chat-slot-active {
   opacity: 1;
   z-index: 2;
+}
+
+/* Cached chats still intersect the viewport. Pause the working loops without
+   freezing the short transitions that swap status labels behind the active tab. */
+.am-chat-wrapper-hidden .working-indicator :is([data-component="spinner"], [data-component="text-shimmer"]) * {
+  animation-play-state: paused !important;
 }
 
 .am-readonly-banner {
@@ -6454,6 +6460,34 @@ body.vscode-high-contrast-light {
   color: var(--text-weak);
   font-size: var(--kilo-font-size-11);
   font-variant-numeric: tabular-nums;
+}
+
+.am-scratchpad-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border-weak-base);
+  font-size: var(--kilo-font-size-12);
+}
+
+.am-scratchpad-source > span:first-child {
+  color: var(--text-weak);
+  flex-shrink: 0;
+}
+
+.am-scratchpad-source > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.am-scratchpad-source [data-component="select"] {
+  min-width: 0;
+}
+
+.am-scratchpad-source [data-slot="select-select-trigger"] {
+  max-width: 100%;
 }
 
 .am-scratchpad {

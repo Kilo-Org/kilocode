@@ -1,13 +1,16 @@
-import { createMemo, type Accessor } from "solid-js"
+import { createMemo, createSignal, type Accessor } from "solid-js"
 import { createDocumentInspector } from "../../documents/state"
 import type { ExtensionMessage, WebviewMessage } from "../../src/types/messages/agent-manager"
 import type { createProjectStore } from "../project/store"
 import type { createSessions } from "../v2/sessions"
 import { createScratchpad } from "./scratchpad"
+import { documentSources } from "./sources"
 
 export function createAgentDocuments(input: {
   selection: Accessor<string | null>
   session: Accessor<string | undefined>
+  target: Accessor<string | undefined>
+  owner: (id: string) => string | null | undefined
   sessions: ReturnType<typeof createSessions>
   store: Accessor<ReturnType<typeof createProjectStore>>
   project: Accessor<string | undefined>
@@ -17,14 +20,22 @@ export function createAgentDocuments(input: {
   open: () => void
   close: () => void
 }) {
-  const session = createMemo(() => {
-    const id = input.session()
-    if (!id) return
-    if (input.sessions.get(id)?.agent === "multi-pr") return id
+  const [choice, setChoice] = createSignal<{ project?: string; worktree: string | null; id: string }>()
+  const sources = createMemo(() => {
     const state = input.store()
-    if (state.managedSessions().some((s) => s.parentSessionId === id || (s.id === id && s.parentSessionId))) return id
-    if (state.freed().some((s) => s.parentSessionId === id)) return id
+    const selected = choice()
+    return documentSources({
+      session: input.session(),
+      selection: input.selection(),
+      managed: state.managedSessions(),
+      freed: state.freed(),
+      owner: input.owner,
+      multi: (id) => input.sessions.get(id)?.agent === "multi-pr",
+      choice:
+        selected?.worktree === input.selection() && selected.project === input.project() ? selected.id : undefined,
+    })
   })
+  const session = createMemo(() => sources().reader)
   const inspector = createDocumentInspector(
     {
       send: (sessionId, file, contextKey) =>
@@ -50,7 +61,15 @@ export function createAgentDocuments(input: {
     input.open,
     input.close,
     session,
+    input.target,
   )
   const scratchpad = createScratchpad({ ...input, inspector, session, activity: input.sessions.activityFor })
-  return { ...inspector, scratchpad }
+  return {
+    ...inspector,
+    scratchpad,
+    available: () => inspector.available() || sources().owners.length > 1,
+    owners: () => sources().owners,
+    title: (id: string) => input.sessions.get(id)?.title,
+    choose: (id: string) => setChoice({ project: input.project(), worktree: input.selection(), id }),
+  }
 }

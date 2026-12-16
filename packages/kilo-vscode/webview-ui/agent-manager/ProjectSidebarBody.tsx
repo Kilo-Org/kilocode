@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on, type Component } from "solid-js"
 import type { ModelRef } from "@opencode/client"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
@@ -44,7 +44,8 @@ import {
   sidebarRows,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
-import { outsideSidebar, sectionAwareDetector } from "./section-dnd"
+import { createWorktreeRename } from "./worktree-rename"
+import { sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
 import type { PendingWorktree, ProjectStore } from "./project/store"
 import type { ProjectNav } from "./project-nav"
@@ -144,10 +145,11 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const dialog = useDialog()
   const updateBase = useBaseUpdate()
   const store = props.store
-  const [renaming, setRenaming] = createSignal<string>()
   const [dragging, setDragging] = createSignal<string>()
   const [dragOrigin, setDragOrigin] = createSignal<string[]>()
-  const [name, setName] = createSignal("")
+  let list!: HTMLDivElement
+  let pointer: number
+  let x: number
   const state = () => props.state
   const sessions = (worktreeId: string | null) => rootSessions(props.sessions ?? [], worktreeId)
   const active = () => props.selectedProject === props.project.id
@@ -218,6 +220,9 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const onDragStart = (event: DragEvent) => {
     const id = parse("worktree", event.draggable?.id)
     if (!id || !worktreeIds().has(id)) return
+    // Capture only after activation so ordinary clicks still reach the card.
+    // The list stays mounted as cards move, and releases capture on pointerup.
+    list.setPointerCapture(pointer)
     setDragging(id)
     setDragOrigin(order())
     const wt = worktrees().find((item) => item.id === id)
@@ -232,13 +237,14 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
         ),
       })
     }
-    document.body.classList.add("am-wt-dragging-active")
   }
 
+  // With a drag overlay the source card stays in place. Use the captured
+  // pointer, not the card's transform, to stop sorting on the way to the prompt.
+  const outsideSidebar = (event: DragEvent) => x > event.draggable.layout.right
+
   const onDragOver = (event: DragEvent) => {
-    // Once the card leaves the sidebar it is on its way to the prompt, so stop
-    // reordering the list under it.
-    if (outsideSidebar(event.draggable)) return
+    if (outsideSidebar(event)) return
     const from = parse("worktree", event.draggable?.id)
     const to = parse("worktree", event.droppable?.id)
     if (!from || !to || !worktreeIds().has(from) || !worktreeIds().has(to)) return
@@ -262,11 +268,10 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     setDragging(undefined)
     const origin = dragOrigin()
     setDragOrigin(undefined)
-    document.body.classList.remove("am-wt-dragging-active")
     // A drop on the prompt inserts a mention. Do not also move the worktree to
     // whatever section happens to be under the pointer. Both this path and an
     // outside release undo the reorder applied while passing over sibling rows.
-    if (handled || outsideSidebar(event.draggable)) {
+    if (handled || outsideSidebar(event)) {
       if (origin) store.setWorktreeOrder(origin)
       return
     }
@@ -287,24 +292,9 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     post({ type: "agentManager.setWorktreeOrder", order: order() })
   }
 
-  onCleanup(() => document.body.classList.remove("am-wt-dragging-active"))
-
-  // Escape unmounts the focused rename input, which fires a synchronous blur
-  // that would re-commit the cancelled value; this flag swallows that blur.
-  let cancelled = false
-  const commitRename = (worktreeId: string) => {
-    if (cancelled) {
-      cancelled = false
-      return
-    }
-    const label = name().trim()
-    setRenaming(undefined)
-    if (label) post({ type: "agentManager.renameWorktree", worktreeId, label })
-  }
-  const cancelRename = () => {
-    cancelled = true
-    setRenaming(undefined)
-  }
+  const rename = createWorktreeRename((worktreeId, label) =>
+    post({ type: "agentManager.renameWorktree", worktreeId, label }),
+  )
 
   // Pinning keeps the section, so an explicit move into a different section must unpin to be
   // visible. A no-op move (the current section, or Ungrouped when already ungrouped) leaves the pin.
@@ -402,10 +392,12 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
         <Show when={present() && open()}>
           <ChildRows
             rows={items()}
+            rename={rename}
             showMerged={expanded.merged(key)}
             setShowMerged={(open) => expanded.setMerged(key, open)}
             project={props.project.id}
             deletion={props.deletion}
+            busy={props.busy}
             blocked={(id) => props.busy(id) || props.blocked(id)}
             closeKeybind={props.bindings.closeWorktree ?? ""}
             t={props.t}
@@ -455,8 +447,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           groupStart={isGroupStart(worktree, idx(), list())}
           groupEnd={isGroupEnd(worktree, idx(), list())}
           groupSize={groupSize(worktree.groupId)}
-          renaming={renaming() === worktree.id}
-          renameValue={name()}
+          rename={rename}
           closeKeybind={props.bindings.closeWorktree ?? ""}
           openKeybind={props.bindings.openWorktree ?? ""}
           pr={worktreePR(worktree, props.prs?.[worktree.id])}
@@ -481,13 +472,6 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             event.stopPropagation()
             props.deletion.confirm(props.project.id, worktree.id)
           }}
-          onStartRename={(value) => {
-            setName(value)
-            setRenaming(worktree.id)
-          }}
-          onRenameInput={setName}
-          onCommitRename={() => commitRename(worktree.id)}
-          onCancelRename={cancelRename}
           onRemoveStale={() => {
             post({ type: "agentManager.removeStaleWorktree", worktreeId: worktree.id })
             props.deletion.select(props.project.id, worktree.id)
@@ -603,7 +587,17 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       {localGroup.rows()}
 
       <div class="am-section">
-        <div class="am-worktree-list">
+        <div
+          ref={list}
+          class="am-worktree-list"
+          classList={{ "am-wt-dragging-active": !!dragging() }}
+          on:pointerdown={(event) => {
+            pointer = event.pointerId
+            x = event.clientX
+          }}
+          on:pointermove={(event) => (x = event.clientX)}
+          on:pointerup={(event) => (x = event.clientX)}
+        >
           <OrphanNotice orphans={store.orphanDirectories()} onResolve={openOrphanDialog} />
           <Show when={state()} fallback={<WorktreeSkeleton />}>
             <DragDropProvider

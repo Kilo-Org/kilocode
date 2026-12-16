@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../webview-ui/src/types/messages/agent-manager"
-import { childRow, families, freedRow, ownedChildren } from "../webview-ui/agent-manager/coordination/children"
+import { childDrop, childRow, families, freedRow, ownedChildren } from "../webview-ui/agent-manager/coordination/children"
 
 const createdAt = "2026-01-01T00:00:00Z"
 const worktree = (id: string, extra: Partial<WorktreeState> = {}): WorktreeState => ({
@@ -23,6 +23,15 @@ function lookup<T>(expected: Record<string, T>) {
 }
 
 describe("child row mapping", () => {
+  it("does not start a mention for a reservation or an unavailable worker", () => {
+    const pending = { title: "Worker", activity: "busy" as const, active: false }
+    const live = { ...pending, sessionId: "child", worktreeId: "wt-child" }
+    expect(childDrop(pending, () => false)).toBeUndefined()
+    expect(childDrop({ ...live, active: true }, () => false)).toBeUndefined()
+    expect(childDrop({ ...live, stale: true }, () => false)).toBeUndefined()
+    expect(childDrop(live, lookup({ "wt-child": true }))).toBeUndefined()
+  })
+
   it("pairs only child sessions with the worktree Agent Manager created for them", () => {
     const sessions = [
       session("lead", { worktreeId: null }),
