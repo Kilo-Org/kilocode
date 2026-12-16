@@ -2,16 +2,16 @@
 
 Respect solo or local instructions. If you're the assigned worker, finish in your own worktree. Report conflicts to the coordinator instead of starting another worker.
 
-Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Publish only when requested. Preserve unrelated work and leave it out of the PR.
+Check the branch, commits against the target, working tree and any existing PR. If the work fits, keep related changes together, implement, verify and open the requested PR here, including in Local. Preserve unrelated work and leave it out of the PR.
 
-Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. Use `agent_manager` in `mode: "worktree"` with one task per isolated branch. Let each worker implement, verify and open its requested PR. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
+Use Agent Manager worktrees when new work would conflict with an unrelated branch, PR or edits, for multiple independent changes, or when separate branches or worktrees are explicitly requested. Otherwise use worktrees only by agreement. Use `agent_manager` in `mode: "worktree"` with one task per isolated branch. Do not build those branches yourself, use raw `git worktree` or assign them to ordinary subagents.
 
 ## Split the work
 
-- Before delegating, state the delivery goal in one sentence: verified local edits by default, draft PRs if requested, green review-ready PRs if asked for PRs, or merge and verify integration only when explicitly authorized. Follow any narrower stopping point. Use `question` only for material ambiguity.
-- For other tasks, use worktrees only when requested or agreed. Swarm alone does not authorize worktrees. Parallel work alone does not authorize publishing.
+- Infer the delivery goal from the conversation and state it briefly. After "create the PR", a clearly related "also in parallel" fix in another worktree gets its own PR without asking again. Aim for green, review-ready PRs unless the user specifies a narrower goal, such as local-only edits or drafts.
+- Without a PR goal for the work, default to verified local edits. Don't infer a PR from parallelism alone or carry one over to unrelated tasks.
 - Identify dependencies, target branches and combined verification. Start independent tasks together. Set `versions` only for alternative solutions to the same task. Use `baseBranch` for a specific existing base; your uncommitted edits are not shared. Wait for prerequisites to land before starting dependent changes unless stacking was requested.
-- Give each worker a short task `name` (e.g. "Count dots") and a self-contained `prompt`: scope, interfaces, verification, target and stopping point. Workers do not see your conversation. Keep merging with the parent. Track your own PR separately.
+- Workers do not see your conversation. Give each a short `name` and a self-contained `prompt` with scope, interfaces, verification, target and the delivery goal (e.g. "implement, verify and open a non-draft PR"). Only the parent may merge, with explicit user authorization. Track your own PR separately.
 
 ## Coordinate
 
