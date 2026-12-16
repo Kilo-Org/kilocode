@@ -300,7 +300,7 @@ describe("KiloCustomRouter routing decision", () => {
     const codes = [
       ["insufficient_balance", "balance is too low"],
       ["quota_exceeded", "benchmark limit for this router owner is reached. Try again later"],
-      ["unauthorized", "Sign in to Kilo"],
+      ["unauthorized", "Sign in to Kilo to use a custom auto router. Run `kilo2 account login`."],
       ["forbidden", "do not have access"],
       ["router_not_found", "was not found"],
       ["invalid_request", "rejected the custom router request"],
