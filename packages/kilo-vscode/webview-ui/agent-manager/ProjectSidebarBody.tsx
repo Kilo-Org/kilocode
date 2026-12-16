@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type Component } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on, type Component } from "solid-js"
 import type { ModelRef } from "@opencode/client"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { Spinner } from "@kilocode/kilo-ui/spinner"
@@ -44,7 +44,7 @@ import {
   sidebarRows,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
-import { outsideSidebar, sectionAwareDetector } from "./section-dnd"
+import { sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
 import type { PendingWorktree, ProjectStore } from "./project/store"
 import type { ProjectNav } from "./project-nav"
@@ -147,6 +147,9 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const [renaming, setRenaming] = createSignal<string>()
   const [dragging, setDragging] = createSignal<string>()
   const [dragOrigin, setDragOrigin] = createSignal<string[]>()
+  let list!: HTMLDivElement
+  let pointer: number
+  let x: number
   const [name, setName] = createSignal("")
   const state = () => props.state
   const sessions = (worktreeId: string | null) => rootSessions(props.sessions ?? [], worktreeId)
@@ -218,6 +221,9 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const onDragStart = (event: DragEvent) => {
     const id = parse("worktree", event.draggable?.id)
     if (!id || !worktreeIds().has(id)) return
+    // Capture only after activation so ordinary clicks still reach the card.
+    // The list stays mounted as cards move, and releases capture on pointerup.
+    list.setPointerCapture(pointer)
     setDragging(id)
     setDragOrigin(order())
     const wt = worktrees().find((item) => item.id === id)
@@ -232,13 +238,14 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
         ),
       })
     }
-    document.body.classList.add("am-wt-dragging-active")
   }
 
+  // With a drag overlay the source card stays in place. Use the captured
+  // pointer, not the card's transform, to stop sorting on the way to the prompt.
+  const outsideSidebar = (event: DragEvent) => x > event.draggable.layout.right
+
   const onDragOver = (event: DragEvent) => {
-    // Once the card leaves the sidebar it is on its way to the prompt, so stop
-    // reordering the list under it.
-    if (outsideSidebar(event.draggable)) return
+    if (outsideSidebar(event)) return
     const from = parse("worktree", event.draggable?.id)
     const to = parse("worktree", event.droppable?.id)
     if (!from || !to || !worktreeIds().has(from) || !worktreeIds().has(to)) return
@@ -262,11 +269,10 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     setDragging(undefined)
     const origin = dragOrigin()
     setDragOrigin(undefined)
-    document.body.classList.remove("am-wt-dragging-active")
     // A drop on the prompt inserts a mention. Do not also move the worktree to
     // whatever section happens to be under the pointer. Both this path and an
     // outside release undo the reorder applied while passing over sibling rows.
-    if (handled || outsideSidebar(event.draggable)) {
+    if (handled || outsideSidebar(event)) {
       if (origin) store.setWorktreeOrder(origin)
       return
     }
@@ -286,8 +292,6 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     }
     post({ type: "agentManager.setWorktreeOrder", order: order() })
   }
-
-  onCleanup(() => document.body.classList.remove("am-wt-dragging-active"))
 
   // Escape unmounts the focused rename input, which fires a synchronous blur
   // that would re-commit the cancelled value; this flag swallows that blur.
@@ -603,7 +607,17 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
       {localGroup.rows()}
 
       <div class="am-section">
-        <div class="am-worktree-list">
+        <div
+          ref={list}
+          class="am-worktree-list"
+          classList={{ "am-wt-dragging-active": !!dragging() }}
+          on:pointerdown={(event) => {
+            pointer = event.pointerId
+            x = event.clientX
+          }}
+          on:pointermove={(event) => (x = event.clientX)}
+          on:pointerup={(event) => (x = event.clientX)}
+        >
           <OrphanNotice orphans={store.orphanDirectories()} onResolve={openOrphanDialog} />
           <Show when={state()} fallback={<WorktreeSkeleton />}>
             <DragDropProvider

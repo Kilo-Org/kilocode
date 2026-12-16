@@ -2140,9 +2140,9 @@ body.am-project-dragging-active * {
   cursor: grab;
 }
 
-body.am-wt-dragging-active,
-body.am-wt-dragging-active * {
-  cursor: grabbing !important;
+/* Only the pointer capture target needs the drag cursor. */
+.am-wt-dragging-active {
+  cursor: grabbing;
 }
 
 .am-wt-sortable > [data-slot="hover-card-trigger"] {
