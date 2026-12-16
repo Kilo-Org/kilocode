@@ -421,12 +421,16 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.more.many" to "7",
             "session.header.agents.more.accessible.many" to "7",
             "session.header.agents.running.many" to "7",
+            "session.header.agents.runningCount.many" to "7",
+            "session.header.agents.done.many" to "7",
         )
 
         val AGENT_PLAIN = listOf(
             "session.header.agents.more.one",
             "session.header.agents.more.accessible.one",
             "session.header.agents.running.one",
+            "session.header.agents.runningCount.one",
+            "session.header.agents.done.one",
         )
 
         val CHECKPOINTS = listOf(
@@ -512,8 +516,6 @@ class KiloBundleLocaleTest : BasePlatformTestCase() {
             "session.header.agents.openAll" to emptyList(),
             "session.header.agents.stop" to emptyList(),
             "session.header.agents.stopAll" to listOf("STOP_COUNT"),
-            "session.header.agents.dismiss" to emptyList(),
-            "session.header.agents.clearFinished" to emptyList(),
             "session.header.agents.status.running" to emptyList(),
             "session.header.agents.status.completed" to emptyList(),
             "session.header.agents.status.cancelled" to emptyList(),

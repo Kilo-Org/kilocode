@@ -109,12 +109,9 @@ class SessionModel {
     var todos: List<TodoDto> = emptyList()
         private set
 
-    /** Already dismissal-filtered, already-ordered rows for the background-agent toolbar and popup. */
+    /** Already-ordered rows for the background-agent toolbar and popup. */
     var backgroundAgents: List<BackgroundAgent> = emptyList()
         private set
-
-    private var rawBackgroundAgents: List<BackgroundAgent> = emptyList()
-    private var dismissedBackgroundAgents: Set<String> = emptySet()
 
     var compactionCount: Int = 0
         private set
@@ -435,28 +432,13 @@ class SessionModel {
         updateHeader()
     }
 
-    /** Replace the raw background-agent rows (already parent-filtered by the caller) and re-derive [backgroundAgents]. */
+    /** Replace background-agent rows (already parent-filtered by the caller) and apply display order. */
     @RequiresEdt
     fun setBackgroundAgents(agents: List<BackgroundAgent>) {
-        rawBackgroundAgents = agents
-        applyBackgroundAgents()
-    }
-
-    /** Hide finished background-agent rows locally. A dismissed job that runs again reappears. */
-    @RequiresEdt
-    fun dismissBackgroundAgents(jobs: Set<String>) {
-        if (jobs.isEmpty()) return
-        dismissedBackgroundAgents = dismissedBackgroundAgents + jobs
-        applyBackgroundAgents()
-    }
-
-    private fun applyBackgroundAgents() {
-        val visible = BackgroundAgents.order(
-            rawBackgroundAgents.filter { BackgroundAgents.visible(it, dismissedBackgroundAgents) },
-        )
-        if (visible == backgroundAgents) return
-        backgroundAgents = visible
-        fire(SessionModelEvent.BackgroundAgentsUpdated(visible))
+        val ordered = BackgroundAgents.order(agents)
+        if (ordered == backgroundAgents) return
+        backgroundAgents = ordered
+        fire(SessionModelEvent.BackgroundAgentsUpdated(ordered))
     }
 
     @RequiresEdt
@@ -491,8 +473,6 @@ class SessionModel {
         state = SessionState.Idle
         diff = emptyList()
         todos = emptyList()
-        rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
         backgroundAgents = emptyList()
         compactionCount = 0
         for (msg in history) {
@@ -532,8 +512,6 @@ class SessionModel {
         state = SessionState.Idle
         diff = emptyList()
         todos = emptyList()
-        rawBackgroundAgents = emptyList()
-        dismissedBackgroundAgents = emptySet()
         backgroundAgents = emptyList()
         compactionCount = 0
         fire(SessionModelEvent.Cleared)

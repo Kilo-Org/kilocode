@@ -34,13 +34,6 @@ object BackgroundAgents {
                 )
             }
 
-    /**
-     * A running agent always shows; a finished one only shows until dismissed. A dismissed job that
-     * starts running again (e.g. after a resume) reappears, because dismissal is not durable state.
-     */
-    fun visible(agent: BackgroundAgent, dismissed: Set<String>): Boolean =
-        agent.status == BackgroundAgentStatus.RUNNING || agent.job !in dismissed
-
     /** Active agents (running, or finished but awaiting input) first, stable order within each group. */
     fun order(agents: List<BackgroundAgent>): List<BackgroundAgent> {
         val (active, rest) = agents.partition { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
