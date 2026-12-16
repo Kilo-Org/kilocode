@@ -9,6 +9,7 @@ import path from "node:path"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { CloudSessionImportInProcess } from "../../src/kilocode/server/import-cloud-session-in-process"
 import { Storage } from "../../src/storage/storage"
+import { Session } from "../../src/session/session"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, seedProject, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -19,6 +20,7 @@ const it = testEffect(
     AppNodeBuilder.build(Database.node),
     AppNodeBuilder.build(Storage.node),
     AppNodeBuilder.build(SessionProjector.node),
+    AppNodeBuilder.build(Session.node),
   ),
 )
 
@@ -44,7 +46,7 @@ const data = {
 }
 
 it.instance(
-  "an account change rolls back an uncommitted import and withholds restore after commit",
+  "an account change during or after persistence leaves no imported session and restores no files",
   () =>
     Effect.gen(function* () {
       yield* seedProject
@@ -62,17 +64,19 @@ it.instance(
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
 
       checks = 0
-      const committed = yield* CloudSessionImportInProcess.importSession(data, null, () => {
+      const changed = yield* CloudSessionImportInProcess.importSession(data, null, () => {
         if (++checks === 3) throw new Error("account changed")
-      })
+      }).pipe(Effect.flip)
+      expect(changed).toBeInstanceOf(CloudSessionImportInProcess.AccountChanged)
       expect(checks).toBe(3)
-      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: committed.id }])
+      for (const table of [SessionTable, MessageTable, PartTable]) {
+        expect(yield* db.select().from(table).all().pipe(Effect.orDie)).toEqual([])
+      }
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(false)
 
       const imported = yield* CloudSessionImportInProcess.importSession(data, null, () => {})
-      const sessions = yield* db.select().from(SessionTable).all().pipe(Effect.orDie)
-      expect(sessions.map((row) => row.id).toSorted()).toEqual([committed.id, imported.id].toSorted())
-      expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(2)
+      expect(yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).toMatchObject([{ id: imported.id }])
+      expect(yield* db.select().from(PartTable).all().pipe(Effect.orDie)).toHaveLength(1)
       expect(existsSync(path.join(directory, "restored.txt"))).toBe(true)
     }),
   { git: true },

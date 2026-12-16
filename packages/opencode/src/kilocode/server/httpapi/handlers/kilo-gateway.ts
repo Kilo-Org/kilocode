@@ -267,6 +267,8 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return yield* CloudSessionImportInProcess.importSession(data, organization, check).pipe(
         Effect.mapError((error) => {
           if (error instanceof CloudSessionImportInProcess.Unauthorized) return new HttpApiError.Unauthorized({})
+          if (error instanceof CloudSessionImportInProcess.AccountChanged)
+            return new ManagedAccountApiError({ error: "account_mismatch" })
           if (error instanceof CloudSessionImportInProcess.BadRequest)
             return new CloudSessionInvalidResponse({ error: "invalid_cloud_session_response" })
           return new CloudSessionImportError({ error: "cloud_session_import_failed" })

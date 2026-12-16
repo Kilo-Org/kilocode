@@ -49,6 +49,9 @@ export namespace CloudSessionImportInProcess {
   // Any other failure (fetch threw, prepare threw, or the write failed).
   export class Internal extends Schema.TaggedErrorClass<Internal>()("CloudSessionImportInternal", {}) {}
 
+  // The account changed after the session committed; the import was removed so no caller continues it.
+  export class AccountChanged extends Schema.TaggedErrorClass<AccountChanged>()("CloudSessionImportAccountChanged", {}) {}
+
   // A cut was requested but the cut message is not in the cloud session.
   export class CutNotFound extends Schema.TaggedErrorClass<CutNotFound>()("CloudSessionImportCutNotFound", {}) {}
 
@@ -203,12 +206,16 @@ export namespace CloudSessionImportInProcess {
   ) {
     const checkCurrent = Effect.try({ try: check, catch: () => new Unauthorized() })
     const { session, diffs, directory } = yield* importSessionCore(data, Effect.succeed(organization), checkCurrent)
-    // The session is already committed: an account change now only withholds the workspace restore.
     const current = yield* checkCurrent.pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     )
-    if (current) yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
+    if (!current) {
+      const sessions = yield* Session.Service
+      yield* sessions.remove(session.id).pipe(Effect.ignore)
+      return yield* new AccountChanged()
+    }
+    yield* finalizeSessionImport({ sessionId: session.id, diffs, directory })
     return session
   })
 

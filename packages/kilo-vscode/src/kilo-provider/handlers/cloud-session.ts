@@ -61,6 +61,7 @@ const failuresByReason: Readonly<Record<string, CloudSessionFailure>> = {
   cancelled: "retryable",
   pending: "retryable",
   sign_in_in_progress: "retryable",
+  account_mismatch: "retryable",
 }
 
 function classify(error: unknown, status?: number): CloudSessionFailure {

@@ -1246,6 +1246,25 @@ try {
       assert.equal(value.submitting(), false)
     }
   }
+  {
+    await seed("Continue from the cloud preview", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    assert.equal(input().value, "")
+    await emit({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    })
+    assert.equal(value.currentSessionID(), "cloud:preview")
+    assert.equal(input().value, "Continue from the cloud preview")
+    assert(host.querySelector(`img[src="${image.dataUrl}"]`))
+  }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {
       await seed("/goal")
