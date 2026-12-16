@@ -1,13 +1,14 @@
 import type { ManagedSession, WorktreeStateManager } from "../WorktreeStateManager"
+import { ownedWorker } from "../../shared/worktree-ownership"
 
 /** A Local session can coordinate worktrees, but a Local or guest worker does not own one. */
 export function ownedLink(state: WorktreeStateManager, session: ManagedSession) {
-  if (!session.parentSessionId || !session.worktreeId) return
-  const worktree = state.getWorktree(session.worktreeId)
-  if (worktree?.ownerSessionId !== session.id) return
-  const parent = state.getSession(session.parentSessionId)
-  if (!parent || parent.worktreeId === worktree.id) return
-  return { parent, worktree }
+  if (!session.worktreeId) return
+  const child = ownedWorker(session, state.getWorktree(session.worktreeId))
+  if (!child) return
+  const parent = state.getSession(child.parentSessionId)
+  if (!parent || parent.worktreeId === child.worktree.id) return
+  return { parent, worktree: child.worktree }
 }
 
 /** Follow only owned worktree links. Sharing a checkout or a scratchpad is not a coordination link. */

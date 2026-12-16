@@ -9,6 +9,7 @@ import type {
   PendingCheckoutReservation,
 } from "../../../../src/shared/worktree-setup"
 import type { FreedChild, ManagedSession, Section, WorktreeState } from "../../../../src/agent-manager/worktree-state-types"
+import type { DeleteWorktreeRequest } from "../../../../src/shared/worktree-ownership"
 import type { SetWorktreeLaunchMessage, WorktreeLaunch, WorktreeLaunchMessage, WorktreeLaunchOptions } from "../../../../src/shared/worktree-launch"
 import type {
   BrowserCursor,
@@ -778,13 +779,6 @@ export interface ContinueInWorktreeRequest {
 export interface CreateWorktreeRequest extends WorktreeLaunchOptions {
   type: "agentManager.createWorktree"
   projectId?: string
-}
-
-/** Delete a worktree and dissociate its sessions. */
-export interface DeleteWorktreeRequest {
-  type: "agentManager.deleteWorktree"
-  projectId?: string
-  worktreeId: string
 }
 
 /** Remove a stale worktree entry from state without touching disk. */

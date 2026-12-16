@@ -121,15 +121,10 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # Pull requests diff against the merge's first parent; pushes diff against the previous dev head.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          # kilocode_change - only PR units use --affected, against the merge's first parent.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }} # kilocode_change
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 # kilocode_change
-        with:
-          node-version: "24"
-          package-manager-cache: false # kilocode_change - job holds checks: write
-
+      # kilocode_change - setup-bun already installs Node 24 with package-manager-cache disabled.
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
         # kilocode_change start - job holds checks: write, so skip the shared caches
@@ -279,7 +274,7 @@ jobs:
         env: { BLACKSMITH_VM_ID: "" } # kilocode_change
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
+          fetch-depth: ${{ runner.os == 'Windows' && 1 || 0 }} # kilocode_change - only Linux builds libraries with --affected
 
       - name: Setup Bun
         uses: ./.github/actions/setup-bun

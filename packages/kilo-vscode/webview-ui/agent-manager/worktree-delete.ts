@@ -4,6 +4,7 @@ import type { ProjectStore } from "./project/store"
 import { LOCAL, nextSelectionAfterDelete } from "./navigate"
 import { buildSidebarOrder } from "./section-helpers"
 import { families } from "./coordination/children"
+import { deletionScope, type WorktreeDeletion } from "../../src/shared/worktree-ownership"
 
 const CONFIRM_MS = 2500
 
@@ -14,10 +15,10 @@ export function createWorktreeDelete(opts: {
   busy: (projectId: string, id: string) => boolean
   blocked: (projectId: string, id: string) => boolean
   select: (target: AgentManagerSidebarTarget) => void
-  remove: (projectId: string, worktreeId: string) => void
+  remove: (target: WorktreeDeletion & { projectId: string }) => void
   reveal: (projectId: string, worktreeId: string, parent?: string | null) => void
 }) {
-  const [pending, setPending] = createSignal<{ projectId: string; worktreeId: string }>()
+  const [pending, setPending] = createSignal<WorktreeDeletion & { projectId: string }>()
   let timer: ReturnType<typeof setTimeout> | undefined
   const cancel = () => {
     clearTimeout(timer)
@@ -62,9 +63,11 @@ export function createWorktreeDelete(opts: {
 
   const request = (projectId: string, worktreeId: string, intent: "arm" | "confirm") => {
     const store = opts.store(projectId)
+    const worktree = store?.worktrees().find((wt) => wt.id === worktreeId)
     const run = store?.runStatuses()[worktreeId]?.state
     if (
-      !store?.worktrees().some((wt) => wt.id === worktreeId) ||
+      !store ||
+      !worktree ||
       opts.busy(projectId, worktreeId) ||
       opts.blocked(projectId, worktreeId) ||
       (run && run !== "idle")
@@ -72,7 +75,8 @@ export function createWorktreeDelete(opts: {
       cancel()
       return
     }
-    if (pending()?.projectId === projectId && pending()?.worktreeId === worktreeId) {
+    const target = pending()
+    if (target?.projectId === projectId && target.worktreeId === worktreeId) {
       if (intent === "arm") {
         clearTimeout(timer)
         timer = setTimeout(cancel, CONFIRM_MS)
@@ -80,14 +84,14 @@ export function createWorktreeDelete(opts: {
       }
       cancel()
       store.setBusy((prev) => new Map([...prev, [worktreeId, { reason: "deleting" as const }]]))
-      opts.remove(projectId, worktreeId)
+      opts.remove(target)
       select(projectId, worktreeId)
       return
     }
     cancel()
     const family = families(store.managedSessions(), store.worktrees(), [], store.pending())
     opts.reveal(projectId, worktreeId, family.owner.get(worktreeId))
-    setPending({ projectId, worktreeId })
+    setPending({ projectId, worktreeId, scope: deletionScope(worktree) })
     timer = setTimeout(cancel, CONFIRM_MS)
   }
 
