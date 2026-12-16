@@ -1,6 +1,6 @@
 import { fetchKiloImageModels, fetchKiloTranscriptionModels } from "@kilocode/kilo-gateway"
 import { Effect } from "effect"
-import { HttpServerRequest } from "effect/unstable/http"
+import { HttpClient, HttpServerRequest } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "@/server/routes/instance/httpapi/api"
 import { AudioTranscriptionsBody } from "../groups/kilo-gateway"
@@ -14,6 +14,9 @@ import { AccountContextError } from "@/kilocode/permission/account-context-wire"
 import { gatewayBase } from "@/kilocode/provider/uts-gateway"
 import { disconnect } from "@/kilocode/server/sse"
 import z from "zod"
+import { Config } from "@/config/config"
+import * as Images from "@/kilocode/image-generation"
+import * as Network from "@/kilocode/sandbox/network"
 
 const orgId = z.guid()
 
@@ -119,9 +122,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return { authenticated: false, uts: noActive ? { ...uts, version: null } : uts, legacyAccount }
     })
 
-    const managedCatalog = Effect.fn("KiloGatewayHttpApi.managedCatalog")(function* (
-      kind: "image" | "transcription",
-    ) {
+    const managedCatalog = Effect.fn("KiloGatewayHttpApi.managedCatalog")(function* (kind: "image" | "transcription") {
       const { state } = yield* Effect.promise(() => serveAccount.read())
       if (state.state !== "signed_in" || state.version === undefined)
         return yield* Effect.fail(new HttpApiError.Unauthorized({}))
@@ -141,6 +142,16 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
     })
 
     const imageModels = Effect.fn("KiloGatewayHttpApi.imageModels")(function* () {
+      const config = yield* Config.Service
+      const global = yield* config.getGlobal()
+      const custom = yield* Effect.try({
+        try: () => Images.source(global),
+        catch: () => new HttpApiError.BadRequest({}),
+      })
+      if (custom) {
+        const http = yield* HttpClient.HttpClient.pipe(Effect.provide(Network.httpLayer))
+        return yield* Images.models(http, custom).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      }
       return yield* managedCatalog("image")
     })
 
@@ -192,9 +203,7 @@ export const kiloGatewayHandlers = HttpApiBuilder.group(InstanceHttpApi, "kilo",
       return yield* denyUnsupportedKiloOperation
     })
 
-    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (_ctx: {
-      params: { id: string }
-    }) {
+    const cloudSession = Effect.fn("KiloGatewayHttpApi.cloudSession")(function* (_ctx: { params: { id: string } }) {
       return yield* denyUnsupportedKiloOperation
     })
 
