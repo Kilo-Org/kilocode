@@ -295,11 +295,13 @@ function migrateModel(info: typeof ConfigProviderV1.Model.Type, packageName?: st
     // kilocode_change end
     cost: costs,
     disabled: info.status === "deprecated" ? true : undefined,
+    // kilocode_change start - omitted limits must not replace catalog values
     limit: info.limit && {
-      context: int(info.limit.context),
-      input: info.limit.input === undefined ? undefined : int(info.limit.input),
-      output: int(info.limit.output),
+      ...(info.limit.context === undefined ? {} : { context: int(info.limit.context) }),
+      ...(info.limit.input === undefined ? {} : { input: int(info.limit.input) }),
+      ...(info.limit.output === undefined ? {} : { output: int(info.limit.output) }),
     },
+    // kilocode_change end
   }
 }
 
