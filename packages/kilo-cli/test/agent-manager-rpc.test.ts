@@ -307,7 +307,9 @@ test(
       const metadata = { [KiloGatewayRpc.PLATFORM_METADATA_KEY]: "agent-manager" }
       const parent = yield* participant(directory, { metadata })
       const folder = path.join(global.data, "scratchpads", parent.sessionID)
-      expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
+      const initial = yield* parent.prompt
+      expect(initial).toContain(`Shared scratchpad: ${folder}`)
+      expect(initial).not.toMatch(/Swarm board across worktrees|## Supervise PRs/)
       const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
       expect(workflow).toContain("open the requested PR here")
       expect(workflow).toContain("instead of starting another worker")
@@ -326,6 +328,17 @@ test(
       expect(workflow).toContain("Do not forward the notification itself")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
 
+      const note = path.join(folder, "contracts", "wire.md")
+      yield* parent.run("write", { path: note, content: "Transport contract" })
+      const open = (file: string, member = parent) =>
+        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
+      expect(yield* open(note)).toContain(note)
+      expect(yield* parent.prompt).not.toContain("Swarm board across worktrees")
+      const otherParent = yield* participant(directory, { metadata })
+      expect(yield* otherParent.prompt).not.toContain(folder)
+      expect((yield* otherParent.run("read", { path: note }).pipe(Effect.flip)).message).toContain("another session")
+      expect((yield* otherParent.run("write", { path: note, content: "overwrite" }).pipe(Effect.flip)).message).toContain("another session")
+
       const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
       const worker = yield* participant(workerDir, {
         metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
@@ -339,7 +352,7 @@ test(
         const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)
         expect(error.message).toContain("only in Agent Manager")
       }
-      expect(yield* solo.prompt).not.toContain("swarm-worktrees")
+      expect(yield* solo.prompt).not.toMatch(/swarm-worktrees|Shared scratchpad:/)
       expect(yield* worker.prompt).toContain(folder)
       expect(yield* parent.prompt).toContain("Swarm board across worktrees")
       yield* worker.run("board_post", { to: "main", type: "RESULT", body: "Ready" })
@@ -352,7 +365,6 @@ test(
       const peer = yield* participant(peerDir, {
         metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
       })
-      const otherParent = yield* participant(directory, { metadata })
       const unrelated = yield* participant(peerDir, {
         metadata: { ...metadata, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: otherParent.sessionID },
       })
@@ -427,15 +439,11 @@ test(
       )
       expect(blocked.message).toContain("Do not edit Agent Manager state directly")
       const plan = path.join(folder, "AGENTS.md")
-      const note = path.join(folder, "contracts", "wire.md")
-      yield* parent.run("write", { path: note, content: "Transport contract" })
       expect(yield* worker.run("read", { path: folder })).toContain("contracts")
       expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
       expect(yield* worker.run("glob", { path: folder, pattern: "**/*.md" })).toContain("wire.md")
       expect(yield* worker.run("grep", { path: `local:${folder}`, pattern: "Transport" })).toContain("Transport contract")
-      const open = (file: string, member = worker) =>
-        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
-      expect(yield* open(note)).toContain(note)
+      expect(yield* open(note, worker)).toContain(note)
       expect(yield* open(note, solo)).toContain("Cannot open this scratchpad document")
       expect(yield* open("\\\\server\\share\\note.md")).toContain("Cannot open a network path")
       expect(yield* open("//server/share/note.md")).toContain("Cannot open a network path")
@@ -484,6 +492,21 @@ test(
         const pattern = name === "grep" ? "unrelated" : "*.md"
         expect((yield* worker.run(name, { pattern, path: path.dirname(other) }).pipe(Effect.flip)).message).toContain(folder)
       }
+      // Only glob treats these spellings as omitted. A literal lookup would follow the foreign link.
+      yield* Effect.promise(() => Bun.write(path.join(workerDir, "local.md"), "worker"))
+      for (const root of ["null", "undefined"]) {
+        yield* Effect.promise(() => symlink(path.dirname(other), path.join(workerDir, root), "junction"))
+        expect(yield* worker.run("glob", { path: root, pattern: "*.md" })).toContain("local.md")
+        expect((yield* worker.run("grep", { path: root, pattern: "unrelated" }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      for (const [from, to, original] of [[note, other, "Transport contract"], [other, note, "unrelated group"]]) {
+        const patchText = `*** Begin Patch\n*** Update File: ${from}\n*** Move to: ${to}\n@@\n-${original}\n+changed\n*** End Patch`
+        expect((yield* worker.run("patch", { patchText }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      // Unknown machines use POSIX paths even when the host uses a drive letter.
+      const remote = `fixture:/${path.relative(path.parse(other).root, other).split(path.sep).join("/")}`
+      const failed = yield* worker.run("read", { path: remote }).pipe(Effect.flip)
+      expect(failed.message).toContain(`Unable to read ${remote}`)
       const cwd = { absolute: AbsolutePath.make(path.dirname(other)), environment: worker.environment }
       for (const [name, input] of [
         ["read", { path: "private.md" }],

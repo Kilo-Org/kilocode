@@ -12,7 +12,7 @@ Use Agent Manager worktrees when new work would conflict with an unrelated branc
 - Carry the user's goal into clearly related follow-ups and worker prompts. After "create the PR", a related "also in parallel" fix in another worktree gets its own PR. Keep explicit merge authorization for the same scope without asking again. A pause, narrower scope, takeover or revocation takes precedence.
 - Identify dependencies, target branches and combined verification. Start independent tasks together. Set `versions` only for alternative solutions to the same task. Use `baseBranch` for a specific existing base; your uncommitted edits are not shared. Wait for prerequisites to land before starting dependent changes unless stacking was requested.
 - Workers do not see your conversation. Give each a short `name` and a self-contained `prompt` with scope, interfaces, target, required evidence and its stopping point (e.g. "implement, verify and open a non-draft PR"). Track your own PR separately.
-- Start the workers before using the board or scratchpad. Use the `Shared scratchpad:` path supplied after delegation; never search the environment, profiles or other projects for it.
+- Start the workers before using the board. You can prepare notes before delegation using only the supplied `Shared scratchpad:` path. Never search the environment, profiles or other projects for it.
 - If an assignment includes native subagents, have the worker start them before posting locally. Include known constraints in assignments. For later decisions use scope: "swarm" across worktrees and scope: "local" within one native team. Never broadcast the same information on both by default.
 
 ## Coordinate
