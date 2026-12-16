@@ -6,11 +6,6 @@ import { Patch } from "@opencode/util/patch"
 import { Effect, Result } from "effect"
 import { assertMutablePath, MESSAGE } from "./protection"
 
-// Only these tools expose their write targets. This guard is not a filesystem sandbox:
-// shell commands and the programs they run are subject to their own permissions.
-const mutations = new Set(["patch", "edit", "write"])
-const reads = new Set(["read", "grep", "glob"])
-
 /**
  * Resolve once for both guards, using the same session cwd and machine rules as the file tools.
  * Only local paths can refer to this host's scratchpads.
@@ -21,35 +16,41 @@ export const guard = Effect.fn("AgentManager.guard")(function* (
   input: unknown,
   swarm: boolean,
 ) {
-  const read = swarm && reads.has(tool)
-  const paths = read ? readTargets(tool, input) : mutationTargets(tool, input)
-  if (!paths.length) return
-  const targets = yield* Effect.forEach(paths, (file) => access.locate(file)).pipe(
+  const request = toolTargets(tool, input, swarm)
+  if (!request) return
+  const targets = yield* Effect.forEach(request.paths, (file) => access.locate(file)).pipe(
     Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
   )
-  if (!read)
+  if (!request.read)
     yield* Effect.try({
       try: () => targets.forEach((target) => assertMutablePath(target.absolute)),
       catch: () => new Tool.Error({ message: MESSAGE }),
     })
   return {
-    read,
+    read: request.read,
     paths: targets.flatMap((target) => target.environment.id === Environment.localID ? [target.absolute] : []),
   }
 })
 
-function readTargets(tool: string, input: unknown) {
-  if (!isRecord(input)) return []
-  if (tool === "read") return typeof input.path === "string" && !Skill.isUri(input.path) ? [input.path] : []
-  if (tool === "glob" && (input.path === "undefined" || input.path === "null")) return ["."]
-  return [typeof input.path === "string" ? input.path : "."]
+// Shell commands and the programs they run are subject to their own permissions.
+export function toolTargets(tool: string, input: unknown, swarm: boolean) {
+  if (!isRecord(input)) return
+  const path = typeof input.path === "string" ? input.path : undefined
+  if (tool === "patch") {
+    const paths = patchTargets(input.patchText)
+    return paths.length ? { read: false, paths } : undefined
+  }
+  if (tool === "edit" || tool === "write") return path === undefined ? undefined : { read: false, paths: [path] }
+  if (!swarm) return
+  if (tool === "read" && path !== undefined && !Skill.isUri(path)) return { read: true, paths: [path] }
+  if (tool !== "glob" && tool !== "grep") return
+  const root = tool === "glob" && (path === "undefined" || path === "null") ? undefined : path
+  return { read: true, paths: [root ?? "."] }
 }
 
-export function mutationTargets(tool: string, input: unknown) {
-  if (!mutations.has(tool) || !isRecord(input)) return []
-  if (tool !== "patch") return typeof input.path === "string" ? [input.path] : []
-  if (typeof input.patchText !== "string") return []
-  const parsed = Patch.parse(input.patchText)
+function patchTargets(text: unknown) {
+  if (typeof text !== "string") return []
+  const parsed = Patch.parse(text)
   if (Result.isFailure(parsed)) return []
   return parsed.success.flatMap((hunk) =>
     hunk.type === "update" && hunk.movePath ? [hunk.path, hunk.movePath] : [hunk.path],
