@@ -12,6 +12,14 @@ import * as Log from "@opencode-ai/core/util/log"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder" // kilocode_change
 import { httpClient } from "@opencode-ai/core/effect/app-node-platform" // kilocode_change
+import {
+  BASE_URL as FLUENCE_BASE_URL,
+  ENV_KEY as FLUENCE_ENV_KEY,
+  ENV_URL as FLUENCE_ENV_URL,
+  FluenceResponse,
+  parseModels as parseFluenceModels,
+  PROVIDER_ID as FLUENCE_ID,
+} from "@/kilocode/fluence/catalog"
 
 type Models = Provider["models"]
 type KiloOptions = NonNullable<Parameters<typeof fetchKiloModels>[0]>
@@ -123,8 +131,23 @@ export const layer: Layer.Layer<
       return Object.fromEntries((json.data ?? []).map((item) => [item.id, aperture(item)]))
     })
 
+    const fetchFluenceModels = Effect.fn("ModelCache.fetchFluenceModels")(function* (options: Options) {
+      const baseURL = options.baseURL ?? FLUENCE_BASE_URL
+      const url = `${baseURL.replace(/\/+$/, "")}/models`
+      const base = HttpClientRequest.get(url).pipe(HttpClientRequest.acceptJson)
+      const req = options.apiKey ? HttpClientRequest.bearerToken(base, options.apiKey) : base
+      const response = yield* req.pipe(http.execute, Effect.timeout("10 seconds"))
+      if (response.status < 200 || response.status >= 300) {
+        log.error("fluence model fetch failed", { status: response.status })
+        return {}
+      }
+
+      const json = yield* HttpClientResponse.schemaBodyJson(FluenceResponse)(response)
+      return parseFluenceModels(json)
+    })
+
     const authOptions = Effect.fn("ModelCache.authOptions")(function* (providerID: string) {
-      if (providerID !== "kilo" && providerID !== "apertis") return {}
+      if (providerID !== "kilo" && providerID !== "apertis" && providerID !== FLUENCE_ID) return {}
       const config = yield* cfg.get()
       const options: Options = {}
 
@@ -156,12 +179,29 @@ export const layer: Layer.Layer<
         })
       }
 
+      if (providerID === FLUENCE_ID) {
+        const item = config.provider?.[providerID]
+        if (item?.options?.apiKey) options.apiKey = item.options.apiKey
+        if (item?.options?.baseURL) options.baseURL = item.options.baseURL
+
+        const info = yield* auth.get(providerID)
+        if (info?.type === "api") options.apiKey = info.key
+        if (process.env[FLUENCE_ENV_KEY]) options.apiKey = process.env[FLUENCE_ENV_KEY]
+        if (process.env[FLUENCE_ENV_URL]) options.baseURL = process.env[FLUENCE_ENV_URL]
+        log.debug("fluence auth options resolved", {
+          providerID,
+          hasKey: !!options.apiKey,
+          hasBaseURL: !!options.baseURL,
+        })
+      }
+
       return options
     })
 
     const fetchModels = (providerID: string, options: Options): Effect.Effect<Result, unknown> => {
       if (providerID === "kilo") return kilo.fetch(options)
       if (providerID === "apertis") return fetchApertisModels(options).pipe(Effect.map((models) => ({ models })))
+      if (providerID === FLUENCE_ID) return fetchFluenceModels(options).pipe(Effect.map((models) => ({ models })))
       log.debug("provider not implemented", { providerID })
       return Effect.succeed({ models: {} })
     }
@@ -195,7 +235,8 @@ export const layer: Layer.Layer<
           options?.policyStamp,
         ])
       }
-      if (providerID === "apertis") return JSON.stringify([providerID, options?.baseURL, options?.apiKey])
+      if (providerID === "apertis" || providerID === FLUENCE_ID)
+        return JSON.stringify([providerID, options?.baseURL, options?.apiKey])
       return providerID
     }
 

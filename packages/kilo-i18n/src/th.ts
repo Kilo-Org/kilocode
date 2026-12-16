@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "โมเดล Gemini สำหรับคำตอบที่รวดเร็วและเป็นโครงสร้าง",
   "settings.providers.note.openrouter": "เข้าถึงโมเดลที่รองรับทั้งหมดจากผู้ให้บริการเดียว",
   "settings.providers.note.vercel": "เข้าถึงโมเดล AI แบบรวมศูนย์พร้อมการกำหนดเส้นทางอัจฉริยะ",
+  "settings.providers.note.fluence": "การอนุมานแบบรวมที่เข้ากันได้กับ OpenAI สำหรับโมเดลชั้นนำและโมเดลโอเพ่นเวต",
 
   // Reasoning block label
   "ui.reasoning.label": "การให้เหตุผล",

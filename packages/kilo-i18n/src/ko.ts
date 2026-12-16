@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "빠르고 구조화된 응답을 위한 Gemini 모델",
   "settings.providers.note.openrouter": "하나의 제공업체에서 모든 지원 모델에 액세스",
   "settings.providers.note.vercel": "스마트 라우팅으로 AI 모델에 통합 액세스",
+  "settings.providers.note.fluence": "프런티어 및 오픈 웨이트 모델을 통합하는 OpenAI 호환 추론",
 
   // Reasoning block label
   "ui.reasoning.label": "추론",
