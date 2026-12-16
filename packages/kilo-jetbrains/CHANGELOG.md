@@ -822,6 +822,19 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.16] - 2026-12-16
+
+### Fixed
+- fix(jetbrains): scope instance disposal to the disposed directory by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17196
+- fix(cli): keep required organization policies blocked by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17199
+- fix(cli): restore anonymous kilo-auto/free while signed out by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17203
+- fix(jetbrains): sign release changelog commits by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17218
+- fix(jetbrains): load managed account profiles by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17219
+
+### Changed
+- release(jetbrains): v7.2.1-rc.15 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17210
+
+
 ## [7.2.1-rc.15] - 2026-12-16
 
 ### Added
