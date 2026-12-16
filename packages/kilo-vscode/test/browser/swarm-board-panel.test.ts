@@ -32,9 +32,11 @@ test.skipIf(!executable)(
       await page.getByRole("button", { name: "Open board", exact: true }).press("Enter")
 
       const panel = page.locator(".am-board-panel")
-      await panel.waitFor({ state: "visible" })
+      // The inspector shell can be visible before the board posts render.
+      const post = panel.getByText("Board post from main")
+      await post.waitFor({ state: "visible" })
       expect(await panel.evaluate((element) => element.classList.contains("am-board-panel-visible"))).toBe(true)
-      expect(await panel.getByText("Board post from main").count()).toBe(1)
+      expect(await post.count()).toBe(1)
       expect(await page.locator('[data-component="dialog"]').count()).toBe(0)
 
       const boardScroll = panel.locator(".task-board-scroll")
@@ -60,7 +62,7 @@ test.skipIf(!executable)(
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "visible" })
       await page.getByRole("button", { name: "Cancel", exact: true }).click()
       await page.getByText("Reset this board?", { exact: true }).waitFor({ state: "hidden" })
-      expect(await panel.getByText("Board post from main").count()).toBe(1)
+      expect(await post.count()).toBe(1)
     }),
   40_000,
 )
