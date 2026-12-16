@@ -609,7 +609,8 @@ export const dict = {
   "session.cloud.failure.organization": "Autoryzuj wybraną organizację, aby wyświetlić sesje w chmurze.",
   "session.cloud.failure.unsupported": "Zaktualizuj Kilo do wersji obsługującej sesje w chmurze w tym trybie.",
   "session.cloud.failure.denied": "To konto nie ma uprawnień do wyświetlania tych sesji w chmurze.",
-  "session.cloud.failure.invalid": "Kilo otrzymało nieprawidłowe dane sesji. Zaktualizuj Kilo lub skontaktuj się z pomocą techniczną.",
+  "session.cloud.failure.invalid":
+    "Kilo otrzymało nieprawidłowe dane sesji. Zaktualizuj Kilo lub skontaktuj się z pomocą techniczną.",
   "session.cloud.failure.notFound": "Te sesje w chmurze nie są już dostępne.",
   "session.cloud.import": "Importuj z chmury",
   "feedback.button": "Opinie i wsparcie",

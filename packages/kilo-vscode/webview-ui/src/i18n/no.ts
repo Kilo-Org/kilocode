@@ -609,7 +609,8 @@ export const dict = {
   "session.cloud.repoOnly": "Kun dette repositoriet",
   "session.cloud.failure.retryable": "Skyøktene er midlertidig utilgjengelige.",
   "session.cloud.failure.signIn": "Logg inn på Kilo for å se skyøkter.",
-  "session.cloud.failure.reconnect": "Koble til Kilo-kontoen din på nytt, eller godkjenn den valgte organisasjonen på nytt.",
+  "session.cloud.failure.reconnect":
+    "Koble til Kilo-kontoen din på nytt, eller godkjenn den valgte organisasjonen på nytt.",
   "session.cloud.failure.organization": "Godkjenn den valgte organisasjonen for å se skyøkter.",
   "session.cloud.failure.unsupported": "Oppdater Kilo til en versjon som støtter skyøkter i denne modusen.",
   "session.cloud.failure.denied": "Denne kontoen har ikke tilgang til disse skyøktene.",

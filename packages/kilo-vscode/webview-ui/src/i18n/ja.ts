@@ -644,7 +644,8 @@ export const dict = {
   "session.cloud.failure.organization": "クラウドセッションを表示するには、選択した組織を認証してください。",
   "session.cloud.failure.unsupported": "このモードでクラウドセッションに対応したバージョンに Kilo を更新してください。",
   "session.cloud.failure.denied": "このアカウントには、これらのクラウドセッションを表示する権限がありません。",
-  "session.cloud.failure.invalid": "Kilo が無効なセッションデータを受信しました。Kilo を更新するか、サポートにお問い合わせください。",
+  "session.cloud.failure.invalid":
+    "Kilo が無効なセッションデータを受信しました。Kilo を更新するか、サポートにお問い合わせください。",
   "session.cloud.failure.notFound": "これらのクラウドセッションは利用できなくなりました。",
   "session.cloud.import": "クラウドからインポート",
   "feedback.button": "フィードバック & サポート",

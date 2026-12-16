@@ -152,8 +152,11 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
             ) : undefined,
         }}
         emptyMessage={
-          state().kind === "loading" ? language.t("common.loading") :
-            state().kind === "ready" ? language.t("session.empty") : ""
+          state().kind === "loading"
+            ? language.t("common.loading")
+            : state().kind === "ready"
+              ? language.t("session.empty")
+              : ""
         }
         groupBy={(s) => language.t(dateGroupKey(s.updatedAt))}
         sortGroupsBy={(a, b) => {
@@ -173,10 +176,12 @@ const CloudSessionList: Component<CloudSessionListProps> = (props) => {
       <div data-slot="session-list-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {notice()}
       </div>
-      <Show when={(() => {
-        const page = state()
-        return page.kind === "failed" ? page : undefined
-      })()}>
+      <Show
+        when={(() => {
+          const page = state()
+          return page.kind === "failed" ? page : undefined
+        })()}
+      >
         {(failed) => (
           <div class="cloud-session-load-more" role="status">
             <p>{language.t(failureKey[failed().failure])}</p>

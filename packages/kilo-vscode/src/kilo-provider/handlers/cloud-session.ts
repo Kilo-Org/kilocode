@@ -66,9 +66,8 @@ const failuresByReason: Readonly<Record<string, CloudSessionFailure>> = {
 function classify(error: unknown, status?: number): CloudSessionFailure {
   if (status === undefined) return "retryable"
   const reason = typeof error === "object" && error !== null && "error" in error ? error.error : undefined
-  const failure = typeof reason === "string" && Object.hasOwn(failuresByReason, reason)
-    ? failuresByReason[reason]
-    : undefined
+  const failure =
+    typeof reason === "string" && Object.hasOwn(failuresByReason, reason) ? failuresByReason[reason] : undefined
   if (failure) return failure
   if (status === 401) return "sign_in"
   if (status === 403) return "denied"
@@ -79,12 +78,14 @@ function classify(error: unknown, status?: number): CloudSessionFailure {
 
 const sessionDate = z.iso.datetime({ offset: true })
 const cloudPage = z.object({
-  cliSessions: z.array(z.object({
-    session_id: z.string().min(1),
-    title: z.string().nullable(),
-    created_at: sessionDate,
-    updated_at: sessionDate,
-  })),
+  cliSessions: z.array(
+    z.object({
+      session_id: z.string().min(1),
+      title: z.string().nullable(),
+      created_at: sessionDate,
+      updated_at: sessionDate,
+    }),
+  ),
   nextCursor: sessionDate.nullable(),
 })
 
@@ -110,7 +111,8 @@ export async function handleRequestCloudSessions(
     )
     if (ctx.current?.() === false) return fail("retryable")
     const status = result.response?.status
-    if (result.error !== undefined || (status !== undefined && status >= 400)) return fail(classify(result.error, status))
+    if (result.error !== undefined || (status !== undefined && status >= 400))
+      return fail(classify(result.error, status))
     const page = cloudPage.safeParse(result.data)
     if (!page.success) return fail("invalid")
 
@@ -210,9 +212,10 @@ export async function handleImportAndSend(
   const dir = ctx.getWorkspaceDirectory()
 
   const fail = (failure: CloudSessionFailure) => {
-    const error = ctx.current?.() === false
-      ? "The account or workspace changed. Your message was not sent."
-      : failureMessage[failure]
+    const error =
+      ctx.current?.() === false
+        ? "The account or workspace changed. Your message was not sent."
+        : failureMessage[failure]
     ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error })
   }
   let session: Session | undefined

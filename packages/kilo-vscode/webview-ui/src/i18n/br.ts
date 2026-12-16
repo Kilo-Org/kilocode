@@ -611,7 +611,8 @@ export const dict = {
   "session.cloud.failure.organization": "Autorize a organização selecionada para ver as sessões na nuvem.",
   "session.cloud.failure.unsupported": "Atualize o Kilo para uma versão compatível com sessões na nuvem neste modo.",
   "session.cloud.failure.denied": "Esta conta não tem permissão para ver essas sessões na nuvem.",
-  "session.cloud.failure.invalid": "O Kilo recebeu dados de sessão inválidos. Atualize o Kilo ou entre em contato com o suporte.",
+  "session.cloud.failure.invalid":
+    "O Kilo recebeu dados de sessão inválidos. Atualize o Kilo ou entre em contato com o suporte.",
   "session.cloud.failure.notFound": "Essas sessões na nuvem não estão mais disponíveis.",
   "session.cloud.import": "Importar da nuvem",
   "feedback.button": "Feedback e suporte",

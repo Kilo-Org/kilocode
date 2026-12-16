@@ -654,11 +654,14 @@ export const dict = {
   "session.cloud.repoOnly": "Uniquement ce dépôt",
   "session.cloud.failure.retryable": "Les sessions cloud sont temporairement indisponibles.",
   "session.cloud.failure.signIn": "Connectez-vous à Kilo pour afficher les sessions cloud.",
-  "session.cloud.failure.reconnect": "Reconnectez votre compte Kilo ou autorisez à nouveau l’organisation sélectionnée.",
+  "session.cloud.failure.reconnect":
+    "Reconnectez votre compte Kilo ou autorisez à nouveau l’organisation sélectionnée.",
   "session.cloud.failure.organization": "Autorisez l’organisation sélectionnée pour afficher les sessions cloud.",
-  "session.cloud.failure.unsupported": "Installez une version de Kilo qui prend en charge les sessions cloud dans ce mode.",
+  "session.cloud.failure.unsupported":
+    "Installez une version de Kilo qui prend en charge les sessions cloud dans ce mode.",
   "session.cloud.failure.denied": "Ce compte ne peut pas afficher ces sessions cloud.",
-  "session.cloud.failure.invalid": "Kilo a reçu des données de session non valides. Mettez Kilo à jour ou contactez l’assistance.",
+  "session.cloud.failure.invalid":
+    "Kilo a reçu des données de session non valides. Mettez Kilo à jour ou contactez l’assistance.",
   "session.cloud.failure.notFound": "Ces sessions cloud ne sont plus disponibles.",
   "session.cloud.import": "Importer depuis le cloud",
   "feedback.button": "Commentaires & support",

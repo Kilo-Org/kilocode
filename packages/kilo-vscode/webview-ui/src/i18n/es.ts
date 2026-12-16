@@ -653,7 +653,8 @@ export const dict = {
   "session.cloud.failure.signIn": "Inicia sesión en Kilo para ver las sesiones en la nube.",
   "session.cloud.failure.reconnect": "Vuelve a conectar tu cuenta de Kilo o a autorizar la organización seleccionada.",
   "session.cloud.failure.organization": "Autoriza la organización seleccionada para ver las sesiones en la nube.",
-  "session.cloud.failure.unsupported": "Actualiza Kilo a una versión compatible con las sesiones en la nube en este modo.",
+  "session.cloud.failure.unsupported":
+    "Actualiza Kilo a una versión compatible con las sesiones en la nube en este modo.",
   "session.cloud.failure.denied": "Esta cuenta no tiene permiso para ver estas sesiones en la nube.",
   "session.cloud.failure.invalid": "Kilo recibió datos de sesión no válidos. Actualiza Kilo o contacta con soporte.",
   "session.cloud.failure.notFound": "Estas sesiones en la nube ya no están disponibles.",

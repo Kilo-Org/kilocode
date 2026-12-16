@@ -647,7 +647,8 @@ export const dict = {
   "session.cloud.failure.organization": "Авторизуйте выбранную организацию, чтобы просмотреть облачные сеансы.",
   "session.cloud.failure.unsupported": "Обновите Kilo до версии, которая поддерживает облачные сеансы в этом режиме.",
   "session.cloud.failure.denied": "У этого аккаунта нет доступа к этим облачным сеансам.",
-  "session.cloud.failure.invalid": "Kilo получил некорректные данные сеанса. Обновите Kilo или обратитесь в службу поддержки.",
+  "session.cloud.failure.invalid":
+    "Kilo получил некорректные данные сеанса. Обновите Kilo или обратитесь в службу поддержки.",
   "session.cloud.failure.notFound": "Эти облачные сеансы больше недоступны.",
   "session.cloud.import": "Импорт из облака",
   "feedback.button": "Отзывы и поддержка",

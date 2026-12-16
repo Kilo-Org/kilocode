@@ -554,7 +554,8 @@ export const dict = {
   "session.cloud.repoOnly": "Only this repository",
   "session.cloud.failure.retryable": "Cloud sessions are temporarily unavailable.",
   "session.cloud.failure.signIn": "Sign in to Kilo to view cloud sessions.",
-  "session.cloud.failure.reconnect": "Reconnect your Kilo account or reauthorize the selected organization to view cloud sessions.",
+  "session.cloud.failure.reconnect":
+    "Reconnect your Kilo account or reauthorize the selected organization to view cloud sessions.",
   "session.cloud.failure.organization": "Authorize the selected organization to view cloud sessions.",
   "session.cloud.failure.unsupported": "Update Kilo to a version that supports cloud sessions in this mode.",
   "session.cloud.failure.denied": "This account does not have permission to view these cloud sessions.",

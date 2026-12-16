@@ -562,9 +562,11 @@ export const dict = {
   "session.cloud.failure.signIn": "برای مشاهدهٔ نشست‌های ابری وارد Kilo شوید.",
   "session.cloud.failure.reconnect": "حساب Kilo را دوباره متصل کنید یا به سازمان انتخاب‌شده دوباره مجوز بدهید.",
   "session.cloud.failure.organization": "برای مشاهدهٔ نشست‌های ابری به سازمان انتخاب‌شده مجوز بدهید.",
-  "session.cloud.failure.unsupported": "Kilo را به نسخه‌ای به‌روزرسانی کنید که در این حالت از نشست‌های ابری پشتیبانی کند.",
+  "session.cloud.failure.unsupported":
+    "Kilo را به نسخه‌ای به‌روزرسانی کنید که در این حالت از نشست‌های ابری پشتیبانی کند.",
   "session.cloud.failure.denied": "این حساب اجازهٔ مشاهدهٔ این نشست‌های ابری را ندارد.",
-  "session.cloud.failure.invalid": "Kilo داده‌های نامعتبر نشست را دریافت کرد. Kilo را به‌روزرسانی کنید یا با پشتیبانی تماس بگیرید.",
+  "session.cloud.failure.invalid":
+    "Kilo داده‌های نامعتبر نشست را دریافت کرد. Kilo را به‌روزرسانی کنید یا با پشتیبانی تماس بگیرید.",
   "session.cloud.failure.notFound": "این نشست‌های ابری دیگر در دسترس نیستند.",
   "session.cloud.import": "وارد کردن جلسه",
   "feedback.button": "بازخورد و پشتیبانی",

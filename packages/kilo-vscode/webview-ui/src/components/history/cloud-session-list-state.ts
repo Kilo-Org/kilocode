@@ -8,11 +8,8 @@ import type { CloudSessionInfo } from "../../types/messages/sessions"
 type Page = { rows: CloudSessionInfo[]; cursor: string | null }
 type Loading = Page & { kind: "loading"; requestID: string }
 
-export type CloudSessionListState = Page & (
-  | Loading
-  | { kind: "ready" }
-  | { kind: "failed"; failure: CloudSessionFailure }
-)
+export type CloudSessionListState = Page &
+  (Loading | { kind: "ready" } | { kind: "failed"; failure: CloudSessionFailure })
 
 export function startCloudSessionPage(
   state: CloudSessionListState,
@@ -20,10 +17,8 @@ export function startCloudSessionPage(
   intent: "reset" | "continue",
 ): Loading | undefined {
   if (intent === "reset") return { kind: "loading", requestID, rows: [], cursor: null }
-  if (
-    (state.kind === "ready" && state.cursor !== null) ||
-    (state.kind === "failed" && state.failure === "retryable")
-  ) return { kind: "loading", requestID, rows: state.rows, cursor: state.cursor }
+  if ((state.kind === "ready" && state.cursor !== null) || (state.kind === "failed" && state.failure === "retryable"))
+    return { kind: "loading", requestID, rows: state.rows, cursor: state.cursor }
 }
 
 export function settleCloudSessionPage(

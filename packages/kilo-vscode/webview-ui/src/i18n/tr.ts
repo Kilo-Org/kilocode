@@ -596,7 +596,8 @@ export const dict = {
   "session.cloud.failure.organization": "Bulut oturumlarını görüntülemek için seçili kuruluşu yetkilendirin.",
   "session.cloud.failure.unsupported": "Kilo’yu bu modda bulut oturumlarını destekleyen bir sürüme güncelleyin.",
   "session.cloud.failure.denied": "Bu hesabın bu bulut oturumlarını görüntüleme izni yok.",
-  "session.cloud.failure.invalid": "Kilo geçersiz oturum verileri aldı. Kilo’yu güncelleyin veya destek ekibiyle iletişime geçin.",
+  "session.cloud.failure.invalid":
+    "Kilo geçersiz oturum verileri aldı. Kilo’yu güncelleyin veya destek ekibiyle iletişime geçin.",
   "session.cloud.failure.notFound": "Bu bulut oturumları artık kullanılamıyor.",
   "session.cloud.import": "Buluttan içe aktar",
   "feedback.button": "Geri Bildirim ve Destek",
