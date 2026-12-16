@@ -212,6 +212,7 @@ function oauthReason(error: unknown): string {
 
 export interface State { // kilocode_change
   sessions?: Map<string, State> // kilocode_change - private ACP registrations
+  sessionConfig?: Record<string, ConfigMCPV1.Info> // kilocode_change - only present on a session view
   config: Record<string, ConfigMCPV1.Info>
   status: Record<string, Status>
   clients: Record<string, MCPClient>
@@ -784,7 +785,7 @@ const layer = Layer.effect(
     const disconnect = Effect.fn("MCP.disconnect")(function* (name: string) {
       // kilocode_change start
       const session = yield* McpSession.Current
-      if (session) return yield* McpSession.disconnect(yield* InstanceState.get(state), session, name)
+      if (session) return yield* McpSession.disconnect(yield* InstanceState.get(state), session, name, descendants)
       // kilocode_change end
       yield* requireMcpConfig(name)
       const s = yield* InstanceState.get(state)
@@ -806,6 +807,7 @@ const layer = Layer.effect(
     // kilocode_change end
 
     function requestTimeout(s: State, name: string, configured: McpEntry | undefined, fallback?: number) {
+      if (s.sessionConfig?.[name]) return s.sessionConfig[name].timeout ?? fallback // kilocode_change
       const staticTimeout = configured && isMcpConfigured(configured) ? configured.timeout : undefined
       return s.config[name]?.timeout ?? staticTimeout ?? fallback
     }
@@ -820,8 +822,8 @@ const layer = Layer.effect(
 
       for (const [clientName, client] of Object.entries(s.clients)) {
         if (s.status[clientName]?.status !== "connected") continue
-        const mcpConfig = config[clientName]
-        const entry = s.config[clientName] ?? (mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : undefined) // kilocode_change
+        const mcpConfig = s.sessionConfig?.[clientName] ?? config[clientName] // kilocode_change
+        const entry = mcpConfig && isMcpConfigured(mcpConfig) ? mcpConfig : s.config[clientName]
         const listed = s.defs[clientName]
         if (!listed) {
           yield* Effect.logWarning("missing cached tools for connected server", { clientName })

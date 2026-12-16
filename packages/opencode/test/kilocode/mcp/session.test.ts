@@ -44,6 +44,10 @@ it.instance("keeps same-name ACP tools, resources and instructions private in on
       { uri: "identity://current", text: "first" },
     ])
     expect(yield* first(mcp.readResource("private", "identity://current"))).toBeUndefined()
+    expect(yield* mcp.readResource("tools", "identity://current")).toBeUndefined()
+    expect((yield* mcp.readResource("shared", "identity://current"))?.contents).toEqual([
+      { uri: "identity://current", text: "workspace" },
+    ])
 
     yield* second(mcp.disconnect("tools"))
     expect(Object.keys(yield* second(mcp.clients())).sort()).toEqual(["private", "shared"])
@@ -63,4 +67,25 @@ it.instance("a failed session server cannot fall back to a workspace client with
     yield* session(mcp.disconnect("tools"))
     expect(Object.keys(yield* session(mcp.tools()))).toEqual(["tools_whoami"])
   }),
+)
+
+it.instance(
+  "a private registration shadows the workspace timeout only for its own session",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* MCP.Service
+      const session = Effect.provideService(McpSession.Current, "ses_timeout")
+      yield* mcp.add("tools", server("workspace"))
+      yield* session(mcp.add("tools", server("session")))
+      expect((yield* mcp.tools()).tools_whoami.timeout).toBe(7000)
+      expect((yield* session(mcp.tools())).tools_whoami.timeout).toBe(12000)
+      yield* session(mcp.disconnect("tools"))
+      expect((yield* session(mcp.tools())).tools_whoami.timeout).toBe(7000)
+    }),
+  {
+    config: {
+      mcp: { tools: { ...server("workspace"), enabled: false, timeout: 7000 } },
+      experimental: { mcp_timeout: 12000 },
+    },
+  },
 )

@@ -311,14 +311,14 @@ export function make(input: {
     const state = yield* session.load({
       id: params.sessionId,
       cwd: params.cwd,
-      mcpServers: params.mcpServers ?? [],
+      mcpServers: params.mcpServers ?? (yield* session.tryGet(params.sessionId))?.mcpServers ?? [], // kilocode_change
       model,
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
     sessionSnapshots.set(state.id, snapshot)
 
-    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, params.mcpServers ?? [])
+    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, state.mcpServers) // kilocode_change
     yield* sendAvailableCommands(input.connection, state.id, snapshot)
 
     return {
@@ -350,19 +350,7 @@ export function make(input: {
 
     yield* abortBackingSession(removed)
     // kilocode_change start - release session clients without disconnecting workspace servers
-    yield* Effect.forEach(
-      servers?.keys() ?? [],
-      (name) =>
-        request(
-          () =>
-            input.sdk.mcp.disconnect(
-              { directory: removed.cwd, name },
-              { headers: { [McpSession.header]: removed.id }, throwOnError: true },
-            ),
-          "mcp",
-        ).pipe(Effect.ignore),
-      { concurrency: "unbounded", discard: true },
-    )
+    if (servers) yield* disconnectMcpServers(input.sdk, removed.cwd, removed.id, servers, []).pipe(Effect.ignore)
     // kilocode_change end
     return {}
   })
@@ -974,6 +962,28 @@ function sendAvailableCommands(
   })
 }
 
+// kilocode_change start - an explicit ACP list replaces the previous session registrations
+function disconnectMcpServers(
+  sdk: KiloClient,
+  directory: string,
+  sessionId: string,
+  current: Map<string, string>,
+  servers: readonly McpServer[],
+) {
+  const keep = new Set(servers.map((server) => server.name))
+  return Effect.forEach(
+    [...current.keys()].filter((name) => !keep.has(name)),
+    (name) =>
+      request(
+        () =>
+          sdk.mcp.disconnect({ directory, name }, { headers: { [McpSession.header]: sessionId }, throwOnError: true }),
+        "mcp",
+      ).pipe(Effect.tap(() => Effect.sync(() => current.delete(name)))),
+    { concurrency: "unbounded", discard: true },
+  )
+}
+// kilocode_change end
+
 function registerMcpServers(
   sdk: KiloClient,
   registered: Map<string, Map<string, string>>, // kilocode_change
@@ -1018,6 +1028,7 @@ function registerMcpServers(
       ),
     { concurrency: "unbounded" },
   ).pipe(
+    Effect.tap(() => disconnectMcpServers(sdk, directory, sessionId, current, servers)), // kilocode_change
     Effect.tap(() =>
       Effect.sync(() =>
         ACPProfile.duration("acp.mcp.register", started, {

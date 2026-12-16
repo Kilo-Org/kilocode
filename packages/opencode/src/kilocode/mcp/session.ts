@@ -29,6 +29,7 @@ export function view(workspace: State, id?: string): State {
     return { ...result, ...own }
   }
   return {
+    sessionConfig: local.config,
     config: merge(workspace.config, local.config),
     status: merge(workspace.status, local.status),
     clients: merge(workspace.clients, local.clients),
@@ -37,7 +38,12 @@ export function view(workspace: State, id?: string): State {
   }
 }
 
-export function disconnect(workspace: State, id: string, name: string) {
+export function disconnect(
+  workspace: State,
+  id: string,
+  name: string,
+  descendants: (pid: number) => Effect.Effect<number[]>,
+) {
   const local = workspace.sessions?.get(id)
   if (!local) return Effect.void
   const client = local.clients[name]
@@ -47,7 +53,7 @@ export function disconnect(workspace: State, id: string, name: string) {
   delete local.status[name]
   delete local.instructions[name]
   if (!Object.keys(local.config).length) workspace.sessions?.delete(id)
-  return client ? Effect.tryPromise(() => client.close()).pipe(Effect.ignore) : Effect.void
+  return client ? release({ clients: { [name]: client } }, descendants) : Effect.void
 }
 
 export function dispose(workspace: State, descendants: (pid: number) => Effect.Effect<number[]>) {

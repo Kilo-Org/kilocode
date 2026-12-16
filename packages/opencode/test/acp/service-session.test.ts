@@ -202,6 +202,7 @@ describe("ACP service sessions", () => {
     const history = [...messages] // kilocode_change
     const updates: SessionNotification[] = []
     const mcpAdds: string[] = []
+    const mcpDisconnects: string[] = [] // kilocode_change
     const aborts: string[] = []
     const forks: string[] = []
     const prompts: unknown[] = []
@@ -306,6 +307,12 @@ describe("ACP service sessions", () => {
           if (input.name) mcpAdds.push(input.name)
           return Promise.resolve({ data: {} })
         },
+        // kilocode_change start
+        disconnect: (input: { name: string }) => {
+          mcpDisconnects.push(input.name)
+          return Promise.resolve({ data: true })
+        },
+        // kilocode_change end
       },
     } as unknown as KiloClient
     const connection = {
@@ -329,6 +336,7 @@ describe("ACP service sessions", () => {
       service: ACPService.make({ sdk, connection, usage }),
       updates,
       mcpAdds,
+      mcpDisconnects, // kilocode_change
       aborts,
       forks,
       prompts,
@@ -338,6 +346,24 @@ describe("ACP service sessions", () => {
       events,
     }
   }
+
+  // kilocode_change start
+  it("drops removed MCP servers on load and distinguishes an omitted list from an empty resume list", async () => {
+    const { service, mcpAdds, mcpDisconnects } = makeService()
+    const session = { cwd: "/workspace", sessionId: "ses_loaded" }
+    const a = { name: "a", command: "node", args: ["a.js"], env: [] }
+    const b = { name: "b", command: "node", args: ["b.js"], env: [] }
+    await Effect.runPromise(service.loadSession({ ...session, mcpServers: [a, b] }))
+    await Effect.runPromise(service.loadSession({ ...session, mcpServers: [a] }))
+    expect(mcpDisconnects).toEqual(["b"])
+    await Effect.runPromise(service.resumeSession(session))
+    expect(mcpDisconnects).toEqual(["b"])
+    await Effect.runPromise(service.resumeSession({ ...session, mcpServers: [] }))
+    expect(mcpDisconnects).toEqual(["b", "a"])
+    await Effect.runPromise(service.resumeSession({ ...session, mcpServers: [a] }))
+    expect(mcpAdds).toEqual(["a", "b", "a"])
+  })
+  // kilocode_change end
 
   it("creates a backed session with config options and command update", async () => {
     const { service, updates, mcpAdds } = makeService()
