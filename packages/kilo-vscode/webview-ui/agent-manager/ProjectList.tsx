@@ -28,6 +28,7 @@ import { NewProjectDialog } from "./NewProjectDialog"
 import { CloneProjectDialog } from "./CloneProjectDialog"
 import { randomColor } from "./section-colors"
 import { createProjectStore, type ProjectStore } from "./project/store"
+import { groupProjectSessions } from "./project/sessions-live"
 import { createWorktreeDelete, type WorktreeDelete } from "./worktree-delete"
 import type { ModeRouter } from "./mode-router"
 import { CaffeinationButton } from "./CaffeinationButton"
@@ -54,6 +55,7 @@ interface Props {
   mode: ModeRouter
   /** Open the New Worktree dialog for a project; the app owns the catalogs it needs. */
   onNewWorktree?: (projectId: string) => void
+  onNewWorker?: (projectId: string, worktreeId?: string) => (() => void) | undefined
   defaultBase?: (projectId: string) => string | undefined
   onCreate?: (projectId: string) => void
   onSelect?: (target: AgentManagerSidebarTarget, restore?: boolean) => void
@@ -162,20 +164,8 @@ export const ProjectList: Component<Props> = (props) => {
     for (const project of props.projects) {
       const state = props.states[project.id]
       if (!state) continue
-      const local: ProjectSessionInfo[] = []
-      const worktrees = new Map<string, ProjectSessionInfo[]>()
-      for (const session of props.sessions[project.id] ?? []) {
-        if (session.worktreeId === null) {
-          local.push(session)
-          continue
-        }
-        const list = worktrees.get(session.worktreeId)
-        if (list) list.push(session)
-        else worktrees.set(session.worktreeId, [session])
-      }
       result.set(project.id, {
-        local,
-        worktrees,
+        ...groupProjectSessions(props.sessions[project.id] ?? []),
         byId: new Map(state.worktrees.map((worktree) => [worktree.id, worktree])),
       })
     }
@@ -359,6 +349,7 @@ export const ProjectList: Component<Props> = (props) => {
       onRemove={(projectId) => vscode.postMessage({ type: "agentManager.removeProject", projectId })}
       onHistory={props.onHistory}
       onNew={newWorktree}
+      onNewWorker={props.onNewWorker}
       onCreate={(projectId) => props.onCreate?.(projectId)}
       onSection={(projectId) => newSection(projectId)}
       onSettings={(projectId) => vscode.postMessage({ type: "openSettingsPanel", tab: "agentManager", projectId })}
@@ -379,6 +370,7 @@ export const ProjectList: Component<Props> = (props) => {
       body={(project) => (
         <ProjectSidebarBody
           project={project}
+          onNewWorker={(id) => props.onNewWorker?.(project.id, id)}
           nav={props.nav}
           state={props.states[project.id]}
           store={store(project.id)!}

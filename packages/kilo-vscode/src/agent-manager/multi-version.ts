@@ -1,5 +1,27 @@
 import { MAX_MULTI_VERSIONS } from "./constants"
 
+/** A configured worktree launch. Only a single, user-assigned worker has a parent. */
+export interface CreateMultiVersionRequest {
+  type: "agentManager.createMultiVersion"
+  parentSessionId?: string
+  projectId?: string
+  text?: string
+  /** Server command to execute as the first prompt instead of `text`. */
+  command?: string
+  arguments?: string
+  name?: string
+  versions: number
+  providerID?: string
+  modelID?: string
+  agent?: string
+  variant?: string
+  files?: InitialFile[]
+  baseBranch?: string
+  branchName?: string
+  modelAllocations?: ModelAllocation[]
+  requestId?: string
+}
+
 export interface ModelAllocation {
   providerID: string
   modelID: string

@@ -20,6 +20,7 @@ import type {
   BrowserViewport,
 } from "../../../../src/shared/browser-stream"
 import type { SessionInfo } from "@opencode/client"
+import type { CreateMultiVersionRequest, InitialFile } from "../../../../src/agent-manager/multi-version"
 import type {
   PRCommentRequest,
   PRMergeRequest,
@@ -63,16 +64,7 @@ export type {
 
 export type { SessionInfo }
 
-/**
- * A file the first prompt of a new worktree attaches. An `@` mention keeps its name and span, so the transcript
- * highlights it.
- */
-export type InitialFile = {
-  mime: string
-  url: string
-  name?: string
-  mention?: { start: number; end: number; text: string }
-}
+export type { CreateMultiVersionRequest, InitialFile, ModelAllocation } from "../../../../src/agent-manager/multi-version"
 
 export interface ProjectSessionInfo extends SessionInfo {
   worktreeId: string | null
@@ -205,14 +197,6 @@ export interface LocalGitStats {
 
 /** Maximum number of parallel worktree versions for multi-version mode. */
 export const MAX_MULTI_VERSIONS = 4
-
-/** Per-version model allocation for multi-model comparison mode. */
-export interface ModelAllocation {
-  providerID: string
-  modelID: string
-  count: number
-  variant?: string
-}
 
 /** Sidebar target a selection message resolves to. */
 export type AgentManagerSidebarTarget =
@@ -813,7 +797,7 @@ export interface RevealPathRequest {
 
 /** Create a worktree and move a session into it. */
 export interface PromoteSessionRequest {
-  type: "agentManager.promoteSession"
+  type: "agentManager.promoteSession" | "agentManager.restartWorker"
   projectId?: string
   sessionId: string
 }
@@ -1068,28 +1052,6 @@ export interface AgentManagerCopyFilePathRequest {
   type: "agentManager.copyFilePath"
   sessionId: string
   filePath: string
-}
-
-/** Create several worktree sessions for the same prompt (multi-version mode). */
-export interface CreateMultiVersionRequest {
-  type: "agentManager.createMultiVersion"
-  projectId?: string
-  text?: string
-  /** When set, the first prompt runs this server command instead of `text`. */
-  command?: string
-  arguments?: string
-  name?: string
-  versions: number
-  providerID?: string
-  modelID?: string
-  agent?: string
-  files?: InitialFile[]
-  baseBranch?: string
-  branchName?: string
-  /** Per-version model allocations for multi-model comparison mode. */
-  variant?: string
-  modelAllocations?: ModelAllocation[]
-  requestId?: string
 }
 
 /** Persist tab order for a context (worktree ID or "local"). */

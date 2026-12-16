@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm aracısı",
+  "agentManager.worker.add": "Swarm aracısı ekle…",
+  "agentManager.worker.new": "Yeni Swarm aracısı…",
+  "agentManager.worker.start": "Swarm aracısını başlat",
+  "agentManager.worker.joins": "Üst oturum:",
+  "agentManager.worker.choose": "Bir üst oturum seçin",
+  "agentManager.worker.unavailable": "Oturum kullanılamıyor",
+  "agentManager.worker.hint": "Üst oturumu kesintiye uğratmadan panoyu ve not defterini paylaşır.",
   "session.model.connecting": "Modele bağlanılıyor…",
   "session.model.switch": "Model değiştir…",
   "session.provider.unavailable": "Sağlayıcı geçici olarak kullanılamıyor",

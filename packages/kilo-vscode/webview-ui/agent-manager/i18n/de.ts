@@ -572,6 +572,7 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} gemergt",
   "agentManager.coordination.needsYou": "Braucht dich",
   "agentManager.coordination.freed": "Worktree freigegeben. Klicken Sie, um die Konversation zu lesen.",
+  "agentManager.coordination.continueInNewWorktree": "Sitzung in einem neuen Worktree fortsetzen",
   "agentManager.coordination.prs": "Pull Requests der Agenten",
   "agentManager.coordination.noPR": "Noch kein Pull Request",
 }

@@ -11,7 +11,7 @@ import { Effect, Option } from "effect"
 import path from "node:path"
 
 // These are permission wildcards: * crosses directory boundaries. Exceptions are applied after denies.
-function ignoredPaths(text: string) {
+export function ignoredPaths(text: string, platform = process.platform) {
   const rules = new Map([["*", false]])
   const exceptions: string[] = []
   for (const line of text.split("\n")) {
@@ -29,8 +29,8 @@ function ignoredPaths(text: string) {
   // Reassigning an existing pattern preserves its position relative to later, more specific rules.
   for (const glob of exceptions) rules.set(glob, false)
   const ordered = [...rules]
-  return (resource: string) =>
-    ordered.findLast(([pattern]) => Wildcard.match(resource, pattern, process.platform === "darwin"))?.[1] === true
+  const ignoreCase = platform === "darwin" || platform === "win32"
+  return (resource: string) => ordered.findLast(([pattern]) => Wildcard.match(resource, pattern, ignoreCase))?.[1] === true
 }
 
 function missing(error: unknown) {

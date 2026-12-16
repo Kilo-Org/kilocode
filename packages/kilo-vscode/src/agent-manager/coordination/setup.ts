@@ -65,7 +65,7 @@ export function createUpdates(p: Source): AgentUpdates {
     refresh: (projectId, id) => p.projectPollers.refreshChild(projectId, id),
     client: () => p.connection.client(),
     onEvent: (listener) => p.connection.onEvent(listener),
-    free: (child) => p.childWorktrees.free({ sessionId: child.sessionId }),
+    free: (child) => p.childWorktrees.free({ sessionId: child.sessionId, worktreeId: child.worktreeId }),
     log: (...args) => p.log(...args),
   })
 }
@@ -94,6 +94,7 @@ function inventory(contexts: ProjectContexts) {
         parentSessionId: session.parentSessionId,
         worktreeId: wt.id,
         recovered: wt.recoveredOwner,
+        addedByUser: wt.addedByUser,
         name: wt.label ?? wt.branch,
       })
     }

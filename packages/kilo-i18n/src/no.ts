@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm-agent",
+  "agentManager.worker.add": "Legg til Swarm-agent…",
+  "agentManager.worker.new": "Ny Swarm-agent…",
+  "agentManager.worker.start": "Start Swarm-agent",
+  "agentManager.worker.joins": "Overordnet økt:",
+  "agentManager.worker.choose": "Velg en overordnet økt",
+  "agentManager.worker.unavailable": "Økten er utilgjengelig",
+  "agentManager.worker.hint": "Deler tavlen og notatblokken uten å avbryte den overordnede økten.",
   "session.model.connecting": "Kobler til modellen…",
   "session.model.switch": "Bytt modell…",
   "session.provider.unavailable": "Leverandøren er midlertidig utilgjengelig",

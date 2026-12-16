@@ -8,6 +8,7 @@ import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
 import type { ProjectPollers } from "./project/pollers"
 import { initContextState } from "./project/init"
 import { pathKey } from "./project/paths"
+import type { Children } from "./coordination/release"
 
 export interface OrchestrationBridgeDeps {
   connection: AgentManagerConnection
@@ -28,6 +29,7 @@ export interface OrchestrationBridgeDeps {
   release?: (input: { sessionID: string; caller: string; force: boolean }) => Promise<string | undefined>
   stopChild?: (input: { sessionID: string; caller: string }) => Promise<boolean | string>
   reopen?: (input: { sessionID: string; caller: string }) => Promise<{ worktreeId: string; branch: string } | string>
+  restart?: Children["restart"]
   log: (...args: unknown[]) => void
 }
 
@@ -114,6 +116,7 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
     release: deps.release,
     stopChild: deps.stopChild,
     reopen: deps.reopen,
+    restart: deps.restart,
     log: (...args) => deps.log(...args),
   })
 }

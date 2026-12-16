@@ -553,6 +553,7 @@ export const dict = {
   "agentManager.coordination.merged": "รวมแล้ว {{count}}",
   "agentManager.coordination.needsYou": "ต้องการคุณ",
   "agentManager.coordination.freed": "Worktree ถูกปล่อยแล้ว คลิกเพื่ออ่านการสนทนา",
+  "agentManager.coordination.continueInNewWorktree": "ดำเนินเซสชันต่อใน Worktree ใหม่",
   "agentManager.coordination.prs": "Pull request ของเอเจนต์ในเซสชันนี้",
   "agentManager.coordination.noPR": "ยังไม่มี pull request",
 }

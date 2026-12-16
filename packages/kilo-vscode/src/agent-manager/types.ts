@@ -28,7 +28,7 @@ import type { ApplyConflict } from "./GitOps"
 import type { BranchListItem, WorktreeSetupErrorCode } from "./git-import"
 import type { OrphanDirectory, WorktreeHealth } from "./worktree-reconcile"
 import type { RunStatus } from "./run/manager"
-import type { InitialFile } from "./multi-version"
+import type { CreateMultiVersionRequest, InitialFile } from "./multi-version"
 import type { TerminalFont } from "./terminal-font"
 import type { TerminalPlacement, TerminalRequest, TerminalSnapshot } from "./terminal-layout"
 import type { ProjectSnapshot } from "./project/contexts"
@@ -715,7 +715,7 @@ interface RevealPathIn {
 }
 
 interface PromoteSessionIn {
-  type: "agentManager.promoteSession"
+  type: "agentManager.promoteSession" | "agentManager.restartWorker"
   projectId?: string
   sessionId: string
 }
@@ -800,26 +800,6 @@ interface CopyToClipboardIn {
 
 interface RequestRepoInfoIn {
   type: "agentManager.requestRepoInfo"
-}
-
-interface CreateMultiVersionIn {
-  type: "agentManager.createMultiVersion"
-  projectId?: string
-  text?: string
-  /** Server command to execute as the first prompt instead of `text`. */
-  command?: string
-  arguments?: string
-  name?: string
-  versions?: number
-  providerID?: string
-  modelID?: string
-  agent?: string
-  variant?: string
-  files?: InitialFile[]
-  baseBranch?: string
-  branchName?: string
-  modelAllocations?: Array<{ providerID: string; modelID: string; count: number; variant?: string }>
-  requestId?: string
 }
 
 interface RenameWorktreeIn {
@@ -1342,7 +1322,7 @@ export type AgentManagerInMessage =
   | OpenWorktreeIn
   | CopyToClipboardIn
   | RequestRepoInfoIn
-  | CreateMultiVersionIn
+  | CreateMultiVersionRequest
   | RenameWorktreeIn
   | OpenSettingsPanelIn
   | RequestStateIn
