@@ -68,6 +68,35 @@ describe("cloud session list handler", () => {
     ])
   })
 
+  it("offers a retry when the CLI is disconnected, rejects the request, or exceeds the list deadline", async () => {
+    const sent: unknown[] = []
+    const timeout = AbortSignal.timeout
+    let duration: number | undefined
+    AbortSignal.timeout = (ms) => {
+      duration = ms
+      const controller = new AbortController()
+      queueMicrotask(() => controller.abort())
+      return controller.signal
+    }
+    try {
+      await handleRequestCloudSessions({ ...context(sent), client: null }, request)
+      await handleRequestCloudSessions({
+        ...context(sent),
+        client: clientFor(async () => { throw new Error("private transport detail") }),
+      }, request)
+      const client = {
+        kilo: { cloudSessions: (_input: unknown, options: { signal: AbortSignal }) => stalled(options) },
+      } as unknown as CloudSessionContext["client"]
+      await handleRequestCloudSessions({ ...context(sent), client }, request)
+      expect(duration).toBe(30_000)
+      expect(sent).toEqual(Array.from({ length: 3 }, () => ({
+        type: "cloudSessionsFailed", requestID: request.requestID, failure: "retryable",
+      })))
+    } finally {
+      AbortSignal.timeout = timeout
+    }
+  })
+
   it("does not deliver a page after the account or workspace changes", async () => {
     const sent: unknown[] = []
     const loaded = Promise.withResolvers<unknown>()

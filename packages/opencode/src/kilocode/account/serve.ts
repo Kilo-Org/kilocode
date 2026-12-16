@@ -804,13 +804,16 @@ export function managedAccount(
     const { state: status } = await waitForAccount(read(), signal)
     if (owner !== state) throw fail("inactive")
     if (status.state === "failed") throw fail(status.reason, status.retryAfterSeconds)
+    if (status.state === "pending") throw fail("sign_in_in_progress")
     const snapshot = cached
     if (status.state !== "signed_in" || (accountVersion !== undefined && status.version !== accountVersion) || !snapshot)
       throw fail("inactive")
     const { grant, oauth, organization, policy, version: stamp } = snapshot.lease
+    const generation = flightGeneration
     const check = () => {
       signal.throwIfAborted()
-      if (state !== owner || version() !== stamp || cached?.projection.state.version !== status.version) {
+      if (state !== owner || version() !== stamp || cached?.projection.state.version !== status.version ||
+        (accountVersion === undefined && generation !== flightGeneration)) {
         throw fail("inactive")
       }
     }

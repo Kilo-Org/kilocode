@@ -567,8 +567,14 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
   let consent = true
   const allowed = new Set<string>()
   const transcript = {
-    info: { id, title: "Managed fixture", time: { created: 1, updated: 2 } },
-    messages: [],
+    info: { id, title: "Managed fixture", slug: "managed-fixture", version: "1", time: { created: 1, updated: 2 } },
+    messages: [{
+      info: {
+        id: "msg_fixture", sessionID: id, role: "user", time: { created: 1 },
+        agent: "code", model: { providerID: "kilo", modelID: "fixture" },
+      },
+      parts: [{ id: "prt_fixture", sessionID: id, messageID: "msg_fixture", type: "text", text: "Managed message" }],
+    }],
   }
   using receiver = Bun.serve({
     hostname: "127.0.0.1",
@@ -677,6 +683,13 @@ linux("cloud session HTTP reads and import use only the managed session grant", 
     expect(session).toMatchObject({ title: "Managed fixture" })
     expect(session.id).not.toBe(id)
     expect(await (await host(`/session/${session.id}`)).json()).toMatchObject({ id: session.id })
+    const history = await (await host(`/session/${session.id}/message`)).json()
+    expect(history).toMatchObject([{
+      info: { sessionID: session.id, role: "user" },
+      parts: [{ sessionID: session.id, type: "text", text: "Managed message" }],
+    }])
+    expect(history[0].info.id).not.toBe("msg_fixture")
+    expect(history[0].parts[0].id).not.toBe("prt_fixture")
     expect(await readFile(join(root, "restored.txt"), "utf8")).toBe("restored content\n")
     expect(sessionMint).toBe(2)
   } finally {

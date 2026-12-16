@@ -58,7 +58,7 @@ function classify(error: unknown, status?: number): CloudSessionFailure {
   if (
     status === 429 || (status !== undefined && status >= 500) ||
     reason === "unavailable" || reason === "rate_limited" || reason === "account_busy" ||
-    reason === "store_unavailable" || reason === "cancelled" || reason === "pending"
+    reason === "store_unavailable" || reason === "cancelled" || reason === "pending" || reason === "sign_in_in_progress"
   ) return "retryable"
   return "invalid"
 }

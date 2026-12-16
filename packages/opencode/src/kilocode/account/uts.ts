@@ -1269,7 +1269,7 @@ export function client(
     const token = await scopedToken(shared ? grant : policy ?? grant, "session-read", signal, policy?.org, shared)
     signal.throwIfAborted()
     check()
-    const url = new URL(`/api/trpc/${query.procedure}`, managedApiBase(env))
+    const url = new URL(`/api/trpc/${query.procedure}`, new URL(where.api).origin)
     url.searchParams.set("input", JSON.stringify(query.input))
     const response = await request(url.href, {
       headers: { Authorization: `Bearer ${token.access}` },

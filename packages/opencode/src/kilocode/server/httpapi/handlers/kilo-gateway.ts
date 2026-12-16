@@ -34,7 +34,7 @@ const orgId = z.guid()
 const listQuery = z.object({
   cursor: z.iso.datetime().optional(),
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).optional(),
-  gitUrl: z.string().min(1).optional(),
+  gitUrl: z.union([z.url(), z.string().regex(/^[^\s/:]+@[^\s/:]+:[^\s]+$/)]).optional(),
 })
 const sessionID = z.string().min(1)
 
