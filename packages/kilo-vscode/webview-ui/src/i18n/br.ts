@@ -128,6 +128,11 @@ export const dict = {
     "Conecte-se ao seu servidor {{provider}} local. Deixe a chave de API vazia se o servidor não exigir uma (padrão para localhost).",
   "provider.connect.atomicChat.description":
     "Conecte-se ao Atomic Chat na sua máquina (padrão http://127.0.0.1:1337). Nenhuma chave de API é necessária para o servidor local — inicie o Atomic Chat, carregue um modelo e conecte.",
+  "provider.connect.fluence.description.prefix": "Crie uma chave de API na ",
+  "provider.connect.fluence.description.keysLink": "Fluence",
+  "provider.connect.fluence.description.middle": " ou consulte a ",
+  "provider.connect.fluence.description.docsLink": "documentação da Fluence",
+  "provider.connect.fluence.description.suffix": ".",
   "provider.connect.apiKey.label": "Chave de API do {{provider}}",
   "provider.connect.apiKey.label.optional": "Chave de API do {{provider}} (opcional)",
   "provider.connect.apiKey.placeholder": "Chave de API",

@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "Hızlı, yapılandırılmış yanıtlar için Gemini modelleri",
   "settings.providers.note.openrouter": "Desteklenen tüm modellere tek sağlayıcıdan erişim",
   "settings.providers.note.vercel": "Akıllı yönlendirme ile AI modellerine birleşik erişim",
+  "settings.providers.note.fluence": "Öncü ve açık ağırlıklı modeller için birleşik OpenAI uyumlu çıkarım",
 
   // Reasoning block label
   "ui.reasoning.label": "Akıl Yürütme",

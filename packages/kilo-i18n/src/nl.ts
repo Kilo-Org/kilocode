@@ -17,6 +17,8 @@ export const dict = {
   "settings.providers.note.google": "Gemini-modellen voor snelle, gestructureerde antwoorden",
   "settings.providers.note.openrouter": "Toegang tot alle ondersteunde modellen via één provider",
   "settings.providers.note.vercel": "Geïntegreerde toegang tot AI-modellen met slimme routering",
+  "settings.providers.note.fluence":
+    "Geünificeerde OpenAI-compatibele inferentie voor frontier- en open-weight-modellen",
 
   // Reasoning block label
   "ui.reasoning.label": "Redenering",

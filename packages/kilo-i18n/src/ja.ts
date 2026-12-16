@@ -15,6 +15,7 @@ export const dict = {
   "settings.providers.note.google": "高速で構造化された応答向けのGeminiモデル",
   "settings.providers.note.openrouter": "1つのプロバイダーからすべての対応モデルにアクセス",
   "settings.providers.note.vercel": "スマートルーティングによるAIモデルへの統合アクセス",
+  "settings.providers.note.fluence": "最先端モデルとオープンウェイトモデルを統合するOpenAI互換推論",
 
   // Reasoning block label
   "ui.reasoning.label": "推論",
