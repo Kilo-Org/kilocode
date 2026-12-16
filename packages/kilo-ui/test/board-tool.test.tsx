@@ -53,6 +53,25 @@ test("a board post renders its route and stored message", async () => {
   expect(card.host.querySelector(".board-route-recipient")?.textContent).toBe(posted.toLabel)
   expect(card.host.querySelector('[data-slot="board-message-body"] strong')?.textContent).toBe("larger package")
   expect(card.host.textContent).toContain("Stored only. Delivery and reading are not confirmed.")
+  expect(card.host.querySelector("time")).toBeNull()
+})
+
+test("a board read shows when each message was stored", async () => {
+  const timestamp = Date.UTC(2021, 2, 3, 12)
+  const card = mountTool("board_read", {
+    input: {},
+    metadata: {},
+    partID: "board-read-time",
+    output: JSON.stringify({ messages: [{ ...posted, timestamp }], hasMore: false }),
+    status: "completed",
+    forceOpen: true,
+  })
+  mounted.push(card)
+
+  const time = await waitFor(() => card.host.querySelector('[data-slot="board-message-header"] time'))
+  expect(time.getAttribute("datetime")).toBe(new Date(timestamp).toISOString())
+  expect(time.textContent).toBe("Mar 3, 2021")
+  expect(time.getAttribute("aria-label")).toContain("March 3, 2021")
 })
 
 test("a board read renders every returned message as an inline event", async () => {
