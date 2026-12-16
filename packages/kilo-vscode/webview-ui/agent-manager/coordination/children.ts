@@ -152,12 +152,13 @@ export function childRow(
   }
 }
 
-/** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */
+/** Only a merged PR removes a worker from the count, regardless of activity or checkout ownership. */
 export function summary(rows: Pick<ChildRow, "activity" | "pr">[]) {
+  const merged = rows.filter((row) => row.pr?.state === "merged").length
   return {
     working: rows.filter((row) => running(row.activity)).length,
     attention: rows.filter((row) => row.activity === "waiting").length,
-    merged: rows.filter((row) => row.pr?.state === "merged").length,
-    total: rows.length,
+    merged,
+    unmerged: rows.length - merged,
   }
 }
