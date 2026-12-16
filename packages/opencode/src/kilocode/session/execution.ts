@@ -74,7 +74,8 @@ export const assertUnbound = Effect.fn("SessionBilling.assertUnbound")(function*
   const prior = saved?.history ?? { organization: yield* Visibility.organization(storage, root) }
   if (!("fresh" in prior) && prior.organization !== undefined) yield* changed()
   if (reserve) {
-    const pin: Pin = { binding: null, verified: true }
+    const pin: Pin =
+      "fresh" in prior || prior.organization === null ? { binding: null, verified: true } : { binding: null }
     yield* db
       .insert(Table)
       .values({ id: root, history: prior, pin })

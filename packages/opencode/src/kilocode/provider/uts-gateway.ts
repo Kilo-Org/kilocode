@@ -71,8 +71,9 @@ let previous: { scope: string; catalog: ManagedCatalog } | undefined
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
 const provenance = new WeakMap<object, Provenance>()
-// Snapshot keys whose on-disk file may still hold pre-refusal models because deletion or replacement write failed.
-const untrustedDisk = new Set<string>()
+// Snapshot keys whose on-disk file may still hold pre-refusal models, keyed by monotonic refusal generation.
+const untrustedDisk = new Map<string, number>()
+let refusalGen = 0
 const snapshotOps = new Map<string, Promise<void>>()
 const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
@@ -137,19 +138,27 @@ function snapshot(identity: Identity) {
 
 async function saveSnapshot(identity: Identity, models: Provider["models"], entry: Entry) {
   const key = snapshotKey(identity)
+  const gen = untrustedDisk.get(key)
   await enqueueSnapshot(
     identity,
     async () => {
       const { root, file } = snapshot(identity)
       await privateDirectory(root)
       await file.write(JSON.stringify({ models }))
-      untrustedDisk.delete(key)
+      if (catalog === entry && gen !== undefined && untrustedDisk.get(key) === gen) untrustedDisk.delete(key)
     },
     entry,
   )
 }
 
 async function loadSnapshot(identity: Identity) {
+  const key = snapshotKey(identity)
+  while (true) {
+    const pending = snapshotOps.get(key)
+    if (!pending) break
+    await pending
+  }
+  if (untrustedDisk.has(key)) return undefined
   const raw = await snapshot(identity).file.read()
   if (raw === undefined) return undefined
   // Kilo models carry runtime fields beyond the shared catalog schema (options, variants, BYOK and routing data).
@@ -160,14 +169,16 @@ async function loadSnapshot(identity: Identity) {
 
 async function clearSnapshot(identity: Identity) {
   const key = snapshotKey(identity)
+  const gen = ++refusalGen
+  untrustedDisk.set(key, gen)
   // Run refusal-triggered deletes unconditionally in FIFO order behind prior ops so reload/invalidation cannot
   // leave a pre-refusal snapshot on disk; any newer saveSnapshot queued afterward executes after this clear.
   await enqueueSnapshot(identity, async () => {
     try {
       await snapshot(identity).file.clear()
-      untrustedDisk.delete(key)
+      if (untrustedDisk.get(key) === gen) untrustedDisk.delete(key)
     } catch {
-      untrustedDisk.add(key)
+      if ((untrustedDisk.get(key) ?? 0) < gen) untrustedDisk.set(key, gen)
     }
   })
 }
@@ -406,10 +417,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
         entry.retry = result.error.retryAfter
         if (result.error.kind === "unauthorized") {
           if (previous?.scope === scope) previous = undefined
-          if (identity) {
-            untrustedDisk.add(snapshotKey(identity))
-            await clearSnapshot(identity)
-          }
+          if (identity) await clearSnapshot(identity)
         }
         const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
         if (catalog !== entry) return undefined
@@ -435,10 +443,7 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
       const item = reason(error)
       if (item.kind === "unauthorized") {
         if (previous?.scope === scope) previous = undefined
-        if (identity) {
-          untrustedDisk.add(snapshotKey(identity))
-          await clearSnapshot(identity)
-        }
+        if (identity) await clearSnapshot(identity)
       }
       const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
       if (catalog !== entry) return undefined

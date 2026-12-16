@@ -473,10 +473,15 @@ it.instance(
       expect(legacyMixedErr).toBeInstanceOf(Error)
       expect(legacyMixedErr instanceof Error ? legacyMixedErr.message : "").toContain("billing scope")
 
-      // Imported or historical session with no billing row and no trusted visibility is also not stamped verified Personal.
+      // Imported or historical session with no billing row and no trusted visibility is also not stamped verified Personal,
+      // whether first touched by V1 admission or V2 assertUnbound reservation.
       const importedSession = SessionID.make("ses_imported_no_billing_row")
       expect(yield* billing.check(importedSession)).toEqual({ anonymous: false })
       expect(yield* billing.check(importedSession)).toEqual({ anonymous: false })
+
+      const v2ImportedSession = SessionID.make("ses_v2_imported_no_billing_row")
+      yield* SessionBilling.assertUnbound(db, storage, v2ImportedSession, true)
+      expect(yield* billing.check(v2ImportedSession)).toEqual({ anonymous: false })
       expect(chatCalls).toBe(0)
 
       // Transient local store failure on an org-visible session returns retryable execution_unavailable.
