@@ -31,6 +31,8 @@ import { useLanguage } from "../src/context/language"
 
 export interface DocumentPanelProps {
   fileList?: (onPick: () => void) => JSX.Element
+  sourcePicker?: JSX.Element
+  commentScope?: Accessor<string>
   activeFileListed?: boolean
   tabs: Accessor<DocumentTab[]>
   active: Accessor<string | undefined>
@@ -285,7 +287,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
   )
   createEffect(
     on(
-      props.active,
+      [props.active, () => props.commentScope?.()],
       () => {
         setDraft(null)
         setEditing(null)
@@ -450,6 +452,7 @@ export const DocumentPanel: Component<DocumentPanelProps> = (props) => {
           )
         }}
       />
+      {props.sourcePicker}
       <div class="am-document-body" ref={explorer.observe}>
         <div class="am-document-reader" hidden={explorer.visible() && !explorer.split()}>
           <Show when={selected()} fallback={<div class="am-document-empty">{t("agentManager.documents.empty")}</div>}>
