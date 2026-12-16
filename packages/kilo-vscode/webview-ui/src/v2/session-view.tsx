@@ -299,6 +299,7 @@ export function SessionView(props: {
     session,
     requests: permissions,
     autoApprove: autoApprove.enabled,
+    failed: autoApprove.failed,
   })
   const sandbox = createSandbox({ session, gate: selection.created })
   const sandboxControl = {

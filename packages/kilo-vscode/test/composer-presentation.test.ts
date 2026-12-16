@@ -32,8 +32,10 @@ function permissions(enabled = true) {
     const [session, setSession] = runtime.createSignal("ses_parent")
     const [requests, setRequests] = runtime.createSignal<PermissionRequest[]>([])
     const [autoApprove, setAutoApprove] = runtime.createSignal(enabled)
+    const [failed, setFailed] = runtime.createSignal<readonly string[]>([])
     return {
-      show: runtime.createPermissionPresentation({ session, requests, autoApprove }),
+      show: runtime.createPermissionPresentation({ session, requests, autoApprove, failed }),
+      setFailed,
       setRequests,
       setSession,
       setAutoApprove,
@@ -44,7 +46,31 @@ function permissions(enabled = true) {
 
 const shell: PermissionRequest = { id: "per_1", sessionID: "ses_child", action: "shell", resources: ["pwd"] }
 
-test("a fast auto-approval never shows a dock, but a request still pending after the grace period does", () => {
+test("a burst of delayed subagent approvals never flashes a prompt as replies arrive", () => {
+  using view = permissions()
+  const requests = Array.from({ length: 20 }, (_, i) => ({ ...shell, id: `per_${i}`, sessionID: `ses_${i}` }))
+  view.setRequests(requests)
+  jest.advanceTimersByTime(600)
+  for (let i = 0; i < requests.length; i++) {
+    expect(view.show()).toBeUndefined()
+    view.setRequests(requests.slice(i + 1))
+    jest.advanceTimersByTime(20)
+  }
+  jest.runAllTimers()
+  expect(view.show()).toBeUndefined()
+})
+
+test("a failed host reply surfaces only the affected request immediately", () => {
+  using view = permissions()
+  const other = { ...shell, id: "per_2", sessionID: "ses_other" }
+  view.setRequests([shell, other])
+  view.setFailed([other.id])
+  expect(view.show()).toEqual(other)
+  view.setRequests([shell])
+  expect(view.show()).toBeUndefined()
+})
+
+test("a fast auto-approval never shows a dock, but an unresponsive host falls back to manual approval", () => {
   using view = permissions()
   view.setRequests([shell])
   expect(view.show()).toBeUndefined()
@@ -102,17 +128,17 @@ test("an interactive request is shown as a prompt instead of being auto-approved
 test("refreshing the same request does not restart its timer, but switching sessions does", () => {
   using view = permissions()
   view.setRequests([shell])
-  jest.advanceTimersByTime(100)
+  jest.advanceTimersByTime(2_000)
   view.setRequests([{ ...shell }])
-  jest.advanceTimersByTime(100)
+  jest.advanceTimersByTime(2_000)
   runtime.batch(() => {
     view.setSession("ses_child")
     view.setRequests([{ ...shell }])
   })
-  jest.advanceTimersByTime(100)
+  jest.advanceTimersByTime(2_000)
   expect(view.show()).toBeUndefined()
   view.setRequests([{ ...shell }])
-  jest.advanceTimersByTime(150)
+  jest.advanceTimersByTime(3_000)
   expect(view.show()).toEqual(shell)
 })
 

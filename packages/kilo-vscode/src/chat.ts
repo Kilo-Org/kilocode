@@ -106,6 +106,7 @@ export function chat(input: {
   // the sweep works before any webview resolves.
   setHostAutoApprove({
     enabled: () => input.context.globalState.get(AUTO_APPROVE, false),
+    failed: (requestID) => surfaces.forEach((post) => post({ type: "autoApproveFailed", requestID })),
     directory: input.directory,
   })
   // One path owns every auto-approve change: the composer toggle, the keyboard command and the Agent Manager write the
