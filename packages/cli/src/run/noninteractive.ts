@@ -21,6 +21,7 @@ import { UI } from "./ui"
 
 type Input = {
   client: OpenCodeClient
+  preserveArchive?: boolean // kilocode_change(cli) - preserve the initial archive through admission
   sessionID: string
   location: LocationRef
   message: string
@@ -224,7 +225,7 @@ export async function runNonInteractivePrompt(input: Input) {
       text: input.message,
       files: input.files,
       delivery: "steer",
-    })
+    }, input.preserveArchive ? { headers: { "x-kilo-preserve-archive": "1" } } : undefined) // kilocode_change(cli) - scripted input
     await state.admission
     const [permissions, forms, globals] = await Promise.all([
       input.client.permission.list({ sessionID: input.sessionID }).catch(() => []),
