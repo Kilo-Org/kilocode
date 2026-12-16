@@ -9,6 +9,7 @@ const message = Schema.Struct({
   toLabel: Schema.optional(Schema.String),
   body: Schema.String.check(Schema.isPattern(/\S/)),
   event: Schema.Boolean,
+  independent: Schema.optional(Schema.Boolean),
 })
 export type EpicMessage = typeof message.Type
 const isBatch = Schema.is(Schema.NonEmptyArray(message))
@@ -17,7 +18,7 @@ const isBatch = Schema.is(Schema.NonEmptyArray(message))
 export function epicMessages(metadata: unknown, description?: string) {
   const data = record(metadata)
   const rows = data?.source === "agent-manager" && description
-    ? [{ from: data.sourceSessionID, to: data.targetSessionID, body: description, event: false }]
+    ? [{ from: data.sourceSessionID, to: data.targetSessionID, body: description, event: false, independent: true }]
     : data?.["kilo.epicMessages"]
   return rows && isBatch(rows) ? rows : undefined
 }
