@@ -676,6 +676,52 @@ describe("agent manager tool start", () => {
     expect(host.createSessionInWorktree).not.toHaveBeenCalled()
   })
 
+  it.each(["removed during checkout", "released during setup", "replaced during session creation"])(
+    "discards a pending peer when its requester's checkout is %s",
+    async (reason) => {
+      const parent = { id: "ses_root", worktreeId: null }
+      const worker = { id: "ses_worker", worktreeId: "wt-original", parentSessionId: parent.id }
+      const sessions = [parent, worker]
+      const owned = new Set([worker.worktreeId, "wt-reopened"])
+      const state = {
+        getSession: (id: string) => sessions.find((item) => item.id === id),
+        getWorktree: (id: string) => owned.has(id) ? { id, ownerSessionId: worker.id } : undefined,
+        addSession: mock(() => {}),
+        ownWorktree: mock(() => {}),
+      }
+      const client = { session: { remove: mock(async () => undefined), synthetic: mock(async () => undefined) } }
+      const host = deps({
+        getClient: () => client as never,
+        getState: () => state as never,
+        createWorktree: mock(async (options) => {
+          if (reason === "removed during checkout") sessions.pop()
+          return deps().createWorktree(options)
+        }),
+        setup: mock(async () => {
+          if (reason === "released during setup") owned.delete(worker.worktreeId)
+        }),
+        createSessionInWorktree: mock(async () => {
+          worker.worktreeId = "wt-reopened"
+          return session("ses_peer")
+        }),
+      })
+      await startFromTool(host, {
+        requestID: "am-peer", sessionID: worker.id, swarm: true, mode: "worktree",
+        delegation: { root: parent.id, worktreeID: worker.worktreeId },
+        tasks: [{ prompt: "Check" }, { prompt: "Next" }],
+      })
+      expect(host.createWorktree).toHaveBeenCalledTimes(1)
+      expect(host.cleanupWorktree).toHaveBeenCalledWith("wt-1", "/repo/.kilo/worktrees/wt-1")
+      if (reason === "replaced during session creation") {
+        expect(client.session.remove).toHaveBeenCalledWith({ sessionID: "ses_peer" })
+      }
+      if (reason !== "replaced during session creation") expect(host.createSessionInWorktree).not.toHaveBeenCalled()
+      expect(state.addSession).not.toHaveBeenCalled()
+      expect(host.notifyReady).not.toHaveBeenCalled()
+      expect(client.session.synthetic).not.toHaveBeenCalled()
+    },
+  )
+
   it("deduplicates repeated delivery of the same exact request", async () => {
     const requests = new Set<string>()
     const c = deps({

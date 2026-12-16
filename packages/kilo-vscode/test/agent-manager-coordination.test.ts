@@ -94,6 +94,35 @@ test("a reply to the parent replaces the completion, but not a subsequent execut
   expect(t.prompts[0].text).toContain("stopped with an error")
 })
 
+test("a peer follow-up after completion reports back to the coordinator, even after a reply to the peer", async () => {
+  using t = setup()
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+
+  t.updates.prompted("ses_web", "ses_api")
+  t.updates.prompted("ses_api", "ses_web", true)
+  t.emit("session.execution.succeeded", "ses_api")
+  t.emit("session.execution.succeeded", "ses_web")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].sessionID).toBe("ses_parent")
+  expect(epicMessages(t.prompts[1].metadata)).toMatchObject([{ from: "ses_api", body: "**Done** ses_api" }])
+})
+
+test("another coordinator's worker cannot restart supervision", async () => {
+  using t = setup()
+  t.children[1].parentSessionId = "ses_other"
+  t.updates.prompted("ses_web", "ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toEqual([])
+})
+
 test("user takeover silences a worker until its parent delegates again", async () => {
   using t = setup()
   t.updates.delegated("ses_api")
@@ -101,6 +130,7 @@ test("user takeover silences a worker until its parent delegates again", async (
   await advance(50)
   t.updates.userPrompted("ses_api")
   t.updates.prompted("ses_other", "ses_api")
+  t.updates.prompted("ses_web", "ses_api")
   t.emit("session.execution.succeeded", "ses_api")
   await advance(10)
   await advance(300)

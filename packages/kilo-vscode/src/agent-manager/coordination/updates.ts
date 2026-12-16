@@ -65,7 +65,7 @@ type Retry = { id: string; text: string; members: string[] }
 const FINISHED = new Set(["session.execution.succeeded", "session.execution.failed"])
 
 export class AgentUpdates {
-  /** Children on a turn their parent gave them. The user prompting a child takes it over until the parent prompts again. */
+  /** Work assigned by the coordinator or a peer. Only the coordinator can resume supervision after user takeover. */
   private readonly expecting = new Map<string, "assigned" | "replied">()
   private readonly completions = new Map<string, Completion>()
   private readonly busy = new Set<string>()
@@ -98,7 +98,7 @@ export class AgentUpdates {
     this.asks.clear()
   }
 
-  /** A session was started for its parent, with the parent's first prompt. */
+  /** Track an assignment until its outcome is reported to the coordinator. */
   delegated(sessionId: string): void {
     this.completions.delete(sessionId)
     this.takenOver.delete(sessionId)
@@ -113,7 +113,12 @@ export class AgentUpdates {
         this.expecting.set(sessionId, "replied")
       return
     }
-    if (this.child(target)?.parentSessionId === sessionId) this.delegated(target)
+    const child = this.child(target)
+    if (!child || sessionId === target) return
+    if (child.parentSessionId === sessionId) return this.delegated(target)
+    if (this.takenOver.has(target)) return
+    const peer = this.child(sessionId)
+    if (peer?.projectId === child.projectId && peer.parentSessionId === child.parentSessionId) this.delegated(target)
   }
 
   /** The user prompted a session in Agent Manager. */
@@ -204,7 +209,7 @@ export class AgentUpdates {
     this.completions.delete(sessionId)
     const what = failed ? "stopped with an error" : pr?.state === "draft"
       ? `delivered draft PR #${pr.number}, not a ready PR. After promotion wait for a fresh readiness notice`
-      : "finished the turn you gave it"
+      : "finished its assignment"
     this.queue({
       child,
       line: `${who(child)} ${what}. Its last message: ${text ? JSON.stringify(text) : "(no text)"}`,

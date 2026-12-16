@@ -46,6 +46,7 @@ export interface ToolSource {
   sender?: EpicSender
   /** A worker can request a peer, but the coordinator remains the parent of both. */
   parentSessionId?: string
+  delegation?: ToolRequest["delegation"]
 }
 
 interface WorktreeCreated {
@@ -283,6 +284,12 @@ function parentRemoved(state: WorktreeStateManager | undefined, parentId: string
   return !!parentId && (isDeletingSession(parentId) || !state?.getSession(parentId))
 }
 
+function ownsGrant(state: WorktreeStateManager, caller: ManagedSession, grant: NonNullable<ToolRequest["delegation"]>) {
+  if (isDeletingSession(caller.id) || isDeletingWorktree(grant.worktreeID)) return false
+  const link = ownedLink(state, caller)
+  return !!link && !link.parent.parentSessionId && link.parent.id === grant.root && link.worktree.id === grant.worktreeID
+}
+
 async function worktree(
   deps: ToolDeps,
   client: OpenCodeClient,
@@ -292,10 +299,14 @@ async function worktree(
   source?: ToolSource,
 ) {
   const parentId = source?.parentSessionId
-  if (parentRemoved(deps.getState(), parentId)) {
-    deps.log(`Skipped worktree creation for removed parent session ${parentId}`)
-    return false
+  const liveState = () => {
+    const state = deps.getState()
+    if (!state || parentRemoved(state, parentId)) return
+    if (!source?.delegation) return state
+    const caller = source.sessionID && state.getSession(source.sessionID)
+    if (caller && ownsGrant(state, caller, source.delegation)) return state
   }
+  if (!liveState()) return false
   const timing = Timing.start(`create ${planned.branchName ?? "worktree"}`, deps.log)
   const created = await deps.createWorktree({
     checkoutId: planned.checkoutId,
@@ -311,8 +322,8 @@ async function worktree(
     return false
   }
   planned.worktreeId = created.worktree.id
-  if (parentRemoved(deps.getState(), parentId)) {
-    deps.log(`Cleaning up worktree ${created.worktree.id}: parent session ${parentId} was removed`)
+  if (!liveState()) {
+    deps.log(`Cleaning up worktree ${created.worktree.id}: assignment no longer active`)
     await deps.cleanupWorktree(created.worktree.id, created.result.path)
     timing.mark("cleanup")
     timing.end()
@@ -327,6 +338,7 @@ async function worktree(
       timing.mark("setup")
     },
     () => {
+      if (!liveState()) return Promise.resolve(null)
       const grant = task.allowPeerWorktrees ? created.worktree.id : undefined
       const boot = beginBoot(() => childMetadata(deps, client, created.result.path, source, grant), timing)
       return deps.createSessionInWorktree(
@@ -341,18 +353,14 @@ async function worktree(
       )
     },
   )
-  const { session, ready } = prepared
-  if (!session) {
+  await prepared.ready
+  const session = prepared.session
+  const state = liveState()
+  if (!session || !state) {
     await prepared.done
-    await deps.cleanupWorktree(created.worktree.id, created.result.path)
-    timing.mark("cleanup")
-    timing.end()
-    return false
-  }
-
-  const state = deps.getState()
-  if (!state || parentRemoved(state, parentId)) {
-    await prepared.done
+    if (session) {
+      await client.session.remove({ sessionID: session.id }).catch((err) => deps.log("Failed to discard unfiled session", err))
+    }
     await deps.cleanupWorktree(created.worktree.id, created.result.path)
     timing.mark("cleanup")
     timing.end()
@@ -364,7 +372,6 @@ async function worktree(
   timing.mark("state")
   deps.notifyReady(session.id, created.result, created.worktree.id)
   timing.mark("ready")
-  await ready
   try {
     await prompt(client, session.id, task, source, title)
     if (parentId && text(task)) deps.delegated?.(session.id)
@@ -379,9 +386,7 @@ function canStart(state: WorktreeStateManager, caller: ManagedSession, req: Tool
   if (!caller.parentSessionId && !req.delegation)
     return req.tasks.every((task) => !task.allowPeerWorktrees || (req.mode === "worktree" && text(task)))
   // Only the original checkout of a direct worker can request a peer.
-  const link = ownedLink(state, caller)
-  if (!link || link.parent.parentSessionId || req.mode !== "worktree") return false
-  if (link.parent.id !== req.delegation?.root || link.worktree.id !== req.delegation.worktreeID) return false
+  if (req.mode !== "worktree" || !req.delegation || !ownsGrant(state, caller, req.delegation)) return false
   return req.tasks.every((task) => !task.allowPeerWorktrees && text(task))
 }
 
@@ -397,7 +402,7 @@ async function toolSource(deps: ToolDeps, req: ToolRequest): Promise<ToolSource 
   if (req.mode === "local") return { sessionID, parentSessionId: sessionID }
   const sender = deps.sender ? await deps.sender(caller.id) : { from: caller.id }
   if (!sender) return
-  return { sessionID, sender, parentSessionId: caller.parentSessionId ?? caller.id }
+  return { sessionID, sender, parentSessionId: req.delegation?.root ?? caller.id, delegation: req.delegation }
 }
 
 function releaseReservation(
