@@ -1217,7 +1217,7 @@ export function managedAccount(
     windowSelection,
     windowScoped: () => scope.window,
     windowPending: (stamp?: string | null) =>
-      scope.window && preference === undefined && (stamp === undefined || published?.version !== stamp),
+      scope.window && (stamp === undefined || published?.version !== stamp || published.organization !== undefined),
     windowOrganization: () => preference?.org,
     windowScope: () => (preference === undefined ? "inherited" : preference.org === null ? "personal" : `org:${preference.org}`),
     identity,

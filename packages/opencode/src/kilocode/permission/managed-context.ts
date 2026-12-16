@@ -257,12 +257,18 @@ async function managedSelection(override?: string): Promise<Selection> {
       )
     }
     const snapshot = await readManagedPolicy(version)
-    if (!snapshot) return unresolved("unavailable")
+    if (!snapshot) {
+      version = undefined
+      return unresolved("unavailable")
+    }
     const { record, oauth, windowDefault } = snapshot
     if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) {
       org ??= record.policy?.org ?? (record.phase === "active" ? (windowDefault?.org ?? undefined) : undefined)
     }
-    if (localAccountVersion() !== version) return unresolved("unavailable")
+    if (localAccountVersion() !== version) {
+      version = undefined
+      return unresolved("unavailable")
+    }
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
     // unresolved window organization throws, so the selection fails closed instead of using the stored one.
