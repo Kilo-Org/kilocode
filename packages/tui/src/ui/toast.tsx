@@ -1,5 +1,5 @@
 import { createContext, createSignal, onCleanup, useContext, type ParentProps, Show } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, reconcile } from "solid-js/store"
 import { useTheme } from "../context/theme"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { SplitBorder } from "./border"
@@ -154,7 +154,7 @@ function init() {
     clear()
     const next = store.queue[0]
     setStore("queue", (queue) => queue.slice(1))
-    setStore("currentToast", next ?? null)
+    setStore("currentToast", next ? reconcile(next) : null)
     if (!next) {
       paused = false
       return
@@ -170,7 +170,8 @@ function init() {
         setStore("queue", (queue) => [...queue, toastOptions])
         return
       }
-      setStore("currentToast", toastOptions)
+      // Setting an object merges it into the shown toast, which would keep a title or action the new toast lacks.
+      setStore("currentToast", reconcile(toastOptions))
       start(toastOptions.duration)
     },
     error: (err: unknown) => {
