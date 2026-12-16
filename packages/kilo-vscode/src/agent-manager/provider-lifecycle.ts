@@ -832,8 +832,7 @@ export async function closeLifecycleSession(
     // can distinguish it from a lost filing. History can still reopen it by filing it again.
     const worktreeId =
       state.getSession(sessionId)?.worktreeId ?? ctx.sessions().find((item) => item.id === sessionId)?.worktreeId
-    if (worktreeId) state.closeSession(sessionId, worktreeId)
-    else state.removeSession(sessionId)
+    state.closeSession(sessionId, worktreeId ?? null)
     host.push()
   }
   host.log(`Closed session ${sessionId}`)

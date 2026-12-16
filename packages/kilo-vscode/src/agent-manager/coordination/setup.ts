@@ -7,6 +7,7 @@ import type { AgentManagerConnection } from "../connection"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectPollers } from "../project/pollers"
 import { ownedLink } from "./links"
+import { recoverProject } from "./recovery"
 import type { Children } from "./release"
 import { AgentUpdates, type Child } from "./updates"
 
@@ -16,6 +17,16 @@ interface Source {
   readonly projectPollers: Pick<ProjectPollers, "get">
   readonly childWorktrees: Children
   log(...args: unknown[]): void
+}
+
+export function recoverLoaded(p: Source & {
+  panel?: object
+  updates?: object
+  removedSessions: ReadonlySet<string>
+  pushState(ctx: ProjectContext): void
+}) {
+  if (!p.panel || !p.updates) return
+  for (const ctx of p.contexts.values()) recoverProject(p, ctx, () => p.pushState(ctx))
 }
 
 /** On reload, find saved workers without expanding or initializing every registered repository. */
@@ -82,6 +93,7 @@ function inventory(contexts: ProjectContexts) {
         sessionId: session.id,
         parentSessionId: session.parentSessionId,
         worktreeId: wt.id,
+        recovered: wt.recoveredOwner,
         name: wt.label ?? wt.branch,
       })
     }

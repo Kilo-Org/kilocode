@@ -218,7 +218,7 @@ async function handleSession(m: AgentManagerInMessage, ctx: ProjectContext, host
         if (!state.getSession(m.sessionId)) state.addSession(m.sessionId, null)
         return
       }
-      state.removeSession(m.sessionId)
+      if (state.getSession(m.sessionId)) state.removeSession(m.sessionId)
     })
     return true
   }

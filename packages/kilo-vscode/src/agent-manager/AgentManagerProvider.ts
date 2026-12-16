@@ -65,7 +65,7 @@ import { WorktreeDiffController } from "./worktree-diff-controller"
 import { DiffSourceCatalog } from "../diff/sources/catalog"
 import { createLocalDiff } from "./local-diff"
 import { sendDiffBranches as postDiffBranches } from "./project/diff-branches"
-import { pruneSubagents, sessionMissing } from "./prune-subagents"
+import { pruneManaged } from "./prune-subagents"
 import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
 import { keybindingsMessage } from "./format-keybinding"
@@ -122,7 +122,7 @@ import type { CreateWorktreeResult } from "./WorktreeManager"
 import type { ToolRequest } from "./tool-start"
 import type { SetupScriptService } from "./SetupScriptService"
 import { startTool, type ToolDepsSource } from "./tool-deps"
-import { createUpdates, restoreSupervision } from "./coordination/setup"
+import { createUpdates, recoverLoaded, restoreSupervision } from "./coordination/setup"
 import type { AgentUpdates } from "./coordination/updates"
 import { createChildren } from "./coordination/release"
 
@@ -409,7 +409,10 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       busy: this.busySessions,
       removed: this.removedSessions,
       naming: this.naming,
-      onConnected: () => this.sessionRoots.clear(),
+      onConnected: () => {
+        this.sessionRoots.clear()
+        recoverLoaded(this)
+      },
     })
     this.unsubEvents = () => {
       stopSessionRoots()
@@ -485,6 +488,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     if (enabled === !!this.updates) return
     this.updates?.dispose()
     this.updates = enabled ? createUpdates(this) : undefined
+    recoverLoaded(this)
     void restoreSupervision(this)
     if (this.panel) this.projectPollers.sync(this.contexts)
   }
@@ -600,14 +604,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     // The state shows at once; sessions the server cannot open leave it once the server answers.
     const client = await this.connection.client().catch(() => undefined)
     if (!client) return
-    const sessions = {
-      getSessionInfo: (id: string) =>
-        client.session.get({ sessionID: id }).catch((error: unknown) => (sessionMissing(error) ? null : undefined)),
-      clearSessionDirectory: () => undefined,
-    }
-    const before = state.getSessions().length
-    await pruneSubagents(state, sessions, (message) => this.log(message))
-    if (state.getSessions().length !== before) this.pushState()
+    if (await pruneManaged(state, client, (message) => this.log(message))) this.pushState(ctx)
   }
 
   public initExpanded(ctx: ProjectContext): void {
