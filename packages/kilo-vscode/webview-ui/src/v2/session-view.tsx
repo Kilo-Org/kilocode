@@ -19,7 +19,7 @@ import { useLanguage } from "../context/language"
 import { focusPrompt } from "../utils/tab-navigation"
 import { useModelPreferences } from "../context/model-preferences"
 import { useWorkStyleOptional } from "../context/work-style"
-import { getVSCodeAPI } from "../context/vscode"
+import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { movePromptHistory } from "../hooks/usePromptHistory"
 import { chatMaxWidth, kiloSettings } from "./kilo-settings"
 import { TaskHeader } from "../components/chat/TaskHeader"
@@ -57,7 +57,6 @@ import { sendBinding } from "./send-binding"
 import { createSelection, Selectors } from "./selectors"
 import type { ManagerContext } from "./shortcut-hint"
 import { settledLoader, startingLoader } from "./session-loading"
-import { createAutoApprove } from "./auto-approve"
 import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
@@ -298,7 +297,7 @@ export function SessionView(props: {
     if (typeof performance !== "undefined") performance.mark("kilo.startup.interactive")
   })
   const preferences = useModelPreferences()
-  const autoApprove = createAutoApprove()
+  const autoApprove = useVSCode().autoApprove
   const visiblePermission = createPermissionPresentation({
     session,
     requests: permissions,

@@ -38,19 +38,25 @@ function titleRequest(request: SessionContext.Interface["request"]): SessionCont
   return {
     ...request,
     title: Effect.fn("KiloSessionTitle.request")(function* (input) {
+      if (!input.session.title || SessionTitle.isUntitled(input.session)) return yield* request.title(input)
+      const call = yield* RenameTracker
+      if (call?.expectedTitle === undefined) {
+        return yield* request.title({ ...input, system: [...input.system, SystemPart.make(intent)] })
+      }
+
+      // Core frames the current title on the line before its regeneration instruction.
+      // Only refinement owns that instruction. Keep the bounded conversation and title intact.
       const message = input.messages[0]
       const part = message?.content[0]
       if (message?.role !== "user" || part?.type !== "text") return yield* request.title(input)
-      // Core asks for a different title on every regeneration. Only manual regeneration requires that.
-      const suffix = "Reply with only a different title."
-      if (!part.text.endsWith(suffix)) return yield* request.title(input)
-      const call = yield* RenameTracker
-      const manual = call?.expectedTitle === undefined
-      const text = manual ? part.text : part.text.slice(0, -suffix.length) + "Reply with only the title."
+      const marker = `${call.expectedTitle}\n`
+      const boundary = part.text.lastIndexOf(marker)
+      if (boundary < 0) return yield* request.title(input)
+      const context = part.text.slice(0, boundary + marker.length)
       return yield* request.title({
         ...input,
-        system: [...input.system, SystemPart.make(manual ? intent : refine)],
-        messages: [Message.user(text)],
+        system: [...input.system, SystemPart.make(refine)],
+        messages: [Message.user(`${context}Reply with only the title.`)],
       })
     }),
   }

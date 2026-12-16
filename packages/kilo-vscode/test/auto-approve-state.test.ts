@@ -19,20 +19,19 @@ function harness(stored = false) {
   return { controller, state, calls }
 }
 
-it("replays the latest 100 distinct failures once per webview when it becomes ready", () => {
+it("includes the latest 100 distinct failures in the current toggle snapshot", () => {
   const failures = createAutoApproveFailures()
-  const messages: ReturnType<typeof failures.snapshot>[] = []
   for (let index = 0; index < 100; index++) failures.record(`per_${index}`)
-  const ready = failures.replayOnce((message) => messages.push(message))
+  const previous = failures.snapshot(false)
   failures.record("per_0")
   failures.record("per_100")
-  ready()
-  ready()
-  expect(messages).toHaveLength(1)
-  expect(messages[0]?.requestIDs).toHaveLength(100)
-  expect(messages[0]?.requestIDs).toContain("per_0")
-  expect(messages[0]?.requestIDs).not.toContain("per_1")
-  expect(messages[0]?.requestIDs).toContain("per_100")
+  const current = failures.snapshot(true)
+  expect(previous.requestIDs).not.toContain("per_100")
+  expect(current.value).toBe(true)
+  expect(current.requestIDs).toHaveLength(100)
+  expect(current.requestIDs).toContain("per_0")
+  expect(current.requestIDs).not.toContain("per_1")
+  expect(current.requestIDs).toContain("per_100")
 })
 
 describe("auto-approve state", () => {
