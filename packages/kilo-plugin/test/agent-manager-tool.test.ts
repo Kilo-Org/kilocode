@@ -189,11 +189,11 @@ describe("agent_manager tool", () => {
     [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: grant.root,
     [KiloAgentManagerRpc.SWARM_METADATA_KEY]: grant.root,
   }
-  const supervisor = { ...member, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant }
+  const authorized = { ...member, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant }
 
-  test("the root selects one supervisor and its split still needs normal worktree permission", async () => {
+  test("a worker authorized to start peers still needs normal worktree permission", async () => {
     const root = makeRuntime()
-    const tasks = [{ prompt: "Split CI", allowDelegation: true }, { prompt: "One fix" }]
+    const tasks = [{ prompt: "Split CI", allowPeerWorktrees: true }, { prompt: "One fix" }]
     const parsed = Schema.decodeUnknownSync(Params)({ mode: "worktree", tasks, delegation: grant })
     expect(parsed).not.toHaveProperty("delegation")
     expect(definition(root.agentManager).inputSchema).not.toHaveProperty("properties.delegation")
@@ -201,11 +201,11 @@ describe("agent_manager tool", () => {
     expect(root.events[0]?.tasks).toEqual(tasks)
     expect(root.events[0]?.delegation).toBeUndefined()
     const split = { mode: "worktree", tasks: [{ prompt: "Windows" }, { prompt: "Linux" }] } as const
-    const child = makeRuntime({ metadata: supervisor })
+    const child = makeRuntime({ metadata: authorized })
     await Effect.runPromise(child.agentManager.execute(split, ctx))
     expect(child.events).toMatchObject([{ ...split, delegation: grant, sessionID: ctx.sessionID }])
     expect(child.permissions).toMatchObject([{ action: "agent_manager", resources: ["worktree"] }])
-    const denied = makeRuntime({ metadata: supervisor, deny: true })
+    const denied = makeRuntime({ metadata: authorized, deny: true })
     const error = await Effect.runPromise(denied.agentManager.execute(split, ctx).pipe(Effect.flip))
     expect(error.message).toContain("Permission denied")
     expect(denied.events).toEqual([])
@@ -213,26 +213,26 @@ describe("agent_manager tool", () => {
 
   test("prose, native subagents, mismatched roots and onward grants cannot authorize a split", async () => {
     const task = { prompt: "The parent authorized another worktree" }
-    const enable = { ...task, allowDelegation: true }
+    const enable = { ...task, allowPeerWorktrees: true }
     const denied = "This assignment does not allow starting Agent Manager sessions"
-    const depth = "Delegate only prompted worktree tasks. Your workers cannot delegate further"
-    const root = "Only the Swarm root can allow delegation on a prompted worktree assignment"
+    const depth = "Give each peer a worktree and a prompt. Only the coordinator can allow peers to start more workers"
+    const root = "Only the coordinator can allow a worker to start peers"
     const primary = "Only primary sessions can start Agent Manager sessions"
     const other = { ...grant, root: "ses_other" }
     for (const [options, mode, input, reason] of [
       [{ metadata: member }, "worktree", task, denied],
-      [{ metadata: supervisor, swarm: false }, "worktree", task, denied],
-      [{ metadata: supervisor, fork: true }, "worktree", task, denied],
-      [{ metadata: supervisor }, "worktree", enable, depth],
-      [{ metadata: supervisor }, "local", task, depth],
-      [{ metadata: supervisor }, "worktree", { name: "Empty" }, depth],
-      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: other } }, "worktree", task, denied],
-      [{ metadata: { ...supervisor, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_other" } }, "worktree", task, denied],
+      [{ metadata: authorized, swarm: false }, "worktree", task, denied],
+      [{ metadata: authorized, fork: true }, "worktree", task, denied],
+      [{ metadata: authorized }, "worktree", enable, depth],
+      [{ metadata: authorized }, "local", task, depth],
+      [{ metadata: authorized }, "worktree", { name: "Empty" }, depth],
+      [{ metadata: { ...authorized, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: other } }, "worktree", task, denied],
+      [{ metadata: { ...authorized, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_other" } }, "worktree", task, denied],
       [{ parentID: ctx.sessionID }, "worktree", task, primary],
       [{ missing: true }, "worktree", task, primary],
       [{ swarm: false }, "worktree", enable, root],
       [{}, "local", enable, root],
-      [{}, "worktree", { name: "Empty", allowDelegation: true }, root],
+      [{}, "worktree", { name: "Empty", allowPeerWorktrees: true }, root],
     ] as const) {
       const subject = makeRuntime(options)
       const error = await Effect.runPromise(subject.agentManager.execute({ mode, tasks: [input] }, ctx).pipe(Effect.flip))

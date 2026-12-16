@@ -324,23 +324,23 @@ function delegationFor(
   const root = metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
   const grant = metadata?.[KiloAgentManagerRpc.DELEGATION_METADATA_KEY]
   const notes = metadata?.[KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]
-  const granting = params.tasks.some((task) => task.allowDelegation)
+  const granting = params.tasks.some((task) => task.allowPeerWorktrees)
   if (root === undefined && notes === undefined) {
-    const unprompted = params.tasks.some((task) => task.allowDelegation && !task.prompt?.trim())
+    const unprompted = params.tasks.some((task) => task.allowPeerWorktrees && !task.prompt?.trim())
     if (granting && (!managed || params.mode !== "worktree" || unprompted))
-      return fail("Only the Swarm root can allow delegation on a prompted worktree assignment.")
+      return fail("Only the coordinator can allow a worker to start peers. Provide a worktree assignment with a prompt.")
     return Effect.succeed(undefined)
   }
   if (!managed || caller.fork || !isGrant(grant) || grant.root !== root || root !== notes)
     return fail("This assignment does not allow starting Agent Manager sessions. Report conflicts to your parent.")
   if (granting || params.mode !== "worktree" || params.tasks.some((task) => !task.prompt?.trim()))
-    return fail("Delegate only prompted worktree tasks. Your workers cannot delegate further.")
+    return fail("Give each peer a worktree and a prompt. Only the coordinator can allow peers to start more workers.")
   return Effect.succeed(grant)
 }
 
 function taskOptions(task: TaskInput) {
   return {
-    ...(task.allowDelegation && { allowDelegation: true }),
+    ...(task.allowPeerWorktrees && { allowPeerWorktrees: true }),
     ...(task.prompt != null ? { prompt: task.prompt } : {}),
     ...(task.name != null ? { name: task.name } : {}),
     ...(task.branchName != null ? { branchName: task.branchName } : {}),

@@ -223,7 +223,7 @@ describe("Kilo delegation", () => {
         expect(guidance?.includes("shared scratchpad")).toBe(routed)
         expect(guidance?.includes("PR goal into worker prompts for clearly related follow-ups")).toBe(routed)
         expect(guidance?.includes("multiple independent changes")).toBe(routed)
-        expect(guidance?.includes("explicitly allowed scoped worktree delegation")).toBe(routed)
+        expect(guidance?.includes("Both report directly to the coordinator")).toBe(routed)
         if (budget) {
           const listing = request.system.find((part) => part.text.includes("\n- agent_manager ("))
           expect(listing?.text.includes('mode: "worktree"')).toBe(routed)

@@ -220,22 +220,22 @@ test(
           }))
         const root = yield* managed({})
         const grant = { root: root.id, worktreeID: "wt-ci" }
-        const supervisor = yield* managed({
+        const worker = yield* managed({
           [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: root.id,
           [KiloAgentManagerRpc.SWARM_METADATA_KEY]: root.id,
           [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant,
         })
-        const split = { mode: "worktree", tasks: [{ prompt: "Split CI", allowDelegation: true }] }
-        const owner = { ...toolContext, sessionID: Session.ID.make(supervisor.id) }
+        const split = { mode: "worktree", tasks: [{ prompt: "Split CI", allowPeerWorktrees: true }] }
+        const owner = { ...toolContext, sessionID: Session.ID.make(worker.id) }
         yield* agentManager.execute(split, { ...toolContext, sessionID: Session.ID.make(root.id) })
         yield* agentManager.execute({ mode: "worktree", tasks: [{ prompt: "Windows" }] }, owner)
         const onward = yield* agentManager.execute(split, owner).pipe(Effect.flip)
-        expect(onward.message).toContain("Your workers cannot delegate further")
+        expect(onward.message).toContain("Only the coordinator can allow peers to start more workers")
         const starts = () => events().filter((event) => event.type === "rpc.kilocode.agent-manager.start" && event.data?.swarm)
         yield* Effect.promise(() => waitFor(() => starts().length === 2))
         expect(starts().map((event) => event.data)).toMatchObject([
           { sessionID: root.id, tasks: split.tasks },
-          { sessionID: supervisor.id, delegation: grant, tasks: [{ prompt: "Windows" }] },
+          { sessionID: worker.id, delegation: grant, tasks: [{ prompt: "Windows" }] },
         ])
 
         const projects = yield* Project.Service
@@ -336,8 +336,9 @@ test(
       expect(yield* parent.prompt).not.toMatch(/Shared scratchpad:|Swarm board across worktrees|## Supervise PRs/)
       const workflow = yield* parent.run("skill", { id: "swarm-worktrees" })
       expect(workflow).toContain("open the requested PR here")
-      expect(workflow).toContain("tasks[].allowDelegation: true")
-      expect(workflow).toContain("Your workers cannot delegate further")
+      expect(workflow).toContain("tasks[].allowPeerWorktrees: true")
+      expect(workflow).toContain("You both report directly to the coordinator")
+      expect(workflow).toContain("The peer cannot start more workers")
       expect(workflow).toContain("conflict with an unrelated branch")
       expect(workflow).toContain('mode: "worktree"')
       expect(workflow).toContain("clearly related follow-ups and worker prompts without asking again")

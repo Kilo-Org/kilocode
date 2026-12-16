@@ -14,11 +14,11 @@ async function advance(ms: number) {
   await setImmediate()
 }
 
-function setup(failures = 0, lostAck = false) {
+function setup(failures = 0) {
   const children: Child[] = ["api", "web"].map((name) => ({
     projectId: "app", name, sessionId: `ses_${name}`, parentSessionId: "ses_parent", worktreeId: name,
   }))
-  const prompts: { id: string; sessionID: string; text: string; metadata: unknown }[] = []
+  const prompts: { sessionID: string; text: string; metadata: unknown }[] = []
   const attempts: string[] = []
   const prs = new Map<string, PRStatus>()
   const other = new Map<string, PRStatus>()
@@ -30,7 +30,6 @@ function setup(failures = 0, lostAck = false) {
   const updates = new AgentUpdates({
     inventory: () => ({
       children: children.filter((item) => !hidden.has(item.sessionId)),
-      owners: new Set(children.filter((item) => item.worktreeId).map((item) => item.sessionId)),
       retained: project.loading ? undefined : new Set(children.flatMap((item) =>
         hidden.has(item.sessionId) ? [item.sessionId] : [item.sessionId, item.parentSessionId],
       )),
@@ -42,16 +41,10 @@ function setup(failures = 0, lostAck = false) {
       return () => undefined
     },
     client: async () => ({
-      session: { synthetic: async (input: (typeof prompts)[number]) => {
+      session: { synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
         attempts.push(input.id)
         if (attempts.length <= failures) throw new Error("offline")
-        if (prompts.some((prompt) => prompt.id === input.id)) return
         prompts.push(input)
-        emit("session.inbox.enqueued", input.sessionID, {
-          inboxID: input.id, item: { type: "synthetic", payload: input },
-        })
-        emit("session.inbox.delivered", input.sessionID, { inboxID: input.id })
-        if (lostAck && attempts.length === 1) throw new Error("lost acknowledgement")
       } },
       message: { list: async ({ sessionID }: { sessionID: string }) => ({
         data: [{ type: "assistant", content: [{ type: "text", text: `**Done** ${sessionID}` }] }],
@@ -86,69 +79,6 @@ test("two workers finishing together wake only their parent, once, with separate
   ])
   // If any row is unreadable, display the original prompt rather than dropping part of the update.
   expect(epicMessages({ "kilo.epicMessages": [messages![0], null] })).toBeUndefined()
-})
-
-test.each(["succeeded", "failed"])("an idle supervisor reports a nested %s outcome through its own parent", async (result) => {
-  using t = setup()
-  t.children[1]!.parentSessionId = "ses_api"
-  t.updates.delegated("ses_api")
-  t.updates.delegated("ses_web")
-  t.emit("session.execution.succeeded", "ses_api")
-  await advance(10)
-  await advance(300)
-  expect(t.prompts.splice(0)).toMatchObject([{ sessionID: "ses_parent" }])
-
-  t.emit(`session.execution.${result}`, "ses_web")
-  await advance(10)
-  await advance(300)
-  expect(t.prompts).toMatchObject([{ sessionID: "ses_api" }])
-  expect(t.prompts[0]!.text).toContain(result === "failed" ? "stopped with an error" : "Done")
-  t.prs.set("api", pr)
-  t.emit("session.execution.succeeded", "ses_api")
-  await advance(10)
-  await advance(300)
-  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api", "ses_parent"])
-  expect(epicMessages(t.prompts[1]!.metadata)).toMatchObject([{ from: "ses_api", body: "**Done** ses_api" }])
-})
-
-test("a closed supervisor reports its deferred outcome after reopening even if the wake acknowledgement was lost", async () => {
-  using t = setup(0, true)
-  t.children[1]!.parentSessionId = "ses_api"
-  t.updates.delegated("ses_web")
-  t.emit("session.execution.succeeded", "ses_web")
-  await advance(10)
-  t.hidden.add("ses_api")
-  await advance(300)
-  t.emit("session.execution.succeeded", "ses_api")
-  await advance(10)
-  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api"])
-  t.hidden.clear()
-  await advance(100)
-  await advance(300)
-  expect(t.prompts[1]?.text).toContain("Done** ses_api")
-  await advance(200)
-  expect(t.attempts[2]).toBe(t.attempts[0])
-  // A deduplicated retry must not leave the idle supervisor blocking PR readiness.
-  t.prs.set("api", pr)
-  await advance(100)
-  t.prs.set("api", green)
-  await advance(700)
-  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api", "ses_parent", "ses_parent"])
-  expect(t.prompts[2]?.text).toContain("ready for final review")
-})
-
-test("nested updates do not restore supervision after the user takes over", async () => {
-  using t = setup()
-  t.children[1]!.parentSessionId = "ses_api"
-  t.updates.delegated("ses_web")
-  t.updates.userPrompted("ses_api")
-  t.emit("session.execution.succeeded", "ses_web")
-  await advance(10)
-  await advance(300)
-  t.emit("session.execution.succeeded", "ses_api")
-  await advance(10)
-  await advance(300)
-  expect(t.prompts.map((prompt) => prompt.sessionID)).toEqual(["ses_api"])
 })
 
 test("a reply to the parent replaces the completion, but not a subsequent execution error", async () => {

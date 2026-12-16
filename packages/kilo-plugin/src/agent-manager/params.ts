@@ -2,10 +2,10 @@ import { SessionID } from "@opencode/schema/session-id"
 import { Schema } from "effect"
 
 const Task = Schema.Struct({
-  allowDelegation: Schema.optional(
+  allowPeerWorktrees: Schema.optional(
     Schema.NullOr(Schema.Boolean).annotate({
       description:
-        "Root Swarm coordinator only. Set true only when this assignment may be split into independent worktrees. Defaults to false. Does not authorize PRs or merging.",
+        "Coordinator only. Set true to let this worker start peers for independent parts of its assignment. All peers report directly to you. Defaults to false. Does not authorize publishing or merging.",
     }),
   ),
   prompt: Schema.optional(

@@ -537,7 +537,7 @@ describe("agent manager tool start", () => {
       "/repo/.kilo/worktrees/wt-1",
       "kilo/test",
       "wt-1",
-      { sessionID: "ses-parent", sender: { from: "ses-parent" } },
+      { sessionID: "ses-parent", parentSessionId: "ses-parent", sender: { from: "ses-parent" } },
       expect.objectContaining({ title: "one two 3" }),
       expect.any(Object),
       { providerID: "test", modelID: "reasoning/model", variant: "low" },
@@ -564,7 +564,7 @@ describe("agent manager tool start", () => {
     )
   })
 
-  it("keeps the original board and scratchpad, but delegates only from a direct owner's original checkout", async () => {
+  it("files a peer under the same coordinator while crediting the requesting worker", async () => {
     const client = deps().getClient()
     const sessions: Array<{ id: string; worktreeId: string | null; parentSessionId?: string }> = [
       { id: "ses_root", worktreeId: null },
@@ -594,26 +594,36 @@ describe("agent manager tool start", () => {
     })
     const tasks = [{ prompt: "Check" }]
     const request = { sessionID: "ses_root", swarm: true, mode: "worktree", tasks }
-    await startFromTool(host, parseToolRequest({ ...request, tasks: [...tasks, { name: "Prepared", allowDelegation: true }] })!)
+    await startFromTool(host, parseToolRequest({ ...request, tasks: [...tasks, { name: "Prepared", allowPeerWorktrees: true }] })!)
     expect(host.createWorktree).not.toHaveBeenCalled()
-    await startFromTool(host, parseToolRequest({ ...request, tasks: [{ prompt: "Split CI", allowDelegation: true }] })!)
+    await startFromTool(host, parseToolRequest({ ...request, tasks: [{ prompt: "Split CI", allowPeerWorktrees: true }] })!)
     const shared = { ...PLATFORM_METADATA, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "ses_root" }
     const swarm = { ...shared, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "ses_root" }
-    const nested = parseToolRequest({
+    const peer = parseToolRequest({
       ...request, sessionID: "ses_child_1", delegation: metadata[0]?.[KiloAgentManagerRpc.DELEGATION_METADATA_KEY],
     })!
-    const grant = nested.delegation
+    const grant = peer.delegation
     expect(grant).toEqual({ root: "ses_root", worktreeID: "wt-1" })
     expect(metadata[0]).toEqual({ ...swarm, [KiloAgentManagerRpc.DELEGATION_METADATA_KEY]: grant })
-    const guidance = "This assignment allows one level of scoped worktree delegation"
+    const guidance = "You may start a peer in a separate worktree"
     expect(client.session.synthetic).toHaveBeenLastCalledWith(expect.objectContaining({
       sessionID: "ses_child_1", text: expect.stringContaining(guidance),
     }))
-    await startFromTool(host, nested)
+    await startFromTool(host, peer)
     expect(metadata[1]).toEqual(swarm)
-    expect(state.addSession).toHaveBeenLastCalledWith("ses_child_2", "wt-2", "ses_child_1")
+    expect(sessions.slice(-2)).toEqual([
+      { id: "ses_child_1", worktreeId: "wt-1", parentSessionId: "ses_root" },
+      { id: "ses_child_2", worktreeId: "wt-2", parentSessionId: "ses_root" },
+    ])
+    expect(host.post).toHaveBeenCalledWith(expect.objectContaining({
+      pending: [expect.objectContaining({ label: "check", parentSessionId: "ses_root" })],
+    }))
     expect(client.session.synthetic).toHaveBeenLastCalledWith(expect.objectContaining({
-      sessionID: "ses_child_2", text: assignment("ses_child_1", "Check"),
+      sessionID: "ses_child_2",
+      text: expect.stringMatching(/peer request from ses_child_1\].*same coordinator \(ses_root\).*Check$/s),
+      metadata: expect.objectContaining({
+        "kilo.epicMessages": [expect.objectContaining({ from: "ses_child_1", to: "ses_child_2", body: "Check" })],
+      }),
     }))
     expect(client.session.synthetic).not.toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining(guidance) }))
     for (const invalid of [
@@ -623,10 +633,11 @@ describe("agent manager tool start", () => {
       { sessionID: "ses_guest" },
       { sessionID: "ses_unfiled" },
       { sessionID: "ses_child_2", delegation: { root: "ses_child_1", worktreeID: "wt-2" } },
-      { tasks: [{ prompt: "Split again", allowDelegation: true }] },
+      { tasks: [{ prompt: "Split again", allowPeerWorktrees: true }] },
       { swarm: false },
       { mode: "local", worktreeID: "wt-1" },
-    ]) await startFromTool(host, parseToolRequest({ ...nested, ...invalid })!)
+    ]) await startFromTool(host, parseToolRequest({ ...peer, ...invalid })!)
+    await startFromTool(host, parseToolRequest({ ...request, sessionID: "ses_child_2" })!)
     expect(host.createWorktree).toHaveBeenCalledTimes(2)
     expect(client.session.create).not.toHaveBeenCalled()
     await startFromTool(host, { requestID: "am-local", sessionID: "ses_root", swarm: true, mode: "local", tasks })

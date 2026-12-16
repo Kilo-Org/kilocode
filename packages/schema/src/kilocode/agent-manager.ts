@@ -16,7 +16,7 @@ export const SCRATCHPAD_METADATA_KEY = "kilocode.scratchpad"
 /** Only workers started in their own managed worktree join this root's Swarm board. */
 export const SWARM_METADATA_KEY = "kilocode.swarm"
 
-/** A root's one-level delegation grant belongs to the original assignment's checkout. */
+/** Permission to start peers belongs to the worker's original checkout. */
 export const DELEGATION_METADATA_KEY = "kilocode.delegation"
 
 const ID = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))
@@ -286,7 +286,7 @@ export const Cancelled = Schema.Struct({
 export type Cancelled = Schema.Schema.Type<typeof Cancelled>
 
 export const Task = Schema.Struct({
-  allowDelegation: optional(Schema.Boolean),
+  allowPeerWorktrees: optional(Schema.Boolean),
   prompt: optional(Schema.String.annotate({ description: "Initial prompt to send to the new session" })),
   name: optional(Schema.String.annotate({ description: "Short display name for the Agent Manager card" })),
   branchName: optional(Schema.String.annotate({ description: "Git branch name seed for worktree mode" })),
