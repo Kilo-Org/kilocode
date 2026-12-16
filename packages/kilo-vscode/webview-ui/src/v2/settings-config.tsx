@@ -35,6 +35,7 @@ export type { SettingsScope }
 export type KiloSettingKey =
   | "fontSize"
   | "language"
+  | "chat.maxWidth"
   | "chat.shiftTabCyclesVariant"
   | "chat.sendWhileRunning"
   | "showShortcutHints"

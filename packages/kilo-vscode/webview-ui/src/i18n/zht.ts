@@ -1235,6 +1235,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "展開",
   "settings.display.reasoningDisplay.preview": "預覽",
   "settings.display.reasoningDisplay.headline": "標題",
+  "settings.display.chatMaxWidth.title": "工作階段最大寬度",
+  "settings.display.chatMaxWidth.description": "以字元為單位（ch）設定寬度。輸入 0 使用全部可用寬度，清空欄位則還原預設值。",
   "settings.display.shiftTabCycle.title": "使用 Shift+Tab 切換推理強度",
   "settings.display.shiftTabCycle.description":
     "在提示輸入框中按 Shift+Tab 可切換至下一個推理強度等級。停用此選項可保留 Shift+Tab 用於鍵盤焦點導覽。",

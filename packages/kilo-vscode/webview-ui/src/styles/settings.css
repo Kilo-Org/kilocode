@@ -240,14 +240,19 @@
   max-width: none;
 }
 
-.settings-font-size-control {
+.settings-range-control {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 160px;
 
-  input {
+  input[type="range"] {
     flex: 1;
+    min-width: 0;
+  }
+
+  [data-component="input"] {
+    flex: 0 0 48px;
     min-width: 0;
   }
 

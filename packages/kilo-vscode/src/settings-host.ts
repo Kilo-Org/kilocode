@@ -39,6 +39,7 @@ const NAMESPACE = "kilo-code.v2"
 export const KILO_SETTING_KEYS = [
   "fontSize",
   "language",
+  "chat.maxWidth",
   "chat.shiftTabCyclesVariant",
   "chat.sendWhileRunning",
   "showTokenThroughput",
