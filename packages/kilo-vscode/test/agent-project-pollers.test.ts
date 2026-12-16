@@ -8,6 +8,7 @@ import { ProjectContexts } from "../src/agent-manager/project/contexts"
 import type { StoredProject } from "../src/agent-manager/project/registry"
 import { canonicalizePath, projectIdFor } from "../src/agent-manager/project/paths"
 import type { GitOps } from "../src/agent-manager/GitOps"
+import type { PRStatus } from "../src/agent-manager/types"
 import { WorktreeStateManager } from "../src/agent-manager/WorktreeStateManager"
 
 const WORKSPACE = "/repo/main"
@@ -51,6 +52,7 @@ function fakes() {
   const posted: StatsOutMessage[] = []
   const made = new Map<string, FakePair>()
   const create = (ctx: { id: string }): PollerPair => {
+    const prs = new Map<string, PRStatus>()
     const rec: FakePair = {
       refreshes: [],
       pair: {
@@ -64,12 +66,14 @@ function fakes() {
           stop: () => (rec.stopped.stats = true),
         },
         pr: {
-          snapshot: () => new Map(),
+          snapshot: () => prs,
           remove: () => {},
           poller: {
             refreshAll: () => rec.refreshes.push("all"),
             refresh: (id) => rec.refreshes.push(`pr:${id}`),
-            refreshChild: async () => {},
+            refreshChild: async (id) => {
+              rec.refreshes.push(`child:${id}`)
+            },
             refreshPRs: async () => new Map(),
             setEnabled: (v) => (rec.enabled.pr = v),
             setVisible: (v) => (rec.visible.pr = v),
@@ -224,19 +228,24 @@ describe("ProjectPollers", () => {
     expect(background.enabled).toEqual({ stats: false, pr: true })
     expect(pollers.get("extra")).toBe(background.pair)
     expect(pollers.get(PINNED)).toBe(foreground)
+    expect(pollers.prs("extra")).toBe(background.pair.pr.snapshot())
+    await pollers.refreshChild("extra", "wt")
     background.pair.pr.poller.refreshPRs = async () => new Map([["wt", null]])
     expect(await pollers.refreshPRs("extra", ["wt"])).toEqual(new Map([["wt", null]]))
     contexts.expand("extra")
     pollers.sync(contexts)
     pollers.sync(contexts)
     pollers.revive("extra", "wt")
-    expect(background.refreshes).toEqual(["all", "stats:wt", "pr:wt"])
+    expect(background.refreshes).toEqual(["child:wt", "all", "stats:wt", "pr:wt"])
     expect(made.get("foreground")!.refreshes).toEqual([])
     contexts.collapse("extra")
     contexts.activate("extra")
     pollers.sync(contexts)
     expect(background.stopped.pr).toBe(true)
     expect(pollers.get("extra")).toBe(foreground)
+    expect(pollers.prs("extra")).toBe(foreground.pr.snapshot())
+    await pollers.refreshChild("extra", "wt")
+    expect(made.get("foreground")!.refreshes).toEqual(["child:wt"])
     expect((await pollers.refreshPRs("extra", ["wt"])).has("wt")).toBe(false)
     expect(pollers.get(PINNED)).toBe(made.get(PINNED)!.pair)
     contexts.activate(PINNED)
