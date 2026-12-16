@@ -100,8 +100,10 @@ type CreateBaseInput = {
   /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
   cwd?: Environment.Place
 }
+// kilocode_change start - flow: a run child may start in its own location while keeping its parent lineage
 type CreateInput = CreateBaseInput &
-  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
+  ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never; childLocation?: Location.Ref })
+// kilocode_change end
 
 type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: SessionSchema.ID }
 
@@ -316,7 +318,10 @@ const layer = Layer.effect(
         if (recorded) return recorded
         const parent = input.parentID ? yield* store.get(input.parentID) : undefined
         if (input.parentID && parent === undefined) return yield* new NotFoundError({ sessionID: input.parentID })
-        const location = parent?.location ?? (input.location && LocationServiceMap.canonical(input.location))
+        // kilocode_change start - flow: prefer an explicit child location over the parent's so a run can start in its own worktree
+        const requested = "childLocation" in input ? input.childLocation : input.location
+        const location = (requested && LocationServiceMap.canonical(requested)) ?? parent?.location
+        // kilocode_change end
         if (location === undefined)
           return yield* Effect.die(new Error("Session.create requires either location or an existing parentID"))
         const project = yield* projects.resolve(location.directory)

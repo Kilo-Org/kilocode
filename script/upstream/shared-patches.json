@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 215,
-    "markedLines": 5377,
+    "markedLines": 5395,
     "unmarkedLines": 1155,
     "deletedFiles": 1
   },
@@ -65,7 +65,7 @@
     },
     "packages/core/src/plugin/host.ts": {
       "rung": 4,
-      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins."
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins. It also maps a child session's explicit plugin location to core's `childLocation`, so a Flow run can be a child of its source Session while starting in its own worktree."
     },
     "packages/core/test/plugin/host.ts": {
       "rung": 4,
@@ -233,7 +233,7 @@
     },
     "packages/schema/src/automation.ts": {
       "rung": 3,
-      "seam": "Add a generic hook-owned automation action alongside the native prompt and code actions, and widen only the service create input (`ServiceCreateInput`) so a plugin can write it; the public tool, RPC and OpenAPI create schemas stay prompt-and-code, without hook. The scheduler advances a hook row without native prompt admission even when its plugin owner is unavailable. A plugin hook cannot make the stored action safe before plugin activation, and host composition cannot persist ownership in the shared automation model."
+      "seam": "Add a generic hook-owned automation action alongside the native prompt and code actions, and widen only the service create input (`ServiceCreateInput`) so a plugin can write it; the public tool, RPC and OpenAPI create schemas stay prompt-and-code, without hook. The scheduler advances a hook row without native prompt admission even when its plugin owner is unavailable. A plugin hook cannot make the stored action safe before plugin activation, and host composition cannot persist ownership in the shared automation model. `isRunSession` also recognizes Kilo Flow run sessions (`ses_flow_`), which must be quiet run children: they carry source-session lineage without reporting to or waking their source Session or appearing as subagents. Only this shared helper is visible to both core and the Flow plugin."
     },
     "packages/core/src/config/discovery.ts": {
       "rung": 3,
@@ -757,7 +757,7 @@
     },
     "packages/core/src/session.ts": {
       "rung": 3,
-      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change."
+      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `Session.create` also accepts an optional `childLocation` on a parented session, which takes precedence over the inherited parent location so a Flow run child can start in its own worktree. Upstream callers omit it and child sessions still inherit their parent's location."
     },
     "packages/core/src/session/execution.ts": {
       "rung": 3,

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
 import { Schema } from "effect"
+import { Automation } from "../../src/automation.js"
+import { SessionID } from "../../src/session-id.js"
 import { KiloFlowRpc } from "../../src/kilocode/flow.js"
 
 test("encodes and decodes Flow health errors with and without an optional reason", () => {
@@ -22,4 +24,10 @@ test("encodes and decodes Flow health errors with and without an optional reason
     status: "error",
     message: "Backing schedule missing",
   })
+})
+
+test("treats Flow run sessions as quiet run children", () => {
+  expect(Automation.isRunSession(SessionID.make("ses_flow_run_1"))).toBe(true)
+  expect(Automation.isRunSession(SessionID.make("ses_aut_run_1"))).toBe(true)
+  expect(Automation.isRunSession(SessionID.make("ses_chat"))).toBe(false)
 })

@@ -369,6 +369,7 @@ test("lists local schedules and creates managed definitions through the Kilo Flo
             if (!execution.sessionID || !execution.directory) throw new Error("Expected a started Flow run")
             expect(await client.session.get({ sessionID: execution.sessionID })).toMatchObject({
               id: execution.sessionID,
+              parentID: first.id,
               title: "Flow: Weekly maintenance",
               location: { directory: execution.directory },
               metadata: {

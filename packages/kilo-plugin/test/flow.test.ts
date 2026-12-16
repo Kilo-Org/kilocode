@@ -1029,6 +1029,7 @@ it.live("registers and executes the managed Flow creation and run tools", () =>
     ]
     expect(yield* context.session.get({ sessionID: execution.output.sessionID })).toMatchObject({
       id: execution.output.sessionID,
+      parentID: source.id,
       title: "Flow: Nightly check",
       location: source.location,
       metadata: {

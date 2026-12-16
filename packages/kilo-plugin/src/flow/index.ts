@@ -1065,19 +1065,19 @@ function start(
         time: { ...initial.time, updated: Date.now() },
       }
       yield* persistRun(ctx, admitting)
-      const sessionResult = yield* ctx.session
-        .create({
-          id: admitting.sessionID,
-          title: `Flow: ${record.name}`,
-          agent,
-          model,
-          location: { directory: targetResult.success.directory },
-          metadata: { [metadataKey]: { flowID: record.id, runID: initial.id } },
-          permissions: [
-            { action: "*", resource: "*", effect: "deny" },
-            ...(record.permissions ?? []).map((permission) => ({ ...permission, effect: "allow" as const })),
-          ],
-        })
+      const sessionResult = yield* ctx.session.create({
+        id: admitting.sessionID,
+        parentID: record.execution.sourceSessionID, // lineage from the admitted Flow record; the run stays quiet
+        title: `Flow: ${record.name}`,
+        agent,
+        model,
+        location: { directory: targetResult.success.directory },
+        metadata: { [metadataKey]: { flowID: record.id, runID: initial.id } },
+        permissions: [
+          { action: "*", resource: "*", effect: "deny" },
+          ...(record.permissions ?? []).map((permission) => ({ ...permission, effect: "allow" as const })),
+        ],
+      })
         .pipe(
           Effect.onInterrupt(() => fail(new Error("Flow start was interrupted")).pipe(Effect.asVoid)),
           Effect.result,
