@@ -1,3 +1,4 @@
+import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
@@ -11,6 +12,7 @@ export const SessionTab: Component<{
   active: boolean
   pinned?: boolean
   pinnedLabel?: string
+  workerId?: string
   state: Activity
   stateLabel: string
   closeTitle: string
@@ -29,7 +31,10 @@ export const SessionTab: Component<{
   onTogglePin?: () => void
 }> = (props) => {
   const { t } = useLanguage()
-  const hint = () => (props.onTogglePin ? t("session.tabs.pinHint") : "")
+  const hint = () => {
+    if (props.workerId) return `${t("settings.agentBehaviour.sharedAgentBoard.title")} · ${props.pinnedLabel}`
+    return props.onTogglePin ? t("session.tabs.pinHint") : ""
+  }
   const tooltip = () => {
     const base = props.state === "idle" ? props.title : `${props.title}: ${t(description(props.state))}`
     return hint() ? `${base} · ${hint()}` : base
@@ -72,7 +77,14 @@ export const SessionTab: Component<{
                 <ActivityIcon state={props.state} />
               </span>
             </Show>
-            <Show when={props.pinned}>
+            <Show when={props.workerId}>
+              {(id) => (
+                <span class="am-tab-icon" aria-label={hint()}>
+                  <AgentAvatar id={id()} />
+                </span>
+              )}
+            </Show>
+            <Show when={props.pinned && !props.workerId}>
               <span class="am-tab-pin" aria-label={props.pinnedLabel}>
                 <Icon name="pin-filled" size="small" />
               </span>
