@@ -14,6 +14,7 @@ export interface Child {
   parentSessionId: string
   /** Absent once the child's worktree has been freed. */
   worktreeId?: string
+  recovered?: boolean
   /** The worktree label or branch, as the sidebar shows the child. */
   name: string
 }
@@ -47,6 +48,7 @@ type Seen = {
   threads: number
   conflict: boolean
   announced?: "review" | "merge"
+  keepMerged?: boolean
 }
 
 type Update = {
@@ -329,7 +331,11 @@ export class AgentUpdates {
     // On restart the first status is a baseline, but an existing merge still needs cleanup.
     const update = before === undefined ? undefined : changes(child, before, now, pr)
     if (pr.state === "merged" || pr.state === "closed") {
+      // Repairing lost filings is not a request to clean up a previously unlinked checkout.
+      now.keepMerged = pr.state === "merged" &&
+        (previous === undefined ? child.recovered : previous?.number === pr.number && previous.keepMerged)
       this.seen.set(id, now)
+      if (now.keepMerged) return
       if (pr.state === "merged") void this.reclaim(child, update)
       else if (update) this.queue(update)
       return

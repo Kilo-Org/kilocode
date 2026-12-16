@@ -562,6 +562,15 @@ test("a merge supersedes pending CI and reports release of the right worktree", 
   expect(t.prompts[0]!.text).not.toContain("CI failed")
 })
 
+test("repairing a link does not reclaim an already merged checkout or wake the coordinator", async () => {
+  using t = setup()
+  t.children[0]!.recovered = true
+  t.prs.set("api", { ...pr, state: "merged" })
+  await advance(1200)
+  expect(t.freed).toEqual([])
+  expect(t.prompts).toEqual([])
+})
+
 test("restart cleans up existing merges silently and unlinked workers stop sending updates", async () => {
   using t = setup()
   t.prs.set("api", { ...pr, checks: failed })
