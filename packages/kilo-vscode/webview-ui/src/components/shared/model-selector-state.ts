@@ -521,11 +521,43 @@ export function createModelTree(env: {
 
 export type ModelTree = ReturnType<typeof createModelTree>
 
+export function createPreviewLayout(expanded: Accessor<boolean>, bodyH: Accessor<number | undefined>) {
+  const refs: {
+    wrapper?: HTMLDivElement
+    splitter?: HTMLDivElement
+    body?: HTMLDivElement
+    preview?: HTMLDivElement
+  } = {}
+  const [height, setHeight] = createSignal<number>()
+  const [ready, setReady] = createSignal(false)
+  // The flex split reserves the preview's space. Mount its contents after positioning, before first paint.
+  const frame = requestAnimationFrame(() => setReady(true))
+  onCleanup(() => cancelAnimationFrame(frame))
+  createEffect(() => {
+    if (expanded()) bodyH()
+    setHeight(undefined)
+  })
+
+  return {
+    refs,
+    ready,
+    style: () => (height() === undefined ? {} : { flex: `0 0 ${height()}px` }),
+    drag(e: PointerEvent) {
+      if (!refs.preview) return
+      dragSplitter(e, refs.preview.offsetHeight, setHeight, () => {
+        if (!refs.body) return
+        const chrome = (refs.wrapper?.offsetHeight ?? 0) + (refs.splitter?.offsetHeight ?? 0)
+        return refs.body.offsetHeight - chrome - 80
+      })
+    },
+  }
+}
+
 /**
  * Drags the expanded preview height between 80px and `max` (the list always keeps 80px). Pointer capture keeps the
  * release on the splitter even outside the webview, and `lostpointercapture` ends the drag when the picker closes.
  */
-export function dragSplitter(
+function dragSplitter(
   e: PointerEvent,
   start: number,
   set: (height: number) => void,
