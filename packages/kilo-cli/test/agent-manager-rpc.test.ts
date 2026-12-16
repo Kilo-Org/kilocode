@@ -255,11 +255,13 @@ test(
       const context = yield* Effect.context<LocationServiceMap.Service>()
       const global = yield* Global.Service
       const workerDir = path.join(directory, "worker")
+      const peerDir = path.join(directory, "peer")
       // Separate non-Git directories are different projects and cannot share a board.
       yield* Effect.promise(async () => {
         await $`git init -q -b main ${directory}`.quiet()
         await $`git -C ${directory} -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init`.quiet()
         await $`git -C ${directory} worktree add -q -b worker ${workerDir}`.quiet()
+        await $`git -C ${directory} worktree add -q -b peer ${peerDir}`.quiet()
       })
       const participant = Effect.fnUntraced(function* (
         dir: string,
@@ -332,6 +334,39 @@ test(
       expect((yield* parent.board).messages).toMatchObject([{ from: worker.sessionID, body: "Ready" }])
       expect(yield* local.prompt).toContain(folder)
       expect((yield* local.board).messages).toEqual([])
+
+      // One shared decision, including for a worker joining later in another checkout.
+      yield* parent.run("board_post", { to: "ALL", type: "INFO", body: "Keep API v1" })
+      const peer = yield* participant(peerDir, {
+        metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
+      })
+      const other = yield* participant(directory, { metadata })
+      const unrelated = yield* participant(peerDir, {
+        metadata: { ...metadata, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: other.sessionID },
+      })
+      expect(yield* unrelated.prompt).not.toContain("New Swarm activity")
+      for (const recipient of [worker, peer]) {
+        const prompt = yield* recipient.prompt
+        expect(prompt).toContain("New Swarm activity")
+        expect(prompt).not.toContain("Keep API v1")
+        expect(yield* recipient.run("board_read", {})).toContain("Keep API v1")
+        expect(yield* recipient.prompt).not.toContain("New Swarm activity")
+      }
+      yield* peer.run("board_post", { to: "ALL", type: "INFO", body: "Use the v1 fixture" })
+      for (const recipient of [parent, worker]) {
+        expect(yield* recipient.prompt).toContain("New Swarm activity")
+        expect(yield* recipient.run("board_read", {})).toContain("Use the v1 fixture")
+      }
+      expect(yield* peer.prompt).not.toContain("New Swarm activity")
+      expect((yield* peer.board).messages).toMatchObject([
+        { from: worker.sessionID, to: "main", body: "Ready" },
+        { from: "main", to: "ALL", body: "Keep API v1" },
+        { from: peer.sessionID, to: "ALL", body: "Use the v1 fixture" },
+      ])
+      expect((yield* local.board).messages).toEqual([])
+      expect((yield* solo.board).messages).toEqual([])
+      expect((yield* unrelated.board).messages).toEqual([])
+      expect(yield* other.prompt).not.toContain("New Swarm activity")
 
       const own = path.join(directory, "parent.ts")
       yield* parent.run("write", { path: own, content: "export const x = 1\n" })

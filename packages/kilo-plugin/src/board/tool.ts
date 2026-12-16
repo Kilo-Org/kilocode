@@ -29,7 +29,7 @@ const Read = Schema.Struct({
 const Post = Schema.Struct({
   to: Schema.String.annotate({
     description:
-      "A known participant ID from subagent or board_read; your own row is flagged self: true (the main row is the board root), and a post to yourself is refused. ALL is for team-wide updates.",
+      'Use "ALL" to broadcast to the Swarm, "main" for the parent, or a participant ID from board_read or subagent. Your own row is flagged self: true; you cannot post to yourself.',
   }),
   type: BoardStore.Kind,
   body: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
