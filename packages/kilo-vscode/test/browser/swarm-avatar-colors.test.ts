@@ -74,7 +74,9 @@ test.skipIf(!executable)(
       await stack.click()
       const row = page.locator('[data-slot="agent-panel-main"]').filter({ hasText: "Agent 2" })
       expect(await settled(row.locator('[data-component="agent-avatar"]'))).toEqual(second)
-      await stack.click()
+      // The popover restores focus after its exit animation. Opening the board earlier dismisses its preview.
+      await row.press("Escape")
+      await stack.and(page.locator(":focus")).waitFor()
 
       await page.locator('[data-component="board-trigger"]:visible').click()
       const boardAvatar = (container: Locator, name: string) =>
