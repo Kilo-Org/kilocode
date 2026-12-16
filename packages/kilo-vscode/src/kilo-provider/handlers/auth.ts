@@ -446,6 +446,12 @@ async function finishCommit(
   return postFinalProfile(ctx, attempt, getAttempt, current, phase, profile, profileVersion)
 }
 
+function publishProfile(ctx: AuthContext, data: unknown) {
+  const msg = { type: "profileData", data }
+  ctx.postMessage(msg)
+  if (ctx.broadcastProfile && ctx.broadcastProfile !== ctx.postMessage) ctx.broadcastProfile(msg)
+}
+
 /** Publish a claimed commit's final snapshot if it still owns the account, and settle its card. */
 function postFinalProfile(
   ctx: AuthContext,
@@ -462,9 +468,7 @@ function postFinalProfile(
     ctx.ownsBackend?.() !== false && current() && phase?.kind !== "signed-out" && phase?.kind !== "signing-out"
   if (landed) {
     if (profileVersion !== undefined) ctx.recordCliAccountVersion?.(profileVersion)
-    const msg = { type: "profileData", data: profile }
-    ctx.postMessage(msg)
-    if (ctx.broadcastProfile && ctx.broadcastProfile !== ctx.postMessage) ctx.broadcastProfile(msg)
+    publishProfile(ctx, profile)
   }
   if (attempt === getAttempt()) {
     ctx.postMessage(
@@ -525,11 +529,7 @@ function postCommittedProfile(
   // A sign-out or a newer commit owns the account now, so this flow publishes no account into it. The card is
   // still this attempt's: it must leave the device code, or the committed account stays hidden behind it, and
   // a sign-out settles it without reporting success for the account it dropped.
-  if (capturedCurrent && signedIn) {
-    const msg = { type: "profileData", data }
-    ctx.postMessage(msg)
-    if (ctx.broadcastProfile && ctx.broadcastProfile !== ctx.postMessage) ctx.broadcastProfile(msg)
-  }
+  if (capturedCurrent && signedIn) publishProfile(ctx, data)
   if (attempt === getAttempt()) {
     ctx.postMessage(signedIn ? { type: "deviceAuthComplete" } : { type: "deviceAuthCancelled" })
   }
