@@ -1265,6 +1265,34 @@ try {
     assert.equal(input().value, "Continue from the cloud preview")
     assert(host.querySelector(`img[src="${image.dataUrl}"]`))
   }
+  {
+    await seed("Continue after switching away", "cloud:preview")
+    submit(false)
+    await settle()
+    const request = requests().at(-1)
+    assert(request?.type === "importAndSend")
+    savePromptDraft("acceptance:session:other-composer", "Other conversation draft", [], [])
+    value.setCurrentSessionID("other-composer")
+    await settle()
+    assert.equal(input().value, "Other conversation draft")
+    await emit({
+      type: "sendMessageFailed",
+      error: "The account or workspace changed. Your message was not sent.",
+      text: request.text,
+      sessionID: "cloud:preview",
+      messageID: request.messageID,
+      files: request.files,
+    })
+    assert.equal(input().value, "Other conversation draft")
+    assert.equal(drafts.get("acceptance:session:cloud:preview"), "Continue after switching away")
+    assert.deepEqual(
+      imageDrafts.get("acceptance:session:cloud:preview")?.map((item) => item.dataUrl),
+      [image.dataUrl],
+    )
+    value.setCurrentSessionID("cloud:preview")
+    await settle()
+    assert.equal(input().value, "Continue after switching away")
+  }
   for (const success of [false, true]) {
     for (const cancel of ["button", "escape"] as const) {
       await seed("/goal")

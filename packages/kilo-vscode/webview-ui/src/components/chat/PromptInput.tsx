@@ -1029,6 +1029,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
     if (
       failed.sessionID &&
+      !failed.sessionID.startsWith("cloud:") &&
       failed.sessionID !== session.currentSessionID() &&
       !session.sessions().some((item) => item.id === failed.sessionID)
     )

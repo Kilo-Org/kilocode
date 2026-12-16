@@ -179,6 +179,27 @@ describe("cloud session list handler", () => {
     ])
   })
 
+  it("keeps the unsent prompt when the server reports an account change first", async () => {
+    const sent: unknown[] = []
+    const client = {
+      kilo: {
+        cloud: {
+          session: { import: async () => ({ error: { error: "account_mismatch" }, response: { status: 409 } }) },
+        },
+      },
+    } as unknown as CloudSessionContext["client"]
+    await handleImportAndSend({ ...context(sent), client, current: () => true }, "cloud", "Continue", "message")
+    expect(sent).toEqual([
+      {
+        type: "sendMessageFailed",
+        error: "The account or workspace changed. Your message was not sent.",
+        text: "Continue",
+        sessionID: "cloud:cloud",
+        messageID: "message",
+      },
+    ])
+  })
+
   it("does not send a prompt after a resolved import refusal", async () => {
     const sent: unknown[] = []
     let prompts = 0

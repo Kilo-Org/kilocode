@@ -83,6 +83,11 @@ function classify(error: unknown, status?: number): CloudSessionFailure {
   return "invalid"
 }
 
+/** The server refused the import because the account changed, possibly before the host has observed it. */
+function accountMismatch(error: unknown) {
+  return typeof error === "object" && error !== null && "error" in error && error.error === "account_mismatch"
+}
+
 const sessionDate = z.iso.datetime({ offset: true })
 const cloudPage = z.object({
   cliSessions: z.array(
@@ -220,8 +225,8 @@ export async function handleImportAndSend(
   const client = ctx.client
   const dir = ctx.getWorkspaceDirectory()
 
-  const fail = (failure: CloudSessionFailure) => {
-    if (ctx.current?.() !== false) {
+  const fail = (failure: CloudSessionFailure, accountChanged = false) => {
+    if (!accountChanged && ctx.current?.() !== false) {
       ctx.postMessage({ type: "cloudSessionImportFailed", cloudSessionId, error: failureMessage[failure] })
       return
     }
@@ -248,8 +253,9 @@ export async function handleImportAndSend(
     )
     if (ctx.current?.() === false) return fail("retryable")
     const status = result.response?.status
-    if (result.error !== undefined || (status !== undefined && status >= 400))
-      return fail(classify(result.error, status))
+    if (result.error !== undefined || (status !== undefined && status >= 400)) {
+      return fail(classify(result.error, status), accountMismatch(result.error))
+    }
     session = result.data as Session | undefined
   } catch (error) {
     console.error("[Kilo New] KiloProvider: Cloud session import failed:", error)
