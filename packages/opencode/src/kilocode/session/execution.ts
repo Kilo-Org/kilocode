@@ -116,7 +116,10 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     const state = yield* admit(auth, cfg)
     const owner = attribution(state)
     const org = state.status === "active" || state.status === "disabled" ? state.organization : null
-    const binding: WorkPin | null = owner ? { origin: owner.origin, account: owner.account, organization: org } : null
+    // Bind organization sessions to their account and organization; keep Personal and anonymous pins null
+    // so pre-existing signed-in Personal sessions and V2 assertUnbound remain compatible.
+    const binding: WorkPin | null =
+      owner && org !== null ? { origin: owner.origin, account: owner.account, organization: org } : null
     const row = yield* read(id).pipe(Effect.mapError(unavailable))
     const root = row?.source ?? id
     const saved = row?.source ? yield* read(root).pipe(Effect.mapError(unavailable)) : row
@@ -129,6 +132,8 @@ export const make = Effect.fn("SessionBilling.make")(function* (
     if (row?.source && !saved) return yield* unknown()
     const prior = saved?.history ?? (yield* history(root))
     if (!("fresh" in prior) && prior.organization != null && prior.organization !== org) return yield* changed()
+    // Do not persist a pin during a local transient unavailability; wait for an attributed read.
+    if (state.status === "unavailable") return null
 
     const pin = { binding }
     yield* db

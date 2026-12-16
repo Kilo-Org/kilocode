@@ -32,9 +32,15 @@ const it = testEffectShared(
 
 const ProviderPayload = z.object({
   all: z.array(z.object({ id: z.string(), models: z.record(z.string(), z.unknown()) })),
+  default: z.record(z.string(), z.string()),
   connected: z.array(z.string()),
   failed: z.array(z.string()),
   failures: z.array(z.object({ providerID: z.string(), kind: z.string(), status: z.number().optional() })),
+})
+
+const ConfigProvidersPayload = z.object({
+  providers: z.array(z.object({ id: z.string(), models: z.record(z.string(), z.unknown()) })),
+  default: z.record(z.string(), z.string()),
 })
 
 const SessionPayload = z.object({ id: z.string() })
@@ -167,6 +173,11 @@ it.instance(
       const kilo = payload.all.find((item) => item.id === "kilo")
       expect(kilo).toBeDefined()
       expect(Object.keys(kilo?.models ?? {}).sort()).toEqual(["kilo-auto/free", "kilo-auto/frontier"])
+      // Both /provider and /config/providers must advertise kilo-auto/free as the anonymous default.
+      expect(payload.default.kilo).toBe("kilo-auto/free")
+      const cfgRes = yield* request("/config/providers", dir)
+      expect(cfgRes.status).toBe(200)
+      expect(ConfigProvidersPayload.parse(cfgRes.body).default.kilo).toBe("kilo-auto/free")
 
       // Implicit signed-out default model must prefer kilo-auto/free over paid kilo-auto/frontier.
       const fallback = yield* Provider.use.defaultModel()
@@ -381,7 +392,8 @@ it.instance(
       expect(chatCalls).toBe(0)
       delete process.env.KILO_ORG_ID
 
-      // Retained org-scoped session must refuse anonymous continuation after logout.
+      // Retained org-scoped session must refuse anonymous continuation after logout,
+      // while a personal/anonymous null-pinned session stays usable.
       const db = (yield* Database.Service).db
       const storage = yield* Storage.Service
       const auth = yield* Auth.Service
@@ -392,6 +404,56 @@ it.instance(
       yield* billing.create(orgSession)
       const scopeErr = yield* billing.check(orgSession).pipe(Effect.flip)
       expect(scopeErr.reason).toBe("session_scope_changed")
+
+      const personalSession = SessionID.make("ses_personal_null_pin")
+      yield* Visibility.remember(storage, personalSession, null)
+      yield* billing.create(personalSession)
+      expect(yield* billing.check(personalSession)).toBeNull()
+      expect(yield* billing.check(personalSession)).toBeNull()
+    }),
+  { config: { formatter: false, lsp: false, hide_prompt_training_models: true } },
+)
+
+it.instance(
+  "hiding every Kilo model via privacy settings suppresses catalog suggestions and reports a clear error",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            fetch() {
+              return Response.json({
+                data: [
+                  {
+                    id: "only/training:free",
+                    name: "Only Training",
+                    context_length: 128_000,
+                    max_completion_tokens: 4096,
+                    supported_parameters: ["tools"],
+                    isFree: true,
+                    mayTrainOnYourPrompts: true,
+                  },
+                ],
+              })
+            },
+          }),
+        ),
+        (s) => Effect.promise(() => s.stop(true)),
+      )
+      yield* gatewayEnv(new URL("/api/v1", server.url).href)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => spyOn(serveAccount, "read").mockResolvedValue({ state: { state: "signed_out" } })),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      )
+
+      const err = yield* Provider.use
+        .getModel(ProviderV2.ID.kilo, ModelV2.ID.make("only/training:free"))
+        .pipe(Effect.flip)
+      expect(err.suggestions).toEqual([])
+      expect(err.message).not.toContain("Did you mean:")
+      expect(err.message).toContain("hidden")
     }),
   { config: { formatter: false, lsp: false, hide_prompt_training_models: true } },
 )

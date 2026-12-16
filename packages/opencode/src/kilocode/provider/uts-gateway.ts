@@ -69,7 +69,7 @@ let previous: { scope: string; catalog: ManagedCatalog } | undefined
 // The last valid public catalog fetched while signed out.
 let anon: { base: string; catalog: AnonymousCatalog } | undefined
 const stale = new WeakSet<ManagedCatalog | AnonymousCatalog>()
-const provenance = new WeakMap<Model, Provenance>()
+const provenance = new WeakMap<object, Provenance>()
 const parseJson = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 const decodeSnapshot = Schema.decodeUnknownOption(Schema.Struct({ models: CatalogProvider.fields.models }))
 
@@ -383,6 +383,10 @@ export function recordAnonymous(model: Model) {
 export function modelVersion(model: Model) {
   const item = provenance.get(model)
   return item?.kind === "managed" ? item.stamp : undefined
+}
+
+export function isAnonymous(model: object) {
+  return provenance.get(model)?.kind === "anonymous"
 }
 
 function pinned(url: string, base: string) {

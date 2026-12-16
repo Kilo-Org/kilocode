@@ -1189,8 +1189,22 @@ export function toPublicInfo(provider: Info): Info {
   )
 }
 
-export function defaultModelIDs<T extends { models: Record<string, { id: string }> }>(providers: Record<string, T>) {
-  return mapValues(providers, (item) => sort(Object.values(item.models))[0].id)
+export function defaultModelIDs<T extends { models: Record<string, { id: string; isFree?: boolean }> }>(
+  providers: Record<string, T>,
+) {
+  // kilocode_change start - advertise kilo-auto/free (or another free model) as default for anonymous Kilo catalogs
+  return mapValues(providers, (item, id) => {
+    const models = Object.values(item.models)
+    if (id === "kilo" && models.some((model) => UtsGateway.isAnonymous(model))) {
+      return (
+        item.models["kilo-auto/free"]?.id ??
+        sort(models.filter((model) => model.isFree === true))[0]?.id ??
+        sort(models)[0].id
+      )
+    }
+    return sort(models)[0].id
+  })
+  // kilocode_change end
 }
 
 // kilocode_change start - bind the Kilo catalog failure to the exact provider-list snapshot
@@ -2130,25 +2144,29 @@ const layer = Layer.effect(
       const provider = s.providers[providerID]
       if (!provider) {
         const catalogProvider = s.catalog[providerID]
-        // kilocode_change start - never fuzzy-match Kilo against unrelated providers (e.g. kimi-code-plan-global)
-        const suggestions = catalogProvider
-          ? modelSuggestions(catalogProvider, modelID, runtimeFlags.enableExperimentalModels)
-          : providerID === "kilo"
+        // kilocode_change start - never suggest unrelated providers or filtered-out Kilo models when Kilo has no usable models
+        const suggestions =
+          providerID === "kilo"
             ? []
-            : fuzzysort
-                .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
-                .map((m) => m.target)
-        // kilocode_change end
-        const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0 // kilocode_change
-        // kilocode_change start
+            : catalogProvider
+              ? modelSuggestions(catalogProvider, modelID, runtimeFlags.enableExperimentalModels)
+              : fuzzysort
+                  .go(providerID, Object.keys({ ...s.catalog, ...s.providers }), { limit: 3, threshold: -10000 })
+                  .map((m) => m.target)
+        const empty = !!catalogProvider && Object.keys(catalogProvider.models).length === 0
+        const hidden = providerID === "kilo" && !!catalogProvider?.models[modelID]
         const catalogError =
-          providerID !== "kilo" ? undefined : s.member.status === "unavailable" && s.member.message !== undefined
-            ? s.member.message
-            : empty
-              ? s.member.status === "unavailable"
-                ? "The organization model catalog is unavailable."
-                : failure(yield* modelsDevSvc.getFailure(providerID))
-              : undefined
+          providerID !== "kilo"
+            ? undefined
+            : hidden
+              ? "This model is hidden by your current Kilo data collection or provider settings."
+              : s.member.status === "unavailable" && s.member.message !== undefined
+                ? s.member.message
+                : empty
+                  ? s.member.status === "unavailable"
+                    ? "The organization model catalog is unavailable."
+                    : failure(yield* modelsDevSvc.getFailure(providerID))
+                  : undefined
         return yield* new ModelNotFoundError({ providerID, modelID, suggestions, modelsEmpty: empty, catalogError })
         // kilocode_change end
       }
@@ -2329,17 +2347,16 @@ const layer = Layer.effect(
       }
 
       // kilocode_change start - fall back to kilo's auto small model only when the user actually has
-      // kilo credentials. The kilo provider is always autoloaded (anonymous key), so checking it
-      // unconditionally would route auxiliary tasks (session titles, commit messages, branch names)
-      // to the cloud for users without kilo access and break offline/local-only setups.
-      const kiloFallback = s.providers[ProviderV2.ID.make("kilo")]
-      if (kiloFallback?.models["kilo-auto/small"]) {
-        const hasCreds = hasKiloCredentials(
-          cfg,
-          yield* auth.get(ProviderV2.ID.make("kilo")).pipe(Effect.orDie),
-          yield* env.all(),
-        )
-        if (hasCreds) return kiloFallback.models["kilo-auto/small"]
+      // kilo credentials. Check credentials before loading Kilo lazily so offline/local-only setups
+      // never contact Kilo Gateway on non-Kilo small-model lookups.
+      const hasCreds = hasKiloCredentials(
+        cfg,
+        yield* auth.get(ProviderV2.ID.make("kilo")).pipe(Effect.orDie),
+        yield* env.all(),
+      )
+      if (hasCreds) {
+        const kiloFallback = (yield* current()).providers[ProviderV2.ID.make("kilo")]
+        if (kiloFallback?.models["kilo-auto/small"]) return kiloFallback.models["kilo-auto/small"]
       }
       // kilocode_change end
 
