@@ -37,6 +37,7 @@ interface ProjectsSectionProps {
   onReorder: (order: string[]) => void
   onHistory: (id: string) => void
   onNew: (id: string) => void
+  onNewWorker?: (id: string) => (() => void) | undefined
   onCreate: (id: string) => void
   onSection: (id: string) => void
   onSettings: (id: string) => void
@@ -183,6 +184,7 @@ export const ProjectsSection: Component<ProjectsSectionProps> = (props) => {
                         pinned={project().pinned}
                         onCreate={() => props.onCreate(project().id)}
                         onNew={() => props.onNew(project().id)}
+                        onNewWorker={props.onNewWorker?.(project().id)}
                         onSection={() => props.onSection(project().id)}
                         onHistory={() => props.onHistory(project().id)}
                         onSettings={() => props.onSettings(project().id)}

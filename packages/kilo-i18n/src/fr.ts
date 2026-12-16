@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Agent Swarm",
+  "agentManager.worker.add": "Ajouter un agent Swarm…",
+  "agentManager.worker.new": "Nouvel agent Swarm…",
+  "agentManager.worker.start": "Démarrer l’agent Swarm",
+  "agentManager.worker.joins": "Session parente :",
+  "agentManager.worker.choose": "Sélectionner une session parente",
+  "agentManager.worker.unavailable": "Session indisponible",
+  "agentManager.worker.hint": "Partage le tableau et le bloc-notes sans interrompre la session parente.",
   "session.model.connecting": "Connexion au modèle…",
   "session.model.switch": "Changer de modèle…",
   "session.provider.unavailable": "Fournisseur temporairement indisponible",

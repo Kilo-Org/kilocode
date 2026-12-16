@@ -268,13 +268,18 @@ test(
       })
       const participant = Effect.fnUntraced(function* (
         dir: string,
-        options: { parentID?: Session.ID; metadata?: Record<string, string> } = {},
+        options: { parentID?: Session.ID; metadata?: Record<string, string>; existing?: Session.ID } = {},
         role = options.parentID ? "explore" : "code",
       ) {
         yield* loadPlugins(context, dir)
         const location = { directory: dir }
         const agent = Agent.ID.make(role)
-        const session = yield* Effect.promise(() => client.session.create({ location, agent, ...options }))
+        const session = yield* Effect.promise(() =>
+          options.existing
+            ? client.session.get({ sessionID: options.existing })
+            : client.session.create({ location, agent, ...options }),
+        )
+        expect(session.location.directory).toBe(dir)
         const sessionID = Session.ID.make(session.id)
         const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
         return yield* Effect.gen(function* () {
@@ -348,7 +353,7 @@ test(
       const general = yield* participant(workerDir, { parentID: worker.sessionID }, "general")
       const solo = yield* participant(directory)
       expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
-      for (const action of ["release", "reopen"]) {
+      for (const action of ["release", "reopen", "restart"]) {
         const error = yield* solo.run("agent_manager", { action, sessionID: worker.sessionID }).pipe(Effect.flip)
         expect(error.message).toContain("only in Agent Manager")
       }
@@ -524,13 +529,31 @@ test(
       const escape = path.join(folder, "outside", "other.ts")
       expect((yield* worker.run("write", { path: escape, content: "escape" }).pipe(Effect.flip)).message).toContain(folder)
 
+      // Resolve the same worker's board and scratchpad in its new Location.
+      const fresh = path.join(directory, "fresh")
+      const before = yield* worker.board
+      yield* Effect.promise(async () => {
+        await $`git -C ${directory} worktree add -q -b fresh ${fresh}`.quiet()
+        await client.session.move({ sessionID: worker.sessionID, directory: fresh })
+      })
+      yield* retry(() =>
+        Effect.promise(async () => {
+          const session = await client.session.get({ sessionID: worker.sessionID })
+          if (session.location.directory === fresh) return session
+        }),
+      )
+      const moved = yield* participant(fresh, { existing: worker.sessionID })
+      expect(yield* moved.prompt).toContain(folder)
+      expect(yield* moved.run("read", { path: note })).toContain("Transport contract")
+      expect((yield* moved.board).messages).toEqual(before.messages)
+
       const rpc = client.rpc(KiloAgentManagerRpc.Definition)
       const remove = (sessionID: Session.ID) => Effect.promise(() => rpc.removeScratchpad({ sessionID }, { location: { directory } }))
       expect(yield* remove(worker.sessionID)).toEqual({ removed: false })
       expect(yield* remove(solo.sessionID)).toEqual({ removed: true })
       expect(yield* remove(parent.sessionID)).toEqual({ removed: true })
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
-      expect((yield* worker.board).messages).toEqual([])
+      expect((yield* moved.board).messages).toEqual([])
     }),
   ),
   30_000,

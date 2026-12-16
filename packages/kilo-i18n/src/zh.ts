@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 智能体",
+  "agentManager.worker.add": "添加 Swarm 智能体…",
+  "agentManager.worker.new": "新建 Swarm 智能体…",
+  "agentManager.worker.start": "启动 Swarm 智能体",
+  "agentManager.worker.joins": "父会话：",
+  "agentManager.worker.choose": "选择父会话",
+  "agentManager.worker.unavailable": "会话不可用",
+  "agentManager.worker.hint": "共享看板和记事本，不会打断父会话。",
   "session.model.connecting": "正在连接模型…",
   "session.model.switch": "切换模型…",
   "session.provider.unavailable": "提供商暂时不可用",

@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Агент Swarm",
+  "agentManager.worker.add": "Добавить агента Swarm…",
+  "agentManager.worker.new": "Новый агент Swarm…",
+  "agentManager.worker.start": "Запустить агента Swarm",
+  "agentManager.worker.joins": "Родительская сессия:",
+  "agentManager.worker.choose": "Выберите родительскую сессию",
+  "agentManager.worker.unavailable": "Сессия недоступна",
+  "agentManager.worker.hint": "Использует общую доску и блокнот, не прерывая родительскую сессию.",
   "session.model.connecting": "Подключение к модели…",
   "session.model.switch": "Сменить модель…",
   "session.provider.unavailable": "Провайдер временно недоступен",

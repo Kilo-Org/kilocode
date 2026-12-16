@@ -12,7 +12,7 @@ import type { ProjectScope } from "./project/scope"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import type { LifecycleHost } from "./provider-lifecycle"
-import { unsaved } from "./coordination/release"
+import { unsaved, type Children } from "./coordination/release"
 import type { MultiVersionHost } from "./provider-multi-version"
 import type { MessageHost } from "./provider-messages"
 import type { BranchNamingController } from "./branch-naming"
@@ -31,6 +31,8 @@ import type { CreationBoot } from "./provider-lifecycle"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 
 export interface ProviderHostsSource {
+  readonly childWorktrees: Children
+  readonly updates?: object
   readonly connection: AgentManagerConnection
   readonly host: Host
   readonly contexts: ProjectContexts
@@ -147,6 +149,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     projectFor: (m) => p.messageProject(m),
     requestState: () => p.requestState(),
     onPromoteSession: (id) => p.onPromoteSession(id),
+    restartWorker: (input) => p.updates ? p.childWorktrees.restart(input) : Promise.resolve("Swarm worktrees are disabled"),
     onAddSessionToWorktree: (id, session) => p.onAddSessionToWorktree(id, session),
     onForkSession: (id, worktree, message) => p.onForkSession(id, worktree, message),
     onCloseSession: (id) => p.onCloseSession(id),
@@ -178,8 +181,8 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     createOnDisk: (opts) => p.createWorktreeOnDisk(opts),
     hasScript: () => p.getSetupScriptService()?.hasScript() ?? false,
     runSetup: (dir, branch, id, early) => p.runSetupScriptForWorktree(dir, branch, id, early),
-    createSession: (dir, branch, id, timing, model, requestId, groupId) =>
-      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, undefined, requestId, groupId),
+    createSession: (dir, branch, id, timing, model, requestId, groupId, boot) =>
+      p.createSessionInWorktree(dir, branch, id, timing, model, undefined, boot, requestId, groupId),
     notifyReady: (...args) => p.notifyWorktreeReady(...args),
     abort: (ids) => p.interrupt(ids),
     push: () => p.pushState(),

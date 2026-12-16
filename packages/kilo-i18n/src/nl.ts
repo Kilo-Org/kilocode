@@ -1,6 +1,14 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.worker.mode": "Swarm-agent",
+  "agentManager.worker.add": "Swarm-agent toevoegen…",
+  "agentManager.worker.new": "Nieuwe Swarm-agent…",
+  "agentManager.worker.start": "Swarm-agent starten",
+  "agentManager.worker.joins": "Bovenliggende sessie:",
+  "agentManager.worker.choose": "Selecteer een bovenliggende sessie",
+  "agentManager.worker.unavailable": "Sessie niet beschikbaar",
+  "agentManager.worker.hint": "Deelt het bord en het kladblok zonder de bovenliggende sessie te onderbreken.",
   "session.model.connecting": "Verbinding maken met het model…",
   "session.model.switch": "Model wisselen…",
   "session.provider.unavailable": "Provider tijdelijk niet beschikbaar",

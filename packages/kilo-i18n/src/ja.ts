@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm エージェント",
+  "agentManager.worker.add": "Swarm エージェントを追加…",
+  "agentManager.worker.new": "新規 Swarm エージェント…",
+  "agentManager.worker.start": "Swarm エージェントを開始",
+  "agentManager.worker.joins": "親セッション:",
+  "agentManager.worker.choose": "親セッションを選択",
+  "agentManager.worker.unavailable": "セッションを利用できません",
+  "agentManager.worker.hint": "親セッションを中断せずにボードとメモ帳を共有します。",
   "session.model.connecting": "モデルに接続しています…",
   "session.model.switch": "モデルを切り替え…",
   "session.provider.unavailable": "プロバイダーを一時的に利用できません",

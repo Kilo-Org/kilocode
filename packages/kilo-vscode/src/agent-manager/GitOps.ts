@@ -244,6 +244,10 @@ export class GitOps {
     return this.raw(["rev-parse", "--abbrev-ref", "HEAD"], cwd).catch(() => "")
   }
 
+  async head(cwd: string): Promise<string> {
+    return this.raw(["rev-parse", "HEAD"], cwd).catch(() => "")
+  }
+
   async root(cwd: string): Promise<string | undefined> {
     return this.raw(["rev-parse", "--show-toplevel"], cwd).catch(() => undefined)
   }

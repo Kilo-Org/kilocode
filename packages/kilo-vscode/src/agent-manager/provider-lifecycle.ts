@@ -112,6 +112,7 @@ export interface LifecycleHost {
     model?: { providerID: string; modelID: string; variant?: string },
     requestId?: string,
     groupId?: string,
+    boot?: CreationBoot,
   ) => Promise<SessionInfo | null>
   notifyReady: (
     sessionId: string,
@@ -328,7 +329,7 @@ async function deleteFamily(ctx: ProjectContext, host: LifecycleHost, state: Wor
 }
 
 /** Verify a worktree has no active or waiting sessions. Returns retained session IDs or why it must stay. */
-async function inspectWorktree(
+export async function inspectWorktree(
   client: OpenCodeClient,
   worktree: Worktree,
   managed: ManagedSession[],
@@ -390,6 +391,8 @@ async function preflightCascade(
 }
 
 export interface Teardown {
+  /** Restart may retire a checkout only once every session has left it. */
+  requireEmpty?: boolean
   /** Keep the children filed under the worktree listed under their parents instead of dropping them. */
   free?: boolean
   /** Runs once nothing works in the worktree and says why it must stay. */
@@ -406,6 +409,7 @@ async function prepareTeardown(host: LifecycleHost, worktree: Worktree, managed:
     const active = await client.session.active()
     const checked = await inspectWorktree(client, worktree, managed, active, opts)
     if ("error" in checked) return checked.error
+    if (opts.requireEmpty && (managed.length || checked.retained.length)) return "the worktree still contains sessions"
     if (opts.interrupt) {
       await Promise.all(checked.retained.map((sessionID) => client.session.interrupt({ sessionID })))
       // Interrupt only acknowledges the request. Finalizers can still write to the checkout.
@@ -693,18 +697,17 @@ export async function promoteLifecycleSession(
     return created
   }
 
-  await finishPromotion(ctx, host, client, sessionId, created, result.settled)
+  await finishPromotion(ctx, host, sessionId, created, { handoff: result.settled ? client : undefined })
   return created
 }
 
 /** File a promoted session under its worktree and report the worktree ready. */
-async function finishPromotion(
+export async function finishPromotion(
   ctx: ProjectContext,
   host: LifecycleHost,
-  client: OpenCodeClient,
   sessionId: string,
   created: CreateWorktreeOnDiskResult,
-  settled: boolean,
+  options: { handoff?: OpenCodeClient; previous?: Worktree },
 ): Promise<void> {
   const state = ctx.peekState()
   if (!state) {
@@ -734,24 +737,27 @@ async function finishPromotion(
     return
   }
   // A freed child gets this new worktree as its own again.
-  const freed = !!state.getFreedChild(sessionId)
+  const freed = state.getFreedChild(sessionId)
   if (!state.getSession(sessionId)) {
     state.addSession(sessionId, created.worktree.id)
   } else {
     state.moveSession(sessionId, created.worktree.id)
   }
-  if (freed) state.ownWorktree(created.worktree.id, sessionId)
+  if (freed || options.previous) {
+    const addedByUser = options.previous?.addedByUser ?? freed?.addedByUser
+    state.ownWorktree(created.worktree.id, sessionId, addedByUser, options.previous)
+  }
   host.register(sessionId, created.result.path)
   // A note admitted while a drain still runs is delivered into it and starts a reply, so it waits for a settled move.
   // Without it the model still learns the new directory from the location switch the server records.
-  if (settled)
+  if (options.handoff)
     await recordPromotionHandoff({
-      client,
+      client: options.handoff,
       sessionId,
       directory: created.result.path,
       branch: created.result.branch,
     }).catch((err: unknown) => host.log("Failed to record worktree promotion handoff:", getErrorMessage(err)))
-  else host.log(`Skipped the worktree handoff note for ${sessionId}: the session is still running`)
+  else host.log(`Skipped the worktree handoff note for ${sessionId}`)
   host.notifyReady(sessionId, created.result, created.worktree.id)
   host.log(`Promoted session ${sessionId} to worktree ${created.worktree.id}`)
 }

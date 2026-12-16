@@ -13,7 +13,7 @@ import * as path from "path"
 import * as fs from "fs"
 import { pathKey } from "./project/paths"
 import type { SidebarTarget } from "./project/route"
-import { validTarget, type FreedChild, type ManagedSession, type Section, type Worktree } from "./worktree-state-types"
+import { freedChild, validTarget, type FreedChild, type ManagedSession, type Section, type Worktree } from "./worktree-state-types"
 
 export type { FreedChild, ManagedSession, Section, Worktree } from "./worktree-state-types"
 
@@ -292,11 +292,15 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  /** Record that Agent Manager created the worktree for this child session. */
-  ownWorktree(id: string, sessionId: string): void {
+  ownWorktree(id: string, sessionId: string, addedByUser?: boolean, previous?: Worktree): void {
     const wt = this.worktrees.get(id)
     if (!wt || wt.ownerSessionId === sessionId) return
-    wt.ownerSessionId = sessionId
+    if (previous?.ownerSessionId === sessionId) {
+      delete previous.ownerSessionId
+      delete previous.ownerParentSessionId
+      delete previous.addedByUser
+    }
+    Object.assign(wt, { ownerSessionId: sessionId, addedByUser })
     wt.ownerParentSessionId = this.sessions.get(sessionId)?.parentSessionId
     wt.recoveredOwner = undefined
     void this.save()
@@ -337,16 +341,7 @@ export class WorktreeStateManager {
     const freedAt = new Date().toISOString()
     for (const s of this.getSessions(id)) {
       if (!s.parentSessionId || (wt.ownerSessionId && wt.ownerSessionId !== s.id)) continue
-      this.freed.set(s.id, {
-        parentSessionId: s.parentSessionId,
-        createdAt: s.createdAt,
-        freedAt,
-        branch: wt.branch,
-        label: wt.label,
-        prNumber: wt.prNumber,
-        prUrl: wt.prUrl,
-        prState: wt.prState,
-      })
+      this.freed.set(s.id, freedChild(wt, s.parentSessionId, s.createdAt, freedAt))
     }
     this.removeWorktree(id)
   }
@@ -382,11 +377,11 @@ export class WorktreeStateManager {
     this.unavailable.delete(sessionId)
     const worktree = worktreeId ? this.worktrees.get(worktreeId) : undefined
     const existing = this.sessions.get(sessionId)
-    // A freed child filed again, such as by Reopen, is its parent's child again.
-    const parent = parentSessionId ?? existing?.parentSessionId ?? this.freed.get(sessionId)?.parentSessionId ??
+    const freed = this.freed.get(sessionId)
+    const parent = parentSessionId ?? existing?.parentSessionId ?? freed?.parentSessionId ??
       (worktree?.ownerSessionId === sessionId ? worktree.ownerParentSessionId : undefined)
     this.freed.delete(sessionId)
-    const createdAt = existing?.createdAt ?? new Date().toISOString()
+    const createdAt = existing?.createdAt ?? freed?.createdAt ?? new Date().toISOString()
     const session: ManagedSession = { ...existing, id: sessionId, worktreeId, createdAt, parentSessionId: parent }
     this.sessions.set(sessionId, session)
     if (worktree?.autoNameSessionId && worktreeId && this.getSessions(worktreeId).length > 1) {

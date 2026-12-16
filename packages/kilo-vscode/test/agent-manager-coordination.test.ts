@@ -297,6 +297,23 @@ const clean: NonNullable<PRStatus["merge"]> = {
   mergeable: "mergeable", state: "clean", auto: null, methods: ["merge"], method: "merge", canWrite: true, autoAllowed: false,
 }
 
+test("user-added workers finish quietly and do not hold up delegated PR updates", async () => {
+  using t = setup()
+  t.children[0]!.addedByUser = true
+  t.prs.set("api", pr)
+  t.prs.set("web", { ...pr, number: 13 })
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(100)
+  t.prs.set("api", { ...pr, checks: failed })
+  t.prs.set("web", { ...green, number: 13 })
+  await advance(100)
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0]!.text).toContain("#13")
+  expect(t.prompts[0]!.text).not.toContain("#12")
+  expect(t.prompts[0]!.text).not.toContain("ses_api")
+})
+
 test("matching branch, worktree and PR numbers stay isolated across two concurrent parents", async () => {
   using t = setup()
   for (const child of [...t.children]) {

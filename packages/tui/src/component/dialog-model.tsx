@@ -29,6 +29,7 @@ export function openAfterSignIn(
     dialog.replace(() => <DialogModel integrationID={integrationID} />)
     return
   }
+  local.model.rememberPick(model) // kilocode_change(tui) - the sign-in preset bypasses the picker
   local.model.set(model, { recent: true })
   if (local.model.variant.list().includes(preset.variant)) local.model.variant.set(preset.variant)
   dialog.clear()

@@ -1,5 +1,18 @@
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { ManagedSession, WorktreeStateManager } from "../WorktreeStateManager"
 import { ownedWorker } from "../../shared/worktree-ownership"
+import { rootSession } from "./root-session"
+
+export function childMetadata(state: WorktreeStateManager | undefined, sessionId?: string, owner?: string) {
+  const epic = rootSession(state, sessionId)
+  if (!epic) return {}
+  // Only owned worktrees join the board. Local and guest sessions can still share the scratchpad.
+  const swarm = state && owner && coordinationRoot(state, owner)
+  return {
+    [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: epic,
+    ...(swarm && { [KiloAgentManagerRpc.SWARM_METADATA_KEY]: swarm }),
+  }
+}
 
 /** A Local session can coordinate worktrees, but a Local or guest worker does not own one. */
 export function ownedLink(state: WorktreeStateManager, session: ManagedSession) {

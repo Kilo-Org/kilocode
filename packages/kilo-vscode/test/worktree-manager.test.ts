@@ -1796,6 +1796,23 @@ describe("WorktreeManager.createWorktree advanced", () => {
     expect(worktreeHead).toBe(remoteHead)
   })
 
+  it("bypasses a warm base cache on restart and refuses to reuse stale tracking refs", async () => {
+    const { bare, clone } = await createTempRepoWithOrigin()
+    const manager = createManager(clone)
+    await manager.prefetchBase("main")
+    const git = simpleGit(clone)
+    const before = await git.revparse(["origin/main"])
+    await git.raw(["commit", "--allow-empty", "-m", "remote update"])
+    const head = await git.revparse(["HEAD"])
+    await git.push("origin", "main")
+    await git.raw(["update-ref", "refs/remotes/origin/main", before])
+    const opts = { baseBranch: "main", freshBase: { remote: "origin" } }
+    const result = await manager.createWorktree(opts)
+    expect(await simpleGit(result.path).revparse(["HEAD"])).toBe(head)
+    await git.remote(["set-url", "origin", path.join(bare, "missing")])
+    await expect(manager.createWorktree(opts)).rejects.toThrow()
+  })
+
   it("does not fetch with an inherited GIT_SSH_COMMAND", async () => {
     const { clone } = await createTempRepoWithOrigin()
     const git = simpleGit(clone)

@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm agent",
+  "agentManager.worker.add": "Dodaj Swarm agenta…",
+  "agentManager.worker.new": "Novi Swarm agent…",
+  "agentManager.worker.start": "Pokreni Swarm agenta",
+  "agentManager.worker.joins": "Nadređena sesija:",
+  "agentManager.worker.choose": "Odaberite nadređenu sesiju",
+  "agentManager.worker.unavailable": "Sesija nije dostupna",
+  "agentManager.worker.hint": "Dijeli tablu i bilježnicu bez prekidanja nadređene sesije.",
   "session.model.connecting": "Povezivanje s modelom…",
   "session.model.switch": "Promijeni model…",
   "session.provider.unavailable": "Pružalac usluge je privremeno nedostupan",
