@@ -36,7 +36,7 @@ function setupDelete(overrides: { busy?: boolean; blocked?: boolean; run?: "runn
           return calls.push(`select:${target.projectId}:${target.worktreeId}`)
         return calls.push(`select:${target.projectId}:session:${target.sessionId}`)
       },
-      remove: (projectId, worktreeId) => calls.push(`remove:${projectId}:${worktreeId}`),
+      remove: (target) => calls.push(`remove:${target.projectId}:${target.worktreeId}:${target.scope}`),
       reveal: (projectId, worktreeId) => calls.push(`reveal:${projectId}:${worktreeId}`),
     })
     return [deletion, dispose] as const
@@ -67,11 +67,11 @@ describe("worktree delete confirmation", () => {
     expect(test.deletion.isPending("p", "wt-a")).toBe(false)
     expect(test.deletion.isPending("p", "wt-b")).toBe(true)
     test.deletion.confirm("p", "wt-b")
-    expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b", "remove:p:wt-b"])
+    expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b", "remove:p:wt-b:worker"])
 
     test.deletion.arm("p", "wt-a")
     test.deletion.confirm("p", "wt-a")
-    expect(test.calls.slice(3)).toEqual(["reveal:p:wt-a", "remove:p:wt-a", "select:p:wt-parent"])
+    expect(test.calls.slice(3)).toEqual(["reveal:p:wt-a", "remove:p:wt-a:worker", "select:p:wt-parent"])
     test.dispose()
   })
 
@@ -80,7 +80,7 @@ describe("worktree delete confirmation", () => {
 
     test.deletion.confirm("p", "wt-a")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a"])
     test.dispose()
   })
@@ -91,7 +91,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.arm("p", "wt-a")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a"])
     test.dispose()
   })
@@ -105,7 +105,7 @@ describe("worktree delete confirmation", () => {
       test.deletion.arm("p", "wt-a")
       jest.advanceTimersByTime(2499)
 
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
       expect(test.calls).toEqual(["reveal:p:wt-a"])
 
       jest.advanceTimersByTime(1)
@@ -122,7 +122,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.confirm("p", "wt-a")
 
-    expect(test.calls).toEqual(["reveal:p:wt-a", "remove:p:wt-a", "select:p:local"])
+    expect(test.calls).toEqual(["reveal:p:wt-a", "remove:p:wt-a:family", "select:p:local"])
     expect(test.deletion.pending()).toBeUndefined()
     test.dispose()
   })
@@ -133,7 +133,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.arm("p", "wt-b")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-b" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-b", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b"])
     test.dispose()
   })
@@ -144,10 +144,10 @@ describe("worktree delete confirmation", () => {
       const test = setupDelete()
 
       test.deletion.arm("p", "wt-a")
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
 
       jest.advanceTimersByTime(2499)
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
 
       jest.advanceTimersByTime(1)
       expect(test.deletion.pending()).toBeUndefined()

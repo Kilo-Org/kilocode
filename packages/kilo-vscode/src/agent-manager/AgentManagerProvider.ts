@@ -12,6 +12,7 @@ import { WorktreeStateManager, type Worktree } from "./WorktreeStateManager"
 import { GitOps } from "./GitOps"
 import type { GitExecutable } from "../util/git-executable"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import { launchWorktree } from "./worktree-launch"
 import type { Host, PanelContext, OutputHandle, Disposable } from "./host"
 import type { AgentManagerOutMessage, AgentManagerInMessage } from "./types"
@@ -114,12 +115,11 @@ import {
   waitForReady,
   type ProviderApiHost,
 } from "./provider-api"
-import { parseToolRequest } from "./tool-start"
+import { parseToolRequest, type ToolRequest } from "./tool-start"
 import { createSessionInWorktree, type ProviderSessionHost } from "./provider-session"
 import type { Timing } from "./creation-timing"
 import type { CreationBoot } from "./provider-lifecycle"
 import type { CreateWorktreeResult } from "./WorktreeManager"
-import type { ToolRequest } from "./tool-start"
 import type { SetupScriptService } from "./SetupScriptService"
 import { startTool, type ToolDepsSource } from "./tool-deps"
 import { createUpdates, recoverLoaded, restoreSupervision } from "./coordination/setup"
@@ -819,10 +819,10 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     if (ctx) await launchWorktree(ctx, this.lifecycleHost, this.host, this.terminalRouter, opts)
   }
 
-  public async onDeleteWorktree(worktreeId: string): Promise<null> {
+  public async onDeleteWorktree(target: WorktreeDeletion): Promise<null> {
     const ctx = this.context
     if (!ctx) return null
-    const result = await deleteLifecycleWorktree(ctx, this.lifecycleHost, worktreeId)
+    const result = await deleteLifecycleWorktree(ctx, this.lifecycleHost, target)
     await this.syncWorktrees()
     return result
   }

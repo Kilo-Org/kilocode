@@ -130,9 +130,9 @@ export const ProjectList: Component<Props> = (props) => {
     busy: (projectId, id) => props.busy(projectId, id) || store(projectId)?.busy().has(id) === true,
     blocked,
     select,
-    remove: (projectId, worktreeId) => {
-      props.onDelete?.(projectId, worktreeId)
-      vscode.postMessage({ type: "agentManager.deleteWorktree", projectId, worktreeId })
+    remove: (target) => {
+      props.onDelete?.(target.projectId, target.worktreeId)
+      vscode.postMessage({ type: "agentManager.deleteWorktree", ...target })
     },
     reveal: (projectId, worktreeId, parent) => {
       if (!props.projects.find((project) => project.id === projectId)?.expanded)
