@@ -9,7 +9,12 @@ import type { RunStatus, WorktreeGitStats, WorktreeState } from "../../src/types
 import { ActivityIcon } from "../../src/components/shared/ActivityIcon"
 import { ClearFinished } from "../../src/components/chat/AgentStack"
 import { dismissAgents } from "../../src/v2/cleared-agents"
-import { beginPromptMentionDrop, endPromptMentionDrop, type PromptMentionDrop } from "../../src/utils/prompt-mention-drop"
+import {
+  beginPromptMentionDrop,
+  cancelPromptMentionDrop,
+  endPromptMentionDrop,
+  type PromptMentionDrop,
+} from "../../src/utils/prompt-mention-drop"
 import { label, running } from "../v2/activity"
 import {
   HealthBadge,
@@ -164,6 +169,11 @@ export const ChildRows: Component<RowActions & {
     // Index reuses the element when workers change. Snapshot the current worker on pickup.
     const draggable = createDraggable(createUniqueId())
     draggable.ref(element)
+    // Disposing the group also disposes the provider's drag-end effect. Cancel
+    // at the row so removing just the active draggable cannot commit a drop either.
+    onCleanup(() => {
+      if (draggable.isActiveDraggable) cancelPromptMentionDrop(source.drop)
+    })
     element.addEventListener("pointerdown", (event) => {
       if (event.target instanceof Element && event.target.closest(".am-pr-badge, .am-wt-actions-cell")) return
       const row = item()
@@ -179,7 +189,7 @@ export const ChildRows: Component<RowActions & {
     beginPromptMentionDrop(source.drop)
   }
   const end = () => {
-    endPromptMentionDrop()
+    endPromptMentionDrop(source.drop)
     setDragging(undefined)
   }
   const row = (item: () => SidebarChild) => (
