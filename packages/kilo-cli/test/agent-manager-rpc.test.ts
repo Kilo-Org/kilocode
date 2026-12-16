@@ -447,6 +447,20 @@ test(
         const pattern = name === "grep" ? "unrelated" : "*.md"
         expect((yield* worker.run(name, { pattern, path: path.dirname(other) }).pipe(Effect.flip)).message).toContain(folder)
       }
+      // Only glob treats these spellings as omitted. A literal lookup would follow the foreign link.
+      yield* Effect.promise(() => Bun.write(path.join(workerDir, "local.md"), "worker"))
+      for (const root of ["null", "undefined"]) {
+        yield* Effect.promise(() => symlink(path.dirname(other), path.join(workerDir, root), "junction"))
+        expect(yield* worker.run("glob", { path: root, pattern: "*.md" })).toContain("local.md")
+        expect((yield* worker.run("grep", { path: root, pattern: "unrelated" }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      for (const [from, to, original] of [[note, other, "Transport contract"], [other, note, "unrelated group"]]) {
+        const patchText = `*** Begin Patch\n*** Update File: ${from}\n*** Move to: ${to}\n@@\n-${original}\n+changed\n*** End Patch`
+        expect((yield* worker.run("patch", { patchText }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      // The same path on an unavailable machine fails in the tool, not in local scratchpad policy.
+      const remote = yield* worker.run("read", { path: `fixture:${other}` }).pipe(Effect.flip)
+      expect(remote.message).toContain("fixture:")
       const cwd = { absolute: AbsolutePath.make(path.dirname(other)), environment: worker.environment }
       for (const [name, input] of [
         ["read", { path: "private.md" }],
