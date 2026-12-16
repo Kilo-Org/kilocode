@@ -98,24 +98,17 @@ test("review from a nested linked worktree falls back to reading the checkout fr
               return item.payload.text
             })
 
-          // The session's view is clean (every change is a sibling), so bare /review picks the branch, read from the
-          // root, which covers the sibling work in progress too; explicit `uncommitted` keeps the working tree.
-          expect(yield* review("")).toContain("target: branch")
-          for (const text of ["", "uncommitted"]) {
+          // Bare /review uses the recorded parent even when the session cannot see the sibling edits.
+          for (const text of ["", "worktree", "uncommitted"]) {
             const prompt = yield* review(text)
-            expect(prompt).toContain(text === "" ? "target: branch" : "target: uncommitted")
+            const target = text || "worktree"
+            expect(prompt).toContain(`target: ${target}`)
+            if (target === "worktree") expect(prompt).toContain("base: main (from worktree)")
             expect(prompt).toContain("visible: only `inside/deeper`")
             expect(prompt).not.toContain("The complete diff is below")
-            expect(prompt).toContain(text === "" ? "`git diff <merge-base>`" : "`git diff HEAD`")
+            expect(prompt).toContain(target === "worktree" ? "`git diff <merge-base>`" : "`git diff HEAD`")
             expect(prompt).toContain("Run the Git commands below with the worktree root as their working directory")
           }
-
-          const dirty = yield* review("worktree")
-          expect(dirty).toContain("target: worktree")
-          expect(dirty).toContain("base: main (from worktree)")
-          expect(dirty).toContain("visible: only `inside/deeper`")
-          expect(dirty).not.toContain("The complete diff is below")
-          expect(dirty).toContain("`git diff <merge-base>`")
 
           yield* Effect.promise(async () => {
             await git(worktree, "reset", "--hard", "HEAD")
@@ -124,15 +117,16 @@ test("review from a nested linked worktree falls back to reading the checkout fr
           // Every change is outside the session's directory, so its view is clean: still no "No changes" failure.
           for (const text of ["branch main", ""]) {
             const prompt = yield* review(text)
-            expect(prompt).toContain("target: branch")
+            expect(prompt).toContain(text === "" ? "target: worktree" : "target: branch")
             expect(prompt).toContain("visible: only `inside/deeper`")
             expect(prompt).not.toContain("The complete diff is below")
           }
           const uncommitted = yield* review("uncommitted")
           expect(uncommitted).toContain("target: uncommitted")
 
+          yield* Effect.promise(() => fs.rm(path.join(admin, "kilo-agent-manager-metadata.json")))
+          expect(yield* review("")).toContain("target: branch")
           yield* Effect.promise(async () => {
-            await fs.rm(path.join(admin, "kilo-agent-manager-metadata.json"))
             await fs.mkdir(path.join(worktree, ".kilo"))
             await fs.writeFile(path.join(worktree, ".kilo", "metadata.json"), JSON.stringify({ parentBranch: "main" }))
           })
