@@ -67,6 +67,7 @@ import {
   inUse,
   dropSet,
   emptyPageState,
+  hasMessagePartSnapshot,
   messageParts,
   optimistic,
   reconcileSessionToolParts,
@@ -1424,12 +1425,14 @@ export const SessionProvider: ParentComponent = (props) => {
 
     recoverPrefs(message.sessionID, [message])
 
-    if (message.parts && message.parts.length > 0) {
-      optimisticParts.delete(message.id)
-      stash.remove(message.id)
-      setStore("parts", message.id, message.parts.map(isolate))
+    if (hasMessagePartSnapshot(message)) {
+      if (message.parts.length > 0) {
+        optimisticParts.delete(message.id)
+        stash.remove(message.id)
+        setStore("parts", message.id, message.parts.map(isolate))
+      }
+      rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
     }
-    rebuildToolParts(message.sessionID, store.messages[message.sessionID] ?? [])
   }
 
   function handleResumeResult(message: ExtensionMessage): void {

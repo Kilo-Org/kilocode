@@ -234,6 +234,10 @@ function withMessage(part: ToolPart, msg: { id: string; sessionID?: string }): T
 
 export type ToolIndexMessage = Pick<Message, "id" | "sessionID" | "role" | "parts">
 
+export function hasMessagePartSnapshot<T extends { parts?: Part[] }>(message: T): message is T & { parts: Part[] } {
+  return Array.isArray(message.parts)
+}
+
 /**
  * Build the per-session compact tool index in assistant-message order.
  * Text/reasoning deltas should not touch this index, keeping streaming cheap.

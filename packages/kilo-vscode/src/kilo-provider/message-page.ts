@@ -3,8 +3,36 @@ import { retry } from "../services/cli-backend/retry"
 
 export const MESSAGE_PAGE_LIMIT = 80
 
+export const MESSAGE_PAGE_MAX_CHARACTERS = 2_000_000
+
 // Bound assistant-boundary backfill so corrupt histories cannot load an entire session.
 const FILL_LIMIT = 2
+
+type PageMessage = {
+  info: { id: string; time: { created: number } }
+}
+
+export function boundMessagePage<T extends PageMessage>(input: {
+  items: T[]
+  cursor?: string
+  maxCharacters: number
+}): { items: T[]; cursor?: string } {
+  if (input.items.length < 2) return { items: input.items, cursor: input.cursor }
+
+  const serializedSize = (value: T) => JSON.stringify(value)?.length ?? 0
+  let start = input.items.length - 1
+  let size = serializedSize(input.items[start]!)
+  for (let index = start - 1; index >= 0; index--) {
+    const next = size + serializedSize(input.items[index]!)
+    if (next > input.maxCharacters) break
+    size = next
+    start = index
+  }
+
+  if (start === 0) return { items: input.items, cursor: input.cursor }
+  const oldest = input.items[start]!
+  return { items: input.items.slice(start), cursor: synthesizeCursor(oldest) }
+}
 
 /**
  * Build the same base64url-encoded cursor format the server emits so a
@@ -25,6 +53,7 @@ export async function fetchMessagePage(
     before?: string
     signal?: AbortSignal
     tail?: boolean | (() => Promise<boolean>)
+    maxCharacters?: number
   },
 ) {
   // limit: 0 is the server contract for "return every message".
@@ -74,5 +103,11 @@ export async function fetchMessagePage(
     return fill({ items, cursor: next.cursor }, depth + 1)
   }
 
-  return fill(await read(input.before))
+  const page = await fill(await read(input.before))
+  if (full || input.maxCharacters === Number.POSITIVE_INFINITY) return page
+  return boundMessagePage({
+    items: page.items,
+    cursor: page.cursor,
+    maxCharacters: input.maxCharacters ?? MESSAGE_PAGE_MAX_CHARACTERS,
+  })
 }

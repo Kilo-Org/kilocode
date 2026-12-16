@@ -68,6 +68,7 @@ function mkCreatedSession(id = "created") {
 function createClient(options?: {
   messagesDeferred?: Deferred<{ data: unknown[]; response: { headers: Headers } }>
   messagesData?: unknown[]
+  messagesCursor?: string
   deleteDeferred?: Deferred<unknown>
   revertDeferred?: Deferred<{ data?: unknown; error?: unknown }>
   unrevertResult?: { data?: unknown; error?: unknown }
@@ -145,7 +146,9 @@ function createClient(options?: {
       messages: async (params: { before?: string; limit?: number }) => {
         calls.push({ before: params.before, limit: params.limit })
         if (options?.messagesDeferred) return options.messagesDeferred.promise
-        return mkResult(options?.messagesData ?? [])
+        const result = mkResult(options?.messagesData ?? [])
+        if (options?.messagesCursor) result.response.headers.set("X-Next-Cursor", options.messagesCursor)
+        return result
       },
       delete: async (params: { sessionID: string; directory?: string }) => {
         deleted.push(params)
@@ -711,6 +714,28 @@ describe("KiloProvider session status reconciliation", () => {
     expect(["busy", "retry", "waiting"].includes(internal.sessionStatusMap.get("child") ?? "idle")).toBe(false)
     expect(internal.owners.has("child")).toBe(false)
     expect(sent).toContainEqual({ type: "sessionStatus", sessionID: "child", status: "idle" })
+  })
+
+  it("loads child history as a bounded page and keeps older messages cursor-addressable", async () => {
+    const client = createClient({
+      sessionData: { ...mkSession(), id: "child" },
+      messagesData: [mkMessage("child-message", "user", 1)],
+      messagesCursor: "older-child-cursor",
+    })
+    const { internal, sent } = makeProvider(client)
+
+    await internal.handleSyncSession("child", "parent")
+
+    expect(client.calls).toEqual([{ before: undefined, limit: 80 }])
+    expect(sent).toContainEqual(
+      expect.objectContaining({
+        type: "messagesLoaded",
+        sessionID: "child",
+        mode: "replace",
+        cursor: "older-child-cursor",
+        hasMore: true,
+      }),
+    )
   })
 
   it("does not retain child ownership outside multi-project providers", async () => {

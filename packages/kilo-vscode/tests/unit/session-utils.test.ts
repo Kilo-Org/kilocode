@@ -18,6 +18,7 @@ import {
   buildFamilyLabelsFromTools,
   buildCostBreakdown,
   buildSessionToolParts,
+  hasMessagePartSnapshot,
   collapseCostBreakdown,
   childID,
   removeSessionToolPart,
@@ -509,6 +510,13 @@ describe("session tool indexes", () => {
     const tools = buildSessionToolParts(messages)
     expect(tools.map((part) => part.tool)).toEqual(["read", "grep"])
     expect(tools.map((part) => part.messageID)).toEqual(["a1", "a2"])
+  })
+
+  it("rebuilds for explicit part snapshots but not metadata-only message updates", () => {
+    expect(hasMessagePartSnapshot({})).toBe(false)
+    expect(hasMessagePartSnapshot({ parts: undefined })).toBe(false)
+    expect(hasMessagePartSnapshot({ parts: [] })).toBe(true)
+    expect(hasMessagePartSnapshot({ parts: [textPart("t1")] })).toBe(true)
   })
 
   it("uses a lookup so stashed loaded parts can feed the index", () => {

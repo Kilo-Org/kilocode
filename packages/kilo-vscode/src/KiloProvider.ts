@@ -2800,11 +2800,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       }
       const [info, history] = await Promise.all([
         retry(() => this.client!.session.get({ sessionID, directory: workspaceDir }, { throwOnError: true })),
-        retry(() => this.client!.session.messages({ sessionID, directory: workspaceDir }, { throwOnError: true })),
+        fetchMessagePage(this.client, {
+          sessionID,
+          workspaceDir,
+          limit: MESSAGE_PAGE_LIMIT,
+        }),
       ])
       this.postMessage({ type: "sessionUpdated", session: this.sessionToWebview(info.data) })
 
-      const messages = history.data.map((m) => ({
+      const messages = history.items.map((m) => ({
         ...this.slimInfo(m.info),
         ...(m.info.role === "assistant" ? { costRoute } : {}),
         parts: this.slimParts(m.parts),
@@ -2824,7 +2828,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         sessionID,
         messages,
         mode: "replace",
-        hasMore: false,
+        cursor: history.cursor,
+        hasMore: Boolean(history.cursor),
       })
 
       // Recover any prompts emitted by the child before we started tracking it.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { fetchMessagePage } from "../../src/kilo-provider/message-page"
+import { boundMessagePage, fetchMessagePage } from "../../src/kilo-provider/message-page"
 
 type Message = {
   info: { id: string; role: "user" | "assistant"; parentID?: string; summary?: boolean; time: { created: number } }
@@ -328,5 +328,65 @@ describe("fetchMessagePage / cursor fallback", () => {
     expect(calls.map((call) => call.before)).toEqual([undefined, "c1", "c2"])
     expect(page.items.map((item) => item.info.id)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"])
     expect(page.cursor).toBe("c3")
+  })
+})
+
+describe("boundMessagePage", () => {
+  function sized(id: string, text: string) {
+    const item = message(id, "assistant", 10)
+    item.parts = [{ id: `prt_${id}`, type: "text", text }]
+    return item
+  }
+
+  it("keeps the whole page and the original cursor within the byte budget", () => {
+    const items = [sized("m1", "one"), sized("m2", "two")]
+    expect(boundMessagePage({ items, cursor: "server", maxCharacters: 100_000 })).toEqual({
+      items,
+      cursor: "server",
+    })
+  })
+
+  it("drops oldest messages and rewrites the cursor so omitted messages remain pageable", () => {
+    const items = [sized("m1", "x".repeat(400)), sized("m2", "y".repeat(400)), sized("m3", "z".repeat(400))]
+    const size = (item: (typeof items)[number]) => JSON.stringify(item).length
+    const bounded = boundMessagePage({
+      items,
+      cursor: "server-cursor",
+      maxCharacters: size(items[1]!) + size(items[2]!) + 1,
+    })
+
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2", "m3"])
+    expect(JSON.parse(Buffer.from(bounded.cursor!, "base64url").toString("utf8"))).toEqual({
+      id: "m2",
+      time: 10,
+    })
+  })
+
+  it("always retains the newest message even when it alone exceeds the budget", () => {
+    const items = [sized("m1", "old"), sized("m2", "x".repeat(10_000))]
+    const bounded = boundMessagePage({ items, maxCharacters: 1 })
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2"])
+    expect(JSON.parse(Buffer.from(bounded.cursor!, "base64url").toString("utf8")).id).toBe("m2")
+  })
+
+  it("applies the budget to fetched pages without affecting full-history exports", async () => {
+    const items = [message("m1", "user", 10), message("m2", "assistant", 20)]
+    const { client } = mockClient([{ items }, { items }])
+    const bounded = await fetchMessagePage(client as never, {
+      sessionID: "s1",
+      workspaceDir: "/repo",
+      limit: 2,
+      maxCharacters: 1,
+    })
+    expect(bounded.items.map((item) => item.info.id)).toEqual(["m2"])
+    expect(bounded.cursor).toBeDefined()
+
+    const full = await fetchMessagePage(client as never, {
+      sessionID: "s1",
+      workspaceDir: "/repo",
+      limit: 0,
+      maxCharacters: 1,
+    })
+    expect(full.items.map((item) => item.info.id)).toEqual(["m1", "m2"])
   })
 })
