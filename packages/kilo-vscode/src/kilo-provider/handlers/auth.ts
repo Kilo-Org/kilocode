@@ -246,14 +246,13 @@ async function claimAfterCompletedSignOut(
     return ctx.claimAccount?.() ?? captured
   }
   await ctx.awaitSignOuts?.()
-  if (ctx.accountPhase?.().kind === "signed-in") {
-    return async () => {
-      const outcome = await publishCommitted(ctx, client, attempt, getAttempt, start, signOutRequest)
-      if (outcome !== "published" && attempt === getAttempt()) ctx.postMessage({ type: "deviceAuthCancelled" })
-      return outcome === "published"
-    }
+  if (ctx.accountPhase?.().kind !== "signed-in") return undefined
+  const snapshot = await readCommitted(ctx, client, start, signOutRequest)
+  if (typeof snapshot === "string") return undefined
+  return async () => {
+    postCommittedProfile(ctx, attempt, getAttempt, snapshot.capturedCurrent, snapshot.data)
+    return true
   }
-  return undefined
 }
 
 /**
@@ -538,19 +537,17 @@ function postCommittedProfile(
 }
 
 /**
- * Publish the account a failed flow proved already exists, and settle its card. Whether a recovery read is owed
- * at all is the caller's decision; this owns only the read and its generation guard.
+ * Read the committed account snapshot under its generation guard. Callers that must defer publishing until a
+ * transition closes can read here and call `postCommittedProfile` synchronously right after.
  */
-async function publishCommitted(
+async function readCommitted(
   ctx: AuthContext,
   client: KiloClient,
-  attempt: number,
-  getAttempt: () => number,
   generation: number,
   signOutRequest: number,
   expectedVersion?: string,
   expectedEmail?: string,
-): Promise<"published" | "none" | "stale"> {
+): Promise<{ capturedCurrent: boolean; data: unknown } | "none" | "stale"> {
   while (true) {
     if (ctx.ownsBackend?.() === false) return "none"
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
@@ -570,9 +567,28 @@ async function publishCommitted(
     )
       return "stale"
     if (ctx.ownsBackend?.() === false) return "stale"
-    postCommittedProfile(ctx, attempt, getAttempt, capturedCurrent, committed.data)
-    return "published"
+    return { capturedCurrent, data: committed.data }
   }
+}
+
+/**
+ * Publish the account a failed flow proved already exists, and settle its card. Whether a recovery read is owed
+ * at all is the caller's decision; this owns only the read and its generation guard.
+ */
+async function publishCommitted(
+  ctx: AuthContext,
+  client: KiloClient,
+  attempt: number,
+  getAttempt: () => number,
+  generation: number,
+  signOutRequest: number,
+  expectedVersion?: string,
+  expectedEmail?: string,
+): Promise<"published" | "none" | "stale"> {
+  const snapshot = await readCommitted(ctx, client, generation, signOutRequest, expectedVersion, expectedEmail)
+  if (typeof snapshot === "string") return snapshot
+  postCommittedProfile(ctx, attempt, getAttempt, snapshot.capturedCurrent, snapshot.data)
+  return "published"
 }
 
 /**
