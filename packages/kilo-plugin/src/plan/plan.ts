@@ -6,7 +6,6 @@ import type { Context } from "@opencode/plugin/effect/plugin"
 import { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import path from "node:path"
-import { SwarmDocuments } from "../agent-manager/documents"
 import { swarmWorktreesEnabled } from "../agent-manager/enabled"
 import { Scratchpad } from "../agent-manager/scratchpad"
 import EXIT_DESCRIPTION from "./exit.txt"
@@ -25,7 +24,7 @@ const OpenParameters = Schema.Struct({
   path: Schema.optional(
     Schema.NullOr(
       Schema.String.annotate({
-        description: "Workspace path or shared Swarm document reference. Omit this to open the current plan.",
+        description: "Path to a workspace or shared scratchpad Markdown file. Omit this to open the current plan.",
       }),
     ),
   ),
@@ -49,8 +48,6 @@ export function planExit(ctx: Context, store: SessionStore.Interface, data: stri
       Effect.gen(function* () {
         yield* assert(ctx, "kilo.plan_exit", context)
         const plan = yield* find(ctx, store, data, params, context, "plan_exit")
-        if (swarmWorktreesEnabled() && PlanFile.isPlanner(context.agent))
-          yield* SwarmDocuments.remember(ctx, data, context.sessionID, plan)
         return { output: `Plan is ready at ${plan}. Ending planning turn.`, metadata: { plan } }
       }),
   } satisfies Tool.Info<typeof Parameters, typeof Schema.String>
@@ -70,22 +67,12 @@ export function openPlan(ctx: Context, store: SessionStore.Interface, data: stri
     execute: (params: Input, context) =>
       Effect.gen(function* () {
         yield* assert(ctx, "kilo.open_plan", context)
-        const file = params.path
-        const shared = file && swarmWorktreesEnabled() && sharedPath(file, ctx.location, data)
-        const target = shared
-          ? yield* SwarmDocuments.resolve(ctx, store.get, data, context.sessionID, file)
-          : yield* find(ctx, store, data, params, context, "open_plan")
+        const path = yield* find(ctx, store, data, params, context, "open_plan")
         // The client opens a completed part with `open: true` once, in the session it belongs to. The plan
         // plugin also puts the resolved path on a Code Mode `execute` result, where nested metadata is lost.
-        return { output: `Opened plan at ${target} for review.`, metadata: { path: target, open: true } }
+        return { output: `Opened plan at ${path} for review.`, metadata: { path, open: true } }
       }),
   } satisfies Tool.Info<typeof OpenParameters, typeof Schema.String>
-}
-
-function sharedPath(file: string, location: PlanFile.Target, data: string) {
-  if (file.startsWith("swarm:") || file.startsWith("\\\\") || file.startsWith("//")) return true
-  const full = path.resolve(location.directory, file)
-  return Scratchpad.inScratchpads(Scratchpad.root(data), full) || !PlanFile.resolve(full, location, data)
 }
 
 function assert(ctx: Context, action: string, context: Tool.Context) {
@@ -109,14 +96,22 @@ const find = Effect.fn(function* (
 ) {
   const session = yield* store.get(context.sessionID)
   if (!session) return yield* Effect.fail(new Tool.Error({ message: "Session not found" }))
+  if (tool === "open_plan" && params.path && swarmWorktreesEnabled()) {
+    if (params.path.startsWith("\\\\") || params.path.startsWith("//"))
+      return yield* new Tool.Error({ message: "Cannot open a network path." })
+    const file = path.resolve(ctx.location.directory, params.path)
+    if (Scratchpad.inScratchpads(Scratchpad.root(data), file)) {
+      const pad = yield* Scratchpad.resolve({ lookup: store.get, data, sessionID: session.id })
+      if (pad && Scratchpad.isMarkdown(pad.dir, file)) return file
+      return yield* new Tool.Error({ message: "Cannot open this scratchpad document." })
+    }
+  }
   const messages = yield* store
     .messages({ sessionID: context.sessionID, order: "asc" })
     .pipe(Effect.mapError((error) => new Tool.Error({ message: error.message, error })))
   const resolved = PlanFile.resolve(params.path ?? undefined, ctx.location, data)
   const target = resolved ?? PlanFile.defaultPath(session, ctx.location, data)
   const file = PlanFile.locate(target, messages, ctx.location, data, context.agent)
-  if (file && tool === "open_plan" && swarmWorktreesEnabled() && !PlanFile.shareable(file, ctx.location, data))
-    return yield* new Tool.Error({ message: "Cannot open a document outside the project or plan directory." })
   if (file) return PlanFile.display(file, ctx.location)
   const hint =
     params.path && !resolved

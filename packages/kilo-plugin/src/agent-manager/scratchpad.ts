@@ -89,7 +89,11 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
 /** Keep the workflow in the on-demand skill. Only active collaborators need the path. */
 export function instructions(resolved: Resolved) {
   const peers = resolved.owner ? "every child agent you start" : "your parent session and sibling agents"
-  return `Shared scratchpad: ${resolved.dir}\nTemporary, outside the repository, shared with ${peers}. Use swarm_documents when a shared plan or note would help. Reuse relevant facts, decisions, prompts and scripts. Root AGENTS.md loads automatically; skills are listed when present. Use separate files for parallel edits.`
+  return [
+    `Shared scratchpad: ${resolved.dir}`,
+    `Temporary, outside the repository, shared with ${peers}. Reuse relevant facts, decisions, prompts and scripts. Use separate files for parallel edits.`,
+    "Everyone sharing this folder automatically receives its root AGENTS.md instructions and a list of shared skills (skills/<name>/SKILL.md or skills/<name>.md). Use read on a skill's path when relevant.",
+  ].join("\n")
 }
 
 /** Loads `<dir>/AGENTS.md` when present inside `dir`, capping size so one file cannot flood child contexts. */
@@ -124,7 +128,7 @@ export function discoverSkills(dir: string): EpicSkill[] {
   if (!safeDirectory(dir) || !isInsideReal(dir, skillsRoot)) return []
   if (!fs.statSync(skillsRoot, { throwIfNoEntry: false })?.isDirectory()) return []
   const found: EpicSkill[] = []
-  for (const entry of entries(skillsRoot)) {
+  for (const entry of skillEntries(skillsRoot)) {
     if (found.length >= MAX_SKILLS) break
     const candidate = resolveSkillCandidate(dir, skillsRoot, entry)
     if (!candidate) continue
@@ -134,11 +138,11 @@ export function discoverSkills(dir: string): EpicSkill[] {
   return found
 }
 
-export function entries(dir: string, limit = MAX_SKILL_ENTRIES) {
+function skillEntries(dir: string) {
   const entries: fs.Dirent[] = []
   const handle = fs.opendirSync(dir)
   try {
-    while (entries.length < limit) {
+    while (entries.length < MAX_SKILL_ENTRIES) {
       const entry = handle.readSync()
       if (!entry) break
       entries.push(entry)
@@ -197,7 +201,7 @@ export const install = Effect.fn("Scratchpad.install")(function* (
     }),
   )
 
-  // Guard absolute links too: peers can send paths as well as Swarm references.
+  // A path sent by a peer still has to belong to this session's scratchpad.
   yield* ctx.tool.hook("execute.before", (event) => {
     const read = swarm && event.tool === "read"
     if (!read && !MUTATION_TOOLS.has(event.tool)) return Effect.void
@@ -262,6 +266,17 @@ export function inScratchpads(baseRoot: string, target: string): boolean {
   if (!fs.lstatSync(baseRoot, { throwIfNoEntry: false })?.isDirectory()) return false
   const existing = nearestExisting(target)
   return existing !== undefined && FSUtil.contains(real(baseRoot), real(existing))
+}
+
+export function isMarkdown(dir: string, file: string) {
+  const markdown = /\.(md|mdx|markdown)$/i
+  return (
+    safeDirectory(dir) &&
+    markdown.test(file) &&
+    isInsideReal(dir, file) &&
+    markdown.test(real(file)) &&
+    fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+  )
 }
 
 /** Verifies `target` stays inside `ownDir` lexically and after following symlinks on the nearest existing ancestor. */

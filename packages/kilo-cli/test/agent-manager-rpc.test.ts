@@ -11,7 +11,6 @@ import { Tool } from "@opencode/core/tool"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
-import { KiloPlanRpc } from "@opencode/schema/kilocode/plan"
 import { Location } from "@opencode/schema/location"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -271,11 +270,7 @@ test(
         yield* loadPlugins(context, dir)
         const location = { directory: dir }
         const agent = Agent.ID.make(options.parentID ? "explore" : "code")
-        const session = yield* Effect.promise(() => client.session.create({
-          location, agent, ...options,
-          // A worker still needs its usual read approval for the parent's external plan directory.
-          permissions: [{ action: "external_directory", resource: path.join(directory, ".plans", "*").replaceAll("\\", "/"), effect: "allow" }],
-        }))
+        const session = yield* Effect.promise(() => client.session.create({ location, agent, ...options }))
         const sessionID = Session.ID.make(session.id)
         const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
         return yield* Effect.gen(function* () {
@@ -294,18 +289,13 @@ test(
             })
             return system.map((part) => part.text).join("\n")
           })
-          const run = Effect.fnUntraced(function* (name: string, input: Record<string, unknown>, caller = agent) {
-            const active = caller === agent ? info : yield* agents.get(caller)
-            if (!active) throw new Error(`Missing ${caller}`)
-            const current = yield* tools.snapshot(PermissionPolicy.fromRules(active.permissions), { sessionID })
-            return yield* current.execute({
-              sessionID, agent: caller, messageID: SessionMessage.ID.create(),
+          const run = (name: string, input: Record<string, unknown>) =>
+            snapshot.execute({
+              sessionID, agent, messageID: SessionMessage.ID.create(),
               call: { type: "tool-call", id: `call_${crypto.randomUUID()}`, name, input },
             }).pipe(Effect.map((result) => result.content.flatMap((p) => p.type === "text" ? [p.text] : []).join("")))
-          })
           const board = Effect.promise(() => client.rpc(KiloBoardRpc.Definition).get({ sessionID }, { location }))
-          const sharedPlan = Effect.promise(() => client.rpc(KiloPlanRpc.Definition).shared({ sessionID }, { location }))
-          return { sessionID, prompt, run, board, sharedPlan, tools: snapshot.definitions.map((tool) => tool.name) }
+          return { sessionID, prompt, run, board }
         }).pipe(Effect.provide(LocationServiceMap.Service.get(ref)))
       })
 
@@ -323,22 +313,13 @@ test(
       expect(workflow).toContain("default to verified local edits")
       expect(workflow).toContain("Only the parent may merge, with explicit user authorization")
       expect(workflow).toContain("## Supervise PRs")
-      const original = path.join(directory, "plans", "launch.md")
-      yield* Effect.promise(() => Bun.write(original, "# Launch details"))
-      const finalize = (file: string) => parent.run("plan_exit", { path: file }, Agent.ID.make("plan"))
-      expect(yield* finalize("plans/launch.md")).toContain("plans/launch.md")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
-      expect(yield* parent.sharedPlan).toBeNull()
-      yield* Effect.promise(() => mkdir(folder, { recursive: true }))
 
       const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
       const worker = yield* participant(workerDir, {
         metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
       })
       const local = yield* participant(workerDir, { metadata: notes })
-      const sameCheckout = yield* participant(directory, {
-        metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
-      })
       const sub = yield* participant(workerDir, { parentID: worker.sessionID })
       const solo = yield* participant(directory)
       expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
@@ -347,19 +328,6 @@ test(
         expect(error.message).toContain("only in Agent Manager")
       }
       expect(yield* solo.prompt).not.toContain("swarm-worktrees")
-      expect(solo.tools).not.toContain("swarm_documents")
-      expect(worker.tools).toContain("swarm_documents")
-      expect(yield* solo.sharedPlan).toBeNull()
-      expect(yield* local.sharedPlan).toBeNull()
-      expect(yield* sameCheckout.sharedPlan).toBeNull()
-      expect(yield* worker.sharedPlan).toEqual({ owner: parent.sessionID, path: original })
-      expect(JSON.parse(yield* worker.run("swarm_documents", {}))).toEqual([{ ref: "swarm:plan", path: original }])
-      const revision = path.join(directory, ".plans", "revised.md")
-      yield* Effect.promise(() => Bun.write(revision, "# Revised scope"))
-      yield* finalize(".plans/revised.md")
-      expect(yield* worker.sharedPlan).toEqual({ owner: parent.sessionID, path: revision })
-      expect(yield* worker.run("read", { path: "swarm:plan" })).toContain("Revised scope")
-      expect(yield* worker.run("execute", { code: `return await tools.open_plan({path:"swarm:plan"})` })).toContain(revision)
       expect(yield* worker.prompt).toContain(folder)
       expect(yield* parent.prompt).toContain("Swarm board across worktrees")
       yield* worker.run("board_post", { to: "main", type: "RESULT", body: "Ready" })
@@ -373,42 +341,38 @@ test(
       const plan = path.join(folder, "AGENTS.md")
       const note = path.join(folder, "contracts", "wire.md")
       yield* parent.run("write", { path: note, content: "Transport contract" })
-      expect(yield* worker.run("read", { path: "swarm:notes/contracts/wire.md" })).toContain("Transport contract")
-      expect(yield* worker.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(note)}})` })).toContain(note)
-      expect(yield* worker.run("swarm_documents", {})).toContain("swarm:notes/contracts/wire.md")
+      expect(yield* worker.run("read", { path: folder })).toContain("contracts")
+      expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
+      const open = (file: string) => worker.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
+      expect(yield* open(note)).toContain(note)
       yield* parent.run("write", { path: plan, content: "Run the smoke test" })
       yield* worker.run("write", { path: path.join(folder, "skills", "ui.md"), content: "UI checks\nDetails here" })
+      const skill = path.join(folder, "skills", "epic-testing", "SKILL.md")
+      yield* parent.run("write", { path: skill, content: "Epic checks\nRun the local fixture" })
       expect(yield* sub.run("read", { path: plan })).toContain("Run the smoke test")
-      const shared = yield* worker.prompt
-      expect(shared).toContain("Run the smoke test")
-      expect(shared).toContain("UI checks")
-      expect(shared).not.toContain("Details here")
-      expect(shared).not.toContain("Transport contract")
-      expect(shared).not.toContain("Revised scope")
+      for (const member of [parent, worker, sub]) {
+        const shared = yield* member.prompt
+        expect(shared).toContain("Run the smoke test")
+        expect(shared).toContain("UI checks")
+        expect(shared).toContain("Epic checks")
+        expect(shared).toContain(skill)
+        expect(shared).not.toContain("Details here")
+        expect(shared).not.toContain("Run the local fixture")
+        expect(shared).not.toContain("Transport contract")
+      }
+      expect(yield* worker.run("read", { path: skill })).toContain("Run the local fixture")
       expect(yield* solo.prompt).not.toContain(folder)
       expect((yield* solo.run("read", { path: note }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
       expect((yield* solo.run("write", { path: plan, content: "overwrite" }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
       yield* Effect.promise(() => symlink(directory, path.join(folder, "outside"), "junction"))
       const other = path.join(global.data, "scratchpads", solo.sessionID, "private.md")
       yield* Effect.promise(() => Bun.write(other, "unrelated group"))
+      yield* Effect.promise(() => Bun.write(path.join(directory, "private.md"), "outside"))
       yield* Effect.promise(() => Bun.write(path.join(folder, "private.txt"), "not Markdown"))
-      const rejected = [
-        "swarm:notes/outside/plans/launch.md",
-        `swarm:notes/../${solo.sessionID}/private.md`,
-        other,
-        original,
-        path.join(folder, "private.txt"),
-      ]
-      for (const file of rejected) {
-        const code = `return await tools.open_plan({path:${JSON.stringify(file)}})`
-        expect(yield* worker.run("execute", { code })).toContain("Shared document unavailable")
+      for (const file of [other, path.join(folder, "outside", "private.md"), path.join(folder, "private.txt")]) {
+        expect(yield* open(file)).toContain("Cannot open this scratchpad document")
       }
       expect((yield* worker.run("read", { path: other }).pipe(Effect.flip)).message).toContain("another session")
-      yield* Effect.promise(() => rm(path.dirname(revision), { recursive: true }))
-      yield* Effect.promise(() => Bun.write(path.join(directory, "plans", "revised.md"), "different file"))
-      yield* Effect.promise(() => symlink(path.join(directory, "plans"), path.dirname(revision), "junction"))
-      expect(yield* worker.sharedPlan).toBeNull()
-      expect((yield* worker.run("read", { path: "swarm:plan" }).pipe(Effect.flip)).message).toContain("unavailable")
       const escape = path.join(folder, "outside", "other.ts")
       expect((yield* worker.run("write", { path: escape, content: "escape" }).pipe(Effect.flip)).message).toContain(folder)
 

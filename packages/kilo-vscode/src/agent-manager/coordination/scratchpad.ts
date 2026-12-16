@@ -1,13 +1,10 @@
-import type { OpenCodeClient } from "@opencode/client"
-import { KiloPlanRpc } from "@opencode/schema/kilocode/plan"
 import { ScratchpadPath } from "@opencode/util/kilocode/scratchpad"
 import { lstatSync, realpathSync, watch, type FSWatcher } from "node:fs"
 import { opendir } from "node:fs/promises"
 import path from "node:path"
-import { documentExists, isInsideWorktree, isMarkdownPath, plansDir, readDocument } from "../../documents/document-reader"
+import { isInsideWorktree, plansDir } from "../../documents/document-reader"
 import type { ScratchpadMessage, ScratchpadRequest } from "../../shared/agent-documents"
 import type { WorktreeStateManager } from "../WorktreeStateManager"
-import { coordinationRoot } from "./links"
 import { rootSession } from "./root-session"
 
 const dataDir = () => path.dirname(plansDir())
@@ -25,41 +22,6 @@ export function scratchpadDirectory(state: WorktreeStateManager | undefined, ses
   } catch {
     // A missing or inaccessible data directory must not break ordinary worktree documents.
     return
-  }
-}
-
-export function sessionDocuments(
-  host: { getStateManager(): WorktreeStateManager | undefined; client(): Promise<OpenCodeClient> },
-  root: string,
-  sessionID: string,
-  paths: string[],
-) {
-  return documentAccess(host.getStateManager(), root, sessionID, paths, async () => {
-    const client = await host.client()
-    return client.rpc(KiloPlanRpc.Definition).shared({ sessionID }, { location: { directory: root } })
-  })
-}
-
-/** Revalidate the exact plan for each preview. Host filing and server membership must agree on its owner. */
-export async function documentAccess(
-  state: WorktreeStateManager | undefined,
-  root: string,
-  sessionID: string,
-  files: string[],
-  lookup: () => Promise<{ owner: string; path: string } | null>,
-) {
-  const scratchpad = scratchpadDirectory(state, sessionID)
-  const owner = state && scratchpad && coordinationRoot(state, sessionID)
-  const external = (file: string) =>
-    path.isAbsolute(file) &&
-    isMarkdownPath(file) &&
-    !isInsideWorktree(root, file) &&
-    !(scratchpad && isInsideWorktree(scratchpad, file))
-  const shared = owner && owner !== sessionID && files.some(external) ? await lookup().catch(() => undefined) : undefined
-  const plan = shared && shared.owner === owner ? shared.path : undefined
-  return {
-    exists: (file: string) => documentExists(root, file, scratchpad, plan),
-    read: (file: string) => readDocument(root, file, scratchpad, plan),
   }
 }
 
