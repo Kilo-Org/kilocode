@@ -822,6 +822,70 @@
 
 ## [Unreleased]
 
+## [7.2.1-rc.15] - 2026-12-16
+
+### Added
+- feat(vscode): respect organization policies in Core v1 clients by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16877
+- feat(cli): restore kilo cloud commands for managed accounts by @eshurakov in https://github.com/Kilo-Org/kilocode/pull/16892
+- feat(cli): support headless device flow for select-organization by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16940
+- feat(jetbrains): copy Markdown link addresses from chat by @kirillk in https://github.com/Kilo-Org/kilocode/pull/16879
+- feat(cli): decode managed permission policy v2 by @kirillk in https://github.com/Kilo-Org/kilocode/pull/17109
+
+### Fixed
+- fix(cli): show why a cloud request was rejected by @eshurakov in https://github.com/Kilo-Org/kilocode/pull/16823
+- fix(vscode): reply with cold-start error when opening enrollment without a client by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/16826
+- fix(deps): pin cross-spawn to a patched release by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16832
+- fix(core): make process cleanup markers atomic and signal-ready by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16731
+- fix(release): sign macOS CLI binaries before packaging by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16775
+- fix(cli): complete managed Kilo device sign-in in the TUI by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16756
+- fix(auth): restore organization selection and revocation refresh on managed accounts by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16907
+- fix(ci): publish prebuilt docs to Vercel from Actions by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16920
+- fix(cli): report the selected organization in kilo profile by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16933
+- fix(ci): publish docs via keyless Vercel OIDC by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16937
+- fix(account): surface UTS OAuth error_description on access_denied by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16977
+- fix(account,provider,vscode): single-key vault, silent org switch, per-window org isolation, and catalog fallback by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17000
+- fix(cli,tui,vscode): fix kilo account personal, post-signin org state, and TUI signed-out/already-signed-in UX by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17003
+- fix(account,cli,tui): read org balance via org-scoped profile token with personal fallback by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17006
+- fix(account,permission,vscode): cache managed policy reads, retry SQLite lock, surface keyring and login errors by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17012
+- fix(ci): run main Marketplace OIDC check on GitHub-hosted runner by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17048
+- fix(cli): show selected organization in kilo account status by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17053
+- fix(cli): restore the default organization on managed sign-in by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/17060
+- fix(release): use the production worker timeout in CLI smoke tests by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/17087
+- fix(vscode,cli): restore managed Cloud Sessions reads and surface errors by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17169
+
+### Changed
+- release(jetbrains): v7.2.1-rc.14 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/16813
+- ci: remove the release smoke test by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16815
+- ci: retire the dormant fork-triggered code reviewer by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16784
+- docs(kilo-docs): fill Azure Foundry and BYOK provider gaps by @chrarnoldus in https://github.com/Kilo-Org/kilocode/pull/16827
+- ci(sts): mint per-invocation 10m gateway tokens via STS and UTS for docs-sync and v2-port-tracker by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16828
+- chore(ci): retire the step-1 GitHub secrets exporter by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16834
+- chore(codeowners): own .github and drop unknown upstream owners by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16833
+- ci(commits): create bot commits through the GitHub API so they are signed by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16835
+- chore(deps): add weekly grouped GitHub Actions updates by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16836
+- ci: pin GitHub Actions to full commit SHAs by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16830
+- chore(codeowners): add kirillk and marius-kilocode as .github owners by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16843
+- ci(sts): mint GitHub App tokens through STS in kilocode workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16841
+- revert(ci): mint GitHub App tokens through STS in kilocode workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16845
+- ci: pass workflow expressions to run steps through env by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16847
+- ci(sts): re-apply STS GitHub App token minting in workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16848
+- chore(ci): remove KILOCODE_MAINTAINER_APP_KEY from the kilo-credentials action by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16855
+- chore(sts): remove community-sweep Slack secret fallback and legacy disabled workflows by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16865
+- ci(signing): read Azure Key Vault OIDC identifiers from repository vars by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16866
+- refactor(auth): complete UTS-only cutover and fix CLI UTS regressions by @iscekic in https://github.com/Kilo-Org/kilocode/pull/16867
+- docs(kilo-docs): update Kilo Desktop docs for 1.0.1 by @MihaelaStoica in https://github.com/Kilo-Org/kilocode/pull/16895
+- docs(kilo-docs): list supported payment methods by @lambertjosh in https://github.com/Kilo-Org/kilocode/pull/16831
+- docs(gateway): add third-party OAuth 2.1 integration guide by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17011
+- docs(kilo-docs): update Kilo Desktop docs for 1.0.2 by @MihaelaStoica in https://github.com/Kilo-Org/kilocode/pull/17010
+- docs(gateway): note Kilo-assigned partner client IDs in OAuth 2.1 guide by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17029
+- docs(kilo-docs): add unlisted v2 docs skeleton and Day-1 guides by @marius-kilocode in https://github.com/Kilo-Org/kilocode/pull/16954
+- docs(kilo-docs): clarify credit fees and Desktop engine by @alexkgold in https://github.com/Kilo-Org/kilocode/pull/17005
+- test(sdk-next): isolate embedded test location and disable background watchers by @WebReflection in https://github.com/Kilo-Org/kilocode/pull/17068
+- chore(jetbrains): bump CLI pin to v7.9.0 by @kilo-maintainer[bot] in https://github.com/Kilo-Org/kilocode/pull/17097
+- ci(release): use dedicated kilo-release-committer app for release-push by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17091
+- chore(sts): cut over STS actions and scripts to https://sts.kilo-sts.dev by @iscekic in https://github.com/Kilo-Org/kilocode/pull/17107
+
+
 ## [7.2.1-rc.14] - 2026-12-03
 
 ### Fixed
