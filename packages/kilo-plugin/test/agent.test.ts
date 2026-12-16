@@ -149,6 +149,31 @@ describe("KiloAgentPlugin", () => {
     }),
   )
 
+  it.effect("gives custom agents shell defaults before global and agent-specific permissions", () =>
+    Effect.gen(function* () {
+      yield* configure({
+        permissions: [{ action: "shell", resource: "npm test", effect: "allow" }],
+        agents: {
+          reviewer: { mode: "primary", permissions: [{ action: "edit", resource: "*", effect: "deny" }] },
+          runner: {
+            permissions: [
+              { action: "shell", resource: "*", effect: "allow" },
+              { action: "shell", resource: "npm test", effect: "deny" },
+            ],
+          },
+        },
+      })
+      const reviewer = yield* permissions("reviewer")
+      expect(Permission.evaluate("edit", "x.txt", reviewer).effect).toBe("deny")
+      expect(Permission.evaluate("shell", "printf hi > x.txt", reviewer).effect).toBe("ask")
+      expect(Permission.evaluate("shell", "ls -la", reviewer).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "npm test", reviewer).effect).toBe("allow")
+      const runner = yield* permissions("runner")
+      expect(Permission.evaluate("shell", "printf hi > x.txt", runner).effect).toBe("allow")
+      expect(Permission.evaluate("shell", "npm test", runner).effect).toBe("deny")
+    }),
+  )
+
   it.effect("keeps Ask read-only", () =>
     Effect.gen(function* () {
       yield* setup()

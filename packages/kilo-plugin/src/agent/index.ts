@@ -169,6 +169,8 @@ const exploreShell: Table = {
 // Collects the global config rules: config appends them to every agent, and no config names this
 // agent. The ceiling plugin reads it after config and removes it.
 const probe = Agent.ID.make("kilo-config-permissions")
+// Registry transforms share agent objects during a replay, but each location has its own registry.
+const nativeAgents = new WeakSet<Agent.Info>()
 
 export const Plugin = define({
   id: "kilo.agent",
@@ -247,17 +249,6 @@ export const Plugin = define({
         item.hidden = true
       })
 
-      builtins.clear()
-      for (const agent of editor.list()) builtins.add(agent.id)
-      // This plugin defines Plan itself below, so Plan is a built-in although it is not in the list yet.
-      builtins.add(plan)
-
-      editor.update(probe, (item) => {
-        item.mode = "subagent"
-        item.hidden = true
-        item.permissions = []
-      })
-
       // Kilo owns the Plan agent: the host turns off the native Plan plugin. Re-insert Plan last so the agent cycle
       // keeps the order code, ask, debug, plan.
       const native = editor.get(plan)
@@ -268,6 +259,17 @@ export const Plugin = define({
         item.mode = "primary"
         item.description = "Plan mode. Can only edit plan files; all other filesystem mutations are denied."
         item.permissions = structuredClone(guard.plan)
+      })
+
+      builtins.clear()
+      for (const agent of editor.list()) {
+        builtins.add(agent.id)
+        nativeAgents.add(agent)
+      }
+      editor.update(probe, (item) => {
+        item.mode = "subagent"
+        item.hidden = true
+        item.permissions = []
       })
     })
 
@@ -334,7 +336,16 @@ export const Ceiling = define({
       editor.remove(probe)
       for (const agent of editor.list()) {
         const span = KiloOrganizationModes.permissionSpans.get(agent.permissions)
-        if (!span) continue
+        if (!span) {
+          if (nativeAgents.has(agent)) continue
+          // Config creates custom agents with the native wildcard allow, then appends global and
+          // per-agent rules. Insert Kilo's defaults between them so explicit overrides still win.
+          const defaults = Agent.Info.default(agent.id).permissions
+          if (starts(agent.permissions, defaults)) {
+            editor.update(agent.id, (item) => item.permissions.splice(defaults.length, 0, ...rules("shell", shell)))
+          }
+          continue
+        }
         const after = agent.permissions.slice(span[1])
         // An unknown boundary keeps organization rules last instead of allowing a broad global bypass.
         const split = boundary(after, appended) ?? after.length
