@@ -13,7 +13,7 @@
 
 import type { GitOps } from "../GitOps"
 import type { Host } from "../host"
-import { GitStatsPoller, type LocalStats, type WorktreePresenceResult, type WorktreeStats } from "../GitStatsPoller"
+import { GitStatsPoller, type WorktreePresenceResult } from "../GitStatsPoller"
 import { PRStatusBridge } from "../pr-status-bridge"
 import type { AgentManagerOutMessage, PRStatus } from "../types"
 import type { ProjectContext } from "./context"
@@ -33,13 +33,10 @@ export interface PollerPair {
   }
 }
 
-export type StatsOutMessage =
-  | { type: "agentManager.worktreeStats"; projectId?: string; stats: WorktreeStats[] }
-  | { type: "agentManager.localStats"; projectId?: string; stats: LocalStats }
-  | { type: "agentManager.prStatus"; projectId?: string; worktreeId: string; pr: PRStatus | null }
-  | { type: "agentManager.prError"; projectId?: string; error: "gh_missing" | "gh_auth" | "fetch_failed" }
-
 type StatsMessage = Extract<AgentManagerOutMessage, { type: "agentManager.worktreeStats" | "agentManager.localStats" }>
+export type StatsOutMessage =
+  | StatsMessage
+  | Extract<AgentManagerOutMessage, { type: "agentManager.prStatus" | "agentManager.prError" }>
 
 interface PollerDeps {
   active?: (id: string) => PollerPair | undefined
@@ -133,7 +130,7 @@ function createPollerPair(ctx: ProjectContext, deps: PollerDeps, expanded: () =>
 export class ProjectPollers {
   private readonly pollers = new Map<string, PollerPair>()
   private readonly collapsed = new Set<string>()
-  private readonly cache = new Map<string, { worktrees?: StatsOutMessage; local?: StatsOutMessage }>()
+  private readonly cache = new Map<string, { worktrees?: StatsMessage; local?: StatsMessage }>()
 
   constructor(
     private readonly deps: PollerDeps,
