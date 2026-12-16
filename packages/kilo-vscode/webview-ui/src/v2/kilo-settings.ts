@@ -44,6 +44,15 @@ export function applyKiloSettings(values: Record<string, unknown>) {
   applyFontSize(clampFontSize(values.fontSize) ?? clampFontSize(values.effectiveFontSize) ?? bootSize)
 }
 
+export function parseChatWidth(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+export function chatMaxWidth(): string {
+  const width = parseChatWidth(kiloSettings()["chat.maxWidth"]) ?? 98
+  return width === 0 ? "100%" : `${width}ch`
+}
+
 /** `kilo-code.v2.chat.shiftTabCyclesVariant`, on by default. */
 export function shiftTabCyclesVariant(): boolean {
   return kiloSettings()["chat.shiftTabCyclesVariant"] !== false

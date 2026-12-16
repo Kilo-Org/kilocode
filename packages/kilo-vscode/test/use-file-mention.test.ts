@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
+import { childDrop } from "../webview-ui/agent-manager/coordination/children"
 import { useFileMention } from "../webview-ui/src/hooks/useFileMention"
 import {
   FILE_PICKER_RESULT,
@@ -2418,6 +2419,20 @@ describe("useFileMention reference drops", () => {
       expect(area.value).toBe("@My Chat ")
       expect(mention.mentionedSessions().has("My Chat")).toBe(true)
       expect(mention.parseFileAttachments(area.value).map((file) => file.uri)).toContain("session:s2")
+    })
+  })
+
+  it("links live and released workers with the same label to their own sessions at the caret", () => {
+    withMention("Review before merging.", [worktree], (mention, area) => {
+      area.setSelectionRange(7, 7)
+      const row = { title: "Search", parentSessionId: "s1", active: false }
+      const live = childDrop({ ...row, sessionId: "s2", worktreeId: worktree.id, activity: "busy" }, () => false)
+      const released = childDrop({ ...row, sessionId: "s3", activity: "done" }, () => false)
+      expect(mention.insertDrop(live!, area, () => {}, "")).toBe(true)
+      expect(mention.insertDrop(released!, area, () => {}, "")).toBe(true)
+      expect(area.value).toBe("Review @Search @Search (2) before merging.")
+      expect(area.selectionStart).toBe(area.value.indexOf("before"))
+      expect(mention.parseFileAttachments(area.value).map((file) => file.uri)).toEqual(["session:s2", "session:s3"])
     })
   })
 

@@ -1335,7 +1335,10 @@ const AgentManagerContent: Component = () => {
     to({ ...message, worktreeId: sel })
   }
   let evictChatSlot: ((sessionOrDraftId: string) => void) | undefined
-  const handleCloseTab = (sessionId: string, notify = true) => {
+  const handleCloseTab = (sessionId: string) => {
+    if (sessionId !== tabState.tab.worker()) dismissTab(sessionId)
+  }
+  const dismissTab = (sessionId: string, notify = true) => {
     evictChatSlot?.(sessionId)
     freezeTabs()
     closeSessionTab({
@@ -1343,10 +1346,6 @@ const AgentManagerContent: Component = () => {
       notify,
       order: activeTabs().map((tab) => tab.id),
       isActive: isPending(sessionId) ? sessionId === activePendingId() : sessions.currentSessionID() === sessionId,
-      next: nextTabAfterClose(
-        activeTabs().map((tab) => tab.id),
-        sessionId,
-      ),
       isPending,
       setActivePending: setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
@@ -2129,7 +2128,7 @@ const AgentManagerContent: Component = () => {
         return
       }
       if (message.type === "agentManager.sessionClosed") {
-        if (isCurrent(message, currentProjectId())) handleCloseTab(message.sessionId, false)
+        if (isCurrent(message, currentProjectId())) dismissTab(message.sessionId, false)
         return
       }
       applyRunStatus(message, { ensure: (id) => registry.ensure(id), active: () => registry.active() })
@@ -2383,7 +2382,7 @@ const AgentManagerContent: Component = () => {
               onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
               onViewTurnChanges={openTurnChanges}
               onForkMessage={handleForkSession}
-              onMissing={(id) => handleCloseTab(id)}
+              onMissing={dismissTab}
               onRegisterEvict={(fn) => (evictChatSlot = fn)}
               worktrees={references}
               git={isGitRepo}

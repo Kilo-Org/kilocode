@@ -25,6 +25,7 @@ Object.assign(globalThis, {
   ResizeObserver: window.ResizeObserver,
   IntersectionObserver: window.IntersectionObserver,
   CustomEvent: window.CustomEvent,
+  MouseEvent: window.MouseEvent,
   PointerEvent: window.PointerEvent,
   getComputedStyle: window.getComputedStyle.bind(window),
   matchMedia: window.matchMedia.bind(window),
@@ -260,6 +261,18 @@ const find = (selector: string, root: ParentNode = document) => {
   return el
 }
 const card = (id: string) => find(`[data-sidebar-id="p:${id}"]`)
+const context = async (item: HTMLElement) => {
+  item.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }))
+  await window.happyDOM.waitUntilComplete()
+  return document.querySelector<HTMLElement>(".am-ctx-menu[data-expanded]")
+}
+const choose = (menu: HTMLElement, label: string) => {
+  const action = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent.includes(label),
+  )
+  assert.ok(action, `Missing ${label}`)
+  action.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse", button: 0 }))
+}
 const hover = async (item: HTMLElement) => {
   const trigger = item.closest<HTMLElement>('[data-slot="hover-card-trigger"]')!
   trigger.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))
@@ -281,8 +294,16 @@ assert.equal(summary.textContent, "3")
 assert.equal(document.querySelector(".am-coord-child"), null)
 summary.click()
 assert.equal(find(".am-coord-compact > button:disabled").textContent, "Starting")
+assert.equal(await context(find(".am-coord-compact")), null)
 
 const worker = card("child")
+const menu = await context(find(".am-wt-name", worker))
+assert.ok(menu)
+assert.doesNotMatch(menu.textContent, /Delete worktree|Pin|New Section/)
+choose(menu, "Open in VS Code")
+await window.happyDOM.waitUntilComplete()
+assert.deepEqual(posted.at(-1), { type: "agentManager.openWorktree", worktreeId: "child", projectId: "p" })
+assert.equal(selection(), "solo")
 assert.equal(find(".am-wt-name", worker).textContent, "Label child")
 assert.equal(find(".am-worktree-stats", worker).textContent, "↓4↑3+52−8")
 assert.equal(find(".am-worktree-subtitle", worker).textContent, "branch-child")
@@ -323,6 +344,7 @@ assert.deepEqual(
 assert.match(agents[0]!.textContent, /Label child#2 · Changes requested · Running/)
 
 find(".am-coord-merged").click()
+assert.equal(await context(find(".am-coord-child-freed")), null)
 find(".am-coord-child-freed .am-pr-badge-main").click()
 assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url })
 find(".am-coord-child-freed > button").click()
@@ -385,6 +407,19 @@ store.applyState({
 })
 find(".am-worktree-branch", card("back")).click()
 assert.equal(actions.at(-1), "session:released")
+const reopenedMenu = await context(card("back"))
+assert.ok(reopenedMenu)
+choose(reopenedMenu, "Delete worktree")
+assert.deepEqual(deletion.pending(), { projectId: "p", worktreeId: "back" })
+find(".am-worktree-delete-hint", card("back"))
+deletion.cancel()
+await window.happyDOM.waitUntilComplete()
+// A PR refresh moves the other worker into this slot. Its menu must not inherit the previous target.
+const previous = await context(card("back"))
+assert.ok(previous)
+store.setPrStatuses({ child })
+assert.equal(previous.isConnected, false)
+store.setPrStatuses({ child: { ...child, state: "merged" } })
 assert.equal(document.querySelector('[data-slot="agent-panel-clear"]'), null)
 store.applyState({ ...state, freed: [released] })
 assert.equal(find('[data-slot="agent-stack-progress"]').textContent, "2/2")

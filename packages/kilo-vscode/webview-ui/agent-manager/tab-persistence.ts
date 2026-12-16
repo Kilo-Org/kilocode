@@ -1,4 +1,5 @@
-import type { Accessor, Setter } from "solid-js"
+import { createMemo, type Accessor, type Setter } from "solid-js"
+import { ownedChildren } from "./coordination/children"
 import { togglePinnedTab } from "./tab-order"
 import { PENDING_PREFIX } from "./tab-ids"
 import type { ProjectStore } from "./project/store"
@@ -25,24 +26,33 @@ export function createTabPersistence(
     post({ type: "agentManager.setTabOrder", key: target, order: durable, ...(projectId ? { projectId } : {}) })
   }
   const pinned = () => store().pinnedTabs()
+  // The assigned tab belongs to the Swarm, not the user's saved pins.
+  const worker = createMemo(() => {
+    const target = key()
+    if (!target) return
+    const sessions = store().managedSessions()
+    const child = ownedChildren(sessions, store().worktrees()).find((item) => item.worktree.id === target)
+    if (child && sessions.some((item) => item.id === child.parentSessionId && item.worktreeId !== target))
+      return child.session.id
+  })
   const setPinned: Setter<Record<string, string[]>> = (value) => store().setPinnedTabs(value)
   const persistPinned = (target: string, ids: string[]) => {
     post({ type: "agentManager.setPinnedTabs", key: target, ids })
   }
   const isPinned = (id: string) => {
     const target = key()
-    return target !== null && (pinned()[target] ?? []).includes(id)
+    return id === worker() || (target !== null && (pinned()[target] ?? []).includes(id))
   }
   const togglePinned = (id: string) => {
     const target = key()
-    if (target === null) return
+    if (target === null || id === worker()) return
     const next = togglePinnedTab(pinned()[target], id)
     setPinned((prev) => ({ ...prev, [target]: next }))
     persistPinned(target, next)
   }
   return {
     persistOrder,
-    drag: { pinned, setPinned, persistPinned },
-    tab: { isPinned, togglePinned },
+    drag: { worker, pinned, setPinned, persistPinned },
+    tab: { worker, isPinned, togglePinned },
   }
 }

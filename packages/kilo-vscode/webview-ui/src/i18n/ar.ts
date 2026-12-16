@@ -1316,6 +1316,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "موسّعة",
   "settings.display.reasoningDisplay.preview": "معاينة",
   "settings.display.reasoningDisplay.headline": "عنوان",
+  "settings.display.chatMaxWidth.title": "الحد الأقصى لعرض الجلسة",
+  "settings.display.chatMaxWidth.description": "العرض بوحدات الأحرف (ch). أدخل 0 للعرض الكامل أو أفرغ الحقل لاستعادة الإعداد الافتراضي.",
   "settings.display.shiftTabCycle.title": "تبديل جهد الاستدلال باستخدام Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "اضغط على Shift+Tab في حقل إدخال الموجه للتبديل إلى مستوى جهد الاستدلال التالي. عطّل هذا الخيار للاحتفاظ بـ Shift+Tab للتنقل بين عناصر التركيز باستخدام لوحة المفاتيح.",

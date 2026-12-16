@@ -3,6 +3,7 @@
  * Extracted from AgentManagerApp for reuse and visual-regression testing via Storybook.
  */
 import { Component, For, Show, createEffect, createSignal, onCleanup, type JSX, type ParentProps } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { IconButton } from "@kilocode/kilo-ui/icon-button"
 import { Tooltip, TooltipKeybind } from "@kilocode/kilo-ui/tooltip"
@@ -17,6 +18,7 @@ import { description, label, running, strongest, type Activity } from "./v2/acti
 import { colorCss } from "./section-colors"
 import { useLanguage } from "../src/context/language"
 import { comparisonBase } from "../../src/agent-manager/worktree-base"
+import type { WorktreeRename } from "./worktree-rename"
 import { formatRelativeDate } from "../src/utils/date"
 
 import { parseBindingTokens } from "../src/utils/keybind-tokens"
@@ -129,13 +131,41 @@ export const HealthSection: Component<{
   )
 }
 
-interface WorktreeItemProps {
-  preview?: boolean
+export interface WorktreeCommands {
+  onCopyPath: () => void
+  onOpen: () => void
+  onUpdateBase?: () => void
+  onChangeBase?: () => void
+}
+
+interface MenuProps extends WorktreeCommands {
   worktree: WorktreeState
-  /** Stable composite ID used by multi-project sidebar bodies. */
-  sidebarId?: string
   /** Display label (resolved from label, first session title, or branch). */
   label: string
+  rename?: WorktreeRename
+  blocked?: boolean
+  onDelete: () => void
+  onCancelDelete?: () => void
+  closeKeybind: string
+  openKeybind: string
+  /**
+   * Hide actions that need a live directory only for actionable problems.
+   * An indeterminate `unavailable` health must not set this, see {@link actionable}.
+   */
+  stale: boolean
+  /** Only standalone worktrees can be pinned or moved between sections. */
+  pinned?: boolean
+  onTogglePin?: () => void
+  sections?: SectionState[]
+  currentSectionId?: string
+  onMoveToSection?: (sectionId: string | null) => void
+  onMoveToNewSection?: () => void
+}
+
+interface WorktreeItemProps extends MenuProps {
+  preview?: boolean
+  /** Stable composite ID used by multi-project sidebar bodies. */
+  sidebarId?: string
   /** Branch name shown as subtitle when it differs from the label. */
   subtitle?: string
   active: boolean
@@ -144,13 +174,6 @@ interface WorktreeItemProps {
   onCompletionEnd?: () => void
   busy: boolean
   activity: Activity
-  blocked?: boolean
-  /**
-   * The worktree has a problem the user can act on. Drives the stale styling and hides actions that
-   * need a live directory, so an indeterminate `unavailable` health must not set it — see
-   * {@link actionable}.
-   */
-  stale: boolean
   /**
    * Why this worktree is unhealthy, when the health reconcile knows. Refines the generic "stale"
    * badge into something actionable, and decides which recovery actions are offered.
@@ -175,49 +198,19 @@ interface WorktreeItemProps {
   groupEnd: boolean
   /** Group size (only used when groupStart is true). */
   groupSize: number
-  /** Whether renaming is active on this item. */
-  renaming: boolean
-  /** Current rename input value. */
-  renameValue: string
-  /** Keybinding string for the close/delete action. */
-  closeKeybind: string
-  /** Keybinding string for the open-in-vscode action. */
-  openKeybind: string
   /** PR status for this worktree's branch, or null if no PR. */
   pr?: PRStatus
   runStatus?: RunStatus
   /** Callback when the PR badge is clicked. */
   onOpenPR?: () => void
   onOpenComments?: () => void
-  /** Available sections for the "Move to Section" submenu. */
-  sections?: SectionState[]
-  /** ID of the section this worktree currently belongs to (for disabling current item). */
-  currentSectionId?: string
-  /** Move this worktree to a section (or null for ungrouped). */
-  onMoveToSection?: (sectionId: string | null) => void
-  /** Move this worktree to a new section. */
-  onMoveToNewSection?: () => void
-  /** Pinned worktrees lead the sidebar and hide the hover delete button. */
-  pinned?: boolean
-  /** Toggle the pin. Shift+click on the row calls it too. */
-  onTogglePin?: () => void
   /** The summary of the agents a session in this worktree coordinates, on the second line. */
   summary?: JSX.Element
   /** The PRs of those agents, in the hover card. */
   agents?: JSX.Element
 
   onClick: () => void
-  onDelete: (e: MouseEvent) => void
-  onCancelDelete?: () => void
-  onStartRename: (current: string) => void
-  onRenameInput: (value: string) => void
-  onCommitRename: () => void
-  onCancelRename: () => void
   onRemoveStale: () => void
-  onCopyPath: () => void
-  onOpen: () => void
-  onUpdateBase?: () => void
-  onChangeBase?: () => void
 }
 
 const MAX_SHORTCUT = 9
@@ -554,7 +547,7 @@ export const WorktreeActions: Component<ActionProps> = (props) => {
           variant="ghost"
           onClick={(e: MouseEvent) => {
             e.stopPropagation()
-            if (!props.blocked) props.onDelete(e)
+            if (!props.blocked) props.onDelete()
           }}
         >
           {t("agentManager.worktree.confirmDelete")}
@@ -587,7 +580,7 @@ export const WorktreeActions: Component<ActionProps> = (props) => {
                   e.stopPropagation()
                   if (props.blocked) return
                   props.onCancelDelete?.()
-                  props.onDelete(e)
+                  props.onDelete()
                 }}
               />
             </TooltipKeybind>
@@ -595,6 +588,59 @@ export const WorktreeActions: Component<ActionProps> = (props) => {
         </Show>
       </div>
     </div>
+  )
+}
+
+export const WorktreeName: Component<{
+  as: "button" | "span"
+  worktreeId: string
+  label: string
+  rename?: WorktreeRename
+}> = (props) => {
+  const { t } = useLanguage()
+  return (
+    <Show
+      keyed
+      when={props.rename?.draft(props.worktreeId)}
+      fallback={
+        <Dynamic
+          component={props.as}
+          type={props.as === "button" ? "button" : undefined}
+          class="am-worktree-branch"
+          onDblClick={(e: MouseEvent) => {
+            e.stopPropagation()
+            props.rename?.start(props.worktreeId, props.label)
+          }}
+          title={t("agentManager.worktree.doubleClickRename")}
+        >
+          <span class="am-wt-name">{props.label}</span>
+        </Dynamic>
+      }
+    >
+      {(draft) => (
+        <input
+          class="am-worktree-rename-input"
+          aria-label={t("agentManager.worktree.rename")}
+          value={draft.label}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== "Escape") return
+            e.preventDefault()
+            props.rename?.finish(draft, e.key === "Enter" ? e.currentTarget.value : undefined)
+          }}
+          onBlur={(e) => props.rename?.finish(draft, e.currentTarget.value)}
+          on:pointerdown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          ref={(el) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                el.focus()
+                el.select()
+              }),
+            )
+          }
+        />
+      )}
+    </Show>
   )
 }
 
@@ -637,7 +683,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
           <span class="am-wt-group-label">{t("agentManager.worktree.versions", { count: props.groupSize })}</span>
         </div>
       </Show>
-      <ContextMenu>
+      <WorktreeMenu {...props} blocked={blocked()}>
         <HoverCard
           class="am-worktree-hover-card"
           openDelay={WORKTREE_HOVER_DELAY}
@@ -675,48 +721,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                     <Show when={problem()}>
                       <HealthBadge health={props.health} branch={props.worktree.branch} />
                     </Show>
-                    <Show
-                      when={props.renaming}
-                      fallback={
-                        <span
-                          class="am-worktree-branch"
-                          onDblClick={(e) => {
-                            e.stopPropagation()
-                            props.onStartRename(props.label)
-                          }}
-                          title={t("agentManager.worktree.doubleClickRename")}
-                        >
-                          {/* Inner span keeps the finish strikethrough tight to the text. */}
-                          <span class="am-wt-name">{props.label}</span>
-                        </span>
-                      }
-                    >
-                      <input
-                        class="am-worktree-rename-input"
-                        value={props.renameValue}
-                        onInput={(e) => props.onRenameInput(e.currentTarget.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault()
-                            props.onCommitRename()
-                          }
-                          if (e.key === "Escape") {
-                            e.preventDefault()
-                            props.onCancelRename()
-                          }
-                        }}
-                        onBlur={() => props.onCommitRename()}
-                        onClick={(e) => e.stopPropagation()}
-                        ref={(el) =>
-                          requestAnimationFrame(() =>
-                            requestAnimationFrame(() => {
-                              el.focus()
-                              el.select()
-                            }),
-                          )
-                        }
-                      />
-                    </Show>
+                    <WorktreeName as="span" worktreeId={props.worktree.id} label={props.label} rename={props.rename} />
                     <WorktreeActions {...props} blocked={blocked()} onOver={setOverAction} />
                   </div>
                   <WorktreeSubtitle
@@ -761,100 +766,122 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
             </Show>
           </div>
         </HoverCard>
-        <ContextMenu.Portal>
-          <ContextMenu.Content class="am-ctx-menu">
-            <PinItem t={t} pinned={props.pinned} onToggle={props.onTogglePin} />
-            <ContextMenu.Item onSelect={() => props.onStartRename(props.label)}>
-              <Icon name="edit" size="small" />
-              <ContextMenu.ItemLabel>{t("agentManager.worktree.rename")}</ContextMenu.ItemLabel>
-            </ContextMenu.Item>
-            <Show when={!blocked()}>
-              <ContextMenu.Item
-                onSelect={() => {
-                  if (blocked()) return
-                  props.onCancelDelete?.()
-                  props.onDelete(new MouseEvent("click"))
-                }}
-              >
-                <Icon name="trash" size="small" />
-                <ContextMenu.ItemLabel>{t("agentManager.worktree.delete")}</ContextMenu.ItemLabel>
-                <Show when={props.closeKeybind}>
-                  <span class="am-menu-shortcut">
-                    {parseBindingTokens(props.closeKeybind).map((token) => (
-                      <kbd class="am-menu-key">{token}</kbd>
-                    ))}
-                  </span>
-                </Show>
-              </ContextMenu.Item>
-            </Show>
-            <ContextMenu.Separator />
-            <ContextMenu.Item onSelect={() => props.onOpen()}>
-              <Icon name="open-file" size="small" />
-              <ContextMenu.ItemLabel>{t("agentManager.worktree.openInVscode")}</ContextMenu.ItemLabel>
-              <Show when={props.openKeybind}>
-                <span class="am-menu-shortcut">
-                  {parseBindingTokens(props.openKeybind).map((token) => (
-                    <kbd class="am-menu-key">{token}</kbd>
-                  ))}
-                </span>
-              </Show>
-            </ContextMenu.Item>
-            <Show when={props.onUpdateBase && !props.stale}>
-              <ContextMenu.Item onSelect={() => props.onUpdateBase?.()}>
-                <Icon name="branch" size="small" />
-                <ContextMenu.ItemLabel>{t("agentManager.updateBase.title")}</ContextMenu.ItemLabel>
-              </ContextMenu.Item>
-            </Show>
-            <Show when={props.onChangeBase && !props.stale}>
-              <ContextMenu.Item onSelect={() => props.onChangeBase?.()}>
-                <Icon name="branch" size="small" />
-                <ContextMenu.ItemLabel>{t("agentManager.dialog.baseBranch")}…</ContextMenu.ItemLabel>
-              </ContextMenu.Item>
-            </Show>
-            <ContextMenu.Item onSelect={() => props.onCopyPath()}>
-              <Icon name="copy" size="small" />
-              <ContextMenu.ItemLabel>{t("agentManager.worktree.copyPath")}</ContextMenu.ItemLabel>
-            </ContextMenu.Item>
-            <ContextMenu.Separator />
-            <ContextMenu.Item onSelect={() => props.onMoveToNewSection?.()}>
-              <Icon name="plus" size="small" />
-              <ContextMenu.ItemLabel>{t("agentManager.worktree.newSection")}</ContextMenu.ItemLabel>
-            </ContextMenu.Item>
-            <Show when={props.sections && props.sections.length > 0}>
-              <ContextMenu.Separator />
-              <ContextMenu.Item onSelect={() => props.onMoveToSection?.(null)}>
-                <Show when={!props.currentSectionId}>
-                  <Icon name="check" size="small" />
-                </Show>
-                <ContextMenu.ItemLabel>{t("agentManager.worktree.ungrouped")}</ContextMenu.ItemLabel>
-              </ContextMenu.Item>
-              <For each={props.sections}>
-                {(sec) => (
-                  <ContextMenu.Item onSelect={() => props.onMoveToSection?.(sec.id)}>
-                    <Show
-                      when={props.currentSectionId === sec.id}
-                      fallback={
-                        <span
-                          class="am-color-swatch am-color-swatch-sm"
-                          style={{ background: colorCss(sec.color) ?? "var(--vscode-panel-border)" }}
-                        />
-                      }
-                    >
-                      <Icon name="check" size="small" />
-                    </Show>
-                    <ContextMenu.ItemLabel>{sec.name}</ContextMenu.ItemLabel>
-                  </ContextMenu.Item>
-                )}
-              </For>
-            </Show>
-          </ContextMenu.Content>
-        </ContextMenu.Portal>
-      </ContextMenu>
+      </WorktreeMenu>
       <Show when={props.completed}>
         <span class="am-worktree-completion-status" role="status">
           {props.label}: {t("ui.patch.action.deleted")}
         </span>
       </Show>
     </Completion>
+  )
+}
+
+export function WorktreeMenu(props: ParentProps<MenuProps>) {
+  const { t } = useLanguage()
+  // The closing menu would otherwise take focus back from the inline editor.
+  let rename = false
+  onCleanup(() => (rename = false))
+  return (
+    <ContextMenu>
+      {props.children}
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          class="am-ctx-menu"
+          onCloseAutoFocus={(event) => {
+            if (!rename) return
+            rename = false
+            event.preventDefault()
+            props.rename?.start(props.worktree.id, props.label)
+          }}
+        >
+          <PinItem t={t} pinned={props.pinned} onToggle={props.onTogglePin} />
+          <ContextMenu.Item onSelect={() => (rename = true)}>
+            <Icon name="edit" size="small" />
+            <ContextMenu.ItemLabel>{t("agentManager.worktree.rename")}</ContextMenu.ItemLabel>
+          </ContextMenu.Item>
+          <Show when={!props.blocked}>
+            <ContextMenu.Item
+              onSelect={() => {
+                if (props.blocked) return
+                props.onCancelDelete?.()
+                props.onDelete()
+              }}
+            >
+              <Icon name="trash" size="small" />
+              <ContextMenu.ItemLabel>{t("agentManager.worktree.delete")}</ContextMenu.ItemLabel>
+              <Show when={props.closeKeybind}>
+                <span class="am-menu-shortcut">
+                  {parseBindingTokens(props.closeKeybind).map((token) => (
+                    <kbd class="am-menu-key">{token}</kbd>
+                  ))}
+                </span>
+              </Show>
+            </ContextMenu.Item>
+          </Show>
+          <ContextMenu.Separator />
+          <ContextMenu.Item onSelect={() => props.onOpen()}>
+            <Icon name="open-file" size="small" />
+            <ContextMenu.ItemLabel>{t("agentManager.worktree.openInVscode")}</ContextMenu.ItemLabel>
+            <Show when={props.openKeybind}>
+              <span class="am-menu-shortcut">
+                {parseBindingTokens(props.openKeybind).map((token) => (
+                  <kbd class="am-menu-key">{token}</kbd>
+                ))}
+              </span>
+            </Show>
+          </ContextMenu.Item>
+          <Show when={props.onUpdateBase && !props.stale}>
+            <ContextMenu.Item onSelect={() => props.onUpdateBase?.()}>
+              <Icon name="branch" size="small" />
+              <ContextMenu.ItemLabel>{t("agentManager.updateBase.title")}</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+          </Show>
+          <Show when={props.onChangeBase && !props.stale}>
+            <ContextMenu.Item onSelect={() => props.onChangeBase?.()}>
+              <Icon name="branch" size="small" />
+              <ContextMenu.ItemLabel>{t("agentManager.dialog.baseBranch")}…</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+          </Show>
+          <ContextMenu.Item onSelect={() => props.onCopyPath()}>
+            <Icon name="copy" size="small" />
+            <ContextMenu.ItemLabel>{t("agentManager.worktree.copyPath")}</ContextMenu.ItemLabel>
+          </ContextMenu.Item>
+          <Show when={props.onMoveToNewSection}>
+            <ContextMenu.Separator />
+            <ContextMenu.Item onSelect={() => props.onMoveToNewSection?.()}>
+              <Icon name="plus" size="small" />
+              <ContextMenu.ItemLabel>{t("agentManager.worktree.newSection")}</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+          </Show>
+          <Show when={props.sections && props.sections.length > 0}>
+            <ContextMenu.Separator />
+            <ContextMenu.Item onSelect={() => props.onMoveToSection?.(null)}>
+              <Show when={!props.currentSectionId}>
+                <Icon name="check" size="small" />
+              </Show>
+              <ContextMenu.ItemLabel>{t("agentManager.worktree.ungrouped")}</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+            <For each={props.sections}>
+              {(sec) => (
+                <ContextMenu.Item onSelect={() => props.onMoveToSection?.(sec.id)}>
+                  <Show
+                    when={props.currentSectionId === sec.id}
+                    fallback={
+                      <span
+                        class="am-color-swatch am-color-swatch-sm"
+                        style={{ background: colorCss(sec.color) ?? "var(--vscode-panel-border)" }}
+                      />
+                    }
+                  >
+                    <Icon name="check" size="small" />
+                  </Show>
+                  <ContextMenu.ItemLabel>{sec.name}</ContextMenu.ItemLabel>
+                </ContextMenu.Item>
+              )}
+            </For>
+          </Show>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }

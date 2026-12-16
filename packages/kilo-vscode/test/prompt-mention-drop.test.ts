@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import {
   beginPromptMentionDrop,
+  cancelPromptMentionDrop,
   endPromptMentionDrop,
   insideRect,
   promptMentionDragging,
@@ -113,5 +114,46 @@ describe("prompt mention drop", () => {
     expect(promptMentionDragging()).toBe(false)
     expect(promptMentionOver()).toBe(false)
     expect(endPromptMentionDrop()).toBe(false)
+  })
+
+  it("cancels a removed drag source over the prompt without inserting on cleanup or release", () => {
+    mockDocument()
+    const inserted: PromptMentionDrop[] = []
+    registerPromptMentionDrop(target(), (value) => {
+      inserted.push(value)
+      return true
+    })
+    beginPromptMentionDrop(drop)
+    move(200, 150)
+    expect(promptMentionOver()).toBe(true)
+
+    cancelPromptMentionDrop(drop)
+    expect(listeners.size).toBe(0)
+    expect(promptMentionDragging()).toBe(false)
+    expect(promptMentionOver()).toBe(false)
+    move(200, 150)
+    expect(promptMentionOver()).toBe(false)
+    expect(endPromptMentionDrop()).toBe(false)
+    expect(inserted).toEqual([])
+  })
+
+  it("ignores stale source cleanup and drag-end after a new drag of the same session", () => {
+    mockDocument()
+    const inserted: PromptMentionDrop[] = []
+    registerPromptMentionDrop(target(), (value) => {
+      inserted.push(value)
+      return true
+    })
+    beginPromptMentionDrop(drop)
+    const next = { ...drop }
+    beginPromptMentionDrop(next)
+    move(200, 150)
+    cancelPromptMentionDrop(drop)
+    expect(endPromptMentionDrop(drop)).toBe(false)
+    expect(promptMentionDragging()).toBe(true)
+    expect(promptMentionOver()).toBe(true)
+    expect(inserted).toEqual([])
+    expect(endPromptMentionDrop(next)).toBe(true)
+    expect(inserted[0]).toBe(next)
   })
 })

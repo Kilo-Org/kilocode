@@ -214,7 +214,7 @@
    Session Recap Banner
    ============================================ */
 
-/* Keep the outer banner at the inherited chat font-size so `--chat-readable-width` (98ch)
+/* Keep the outer banner at the inherited chat font-size so `--chat-readable-width` in ch
    resolves to the exact same pixel width as `.prompt-input-container`. */
 .session-recap-banner {
   margin-block: 6px 4px;

@@ -1273,6 +1273,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "展开",
   "settings.display.reasoningDisplay.preview": "预览",
   "settings.display.reasoningDisplay.headline": "标题",
+  "settings.display.chatMaxWidth.title": "会话最大宽度",
+  "settings.display.chatMaxWidth.description": "以字符为单位（ch）设置宽度。输入 0 使用全部可用宽度，清空则恢复默认值。",
   "settings.display.shiftTabCycle.title": "使用 Shift+Tab 切换推理强度",
   "settings.display.shiftTabCycle.description":
     "在提示输入框中按 Shift+Tab 可切换到下一个推理强度等级。禁用此选项可将 Shift+Tab 用于键盘焦点导航。",

@@ -44,6 +44,7 @@ import {
   sidebarRows,
 } from "./section-helpers"
 import type { WorktreeDelete } from "./worktree-delete"
+import { createWorktreeRename } from "./worktree-rename"
 import { sectionAwareDetector } from "./section-dnd"
 import { ConstrainDragXAxis } from "./constrain-drag-x"
 import type { PendingWorktree, ProjectStore } from "./project/store"
@@ -144,13 +145,11 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
   const dialog = useDialog()
   const updateBase = useBaseUpdate()
   const store = props.store
-  const [renaming, setRenaming] = createSignal<string>()
   const [dragging, setDragging] = createSignal<string>()
   const [dragOrigin, setDragOrigin] = createSignal<string[]>()
   let list!: HTMLDivElement
   let pointer: number
   let x: number
-  const [name, setName] = createSignal("")
   const state = () => props.state
   const sessions = (worktreeId: string | null) => rootSessions(props.sessions ?? [], worktreeId)
   const active = () => props.selectedProject === props.project.id
@@ -293,22 +292,35 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
     post({ type: "agentManager.setWorktreeOrder", order: order() })
   }
 
-  // Escape unmounts the focused rename input, which fires a synchronous blur
-  // that would re-commit the cancelled value; this flag swallows that blur.
-  let cancelled = false
-  const commitRename = (worktreeId: string) => {
-    if (cancelled) {
-      cancelled = false
-      return
-    }
-    const label = name().trim()
-    setRenaming(undefined)
-    if (label) post({ type: "agentManager.renameWorktree", worktreeId, label })
-  }
-  const cancelRename = () => {
-    cancelled = true
-    setRenaming(undefined)
-  }
+  const rename = createWorktreeRename((worktreeId, label) =>
+    post({ type: "agentManager.renameWorktree", worktreeId, label }),
+  )
+  const commands = (worktree: WorktreeState) => ({
+    onUpdateBase: () => {
+      const sessionId = active() ? props.currentSessionID?.() : undefined
+      updateBase(
+        worktree.id,
+        props.project.id,
+        baseUpdateTarget({
+          worktreeId: worktree.id,
+          session: sessionId ? props.sessions?.find((item) => item.id === sessionId) : undefined,
+          managedSessions: store.managedSessions(),
+          draft: sessionId ? props.draftModel?.(sessionId) : undefined,
+        }),
+      )
+    },
+    onChangeBase: () =>
+      dialog.show(() => (
+        <WorktreeBaseDialog
+          project={props.project.id}
+          worktree={worktree}
+          resetReview={() => props.resetReview(worktree.id, props.project.id)}
+          close={() => dialog.close()}
+        />
+      )),
+    onCopyPath: () => navigator.clipboard.writeText(worktree.path),
+    onOpen: () => post({ type: "agentManager.openWorktree", worktreeId: worktree.id }),
+  })
 
   // Pinning keeps the section, so an explicit move into a different section must unpin to be
   // visible. A no-op move (the current section, or Ungrouped when already ungrouped) leaves the pin.
@@ -406,10 +418,14 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
         <Show when={present() && open()}>
           <ChildRows
             rows={items()}
+            rename={rename}
+            commands={commands}
+            openKeybind={props.bindings.openWorktree ?? ""}
             showMerged={expanded.merged(key)}
             setShowMerged={(open) => expanded.setMerged(key, open)}
             project={props.project.id}
             deletion={props.deletion}
+            busy={props.busy}
             blocked={(id) => props.busy(id) || props.blocked(id)}
             closeKeybind={props.bindings.closeWorktree ?? ""}
             t={props.t}
@@ -459,8 +475,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           groupStart={isGroupStart(worktree, idx(), list())}
           groupEnd={isGroupEnd(worktree, idx(), list())}
           groupSize={groupSize(worktree.groupId)}
-          renaming={renaming() === worktree.id}
-          renameValue={name()}
+          rename={rename}
           closeKeybind={props.bindings.closeWorktree ?? ""}
           openKeybind={props.bindings.openWorktree ?? ""}
           pr={worktreePR(worktree, props.prs?.[worktree.id])}
@@ -481,17 +496,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           }
           onClick={() => props.onSelectWorktree(props.project.id, worktree.id)}
           onCancelDelete={props.deletion.cancel}
-          onDelete={(event) => {
-            event.stopPropagation()
-            props.deletion.confirm(props.project.id, worktree.id)
-          }}
-          onStartRename={(value) => {
-            setName(value)
-            setRenaming(worktree.id)
-          }}
-          onRenameInput={setName}
-          onCommitRename={() => commitRename(worktree.id)}
-          onCancelRename={cancelRename}
+          onDelete={() => props.deletion.confirm(props.project.id, worktree.id)}
           onRemoveStale={() => {
             post({ type: "agentManager.removeStaleWorktree", worktreeId: worktree.id })
             props.deletion.select(props.project.id, worktree.id)
@@ -501,22 +506,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             props.deletion.select(props.project.id, worktree.id)
           }}
           onRestore={() => post({ type: "agentManager.restoreWorktree", worktreeId: worktree.id })}
-          onUpdateBase={() => {
-            const sessionId = active() ? props.currentSessionID?.() : undefined
-            updateBase(
-              worktree.id,
-              props.project.id,
-              baseUpdateTarget({
-                worktreeId: worktree.id,
-                session: sessionId ? props.sessions?.find((item) => item.id === sessionId) : undefined,
-                managedSessions: store.managedSessions(),
-                draft: sessionId ? props.draftModel?.(sessionId) : undefined,
-              }),
-            )
-          }}
-          onChangeBase={() => dialog.show(() => <WorktreeBaseDialog project={props.project.id} worktree={worktree} resetReview={() => props.resetReview(worktree.id, props.project.id)} close={() => dialog.close()} />)}
-          onCopyPath={() => navigator.clipboard.writeText(worktree.path)}
-          onOpen={() => post({ type: "agentManager.openWorktree", worktreeId: worktree.id })}
+          {...commands(worktree)}
           onOpenComments={() => props.onOpenComments?.(props.project.id, worktree.id)}
           onOpenPR={() => props.onOpenPR?.(props.project.id, worktree.id)}
         />

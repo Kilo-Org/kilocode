@@ -32,6 +32,8 @@ export function restoreWorktrees(state: WorktreeStateManager, infos: WorktreeInf
 
     if (!existing) result.worktrees++
     if (!info.sessionId || state.isSessionClosed(info.sessionId)) continue
+    // The creation marker alone cannot prove this owner still runs here or identify its direct parent.
+    if (wt.ownerSessionId === info.sessionId) continue
     if (state.getSession(info.sessionId)) continue
     state.addSession(info.sessionId, wt.id)
     result.sessions++

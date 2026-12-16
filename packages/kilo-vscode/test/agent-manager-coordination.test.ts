@@ -380,6 +380,27 @@ test("green protected PRs report review readiness, then one merge notice after t
   expect(t.prompts[1]?.text).toContain("ready to merge: #12, #13")
 })
 
+test("a conflict interrupts group readiness and only wakes the parent once before recovery", async () => {
+  using t = setup()
+  for (const id of ["api", "web"]) {
+    t.updates.delegated(`ses_${id}`)
+    t.emit("session.execution.succeeded", `ses_${id}`)
+    t.prs.set(id, { ...green, number: id === "api" ? 12 : 13, merge: clean })
+  }
+  await advance(10)
+  await advance(200)
+  t.prs.set("api", { ...green, merge: { ...clean, mergeable: "conflicting", state: "dirty" } })
+  await advance(1_500)
+  expect(t.prompts).toMatchObject([
+    { sessionID: "ses_parent", text: expect.stringContaining("PR #12: Merge conflicts with the base branch") },
+  ])
+  expect(epicMessages(t.prompts[0].metadata)).toMatchObject([{ from: "ses_api", event: true }])
+  t.prs.set("api", { ...green, headRefOid: "fixed", merge: clean })
+  await advance(800)
+  expect(t.prompts).toHaveLength(2)
+  expect(t.prompts[1].text).toContain("ready to merge: #12, #13")
+})
+
 test("batches actionable CI and review changes without waking for routine polls", async () => {
   using t = setup()
   t.updates.delegated("ses_api")
@@ -539,6 +560,15 @@ test("a merge supersedes pending CI and reports release of the right worktree", 
   expect(t.prompts).toHaveLength(1)
   expect(t.prompts[0]!.text).toContain("worktree was freed")
   expect(t.prompts[0]!.text).not.toContain("CI failed")
+})
+
+test("repairing a link does not reclaim an already merged checkout or wake the coordinator", async () => {
+  using t = setup()
+  t.children[0]!.recovered = true
+  t.prs.set("api", { ...pr, state: "merged" })
+  await advance(1200)
+  expect(t.freed).toEqual([])
+  expect(t.prompts).toEqual([])
 })
 
 test("restart cleans up existing merges silently and unlinked workers stop sending updates", async () => {

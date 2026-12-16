@@ -234,9 +234,7 @@ describe("shared board tools", () => {
     // Direct calls keep the client rendering; the tools are also callable inside Code Mode `execute`.
     expect(tools.board_read.options).toEqual({ direct: true })
     expect(tools.board_post.options).toEqual({ direct: true })
-    expect(tools.board_read.description).toStartWith(
-      "Read the shared board for this main session and its subagent children when peer context is relevant",
-    )
+    expect(tools.board_read.description).toContain("including across managed worktrees")
     expect(tools.board_post.description).toEndWith("The complete formatted message must fit within 4 KiB.")
   })
 
@@ -360,9 +358,52 @@ describe("shared board tools", () => {
       messages: [],
     })
     expect(offered.system).toEqual([{ type: "text", text: BoardContext.instructions }])
-    expect(BoardContext.instructions.split("\n")).toHaveLength(11)
+    expect(BoardContext.instructions).toContain('board_post({to: "ALL"')
+    expect(BoardContext.instructions).toContain("Subagents report automatically when idle")
+    expect(BoardContext.instructions).not.toContain("Agent Manager")
     const hidden = await host.trigger("session.context", { sessionID: "ses_sibling", tools: {}, system: [], messages: [] })
     expect(hidden.system).toEqual([])
+  })
+
+  test("replays a Swarm start notice on retries until a tool runs or the session finishes", async () => {
+    const host = await Effect.runPromise(
+      withEnv({ KILO_AGENT_MANAGER_HOST: "1", KILO_SWARM_WORKTREES: "1" }, () => Effect.promise(() => boot())),
+    )
+    const sessionID = "ses_worker"
+    host.board.add({ id: sessionID, epic: root, directory: "/worker" })
+    const prepare = async () => {
+      const event = await host.trigger("session.context", {
+        sessionID, tools: { board_read: {}, board_post: {} }, system: [], messages: [Message.user("continue")],
+      })
+      return event.system
+    }
+    const post = () => host.call("board_post", { to: "ALL", type: "INFO", body: "private decision" })
+    const notice = { type: "text", text: BoardContext.pending }
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    // The failed request never reached a tool. The runner builds a fresh context from the same transcript.
+    const retry = await prepare()
+    expect(retry).toContainEqual(notice)
+    expect(JSON.stringify(retry)).not.toContain("private decision")
+    await host.trigger("session.experimental.idle", { sessionID, background: [] })
+    expect(await prepare()).not.toContainEqual(notice)
+
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    const first = await host.trigger("tool.execute.after", {
+      sessionID, id: "call_1", tool: "read", status: "completed", result: { content: "ok" },
+    })
+    expect(first.result).toEqual({ content: "ok" })
+    expect(await prepare()).not.toContainEqual(notice)
+
+    await post()
+    expect(await prepare()).toContainEqual(notice)
+    await post()
+    const tool = await host.trigger("tool.execute.after", {
+      sessionID, id: "call_2", tool: "read", status: "completed", result: { content: "ok" },
+    })
+    expect(tool.result).toEqual({ content: "ok", metadata: { [BoardNotice.key]: 4 } })
+    expect(await prepare()).not.toContainEqual(notice)
   })
 
   test("flags the next tool result after addressed activity once, for the model only", async () => {

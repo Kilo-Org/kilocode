@@ -1369,6 +1369,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Expandidos",
   "settings.display.reasoningDisplay.preview": "Vista previa",
   "settings.display.reasoningDisplay.headline": "Encabezado",
+  "settings.display.chatMaxWidth.title": "Ancho máximo de la sesión",
+  "settings.display.chatMaxWidth.description": "Ancho en caracteres (ch). Introduce 0 para usar todo el ancho o borra el valor para restablecerlo.",
   "settings.display.shiftTabCycle.title": "Alternar el esfuerzo de razonamiento con Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Pulsa Shift+Tab en un campo de entrada de prompt para cambiar al siguiente nivel de esfuerzo de razonamiento. Desactívalo para conservar Shift+Tab para la navegación del foco con el teclado.",

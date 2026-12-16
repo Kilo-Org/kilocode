@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { OpenCode, type RpcClient } from "@opencode/client"
 import { Agent } from "@opencode/core/agent"
+import { Environment } from "@opencode/core/environment/index"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
@@ -49,10 +50,12 @@ const boot =
       KILO_API_KEY: process.env.KILO_API_KEY,
       KILO_AGENT_MANAGER_HOST: process.env.KILO_AGENT_MANAGER_HOST,
       KILO_SWARM_WORKTREES: process.env.KILO_SWARM_WORKTREES,
+      OPENCODE_CLIENT: process.env.OPENCODE_CLIENT,
     }
     // The extension is the Agent Manager host, and only a host gets the tool that calls its RPC.
     process.env.KILO_AGENT_MANAGER_HOST = "1"
     process.env.KILO_SWARM_WORKTREES = "1"
+    process.env.OPENCODE_CLIENT = "vscode"
     process.env.KILO_API_URL = backend.url
     delete process.env.KILO_API_KEY
     try {
@@ -255,19 +258,22 @@ test(
       const context = yield* Effect.context<LocationServiceMap.Service>()
       const global = yield* Global.Service
       const workerDir = path.join(directory, "worker")
+      const peerDir = path.join(directory, "peer")
       // Separate non-Git directories are different projects and cannot share a board.
       yield* Effect.promise(async () => {
         await $`git init -q -b main ${directory}`.quiet()
         await $`git -C ${directory} -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init`.quiet()
         await $`git -C ${directory} worktree add -q -b worker ${workerDir}`.quiet()
+        await $`git -C ${directory} worktree add -q -b peer ${peerDir}`.quiet()
       })
       const participant = Effect.fnUntraced(function* (
         dir: string,
         options: { parentID?: Session.ID; metadata?: Record<string, string> } = {},
+        role = options.parentID ? "explore" : "code",
       ) {
         yield* loadPlugins(context, dir)
         const location = { directory: dir }
-        const agent = Agent.ID.make(options.parentID ? "explore" : "code")
+        const agent = Agent.ID.make(role)
         const session = yield* Effect.promise(() => client.session.create({ location, agent, ...options }))
         const sessionID = Session.ID.make(session.id)
         const ref = Location.Ref.make({ directory: AbsolutePath.make(dir) })
@@ -276,6 +282,7 @@ test(
           const info = yield* agents.get(agent)
           if (!info) throw new Error(`Missing ${agent}`)
           const tools = yield* Tool.Service
+          const environment = yield* Environment.Service
           const snapshot = yield* tools.snapshot(PermissionPolicy.fromRules(info.permissions), { sessionID })
           const hooks = yield* PluginHooks.Service
           const prompt = Effect.gen(function* () {
@@ -293,7 +300,7 @@ test(
               call: { type: "tool-call", id: `call_${crypto.randomUUID()}`, name, input },
             }).pipe(Effect.map((result) => result.content.flatMap((p) => p.type === "text" ? [p.text] : []).join("")))
           const board = Effect.promise(() => client.rpc(KiloBoardRpc.Definition).get({ sessionID }, { location }))
-          return { sessionID, prompt, run, board }
+          return { sessionID, prompt, run, board, environment }
         }).pipe(Effect.provide(LocationServiceMap.Service.get(ref)))
       })
 
@@ -311,6 +318,7 @@ test(
       expect(workflow).toContain("default to verified local edits")
       expect(workflow).toContain("Only the parent may merge, with explicit user authorization")
       expect(workflow).toContain("## Supervise PRs")
+      expect(workflow).toContain("Do not forward the notification itself")
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
 
       const notes = { ...metadata, [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: parent.sessionID }
@@ -319,6 +327,7 @@ test(
       })
       const local = yield* participant(workerDir, { metadata: notes })
       const sub = yield* participant(workerDir, { parentID: worker.sessionID })
+      const general = yield* participant(workerDir, { parentID: worker.sessionID }, "general")
       const solo = yield* participant(directory)
       expect((yield* solo.run("skill", { id: "swarm-worktrees" }).pipe(Effect.flip)).message).toContain("only in Agent Manager")
       for (const action of ["release", "reopen"]) {
@@ -333,26 +342,132 @@ test(
       expect(yield* local.prompt).toContain(folder)
       expect((yield* local.board).messages).toEqual([])
 
+      // One shared decision, including for a worker joining later in another checkout.
+      yield* parent.run("board_post", { to: "ALL", type: "INFO", body: "Keep API v1" })
+      const peer = yield* participant(peerDir, {
+        metadata: { ...notes, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent.sessionID },
+      })
+      const otherParent = yield* participant(directory, { metadata })
+      const unrelated = yield* participant(peerDir, {
+        metadata: { ...metadata, [KiloAgentManagerRpc.SWARM_METADATA_KEY]: otherParent.sessionID },
+      })
+      expect(yield* unrelated.prompt).not.toContain("New Swarm activity")
+      for (const recipient of [worker, peer]) {
+        const prompt = yield* recipient.prompt
+        expect(prompt).toContain('board_post({to: "ALL"')
+        expect(prompt).toContain("Agent Manager notifies the parent")
+        expect(prompt).toContain("New Swarm activity")
+        expect(prompt).not.toContain("Keep API v1")
+        expect(yield* recipient.run("board_read", {})).toContain("Keep API v1")
+        expect(yield* recipient.prompt).not.toContain("New Swarm activity")
+      }
+      yield* peer.run("board_post", { to: "ALL", type: "INFO", body: "Use the v1 fixture" })
+      for (const recipient of [parent, worker]) {
+        expect(yield* recipient.prompt).toContain("New Swarm activity")
+        expect(yield* recipient.run("board_read", {})).toContain("Use the v1 fixture")
+      }
+      expect(yield* peer.prompt).not.toContain("New Swarm activity")
+      expect((yield* peer.board).messages).toMatchObject([
+        { from: worker.sessionID, to: "main", body: "Ready" },
+        { from: "main", to: "ALL", body: "Keep API v1" },
+        { from: peer.sessionID, to: "ALL", body: "Use the v1 fixture" },
+      ])
+      expect((yield* local.board).messages).toEqual([])
+      expect((yield* solo.board).messages).toEqual([])
+      expect((yield* unrelated.board).messages).toEqual([])
+      expect(yield* otherParent.prompt).not.toContain("New Swarm activity")
+
       const own = path.join(directory, "parent.ts")
       yield* parent.run("write", { path: own, content: "export const x = 1\n" })
       expect(yield* Effect.promise(() => Bun.file(own).text())).toContain("export const x = 1")
+      const state = path.join(workerDir, ".kilo2")
+      const blocked = yield* worker.run("write", { path: "agent-manager.json", content: "{}" }).pipe(
+        Effect.provideService(Environment.CurrentWorkingDirectory, {
+          absolute: AbsolutePath.make(state),
+          environment: worker.environment,
+        }),
+        Effect.flip,
+      )
+      expect(blocked.message).toContain("Do not edit Agent Manager state directly")
       const plan = path.join(folder, "AGENTS.md")
+      const note = path.join(folder, "contracts", "wire.md")
+      yield* parent.run("write", { path: note, content: "Transport contract" })
+      expect(yield* worker.run("read", { path: folder })).toContain("contracts")
+      expect(yield* worker.run("read", { path: note })).toContain("Transport contract")
+      expect(yield* worker.run("glob", { path: folder, pattern: "**/*.md" })).toContain("wire.md")
+      expect(yield* worker.run("grep", { path: `local:${folder}`, pattern: "Transport" })).toContain("Transport contract")
+      const open = (file: string, member = worker) =>
+        member.run("execute", { code: `return await tools.open_plan({path:${JSON.stringify(file)}})` })
+      expect(yield* open(note)).toContain(note)
+      expect(yield* open(note, solo)).toContain("Cannot open this scratchpad document")
+      expect(yield* open("\\\\server\\share\\note.md")).toContain("Cannot open a network path")
+      expect(yield* open("//server/share/note.md")).toContain("Cannot open a network path")
+      expect(yield* open(note, general)).toContain("parent session")
       yield* parent.run("write", { path: plan, content: "Run the smoke test" })
       yield* worker.run("write", { path: path.join(folder, "skills", "ui.md"), content: "UI checks\nDetails here" })
+      const skill = path.join(folder, "skills", "epic-testing", "SKILL.md")
+      yield* parent.run("write", { path: skill, content: "Epic checks\nRun the local fixture" })
       expect(yield* sub.run("read", { path: plan })).toContain("Run the smoke test")
-      const shared = yield* worker.prompt
-      expect(shared).toContain("Run the smoke test")
-      expect(shared).toContain("UI checks")
-      expect(shared).not.toContain("Details here")
+      for (const member of [parent, worker, sub, general]) {
+        const shared = yield* member.prompt
+        expect(shared).toContain("Run the smoke test")
+        expect(shared).toContain("UI checks")
+        expect(shared).toContain("Epic checks")
+        expect(shared).toContain(skill)
+        expect(shared).not.toContain("Details here")
+        expect(shared).not.toContain("Run the local fixture")
+        expect(shared).not.toContain("Transport contract")
+      }
+      expect(yield* worker.run("read", { path: skill })).toContain("Run the local fixture")
       expect(yield* solo.prompt).not.toContain(folder)
+      expect((yield* solo.run("read", { path: note }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
       expect((yield* solo.run("write", { path: plan, content: "overwrite" }).pipe(Effect.flip)).message).toContain("no shared scratchpad")
       yield* Effect.promise(() => symlink(directory, path.join(folder, "outside"), "junction"))
+      const other = path.join(global.data, "scratchpads", solo.sessionID, "private.md")
+      yield* Effect.promise(() => Bun.write(other, "unrelated group"))
+      yield* Effect.promise(() => Bun.write(path.join(directory, "private.md"), "outside"))
+      yield* Effect.promise(() => Bun.write(path.join(folder, "private.txt"), "not Markdown"))
+      const outside = path.join(folder, "outside", "private.md")
+      for (const file of [other, outside, path.join(folder, "private.txt")]) {
+        expect(yield* open(file)).toContain("Cannot open this scratchpad document")
+      }
+      if (process.platform !== "win32") {
+        const loop = path.join(folder, "loop.md")
+        yield* Effect.promise(() => symlink(loop, loop))
+        expect(yield* open(loop)).toContain("Cannot open this scratchpad document")
+      }
+      if (process.platform === "darwin") {
+        const mixed = other.replace("scratchpads", "Scratchpads")
+        expect((yield* worker.run("read", { path: mixed }).pipe(Effect.flip)).message).toContain("another session")
+      }
+      for (const file of [other, outside, `local:${other}`]) {
+        expect((yield* worker.run("read", { path: file }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      for (const name of ["grep", "glob"]) {
+        const pattern = name === "grep" ? "unrelated" : "*.md"
+        expect((yield* worker.run(name, { pattern, path: path.dirname(other) }).pipe(Effect.flip)).message).toContain(folder)
+      }
+      const cwd = { absolute: AbsolutePath.make(path.dirname(other)), environment: worker.environment }
+      for (const [name, input] of [
+        ["read", { path: "private.md" }],
+        ["write", { path: "private.md", content: "overwrite" }],
+        ["grep", { pattern: "unrelated" }],
+        ["glob", { pattern: "*.md" }],
+      ] as const) {
+        const error = yield* worker.run(name, input).pipe(
+          Effect.provideService(Environment.CurrentWorkingDirectory, cwd),
+          Effect.flip,
+        )
+        expect(error.message).toContain(folder)
+      }
+      expect(yield* Effect.promise(() => Bun.file(other).text())).toBe("unrelated group")
       const escape = path.join(folder, "outside", "other.ts")
       expect((yield* worker.run("write", { path: escape, content: "escape" }).pipe(Effect.flip)).message).toContain(folder)
 
       const rpc = client.rpc(KiloAgentManagerRpc.Definition)
       const remove = (sessionID: Session.ID) => Effect.promise(() => rpc.removeScratchpad({ sessionID }, { location: { directory } }))
       expect(yield* remove(worker.sessionID)).toEqual({ removed: false })
+      expect(yield* remove(solo.sessionID)).toEqual({ removed: true })
       expect(yield* remove(parent.sessionID)).toEqual({ removed: true })
       expect(yield* Effect.promise(() => exists(folder))).toBe(false)
       expect((yield* worker.board).messages).toEqual([])

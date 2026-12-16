@@ -1325,6 +1325,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "ขยาย",
   "settings.display.reasoningDisplay.preview": "ตัวอย่าง",
   "settings.display.reasoningDisplay.headline": "หัวข้อ",
+  "settings.display.chatMaxWidth.title": "ความกว้างสูงสุดของเซสชัน",
+  "settings.display.chatMaxWidth.description": "ความกว้างเป็นหน่วยอักขระ (ch) ป้อน 0 เพื่อใช้ความกว้างเต็มพื้นที่ หรือล้างช่องเพื่อคืนค่าเริ่มต้น",
   "settings.display.shiftTabCycle.title": "สลับระดับความพยายามในการให้เหตุผลด้วย Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "กด Shift+Tab ในช่องป้อนพรอมต์เพื่อสลับไปยังระดับความพยายามในการให้เหตุผลถัดไป ปิดใช้งานเพื่อคง Shift+Tab ไว้สำหรับการนำทางโฟกัสด้วยแป้นพิมพ์",

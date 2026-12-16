@@ -46,6 +46,10 @@ export interface WorktreeState extends WorktreeBase {
 }
 
 export interface Worktree extends WorktreeState {
+  /** Direct assigner, retained when the owner's tab is closed. The Swarm board ID can be an ancestor. */
+  ownerParentSessionId?: string
+  /** Do not reclaim an already merged checkout just because its assignment was recovered. */
+  recoveredOwner?: boolean
   /** Original branch created with the worktree, used for cleanup after a manual branch change. */
   originalBranch?: string
   /** Whether Agent Manager created and may safely clean up this branch. Undefined preserves legacy behavior. */

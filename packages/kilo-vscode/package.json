@@ -146,6 +146,12 @@
             "فارسی"
           ]
         },
+        "kilo-code.v2.chat.maxWidth": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 98,
+          "markdownDescription": "Maximum width of the session transcript and message input in character units (`ch`). Set to `0` to use the available panel width."
+        },
         "kilo-code.v2.chat.sendWhileRunning": {
           "type": "string",
           "enum": [

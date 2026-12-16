@@ -1347,6 +1347,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Развёрнуты",
   "settings.display.reasoningDisplay.preview": "Предпросмотр",
   "settings.display.reasoningDisplay.headline": "Заголовок",
+  "settings.display.chatMaxWidth.title": "Максимальная ширина сеанса",
+  "settings.display.chatMaxWidth.description": "Ширина в символах (ch). Введите 0 для полной ширины или очистите поле, чтобы вернуть значение по умолчанию.",
   "settings.display.shiftTabCycle.title": "Переключать усилие рассуждения с помощью Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Нажмите Shift+Tab в поле ввода запроса, чтобы перейти к следующему уровню усилий рассуждения. Отключите эту настройку, чтобы сохранить Shift+Tab для навигации по фокусу с помощью клавиатуры.",

@@ -3,6 +3,7 @@
 // shows them. A child whose worktree was freed stays with them. Everything here is derived from the Agent Manager state
 // the webview already has.
 import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../../src/types/messages/agent-manager"
+import { sessionDrop } from "../../src/utils/prompt-mention-drop"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
 
@@ -85,6 +86,12 @@ export interface ChildRow {
   title: string
   activity: Activity
   pr?: PRStatus
+}
+
+/** A worker names a single conversation, even when its checkout has other tabs or has been released. */
+export function childDrop(row: ChildRow & { active: boolean; stale?: boolean }, busy: (id: string) => boolean) {
+  if (!row.sessionId || row.active || row.stale || (row.worktreeId && busy(row.worktreeId))) return
+  return sessionDrop({ id: row.sessionId, title: row.title })
 }
 
 /** The assignment label used by the parent takes precedence over auto-generated session titles. */
