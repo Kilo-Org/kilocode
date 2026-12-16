@@ -186,13 +186,13 @@ export class AgentUpdates {
     }
     completion.deferred = false
     const failed = completion.failed
-    // A worker can go idle between native child results. Keep the assignment until the
-    // last child wakes it again, rather than forwarding "waiting" as its final answer.
+    // A worker can go idle between native child results. Recheck even if a descendant
+    // stops silently; a worker wake supersedes this completion in activity().
     if (!failed) {
       const running = await this.hasSubagents(sessionId)
       if (this.completions.get(sessionId) !== completion) return
-      completion.deferred = running === undefined
-      if (running !== false) return
+      completion.deferred = running !== false
+      if (completion.deferred) return
       await this.deps.refresh?.(child.projectId, child.worktreeId)
     }
     if (this.completions.get(sessionId) !== completion) return
@@ -227,13 +227,20 @@ export class AgentUpdates {
         if (jobs.length) return true
 
         // A grandchild's result can wake its parent after both jobs have been consumed.
-        // Follow active sessions up through idle ancestors, visiting shared parents once.
-        const pending = new Set(Object.keys(await client.session.active()))
-        pending.delete(sessionID)
+        const active = await client.session.active()
+        if (active[sessionID]) return true
+        if (!Object.keys(active).length) return false
+
+        // Native children inherit the worker's directory. Include idle and archived
+        // ancestors without fetching individual sessions from unrelated worktrees.
+        const worker = await client.session.get({ sessionID })
+        const sessions = await client.session.list({ directory: worker.location.directory, limit: Number.MAX_SAFE_INTEGER })
+        const parents = new Map(sessions.data.map((session) => [session.id, session.parentID]))
+        const pending = new Set(sessions.data.filter((session) => active[session.id]).map((session) => session.id))
         for (const id of pending) {
-          const session = await client.session.get({ sessionID: id })
-          if (session.parentID === sessionID) return true
-          if (session.parentID) pending.add(session.parentID)
+          const parent = parents.get(id)
+          if (parent === sessionID) return true
+          if (parent) pending.add(parent)
         }
         return false
       })

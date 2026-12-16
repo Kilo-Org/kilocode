@@ -29,6 +29,8 @@ function setup(failures = 0) {
   const grandchildren = new Set<string>()
   const active = new Set<string>()
   const parents = new Map<string, string>()
+  const reads: string[] = []
+  const directories: string[] = []
   const answers = new Map<string, string>()
   const project = { loading: false, jobsOffline: false }
   let dispatch: (event: OpenCodeEvent) => void
@@ -54,7 +56,14 @@ function setup(failures = 0) {
       } } },
       session: {
         active: async () => Object.fromEntries([...active].map((id) => [id, { type: "running" }])),
-        get: async ({ sessionID }: { sessionID: string }) => ({ parentID: parents.get(sessionID) }),
+        get: async ({ sessionID }: { sessionID: string }) => {
+          reads.push(sessionID)
+          return { parentID: parents.get(sessionID), location: { directory: `/work/${sessionID}` } }
+        },
+        list: async ({ directory }: { directory: string }) => {
+          directories.push(directory)
+          return { data: [...parents].map(([id, parentID]) => ({ id, parentID })) }
+        },
         synthetic: async (input: (typeof prompts)[number] & { id: string }) => {
           attempts.push(input.id)
           if (attempts.length <= failures) throw new Error("offline")
@@ -75,8 +84,39 @@ function setup(failures = 0) {
   })
   const emit = (type: string, sessionID: string, data = {}) =>
     dispatch({ type, data: { sessionID, ...data } } as OpenCodeEvent)
-  return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
+  return { updates, prompts, attempts, children, hidden, nested, grandchildren, active, parents, reads, directories, answers, project, prs, other, refreshed, freed, emit, [Symbol.dispose]: () => updates.dispose() }
 }
+
+test("a descendant stopping without waking the worker releases its result once", async () => {
+  using t = setup()
+  t.parents.set("ses_quiet", "ses_api")
+  t.active.add("ses_quiet")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(400)
+  expect(t.prompts).toEqual([])
+  t.active.clear()
+  await advance(100)
+  await advance(600)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.prompts[0].text).toContain("Done** ses_api")
+  expect(t.refreshed).toEqual(["app:api"])
+})
+
+test("unrelated active sessions cost one directory listing and no lookups outside the worker", async () => {
+  using t = setup()
+  for (let i = 0; i < 100; i++) t.active.add(`ses_other_${i}`)
+  t.parents.set("ses_other_0", "ses_other_tab")
+  t.updates.delegated("ses_api")
+  t.emit("session.execution.succeeded", "ses_api")
+  await advance(10)
+  await advance(300)
+  expect(t.prompts).toHaveLength(1)
+  expect(t.reads.filter((id) => id !== "ses_api")).toHaveLength(0)
+  expect(t.reads.length).toBeLessThanOrEqual(1)
+  expect(t.directories).toEqual(["/work/ses_api"])
+})
 
 for (const stage of ["grandchild job", "resumed child", "resumed grandchild"]) {
   test(`reports only the final worker answer with a ${stage}`, async () => {
@@ -98,6 +138,9 @@ for (const stage of ["grandchild job", "resumed child", "resumed grandchild"]) {
     t.active.delete("ses_native")
     t.active.delete("ses_grandchild")
     t.emit("session.execution.started", "ses_api")
+    await advance(100)
+    await advance(300)
+    expect(t.prompts).toEqual([])
     t.answers.set("ses_api", "Verified nested outcome")
     t.emit("session.execution.succeeded", "ses_api")
     await advance(10)
