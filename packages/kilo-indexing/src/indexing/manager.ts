@@ -466,8 +466,7 @@ export class CodeIndexManager {
     this._disposed = true
     this.clearRetryTimer()
     try {
-      await this._retryTask
-      await this._baselineRefresh
+      await Promise.allSettled([this._retryTask, this._baselineRefresh])
       await this._orchestrator?.shutdown()
       await this._baselineStore?.close?.()
       this._orchestrator = undefined

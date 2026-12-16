@@ -6,6 +6,38 @@ import path from "node:path"
 import { CodeIndexManager } from "../../../src/indexing/manager"
 import { CacheManager } from "../../../src/indexing/cache-manager"
 
+test.each(["_baselineRefresh", "_retryTask"] as const)("clears workspace data after %s rejects", async (field) => {
+  const root = await mkdtemp(path.join(tmpdir(), "kilo-index-clear-"))
+  const manager = new CodeIndexManager(root, root)
+  try {
+    const hash = createHash("sha256").update(root).digest("hex").slice(0, 16)
+    const file = path.join(root, "lancedb", `${path.basename(root)}-${hash}`, "vector.lance", "corrupt")
+    await Bun.write(file, "corrupt database")
+    const cache = new CacheManager(root, root)
+    cache.updateHash("old.ts", "stale")
+    await cache.flush()
+    const task = Promise.withResolvers<void>()
+    const data = manager as unknown as { _baselineRefresh?: Promise<void>; _retryTask?: Promise<void> }
+    data[field] = task.promise
+
+    const clear = manager.clearIndexData({
+      enabled: false,
+      embedderProvider: "openai",
+      vectorStoreProvider: "lancedb",
+    })
+    task.reject(new Error("Background indexing failed"))
+    await clear
+
+    expect(await Bun.file(file).exists()).toBe(false)
+    await cache.initialize()
+    expect(cache.getAllHashes()).toEqual({})
+    expect(manager.getCurrentStatus().systemStatus).toBe("Standby")
+  } finally {
+    await manager.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 for (const custom of [false, true]) {
   test(`clears corrupt workspace data without initialization (${custom ? "custom" : "default"} storage)`, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "kilo-index-clear-"))

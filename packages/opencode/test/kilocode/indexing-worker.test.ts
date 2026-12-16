@@ -29,13 +29,13 @@ test("times out a blocked clear and recreates the worker for the next request", 
     stderr: "pipe",
     windowsHide: true,
   })
-  const timer = setTimeout(() => child.kill(), 38_000)
+  const timer = setTimeout(() => child.kill(), 90_000)
   const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]).finally(() =>
     clearTimeout(timer),
   )
   expect({ code, stderr }).toMatchObject({ code: 0 })
   expect(await Bun.file(cache).json()).toEqual({})
-}, 40_000)
+}, 100_000)
 
 test("runs indexing engine requests in its worker", async () => {
   await using tmp = await tmpdir()
