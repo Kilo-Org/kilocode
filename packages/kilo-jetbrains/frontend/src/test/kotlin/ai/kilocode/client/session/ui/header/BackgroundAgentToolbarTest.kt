@@ -294,7 +294,7 @@ class BackgroundAgentToolbarTest : BasePlatformTestCase() {
         assertEquals(listInsets.left, listInsets.right)
         assertEquals(0, headerInsets.left)
         assertEquals(0, headerInsets.right)
-        assertEquals(listInsets.left, statusInsets.left)
+        assertEquals(listInsets.left + JBUI.CurrentTheme.Popup.Selection.innerInsets().left, statusInsets.left)
         assertEquals(popupBackground, active.background)
         assertEquals(popupBackground, active.viewport().background)
         assertEquals(popupBackground, active.viewport().view.background)

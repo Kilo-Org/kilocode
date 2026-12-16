@@ -71,8 +71,9 @@ open class Stack(
     private val mgr: Layout
         get() = getLayout() as Layout
 
-    internal fun fit(): Stack {
+    internal fun fit(shrink: Component? = null): Stack {
         mgr.fit = true
+        mgr.shrink = shrink
         revalidate()
         return this
     }
@@ -83,6 +84,7 @@ open class Stack(
     ) : LayoutManager2 {
 
         var fit = false
+        var shrink: Component? = null
 
         private val entries = mutableListOf<Entry>()
 
@@ -104,6 +106,7 @@ open class Stack(
         }
 
         override fun removeLayoutComponent(comp: Component) {
+            if (comp === shrink) shrink = null
             entries.removeAll { it is Entry.Child && it.comp == comp }
         }
 
@@ -165,13 +168,17 @@ open class Stack(
 
         private fun fit(parent: Container, left: Int, top: Int, w: Int, h: Int) {
             val items = children(parent, h)
+            val excess = if (shrink == null) 0 else items.sumOf { it.width.toLong() + it.gap } - w
             var x = left
             var rest = w
             items.forEach { item ->
                 val gap = minOf(item.gap, rest)
                 x += gap
                 rest -= gap
-                val width = minOf(item.width, rest)
+                val preferred = if (item.comp === shrink && excess > 0) {
+                    maxOf(item.width - excess, item.comp.minimumSize.width.toLong()).toInt()
+                } else item.width
+                val width = minOf(preferred, rest)
                 item.comp.setBounds(x, top, width, h)
                 x += width
                 rest -= width
@@ -260,7 +267,8 @@ open class Stack(
     companion object {
         fun vertical(gap: Int = 0) = Stack(StackAxis.VERTICAL, gap)
         fun horizontal(gap: Int = 0) = Stack(StackAxis.HORIZONTAL, gap)
-        fun fitHorizontal(gap: Int = 0) = Stack(StackAxis.HORIZONTAL, gap).fit()
+        /** Let [shrink] yield space down to its minimum before fitting the row from the left. */
+        fun fitHorizontal(gap: Int = 0, shrink: Component? = null) = Stack(StackAxis.HORIZONTAL, gap).fit(shrink)
         fun verticalFiller(size: Int): Component = filler(StackAxis.VERTICAL, size)
         fun horizontalFiller(size: Int): Component = filler(StackAxis.HORIZONTAL, size)
     }

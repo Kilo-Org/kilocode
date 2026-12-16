@@ -9,7 +9,6 @@ import ai.kilocode.client.session.ui.style.SessionEditorStyleTarget
 import ai.kilocode.client.session.ui.style.SessionUiStyle
 import ai.kilocode.client.session.views.SessionViewIcons
 import ai.kilocode.client.ui.HoverArea
-import ai.kilocode.client.ui.PlainLabel
 import ai.kilocode.client.ui.UiStyle
 import ai.kilocode.client.ui.active.ActiveCell
 import ai.kilocode.client.ui.active.ActiveConfig
@@ -80,8 +79,10 @@ internal class BackgroundAgentToolbar(
     private var popup: JBPopup? = null
     private var live: PopupContent? = null
 
-    /** Called when the toolbar hides or shows, so a dock can refresh its own row visibility. */
-    var onVisibilityChange: (() -> Unit)? = null
+    val active: Boolean get() = agents.any { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
+
+    /** The last job can finish without the trigger disappearing. */
+    var onDockChange: (() -> Unit)? = null
 
     init {
         isOpaque = false
@@ -116,15 +117,16 @@ internal class BackgroundAgentToolbar(
     @RequiresEdt
     fun update(agents: List<BackgroundAgent>) {
         if (agents == this.agents) return
+        val previous = active
         this.agents = agents
         val ids = agents.map { it.job }.toSet()
         icons.keys.retainAll(ids)
         trigger.update(agents)
         val visible = agents.isNotEmpty()
         if (!visible && popup != null) closePopup()
-        if (isVisible != visible) {
+        if (isVisible != visible || previous != active) {
             isVisible = visible
-            onVisibilityChange?.invoke()
+            onDockChange?.invoke()
         }
         val summary = summary(agents)
         area.tooltip(summary, summary)
@@ -136,8 +138,7 @@ internal class BackgroundAgentToolbar(
     override fun applyStyle(style: SessionEditorStyle) {
         this.style = style
         trigger.applyStyle(style)
-        live?.status?.font = style.regularFont
-        live?.status?.foreground = style.editorForeground
+        live?.status?.applyStyle(style)
     }
 
     @RequiresEdt
@@ -206,13 +207,10 @@ internal class BackgroundAgentToolbar(
             onOpen = { item, _ -> open(item.key) },
         ).apply {
             setListCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))
-            background = popupBackground
-            viewport().background = popupBackground
-            viewport().view.background = popupBackground
-            (preferredFocus() as? JBList<*>)?.background = popupBackground
             update(items())
             (preferredFocus() as? JBList<*>)?.let(ListUtil::installAutoSelectOnMouseMove)
         }
+        PopupChrome.style(list)
 
         val open = IconAction(
             KiloBundle.message("session.header.agents.openAll"),
@@ -232,14 +230,7 @@ internal class BackgroundAgentToolbar(
         val clearBar = toolbar(listOf(clear))
         val openBar = toolbar(listOf(open))
 
-        val inner = JBUI.CurrentTheme.Popup.Selection.innerInsets()
-        val horizontal = JBUI.CurrentTheme.Popup.Selection.LEFT_RIGHT_INSET.get()
-        val vertical = inner.top
-        list.border = JBUI.Borders.empty(0, horizontal, 0, horizontal)
-        val status = PlainLabel(headerStatus()).apply {
-            border = JBUI.Borders.emptyLeft(horizontal)
-            font = style.regularFont
-            foreground = style.editorForeground
+        val status = PopupChrome.Label(headerStatus(), style).apply {
             isVisible = !canStopAll()
         }
         stopBar.component.isVisible = canStopAll()
@@ -255,12 +246,7 @@ internal class BackgroundAgentToolbar(
             add(info, BorderLayout.WEST)
             add(stopBar.component, BorderLayout.CENTER)
         }
-        val head = JPanel(BorderLayout()).apply {
-            background = popupBackground
-            border = JBUI.Borders.empty(vertical, 0, vertical, 0)
-            add(left, BorderLayout.WEST)
-            add(openBar.component, BorderLayout.EAST)
-        }
+        val head = PopupChrome.header(left, openBar.component)
 
         val width = JBUI.scale(POPUP_WIDTH)
         val height = list.preferredHeight(width).coerceAtMost(JBUI.scale(MAX_POPUP_HEIGHT))
@@ -349,8 +335,7 @@ internal class BackgroundAgentToolbar(
 
     private fun canStopAll() = !readonly && running() >= 2
 
-    private fun canClear() = !readonly && agents.isNotEmpty() &&
-        agents.all { it.status != BackgroundAgentStatus.RUNNING && !it.waiting }
+    private fun canClear() = !readonly && agents.isNotEmpty() && !active
 
     private fun headerStatus(): String {
         val running = running()
@@ -465,7 +450,7 @@ internal class BackgroundAgentToolbar(
     private data class PopupContent(
         val component: JComponent,
         val list: ActiveList,
-        val status: PlainLabel,
+        val status: PopupChrome.Label,
         val info: JComponent,
         val stopBar: ActionToolbar,
         val clearBar: ActionToolbar,

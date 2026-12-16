@@ -7,10 +7,12 @@ import ai.kilocode.client.session.background.BackgroundAgentStatus
 import ai.kilocode.client.plugin.KiloBundle
 import ai.kilocode.client.ui.ChangesPanel
 import ai.kilocode.client.ui.FilledBadgeIcon
+import ai.kilocode.client.ui.PlainLabel
 import ai.kilocode.client.util.edtWait
 import ai.kilocode.rpc.dto.BranchStatusDto
 import ai.kilocode.rpc.dto.DiffFileDto
 import ai.kilocode.rpc.dto.GhAvailability
+import ai.kilocode.rpc.dto.TodoDto
 import ai.kilocode.rpc.dto.GhState
 import ai.kilocode.rpc.dto.WorktreePrDto
 import com.intellij.openapi.actionSystem.AnAction
@@ -135,6 +137,93 @@ class BranchDockTest : BasePlatformTestCase() {
         edt { dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.GIT_MISSING)) }
 
         assertFalse(edt { dock.isVisible })
+    }
+
+    fun `test worktree actions stay hidden across parent idle transitions until the last agent finishes`() {
+        val agents = edt { agentToolbar() }
+        val dock = edt { BranchDock(openDiff = {}, onMove = {}, onNewWorktree = {}, agents = agents) }
+        val first = BackgroundAgent("job1", "child1", "Research", BackgroundAgentStatus.COMPLETED)
+        val last = BackgroundAgent("job2", "child2", "Summarize", BackgroundAgentStatus.RUNNING)
+        fun check(visible: Boolean) {
+            assertTrue(edt { dock.isVisible && agents.isVisible })
+            assertEquals(visible, update(ChatNewWorktreeAction(), dock).isVisible)
+            assertEquals(visible, update(ChatMoveToWorktreeAction(), dock).isVisible)
+        }
+
+        edt {
+            dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.OK))
+            dock.setHasMessages(true)
+            dock.setBusy(true)
+            agents.update(listOf(first, last))
+        }
+        check(false)
+        edt { dock.setBusy(false) }
+        check(false)
+        edt { agents.update(listOf(first, last.copy(status = BackgroundAgentStatus.COMPLETED))) }
+        check(true)
+        edt { agents.update(listOf(first, last)) }
+        check(false)
+        edt { agents.update(listOf(first)) }
+        check(true)
+    }
+
+    fun `test action row centers agents todos then worktree actions`() {
+        val agents = edt { agentToolbar() }
+        val todos = edt { todoToolbar() }
+        val dock = edt { BranchDock(openDiff = {}, onMove = {}, agents = agents, todos = todos) }
+        edt {
+            agents.update(listOf(BackgroundAgent("job1", "ses_child1", "Explore", BackgroundAgentStatus.COMPLETED)))
+            dock.setBranch(BranchStatusDto(branch = "feature-x", worktree = false, availability = GhAvailability.OK))
+            dock.setHasMessages(true)
+            dock.setSize(600, 80)
+            layout(dock)
+        }
+
+        assertTrue(edt { dock.isVisible })
+        assertSame(todos, edt { dock.todoToolbar() })
+        val agentX = edt { SwingUtilities.convertPoint(agents, 0, 0, dock).x }
+        val todoX = edt { SwingUtilities.convertPoint(todos, 0, 0, dock).x }
+        assertTrue("todo control should trail the agent control", todoX > agentX)
+        val stack = edt { agents.parent }
+        assertSame(stack, edt { todos.parent })
+        assertEquals(0, edt { stack.getComponentZOrder(agents) })
+        assertEquals(1, edt { stack.getComponentZOrder(todos) })
+        assertEquals(3, edt { stack.components.size })
+        assertTrue(edt { stack.getComponent(2).isVisible })
+        val left = edt { SwingUtilities.convertPoint(stack, 0, 0, dock).x }
+        assertTrue(kotlin.math.abs(left + stack.width / 2 - dock.width / 2) <= 1)
+    }
+
+    fun `test long todo expands with dock and yields space to worktree controls`() {
+        edt {
+            val agents = agentToolbar()
+            val todos = todoToolbar()
+            val title = "Research and summarize the company history and product releases ".repeat(5)
+            todos.update(listOf(TodoDto(title, "in_progress", "high")))
+            val dock = BranchDock(openDiff = {}, onMove = {}, onNewWorktree = {}, agents = agents, todos = todos)
+            dock.setBranch(BranchStatusDto(branch = "main", worktree = false, availability = GhAvailability.OK))
+            dock.setHasMessages(true)
+            val label = components(todos).filterIsInstance<PlainLabel>().single { it.text == title }
+
+            dock.setSize(440, 80)
+            layout(dock)
+            val narrow = label.width
+            dock.setSize(700, 80)
+            layout(dock)
+            assertEquals(narrow + 260, label.width)
+            assertEquals(dock.width, todos.x + todos.width)
+
+            agents.update(listOf(BackgroundAgent("job1", "ses_child1", "Explore", BackgroundAgentStatus.COMPLETED)))
+            dock.setChanges(listOf(DiffFileDto("test.kt", 2, 1)))
+            layout(dock)
+            val actions = todos.parent.getComponent(2)
+            assertTrue(actions.isVisible)
+            assertTrue(actions.width > 0)
+            assertEquals(actions.preferredSize.width, actions.width)
+            assertEquals(dock.width, actions.x + actions.width)
+            assertTrue(todos.x + todos.width <= actions.x)
+            assertEquals(label.parent.width, label.x + label.width)
+        }
     }
 
     // ---- active session ----
@@ -422,6 +511,15 @@ class BranchDockTest : BasePlatformTestCase() {
                 ),
             )
         }
+
+    private fun todoToolbar(): TodoToolbar = TodoToolbar().apply {
+        update(
+            listOf(
+                TodoDto("Assign agent to task", "in_progress", "high"),
+                TodoDto("Verify output", "pending", "medium"),
+            ),
+        )
+    }
 
     private fun dock(): BranchDock = edt { BranchDock(openDiff = {}, onMove = {}) }
 
