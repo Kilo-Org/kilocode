@@ -1,5 +1,6 @@
 import "@kilocode/kilo-ui/styles"
 import { OpenCode, type SessionMessageInfo } from "@opencode/client"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { onMount } from "solid-js"
 import { render } from "solid-js/web"
 import { AgentManagerBoardHost, BoardPanel } from "../../webview-ui/agent-manager/BoardPanel"
@@ -15,6 +16,8 @@ import "../../webview-ui/src/styles/chat.css"
 import "../../webview-ui/agent-manager/agent-manager.css"
 
 const parent = "ses_parent"
+const worker = "ses_worker"
+const session = location.search === "?worker" ? worker : parent
 const directory = "/fixture"
 const board = {
   ownerSessionID: parent,
@@ -23,13 +26,37 @@ const board = {
   messages: Array.from({ length: 12 }, (_, index) => ({
     id: `post_${index}`,
     timestamp: index + 1,
-    from: "main",
-    to: "ALL",
+    from: index === 11 ? worker : "main",
+    to: index === 11 ? "main" : "ALL",
     type: "INFO",
     body: index === 0 ? "Board post from main" : `Board update ${index + 1}`,
   })),
 }
 const messages: SessionMessageInfo[] = [
+  {
+    id: "msg_independent",
+    type: "synthetic",
+    time: { created: 3 },
+    text: "Agent Manager request",
+    description: "Independent request",
+    metadata: { source: "agent-manager", sourceSessionID: "ses_other", targetSessionID: session },
+  },
+  {
+    id: "msg_epic",
+    type: "synthetic",
+    time: { created: 2 },
+    text: "Agent Manager update",
+    metadata: {
+      source: "agent-manager",
+      "kilo.epicMessages":
+        session === parent
+          ? [{ from: worker, to: parent, body: "PR ready", event: true }]
+          : [
+              { from: parent, to: worker, body: "Review PR", event: false },
+              { from: "ses_peer", to: worker, body: "Peer update", event: false },
+            ],
+    },
+  },
   {
     id: "msg_assistant",
     type: "assistant",
@@ -49,12 +76,19 @@ const messages: SessionMessageInfo[] = [
           content: [{ type: "text", text: JSON.stringify(board) }],
         },
       },
+      {
+        type: "tool",
+        id: "call_post",
+        name: "board_post",
+        time: { created: 1 },
+        state: { status: "running", input: { to: session === worker ? parent : "ALL" }, metadata: {} },
+      },
     ],
   },
   { id: "msg_user", type: "user", text: "Open the board", time: { created: 0 } },
 ]
 
-const calls = { gets: 0 }
+const calls = { gets: 0, opened: [] as string[] }
 Object.assign(window, { boardCalls: calls })
 
 function Fixture() {
@@ -63,7 +97,7 @@ function Fixture() {
     baseUrl: location.origin,
     fetch: async (input) => {
       const path = new URL(input instanceof Request ? input.url : input).pathname
-      if (path === `/api/session/${parent}/message`) return Response.json({ data: messages, cursor: {} })
+      if (path === `/api/session/${session}/message`) return Response.json({ data: messages, cursor: {} })
       if (path === "/api/rpc/kilocode.board/status") return Response.json({ output: { enabled: true } })
       if (path === "/api/rpc/kilocode.board/get") {
         calls.gets += 1
@@ -91,7 +125,7 @@ function Fixture() {
     onCommand: () => {},
     open: () => {},
   })
-  const panels = createSidePanel({ project: () => "fixture", selection: () => "wt", current: () => parent })
+  const panels = createSidePanel({ project: () => "fixture", selection: () => "wt", current: () => session })
   const sidePanel = panels.panel
   const openPanel = (panel: SidePanel) => panels.open(panel)
   onMount(() => {
@@ -99,18 +133,19 @@ function Fixture() {
       id: "event_parent",
       type: "session.execution.started",
       created: 1,
-      durable: { aggregateID: parent, seq: 1, version: 1 },
-      data: { sessionID: parent },
+      durable: { aggregateID: session, seq: 1, version: 1 },
+      data: { sessionID: session },
     })
     scope.data.session.remember({
-      id: parent,
+      id: session,
+      metadata: session === worker ? { [KiloAgentManagerRpc.SWARM_METADATA_KEY]: parent } : {},
       projectID: "fixture",
       location: { directory },
       cost: 0,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       time: { created: 0, updated: 1 },
     })
-    void scope.data.session.message.sync(parent)
+    void scope.data.session.message.sync(session)
     event.emit({ id: "event_config", type: "config.updated", created: 1, data: {} })
   })
 
@@ -126,7 +161,12 @@ function Fixture() {
                     class="am-chat-wrapper am-chat-slot am-chat-slot-active"
                     style={{ display: "flex", "flex-direction": "column", flex: 1, "min-height": 0 }}
                   >
-                    <SessionView session={parent} onSession={() => {}} actions={{}} onShowHistory={() => {}} />
+                    <SessionView
+                      session={session}
+                      onSession={() => {}}
+                      actions={{ openSession: (id) => calls.opened.push(id) }}
+                      onShowHistory={() => {}}
+                    />
                   </div>
                 </div>
               </div>

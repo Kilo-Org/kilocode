@@ -25,7 +25,6 @@ import {
   type JSX,
 } from "solid-js"
 import { KiloBoardRpc } from "@opencode/schema/kilocode/board"
-import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { Button } from "@kilocode/kilo-ui/button"
 import { BoardMessage } from "@kilocode/kilo-ui/board-message"
 import { createAutoScroll } from "@kilocode/kilo-ui/hooks"
@@ -39,7 +38,7 @@ import { useDialog } from "@kilocode/kilo-ui/context/dialog"
 import { useLanguage } from "../../context/language"
 import { useV2 } from "../../v2/client"
 import { useViewActive } from "../../v2/view-active"
-import { mergeBoard, usesBoard, type SwarmBoard } from "./swarm-board"
+import { mergeBoard, swarmParent, usesBoard, type SwarmBoard } from "./swarm-board"
 import { useSwarmBoardHost, type SwarmBoardState } from "./swarm-board-host"
 import { linkedAgents } from "./linked-agents"
 
@@ -90,7 +89,7 @@ export function useSwarmBoard(input: {
   const present = () => !!board()?.messages.length
   const scope = createMemo(() => input.session() ?? "")
   const info = createMemo(() => v2.data.session.get(scope()))
-  const matches = (id: string) => id === scope() || id === info()?.metadata?.[KiloAgentManagerRpc.SWARM_METADATA_KEY]
+  const matches = (id: string) => id === scope() || id === swarmParent(info())
   const owner = () => board()?.ownerSessionID ?? scope()
   const canReset = () => owner() === scope()
   const epic = createMemo(() => !canReset() || input.hasWorkers())
@@ -101,6 +100,7 @@ export function useSwarmBoard(input: {
     const linked = linkedAgents()
     return rows.map((row) => ({
       ...row,
+      parentID: owner(),
       from: !canReset() && row.from === "main" ? owner() : row.from,
       to: !canReset() && row.to === "main" ? owner() : row.to,
       fromLabel: linked?.name(row.from) || row.fromLabel,
