@@ -1216,6 +1216,7 @@ export function managedAccount(
     selectedOrganization,
     windowSelection,
     windowScoped: () => scope.window,
+    windowPending: () => scope.window && preference === undefined && startupDefault === undefined,
     windowOrganization: () => preference?.org,
     windowScope: () => (preference === undefined ? "inherited" : preference.org === null ? "personal" : `org:${preference.org}`),
     identity,

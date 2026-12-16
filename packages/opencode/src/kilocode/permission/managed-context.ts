@@ -227,11 +227,13 @@ function readManagedPolicy(version: string) {
 async function managedSelection(override?: string): Promise<Selection> {
   const window = serveAccount.windowOrganization()
   let org = override ?? window ?? undefined
-  // A failed optional account lookup must not block local work, but an unverified selection must.
+  let hasAccount = false
+  // A failed optional account lookup must not block local work, but an unverified selection (including a fresh
+  // window whose SQLite default could not be read yet) must fail closed instead of admitting as local.
   const unresolved = (reason: Reason, denial?: WorkDenied): Unavailable => ({
     ...unavailable(org ?? "unknown", reason),
     ...(denial && { denial }),
-    ...(org === undefined && window === undefined && { local: true }),
+    ...(org === undefined && window === undefined && !(hasAccount && serveAccount.windowPending()) && { local: true }),
   })
   try {
     const noSelection = () => (org !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const))
@@ -240,6 +242,7 @@ async function managedSelection(override?: string): Promise<Selection> {
       cachedPersonal = undefined
       return noSelection()
     }
+    hasAccount = true
     const key = policyReadKey(version)
     if (!override && cachedPersonal?.key === key && performance.now() < cachedPersonal.expiresAt) {
       return attributed(
