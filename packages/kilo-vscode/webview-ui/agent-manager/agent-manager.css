@@ -2416,6 +2416,12 @@ body.am-project-dragging-active * {
   z-index: 2;
 }
 
+/* Cached chats still intersect the viewport. Pause the working loops without
+   freezing the short transitions that swap status labels behind the active tab. */
+.am-chat-wrapper-hidden .working-indicator :is([data-component="spinner"], [data-component="text-shimmer"]) * {
+  animation-play-state: paused !important;
+}
+
 .am-readonly-banner {
   display: flex;
   align-items: center;

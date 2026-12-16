@@ -1,7 +1,35 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import { executable } from "../fixtures/chromium"
-import { withWebview } from "./fixture"
+import { mountInline, withWebview } from "./fixture"
+
+test.skipIf(!executable)(
+  "a cached Swarm chat stops animating its working indicator until selected again",
+  () =>
+    withWebview("swarm-board-panel", 1000, async (page, files) => {
+      await mountInline(page, files)
+      await page.addStyleTag({ content: "html, body { height: 100%; margin: 0 }" })
+      const indicator = page.locator(".session-dock-state[data-active] .working-indicator")
+      await indicator.waitFor({ state: "visible", timeout: 5000 })
+      const running = () =>
+        indicator.evaluate((element) =>
+          element.getAnimations({ subtree: true }).filter((a) =>
+            a.effect?.getTiming().iterations === Infinity && a.playState === "running",
+          ).length,
+        )
+      const select = (active: boolean) =>
+        page.locator(".am-chat-slot").evaluate((slot, selected) => {
+          slot.classList.toggle("am-chat-slot-active", selected)
+          slot.classList.toggle("am-chat-wrapper-hidden", !selected)
+        }, active)
+      expect(await running()).toBeGreaterThan(0)
+      await select(false)
+      expect(await running()).toBe(0)
+      await select(true)
+      expect(await running()).toBeGreaterThan(0)
+    }),
+  40_000,
+)
 
 test.skipIf(!executable)(
   "opens the Swarm board in the Agent Manager inspector panel when hosted",

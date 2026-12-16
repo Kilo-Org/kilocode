@@ -114,6 +114,14 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
       })
     expect(await list("mixed")).toEqual({ lines: 8, bounded: true, scrolls: false, folded: null })
     expect(await list("crowded")).toEqual({ lines: 5, bounded: true, scrolls: false, folded: "25 merged" })
+
+    // A check update on a live PR must not tear down the focused merged group.
+    const merged = page.locator('[data-scenario="workers"] .am-coord-merged-count button')
+    await merged.focus()
+    await page.evaluate(() => document.dispatchEvent(new Event("checks")))
+    await settle(page)
+    expect(await card(page, "workers")).toMatchObject({ cells: ["failing", "open", "open", "open", "none"], merged: "5" })
+    expect(await merged.evaluate((button) => button === document.activeElement)).toBe(true)
   } finally {
     await browser.close()
   }
