@@ -225,8 +225,7 @@ async function managedSelection(override?: string): Promise<Selection> {
     ...(org === undefined && window === undefined && { local: true }),
   })
   try {
-    const noSelection = () =>
-      org !== undefined || window !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const)
+    const noSelection = () => (org !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const))
     const version = localAccountVersion()
     if (!version) {
       cachedPersonal = undefined

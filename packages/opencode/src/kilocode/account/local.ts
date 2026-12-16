@@ -131,8 +131,20 @@ async function loginPolicy(oauth: AccountClient, grant: Grant, signal: AbortSign
   if (!org || !state.organizations.some((item) => item.id === org)) return
   const policy = await oauth.silentPolicy(org, grant, signal)
   if (!policy) return
-  await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
+  const required = state.lockedOrganizationId === org || !state.hasPersonalAccount
+  try {
+    await verifyOrganizationSelection(org, signal)(oauth, grant, policy)
+  } catch (error) {
+    if (!required || !policyRefusal(error)) throw error
+    return policy
+  }
   return policy
+}
+
+function policyRefusal(error: unknown) {
+  if (error instanceof AccountContextError)
+    return ["policy_unavailable", "policy_update_required", "policy_invalid"].includes(error.reason)
+  return error instanceof AccountError && error.reason === "unavailable"
 }
 
 async function withPolicyStore<T>(run: LocalAccount, use: (store: AccountStore) => Promise<T>) {
@@ -209,6 +221,11 @@ export function verifyOrganizationSelection(
         policies.get({ origin, token, account: grant.sub, organization: policy.org, os: policyOs }),
         signal,
       )
+      if (result.status === "unavailable" && result.reason === "unsupported-version")
+        throw new AccountContextError({
+          reason: "policy_update_required",
+          message: "Update Kilo to use this organization's permission policy.",
+        })
       if (
         Date.now() >= expiresAt ||
         result.status !== "ok" ||

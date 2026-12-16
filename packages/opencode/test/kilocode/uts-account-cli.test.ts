@@ -385,6 +385,43 @@ if (process.platform !== "win32") {
   )
 
   cliIt.live(
+    "allows local shell admission with an explicit personal organization preference and no account",
+    ({ home, opencode }) =>
+      Effect.gen(function* () {
+        const env = { ...environment(home), KILO_ORG_ID: "", KILO_ORGANIZATION_SCOPE: "", KILO_ORGANIZATION_ID: "" }
+        for (const scenario of [
+          { name: "personal", opts: { KILO_ORGANIZATION_ID: "personal" } },
+          { name: "personal-window", opts: { KILO_ORGANIZATION_ID: "personal", KILO_ORGANIZATION_SCOPE: "window" } },
+        ]) {
+          const server = yield* opencode.serve({ hostname: "127.0.0.1", env: { ...env, ...scenario.opts } })
+          const req = (path: string, body?: object) =>
+            Effect.promise(async () => {
+              const res = await fetch(server.url + path, {
+                headers: { "x-kilo-directory": home, "content-type": "application/json" },
+                ...(body && { method: "POST", body: JSON.stringify(body) }),
+                signal: AbortSignal.timeout(15_000),
+              })
+              return { status: res.status, body: await res.json() }
+            })
+          expect(yield* req("/permission/policy")).toMatchObject({ status: 200, body: { status: "personal" } })
+          const session = yield* req("/session", {})
+          expect(session.status).toBe(200)
+          const id: unknown = session.body.id
+          if (typeof id !== "string") throw new Error("Missing session ID")
+          const name = `${scenario.name}-probe`
+          const result = yield* req(`/session/${id}/shell`, {
+            agent: "code",
+            command: `touch ./${name}`,
+            model: { providerID: "test", modelID: "test-model" },
+          })
+          expect(result.status).toBe(200)
+          expect(existsSync(join(home, name))).toBe(true)
+        }
+      }),
+    90_000,
+  )
+
+  cliIt.live(
     "serves scoped v2 policy and refuses unenforceable session work before shell dispatch",
     ({ home, opencode }) =>
       Effect.gen(function* () {

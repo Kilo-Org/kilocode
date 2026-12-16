@@ -549,16 +549,17 @@ test.each([false, true])("owner capture waits for another account instance on a 
   }
 })
 
-test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "invalid-policy"])(
+test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "invalid-policy", "locked-invalid-policy", "no-personal-invalid-policy"])(
   "fresh enrollment applies only a silently verified organization: %s",
   async (scenario) => {
     const { account, issuer, issued, storeState } = fixture()
     const first = randomUUID()
     const second = randomUUID()
     const organizations = [first, second].map((id) => ({ id, name: id, role: "member", managed: true }))
-    const hasPersonalAccount = scenario !== "no-personal"
-    const selectedOrganizationId = ["stale", "no-personal"].includes(scenario) ? "missing" : second
+    const hasPersonalAccount = !["no-personal", "no-personal-invalid-policy"].includes(scenario)
+    const selectedOrganizationId = ["stale", "no-personal", "no-personal-invalid-policy"].includes(scenario) ? "missing" : second
     const expiresAt = Date.now() + 60_000
+    const invalidPolicy = scenario.includes("invalid-policy")
     issuer.organizations = async () => ({
       expiresAt,
       account: sub,
@@ -567,7 +568,7 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
         status: "available",
         organizations,
         hasPersonalAccount,
-        ...(["locked", "blocked"].includes(scenario)
+        ...(["locked", "blocked", "locked-invalid-policy"].includes(scenario)
           ? {
               lockedOrganizationId: first,
               lockedOrganization: { name: first, status: scenario === "blocked" ? "access_blocked" as const : "available" as const },
@@ -587,7 +588,7 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
       fetch(req) {
         const org = new URL(req.url).pathname.split("/")[3]
         return Response.json(
-          { schema_version: scenario === "invalid-policy" ? 1 : 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: scenario !== "invalid-policy", policy: {} },
+          { schema_version: invalidPolicy ? 1 : 2, organization_id: org, revision: 1, max_age_seconds: 60, managed: !invalidPolicy, policy: {} },
           { headers: { etag: '"login"' } },
         )
       },
@@ -596,8 +597,8 @@ test.each(["selected", "no-personal", "stale", "consent", "locked", "blocked", "
     const challenge = await account.start("device")
     issued.resolve(grant)
     await account.complete(challenge.attemptID)
-    const target = ["locked", "no-personal"].includes(scenario) ? first : second
-    const expected = ["selected", "locked", "no-personal"].includes(scenario) ? target : undefined
+    const target = ["locked", "no-personal", "locked-invalid-policy", "no-personal-invalid-policy"].includes(scenario) ? first : second
+    const expected = ["selected", "locked", "no-personal", "locked-invalid-policy", "no-personal-invalid-policy"].includes(scenario) ? target : undefined
     expect(mints).toEqual(["stale", "blocked"].includes(scenario) ? [] : [target])
     expect(interactive).not.toHaveBeenCalled()
     expect(storeState.record?.phase === "active" && storeState.record.policy?.org).toBe(expected)
