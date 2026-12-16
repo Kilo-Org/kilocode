@@ -18,9 +18,10 @@ export type CatalogModelStatus = Core.CatalogModelStatus
 
 export type Member =
   | { status: "personal" }
-  | { status: "unavailable"; message?: string }
+  | { status: "unavailable"; message?: string; failure?: UtsGateway.CatalogFailure }
   | { status: "member"; scope: string; stamp: string; models: Provider["models"] }
   | UtsGateway.ManagedCatalog
+  | UtsGateway.AnonymousCatalog
 
 export interface Interface extends Core.Interface {
   readonly get: (scoped?: Member) => ReturnType<Core.Interface["get"]>
@@ -45,7 +46,17 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
           (cfg.enabled_providers && !cfg.enabled_providers.includes("kilo"))
         )
           return { status: "unavailable" }
-        return (yield* Effect.promise(() => UtsGateway.readCatalog())) ?? { status: "unavailable" }
+        const raw = cfg.provider?.kilo
+        const scope = raw
+          ? {
+              api: raw.api,
+              options: raw.options,
+              models:
+                raw.models &&
+                Object.fromEntries(Object.entries(raw.models).map(([id, item]) => [id, item ?? undefined])),
+            }
+          : undefined
+        return (yield* Effect.promise(() => UtsGateway.readCatalog(scope))) ?? { status: "unavailable" }
       })
 
       const get = Effect.fn("ModelsDev.get")(function* (known?: Member) {
@@ -81,7 +92,7 @@ export const layer: Layer.Layer<Service, never, Core.Service | Config.Service | 
         }
 
         const scoped = known ?? (yield* member())
-        if (scoped.status === "managed")
+        if (scoped.status === "managed" || scoped.status === "anonymous")
           providers.kilo = {
             id: "kilo",
             name: "Kilo Gateway",

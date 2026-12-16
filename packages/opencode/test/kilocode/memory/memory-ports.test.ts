@@ -15,7 +15,7 @@ import { MemoryModel, MemorySession } from "../../../src/kilocode/memory/ports"
 import { MemoryTurn } from "../../../src/kilocode/memory/turn"
 import { installMemoryRuntime } from "../../../src/kilocode/memory/runtime"
 import { AccountContextError } from "../../../src/kilocode/permission/account-context-wire"
-import { Current, type WorkPin } from "../../../src/kilocode/permission/managed-context"
+import { Current, type SessionPin } from "../../../src/kilocode/permission/managed-context"
 import { InstanceRef } from "../../../src/effect/instance-ref"
 import { KiloMemory } from "@kilocode/kilo-memory/effect"
 import { MemoryPaths } from "@kilocode/kilo-memory/effect/paths"
@@ -589,7 +589,7 @@ describe("memory turn", () => {
       }),
     ]
     const seen: string[] = []
-    const bindings: (WorkPin | null | undefined)[] = []
+    const bindings: (SessionPin | null | undefined)[] = []
     let attempts = 0
     let reads = 0
     const prior = Global.Path.data

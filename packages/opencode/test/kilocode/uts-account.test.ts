@@ -17,6 +17,7 @@ import { Config } from "@/config/config"
 import * as ManagedInference from "@/kilocode/provider/managed-inference"
 import {
   gatewayBase,
+  invalidateCatalog,
   languageModel,
   readCatalog,
   recordModel,
@@ -1324,8 +1325,7 @@ test("the managed Gateway fences organization scope for catalog and chat without
       ["POST", "/api/v1/chat/completions", null],
     ])
   } finally {
-    read.mockResolvedValue({ state: { state: "signed_out" } })
-    await readCatalog()
+    invalidateCatalog()
     if (prior === undefined) delete process.env.KILO_CLI_UTS_ENVIRONMENT
     else process.env.KILO_CLI_UTS_ENVIRONMENT = prior
     await rm(root, { recursive: true, force: true })
