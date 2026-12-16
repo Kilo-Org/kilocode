@@ -250,7 +250,7 @@ async function claimAfterCompletedSignOut(
   const snapshot = await readCommitted(ctx, client, start, signOutRequest)
   if (typeof snapshot === "string") return undefined
   return async () => {
-    postCommittedProfile(ctx, attempt, getAttempt, snapshot.capturedCurrent, snapshot.data)
+    postCommittedProfile(ctx, attempt, getAttempt, snapshot.captured, snapshot.data)
     return true
   }
 }
@@ -512,10 +512,11 @@ function postCommittedProfile(
   ctx: AuthContext,
   attempt: number,
   getAttempt: () => number,
-  capturedCurrent: boolean,
+  captured: number,
   data: unknown,
 ) {
   if (stopped(ctx, attempt, getAttempt)) return
+  const capturedCurrent = ctx.accountCurrent?.(captured) !== false
   const version = profileAccountVersion(data)
   if (capturedCurrent && version !== undefined) ctx.recordCliAccountVersion?.(version)
   // A valid profile captured under a stable generation is CLI truth. If the host still calls that state
@@ -547,7 +548,7 @@ async function readCommitted(
   signOutRequest: number,
   expectedVersion?: string,
   expectedEmail?: string,
-): Promise<{ capturedCurrent: boolean; data: unknown } | "none" | "stale"> {
+): Promise<{ captured: number; data: unknown } | "none" | "stale"> {
   while (true) {
     if (ctx.ownsBackend?.() === false) return "none"
     // Read under the generation that is current now that any sign-out settled, so a failed sign-out's
@@ -567,7 +568,7 @@ async function readCommitted(
     )
       return "stale"
     if (ctx.ownsBackend?.() === false) return "stale"
-    return { capturedCurrent, data: committed.data }
+    return { captured, data: committed.data }
   }
 }
 
@@ -587,7 +588,7 @@ async function publishCommitted(
 ): Promise<"published" | "none" | "stale"> {
   const snapshot = await readCommitted(ctx, client, generation, signOutRequest, expectedVersion, expectedEmail)
   if (typeof snapshot === "string") return snapshot
-  postCommittedProfile(ctx, attempt, getAttempt, snapshot.capturedCurrent, snapshot.data)
+  postCommittedProfile(ctx, attempt, getAttempt, snapshot.captured, snapshot.data)
   return "published"
 }
 
