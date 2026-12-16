@@ -5,7 +5,7 @@ export * as KiloGoal from "./index"
 // the same goal, and adds what v1 had: the `goal` tool, with which the agent starts or resumes a goal itself.
 // Keep the rest in step with the native file.
 
-import { isContextOverflowFailure, Message } from "@opencode/ai/effect"
+import { isContextOverflow, Message } from "@opencode/ai/effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionIdleBackground } from "@opencode/plugin/effect/session"
 import { Goal } from "@opencode/schema/goal"
@@ -149,7 +149,7 @@ export const Plugin = define({
         }),
         // The reviewer runs right after the last step, before the next step's automatic compaction, so a long final
         // step can leave more history than the model takes.
-        Effect.catchIf(isContextOverflowFailure, () => Effect.succeed("overflow" as const)),
+        Effect.catchIf(isContextOverflow, () => Effect.succeed("overflow" as const)),
       )
       const first = yield* attempt
       if (first !== undefined) return first

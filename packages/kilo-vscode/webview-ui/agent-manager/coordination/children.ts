@@ -3,12 +3,16 @@
 // shows them. A child whose worktree was freed stays with them. Everything here is derived from the Agent Manager state
 // the webview already has.
 import type { FreedChildState, ManagedSessionState, PRStatus, WorktreeState } from "../../src/types/messages/agent-manager"
+import { sessionDrop } from "../../src/utils/prompt-mention-drop"
 import type { PendingWorktree } from "../project/store"
 import { running, type Activity } from "../v2/activity"
+import { ownedWorker } from "../../../src/shared/worktree-ownership"
 
 export interface Families {
   /** Child worktrees by the row their parent runs in: its worktree ID, or null for the project's Local item. */
   rows: Map<string | null, string[]>
+  /** The visible parent row of each owned checkout. Local is null; reservations have no owner yet. */
+  owner: Map<string, string | null>
   /** Every child worktree that renders under a parent instead of in the normal list. */
   grouped: Set<string>
   /** Reservations still waiting for the host to attach their worker session. */
@@ -21,10 +25,7 @@ export interface Families {
 export function ownedChildren(sessions: ManagedSessionState[], worktrees: WorktreeState[]) {
   const byId = new Map(worktrees.map((wt) => [wt.id, wt]))
   return sessions.flatMap((session) => {
-    const parentSessionId = session.parentSessionId
-    const worktree = session.worktreeId ? byId.get(session.worktreeId) : undefined
-    if (!parentSessionId || !worktree || worktree.ownerSessionId !== session.id) return []
-    return [{ session, parentSessionId, worktree }]
+    return ownedWorker(session, session.worktreeId ? byId.get(session.worktreeId) : undefined) ?? []
   })
 }
 
@@ -69,7 +70,7 @@ export function families(
     const row = top(parent.worktreeId)
     kept.set(row, [...(kept.get(row) ?? []), child])
   }
-  return { rows, grouped, starting, freed: kept }
+  return { rows, owner, grouped, starting, freed: kept }
 }
 
 export interface ChildRow {
@@ -83,6 +84,12 @@ export interface ChildRow {
   title: string
   activity: Activity
   pr?: PRStatus
+}
+
+/** A worker names a single conversation, even when its checkout has other tabs or has been released. */
+export function childDrop(row: ChildRow & { active: boolean; stale?: boolean }, busy: (id: string) => boolean) {
+  if (!row.sessionId || row.active || row.stale || (row.worktreeId && busy(row.worktreeId))) return
+  return sessionDrop({ id: row.sessionId, title: row.title })
 }
 
 /** The assignment label used by the parent takes precedence over auto-generated session titles. */
@@ -145,12 +152,13 @@ export function childRow(
   }
 }
 
-/** The visible count covers every agent; activity and merged PR counts belong in the tooltip. */
+/** Only a merged PR removes a worker from the count, regardless of activity or checkout ownership. */
 export function summary(rows: Pick<ChildRow, "activity" | "pr">[]) {
+  const merged = rows.filter((row) => row.pr?.state === "merged").length
   return {
     working: rows.filter((row) => running(row.activity)).length,
     attention: rows.filter((row) => row.activity === "waiting").length,
-    merged: rows.filter((row) => row.pr?.state === "merged").length,
-    total: rows.length,
+    merged,
+    unmerged: rows.length - merged,
   }
 }

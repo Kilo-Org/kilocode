@@ -1303,6 +1303,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Розгорнуті",
   "settings.display.reasoningDisplay.preview": "Попередній перегляд",
   "settings.display.reasoningDisplay.headline": "Заголовок",
+  "settings.display.chatMaxWidth.title": "Максимальна ширина сеансу",
+  "settings.display.chatMaxWidth.description": "Ширина в символах (ch). Введіть 0 для повної ширини або очистьте поле, щоб відновити типове значення.",
   "settings.display.shiftTabCycle.title": "Перемикати зусилля міркування за допомогою Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Натисніть Shift+Tab у полі введення запиту, щоб перейти до наступного рівня зусиль міркування. Вимкніть цю опцію, щоб зберегти Shift+Tab для навігації фокусом за допомогою клавіатури.",

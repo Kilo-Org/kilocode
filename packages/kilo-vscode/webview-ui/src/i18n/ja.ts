@@ -1342,6 +1342,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "展開",
   "settings.display.reasoningDisplay.preview": "プレビュー",
   "settings.display.reasoningDisplay.headline": "見出し",
+  "settings.display.chatMaxWidth.title": "セッションの最大幅",
+  "settings.display.chatMaxWidth.description": "文字単位（ch）で幅を指定します。0 で全幅になり、空欄にすると既定値に戻ります。",
   "settings.display.shiftTabCycle.title": "Shift+Tab で推論の強度を切り替える",
   "settings.display.shiftTabCycle.description":
     "プロンプト入力欄で Shift+Tab を押すと、次の推論の強度レベルに切り替わります。Shift+Tab をキーボードフォーカスの移動に使用する場合は、無効にしてください。",

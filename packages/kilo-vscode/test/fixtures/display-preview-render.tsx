@@ -103,6 +103,35 @@ for (const name of ["sample_docs_lookup", "edit", "execute", "shell"])
   assert.ok(tool(name), `${name} renders in the preview`)
 assert.ok(preview().querySelector('[data-part-type="text"]'), "the answer part renders")
 
+const slider = root.querySelector<HTMLInputElement>('input[type="range"][aria-label="Maximum Session Width"]')!
+const field = slider
+  .closest('[data-slot="settings-row"]')!
+  .querySelector<HTMLInputElement>('input[inputmode="numeric"]')!
+assert.equal(slider.value, "98")
+for (const [width, position] of [
+  ["0", "201"],
+  ["25", "40"],
+  ["40", "40"],
+  ["200", "200"],
+  ["201", "200"],
+  ["300", "200"],
+]) {
+  field.value = width
+  field.dispatchEvent(new window.Event("input", { bubbles: true }))
+  field.dispatchEvent(new window.Event("blur"))
+  assert.equal(slider.value, position, `slider position for ${width}ch`)
+  assert.equal(field.value, width, "the slider does not clamp the exact setting")
+}
+for (const [position, width] of [
+  ["40", "40"],
+  ["200", "200"],
+  ["201", "0"],
+]) {
+  slider.value = position
+  slider.dispatchEvent(new window.Event("input", { bubbles: true }))
+  assert.equal(field.value, width, `exact setting for slider position ${position}`)
+}
+
 dispose()
 root.remove()
 await window.happyDOM.close()

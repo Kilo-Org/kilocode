@@ -19,9 +19,9 @@ import { useLanguage } from "../context/language"
 import { focusPrompt } from "../utils/tab-navigation"
 import { useModelPreferences } from "../context/model-preferences"
 import { useWorkStyleOptional } from "../context/work-style"
-import { getVSCodeAPI } from "../context/vscode"
+import { getVSCodeAPI, useVSCode } from "../context/vscode"
 import { movePromptHistory } from "../hooks/usePromptHistory"
-import { kiloSettings } from "./kilo-settings"
+import { chatMaxWidth, kiloSettings } from "./kilo-settings"
 import { TaskHeader } from "../components/chat/TaskHeader"
 import { SessionDock } from "../components/chat/SessionDockWorking"
 import {
@@ -35,6 +35,7 @@ import {
 import type { ComposerHandle } from "./composer"
 import { promptFiles } from "./prompt-attachments"
 import { transcriptChildren } from "../components/chat/background-agents"
+import { swarmParent } from "../components/chat/swarm-board"
 import { useV2 } from "./client"
 import { useDisplaySettings } from "./display-settings"
 import { createBannerState, ErrorBanner } from "./error-banner"
@@ -56,7 +57,6 @@ import { sendBinding } from "./send-binding"
 import { createSelection, Selectors } from "./selectors"
 import type { ManagerContext } from "./shortcut-hint"
 import { settledLoader, startingLoader } from "./session-loading"
-import { createAutoApprove } from "./auto-approve"
 import { createSandbox } from "./sandbox"
 import { createBackgroundJobs } from "./background-jobs"
 import { createWorking } from "./working"
@@ -177,7 +177,10 @@ export function SessionView(props: {
   const boardSessions = (id: string) =>
     [id, ...v2.data.session.family(id)].flatMap((item) => {
       const info = v2.data.session.get(item)
-      return info ? [{ id: info.id, parentID: info.parentID, title: info.title }] : []
+      if (!info) return []
+      const parent = swarmParent(info)
+      const node = { id: info.id, parentID: info.parentID ?? parent, title: info.title }
+      return parent ? [node, { id: parent, title: v2.data.session.get(parent)?.title }] : [node]
     })
   createEffect(on(session, (id, previous) => children.switchTo(id, previous), { defer: true }))
   createEffect(
@@ -294,11 +297,12 @@ export function SessionView(props: {
     if (typeof performance !== "undefined") performance.mark("kilo.startup.interactive")
   })
   const preferences = useModelPreferences()
-  const autoApprove = createAutoApprove()
+  const autoApprove = useVSCode().autoApprove
   const visiblePermission = createPermissionPresentation({
     session,
     requests: permissions,
     autoApprove: autoApprove.enabled,
+    failed: autoApprove.failed,
   })
   const sandbox = createSandbox({ session, gate: selection.created })
   const sandboxControl = {
@@ -673,7 +677,7 @@ export function SessionView(props: {
   return (
     <TranscriptSearchProvider>
       <AgentAvatarPalette ids={siblings()}>
-        <div class="chat-view" data-session-id={session()}>
+        <div class="chat-view" data-session-id={session()} style={{ "--chat-readable-width": chatMaxWidth() }}>
           {props.tabStrip}
           <Show when={session()} keyed>
             {(id) => (

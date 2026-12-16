@@ -134,7 +134,7 @@ test("leaves the identities that provider plugins send untouched", async () => {
     '"X-Source": "opencode"',
     '"X-Cerebras-3rd-Party-Integration": "opencode"',
     'referrer: "opencode"',
-    '?? "OpenCode"',
+    '"X-BILLING-INVOKE-ORIGIN": "OpenCode"',
     'const agentName = "OpenCode"',
     'new Server({ name: "opencode"',
     'server.name === "opencode"',
@@ -367,12 +367,14 @@ function checkPages(output: string, hosted: boolean) {
     update: string
     updateSession: string
     prompt: string
+    agents: string
     claude: string
     catchUp: string
   }
   // Proves the .txt loader branch runs in the source and compiled paths, not only KiloBranding.transform.
   expect(pages.prompt).toContain(`running in ${hosted ? "Kilo" : "OpenCode"}, a coding agent harness`)
   expect(pages.prompt).not.toContain(`running in ${hosted ? "OpenCode" : "Kilo"}`)
+  expect(pages.agents).toContain(`tools.${hosted ? "kilo" : "opencode"}.models`)
   // Core modules reached through the `@opencode/core/...` workspace specifier, as the server imports them.
   const product = hosted ? "Kilo" : "OpenCode"
   expect(pages.claude).toBe(

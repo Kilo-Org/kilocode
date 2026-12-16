@@ -86,7 +86,7 @@ export function createBrandingPlugin(options: { cacheDir?: string; disk?: boolea
 
       build.onLoad({ filter: brandingFilter }, async (args) => {
         const source = await Bun.file(args.path).text()
-        const loader = args.path.endsWith(".txt") || args.path.endsWith(".tsx") ? "js" : "ts"
+        const loader = args.path.endsWith(".ts") ? "ts" : "js"
         const key = hashParts("file", args.path, source, brandingToolchain())
         const memHit = memory.get(key)
         if (memHit !== undefined) return { loader, contents: memHit }
@@ -109,7 +109,7 @@ export function createBrandingPlugin(options: { cacheDir?: string; disk?: boolea
 async function compileBranded(filePath: string, source: string) {
   const { KiloBranding } = await import("./text")
   const contents = KiloBranding.transform(filePath, source)
-  if (filePath.endsWith(".txt")) return `export default ${JSON.stringify(contents)}`
+  if (filePath.endsWith(".txt") || filePath.endsWith(".md")) return `export default ${JSON.stringify(contents)}`
   if (!filePath.endsWith(".tsx")) return contents
   const [{ transformAsync }, solid, typescript] = await Promise.all([
     import("@babel/core"),

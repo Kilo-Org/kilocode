@@ -571,7 +571,7 @@ export type ToWebview =
   | { type: "clipboardWriteResult"; id: string; ok: boolean; error?: string }
   | { type: "modelSelectorExpandedLoaded"; value: boolean }
   | { type: "modelPreferencesLoaded"; value: ModelPreferences }
-  | { type: "autoApproveStateLoaded"; value: boolean }
+  | { type: "autoApproveStateLoaded"; value: boolean; requestIDs: readonly string[] }
   | { type: "workStyleLoaded"; style: WorkStyleState }
   /** Where the move to Kilo v2 stands; the sidebar shows the move instead of the app until `phase` is `open`. */
   | { type: "migrationState"; view: MigrationView }

@@ -396,6 +396,7 @@ describe("KiloAgentPlugin", () => {
       expect(effect("edit", ".kilo/plans/1000-cache-plan.md")).toBe("allow")
       expect(effect("edit", "plans/cache.md")).toBe("allow")
       expect(effect("edit", ".kilo/plans/notes.txt")).toBe("deny")
+      expect(effect("edit", path.join(global.data, "scratchpads", "ses_parent", "plan.md"))).toBe("deny")
       expect(effect("edit", path.join(directory, "cache.md"))).toBe("allow")
       expect(effect("external_directory", path.join(directory, "*"))).toBe("allow")
       expect(effect("edit", path.join(global.home, ".opencode", "plan", "cache.md"))).toBe("deny")

@@ -1,6 +1,7 @@
 export * as Scratchpad from "./scratchpad"
 
 import { SkillFile } from "@opencode/core/config/plugin/skill-file"
+import { FileAccess } from "@opencode/core/file-access"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { Session } from "@opencode/schema/session"
@@ -9,10 +10,11 @@ import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { Global } from "@opencode/util/global"
 import { directory, root, safeDirectory, validId } from "@opencode/util/kilocode/scratchpad"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import fs from "node:fs"
 import path from "node:path"
-import { MUTATION_TOOLS, mutationTargets } from "./guard"
+import { managedRoot } from "./enabled"
+import { guard } from "./guard"
 
 export { directory, root }
 
@@ -61,13 +63,14 @@ export function remove(data: string, id: string): boolean {
 }
 
 /**
- * Agent Manager creates the folder at delegation time and links workers via session metadata.
- * Walk `parentID` so native subagents can use their parent's folder too.
+ * A managed root can write its first note before delegation. Workers use the
+ * explicit link instead, and native subagents can inherit an existing folder.
  */
 export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   readonly lookup: SessionLookup
   readonly data: string
   readonly sessionID: SessionID
+  readonly planning?: boolean
 }): Effect.fn.Return<Resolved | undefined> {
   const seen = new Set<string>()
   let cursor: SessionID | undefined = input.sessionID
@@ -78,7 +81,8 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
     const explicit = readMetadataId(info?.metadata)
     if (explicit) return make(input.data, explicit, input.sessionID, true)
 
-    const existing = make(input.data, cursor, input.sessionID)
+    const planning = input.planning && cursor === input.sessionID && info && managedRoot(info)
+    const existing = make(input.data, cursor, input.sessionID, planning)
     if (existing) return existing
 
     cursor = info?.parentID
@@ -86,10 +90,14 @@ export const resolve = Effect.fn("Scratchpad.resolve")(function* (input: {
   return undefined
 })
 
-/** Keep the workflow in the on-demand skill. Only active collaborators need the path. */
+/** Keep the workflow in the on-demand skill. */
 export function instructions(resolved: Resolved) {
   const peers = resolved.owner ? "every child agent you start" : "your parent session and sibling agents"
-  return `Shared scratchpad: ${resolved.dir}\nTemporary, outside the repository, shared with ${peers}. Use separate files for parallel edits.`
+  return [
+    `Shared scratchpad: ${resolved.dir}`,
+    `Temporary, outside the repository, shared with ${peers}. Reuse relevant facts, decisions, prompts and scripts. Use separate files for parallel edits.`,
+    "Everyone sharing this folder automatically receives its root AGENTS.md instructions and a list of shared skills (skills/<name>/SKILL.md or skills/<name>.md). Use read on a skill's path when relevant.",
+  ].join("\n")
 }
 
 /** Loads `<dir>/AGENTS.md` when present inside `dir`, capping size so one file cannot flood child contexts. */
@@ -167,6 +175,9 @@ export const install = Effect.fn("Scratchpad.install")(function* (
     ctx.session.get({ sessionID }).pipe(Effect.orElseSucceed(() => undefined))
 
   const baseRoot = root(global.data)
+  // The supervisor supplies Location services outside the plugin's global requirements.
+  const access = yield* Effect.serviceOption(FileAccess.Service)
+  if (Option.isNone(access)) return yield* Effect.die(new Error("Agent Manager requires FileAccess"))
 
   yield* ctx.session.hook("context", (event) =>
     Effect.gen(function* () {
@@ -175,8 +186,16 @@ export const install = Effect.fn("Scratchpad.install")(function* (
         lookup,
         data: global.data,
         sessionID: event.sessionID,
+        planning: true,
       })
       if (!resolved) return
+      if (resolved.owner && !fs.existsSync(resolved.dir)) {
+        event.system.push({
+          type: "text",
+          text: `Shared scratchpad: ${resolved.dir}\nOptional session notes before delegation. The first write creates the folder. Future workers share it. Respect your mode's write restrictions.`,
+        })
+        return
+      }
       const ready = yield* Effect.sync(() => ensure(resolved.dir)).pipe(
         Effect.catchCause((cause) => Effect.logWarning("failed to create epic scratchpad directory", { cause })),
       )
@@ -197,23 +216,22 @@ export const install = Effect.fn("Scratchpad.install")(function* (
     }),
   )
 
-  // Scope only structured file edits to scratchpads. A coordinating agent can still edit its own checkout.
-  yield* ctx.tool.hook("execute.before", (event) => {
-    if (!MUTATION_TOOLS.has(event.tool)) return Effect.void
-    const targets = mutationTargets(event.tool, event.input, ctx.location.directory).filter((target) =>
-      inScratchpads(baseRoot, target),
-    )
-    if (!targets.length) return Effect.void
-    return Effect.gen(function* () {
-      const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID })
+  // A path sent by a peer still has to belong to this session's scratchpad.
+  yield* ctx.tool.hook("execute.before", (event) =>
+    Effect.gen(function* () {
+      const checked = yield* guard(access.value, event.tool, event.input, swarm)
+      if (!checked) return
+      const targets = checked.paths.filter((target) => inScratchpads(baseRoot, target))
+      if (!targets.length) return
+      const resolved = yield* resolve({ lookup, data: global.data, sessionID: event.sessionID, planning: swarm })
       if (resolved && targets.every((target) => isInsideReal(resolved.dir, target))) return
       return yield* new Tool.Error({
         message: resolved
-          ? `Cannot edit another session's scratchpad. Use ${resolved.dir}.`
+          ? `Cannot ${checked.read ? "read" : "edit"} another session's scratchpad. Use ${resolved.dir}.`
           : "This session has no shared scratchpad.",
       })
-    })
-  })
+    }),
+  )
 
   yield* ctx.event.subscribe({ types: ["session.deleted"] }).pipe(
     Stream.runForEach((event) =>
@@ -255,19 +273,38 @@ function readMetadataId(metadata: Record<string, unknown> | undefined): string |
   return validId(value) ? value : undefined
 }
 
-function inScratchpads(baseRoot: string, target: string): boolean {
-  if (FSUtil.contains(baseRoot, target)) return true
+function contains(dir: string, target: string) {
+  return process.platform === "darwin"
+    ? FSUtil.contains(dir.toLowerCase(), target.toLowerCase())
+    : FSUtil.contains(dir, target)
+}
+
+export function inScratchpads(baseRoot: string, target: string): boolean {
+  if (contains(baseRoot, target)) return true
   if (!fs.lstatSync(baseRoot, { throwIfNoEntry: false })?.isDirectory()) return false
   const existing = nearestExisting(target)
-  return existing !== undefined && FSUtil.contains(real(baseRoot), real(existing))
+  return existing !== undefined && contains(real(baseRoot), real(existing))
+}
+
+export function isMarkdown(dir: string, file: string) {
+  const markdown = /\.(md|mdx|markdown)$/i
+  try {
+    if (!safeDirectory(dir) || !markdown.test(file) || !isInsideReal(dir, file)) return false
+    const resolved = fs.realpathSync(file)
+    if (!markdown.test(resolved) || !fs.statSync(resolved).isFile()) return false
+    fs.accessSync(resolved, fs.constants.R_OK)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Verifies `target` stays inside `ownDir` lexically and after following symlinks on the nearest existing ancestor. */
 function isInsideReal(ownDir: string, target: string): boolean {
-  if (!FSUtil.contains(ownDir, target)) return false
+  if (!contains(ownDir, target)) return false
   if (!fs.existsSync(ownDir)) return true
   const existing = nearestExisting(target)
-  return existing !== undefined && FSUtil.contains(real(ownDir), real(existing))
+  return existing !== undefined && contains(real(ownDir), real(existing))
 }
 
 function nearestExisting(target: string): string | undefined {

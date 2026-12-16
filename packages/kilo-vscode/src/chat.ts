@@ -12,7 +12,7 @@ import {
   type WebviewViewProvider,
 } from "vscode"
 import { getErrorMessage } from "./agent-manager/errors"
-import { createAutoApproveState } from "./auto-approve-state"
+import { createAutoApproveFailures, createAutoApproveState } from "./auto-approve-state"
 import { t } from "./services/i18n"
 import { notifyHostAutoApprove, setHostAutoApprove } from "./agent-manager/provider-auto-approve"
 import type { SettingsHandler } from "./agent-manager/project/settings"
@@ -105,18 +105,16 @@ export function chat(input: {
   /** Shared host auth subscription for speech-to-text status refreshes. */
   onSpeechAuthChange?: SpeechAuthSubscribe
 }) {
-  // This host owns the persisted auto-approve flag, and the Agent Manager sweep reads it. Record it at activation, so
-  // the sweep works before any webview resolves.
-  setHostAutoApprove({
-    enabled: () => input.context.globalState.get(AUTO_APPROVE, false),
-    directory: input.directory,
-  })
+  const broadcastApproval = (value: boolean) => {
+    const message = failures.snapshot(value)
+    surfaces.forEach((post) => post(message))
+  }
   // One path owns every auto-approve change: the composer toggle, the keyboard command and the Agent Manager write the
   // same value, broadcast it to the open composers, and wake the sweep.
   const approve = createAutoApproveState({
     read: () => input.context.globalState.get(AUTO_APPROVE, false),
     update: (value) => input.context.globalState.update(AUTO_APPROVE, value),
-    broadcast: (value) => surfaces.forEach((post) => post({ type: "autoApproveStateLoaded", value })),
+    broadcast: broadcastApproval,
     notify: notifyHostAutoApprove,
     message: (value) =>
       value
@@ -125,6 +123,15 @@ export function chat(input: {
     show: (message) => void window.showInformationMessage(message),
   })
   autoApprove = approve
+  // Register at activation so the sweep works before any webview resolves.
+  setHostAutoApprove({
+    enabled: approve.value,
+    failed: (requestID) => {
+      failures.record(requestID)
+      broadcastApproval(approve.value())
+    },
+    directory: input.directory,
+  })
   // Commands sent before the webview bundle listens are lost, and a resolved view is not yet loaded. Keep them until
   // the webview sends its first message, which it does on mount.
   const state: { view?: WebviewView; loaded: boolean; focused: boolean; queued: ToWebview[] } = {
@@ -459,7 +466,7 @@ export function wire(input: {
         void handleModelPreferences(message)
         return true
       case "requestAutoApproveState":
-        post({ type: "autoApproveStateLoaded", value: input.context.globalState.get(AUTO_APPROVE, false) })
+        post(failures.snapshot(input.context.globalState.get(AUTO_APPROVE, false)))
         return true
       case "persistAutoApproveState":
         void autoApprove?.set(message.value)
@@ -683,6 +690,7 @@ export function wire(input: {
 }
 
 const surfaces = new Set<(message: ToWebview) => void>()
+const failures = createAutoApproveFailures()
 // The sidebar host creates the controller at activation, and every composer surface shares it.
 let autoApprove: ReturnType<typeof createAutoApproveState> | undefined
 
@@ -692,7 +700,7 @@ let autoApprove: ReturnType<typeof createAutoApproveState> | undefined
  */
 export function composerState(context: ExtensionContext): ToWebview[] {
   return [
-    { type: "autoApproveStateLoaded", value: context.globalState.get(AUTO_APPROVE, false) },
+    failures.snapshot(context.globalState.get(AUTO_APPROVE, false)),
     { type: "modelSelectorExpandedLoaded", value: context.globalState.get(EXPANDED, true) },
     { type: "modelPreferencesLoaded", value: readModelPreferences(context.globalState) },
     { type: "sandboxDefaultLoaded", explicit: context.globalState.get<boolean>(SANDBOX_DEFAULT_KEY) },

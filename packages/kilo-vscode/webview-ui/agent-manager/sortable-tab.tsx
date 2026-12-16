@@ -29,6 +29,7 @@ export const SortableTab: Component<{
   onCloseOthers: () => void
   onCloseToRight?: () => void
   onFork?: () => void
+  worker: boolean
   pinned?: boolean
   onTogglePin?: () => void
   role?: "tab"
@@ -41,6 +42,7 @@ export const SortableTab: Component<{
     <SortableTabContainer id={props.tab().id}>
       <SessionTabMenu
         showFork
+        closeable={!props.worker}
         onFork={props.onFork}
         onClose={props.onClose}
         onCloseOthers={props.onCloseOthers}
@@ -60,6 +62,7 @@ export const SortableTab: Component<{
         <SessionTab
           title={props.tab().title || t("agentManager.session.untitled")}
           active={props.active}
+          workerId={props.worker ? props.tab().id : undefined}
           pinned={props.pinned}
           pinnedLabel={t("agentManager.tab.pinned")}
           state={props.state}

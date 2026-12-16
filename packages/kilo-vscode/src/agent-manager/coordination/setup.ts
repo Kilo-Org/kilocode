@@ -7,15 +7,26 @@ import type { AgentManagerConnection } from "../connection"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectPollers } from "../project/pollers"
 import { ownedLink } from "./links"
+import { recoverProject } from "./recovery"
 import type { Children } from "./release"
 import { AgentUpdates, type Child } from "./updates"
 
 interface Source {
   readonly connection: AgentManagerConnection
   readonly contexts: ProjectContexts
-  readonly projectPollers: Pick<ProjectPollers, "get">
+  readonly projectPollers: Pick<ProjectPollers, "prs" | "refreshChild">
   readonly childWorktrees: Children
   log(...args: unknown[]): void
+}
+
+export function recoverLoaded(p: Source & {
+  panel?: object
+  updates?: object
+  removedSessions: ReadonlySet<string>
+  pushState(ctx: ProjectContext): void
+}) {
+  if (!p.panel || !p.updates) return
+  for (const ctx of p.contexts.values()) recoverProject(p, ctx, () => p.pushState(ctx))
 }
 
 /** On reload, find saved workers without expanding or initializing every registered repository. */
@@ -50,8 +61,8 @@ async function hasWorkers(path: string) {
 export function createUpdates(p: Source): AgentUpdates {
   return new AgentUpdates({
     inventory: () => inventory(p.contexts),
-    prs: (projectId) => p.projectPollers.get(projectId)?.pr.snapshot() ?? new Map(),
-    refresh: async (projectId, id) => p.projectPollers.get(projectId)?.pr.poller.refreshChild(id),
+    prs: (projectId) => p.projectPollers.prs(projectId),
+    refresh: (projectId, id) => p.projectPollers.refreshChild(projectId, id),
     client: () => p.connection.client(),
     onEvent: (listener) => p.connection.onEvent(listener),
     free: (child) => p.childWorktrees.free({ sessionId: child.sessionId }),
@@ -82,6 +93,7 @@ function inventory(contexts: ProjectContexts) {
         sessionId: session.id,
         parentSessionId: session.parentSessionId,
         worktreeId: wt.id,
+        recovered: wt.recoveredOwner,
         name: wt.label ?? wt.branch,
       })
     }

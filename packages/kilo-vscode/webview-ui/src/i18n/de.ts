@@ -1376,6 +1376,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Ausgeklappt",
   "settings.display.reasoningDisplay.preview": "Vorschau",
   "settings.display.reasoningDisplay.headline": "Überschrift",
+  "settings.display.chatMaxWidth.title": "Maximale Sitzungsbreite",
+  "settings.display.chatMaxWidth.description": "Breite in Zeichen (ch). Für die gesamte Breite 0 eingeben oder das Feld zum Zurücksetzen leeren.",
   "settings.display.shiftTabCycle.title": "Reasoning-Aufwand mit Shift+Tab durchlaufen",
   "settings.display.shiftTabCycle.description":
     "Drücken Sie Shift+Tab in einem Prompt-Eingabefeld, um zur nächsten Stufe des Reasoning-Aufwands zu wechseln. Deaktivieren Sie dies, um Shift+Tab für die Tastaturfokusnavigation beizubehalten.",

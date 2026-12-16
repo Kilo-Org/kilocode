@@ -1327,6 +1327,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "펼침",
   "settings.display.reasoningDisplay.preview": "미리보기",
   "settings.display.reasoningDisplay.headline": "헤드라인",
+  "settings.display.chatMaxWidth.title": "세션 최대 너비",
+  "settings.display.chatMaxWidth.description": "문자 단위(ch)로 너비를 지정합니다. 0을 입력하면 전체 너비를 사용하고, 비워 두면 기본값으로 돌아갑니다.",
   "settings.display.shiftTabCycle.title": "Shift+Tab으로 추론 강도 전환",
   "settings.display.shiftTabCycle.description":
     "프롬프트 입력란에서 Shift+Tab을 눌러 다음 추론 강도 수준으로 전환합니다. Shift+Tab을 키보드 포커스 탐색에 사용하려면 비활성화하세요.",

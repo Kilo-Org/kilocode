@@ -6,6 +6,7 @@ import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { Integration } from "@opencode/core/integration"
+import { KV } from "@opencode/core/kv"
 import { authFailure } from "@opencode/core/kilocode/mcp/auth-failure"
 import { McpClientMetadata } from "@opencode/core/kilocode/mcp/client-metadata"
 import { KiloMcpRefresh } from "@opencode/core/kilocode/mcp/refresh"
@@ -24,7 +25,7 @@ import { testEffect } from "../../lib/effect"
 
 const it = testEffect(
   AppNodeBuilder.build(
-    LayerNode.group([Bus.node, Credential.node, Environment.node, Flag.node, Form.node, Integration.node, McpPool.node]),
+    LayerNode.group([Bus.node, Credential.node, Environment.node, Flag.node, Form.node, Integration.node, KV.node, McpPool.node]),
     [Location.node.replace(tempLocationLayer), Environment.node.replace(hostEnvironmentLayer)],
   ),
 )

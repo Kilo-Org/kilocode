@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { Media } from "@opencode/ai"
-import { ai, ImageClient } from "@opencode/ai/effect"
+import { ai, AI } from "@opencode/ai/effect"
 import { RequestExecutor } from "@opencode/ai/route"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -27,7 +27,7 @@ const httpLayer = (handler: Handler) =>
   )
 
 const imageLayer = (handler: Handler) =>
-  ImageClient.layer.pipe(Layer.provide(RequestExecutor.layer.pipe(Layer.provide(httpLayer(handler)))))
+  AI.layer.pipe(Layer.provide(RequestExecutor.layer.pipe(Layer.provide(httpLayer(handler)))))
 
 const respond = (request: HttpClientRequest.HttpClientRequest, body: unknown) =>
   HttpClientResponse.fromWeb(

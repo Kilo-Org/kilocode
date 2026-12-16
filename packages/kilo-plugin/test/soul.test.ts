@@ -14,7 +14,7 @@ import { OptimizePlugin } from "@opencode/core/plugin/optimize"
 import { ClaudeInstructions } from "@opencode/core/plugin/provider/claude-agent/instructions"
 import { ClaudeSystemPrompt } from "@opencode/core/plugin/provider/claude-agent/language-model/system-prompt"
 import { ClaudeProvider } from "@opencode/core/plugin/provider/claude-agent/provider"
-import { KiloPlugin } from "@opencode/core/plugin/provider/kilo"
+import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Provider } from "@opencode/core/provider"
 import type { SessionContext } from "@opencode/plugin/effect/session"
 import { Agent } from "@opencode/schema/agent"
@@ -219,6 +219,9 @@ describe("Kilo delegation", () => {
         const routed = caller === session && name === "agent_manager" && !!flag
         expect(guidance?.includes("<id>swarm-worktrees</id>")).toBe(routed)
         expect(guidance?.includes("open the requested PR here")).toBe(routed)
+        expect(guidance?.includes("absolute path and relevant section")).toBe(routed)
+        expect(guidance?.includes("shared scratchpad")).toBe(routed)
+        expect(guidance?.includes("PR goal into worker prompts for clearly related follow-ups")).toBe(routed)
         expect(guidance?.includes("multiple independent changes")).toBe(routed)
         expect(guidance?.includes("without delegating their assignment")).toBe(routed)
         if (budget) {

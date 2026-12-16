@@ -179,6 +179,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options, relaunch: R
                 ? process.platform !== "win32"
                 : !truthy(process.env.OPENCODE_DISABLE_FFF),
           },
+          experimental: {
+            push: {
+              relays: process.env.OPENCODE_EXPERIMENTAL_PUSH_RELAYS?.split(","),
+            },
+          },
         },
         registrationFile === undefined
           ? undefined

@@ -977,9 +977,7 @@ const AgentManagerContent: Component = () => {
     selectWorktreeAction(selectionDeps, worktreeId, sessionsForWorktree(worktreeId), ids)
     main.focus()
   }
-  // The session the chat shows. A worktree reads from the store of its own directory, so it never shows a session
-  // that runs elsewhere: setup progress or a stale host entry can select a worktree while the current session belongs
-  // to Local or another worktree, and that session would render without ever receiving its events.
+  // A stale filing can select a chat outside this worktree, whose directory store won't receive its events.
   const shownSession = createMemo(() => {
     const id = sessions.currentSessionID()
     if (!id || isPending(id)) return undefined
@@ -988,6 +986,8 @@ const AgentManagerContent: Component = () => {
   const documentInspector = createAgentDocuments({
     selection,
     session: shownSession,
+    target: visibleTabId,
+    owner: ownerOf,
     sessions,
     store: registry.active,
     project: currentProjectId,
@@ -1335,7 +1335,10 @@ const AgentManagerContent: Component = () => {
     to({ ...message, worktreeId: sel })
   }
   let evictChatSlot: ((sessionOrDraftId: string) => void) | undefined
-  const handleCloseTab = (sessionId: string, notify = true) => {
+  const handleCloseTab = (sessionId: string) => {
+    if (sessionId !== tabState.tab.worker()) dismissTab(sessionId)
+  }
+  const dismissTab = (sessionId: string, notify = true) => {
     evictChatSlot?.(sessionId)
     freezeTabs()
     closeSessionTab({
@@ -1343,10 +1346,6 @@ const AgentManagerContent: Component = () => {
       notify,
       order: activeTabs().map((tab) => tab.id),
       isActive: isPending(sessionId) ? sessionId === activePendingId() : sessions.currentSessionID() === sessionId,
-      next: nextTabAfterClose(
-        activeTabs().map((tab) => tab.id),
-        sessionId,
-      ),
       isPending,
       setActivePending: setActivePendingId,
       clearSession: () => sessions.clearCurrentSession(),
@@ -2129,7 +2128,7 @@ const AgentManagerContent: Component = () => {
         return
       }
       if (message.type === "agentManager.sessionClosed") {
-        if (isCurrent(message, currentProjectId())) handleCloseTab(message.sessionId, false)
+        if (isCurrent(message, currentProjectId())) dismissTab(message.sessionId, false)
         return
       }
       applyRunStatus(message, { ensure: (id) => registry.ensure(id), active: () => registry.active() })
@@ -2383,7 +2382,7 @@ const AgentManagerContent: Component = () => {
               onPreviewEdit={(files, sessionID) => previewEdit(files, sessionID)}
               onViewTurnChanges={openTurnChanges}
               onForkMessage={handleForkSession}
-              onMissing={(id) => handleCloseTab(id)}
+              onMissing={dismissTab}
               onRegisterEvict={(fn) => (evictChatSlot = fn)}
               worktrees={references}
               git={isGitRepo}

@@ -41,11 +41,19 @@ interface VSCodeContextValue {
   active: () => boolean
   focused: () => boolean
   windowFocused: () => boolean
+  autoApprove: { enabled: () => boolean; failed: () => readonly string[]; toggle: () => void }
   getModelSelectorExpanded: () => boolean
   setModelSelectorExpanded: (value: boolean) => void
 }
 
 const VSCodeContext = createContext<VSCodeContextValue>()
+
+// Keep the last host snapshot across worktree switches, even when the entire provider remounts.
+const [approval, setApproval] = createSignal<Extract<ExtensionMessage, { type: "autoApproveStateLoaded" }>>({
+  type: "autoApproveStateLoaded",
+  value: readKiloInitialState()?.autoApprove ?? false,
+  requestIDs: [],
+})
 
 export const VSCodeProvider: ParentComponent = (props) => {
   const release = protect()
@@ -110,11 +118,14 @@ export const VSCodeProvider: ParentComponent = (props) => {
   const seededExpanded = readKiloInitialState()?.modelSelectorExpanded
   if (seededExpanded !== undefined) setExpanded(seededExpanded)
   handlers.add((message) => {
+    if (message?.type === "autoApproveStateLoaded") setApproval(message)
     if (message?.type === "modelSelectorExpandedLoaded") setExpanded(message.value)
     if (message?.type === "webviewActiveChanged") setActive(message.active)
     if (message?.type === "windowFocusChanged") setWindowFocused(message.focused)
   })
   if (seededExpanded === undefined) api.postMessage({ type: "requestModelSelectorExpanded" })
+  // Reload Webviews can reuse old HTML. Refresh once per provider, not once per composer.
+  api.postMessage({ type: "requestAutoApproveState" })
 
   onCleanup(() => {
     release()
@@ -142,6 +153,15 @@ export const VSCodeProvider: ParentComponent = (props) => {
     active,
     focused,
     windowFocused: () => windowFocused() && docVisible(),
+    autoApprove: {
+      enabled: () => approval().value,
+      failed: () => approval().requestIDs,
+      toggle() {
+        const value = !approval().value
+        setApproval({ ...approval(), value })
+        api.postMessage({ type: "persistAutoApproveState", value })
+      },
+    },
     getModelSelectorExpanded: expanded,
     setModelSelectorExpanded: (value: boolean) => {
       setExpanded(value)

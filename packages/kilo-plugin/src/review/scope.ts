@@ -94,7 +94,7 @@ type ScopeInput = {
 }
 
 /**
- * Without a requested target, uncommitted work wins, because it is what the user is iterating on.
+ * After worktree detection, uncommitted work wins in an ordinary checkout.
  *
  * A clean branch with commits since its base, is a branch review.
  *
@@ -200,12 +200,11 @@ function diverged(target: "branch" | "worktree", input: ScopeInput) {
       reason: `The base ref \`${input.base.ref}\` was not found or has no common history with \`${current}\`.`,
     } as const
   }
-  const changes =
-    input.visible !== undefined
-      ? { files: input.branchDiff, size: size(input.branchDiff), visible: input.visible }
-      : { files: input.branchDiff, size: size(input.branchDiff), patches: input.branchDiff }
-  if (input.branchDiff.length === 0 && input.visible === undefined) return { target: "empty" } as const
-  return { target, branch: current, base: input.base, ...changes } as const
+  const changes = { target, branch: current, base: input.base, files: input.branchDiff, size: size(input.branchDiff) }
+  if (input.visible !== undefined) return { ...changes, visible: input.visible }
+  if (input.split?.length) return { ...changes, split: input.split }
+  if (input.branchDiff.length === 0) return { target: "empty" } as const
+  return { ...changes, patches: input.branchDiff }
 }
 
 // Small, medium and large decide how many track reviewers to spawn.
@@ -235,23 +234,17 @@ const diff = (vcs: VcsHandle, input: Parameters<VcsHandle["diff"]>[0]) =>
     Effect.orElseSucceed(() => undefined),
   )
 
-// The user's base, the worktree's recorded parent, the inferred PR base, or the repository's inferred base.
-const reviewBase = (
-  env: Env,
-  info: Vcs.Info,
-  target: Target | undefined,
-  context: ScopeContext,
-  visible: string | undefined,
-): Effect.Effect<Base | { readonly reason: string } | null> =>
+const reviewBase = (env: Env, info: Vcs.Info, gathered: Gathered): Effect.Effect<Base | null> =>
   Effect.gen(function* () {
+    if (gathered.parent) return gathered.parent
+    const target = gathered.target
     if (target?.kind === "branch" && target.base) return { ref: target.base, source: "argument" } satisfies Base
-    if (target?.kind === "worktree") {
-      const recorded = yield* readWorktreeBase(env.directory)
-      if ("reason" in recorded) return recorded
-      return { ref: recorded.ref, source: "worktree" } satisfies Base
-    }
-    const pr = context.pullRequest
-    if (!target && visible === undefined && pr?.baseRef && pr.localBase === pr.head) {
+    if (target && target.kind !== "branch") return null
+    if (!info.branch.current) return null
+    const linked = env.location.project.directory !== env.location.project.canonical
+    if (!target && !linked && gathered.status.length) return null
+    const pr = gathered.context.pullRequest
+    if (pr?.baseRef && pr.localBase === pr.head) {
       return { ref: pr.baseRef, source: "pull-request" } satisfies Base
     }
     const inferred = yield* env.vcs.base().pipe(
@@ -259,10 +252,9 @@ const reviewBase = (
       Effect.orElseSucceed(() => null),
     )
     if (inferred) return { ref: inferred.ref, source: inferred.source } satisfies Base
-    // A branch cut from `HEAD` has no named reflog origin; for an explicit `branch` review, fall back to the default
-    // branch. The branch diff then verifies it. Inferred reviews keep failing over to `HEAD` instead.
+    // A branch cut from `HEAD` has no named reflog origin. The branch diff verifies the fallback.
     const fallback = info.branch.default
-    if (target?.kind === "branch" && fallback && fallback !== info.branch.current) {
+    if ((target || linked) && fallback && fallback !== info.branch.current) {
       return { ref: fallback, source: "default" } satisfies Base
     }
     return null
@@ -282,44 +274,50 @@ function rejection(resolved: ReturnType<typeof resolveScope>): string | undefine
   }
 }
 
-const needsBase = (target: Target | undefined, changes: number, info: Vcs.Info) =>
-  target?.kind === "branch" || target?.kind === "worktree" || (!target && changes === 0 && !!info.branch.current)
+// A worktree is one unit of work, even after pushing its commits or starting the next edit.
+const recordedBase = Effect.fn("KiloReview.recordedBase")(function* (
+  target: Target | undefined,
+  env: Env,
+  info: Vcs.Info,
+) {
+  if (target && target.kind !== "worktree") return
+  if (!target && (!info.branch.current || info.provider !== "git")) return
+  const recorded = yield* readWorktreeBase(env.directory)
+  if ("ref" in recorded) return { ref: recorded.ref, source: "worktree" } satisfies Base
+  if (target) return yield* Effect.fail(new Error(recorded.reason))
+})
 
 // Reads only what the target needs; this conditional order is the contract (see review-diff-selection.test.ts).
 const gather = Effect.fn("KiloReview.gather")(function* (args: Args, env: Env, info: Vcs.Info) {
-  const status = !args.target || args.target.kind === "uncommitted" ? (yield* env.vcs.status()).data : []
+  const parent = yield* recordedBase(args.target, env, info)
+  const target: Target | undefined = parent ? { kind: "worktree" } : args.target
+  const status = !target || target.kind === "uncommitted" ? (yield* env.vcs.status()).data : []
   const visible = visiblePath(env.location)
   const local = yield* loadLocal(env.directory)
   const pullRequest =
-    env.remote !== undefined && shouldInfer(args.target, visible, status.length, info)
+    env.remote !== undefined && shouldInfer(target, visible, status.length, info)
       ? yield* loadPullRequest(env.remote, env.directory)
       : undefined
   const context: ScopeContext = { ...local, ...(pullRequest ? { pullRequest } : {}) }
-  return { status, visible, context }
+  return { target, parent, status, visible, context }
 })
 
 type Gathered = {
+  readonly target?: Target
+  readonly parent?: Base
   readonly status: ReadonlyArray<Vcs.FileStatus>
   readonly visible: string | undefined
   readonly context: ScopeContext
 }
 
-const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (
-  args: Args,
-  env: Env,
-  info: Vcs.Info,
-  gathered: Gathered,
-) {
-  const branch = needsBase(args.target, gathered.status.length, info)
-  const base = branch ? yield* reviewBase(env, info, args.target, gathered.context, gathered.visible) : null
-  if (base && "reason" in base) return yield* Effect.fail(new Error(base.reason))
+const loadDiffs = Effect.fn("KiloReview.loadDiffs")(function* (env: Env, info: Vcs.Info, gathered: Gathered) {
+  const base = yield* reviewBase(env, info, gathered)
   // `branch` mode diffs the merge base against the working tree, so a branch review includes work in progress.
-  const branchDiff =
-    branch && base && info.branch.current ? yield* diff(env.vcs, { mode: "branch", base: base.ref }) : undefined
-  const uncommitted = gathered.status.length > 0 && !gathered.visible
-  const split = uncommitted ? yield* loadSplit(env.directory) : undefined
+  const branchDiff = base && info.branch.current ? yield* diff(env.vcs, { mode: "branch", base: base.ref }) : undefined
+  const checkIndex = !gathered.visible && (branchDiff !== undefined || gathered.status.length > 0)
+  const split = checkIndex ? yield* loadSplit(env.directory) : undefined
   // A split review never inlines the net patch, so only read it when it can be used.
-  const working = uncommitted && split?.length === 0 ? yield* diff(env.vcs, { mode: "working" }) : undefined
+  const working = !branchDiff && split?.length === 0 ? yield* diff(env.vcs, { mode: "working" }) : undefined
   return { base, branchDiff, working, split }
 })
 
@@ -329,11 +327,13 @@ export const initScope = Effect.fn("KiloReview.initScope")(function* (args: Args
   if (!info.provider) return yield* Effect.fail(new Error("No repository to review."))
 
   const gathered = yield* gather(args, env, info)
-  const { base, branchDiff, working, split } = yield* loadDiffs(args, env, info, gathered)
+  const { base, branchDiff, working, split } = yield* loadDiffs(env, info, gathered)
 
   if (args.target?.kind === "pull-request" && env.remote === undefined)
     return yield* Effect.fail(new Error(PR_REQUIRED))
 
+  // In an unmanaged linked checkout, prefer the combined diff only if Git could resolve its base.
+  const combined = branchDiff !== undefined && gathered.status.length > 0
   const resolved = resolveScope({
     info,
     status: gathered.status,
@@ -342,7 +342,7 @@ export const initScope = Effect.fn("KiloReview.initScope")(function* (args: Args
     working,
     split,
     visible: gathered.visible,
-    target: args.target,
+    target: gathered.target ?? (combined ? { kind: "branch" } : undefined),
     context: gathered.context,
   })
   const reason = rejection(resolved)

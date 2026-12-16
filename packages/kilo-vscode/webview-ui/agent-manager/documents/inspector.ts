@@ -1,14 +1,17 @@
-import { createMemo, type Accessor } from "solid-js"
+import { createMemo, createSignal, type Accessor } from "solid-js"
 import { createDocumentInspector } from "../../documents/state"
 import type { ExtensionMessage, WebviewMessage } from "../../src/types/messages/agent-manager"
 import type { createProjectStore } from "../project/store"
 import type { createSessions } from "../v2/sessions"
 import { createScratchpad } from "./scratchpad"
+import { documentSources } from "./sources"
 
 export function createAgentDocuments(input: {
   selection: Accessor<string | null>
   session: Accessor<string | undefined>
-  sessions: ReturnType<typeof createSessions>
+  target: Accessor<string | undefined>
+  owner: (id: string) => string | null | undefined
+  sessions: Pick<ReturnType<typeof createSessions>, "activityFor" | "get">
   store: Accessor<ReturnType<typeof createProjectStore>>
   project: Accessor<string | undefined>
   send: (message: WebviewMessage) => void
@@ -17,14 +20,24 @@ export function createAgentDocuments(input: {
   open: () => void
   close: () => void
 }) {
-  const session = createMemo(() => {
-    const id = input.session()
-    if (!id) return
-    if (input.sessions.get(id)?.agent === "multi-pr") return id
+  const [choice, setChoice] = createSignal<{ project?: string; worktree: string | null; id: string }>()
+  const [notes, setNotes] = createSignal<{ project?: string; id: string }>()
+  const sources = createMemo(() => {
     const state = input.store()
-    if (state.managedSessions().some((s) => s.parentSessionId === id || (s.id === id && s.parentSessionId))) return id
-    if (state.freed().some((s) => s.parentSessionId === id)) return id
+    const selected = choice()
+    return documentSources({
+      session: input.session(),
+      selection: input.selection(),
+      managed: state.managedSessions(),
+      freed: state.freed(),
+      owner: input.owner,
+      populated: notes()?.project === input.project() ? notes()?.id : undefined,
+      choice:
+        selected?.worktree === input.selection() && selected.project === input.project() ? selected.id : undefined,
+    })
   })
+  const candidate = createMemo(() => sources().candidate)
+  const session = createMemo(() => sources().reader)
   const inspector = createDocumentInspector(
     {
       send: (sessionId, file, contextKey) =>
@@ -49,8 +62,25 @@ export function createAgentDocuments(input: {
     input.visible,
     input.open,
     input.close,
-    session,
+    // Keep an open document and its review comments in the same scope when the first note arrives.
+    () => session() ?? candidate(),
+    input.target,
   )
-  const scratchpad = createScratchpad({ ...input, inspector, session, activity: input.sessions.activityFor })
-  return { ...inspector, scratchpad }
+  const scratchpad = createScratchpad({
+    ...input,
+    inspector,
+    session,
+    candidate,
+    activity: input.sessions.activityFor,
+    populated: (id) => setNotes(id ? { project: input.project(), id } : undefined),
+  })
+  return {
+    ...inspector,
+    scratchpad,
+    available: () =>
+      !!session() || sources().owners.length > 1 || inspector.isOpen() || inspector.documents.tabs().length > 0,
+    owners: () => sources().owners,
+    title: (id: string) => input.sessions.get(id)?.title,
+    choose: (id: string) => setChoice({ project: input.project(), worktree: input.selection(), id }),
+  }
 }

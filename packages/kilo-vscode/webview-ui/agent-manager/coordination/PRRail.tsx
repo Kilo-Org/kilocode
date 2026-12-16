@@ -16,7 +16,7 @@ import {
 } from "solid-js"
 import { Tooltip } from "@kilocode/kilo-ui/tooltip"
 import type { PRStatus } from "../../src/types/messages/agent-manager"
-import { FACES, type SidebarChild } from "./ChildRows"
+import { FACES, hasFace, type SidebarChild } from "./ChildRows"
 import { prTitle } from "./PRBadge"
 import { partitionPRs, prDisplay, prMeta, type PRCell } from "./pr-status"
 
@@ -30,8 +30,8 @@ interface Actions {
   onShowMerged: () => void
 }
 
-/** Full cell width, as in coordination.css. */
-const CELL = 12
+/** A 12px cell in coordination.css, allowing for subpixel rounding. */
+const MIN_CELL = 11.5
 /** The hover list folds merged agents once the whole group would need to scroll. */
 const LIST = 8
 
@@ -72,7 +72,7 @@ export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (coun
     let settled = ""
     const measure = () => {
       if (`${row.clientWidth}:${el.clientWidth}` === settled || row.clientWidth === 0) return
-      layout(el, row, untrack(groups).merged.length > 1, (folded, faces) => {
+      layout(el, row, untrack(groups), (folded, faces) => {
         setFold(folded)
         props.onFaces?.(faces)
       })
@@ -86,10 +86,12 @@ export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (coun
       observer.disconnect()
       cancelAnimationFrame(frame)
     })
-    // A PR or activity change alters the cells or faces without always resizing the rail.
+    // A status refresh replaces the rows, but only these counts affect the fit. Retrying
+    // every layout would unfold the merged button and lose its focus even on a check update.
+    const shape = createMemo(() => `${props.rows.length}:${groups().merged.length}:${props.rows.filter(hasFace).length}`)
     createEffect(
       on(
-        () => props.rows.map((row) => `${row.pr?.state ?? ""}:${row.activity}`).join(),
+        shape,
         () => {
           settled = ""
           cancelAnimationFrame(frame)
@@ -125,14 +127,23 @@ export const PRRail: Component<Actions & { rows: SidebarChild[]; onFaces?: (coun
  * Apply the first layout where every cell keeps its full size and no face wraps: everything, then merged cells folded
  * (one merged cell is narrower than its count), then one face fewer at a time. Otherwise the cells shrink.
  */
-function layout(el: HTMLElement, row: HTMLElement, foldable: boolean, apply: (fold: boolean, faces: number) => void) {
-  const candidates = [...(foldable ? [FACES + 1] : []), ...Array.from({ length: FACES + 1 }, (_, i) => FACES - i)]
+function layout(
+  el: HTMLElement,
+  row: HTMLElement,
+  groups: ReturnType<typeof partitionPRs>,
+  apply: (fold: boolean, faces: number) => void,
+) {
+  const foldable = groups.merged.length > 1
+  // Don't remount every merged cell on resize if even the entire row couldn't hold them without gaps.
+  const width = (groups.live.length + groups.merged.length) * MIN_CELL
+  const first = foldable && width <= row.getBoundingClientRect().width ? FACES + 1 : FACES
+  const candidates = Array.from({ length: first + 1 }, (_, i) => first - i)
   candidates.find((count) => {
     apply(foldable && count <= FACES, Math.min(count, FACES))
     const wrapped = row.querySelector<HTMLElement>(".am-coord-faces")
     if (wrapped && wrapped.scrollHeight > wrapped.clientHeight + 1) return false
     const cells = [...el.querySelectorAll(".am-coord-rail .am-coord-cell")]
-    return cells.every((cell) => cell.getBoundingClientRect().width >= CELL - 0.5)
+    return cells.every((cell) => cell.getBoundingClientRect().width >= MIN_CELL)
   })
 }
 

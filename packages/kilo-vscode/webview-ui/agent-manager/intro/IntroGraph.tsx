@@ -59,8 +59,6 @@ export function IntroGraph(props: { base: string }) {
                       groupStart={false}
                       groupEnd={false}
                       groupSize={1}
-                      renaming={false}
-                      renameValue=""
                       closeKeybind=""
                       openKeybind=""
                       stats={{
@@ -92,10 +90,6 @@ export function IntroGraph(props: { base: string }) {
                       }}
                       onClick={noop}
                       onDelete={noop}
-                      onStartRename={noop}
-                      onRenameInput={noop}
-                      onCommitRename={noop}
-                      onCancelRename={noop}
                       onRemoveStale={noop}
                       onCopyPath={noop}
                       onOpen={noop}

@@ -11,6 +11,7 @@ import type { ToHost } from "../../../src/protocol"
 import { imageMime } from "../../../src/shared/image-data-url"
 import { ReviewComments } from "../components/chat/ReviewComments"
 import { linkedAgents } from "../components/chat/linked-agents"
+import { swarmParent } from "../components/chat/swarm-board"
 import { useLanguage } from "../context/language"
 import { useVSCode } from "../context/vscode"
 import { BrowserReferences } from "./browser-references"
@@ -63,6 +64,12 @@ function EpicRow(props: { message: EpicMessage; onSelect?: (id: string) => void 
   const v2 = useV2()
   const active = useViewActive()
   const language = useLanguage()
+  // Epic messages are displayed in their recipient's session. Only workers carry a Swarm parent.
+  const parent = () => {
+    if (props.message.independent) return
+    const recipient = v2.data.session.get(props.message.to)
+    return swarmParent(recipient) ?? recipient?.id
+  }
   const title = (id: string, label?: string) =>
     linkedAgents()?.name(id) || v2.data.session.get(id)?.title?.trim() || (label !== id && label?.trim()) || language.t("session.untitled")
   const [open, setOpen] = createSignal(false)
@@ -84,6 +91,7 @@ function EpicRow(props: { message: EpicMessage; onSelect?: (id: string) => void 
         <BoardRoute
           from={props.message.from}
           to={props.message.to}
+          parentID={parent()}
           fromLabel={title(props.message.from, props.message.fromLabel)}
           toLabel={title(props.message.to, props.message.toLabel)}
           onSessionClick={props.onSelect}

@@ -30,3 +30,14 @@ export function createAutoApproveState(input: AutoApproveState) {
     set,
   }
 }
+
+// Keep a bounded snapshot in the extension host, even while no webview is listening.
+export function createAutoApproveFailures() {
+  let requestIDs: string[] = []
+  return {
+    snapshot: (value: boolean) => ({ type: "autoApproveStateLoaded" as const, value, requestIDs }),
+    record(id: string) {
+      requestIDs = [id, ...requestIDs.filter((item) => item !== id).slice(0, 99)]
+    },
+  }
+}

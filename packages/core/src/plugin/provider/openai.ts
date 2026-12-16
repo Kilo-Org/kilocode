@@ -82,7 +82,12 @@ const browser = (app: App.Info) =>
             Deferred.doneUnsafe(code, Exit.fail(new Error(error)))
             response
               .writeHead(400, { "Content-Type": "text/html" })
-              .end(OauthCallbackPage.brand(OauthCallbackPage.error(error, { provider: "ChatGPT" }), app.product)) // kilocode_change(oauth:513c5db12e0f) seam - product brand
+              .end(OauthCallbackPage.brand( // kilocode_change(oauth)
+                url.searchParams.get("state") === state && url.searchParams.get("error") === "access_denied"
+                  ? OauthCallbackPage.cancelled({ provider: "ChatGPT" })
+                  : OauthCallbackPage.error(error, { provider: "ChatGPT" }),
+                app.product, // kilocode_change(oauth)
+              )) // kilocode_change(oauth:513c5db12e0f) seam - product brand
             return
           }
           if (!value || url.searchParams.get("state") !== state) {

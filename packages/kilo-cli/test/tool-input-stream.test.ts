@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { LanguageModel, LLMEvent } from "@opencode/ai/effect"
+import { LanguageModel, StreamEvent } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { TestLLM } from "@opencode/ai/testing"
 import { OpenCode } from "@opencode/client"
@@ -39,7 +39,7 @@ test("a server booted with KiloHost.overrides streams session.tool.input.delta w
             () => [],
             [
               ...KiloHost.overrides,
-              LayerNodePlatform.llmClient.replace(Layer.succeedContext(model)),
+              LayerNodePlatform.aiClient.replace(Layer.succeedContext(model)),
               SessionRunnerModel.node.replace(
                 Layer.succeed(SessionRunnerModel.Service, {
                   select: () => Effect.succeed({
@@ -73,28 +73,22 @@ test("a server booted with KiloHost.overrides streams session.tool.input.delta w
         yield* Effect.addFinalizer(() => unsubscribe)
 
         yield* llm.push([
-          LLMEvent.toolInputStart({ id: "call-write", name: "write" }),
-          LLMEvent.toolInputDelta({ id: "call-write", name: "write", text: '{"path":"notes.md",' }),
-          LLMEvent.toolInputDelta({ id: "call-write", name: "write", text: '"content":"one\\ntwo\\n"}' }),
-          LLMEvent.toolInputEnd({ id: "call-write", name: "write" }),
-          LLMEvent.toolCall({
+          StreamEvent.toolInputStart({ id: "call-write", name: "write" }),
+          StreamEvent.toolInputDelta({ id: "call-write", name: "write", text: '{"path":"notes.md",' }),
+          StreamEvent.toolInputDelta({ id: "call-write", name: "write", text: '"content":"one\\ntwo\\n"}' }),
+          StreamEvent.toolInputEnd({ id: "call-write", name: "write" }),
+          StreamEvent.toolCall({
             id: "call-write",
             name: "write",
             input: { path: "notes.md", content: "one\ntwo\n" },
           }),
-          LLMEvent.stepFinish({
-            index: 0,
-            reason: { normalized: "tool-calls" },
-          }),
+          StreamEvent.finish({ reason: "tool-calls" }),
         ])
         yield* llm.push([
-          LLMEvent.textStart({ id: "txt" }),
-          LLMEvent.textDelta({ id: "txt", text: "Done." }),
-          LLMEvent.textEnd({ id: "txt" }),
-          LLMEvent.stepFinish({
-            index: 0,
-            reason: { normalized: "stop" },
-          }),
+          StreamEvent.textStart({ id: "txt" }),
+          StreamEvent.textDelta({ id: "txt", text: "Done." }),
+          StreamEvent.textEnd({ id: "txt" }),
+          StreamEvent.finish({ reason: "stop" }),
         ])
 
         const handler = Context.get(context, HttpRouter.HttpRouter)

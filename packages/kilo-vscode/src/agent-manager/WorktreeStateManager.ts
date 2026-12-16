@@ -61,6 +61,7 @@ export class WorktreeStateManager {
   private readonly file: string
   private worktrees = new Map<string, Worktree>()
   private sessions = new Map<string, ManagedSession>()
+  private unavailable = new Set<string>()
   private freed = new Map<string, FreedChild>()
   private closed = new Map<string, string | null>()
   private sections = new Map<string, Section>()
@@ -87,10 +88,6 @@ export class WorktreeStateManager {
     this.log = log
   }
 
-  // ---------------------------------------------------------------------------
-  // Queries
-  // ---------------------------------------------------------------------------
-
   getWorktrees(): Worktree[] {
     return [...this.worktrees.values()]
   }
@@ -115,13 +112,18 @@ export class WorktreeStateManager {
   }
 
   getSessions(worktreeId?: string): ManagedSession[] {
-    const all = [...this.sessions.values()]
-    if (worktreeId === undefined) return all
-    return all.filter((s) => s.worktreeId === worktreeId)
+    return [...this.sessions.values()].filter(
+      (s) => !this.unavailable.has(s.id) && (worktreeId === undefined || s.worktreeId === worktreeId),
+    )
   }
 
   getSession(id: string): ManagedSession | undefined {
-    return this.sessions.get(id)
+    return this.unavailable.has(id) ? undefined : this.sessions.get(id)
+  }
+
+  /** A different backend profile cannot open this tab, but shares the repository's state file. */
+  hideSession(id: string): void {
+    this.unavailable.add(id)
   }
 
   /** Children whose worktrees were freed, with their session IDs. */
@@ -154,23 +156,15 @@ export class WorktreeStateManager {
 
   /** Returns the worktree directory for a session, or undefined for local sessions. */
   directoryFor(sessionId: string): string | undefined {
-    const session = this.sessions.get(sessionId)
+    const session = this.getSession(sessionId)
     if (!session?.worktreeId) return undefined
     return this.worktrees.get(session.worktreeId)?.path
   }
 
   /** Returns all session IDs that belong to any worktree. */
   worktreeSessionIds(): Set<string> {
-    const ids = new Set<string>()
-    for (const s of this.sessions.values()) {
-      if (s.worktreeId) ids.add(s.id)
-    }
-    return ids
+    return new Set(this.getSessions().filter((s) => s.worktreeId).map((s) => s.id))
   }
-
-  // ---------------------------------------------------------------------------
-  // Mutations
-  // ---------------------------------------------------------------------------
 
   addWorktree(params: {
     branch: string
@@ -303,7 +297,16 @@ export class WorktreeStateManager {
     const wt = this.worktrees.get(id)
     if (!wt || wt.ownerSessionId === sessionId) return
     wt.ownerSessionId = sessionId
+    wt.ownerParentSessionId = this.sessions.get(sessionId)?.parentSessionId
+    wt.recoveredOwner = undefined
     void this.save()
+  }
+
+  restoreLink(wt: Worktree, owner: string, parent: string, target: string | null): void {
+    if (!this.getSession(parent)) this.addSession(parent, target)
+    wt.ownerParentSessionId = parent
+    wt.recoveredOwner = true
+    this.addSession(owner, wt.id, parent)
   }
 
   /** Pin or unpin a worktree. Multi-version siblings follow so the group stays together. */
@@ -376,13 +379,16 @@ export class WorktreeStateManager {
 
   addSession(sessionId: string, worktreeId: string | null, parentSessionId?: string): ManagedSession {
     this.closed.delete(sessionId)
-    // A freed child filed again, such as by Reopen, is its parent's child again.
-    const parent = parentSessionId ?? this.freed.get(sessionId)?.parentSessionId
-    this.freed.delete(sessionId)
-    const created = new Date().toISOString()
-    const session: ManagedSession = { id: sessionId, worktreeId, createdAt: created, parentSessionId: parent }
-    this.sessions.set(sessionId, session)
+    this.unavailable.delete(sessionId)
     const worktree = worktreeId ? this.worktrees.get(worktreeId) : undefined
+    const existing = this.sessions.get(sessionId)
+    // A freed child filed again, such as by Reopen, is its parent's child again.
+    const parent = parentSessionId ?? existing?.parentSessionId ?? this.freed.get(sessionId)?.parentSessionId ??
+      (worktree?.ownerSessionId === sessionId ? worktree.ownerParentSessionId : undefined)
+    this.freed.delete(sessionId)
+    const createdAt = existing?.createdAt ?? new Date().toISOString()
+    const session: ManagedSession = { ...existing, id: sessionId, worktreeId, createdAt, parentSessionId: parent }
+    this.sessions.set(sessionId, session)
     if (worktree?.autoNameSessionId && worktreeId && this.getSessions(worktreeId).length > 1) {
       worktree.autoNameSessionId = undefined
       worktree.autoNamePromptCount = undefined
@@ -423,6 +429,8 @@ export class WorktreeStateManager {
   }
 
   closeSession(id: string, worktreeId: string | null): void {
+    const wt = worktreeId && this.worktrees.get(worktreeId)
+    if (wt && wt.ownerSessionId === id) wt.ownerParentSessionId ??= this.sessions.get(id)?.parentSessionId
     this.closed.delete(id)
     this.closed.set(id, worktreeId)
     if (this.closed.size > CLOSED_LIMIT) this.closed.delete(this.closed.keys().next().value!)
@@ -436,6 +444,7 @@ export class WorktreeStateManager {
   }
 
   removeSession(id: string): void {
+    this.unavailable.delete(id)
     this.sessions.delete(id)
     this.pruneFreed(new Set([id]))
 
@@ -459,12 +468,8 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  // ---------------------------------------------------------------------------
-  // Tab order
-  // ---------------------------------------------------------------------------
-
   getTabOrder(): Record<string, string[]> {
-    return this.tabOrder
+    return this.visibleTabs(this.tabOrder)
   }
 
   setTabOrder(key: string, order: string[]): void {
@@ -472,12 +477,13 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  // ---------------------------------------------------------------------------
-  // Pinned tabs
-  // ---------------------------------------------------------------------------
-
   getPinnedTabs(): Record<string, string[]> {
-    return this.pinnedTabs
+    return this.visibleTabs(this.pinnedTabs)
+  }
+
+  private visibleTabs(tabs: Record<string, string[]>) {
+    if (!this.unavailable.size) return tabs
+    return Object.fromEntries(Object.entries(tabs).map(([key, ids]) => [key, ids.filter((id) => !this.unavailable.has(id))]))
   }
 
   /** Pinned session ids for one context, in pin order. An empty list clears the key. */
@@ -507,10 +513,6 @@ export class WorktreeStateManager {
     this.activeTarget = target
     void this.save()
   }
-
-  // ---------------------------------------------------------------------------
-  // Worktree order
-  // ---------------------------------------------------------------------------
 
   getWorktreeOrder(): string[] {
     return this.worktreeOrder
@@ -692,10 +694,6 @@ export class WorktreeStateManager {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Sessions collapsed
-  // ---------------------------------------------------------------------------
-
   getSessionsCollapsed(): boolean {
     return this.collapsed
   }
@@ -704,10 +702,6 @@ export class WorktreeStateManager {
     this.collapsed = value
     void this.save()
   }
-
-  // ---------------------------------------------------------------------------
-  // Sidebar collapsed
-  // ---------------------------------------------------------------------------
 
   getSidebarCollapsed(): boolean {
     return this.sidebar
@@ -718,10 +712,6 @@ export class WorktreeStateManager {
     void this.save()
   }
 
-  // ---------------------------------------------------------------------------
-  // Review diff style
-  // ---------------------------------------------------------------------------
-
   getReviewDiffStyle(): "unified" | "split" {
     return this.reviewDiffStyle
   }
@@ -730,10 +720,6 @@ export class WorktreeStateManager {
     this.reviewDiffStyle = value
     void this.save()
   }
-
-  // ---------------------------------------------------------------------------
-  // Default base branch
-  // ---------------------------------------------------------------------------
 
   getDefaultBaseBranch(): string | undefined {
     return this.defaultBase
@@ -793,6 +779,7 @@ export class WorktreeStateManager {
     const data = JSON.parse(content) as StateFile
     this.worktrees.clear()
     this.sessions.clear()
+    this.unavailable.clear()
     this.closed.clear()
     this.sections.clear()
     this.tabOrder = {}

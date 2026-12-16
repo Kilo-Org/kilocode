@@ -13,6 +13,7 @@ import {
   type SessionMessageInfo,
 } from "@opencode/client/promise"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { KiloPermission } from "@opencode/schema/kilocode/permission" // kilocode_change(sandbox)
 import { EOL } from "node:os"
 import { toolOutputText, type MiniToolPart } from "@opencode/tui/mini/tool"
 import { autoRejectedPermissionError } from "../kilocode/run-permission" // kilocode_change(autoreject)
@@ -21,6 +22,7 @@ import { UI } from "./ui"
 
 type Input = {
   client: OpenCodeClient
+  unarchive?: boolean // kilocode_change(cli) - an explicit resume reopens an archived run
   sessionID: string
   location: LocationRef
   message: string
@@ -98,7 +100,8 @@ export async function runNonInteractivePrompt(input: Input) {
 
   let autoRejected = false // kilocode_change(autoreject) - a plain run that rejects an ask must fail
   const replyPermission = async (request: PermissionRequest) => {
-    if (!input.auto)
+    const approve = input.auto && !KiloPermission.requiresPerson(request.metadata) // kilocode_change(sandbox)
+    if (!approve)
       UI.println(
         UI.Style.TEXT_WARNING_BOLD + "!",
         UI.Style.TEXT_NORMAL +
@@ -108,8 +111,8 @@ export async function runNonInteractivePrompt(input: Input) {
       .reply({
         sessionID: request.sessionID,
         requestID: request.id,
-        decision: input.auto && request.metadata?.["interactive"] !== true ? "once" : "reject", // kilocode_change(sandbox) seam - --auto never approves a request that requires a person
-        ...(input.auto ? {} : { message: PERMISSION_REJECTED_FEEDBACK }),
+        decision: approve ? "once" : "reject",
+        ...(approve ? {} : { message: PERMISSION_REJECTED_FEEDBACK }),
       })
       .then(() => (autoRejected = autoRejected || !input.auto)) // kilocode_change(autoreject) - only a reply that succeeded rejected the ask
       .catch(() => {})
@@ -226,6 +229,7 @@ export async function runNonInteractivePrompt(input: Input) {
       delivery: "steer",
     })
     await state.admission
+    if (input.unarchive) await input.client.session.update({ sessionID: input.sessionID, archived: false }) // kilocode_change(cli)
     const [permissions, forms, globals] = await Promise.all([
       input.client.permission.list({ sessionID: input.sessionID }).catch(() => []),
       input.client.session.form.list({ sessionID: input.sessionID }).catch(() => []),

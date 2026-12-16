@@ -13,6 +13,20 @@ const prices = [
 ]
 
 describe("Gateway settlement", () => {
+  test("context sizing changes recorded tokens without repricing a reported charge", () => {
+    const tokens = { nonCachedInputTokens: 1_000_000, contextTokens: 200_000 }
+    const settle = (usage: Usage) => SessionUsage.record(usage, prices, "kilo")
+    const paid = settle(new Usage({ ...tokens, cost: 0.125 }))
+    expect(paid.tokens.input).toBe(200_000)
+    expect(paid.cost).toBe(Money.USD.make(0.125))
+    expect(settle(new Usage({ ...tokens, cost: 0 })).cost).toBe(Money.USD.zero)
+    expect(settle(new Usage(tokens)).cost).toBe(Money.USD.make(2))
+    const byok = { is_byok: true, cost_details: { upstream_inference_cost: 0.25 } }
+    expect(settle(new Usage({ ...tokens, cost: 0, providerMetadata: { openrouter: byok } })).cost).toBe(
+      Money.USD.make(0.25),
+    )
+  })
+
   test.each(["openrouter", "anthropic", "openai"])("uses the Kilo charge in usage.cost on the %s dialect", (key) => {
     const cost = (usage: Record<string, unknown>) =>
       KiloSessionUsage.providerCost(new Usage({ providerMetadata: { [key]: usage } }), "kilo")

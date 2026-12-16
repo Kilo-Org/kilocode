@@ -13,10 +13,15 @@ export interface Runtime {
   readonly enabled: Effect.Effect<boolean>
   readonly permission: { readonly assert: (input: AssertInput) => Effect.Effect<void, Tool.Error> }
   /** Publishes the board's new revision after a post. */
-  readonly changed: (sessionID: SessionID) => Effect.Effect<void>
+  readonly changed: (sessionID: SessionID, scope: BoardStore.Scope) => Effect.Effect<void>
 }
 
+const scope = Schema.optional(Schema.NullOr(Schema.Literals(["local", "swarm"]))).annotate({
+  description: 'Use "local" for native subagents or "swarm" for managed worktrees. Required for ALL with both audiences. Native subagents only have "local".',
+})
+
 const Read = Schema.Struct({
+  scope,
   since: Schema.optional(Schema.NullOr(Schema.String)).annotate({
     description:
       "Cursor from your last board_read, not an ID from board_post. Omit or send null to start at the beginning.",
@@ -27,9 +32,10 @@ const Read = Schema.Struct({
 })
 
 const Post = Schema.Struct({
+  scope,
   to: Schema.String.annotate({
     description:
-      "A known participant ID from subagent or board_read; your own row is flagged self: true (the main row is the board root), and a post to yourself is refused. ALL is for team-wide updates.",
+      'Use "ALL" for this board, "main" for its owner, or a participant ID from this board. Your own row is flagged self: true; you cannot post to yourself.',
   }),
   type: BoardStore.Kind,
   body: Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
@@ -61,6 +67,7 @@ export function makeTools(runtime: Runtime) {
         const since = params.since?.trim()
         const result = yield* BoardStore.read(runtime.store, {
           sessionID: context.sessionID,
+          scope: params.scope ?? undefined,
           ...(since ? { since } : {}),
           ...(params.limit == null ? {} : { limit: params.limit }),
         }).pipe(Effect.mapError(toolError))
@@ -68,6 +75,7 @@ export function makeTools(runtime: Runtime) {
           content: JSON.stringify(result),
           metadata: {
             title: "Shared agent board",
+            scope: result.scope,
             ...(result.cursor === undefined ? {} : { cursor: result.cursor }),
             hasMore: result.hasMore,
             truncated: false,
@@ -98,8 +106,9 @@ export function makeTools(runtime: Runtime) {
           source: { type: "tool", messageID: context.messageID, id: context.id },
         })
         const reply = params.reply_to?.trim()
-        const { message, availability } = yield* BoardStore.post(runtime.store, {
+        const { message, availability, scope } = yield* BoardStore.post(runtime.store, {
           sessionID: context.sessionID,
+          scope: params.scope ?? undefined,
           messageID: context.messageID,
           callID: context.id,
           to: params.to,
@@ -107,17 +116,19 @@ export function makeTools(runtime: Runtime) {
           body: params.body,
           ...(reply ? { reply_to: reply } : {}),
         }).pipe(Effect.mapError(toolError))
-        yield* runtime.changed(context.sessionID)
+        yield* runtime.changed(context.sessionID, scope)
         const warning = warn(availability)
         return {
           content: JSON.stringify({
             ...message,
+            scope,
             availability,
             receipt: "Stored only. This does not confirm delivery, reading, or action, and does not wake recipients.",
             ...(warning ? { warning } : {}),
           }),
           metadata: {
             title: `${message.type} to ${message.to}`,
+            scope,
             id: message.id,
             from: message.from,
             to: message.to,

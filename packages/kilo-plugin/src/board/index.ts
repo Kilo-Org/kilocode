@@ -107,10 +107,10 @@ export const Plugin = define({
         }),
     }
 
-    const changed = (sessionID: SessionID) =>
-      BoardStore.head(store, sessionID).pipe(
+    const changed = (sessionID: SessionID, scope: BoardStore.Scope) =>
+      BoardStore.head(store, sessionID, scope).pipe(
         Effect.flatMap((head) =>
-          Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })),
+          head ? Effect.flatMap(Ref.get(emit), (publish) => publish({ sessionID: head.root, revision: head.revision })) : Effect.void,
         ),
         Effect.ignore,
       )
@@ -176,7 +176,7 @@ export const Plugin = define({
         ctx.storage.scan({ prefix, ...(after ? { after } : {}), limit: 1000 }).pipe(
           Effect.flatMap((result) => {
             const items = result.entries.flatMap((entry): [string, BoardNotice.Marker][] =>
-              typeof entry.value === "number" || entry.value === "unavailable"
+              BoardNotice.isMarker(entry.value)
                 ? [[entry.key.slice(prefix.length), entry.value]]
                 : [],
             )
@@ -189,10 +189,11 @@ export const Plugin = define({
     const annotate = (event: { sessionID: string; messages: SessionContext["messages"] }) =>
       flagged(event.sessionID).pipe(Effect.map((markers) => BoardNotice.apply(event.messages, markers)))
 
+    const notifier = BoardContext.notifier(store)
     yield* ctx.session.hook("context", (event) =>
       Effect.gen(function* () {
         yield* annotate(event)
-        let instructions = BoardContext.instructions
+        let epic = false
         if (state.visible && ("board_read" in event.tools || "board_post" in event.tools)) {
           const audience = yield* BoardStore.access(store, event.sessionID).pipe(
             Effect.tap(() => Effect.sync(() => probeFailed.delete(event.sessionID))),
@@ -224,22 +225,27 @@ export const Plugin = define({
             event.system.push({ type: "text", text: BoardContext.solo })
           } else if (audience.value === "readOnly") {
             delete event.tools.board_post
-          } else if (audience.value === "epic") {
-            instructions = BoardContext.epic
-          }
+          } else epic = audience.value === "epic"
         }
         if (!state.visible || !("board_read" in event.tools)) {
           exposed.delete(event.sessionID)
           return
         }
         exposed.add(event.sessionID)
+        const instructions = epic ? BoardContext.epic : BoardContext.instructions
         event.system.push({ type: "text", text: "board_post" in event.tools ? instructions : BoardContext.readOnly })
+        // A new or resumed worker can have a decision waiting before it runs its first tool.
+        if (event.messages.at(-1)?.role === "tool") return
+        const marker = yield* notifier.start(event.sessionID)
+        if (marker === undefined || marker === "unavailable") return
+        const text = marker === "both" ? BoardContext.both : marker === "swarm" ? BoardContext.pending : BoardContext.local
+        event.system.push({ type: "text", text })
       }),
     )
+    yield* ctx.session.hook("experimental.idle", (event) => Effect.sync(() => notifier.settle(event.sessionID)))
     yield* ctx.session.hook("compaction", annotate)
     yield* ctx.session.hook("generate", annotate)
 
-    const notifier = BoardContext.notifier(store)
     yield* ctx.tool.hook("execute.after", (event) =>
       Effect.gen(function* () {
         if (event.status !== "completed" || !state.visible || !exposed.has(event.sessionID)) return

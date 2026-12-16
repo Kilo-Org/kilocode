@@ -1314,6 +1314,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Uitgeklapt",
   "settings.display.reasoningDisplay.preview": "Voorbeeld",
   "settings.display.reasoningDisplay.headline": "Kop",
+  "settings.display.chatMaxWidth.title": "Maximale sessiebreedte",
+  "settings.display.chatMaxWidth.description": "Breedte in tekens (ch). Vul 0 in voor de volledige breedte of maak het veld leeg om de standaardwaarde te herstellen.",
   "settings.display.shiftTabCycle.title": "Doorloop niveaus van redeneringsinspanning met Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Druk op Shift+Tab in een promptinvoerveld om naar het volgende niveau van redeneringsinspanning te gaan. Schakel dit uit om Shift+Tab te behouden voor focusnavigatie via het toetsenbord.",

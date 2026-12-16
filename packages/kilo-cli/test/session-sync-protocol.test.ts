@@ -1,4 +1,4 @@
-import { expect, spyOn } from "bun:test"
+import { expect, jest, spyOn } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { digest, request, retryTime } from "../src/session-sync/protocol"
@@ -148,6 +148,7 @@ it.live(
       bytes[0] = 1
       bytes[bytes.length - 1] = 2
       const hash = digest(bytes)
+      const methods: string[] = []
       const server = yield* Effect.acquireRelease(
         Effect.sync(() =>
           Bun.serve({
@@ -155,9 +156,9 @@ it.live(
             port: 0,
             fetch: async (incoming) => {
               const received = new Uint8Array(await incoming.arrayBuffer())
-              // Exercise the native AbortSignal deadline over a real socket; fake clocks do not
-              // drive the platform fetch timer. Finish beyond its former fixed 30-second ceiling.
-              await Bun.sleep(31_000)
+              methods.push(incoming.method)
+              // Bun's fake timers drive AbortSignal.timeout. Advance only after the real upload arrives.
+              jest.advanceTimersByTime(31_000)
               return Response.json({ hash: digest(received), bytes: received.byteLength })
             },
           }),
@@ -167,10 +168,20 @@ it.live(
             server.stop(true)
           }),
       )
+      yield* Effect.acquireRelease(
+        Effect.sync(() => jest.useFakeTimers()),
+        () => Effect.sync(() => jest.useRealTimers()),
+      )
+      // The same delay must actually abort a metadata request, or the blob could pass with a frozen clock.
+      expect(yield* request(`${server.url}state`, token).pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "network_error", retryable: true },
+      })
       expect(yield* request(`${server.url}blob`, token, "PUT", bytes)).toEqual({
         hash,
         bytes: bytes.byteLength,
       })
+      expect(methods).toEqual(["GET", "PUT"])
     }),
   40_000,
 )

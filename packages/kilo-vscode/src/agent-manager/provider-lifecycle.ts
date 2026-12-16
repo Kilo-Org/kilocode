@@ -19,6 +19,8 @@ import { sessionCreateBody } from "./session-create"
 import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import type { CreateWorktreeResult } from "./WorktreeManager"
 import { cascade, withDeleting } from "./coordination/cascade"
+import { ownedLink } from "./coordination/links"
+import { deletionScope, type WorktreeDeletion } from "../shared/worktree-ownership"
 
 export async function runLifecycleSetup(
   input: Parameters<typeof runWorktreeSetupScript>[0],
@@ -124,6 +126,7 @@ export interface LifecycleHost {
   skipStats: (worktreeId: string, projectId: string) => void
   unskipStats: (worktreeId: string, projectId: string) => void
   removePR: (worktreeId: string, projectId: string) => void
+  checkChild: (worktree: Worktree, projectId: string) => Promise<string | undefined>
   removeRun: (worktreeId: string) => Promise<void>
   /** Stop the run script's terminal; false aborts the worktree removal. */
   clearRun: (worktreeId: string) => Promise<boolean>
@@ -273,28 +276,55 @@ async function worktreeSessions(client: OpenCodeClient, directory: string, manag
   return [...listed]
 }
 
-/** Delete a worktree, its owned descendant worktrees (bottom-up), and dissociate their sessions. */
+/** Only an unowned checkout can be the root of an explicit family deletion. */
 export async function deleteLifecycleWorktree(
   ctx: ProjectContext,
   host: LifecycleHost,
-  worktreeId: string,
+  target: WorktreeDeletion,
 ): Promise<null> {
   const state = ctx.peekState()
   if (!state) return null
+  const worktreeId = target.worktreeId
   const worktree = state.getWorktree(worktreeId)
   if (!worktree) {
     host.log(`Worktree ${worktreeId} not found in state`)
     return null
   }
-  const targets = cascade(state, worktreeId)
-  const message = await withDeleting(targets.sessions, [worktree, ...targets.descendants], async () => {
+  const fail = (message: string) =>
+    host.post({ type: "error", code: "agentManager.worktreeDeleteFailed", projectId: ctx.id, worktreeId, message })
+  if (target.scope !== deletionScope(worktree)) {
+    host.log(`Rejected ${target.scope} deletion of ${worktreeId}: worktree ownership changed or unavailable`)
+    // Cancel a stale confirmation and clear the row's optimistic busy state without attempting teardown.
+    fail("")
+    return null
+  }
+  const child = target.scope === "worker"
+  const error = child
+    ? await teardownChild(ctx, host, worktree, { check: (wt) => host.checkChild(wt, ctx.id) })
+    : await deleteFamily(ctx, host, state, worktree)
+  if (error) fail(child ? childFailure(worktree, error) : error)
+  return null
+}
+
+function childFailure(child: Worktree, error: string) {
+  return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
+}
+
+export async function teardownChild(ctx: ProjectContext, host: LifecycleHost, worktree: Worktree, opts: Teardown) {
+  const state = ctx.peekState()
+  if (!state) return "its project is no longer available"
+  const targets = cascade(state, worktree.id)
+  if (targets.descendants.length) return "release its child worktrees first"
+  return withDeleting(targets.sessions, [worktree], () => teardownWorktree(ctx, host, worktree.id, opts))
+}
+
+async function deleteFamily(ctx: ProjectContext, host: LifecycleHost, state: WorktreeStateManager, worktree: Worktree) {
+  const targets = cascade(state, worktree.id)
+  return withDeleting(targets.sessions, [worktree, ...targets.descendants], async () => {
     const blocked = await teardownDescendants(ctx, host, targets.descendants, worktree)
     if (blocked) return blocked
-    return teardownWorktree(ctx, host, worktreeId, {})
+    return teardownWorktree(ctx, host, worktree.id, {})
   })
-  if (message)
-    host.post({ type: "error", code: "agentManager.worktreeDeleteFailed", projectId: ctx.id, worktreeId, message })
-  return null
 }
 
 /** Verify a worktree has no active or waiting sessions. Returns retained session IDs or why it must stay. */
@@ -330,7 +360,7 @@ async function teardownDescendants(
   // Explicit deletion covers local changes in every owned checkout, just as it does in the parent.
   for (const child of descendants) {
     const error = await teardownWorktree(ctx, host, child.id, { interrupt: child.ownerSessionId })
-    if (error) return `Failed to delete child worktree "${child.label ?? child.branch}": ${error}`
+    if (error) return childFailure(child, error)
   }
   return undefined
 }
@@ -640,7 +670,7 @@ export async function promoteLifecycleSession(
       worktreeId: created.worktree.id,
     })
     // A move the server never queued leaves the worktree unused.
-    await deleteLifecycleWorktree(ctx, host, created.worktree.id)
+    await deleteLifecycleWorktree(ctx, host, { worktreeId: created.worktree.id, scope: "family" })
     host.push()
     return null
   }
@@ -802,14 +832,21 @@ export async function closeLifecycleSession(
   sessionId: string,
 ): Promise<null> {
   const state = ctx.peekState()
+  // Closing a tab must not interrupt a worker or discard its link to the coordinator.
+  const session = state?.getSession(sessionId)
+  if (state && session && ownedLink(state, session)) {
+    // The webview also reports a missing transcript through this path.
+    const client = await host.client()
+    const missing = await client.session.get({ sessionID: sessionId }).then(() => false, sessionMissing)
+    if (!missing) return null
+  }
   await host.abort([sessionId])
   if (state) {
     // Git metadata still names the worktree's first session after a tab is closed. Mark the close so recovery
     // can distinguish it from a lost filing. History can still reopen it by filing it again.
     const worktreeId =
       state.getSession(sessionId)?.worktreeId ?? ctx.sessions().find((item) => item.id === sessionId)?.worktreeId
-    if (worktreeId) state.closeSession(sessionId, worktreeId)
-    else state.removeSession(sessionId)
+    state.closeSession(sessionId, worktreeId ?? null)
     host.push()
   }
   host.log(`Closed session ${sessionId}`)

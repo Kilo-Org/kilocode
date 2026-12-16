@@ -182,12 +182,18 @@ export const layer = Layer.effect(
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {
-          // kilocode_change start - steer: stop the model call, never the checkpoint being written. A compaction is
-          // all-or-nothing and its summary may already be paid for; the caller admits the prompt anyway, so the
-          // boundary after the compaction delivers it. An interruption without `steer` still cancels one.
-          const compacting = options?.steer === true && (yield* SessionCompaction.running(db, sessionID))
-          const interrupted = compacting ? false : yield* coordinator.interrupt(sessionID, "user")
-          // kilocode_change end
+          // The user stops pending doorbells along with the current execution. Serialize
+          // their retirement with report acknowledgement; later notices get fresh wakes.
+          const interrupted = yield* db
+            .transaction(() =>
+              Effect.gen(function* () {
+                if (!(yield* coordinator.isActive(sessionID)) || coordinator.interruption(sessionID)) return false
+                if (options?.steer && (yield* SessionCompaction.running(db, sessionID))) return false // kilocode_change(steer) - keep the checkpoint and pending wakes intact
+                yield* SessionInbox.retireWakes(db, sessionID)
+                return yield* coordinator.interrupt(sessionID, "user")
+              }),
+            )
+            .pipe(Effect.orDie)
           if (!options?.resume) return interrupted
           // Resume steering input and between-turn control work from the interrupted
           // intent. Queued next-turn prompts stay parked: a steer-scoped drain never

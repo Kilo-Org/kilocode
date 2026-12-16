@@ -2,6 +2,7 @@
 // talks to the server directly; handlers here own worktree state, host actions, and panel lifecycle.
 import * as vscode from "vscode"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { AgentManagerConnection } from "./connection"
 import type { ScratchpadDocuments } from "./coordination/scratchpad"
 import type { Host, PanelContext } from "./host"
@@ -57,7 +58,7 @@ export interface MessageHost {
   waitForStateReady: (where: string) => Promise<void>
   openPanel: (preserveFocus?: boolean) => void
   onCreateWorktree: (opts: WorktreeLaunchOptions) => Promise<void>
-  onDeleteWorktree: (worktreeId: string) => Promise<null>
+  onDeleteWorktree: (target: WorktreeDeletion) => Promise<null>
   onRemoveStaleWorktree: (worktreeId: string, keepSessions: boolean) => Promise<null>
   recover: (message: RecoveryMessage) => Promise<null>
   projectFor: (m: AgentManagerInMessage) => ProjectContext | undefined
@@ -142,7 +143,7 @@ async function handleWorktree(m: AgentManagerInMessage, ctx: ProjectContext, hos
     return true
   }
   if (m.type === "agentManager.deleteWorktree") {
-    await host.onDeleteWorktree(m.worktreeId)
+    await host.onDeleteWorktree(m)
     return true
   }
   if (m.type === "agentManager.removeStaleWorktree") {
@@ -218,7 +219,7 @@ async function handleSession(m: AgentManagerInMessage, ctx: ProjectContext, host
         if (!state.getSession(m.sessionId)) state.addSession(m.sessionId, null)
         return
       }
-      state.removeSession(m.sessionId)
+      if (state.getSession(m.sessionId)) state.removeSession(m.sessionId)
     })
     return true
   }

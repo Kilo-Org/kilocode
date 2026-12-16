@@ -255,11 +255,6 @@ export interface Interface extends State.Transformable<Editor> {
     }) => Effect.Effect<void, AuthorizationError>
     /** Selects a stored credential as the active integration connection. */
     readonly activate: (credentialID: Credential.ID) => Effect.Effect<void>
-    /** Updates a stored credential exposed as a connection. */
-    readonly update: (
-      credentialID: Credential.ID,
-      updates: Partial<Pick<Credential.Info, "label">>,
-    ) => Effect.Effect<void>
     /** Removes a stored credential connection. */
     readonly remove: (credentialID: Credential.ID) => Effect.Effect<void>
     /** Reports or clears a runtime problem with a connection; `get` and `list` project it onto the connection. */
@@ -987,9 +982,6 @@ const layer = Layer.effect(
           yield* credentials.activate(credentialID)
         }),
         // kilocode_change end
-        update: Effect.fn("Integration.connection.update")((credentialID, updates) =>
-          credentials.update(credentialID, updates),
-        ),
         remove: Effect.fn("Integration.connection.remove")(function* (credentialID) {
           const credential = yield* credentials.get(credentialID)
           const value = credential?.value

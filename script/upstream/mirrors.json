@@ -3,7 +3,7 @@
   "mirrors": {
     "packages/cli/src/index.ts": {
       "mirror": "packages/kilo-cli/src/main.ts",
-      "sha": "e5a47e6c3d874e88b520748edc36ad593fbb6e04",
+      "sha": "e18e4d7db0f93f86dc57e5478de7b0e03bff1b86",
       "why": "The host owns the CLI entry: it must run upstream's CLI with Kilo's plugins, service replacements, product identity and extra commands, and upstream's entry exposes no hook for any of that.",
       "invariants": [
         "Everything upstream's entry does to start a command still runs here, and upstream fixes to this file (teardown and exit codes, the shutdown deadline, observability, heap and CPU profiling) are taken as-is.",
@@ -24,7 +24,7 @@
     },
     "packages/cli/src/server-process.ts": {
       "mirror": "packages/kilo-cli/src/server-process.ts",
-      "sha": "131b23fd3c54a4229063a4cb0f9d3346dffb1a4b",
+      "sha": "883a4d19f283aaa133b0de4c4830834404a6c4f6",
       "why": "Kilo starts the server with its own service replacements, authenticated remote HTTP aliases and the gate of the move to Kilo v2; upstream's `ServerProcess.run` has no option for any of them.",
       "invariants": [
         "`Options.overrides` stays optional and reaches the server launch as its last argument, so a caller that omits it gets upstream's behavior.",
@@ -52,6 +52,14 @@
         "Every upstream theme stays imported and listed in `DEFAULT_THEMES`; a theme upstream adds in a re-merge is imported and listed here too.",
         "`kilo` stays the last entry, loaded from `./theme.json`.",
         "Theme assets and the v1 types import from `../../tui/src/theme/*` because `@opencode/theme` exports only `./tui` and `./tui/v1`, not the assets."
+      ]
+    },
+    "packages/tui/src/theme/discovery.ts": {
+      "mirror": "packages/kilo-cli/src/tui-theme-discovery.ts",
+      "sha": "d2bbfa7a819b33b204943208407587d2f188f189",
+      "why": "The TUI parses theme files before plugins can intervene. A single JSON syntax error rejects the entire scan and resets the active theme.",
+      "invariants": [
+        "Skip malformed JSON per file without shadowing an earlier valid theme of the same name. Keep upstream file ordering and filesystem error handling."
       ]
     },
     "packages/tui/src/util/config-directories.ts": {

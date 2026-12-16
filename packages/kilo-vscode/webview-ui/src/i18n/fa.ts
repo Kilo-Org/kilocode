@@ -1331,6 +1331,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "باز",
   "settings.display.reasoningDisplay.preview": "پیش‌نمایش",
   "settings.display.reasoningDisplay.headline": "عنوان",
+  "settings.display.chatMaxWidth.title": "حداکثر عرض نشست",
+  "settings.display.chatMaxWidth.description": "عرض بر حسب نویسه (ch). برای عرض کامل ۰ را وارد کنید یا برای بازنشانی، فیلد را خالی کنید.",
   "settings.display.shiftTabCycle.title": "چرخش سطح استدلال با Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "در ورودی پرامپت، Shift+Tab را فشار دهید تا به سطح تلاش استدلال بعدی بروید. برای حفظ عملکرد Shift+Tab جهت ناوبری فوکوس صفحه‌کلید، این گزینه را غیرفعال کنید.",

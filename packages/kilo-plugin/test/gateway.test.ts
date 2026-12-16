@@ -3,7 +3,7 @@ import { KiloErrors } from "@kilocode/gateway-core"
 import { EmbeddingCatalog } from "@kilocode/gateway-core/embedding-catalog"
 import { fixture } from "@kilocode/gateway-core/testing"
 import { ai, isRetryable } from "@opencode/ai/effect"
-import { HttpTransport, httpFailure } from "@opencode/ai/route"
+import { HttpTransport, RequestExecutor } from "@opencode/ai/route"
 import { compileRequest } from "@opencode/ai/testing"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { HttpClientRequest } from "effect/http"
@@ -19,7 +19,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
-import { KiloPlugin } from "@opencode/core/plugin/provider/kilo"
+import { KiloPlugin } from "@opencode/core/plugin/provider/attribution"
 import { Location } from "@opencode/core/location"
 import { VerbosityPlugin } from "@opencode/core/plugin/verbosity"
 import { Provider } from "@opencode/core/provider"
@@ -151,7 +151,7 @@ describe("KiloGatewayPlugin", () => {
     Effect.promise(async () => {
       const failure = async (body: unknown, status: number) => {
         const response = await KiloErrors.rewriteHttpResponse(Response.json(body, { status }))
-        return httpFailure({
+        return RequestExecutor.httpFailure({
           message: "Provider request failed",
           url: "https://ai-gateway.kilo.ai/api/v1/chat/completions",
           status,

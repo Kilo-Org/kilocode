@@ -36,21 +36,64 @@ function setupDelete(overrides: { busy?: boolean; blocked?: boolean; run?: "runn
           return calls.push(`select:${target.projectId}:${target.worktreeId}`)
         return calls.push(`select:${target.projectId}:session:${target.sessionId}`)
       },
-      remove: (projectId, worktreeId) => calls.push(`remove:${projectId}:${worktreeId}`),
+      remove: (target) => calls.push(`remove:${target.projectId}:${target.worktreeId}:${target.scope}`),
       reveal: (projectId, worktreeId) => calls.push(`reveal:${projectId}:${worktreeId}`),
     })
     return [deletion, dispose] as const
   })
-  return { deletion, calls, dispose }
+  return { deletion, calls, dispose, store }
 }
 
 describe("worktree delete confirmation", () => {
+  it("only arms individual deletion for an ungrouped worker", () => {
+    const test = setupDelete()
+    test.store.applyState({
+      type: "agentManager.state",
+      projectId: "p",
+      worktrees: test.store.worktrees().map((wt) => ({ ...wt, ownerSessionId: wt.branch })),
+      sessions: [],
+    })
+    test.deletion.arm("p", "wt-a")
+    expect(test.deletion.pending()?.scope).toBe("worker")
+    test.dispose()
+  })
+
+  it("returns to the parent only when deleting the selected child", () => {
+    const test = setupDelete()
+    const createdAt = "2026-01-01T00:00:00Z"
+    test.store.applyState({
+      type: "agentManager.state",
+      projectId: "p",
+      worktrees: [
+        { id: "wt-parent", branch: "parent", path: "/parent", parentBranch: "main", createdAt },
+        ...test.store.worktrees().map((wt) => ({ ...wt, ownerSessionId: wt.branch })),
+      ],
+      sessions: [
+        { id: "lead", worktreeId: "wt-parent", createdAt },
+        { id: "a", worktreeId: "wt-a", parentSessionId: "lead", createdAt },
+        { id: "b", worktreeId: "wt-b", parentSessionId: "lead", createdAt },
+      ],
+    })
+
+    test.deletion.confirm("p", "wt-a")
+    test.deletion.confirm("p", "wt-b")
+    expect(test.deletion.isPending("p", "wt-a")).toBe(false)
+    expect(test.deletion.isPending("p", "wt-b")).toBe(true)
+    test.deletion.confirm("p", "wt-b")
+    expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b", "remove:p:wt-b:worker"])
+
+    test.deletion.arm("p", "wt-a")
+    test.deletion.confirm("p", "wt-a")
+    expect(test.calls.slice(3)).toEqual(["reveal:p:wt-a", "remove:p:wt-a:worker", "select:p:wt-parent"])
+    test.dispose()
+  })
+
   it("arms the selected worktree without deleting it", () => {
     const test = setupDelete()
 
     test.deletion.confirm("p", "wt-a")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a"])
     test.dispose()
   })
@@ -61,7 +104,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.arm("p", "wt-a")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a"])
     test.dispose()
   })
@@ -75,7 +118,7 @@ describe("worktree delete confirmation", () => {
       test.deletion.arm("p", "wt-a")
       jest.advanceTimersByTime(2499)
 
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
       expect(test.calls).toEqual(["reveal:p:wt-a"])
 
       jest.advanceTimersByTime(1)
@@ -92,7 +135,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.confirm("p", "wt-a")
 
-    expect(test.calls).toEqual(["reveal:p:wt-a", "remove:p:wt-a", "select:p:local"])
+    expect(test.calls).toEqual(["reveal:p:wt-a", "remove:p:wt-a:family", "select:p:local"])
     expect(test.deletion.pending()).toBeUndefined()
     test.dispose()
   })
@@ -103,7 +146,7 @@ describe("worktree delete confirmation", () => {
     test.deletion.arm("p", "wt-a")
     test.deletion.arm("p", "wt-b")
 
-    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-b" })
+    expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-b", scope: "family" })
     expect(test.calls).toEqual(["reveal:p:wt-a", "reveal:p:wt-b"])
     test.dispose()
   })
@@ -114,10 +157,10 @@ describe("worktree delete confirmation", () => {
       const test = setupDelete()
 
       test.deletion.arm("p", "wt-a")
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
 
       jest.advanceTimersByTime(2499)
-      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a" })
+      expect(test.deletion.pending()).toEqual({ projectId: "p", worktreeId: "wt-a", scope: "family" })
 
       jest.advanceTimersByTime(1)
       expect(test.deletion.pending()).toBeUndefined()

@@ -1,3 +1,5 @@
+import { posix } from "node:path"
+
 export type Violation = { file: string; rule: string; message: string }
 export type Entry = { count: number; owner: string; reason: string }
 
@@ -13,6 +15,20 @@ export const HIGHER_LAYERS = [
 
 export function isPackage(specifier: string, pkg: string) {
   return specifier === pkg || specifier.startsWith(`${pkg}/`)
+}
+
+const scanners = {
+  ts: new Bun.Transpiler({ loader: "ts" }),
+  tsx: new Bun.Transpiler({ loader: "tsx" }),
+}
+
+export function vscodePluginImports(file: string, text: string) {
+  const scanner = file.endsWith(".tsx") ? scanners.tsx : scanners.ts
+  return scanner.scanImports(text).flatMap(({ path }) => {
+    if (isPackage(path, "@kilocode/kilo-plugin")) return [path]
+    if (path.startsWith(".") && isPackage(posix.join(posix.dirname(file), path), "packages/kilo-plugin")) return [path]
+    return []
+  })
 }
 
 export function isInternalAlias(specifier: string) {

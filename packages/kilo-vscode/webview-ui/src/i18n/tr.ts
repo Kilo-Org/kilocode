@@ -1305,6 +1305,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Genişletilmiş",
   "settings.display.reasoningDisplay.preview": "Önizleme",
   "settings.display.reasoningDisplay.headline": "Başlık",
+  "settings.display.chatMaxWidth.title": "Maksimum oturum genişliği",
+  "settings.display.chatMaxWidth.description": "Karakter cinsinden genişlik (ch). Tam genişlik için 0 girin veya varsayılana dönmek için alanı temizleyin.",
   "settings.display.shiftTabCycle.title": "Shift+Tab ile akıl yürütme eforunu değiştir",
   "settings.display.shiftTabCycle.description":
     "Bir sonraki akıl yürütme eforu seviyesine geçmek için komut girişinde Shift+Tab tuşlarına basın. Shift+Tab tuşunu klavye odağında gezinmek için korumak üzere devre dışı bırakın.",

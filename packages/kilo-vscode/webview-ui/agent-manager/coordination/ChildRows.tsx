@@ -1,25 +1,25 @@
 // Only owned worktrees appear here. Pending and released agents have no live checkout to inspect.
-import { Index, Show, createEffect, createMemo, createSignal, onCleanup, type Component } from "solid-js"
+import { Index, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, type Component } from "solid-js"
+import { DragDropProvider, DragDropSensors, DragOverlay, createDraggable } from "@thisbeyond/solid-dnd"
 import { AgentAvatar } from "@kilocode/kilo-ui/agent-avatar"
-import { HoverCard } from "@kilocode/kilo-ui/hover-card"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import { useBridge } from "../v2/vscode"
 import type { RunStatus, WorktreeGitStats, WorktreeState } from "../../src/types/messages/agent-manager"
 import { ActivityIcon } from "../../src/components/shared/ActivityIcon"
 import { ClearFinished } from "../../src/components/chat/AgentStack"
 import { dismissAgents } from "../../src/v2/cleared-agents"
-import { label, running } from "../v2/activity"
 import {
-  HealthBadge,
-  HealthSection,
-  WORKTREE_HOVER_DELAY,
-  WorktreeDetails,
-  WorktreeStats,
-  WorktreeSubtitle,
-  type WorktreeHealth,
-} from "../WorktreeItem"
+  beginPromptMentionDrop,
+  cancelPromptMentionDrop,
+  endPromptMentionDrop,
+  type PromptMentionDrop,
+} from "../../src/utils/prompt-mention-drop"
+import { label, running } from "../v2/activity"
+import { actionable, WorktreeRow, type WorktreeCommands, type WorktreeHealth } from "../WorktreeItem"
+import type { WorktreeDelete } from "../worktree-delete"
+import type { WorktreeRename } from "../worktree-rename"
 import { PRBadge } from "./PRBadge"
-import { summary, type ChildRow } from "./children"
+import { childDrop, summary, type ChildRow } from "./children"
 import { partitionPRs } from "./pr-status"
 import "./coordination.css"
 
@@ -27,7 +27,10 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 
 export const FACES = 3
 
-/** The single count is the size of the whole group, including pending and released agents. */
+export function hasFace(row: ChildRow) {
+  return !!row.sessionId && (running(row.activity) || row.activity === "waiting")
+}
+
 export const ChildSummary: Component<{
   rows: ChildRow[]
   expanded: boolean
@@ -40,7 +43,7 @@ export const ChildSummary: Component<{
   const counts = createMemo(() => summary(props.rows))
   const label = () => {
     const action = props.t(props.expanded ? "agentManager.coordination.collapse" : "agentManager.coordination.expand")
-    return `${action} (${counts().total})`
+    return `${action} (${counts().unmerged})`
   }
   const title = () =>
     [
@@ -54,7 +57,7 @@ export const ChildSummary: Component<{
   // Agents that work or wait for the user keep a face on the collapsed card, working first. The PR rail covers the rest.
   const active = createMemo(() =>
     props.rows
-      .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
+      .filter(hasFace)
       .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
   )
   const faces = createMemo(() => active().slice(0, props.faces ?? FACES))
@@ -83,7 +86,7 @@ export const ChildSummary: Component<{
           <span class="am-coord-more">+{more()}</span>
         </Show>
       </Show>
-      <span class="am-coord-count">{counts().total}</span>
+      <span class="am-coord-count">{counts().unmerged}</span>
       <Show when={props.shortcut}>{(key) => <kbd class="am-coord-key">{key()}</kbd>}</Show>
     </button>
   )
@@ -104,7 +107,13 @@ export interface SidebarChild extends ChildRow {
 
 interface RowActions {
   /** The project the rows belong to, which also prefixes their sidebar IDs for keyboard navigation and scrolling. */
-  project?: string
+  project: string
+  deletion: WorktreeDelete
+  rename: WorktreeRename
+  commands: (worktree: WorktreeState) => WorktreeCommands
+  openKeybind: string
+  blocked: (id: string) => boolean
+  closeKeybind: string
   t: Translate
   onOpenPR: (worktreeId: string) => void
   onOpenComments: (worktreeId: string) => void
@@ -112,8 +121,14 @@ interface RowActions {
   onView: (row: SidebarChild) => void
 }
 
+type ChildProps = {
+  item: SidebarChild
+  drag: (element: HTMLElement, item: () => SidebarChild) => void
+}
+
 export const ChildRows: Component<RowActions & {
   rows: SidebarChild[]
+  busy: (id: string) => boolean
   showMerged: boolean
   setShowMerged: (open: boolean) => void
 }> = (props) => {
@@ -134,144 +149,157 @@ export const ChildRows: Component<RowActions & {
     return groups
   })
   const reveal = createMemo(() =>
+    merged().find((row) => row.worktree && props.deletion.isPending(props.project, row.worktree.id))?.sessionId ??
     merged().find((row) => row.active || running(row.activity) || row.activity === "waiting")?.sessionId,
   )
   createEffect(() => {
     if (reveal()) props.setShowMerged(true)
   })
+  // Keep the worker sensor separate from the sortable parent, including under Local.
+  let group!: HTMLDivElement
+  let source: { pointer: number; title: string; drop: PromptMentionDrop }
+  const [dragging, setDragging] = createSignal<string>()
+  const drag = (element: HTMLElement, item: () => SidebarChild) => {
+    // Index reuses the element when workers change. Snapshot the current worker on pickup.
+    const draggable = createDraggable(createUniqueId())
+    draggable.ref(element)
+    // Disposing the group also disposes the provider's drag-end effect. Cancel
+    // at the row so removing just the active draggable cannot commit a drop either.
+    onCleanup(() => {
+      if (draggable.isActiveDraggable) cancelPromptMentionDrop(source.drop)
+    })
+    element.addEventListener("pointerdown", (event) => {
+      if (event.target instanceof Element && event.target.closest(".am-pr-badge, .am-wt-actions-cell")) return
+      const row = item()
+      const drop = childDrop(row, props.busy)
+      if (!drop) return
+      source = { pointer: event.pointerId, title: row.title, drop }
+      draggable.dragActivators.onpointerdown?.(event)
+    })
+  }
+  const start = () => {
+    group.setPointerCapture(source.pointer)
+    setDragging(source.title)
+    beginPromptMentionDrop(source.drop)
+  }
+  const end = () => {
+    endPromptMentionDrop(source.drop)
+    setDragging(undefined)
+  }
+  // Index can reuse a slot for another worker. Dispose its open menu when the checkout changes.
   const row = (item: () => SidebarChild) => (
-    <Show when={item().worktree} fallback={<CompactChild {...props} item={item()} />}>
-      {(worktree) => <LiveChild {...props} item={item()} worktree={worktree()} />}
+    <Show keyed when={item().worktree?.id} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
+      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} />
     </Show>
   )
   return (
-    <div class="am-coord-children" role="group" on:pointerdown={(event) => event.stopPropagation()}>
-      <Index each={live()}>{row}</Index>
-      <Show when={merged().length > 0}>
-        <button
-          type="button"
-          class="am-coord-merged"
-          aria-expanded={props.showMerged}
-          onClick={() => props.setShowMerged(!props.showMerged)}
-        >
-          <span class="am-wt-icon">
-            <Icon name="git-merge" size="small" />
-          </span>
-          <span class="am-coord-child-title">
-            {props.t("agentManager.coordination.merged", { count: merged().length })}
-          </span>
-        </button>
-      </Show>
-      <Show when={clearable().size > 0}>
-        <ClearFinished onClick={() => clearable().forEach((keys, parent) => dismissAgents(parent, keys))} />
-      </Show>
-      <Show when={merged().length > 0 && props.showMerged}>
-        <div class="am-coord-children-merged">
-          <Index each={merged()}>{(item) => <CompactChild {...props} item={item()} />}</Index>
-        </div>
-      </Show>
-    </div>
-  )
-}
-
-/** Render the same git and PR details as a normal worktree, without its lifecycle controls. */
-const LiveChild: Component<RowActions & { item: SidebarChild; worktree: WorktreeState }> = (props) => {
-  const [hovered, setHovered] = createSignal(false)
-  const [dismissed, setDismissed] = createSignal(false)
-  const id = () => props.worktree.id
-  const problem = () => props.item.stale || props.item.health !== undefined
-  const openPR = () => props.onOpenPR(id())
-  return (
-    <HoverCard
-      class="am-worktree-hover-card"
-      openDelay={WORKTREE_HOVER_DELAY}
-      closeDelay={0}
-      placement="right-start"
-      gutter={8}
-      open={hovered() && !dismissed()}
-      onOpenChange={setHovered}
-      trigger={
-        <div
-          class="am-worktree-item am-coord-child"
-          classList={{ "am-worktree-item-active": props.item.active }}
-          data-sidebar-id={props.project ? `${props.project}:${id()}` : id()}
-          on:pointerenter={() => setDismissed(false)}
-          on:pointerdown={() => setDismissed(true)}
-          onClick={() => props.onView(props.item)}
-        >
-          <div class="am-wt-icon" data-activity={props.item.activity} aria-label={props.t(label(props.item.activity))}>
-            <AgentAvatar
-              id={props.item.sessionId ?? id()}
-              status={running(props.item.activity) ? "running" : undefined}
-            />
-            <Show when={props.item.activity !== "idle" && !running(props.item.activity)}>
-              <ActivityIcon state={props.item.activity} />
-            </Show>
+    <DragDropProvider onDragStart={start} onDragEnd={end}>
+      <DragDropSensors />
+      <div
+        ref={group}
+        class="am-coord-children"
+        classList={{ "am-wt-dragging-active": !!dragging() }}
+        role="group"
+        on:pointerdown={(event) => event.stopPropagation()}
+      >
+        <Index each={live()}>{row}</Index>
+        <Show when={merged().length > 0}>
+          <button
+            type="button"
+            class="am-coord-merged"
+            aria-expanded={props.showMerged}
+            onClick={() => props.setShowMerged(!props.showMerged)}
+          >
+            <span class="am-wt-icon">
+              <Icon name="git-merge" size="small" />
+            </span>
+            <span class="am-coord-child-title">
+              {props.t("agentManager.coordination.merged", { count: merged().length })}
+            </span>
+          </button>
+        </Show>
+        <Show when={clearable().size > 0}>
+          <ClearFinished onClick={() => clearable().forEach((keys, parent) => dismissAgents(parent, keys))} />
+        </Show>
+        <Show when={merged().length > 0 && props.showMerged}>
+          <div class="am-coord-children-merged">
+            <Index each={merged()}>{row}</Index>
           </div>
-          <div class="am-wt-content">
-            <div class="am-wt-row1">
-              <Show when={problem()}>
-                <HealthBadge health={props.item.health} branch={props.worktree.branch} />
-              </Show>
-              <button type="button" class="am-worktree-branch">
-                <span class="am-wt-name">{props.item.title}</span>
-              </button>
-              <WorktreeStats stats={props.item.stats} />
-            </div>
-            <WorktreeSubtitle
-              subtitle={props.worktree.branch}
-              stats={props.item.stats}
-              runStatus={props.item.runStatus}
-              pr={props.item.pr}
-              onOpenPR={openPR}
-              onOverComments={setDismissed}
-              onOpenComments={() => props.onOpenComments(id())}
-            />
-          </div>
-        </div>
-      }
-    >
-      <div class="am-hover-card">
-        <WorktreeDetails
-          worktree={props.worktree}
-          navHint={props.item.navHint}
-          activity={props.item.activity}
-          sessions={props.item.sessions ?? 1}
-          stats={props.item.stats}
-          pr={props.item.pr}
-          onOpenPR={openPR}
-        >
-          <Show when={problem()}>
-            <HealthSection
-              t={props.t}
-              health={props.item.health}
-              branch={props.worktree.branch}
-              sessions={props.item.sessions ?? 1}
-            />
-          </Show>
-        </WorktreeDetails>
+        </Show>
       </div>
-    </HoverCard>
+      <DragOverlay>
+        <div class="am-wt-overlay">
+          <Icon name="speech-bubble" size="small" />
+          <span>{dragging()}</span>
+        </div>
+      </DragOverlay>
+    </DragDropProvider>
   )
 }
 
-const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => {
+/** Only children with their own checkout have worktree actions. */
+const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState }> = (props) => {
+  const id = () => props.worktree.id
+  const worker = {
+    drag: (el: HTMLDivElement) => props.drag(el, () => props.item),
+    arm: () => props.deletion.arm(props.project, id()),
+    icon: (
+      <>
+        <AgentAvatar id={props.item.sessionId ?? id()} status={running(props.item.activity) ? "running" : undefined} />
+        <Show when={props.item.activity !== "idle" && !running(props.item.activity)}>
+          <ActivityIcon state={props.item.activity} />
+        </Show>
+      </>
+    ),
+  }
+  return (
+    <WorktreeRow
+      {...props.commands(props.worktree)}
+      worker={worker}
+      worktree={props.worktree}
+      sidebarId={`${props.project}:${id()}`}
+      label={props.item.title}
+      subtitle={props.worktree.branch}
+      active={props.item.active}
+      activity={props.item.activity}
+      navHint={props.item.navHint}
+      sessions={props.item.sessions ?? 1}
+      stats={props.item.stats}
+      runStatus={props.item.runStatus}
+      pr={props.item.pr}
+      onOpenPR={() => props.onOpenPR(id())}
+      onOpenComments={() => props.onOpenComments(id())}
+      rename={props.rename}
+      openKeybind={props.openKeybind}
+      closeKeybind={props.closeKeybind}
+      health={props.item.health}
+      stale={!!props.item.stale || actionable(props.item.health)}
+      blocked={props.blocked(id()) || props.item.activity === "waiting"}
+      pinned={props.worktree.pinned}
+      pendingDelete={props.deletion.isPending(props.project, id())}
+      onCancelDelete={props.deletion.cancel}
+      onDelete={() => props.deletion.confirm(props.project, id())}
+      onClick={() => props.onView(props.item)}
+    />
+  )
+}
+
+const CompactChild: Component<Pick<RowActions, "t" | "onView"> & ChildProps> = (props) => {
   const vscode = useBridge()
-  const worktree = () => props.item.worktree?.id
   return (
     <div
       class="am-coord-child am-coord-compact"
       classList={{ "am-coord-child-freed": !!props.item.freedBranch, "am-worktree-item-active": props.item.active }}
-      data-sidebar-id={worktree() && props.project ? `${props.project}:${worktree()}` : worktree()}
     >
       <button
+        ref={(el) => props.drag(el, () => props.item)}
         type="button"
         class="am-coord-conversation"
         disabled={!props.item.sessionId}
         title={
           props.item.freedBranch
             ? `${props.item.freedBranch} · ${props.t("agentManager.coordination.freed")}`
-            : props.item.worktree?.branch ?? props.item.title
+            : props.item.title
         }
         onClick={() => props.onView(props.item)}
       >
@@ -290,12 +318,7 @@ const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => 
           <PRBadge
             pr={pr()}
             compact
-            onOpenComments={worktree() ? () => props.onOpenComments(worktree()!) : undefined}
-            onOpenPR={() => {
-              const id = worktree()
-              if (id) return props.onOpenPR(id)
-              vscode.postMessage({ type: "agentManager.openExternal", url: pr().url })
-            }}
+            onOpenPR={() => vscode.postMessage({ type: "agentManager.openExternal", url: pr().url })}
           />
         )}
       </Show>

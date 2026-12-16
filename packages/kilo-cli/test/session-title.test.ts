@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import { LLMClient, LLMEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { StreamEvent, LanguageModel, type LLMRequest } from "@opencode/ai/effect"
+import { TestAI } from "@opencode/ai/testing"
 import { OpenAIChat } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
+import { KiloPromptInjected } from "@opencode/core/kilocode/session/injected"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
@@ -151,14 +153,14 @@ const cost = [
   },
 ]
 
-const client = Layer.mock(LLMClient.Service)({
+const client = TestAI.layer({
   stream: (request: LLMRequest) => {
     requests.push(request)
     const text = replies.shift() ?? "Generated Title"
     const hook = onStream
     const events = Stream.make(
-      LLMEvent.textDelta({ id: "title", text: `${text}\n` }),
-      LLMEvent.finish({ reason: { normalized: "stop" } }),
+      StreamEvent.textDelta({ id: "title", text: `${text}\n` }),
+      StreamEvent.finish({ reason: "stop" }),
     )
     if (!hook) return events
     return Stream.fromEffect(hook(request)).pipe(Stream.flatMap(() => events))
@@ -214,7 +216,7 @@ const it = testEffect(
     [
       SessionStore.node.replace(wrappedStore),
       SessionTitle.node.replace(KiloSessionTitle.node),
-      llmClient.replace(client),
+      aiClient.replace(client),
       Model.node.replace(smallModels),
       SessionRunnerModel.node.replace(runnerModels),
       Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
@@ -262,14 +264,14 @@ const insertSession = (
       .pipe(Effect.orDie)
   })
 
-const addUserMessage = (sessionID: Session.ID, text: string) =>
+const addUserMessage = (sessionID: Session.ID, text: string, metadata?: SessionMessage.Info["metadata"]) =>
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const messageID = SessionMessage.ID.create()
     yield* bus.publish(SessionEvent.InboxEnqueued, {
       sessionID,
       inboxID: messageID,
-      item: { type: "user", payload: { text }, delivery: "steer" },
+      item: { type: "user", payload: { text, metadata }, delivery: "steer" },
     })
     yield* bus.publish(SessionEvent.InboxDelivered, {
       sessionID,
@@ -309,16 +311,31 @@ const addAssistantToolTurn = (sessionID: Session.ID, replyText: string) =>
       content: [{ type: "text", text: "OAuth refresh race in auth.ts" }],
       executed: true,
     })
+    yield* bus.publish(SessionEvent.Text.Started, { sessionID, assistantMessageID, ordinal: 1 })
     yield* bus.publish(SessionEvent.Text.Ended, {
       sessionID,
       assistantMessageID,
-      ordinal: 0,
+      ordinal: 1,
       text: replyText,
     })
     yield* bus.publish(SessionEvent.Step.Ended, {
       sessionID,
       assistantMessageID,
       finish: "stop",
+      cost: Money.USD.zero,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+  })
+
+const compact = (sessionID: Session.ID) =>
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
+    yield* bus.publish(SessionEvent.Compaction.Ended, {
+      sessionID,
+      reason: "auto",
+      model: { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") },
+      text: "Summary of earlier turns.",
       cost: Money.USD.zero,
       tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     })
@@ -390,6 +407,85 @@ describe("KiloSessionTitle.node", () => {
       yield* completeTurn(sessionID)
       expect((yield* store.get(sessionID))?.title).toBe("OAuth refresh token race")
       expect(requests).toHaveLength(2)
+    }),
+  )
+
+  it.effect("allows refinement to keep an accurate title without retrying on later turns", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const current = "Fix auto-approve prompt flicker"
+      replies = [current, current]
+      const sessionID = Session.ID.make("ses_title_keep")
+      yield* insertSession(sessionID)
+      const title = yield* SessionTitle.Service
+      const store = yield* SessionStore.Service
+      yield* addUserMessage(sessionID, "Fix flashing permission prompts during auto-approve")
+      yield* title.generate(sessionID)
+      expect(JSON.stringify(requests[0]?.system)).not.toContain("original objective")
+      yield* addUserMessage(sessionID, `${current}\nrun tests`)
+      yield* addUserMessage(sessionID, "open a PR")
+      const requested = yield* Deferred.make<void>()
+      onStream = () => Deferred.succeed(requested, undefined).pipe(Effect.asVoid)
+      yield* completeTurn(sessionID)
+      yield* Deferred.await(requested)
+      const prompt = JSON.stringify(requests[1]?.messages)
+      expect(prompt).toContain("run tests")
+      expect(prompt).toContain(`Current title: ${current}`)
+      expect(JSON.stringify(requests[1]?.system)).toContain("Return the current title exactly as written")
+      expect(prompt).not.toContain("a different title")
+
+      yield* addUserMessage(sessionID, "update the PR")
+      yield* completeTurn(sessionID)
+      expect((yield* store.get(sessionID))?.title).toBe(current)
+      expect(requests).toHaveLength(2)
+    }),
+  )
+
+  it.effect("keeps follow-up reviews out of automatic and manual title context", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["Permissions", "Auto-approve flicker", "Parallel permission requests"]
+      const sessionID = Session.ID.make("ses_title_followup_review")
+      yield* insertSession(sessionID)
+      const title = yield* SessionTitle.Service
+      yield* addUserMessage(sessionID, "Why do permission prompts flash during auto-approve?")
+      yield* title.generate(sessionID)
+      yield* addAssistantToolTurn(sessionID, "Concurrent permission requests overload the queue.")
+      yield* addUserMessage(sessionID, "create a PR for this")
+      const refined = yield* waitForRename(sessionID, "Auto-approve flicker")
+      yield* addUserMessage(sessionID, "Review policy. ".repeat(800), KiloPromptInjected.command("review", "quick"))
+      yield* addAssistantToolTurn(sessionID, "Uncommitted changes review scope")
+      yield* completeTurn(sessionID)
+      yield* Deferred.await(refined)
+      yield* addUserMessage(sessionID, "Check parallel agents too")
+      yield* title.generate(sessionID, { source: "manual" })
+
+      expect(requests).toHaveLength(3)
+      for (const request of requests.slice(1)) {
+        const prompt = JSON.stringify(request.messages)
+        expect(JSON.stringify(request.system)).toContain("original objective")
+        expect(prompt).toContain("permission prompts flash")
+        expect(prompt).toContain("overload the queue")
+        expect(prompt).not.toContain("Review policy")
+        expect(prompt).not.toContain("Uncommitted changes review scope")
+      }
+      expect(JSON.stringify(requests[2]?.messages)).toContain("Check parallel agents too")
+      expect(JSON.stringify(requests[2]?.messages)).toContain("Reply with only a different title.")
+      expect(JSON.stringify(requests[2]?.system)).not.toContain("Return the current title exactly as written")
+    }),
+  )
+
+  it.effect("retains findings when a review started the session", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      replies = ["OAuth review"]
+      const sessionID = Session.ID.make("ses_title_initial_review")
+      yield* insertSession(sessionID, { title: "Review" })
+      const title = yield* SessionTitle.Service
+      yield* addUserMessage(sessionID, "Review staged changes", KiloPromptInjected.command("review", "staged"))
+      yield* addAssistantToolTurn(sessionID, "Found a token expiry bug")
+      yield* title.generate(sessionID, { source: "manual" })
+      expect(JSON.stringify(requests[0]?.messages)).toContain("Found a token expiry bug")
     }),
   )
 
@@ -587,6 +683,8 @@ describe("KiloSessionTitle.node", () => {
       yield* Effect.yieldNow
 
       expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1]?.messages)).toContain("Current title: User title before inner.generate")
+      expect(JSON.stringify(requests[1]?.system)).not.toContain("Return the current title exactly as written")
       expect((yield* store.get(sessionID))?.title).toBe("User title before inner.generate")
     }),
   )
@@ -626,6 +724,27 @@ describe("KiloSessionTitle.node", () => {
     }),
   )
 
+  it.effect("excludes a follow-up review even when it is the first visible request after compaction", () =>
+    Effect.gen(function* () {
+      yield* enableTitleAgent
+      const sessionID = Session.ID.make("ses_title_compacted_review")
+      yield* insertSession(sessionID, { title: "Permission prompts" })
+      const title = yield* SessionTitle.Service
+      yield* addUserMessage(sessionID, "Fix flashing permission prompts")
+      yield* compact(sessionID)
+      yield* addUserMessage(sessionID, "Review policy", KiloPromptInjected.command("review", "quick"))
+      yield* addAssistantToolTurn(sessionID, "Review findings")
+      yield* addUserMessage(sessionID, "Handle simultaneous requests")
+      yield* title.generate(sessionID, { source: "manual" })
+
+      const prompt = JSON.stringify(requests[0]?.messages)
+      expect(prompt).toContain("Fix flashing permission prompts")
+      expect(prompt).toContain("Handle simultaneous requests")
+      expect(prompt).not.toContain("Review policy")
+      expect(prompt).not.toContain("Review findings")
+    }),
+  )
+
   it.effect("evaluates 3-turn eligibility against uncompacted history after compaction", () =>
     Effect.gen(function* () {
       yield* enableTitleAgent
@@ -633,7 +752,6 @@ describe("KiloSessionTitle.node", () => {
       const sessionID = Session.ID.make("ses_title_compacted")
       yield* insertSession(sessionID)
 
-      const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
       const title = yield* SessionTitle.Service
 
@@ -646,15 +764,7 @@ describe("KiloSessionTitle.node", () => {
       yield* completeTurn(sessionID)
 
       // Compact the session so store.context omits the first two user messages.
-      yield* bus.publish(SessionEvent.Compaction.Started, { sessionID, reason: "auto" })
-      yield* bus.publish(SessionEvent.Compaction.Ended, {
-        sessionID,
-        reason: "auto",
-        model: { providerID: Provider.ID.make("test"), id: Model.ID.make("title-model") },
-        text: "Summary of earlier turns.",
-        cost: Money.USD.zero,
-        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      })
+      yield* compact(sessionID)
 
       const refined = yield* waitForRename(sessionID, "OAuth refresh race after compaction")
       yield* addUserMessage(sessionID, "fix the OAuth refresh token race")

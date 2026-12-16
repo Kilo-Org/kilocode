@@ -2,6 +2,7 @@
 // AgentManagerProvider so the class file stays readable; the provider supplies itself as the source.
 import type { AgentManagerConnection } from "./connection"
 import type { WorktreeLaunchOptions } from "../shared/worktree-launch"
+import type { WorktreeDeletion } from "../shared/worktree-ownership"
 import type { Host, PanelContext } from "./host"
 import type { AgentManagerInMessage, AgentManagerOutMessage } from "./types"
 import type { ProjectContext } from "./project/context"
@@ -11,6 +12,7 @@ import type { ProjectScope } from "./project/scope"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import type { LifecycleHost } from "./provider-lifecycle"
+import { unsaved } from "./coordination/release"
 import type { MultiVersionHost } from "./provider-multi-version"
 import type { MessageHost } from "./provider-messages"
 import type { BranchNamingController } from "./branch-naming"
@@ -76,7 +78,7 @@ export interface ProviderHostsSource {
   openPanel(preserveFocus?: boolean): void
   waitForStateReady(where: string): Promise<void>
   onCreateWorktree(opts: WorktreeLaunchOptions): Promise<void>
-  onDeleteWorktree(id: string): Promise<null>
+  onDeleteWorktree(target: WorktreeDeletion): Promise<null>
   onRemoveStaleWorktree(id: string, keepSessions: boolean): Promise<null>
   recover(message: RecoveryMessage): Promise<null>
   requestState(): Promise<void>
@@ -139,7 +141,7 @@ export function messageHost(p: ProviderHostsSource): MessageHost {
     waitForStateReady: (where) => p.waitForStateReady(where),
     openPanel: (preserve) => p.openPanel(preserve),
     onCreateWorktree: (opts) => p.onCreateWorktree(opts),
-    onDeleteWorktree: (id) => p.onDeleteWorktree(id),
+    onDeleteWorktree: (target) => p.onDeleteWorktree(target),
     onRemoveStaleWorktree: (id, keep) => p.onRemoveStaleWorktree(id, keep),
     recover: (message) => p.recover(message),
     projectFor: (m) => p.messageProject(m),
@@ -185,6 +187,7 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     skipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.skipWorktree(id),
     unskipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.unskipWorktree(id),
     removePR: (id, projectId) => p.projectPollers.get(projectId)?.pr.remove(id),
+    checkChild: (worktree, projectId) => unsaved(p, worktree, projectId),
     removeRun: (id) => p.run.remove(id),
     clearRun: (id) => clearScriptTerminals(p.scripts.manager, id, p.context?.id),
     forgetName: (id) => p.naming.forget(id),

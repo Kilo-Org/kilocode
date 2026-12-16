@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { KiloErrors, KiloStream } from "@kilocode/gateway-core"
-import { ai, AIError, LanguageModel, LLMClient } from "@opencode/ai/effect"
+import { ai, AI, AIError, LanguageModel, Message } from "@opencode/ai/effect"
 import { Anthropic, OpenAI, OpenRouter } from "@opencode/ai/providers"
 import { ModelRetry } from "@opencode/core/model-retry"
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
@@ -403,7 +403,7 @@ describe("Kilo Gateway native error path", () => {
         let calls = 0
         const failed = yield* Deferred.make<void>()
         const program = Effect.gen(function* () {
-          const client = yield* LLMClient.Service
+          const client = yield* AI.Service
           return yield* client.generate(request()).pipe(
             Effect.tapError(() => Deferred.succeed(failed, undefined)),
             ModelRetry.retry,
@@ -430,7 +430,7 @@ describe("Kilo Gateway native error path", () => {
         yield* TestClock.adjust("3 seconds")
         const result = yield* Fiber.join(fiber)
         expect(calls).toBe(permanent ? 1 : 2)
-        if (result._tag === "Success") expect(result.success.text).toBe("Recovered")
+        if (result._tag === "Success") expect(Message.text(result.success.message)).toBe("Recovered")
         expect(result._tag).toBe(permanent ? "Failure" : "Success")
       }
     }),

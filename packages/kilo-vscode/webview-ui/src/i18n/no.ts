@@ -1347,6 +1347,8 @@ export const dict = {
   "settings.display.reasoningDisplay.expanded": "Utvidet",
   "settings.display.reasoningDisplay.preview": "Forhåndsvisning",
   "settings.display.reasoningDisplay.headline": "Overskrift",
+  "settings.display.chatMaxWidth.title": "Maksimal øktbredde",
+  "settings.display.chatMaxWidth.description": "Bredde i tegn (ch). Skriv 0 for full bredde, eller tøm feltet for å tilbakestille.",
   "settings.display.shiftTabCycle.title": "Bytt resonnementsinnsats med Shift+Tab",
   "settings.display.shiftTabCycle.description":
     "Trykk Shift+Tab i et promptinndatafelt for å bytte til neste nivå for resonnementsinnsats. Deaktiver for å beholde Shift+Tab for tastaturnavigering av fokus.",

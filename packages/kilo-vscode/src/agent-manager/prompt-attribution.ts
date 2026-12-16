@@ -3,7 +3,7 @@ import type { WorktreeStateManager } from "./WorktreeStateManager"
 import { coordinationRoot } from "./coordination/links"
 
 export const WORKER_GUIDANCE =
-  "Finish with a brief result or blocker. Agent Manager reports completion and monitors PRs. Do not send status messages, poll or watch CI, or merge."
+  "Put the result or blocker, PR link and checks in your final response. Agent Manager notifies the parent about outcomes, pending user input and PR changes. Use the board only for information that changes another agent's work, never to report completion or PR status. Do not poll, watch CI or merge."
 
 // Synthetic input still reaches the model in the user role. Use the harness's
 // background-result convention and keep untrusted text inside the host's envelope.

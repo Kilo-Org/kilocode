@@ -27,6 +27,7 @@ import { getReviewMarkdownRender } from "./provider-messages"
 import { readTerminalFont } from "./terminal-font"
 import { isRestrictedRoot } from "./home-workspace"
 import { fileMovedSession } from "./session-move"
+import { recoverProject } from "./coordination/recovery"
 
 export interface ProviderStateHost {
   readonly host?: Pick<Host, "getWorktreeLaunch">
@@ -43,6 +44,8 @@ export interface ProviderStateHost {
   readonly scripts: { manager: ScriptTerminalManager }
   readonly healthScheduler: HealthScheduler<ProjectContext>
   readonly busySessions: Set<string>
+  readonly updates?: object
+  readonly removedSessions: ReadonlySet<string>
   readonly staleIds: Set<string>
   cachedWorktreeStats: Extract<AgentManagerOutMessage, { type: "agentManager.worktreeStats" }> | undefined
   cachedLocalStats: Extract<AgentManagerOutMessage, { type: "agentManager.localStats" }> | undefined
@@ -238,6 +241,7 @@ export function pushState(p: ProviderStateHost, ctx?: ProjectContext, opts?: { e
     ...(active ? runStateFor(p, target) : {}),
   })
   if (opts?.early) return
+  recoverProject(p, target, () => pushState(p, target))
   void p.activity.sync()
   const catalog = sessionCatalog(p)
   registerSessionCatalogHost(p.busySessions, catalog)

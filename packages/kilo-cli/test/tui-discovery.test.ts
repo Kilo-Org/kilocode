@@ -34,6 +34,8 @@ for (const compiled of [false, true]) {
         ),
       )
       await Bun.write(path.join(config, "themes", "global.json"), JSON.stringify({ source: "global" }))
+      // A broken project override must neither shadow the global theme nor hide its siblings.
+      await Bun.write(path.join(cwd, ".kilo2", "themes", "global.json"), "{")
       await Bun.write(path.join(config, "plugins", "global", "tui.ts"), "export default {}\n")
 
       const env = {
@@ -129,6 +131,15 @@ test("the host mirror loader serves the mirror under a nested packages path", as
   const output = await result.outputs[0].text()
   expect(output).toContain("projectConfigName")
   expect(output).not.toContain("upstream = true")
+})
+
+test("the theme discovery mirror only isolates JSON syntax errors", async () => {
+  const upstream = await source("../../tui/src/theme/discovery.ts")
+  const mirror = body(await source("../src/tui-theme-discovery.ts"))
+  const start = replace(mirror, "      try {\n  ", "")
+  expect(
+    replace(start, "      } catch (error) {\n        if (!(error instanceof SyntaxError)) throw error\n      }\n", ""),
+  ).toBe(upstream)
 })
 
 test("the config directories mirror differs from upstream only in the project directory name", async () => {
