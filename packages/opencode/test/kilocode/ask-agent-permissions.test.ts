@@ -1,6 +1,6 @@
 import { test, expect, describe } from "bun:test"
 import { Permission } from "../../src/permission"
-import { readOnlyBash } from "../../src/kilocode/agent"
+import { hardenAsk, patchAgents, readOnlyBash } from "../../src/kilocode/agent"
 import { pattern } from "../../src/kilocode/mcp/tool-id"
 
 /** Build the Ask agent ruleset without MCP servers */
@@ -404,5 +404,75 @@ describe("Ask agent MCP permissions", () => {
     // User explicitly denied this server — should stay denied
     const result = Permission.disabled(["my-server_sometool"], ruleset)
     expect(result.has("my-server_sometool")).toBe(true)
+  })
+})
+
+describe("hardenAsk", () => {
+  function buildAsk(perAgent: Permission.Ruleset, user: Permission.Ruleset = [], mcpRules: Record<string, "ask"> = {}) {
+    const items: Parameters<typeof patchAgents>[0] = {}
+    patchAgents(items, [], user, { mcpRules, defaultsPatch: [], board: false }, "/repo", [])
+    items.ask.permission = Permission.merge(items.ask.permission, perAgent)
+    hardenAsk("ask", items.ask, user, perAgent)
+    return items.ask
+  }
+
+  test("blocks per-agent edit, bash, and guarded-tool allows on native ask mode", () => {
+    const perAgent = Permission.fromConfig({
+      "*": "allow",
+      edit: "allow",
+      write: "allow",
+      task: "allow",
+      agent_manager: "allow",
+      bash: { "*": "allow", "rm *": "allow", "python *": "allow" },
+    })
+    const ask = buildAsk(perAgent)
+
+    expect(Permission.evaluate("edit", "src/index.ts", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("write", "src/index.ts", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("task", "general", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("agent_manager", "start", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("bash", "rm -rf /", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("bash", "python -c 'print(1)'", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("bash", "echo hi > out.txt", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("bash", "ls -la", ask.permission).action).toBe("allow")
+    expect(Permission.evaluate("bash", "cat .env", ask.permission).action).toBe("ask")
+  })
+
+  test("preserves per-agent MCP allows and stricter bash denies", () => {
+    const perAgent = Permission.fromConfig({
+      "context7_query-docs": { "*": "allow" },
+      bash: { "cat *": "deny" },
+    })
+    const ask = buildAsk(perAgent, [], { "context7_*": "ask" })
+
+    expect(Permission.evaluate("context7_query-docs", "*", ask.permission).action).toBe("allow")
+    expect(Permission.evaluate("bash", "cat README.md", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("bash", "ls -la", ask.permission).action).toBe("allow")
+    expect(Permission.evaluate("edit", "src/index.ts", ask.permission).action).toBe("deny")
+  })
+
+  test("preserves per-agent safe tool allows alongside wildcard deny without re-enabling bash", () => {
+    const perAgent = Permission.fromConfig({
+      "*": "deny",
+      read: "allow",
+      glob: "allow",
+    })
+    const ask = buildAsk(perAgent)
+
+    expect(Permission.evaluate("read", "src/index.ts", ask.permission).action).toBe("allow")
+    expect(Permission.evaluate("glob", "*", ask.permission).action).toBe("allow")
+    expect(Permission.evaluate("bash", "ls -la", ask.permission).action).toBe("deny")
+    expect(Permission.evaluate("edit", "src/index.ts", ask.permission).action).toBe("deny")
+  })
+
+  test("ignores non-ask or non-native agents", () => {
+    const custom = { native: false, permission: Permission.fromConfig({ edit: "allow", bash: "allow" }) }
+    hardenAsk("ask", custom)
+    expect(Permission.evaluate("edit", "src/index.ts", custom.permission).action).toBe("allow")
+    expect(Permission.evaluate("bash", "rm -rf /", custom.permission).action).toBe("allow")
+
+    const other = { native: true, permission: Permission.fromConfig({ edit: "allow", bash: "allow" }) }
+    hardenAsk("code", other)
+    expect(Permission.evaluate("edit", "src/index.ts", other.permission).action).toBe("allow")
   })
 })

@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test"
 import { IgnoreMigrator } from "../../src/kilocode/ignore-migrator"
+import { Permission } from "../../src/permission"
 import { tmpdir } from "../fixture/fixture"
 import path from "path"
 
@@ -103,6 +104,20 @@ pattern2
     })
   })
 
+  describe("convertToGlobs", () => {
+    test("expands unanchored file and directory patterns for nested paths", () => {
+      expect(IgnoreMigrator.convertToGlobs("secret.txt")).toEqual(["secret.txt", "*/secret.txt"])
+      expect(IgnoreMigrator.convertToGlobs("secrets/")).toEqual(["secrets/*", "*/secrets/*"])
+    })
+
+    test("keeps rooted and wildcard-prefixed patterns single", () => {
+      expect(IgnoreMigrator.convertToGlobs("/secret.txt")).toEqual(["secret.txt"])
+      expect(IgnoreMigrator.convertToGlobs("/secrets/")).toEqual(["secrets/*"])
+      expect(IgnoreMigrator.convertToGlobs("config/secrets.json")).toEqual(["config/secrets.json"])
+      expect(IgnoreMigrator.convertToGlobs("*.env")).toEqual(["*.env"])
+    })
+  })
+
   describe("buildPermissionRules", () => {
     test("creates default allow rule", () => {
       const rules = IgnoreMigrator.buildPermissionRules([])
@@ -150,6 +165,76 @@ pattern2
 
       expect(rules["config/*"]).toBe("deny")
       expect(rules["config/public.json"]).toBe("allow")
+    })
+
+    test("matches unanchored patterns at root and nested subdirectories without prefix false positives", () => {
+      const patterns = [
+        { pattern: "secret.txt", negated: false, source: "project" as const },
+        { pattern: "secrets/", negated: false, source: "project" as const },
+        { pattern: "/root-only.txt", negated: false, source: "project" as const },
+      ]
+      const rules = IgnoreMigrator.buildPermissionRules(patterns)
+      const ruleset = Permission.fromConfig({ read: rules })
+
+      expect(Permission.evaluate("read", "secret.txt", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/secret.txt", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "a/b/secret.txt", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "mysecret.txt", ruleset).action).toBe("allow")
+      expect(Permission.evaluate("read", "sub/mysecret.txt", ruleset).action).toBe("allow")
+
+      expect(Permission.evaluate("read", "secrets/key.pem", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/secrets/key.pem", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "a/b/secrets/c/key.pem", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "mysecrets/key.pem", ruleset).action).toBe("allow")
+
+      expect(Permission.evaluate("read", "root-only.txt", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/root-only.txt", ruleset).action).toBe("allow")
+    })
+
+    test("prevents project negations from overriding global denies while preserving per-source negations", () => {
+      const patterns = [
+        { pattern: "*.env", negated: false, source: "global" as const },
+        { pattern: "*.env.*", negated: false, source: "global" as const },
+        { pattern: ".env.example", negated: true, source: "global" as const },
+        { pattern: "secret.txt", negated: false, source: "global" as const },
+        { pattern: "*.log", negated: false, source: "project" as const },
+        { pattern: "important.log", negated: true, source: "project" as const },
+        { pattern: "*.env", negated: true, source: "project" as const },
+        { pattern: "*.env.*", negated: true, source: "project" as const },
+        { pattern: "prod.env", negated: true, source: "project" as const },
+        { pattern: ".env.local", negated: true, source: "project" as const },
+        { pattern: "secret.txt", negated: true, source: "project" as const },
+        { pattern: "*", negated: true, source: "project" as const },
+      ]
+      const rules = IgnoreMigrator.buildPermissionRules(patterns)
+      const ruleset = Permission.fromConfig({ read: rules })
+
+      // Global denies survive project negations (exact, narrower, and wildcard).
+      expect(Permission.evaluate("read", ".env", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "prod.env", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/prod.env", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", ".env.local", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/.env.local", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "secret.txt", ruleset).action).toBe("deny")
+      expect(Permission.evaluate("read", "sub/secret.txt", ruleset).action).toBe("deny")
+
+      // Global negation still overrides global deny.
+      expect(Permission.evaluate("read", ".env.example", ruleset).action).toBe("allow")
+      expect(Permission.evaluate("read", "sub/.env.example", ruleset).action).toBe("allow")
+
+      // Project negation still overrides project deny (when not globally denied).
+      const projectOnly = Permission.fromConfig({
+        read: IgnoreMigrator.buildPermissionRules([
+          { pattern: "*.env", negated: false, source: "global" as const },
+          { pattern: "*.log", negated: false, source: "project" as const },
+          { pattern: "important.log", negated: true, source: "project" as const },
+          { pattern: "*.env", negated: true, source: "project" as const },
+        ]),
+      })
+      expect(Permission.evaluate("read", "debug.log", projectOnly).action).toBe("deny")
+      expect(Permission.evaluate("read", "important.log", projectOnly).action).toBe("allow")
+      expect(Permission.evaluate("read", "sub/important.log", projectOnly).action).toBe("allow")
+      expect(Permission.evaluate("read", "app.env", projectOnly).action).toBe("deny")
     })
   })
 

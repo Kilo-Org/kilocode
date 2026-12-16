@@ -801,3 +801,49 @@ test("system utility agents deny tools after configured name override", async ()
     },
   })
 })
+
+test("ask agent stays read-only after per-agent edit and bash allows", async () => {
+  const ask = await get(
+    {
+      agent: {
+        ask: {
+          permission: {
+            edit: "allow",
+            bash: "allow",
+            write: "allow",
+            task: "allow",
+          },
+        },
+      },
+    },
+    "ask",
+  )
+  expect(ask).toBeDefined()
+  expect(ask!.native).toBe(true)
+  expect(Permission.evaluate("edit", "src/index.ts", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("write", "src/index.ts", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("task", "general", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "rm -rf /", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "python -c 'print(1)'", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("allow")
+})
+
+test("ask agent preserves stricter per-agent bash denies after hardening", async () => {
+  const ask = await get(
+    {
+      agent: {
+        ask: {
+          permission: {
+            bash: {
+              "cat *": "deny",
+            },
+          },
+        },
+      },
+    },
+    "ask",
+  )
+  expect(ask).toBeDefined()
+  expect(Permission.evaluate("bash", "cat README.md", ask!.permission).action).toBe("deny")
+  expect(Permission.evaluate("bash", "ls -la", ask!.permission).action).toBe("allow")
+})

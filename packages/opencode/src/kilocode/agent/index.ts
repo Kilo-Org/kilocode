@@ -324,6 +324,17 @@ export function hardenPlan(
   item.permission = Permission.merge(item.permission, planEditGuard(worktree), ...edit)
 }
 
+function bashRestrictions(rules: Permission.Ruleset) {
+  const list = rules.filter((rule) => Wildcard.match("bash", rule.permission))
+  return list
+    .filter((rule, index) => {
+      if (rule.action !== "deny") return false
+      if (rule.pattern !== "*") return true
+      return !list.slice(index + 1).some((next) => next.action !== "deny")
+    })
+    .map((rule) => ({ ...rule, permission: "bash" }))
+}
+
 export function hardenExplore(
   key: string,
   item: { permission: Permission.Ruleset },
@@ -335,6 +346,26 @@ export function hardenExplore(
     Permission.fromConfig({ bash: exploreBash }),
     // Hardening is a ceiling, so retain any stricter user-authored denies.
     ...explicit.map(denies),
+  )
+}
+
+export function hardenAsk(
+  key: string,
+  item: { native?: boolean; permission: Permission.Ruleset },
+  ...explicit: Permission.Ruleset[]
+) {
+  if (key !== "ask") return
+  if (item.native !== true) return
+  item.permission = Permission.merge(
+    item.permission,
+    askEditGuard(),
+    Permission.fromConfig({
+      bash: readOnlyBash,
+      ...guardedDenies,
+      task: "deny",
+    }),
+    // Hardening is a ceiling, so retain any stricter user-authored bash denies.
+    ...explicit.map(bashRestrictions),
   )
 }
 
