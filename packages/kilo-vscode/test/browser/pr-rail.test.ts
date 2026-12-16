@@ -74,6 +74,14 @@ test.skipIf(!executable)("the card's PR rail shows merged PRs while they fit and
     for (const id of ["crowded", "crowded-narrow"])
       expect(await card(page, id)).toMatchObject({ overflow: false, clear: true, cells: crowded, merged: "25" })
 
+    // Narrowing an already crowded row should not replace its focused merged button.
+    const group = page.locator('[data-scenario="crowded"]')
+    const count = group.locator(".am-coord-merged-count button")
+    await count.focus()
+    await group.evaluate((item) => (item.style.width = "190px"))
+    await settle(page)
+    expect(await count.evaluate((button) => button === document.activeElement)).toBe(true)
+
     // Resizing folds and unfolds the same card.
     const resize = (width: number) =>
       page.locator('[data-scenario="mixed"]').evaluate((item, value) => (item.style.width = `${value}px`), width)
