@@ -35,6 +35,7 @@ import {
 import type { ComposerHandle } from "./composer"
 import { promptFiles } from "./prompt-attachments"
 import { transcriptChildren } from "../components/chat/background-agents"
+import { swarmParent } from "../components/chat/swarm-board"
 import { useV2 } from "./client"
 import { useDisplaySettings } from "./display-settings"
 import { createBannerState, ErrorBanner } from "./error-banner"
@@ -177,7 +178,10 @@ export function SessionView(props: {
   const boardSessions = (id: string) =>
     [id, ...v2.data.session.family(id)].flatMap((item) => {
       const info = v2.data.session.get(item)
-      return info ? [{ id: info.id, parentID: info.parentID, title: info.title }] : []
+      if (!info) return []
+      const parent = swarmParent(info)
+      const node = { id: info.id, parentID: info.parentID ?? parent, title: info.title }
+      return parent ? [node, { id: parent, title: v2.data.session.get(parent)?.title }] : [node]
     })
   createEffect(on(session, (id, previous) => children.switchTo(id, previous), { defer: true }))
   createEffect(

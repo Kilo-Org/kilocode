@@ -9,6 +9,8 @@ import { running, type Activity } from "../v2/activity"
 export interface Families {
   /** Child worktrees by the row their parent runs in: its worktree ID, or null for the project's Local item. */
   rows: Map<string | null, string[]>
+  /** The visible parent row of each owned checkout. Local is null; reservations have no owner yet. */
+  owner: Map<string, string | null>
   /** Every child worktree that renders under a parent instead of in the normal list. */
   grouped: Set<string>
   /** Reservations still waiting for the host to attach their worker session. */
@@ -69,7 +71,7 @@ export function families(
     const row = top(parent.worktreeId)
     kept.set(row, [...(kept.get(row) ?? []), child])
   }
-  return { rows, grouped, starting, freed: kept }
+  return { rows, owner, grouped, starting, freed: kept }
 }
 
 export interface ChildRow {

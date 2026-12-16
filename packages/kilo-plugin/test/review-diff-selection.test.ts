@@ -1,6 +1,6 @@
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import { chmodSync } from "node:fs"
+import { chmodSync, unlinkSync } from "node:fs"
 import { describe, expect } from "bun:test"
 import { DateTime, Effect, Layer } from "effect"
 import { Bus } from "@opencode/core/bus"
@@ -20,6 +20,7 @@ import { withTempDir } from "../../core/test/fixture/tmpdir"
 import { testEffect } from "../../core/test/lib/effect"
 import { host } from "../../core/test/plugin/host"
 import { KiloReview } from "../src/review"
+import { initScope } from "../src/review/scope"
 
 const directory = AbsolutePath.make("/repo")
 const locationLayer = Layer.succeed(Location.Service, Location.Service.of(location({ directory })))
@@ -139,6 +140,22 @@ describe("review diff selection", () => {
         })
         expect(calls.splice(0)).toEqual(["branch:origin/main"])
         expect(prompts.at(-1)).toContain("target: worktree")
+        for (const text of ["quick", "", "deep"]) {
+          yield* command.execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text } } })
+          expect(calls.splice(0)).toEqual(["branch:origin/main"])
+          expect(prompts.at(-1)).toContain("target: worktree")
+        }
+        unlinkSync(path.join(tmp.path, ".kilo", "metadata.json"))
+        // A linked checkout without Agent Manager metadata can still use the Git branch base.
+        const linked = {
+          directory: tmp.path,
+          location: { ...reviewLocation, project: { ...reviewLocation.project, canonical: directory } },
+          vcs: context.vcs,
+          githubRepos: new Set<string>(),
+        }
+        const quick = { effort: "quick" as const, guidance: "" }
+        expect(yield* initScope(quick, linked)).toMatchObject({ target: "branch", base: { ref: "main" } })
+        expect(calls.splice(0)).toEqual(["status", "base", "branch:main"])
         yield* command.execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "" } } })
         expect(calls.splice(0)).toEqual(["status", "working:"])
         dirty = false
@@ -154,6 +171,8 @@ describe("review diff selection", () => {
         expect(calls.splice(0)).toEqual(["branch:main"])
         expect(String(error)).toContain("no common history")
         dirty = true
+        expect(yield* initScope(quick, linked)).toMatchObject({ target: "uncommitted" })
+        expect(calls.splice(0)).toEqual(["status", "base", "branch:main", "working:"])
         yield* command.execute({ name: "review", invocation: { sessionID, delivery: "steer", prompt: { text: "" } } })
         expect(calls.splice(0)).toEqual(["status", "working:"])
         expect(prompts.at(-1)).toContain("target: uncommitted")

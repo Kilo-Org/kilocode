@@ -11,6 +11,7 @@ import type { ProjectScope } from "./project/scope"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { OpenCodeClient, SessionInfo } from "@opencode/client"
 import type { LifecycleHost } from "./provider-lifecycle"
+import { unsaved } from "./coordination/release"
 import type { MultiVersionHost } from "./provider-multi-version"
 import type { MessageHost } from "./provider-messages"
 import type { BranchNamingController } from "./branch-naming"
@@ -185,6 +186,7 @@ export function lifecycleHost(p: ProviderHostsSource): LifecycleHost {
     skipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.skipWorktree(id),
     unskipStats: (id, projectId) => p.projectPollers.get(projectId)?.stats.unskipWorktree(id),
     removePR: (id, projectId) => p.projectPollers.get(projectId)?.pr.remove(id),
+    checkChild: (worktree, projectId) => unsaved(p, worktree, projectId),
     removeRun: (id) => p.run.remove(id),
     clearRun: (id) => clearScriptTerminals(p.scripts.manager, id, p.context?.id),
     forgetName: (id) => p.naming.forget(id),

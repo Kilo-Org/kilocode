@@ -28,6 +28,16 @@ export function useAgentAvatarIds() {
 
 // Corner cells are dropped so the dot grid reads as a circle.
 const GRID = Array.from({ length: 25 }, (_, index) => index).filter((index) => ![0, 4, 20, 24].includes(index))
+// Interleave the frame dots so the shimmer costs three opacity animations per
+// running avatar, regardless of how many dots surround its glyph.
+const FRAME = [0, 1, 2].map((phase) => GRID.filter((cell) => cell % 3 === phase))
+
+// Keep copies in the Swarm summary and newly expanded rows in phase.
+function sync(event: AnimationEvent & { currentTarget: SVGGElement }) {
+  for (const animation of event.currentTarget.getAnimations()) {
+    animation.startTime = 0
+  }
+}
 
 // Same cell geometry as the loading spinner, drawn as round dots on a 1px gap grid.
 export function AgentAvatar(props: { id: string; status?: AgentAvatarStatus }) {
@@ -44,10 +54,19 @@ export function AgentAvatar(props: { id: string; status?: AgentAvatarStatus }) {
       viewBox="0 0 19 19"
       aria-hidden="true"
     >
-      <For each={GRID}>
+      <For each={FRAME}>
+        {(group) => (
+          <g onAnimationStart={sync}>
+            <For each={group.filter((cell) => !lit().has(cell))}>
+              {(cell) => <circle cx={(cell % 5) * 4 + 1.5} cy={Math.floor(cell / 5) * 4 + 1.5} r="1.5" />}
+            </For>
+          </g>
+        )}
+      </For>
+      <For each={avatar().cells}>
         {(cell) => (
           <circle
-            data-lit={lit().has(cell) || undefined}
+            data-lit="true"
             cx={(cell % 5) * 4 + 1.5}
             cy={Math.floor(cell / 5) * 4 + 1.5}
             r="1.5"
