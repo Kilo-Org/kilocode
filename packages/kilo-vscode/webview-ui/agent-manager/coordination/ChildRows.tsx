@@ -14,10 +14,11 @@ import {
   HealthSection,
   WORKTREE_HOVER_DELAY,
   WorktreeDetails,
-  WorktreeStats,
+  WorktreeActions,
   WorktreeSubtitle,
   type WorktreeHealth,
 } from "../WorktreeItem"
+import type { WorktreeDelete } from "../worktree-delete"
 import { PRBadge } from "./PRBadge"
 import { summary, type ChildRow } from "./children"
 import { partitionPRs } from "./pr-status"
@@ -104,7 +105,10 @@ export interface SidebarChild extends ChildRow {
 
 interface RowActions {
   /** The project the rows belong to, which also prefixes their sidebar IDs for keyboard navigation and scrolling. */
-  project?: string
+  project: string
+  deletion: WorktreeDelete
+  blocked: (id: string) => boolean
+  closeKeybind: string
   t: Translate
   onOpenPR: (worktreeId: string) => void
   onOpenComments: (worktreeId: string) => void
@@ -134,6 +138,7 @@ export const ChildRows: Component<RowActions & {
     return groups
   })
   const reveal = createMemo(() =>
+    merged().find((row) => row.worktree && props.deletion.isPending(props.project, row.worktree.id))?.sessionId ??
     merged().find((row) => row.active || running(row.activity) || row.activity === "waiting")?.sessionId,
   )
   createEffect(() => {
@@ -167,18 +172,25 @@ export const ChildRows: Component<RowActions & {
       </Show>
       <Show when={merged().length > 0 && props.showMerged}>
         <div class="am-coord-children-merged">
-          <Index each={merged()}>{(item) => <CompactChild {...props} item={item()} />}</Index>
+          <Index each={merged()}>{row}</Index>
         </div>
       </Show>
     </div>
   )
 }
 
-/** Render the same git and PR details as a normal worktree, without its lifecycle controls. */
+/** Only children with their own checkout have worktree actions. */
 const LiveChild: Component<RowActions & { item: SidebarChild; worktree: WorktreeState }> = (props) => {
   const [hovered, setHovered] = createSignal(false)
   const [dismissed, setDismissed] = createSignal(false)
   const id = () => props.worktree.id
+  const pending = () => props.deletion.isPending(props.project, id())
+  const blocked = () =>
+    props.blocked(id()) ||
+    running(props.item.activity) ||
+    props.item.activity === "waiting" ||
+    props.item.runStatus?.state === "running" ||
+    props.item.runStatus?.state === "stopping"
   const problem = () => props.item.stale || props.item.health !== undefined
   const openPR = () => props.onOpenPR(id())
   return (
@@ -188,16 +200,19 @@ const LiveChild: Component<RowActions & { item: SidebarChild; worktree: Worktree
       closeDelay={0}
       placement="right-start"
       gutter={8}
-      open={hovered() && !dismissed()}
+      open={hovered() && !dismissed() && !pending()}
       onOpenChange={setHovered}
       trigger={
         <div
           class="am-worktree-item am-coord-child"
-          classList={{ "am-worktree-item-active": props.item.active }}
-          data-sidebar-id={props.project ? `${props.project}:${id()}` : id()}
+          classList={{ "am-worktree-item-active": props.item.active, "am-worktree-pending-delete": pending() }}
+          data-sidebar-id={`${props.project}:${id()}`}
           on:pointerenter={() => setDismissed(false)}
           on:pointerdown={() => setDismissed(true)}
-          onClick={() => props.onView(props.item)}
+          onClick={() => {
+            props.deletion.cancel()
+            props.onView(props.item)
+          }}
         >
           <div class="am-wt-icon" data-activity={props.item.activity} aria-label={props.t(label(props.item.activity))}>
             <AgentAvatar
@@ -216,7 +231,16 @@ const LiveChild: Component<RowActions & { item: SidebarChild; worktree: Worktree
               <button type="button" class="am-worktree-branch">
                 <span class="am-wt-name">{props.item.title}</span>
               </button>
-              <WorktreeStats stats={props.item.stats} />
+              <WorktreeActions
+                stats={props.item.stats}
+                blocked={blocked()}
+                pinned={props.worktree.pinned}
+                pendingDelete={pending()}
+                closeKeybind={props.closeKeybind}
+                onOver={setDismissed}
+                onCancelDelete={props.deletion.cancel}
+                onDelete={() => props.deletion.confirm(props.project, id())}
+              />
             </div>
             <WorktreeSubtitle
               subtitle={props.worktree.branch}
@@ -255,14 +279,12 @@ const LiveChild: Component<RowActions & { item: SidebarChild; worktree: Worktree
   )
 }
 
-const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => {
+const CompactChild: Component<Pick<RowActions, "t" | "onView"> & { item: SidebarChild }> = (props) => {
   const vscode = useBridge()
-  const worktree = () => props.item.worktree?.id
   return (
     <div
       class="am-coord-child am-coord-compact"
       classList={{ "am-coord-child-freed": !!props.item.freedBranch, "am-worktree-item-active": props.item.active }}
-      data-sidebar-id={worktree() && props.project ? `${props.project}:${worktree()}` : worktree()}
     >
       <button
         type="button"
@@ -271,7 +293,7 @@ const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => 
         title={
           props.item.freedBranch
             ? `${props.item.freedBranch} · ${props.t("agentManager.coordination.freed")}`
-            : props.item.worktree?.branch ?? props.item.title
+            : props.item.title
         }
         onClick={() => props.onView(props.item)}
       >
@@ -290,12 +312,7 @@ const CompactChild: Component<RowActions & { item: SidebarChild }> = (props) => 
           <PRBadge
             pr={pr()}
             compact
-            onOpenComments={worktree() ? () => props.onOpenComments(worktree()!) : undefined}
-            onOpenPR={() => {
-              const id = worktree()
-              if (id) return props.onOpenPR(id)
-              vscode.postMessage({ type: "agentManager.openExternal", url: pr().url })
-            }}
+            onOpenPR={() => vscode.postMessage({ type: "agentManager.openExternal", url: pr().url })}
           />
         )}
       </Show>

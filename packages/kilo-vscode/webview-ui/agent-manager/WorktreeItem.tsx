@@ -506,48 +506,26 @@ export function WorktreeDetails(
   )
 }
 
-export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
+type ActionProps = Pick<
+  WorktreeItemProps,
+  "pendingDelete" | "pinned" | "stats" | "closeKeybind" | "onDelete" | "onCancelDelete" | "shortcut" | "onTogglePin"
+> & {
+  blocked: boolean
+  onOver: (over: boolean) => void
+}
+
+/** Both top-level and nested worktrees use the same two-step delete interaction. */
+export const WorktreeActions: Component<ActionProps> = (props) => {
   const { t } = useLanguage()
-  const [hovered, setHovered] = createSignal(false)
-  const [overAction, setOverAction] = createSignal(false)
-  const [overRail, setOverRail] = createSignal(false)
-  let card: HTMLDivElement | undefined
+  let cell: HTMLDivElement | undefined
   let trash: HTMLButtonElement | undefined
-  const state = () =>
-    strongest([
-      props.activity,
-      !props.completed && (props.busy || props.runStatus?.state === "running") ? "busy" : "idle",
-    ])
-  /** Any health problem worth surfacing on the row, actionable or merely indeterminate. */
-  const problem = () => props.stale || props.health !== undefined
-  const pinnable = () => props.onTogglePin !== undefined
-  const pin = () => (props.pinned ? "true" : undefined)
-  const unpinnable = () => pinnable() && props.pinned === true && !props.pendingDelete
-  const select = (e: MouseEvent) => {
-    props.onCancelDelete?.()
-    if (e.shiftKey && props.onTogglePin) {
-      e.preventDefault()
-      props.onTogglePin()
-      return
-    }
-    props.onClick()
-  }
-  const blocked = () =>
-    props.completed ||
-    props.busy ||
-    props.blocked ||
-    running(state()) ||
-    props.runStatus?.state === "running" ||
-    props.runStatus?.state === "stopping"
-
-  const deletable = () => !blocked() && !props.pendingDelete && !props.pinned
-
   createEffect(() => {
     if (!props.pendingDelete) return
-    if (blocked()) {
+    if (props.blocked) {
       props.onCancelDelete?.()
       return
     }
+    const card = cell?.closest(".am-worktree-item")
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !card?.contains(event.target)) props.onCancelDelete?.()
     }
@@ -565,6 +543,91 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
       document.removeEventListener("keydown", escape, true)
     })
   })
+
+  return (
+    <div class="am-wt-actions-cell" ref={cell}>
+      <WorktreeStats stats={props.stats} />
+      <Show when={props.pendingDelete && !props.blocked}>
+        <Button
+          class="am-worktree-delete-hint"
+          size="small"
+          variant="ghost"
+          onClick={(e: MouseEvent) => {
+            e.stopPropagation()
+            if (!props.blocked) props.onDelete(e)
+          }}
+        >
+          {t("agentManager.worktree.confirmDelete")}
+        </Button>
+      </Show>
+      <div class="am-wt-hover-actions">
+        <Show when={props.shortcut !== undefined && props.shortcut >= 2 && props.shortcut <= MAX_SHORTCUT}>
+          <span class="am-shortcut-badge">
+            {isMac ? "⌘" : "Ctrl+"}
+            {props.shortcut}
+          </span>
+        </Show>
+        <UnpinButton
+          t={t}
+          show={!!props.onTogglePin && !!props.pinned && !props.pendingDelete}
+          onToggle={props.onTogglePin}
+          onOver={props.onOver}
+        />
+        {/* A click meant for unpin must never delete a pinned worktree. */}
+        <Show when={!props.blocked && !props.pendingDelete && !props.pinned}>
+          <div class="am-worktree-close" onMouseEnter={() => props.onOver(true)} onMouseLeave={() => props.onOver(false)}>
+            <TooltipKeybind title={t("agentManager.worktree.delete")} keybind={props.closeKeybind} placement="top">
+              <IconButton
+                ref={trash}
+                icon="trash"
+                size="small"
+                variant="ghost"
+                aria-label={t("agentManager.worktree.delete")}
+                onClick={(e: MouseEvent) => {
+                  e.stopPropagation()
+                  if (props.blocked) return
+                  props.onCancelDelete?.()
+                  props.onDelete(e)
+                }}
+              />
+            </TooltipKeybind>
+          </div>
+        </Show>
+      </div>
+    </div>
+  )
+}
+
+export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
+  const { t } = useLanguage()
+  const [hovered, setHovered] = createSignal(false)
+  const [overAction, setOverAction] = createSignal(false)
+  const [overRail, setOverRail] = createSignal(false)
+  const state = () =>
+    strongest([
+      props.activity,
+      !props.completed && (props.busy || props.runStatus?.state === "running") ? "busy" : "idle",
+    ])
+  /** Any health problem worth surfacing on the row, actionable or merely indeterminate. */
+  const problem = () => props.stale || props.health !== undefined
+  const pinnable = () => props.onTogglePin !== undefined
+  const pin = () => (props.pinned ? "true" : undefined)
+  const select = (e: MouseEvent) => {
+    props.onCancelDelete?.()
+    if (e.shiftKey && props.onTogglePin) {
+      e.preventDefault()
+      props.onTogglePin()
+      return
+    }
+    props.onClick()
+  }
+  const blocked = () =>
+    props.completed ||
+    props.busy ||
+    props.blocked ||
+    running(state()) ||
+    props.runStatus?.state === "running" ||
+    props.runStatus?.state === "stopping"
 
   return (
     <Completion completed={props.completed} onEnd={props.onCompletionEnd}>
@@ -586,7 +649,6 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
           trigger={
             <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
               <div
-                ref={card}
                 inert={props.completed}
                 class="am-worktree-item"
                 classList={{
@@ -655,62 +717,7 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                         }
                       />
                     </Show>
-                    <div class="am-wt-actions-cell">
-                      <WorktreeStats stats={props.stats} />
-                      <Show when={props.pendingDelete && !blocked()}>
-                        <Button
-                          class="am-worktree-delete-hint"
-                          size="small"
-                          variant="ghost"
-                          onClick={(e: MouseEvent) => {
-                            e.stopPropagation()
-                            if (!blocked()) props.onDelete(e)
-                          }}
-                        >
-                          {t("agentManager.worktree.confirmDelete")}
-                        </Button>
-                      </Show>
-                      <div class="am-wt-hover-actions">
-                        <Show
-                          when={props.shortcut !== undefined && props.shortcut >= 2 && props.shortcut <= MAX_SHORTCUT}
-                        >
-                          <span class="am-shortcut-badge">
-                            {isMac ? "⌘" : "Ctrl+"}
-                            {props.shortcut}
-                          </span>
-                        </Show>
-                        <UnpinButton t={t} show={unpinnable()} onToggle={props.onTogglePin} onOver={setOverAction} />
-                        {/* A pinned worktree has no hover delete button, so a click meant for
-                            the unpin button cannot delete it. Delete stays on the context menu. */}
-                        <Show when={deletable()}>
-                          <div
-                            class="am-worktree-close"
-                            onMouseEnter={() => setOverAction(true)}
-                            onMouseLeave={() => setOverAction(false)}
-                          >
-                            <TooltipKeybind
-                              title={t("agentManager.worktree.delete")}
-                              keybind={props.closeKeybind}
-                              placement="top"
-                            >
-                              <IconButton
-                                ref={trash}
-                                icon="trash"
-                                size="small"
-                                variant="ghost"
-                                aria-label={t("agentManager.worktree.delete")}
-                                onClick={(e: MouseEvent) => {
-                                  e.stopPropagation()
-                                  if (blocked()) return
-                                  props.onCancelDelete?.()
-                                  props.onDelete(e)
-                                }}
-                              />
-                            </TooltipKeybind>
-                          </div>
-                        </Show>
-                      </div>
-                    </div>
+                    <WorktreeActions {...props} blocked={blocked()} onOver={setOverAction} />
                   </div>
                   <WorktreeSubtitle
                     {...props}
