@@ -40,6 +40,7 @@ const ANON_HEADERS: Record<string, true> = {
   "x-kilocode-editorname": true,
   "x-kilocode-feature": true,
   "x-kilocode-machineid": true,
+  "x-kilocode-mode": true,
   "x-kilocode-parent-taskid": true,
   "x-kilocode-projectid": true,
   "x-kilocode-taskid": true,
@@ -121,6 +122,12 @@ async function loadSnapshot(identity: Identity) {
   return Option.getOrUndefined(
     Option.flatMap(parseJson(raw), (value) => decodeSnapshot(value, { onExcessProperty: "preserve" })),
   )?.models
+}
+
+async function clearSnapshot(identity: Identity) {
+  await snapshot(identity)
+    .file.clear()
+    .catch(() => undefined)
 }
 
 // A refresh that failed for a reason that can pass: the network, a timeout, throttling, or a Gateway 5xx. An issuer
@@ -341,6 +348,10 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
       if (await superseded()) return undefined
       if (result.error) {
         entry.retry = result.error.retryAfter
+        if (result.error.kind === "unauthorized") {
+          if (previous?.scope === scope) previous = undefined
+          if (identity) await clearSnapshot(identity)
+        }
         const fallback = retryable(result) ? await lastValid(stamp, scope, identity) : undefined
         if (catalog !== entry) return undefined
         return fallback || unavailable(failure(result.error))
@@ -359,9 +370,15 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
     },
     async (error: unknown): Promise<CatalogResult | undefined> => {
       if (await superseded()) return undefined
+      entry.retry = error instanceof AccountError ? error.retryAfterSeconds : undefined
+      const item = reason(error)
+      if (item.kind === "unauthorized") {
+        if (previous?.scope === scope) previous = undefined
+        if (identity) await clearSnapshot(identity)
+      }
       const fallback = transient(error) ? await lastValid(stamp, scope, identity) : undefined
       if (catalog !== entry) return undefined
-      return fallback || unavailable(reason(error), error)
+      return fallback || unavailable(item, error)
     },
   )
   entry.pending = pending
@@ -474,13 +491,16 @@ export function languageModel(model: Model, denyTraining: boolean, options: Reco
         headers.set("authorization", "Bearer anonymous")
         if (req.headers.has("x-api-key")) headers.set("x-api-key", "anonymous")
         try {
-          const response = await fetch(req.url, {
+          const init: RequestInit & { duplex?: "half"; timeout?: false } = {
             method: req.method,
             body: req.body,
             headers,
             redirect: "error",
             signal,
-          })
+            timeout: false,
+            ...(req.body ? { duplex: "half" } : {}),
+          }
+          const response = await fetch(req.url, init)
           timeout.clear()
           if (storeVersion() !== before) {
             void response.body?.cancel().catch(() => undefined)

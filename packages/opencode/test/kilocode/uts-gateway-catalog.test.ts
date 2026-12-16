@@ -7,7 +7,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import type { Provider } from "../../src/provider/provider"
 import { serveAccount, type AccountRead } from "../../src/kilocode/account/serve"
-import { GatewayReauthorizationRequired } from "../../src/kilocode/account/uts"
+import { AccountError, GatewayReauthorizationRequired } from "../../src/kilocode/account/uts"
 import {
   invalidateCatalog,
   languageModel,
@@ -455,6 +455,7 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
   const seen: Array<{
     path: string
     auth: string | null
+    mode: string | null
     org: string | null
     cookie: string | null
     proxyAuth: string | null
@@ -468,6 +469,7 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
       seen.push({
         path: new URL(req.url).pathname,
         auth: req.headers.get("authorization"),
+        mode: req.headers.get("x-kilocode-mode"),
         org: req.headers.get("x-kilocode-organizationid"),
         cookie: req.headers.get("cookie"),
         proxyAuth: req.headers.get("proxy-authorization"),
@@ -548,6 +550,7 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
       prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
       abortSignal,
       headers: {
+        "x-kilocode-mode": "code",
         "x-kilocode-organizationid": "leaked-org-id",
         authorization: "Bearer leaked-token",
         cookie: "session=leaked",
@@ -562,6 +565,7 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
       {
         path: "/api/v1/chat/completions",
         auth: "Bearer anonymous",
+        mode: "code",
         org: null,
         cookie: null,
         proxyAuth: null,
@@ -607,5 +611,60 @@ test("anonymous languageModel strips unsafe headers, honors remaining first-byte
     invalidateCatalog()
     read.mockRestore()
     restore()
+  }
+})
+
+test("managed catalog invalidates fallback after authorization refusal and honors AccountError retryAfterSeconds", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kilo-managed-refusal-"))
+  const restore = env({ KILO_CLI_ACCOUNT_DIR: dir, KILO_CLI_UTS_ENVIRONMENT: "development" })
+  const realNow = Date.now
+  let now = realNow()
+  const clock = spyOn(Date, "now").mockImplementation(() => now)
+  const read = spyOn(serveAccount, "read").mockResolvedValue({
+    state,
+    profile: { email: "fixture@example.invalid", name: null },
+  })
+  const identity = { subject: "subject-refusal", organization: null }
+  const readIdentity = spyOn(serveAccount, "identity").mockReturnValue(identity)
+  let step = 0
+  const gateway = spyOn(serveAccount, "gateway").mockImplementation(async () => {
+    step++
+    if (step === 1) return Response.json({ data: [wireModel] })
+    if (step === 2) throw new AccountError("throttled", "rate_limited", 60)
+    if (step === 3) return new Response("forbidden", { status: 403 })
+    return new Response("upstream down", { status: 503 })
+  })
+  try {
+    invalidateCatalog()
+    const first = await readCatalog()
+    expect(first?.status).toBe("managed")
+
+    // Throttled AccountError serves stale fallback and honors its 60s Retry-After window (not 30s).
+    now += 60_001
+    const throttled = await readCatalog()
+    expect(throttled?.status).toBe("managed")
+    now += 35_000
+    expect(await readCatalog()).toBe(throttled)
+    expect(gateway).toHaveBeenCalledTimes(2)
+
+    // After 60s, a 403 authorization refusal clears both in-memory fallback and the on-disk snapshot.
+    now += 30_000
+    const refused = await readCatalog()
+    expect(refused?.status).toBe("unavailable")
+    if (refused?.status === "unavailable") expect(refused.failure).toEqual({ kind: "unauthorized", status: 403 })
+
+    // A later transient 503 cannot resurrect the pre-refusal models.
+    now += 2_000
+    const afterRefusal = await readCatalog()
+    expect(afterRefusal?.status).toBe("unavailable")
+    expect(gateway).toHaveBeenCalledTimes(4)
+  } finally {
+    invalidateCatalog()
+    gateway.mockRestore()
+    readIdentity.mockRestore()
+    read.mockRestore()
+    clock.mockRestore()
+    restore()
+    await rm(dir, { recursive: true, force: true })
   }
 })

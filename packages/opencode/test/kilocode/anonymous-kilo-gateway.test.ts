@@ -496,7 +496,7 @@ it.instance(
             ).catch((err: unknown) => err),
           )
           expect(activeOrgErr).toBeInstanceOf(Error)
-          expect((activeOrgErr as Error).message).toContain("organization or account changed")
+          expect(activeOrgErr instanceof Error ? activeOrgErr.message : "").toContain("organization or account changed")
         } finally {
           resolveSpy.mockRestore()
           activeAttrSpy.mockRestore()

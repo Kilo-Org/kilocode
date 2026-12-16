@@ -1944,11 +1944,14 @@ const layer = Layer.effect(
       return next
     })
     const list = Effect.fn("Provider.list")(function* () {
-      const initial = yield* current()
-      const restricted = yield* ManagedInference.clientByokDisabled(auth, config)
-      // Revalidate after async policy lookup so logout/org-switch cannot emit a stale catalog snapshot.
+      let s = yield* current()
+      let restricted = yield* ManagedInference.clientByokDisabled(auth, config)
+      // Revalidate after async policy lookup so logout/org-switch cannot emit a stale catalog or policy snapshot.
       const after = yield* modelsDevSvc.member()
-      const s = sameMember(initial.member, after) ? initial : yield* current()
+      if (!sameMember(s.member, after)) {
+        s = yield* current()
+        restricted = yield* ManagedInference.clientByokDisabled(auth, config)
+      }
       const result = restricted
         ? ManagedInference.withoutClientCredentials(s.providers, yield* env.all(), (npm) =>
             Object.hasOwn(BUNDLED_PROVIDERS, npm),
