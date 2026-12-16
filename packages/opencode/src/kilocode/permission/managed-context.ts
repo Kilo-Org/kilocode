@@ -227,20 +227,16 @@ function readManagedPolicy(version: string) {
 async function managedSelection(override?: string): Promise<Selection> {
   const window = serveAccount.windowOrganization()
   let org = override ?? window ?? undefined
-  // `undefined` means the store version was not yet read (or reading it threw); `null` means confirmed signed out.
-  let version: string | null | undefined
-  // A failed optional account lookup must not block local work, but an unverified selection (including any window
-  // whose default for this account version is not yet confirmed, or whose version read failed) must fail closed.
+  // A failed optional account lookup must not block local work, but an unverified selection — or any unreadable
+  // store/version check in a window-scoped process that may hold a SQLite window default — must fail closed.
   const unresolved = (reason: Reason, denial?: WorkDenied): Unavailable => ({
     ...unavailable(org ?? "unknown", reason),
     ...(denial && { denial }),
-    ...(org === undefined &&
-      window === undefined &&
-      !(version !== null && serveAccount.windowPending(version)) && { local: true }),
+    ...(org === undefined && window === undefined && !serveAccount.windowScoped() && { local: true }),
   })
   try {
     const noSelection = () => (org !== undefined ? unresolved("unauthorized") : ({ status: "personal" } as const))
-    version = localAccountVersion()
+    const version = localAccountVersion()
     if (!version) {
       cachedPersonal = undefined
       return noSelection()
@@ -257,18 +253,12 @@ async function managedSelection(override?: string): Promise<Selection> {
       )
     }
     const snapshot = await readManagedPolicy(version)
-    if (!snapshot) {
-      version = undefined
-      return unresolved("unavailable")
-    }
+    if (!snapshot) return unresolved("unavailable")
     const { record, oauth, windowDefault } = snapshot
     if (window === undefined && (record?.phase === "active" || record?.phase === "revoking")) {
       org ??= record.policy?.org ?? (record.phase === "active" ? (windowDefault?.org ?? undefined) : undefined)
     }
-    if (localAccountVersion() !== version) {
-      version = undefined
-      return unresolved("unavailable")
-    }
+    if (localAccountVersion() !== version) return unresolved("unavailable")
     if (record?.phase === "revoking" && record.policy) return unavailable(record.policy.org, "unauthorized")
     // A window-scoped serve process runs its own organization; the stored selection governs every other process. An
     // unresolved window organization throws, so the selection fails closed instead of using the stored one.
