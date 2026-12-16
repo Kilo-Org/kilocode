@@ -1,4 +1,6 @@
-import type { JSX } from "solid-js"
+import { Show, type JSX } from "solid-js"
+import { Tooltip } from "@kilocode/kilo-ui/tooltip"
+import { useLanguage } from "../src/context/language"
 import type { LocalGitStats, WorktreeGitStats } from "../src/types/messages/agent-manager"
 import { SessionActionsRow } from "../src/v2/session-actions-row"
 import { freezeValue, useViewActive } from "../src/v2/view-active"
@@ -9,6 +11,8 @@ import { LOCAL } from "./navigate"
 
 export function createSessionActionsRenderer(deps: {
   sessionId: () => string | undefined
+  shared: () => string | undefined
+  title: (id: string) => string | undefined
   selection: () => string | null
   readOnly: () => boolean
   localSessionIDs: () => string[]
@@ -30,6 +34,11 @@ export function createSessionActionsRenderer(deps: {
   provideLinkedAgents(linkChildren(deps.children))
   return (hasMessages: boolean, todos: JSX.Element, agents: JSX.Element) => {
     const active = useViewActive()
+    const shared = freezeValue(active, () => {
+      const id = deps.shared()
+      return id && deps.title(id)
+    })
+    const { t } = useLanguage()
     const id = freezeValue(active, deps.sessionId)
     const sel = freezeValue(active, deps.selection)
     const ro = freezeValue(active, deps.readOnly)
@@ -52,7 +61,16 @@ export function createSessionActionsRenderer(deps: {
         stats={stats()}
         onShowChanges={deps.onShowChanges}
         todos={todos}
-        agents={agents}
+        agents={<>
+          {agents}
+          <Show when={shared()}>
+            {(title) => (
+              <Tooltip value={`${title()} · ${t("agentManager.worker.hint")}`} placement="top">
+                <span class="am-shared-tab">{t("agentManager.documents.scratchpad")}</span>
+              </Tooltip>
+            )}
+          </Show>
+        </>}
       />
     )
   }

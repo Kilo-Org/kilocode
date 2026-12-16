@@ -78,6 +78,8 @@ export interface ManagedSession {
   createdAt: string
   /** The session coordinating this child, whether launched by the user or the agent_manager tool. */
   parentSessionId?: string
+  /** Same-checkout context only. Never an assignment or an ownership link. */
+  sharedSessionId?: string
 }
 
 /**

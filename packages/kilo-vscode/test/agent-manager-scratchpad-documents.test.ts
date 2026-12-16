@@ -34,6 +34,27 @@ function fixture() {
   }
 }
 
+test("shared previews survive closing the coordinator but never cross checkouts", async () => {
+  const input = fixture()
+  try {
+    const state = input.state
+    const tree = state.addWorktree({ branch: "topic", path: path.join(input.repo, "topic"), parentBranch: "main" })
+    state.moveSession("ses_parent", tree.id)
+    state.addSession("ses_tab", tree.id, undefined, "ses_parent")
+    const note = path.join(input.folder, "plan.md")
+    writeFileSync(note, "Shared")
+    expect(editorPath(state, "ses_tab", note)).toBe(note)
+    state.closeSession("ses_parent", tree.id)
+    expect(editorPath(state, "ses_tab", note)).toBe(note)
+    state.addSession("ses_parent", null)
+    expect(editorPath(state, "ses_tab", note)).toBeUndefined()
+    state.moveSession("ses_tab", null)
+    expect(editorPath(state, "ses_tab", note)).toBeUndefined()
+  } finally {
+    await input.dispose()
+  }
+})
+
 test.each(["scratchpads", "session"])("does not expose a missing or linked %s directory", async (level) => {
   const input = fixture()
   try {

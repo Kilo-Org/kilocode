@@ -24,12 +24,21 @@ export const instructions = [
   "Subagents report automatically when idle. Use subagent with the returned sessionID only for authorized follow-up work on your own child, never just to deliver a note.",
 ].join("\n")
 
-export const epic = [
-  "You share a persistent Swarm board across worktrees with the parent (main) and its workers.",
+const swarm = [
   'Default reads and directed posts reach the managed Swarm. Broadcast once with board_post({to: "ALL", scope: "swarm", type: "INFO", body: "Decision: ..."}).',
   'For native subagents start them first, then use scope: "local" on both tools. You are local main. Always specify scope for ALL. Keep separate cursors.',
   "Include known constraints in assignments. Relay only new decisions or blockers that change work on the other board. Never mirror threads, routine findings or automatic results.",
   ...communication,
+]
+
+export const tab = [
+  "You share a persistent Swarm board with the coordinator (main) and its workers. You are an independent chat, not a worker or supervisor. Do not send routine updates or completion notices.",
+  ...swarm,
+].join("\n")
+
+export const epic = [
+  "You share a persistent Swarm board across worktrees with the parent (main) and its workers.",
+  ...swarm,
   "Agent Manager notifies the parent about worker outcomes, sustained waits for user input and actionable PR changes. Let it monitor CI. Reference relevant documents or sections instead of copying them.",
   "For authorized follow-up work use agent_manager for managed workers and subagent for your own native children. A broadcast alone does not start work.",
 ].join("\n")

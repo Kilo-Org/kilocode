@@ -1,6 +1,7 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
+  "agentManager.session.independent": "Nuova sessione senza Swarm",
   "agentManager.worker.mode": "Agente Swarm",
   "agentManager.worker.add": "Aggiungi agente Swarm…",
   "agentManager.worker.new": "Nuovo agente Swarm…",

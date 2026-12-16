@@ -60,6 +60,9 @@ export type Member = {
   parentID?: string
   /** Managed workers carry the Swarm root's ID, not a native subagent parentID. */
   epic?: string
+  /** Independent chat sharing an established board from its coordinator's own checkout. */
+  tab?: string
+  archived?: boolean
   projectID: string
   directory: string
   title?: string
@@ -366,7 +369,7 @@ export const access = Effect.fn("BoardStore.access")(function* (runtime: Runtime
     if (line.owner === sessionID) return "epic"
     const key = `board/${line.root}/worker/${sessionID}`
     if (!(yield* runtime.storage.get(key))) yield* runtime.storage.set(key, sessionID)
-    return "epic"
+    return line.current.tab ? "tab" : "epic"
   }
   const peers = yield* audience(runtime, line, ALL)
   if (!peers.total) return "solo"
@@ -555,10 +558,12 @@ function walk(runtime: Runtime, sessionID: string, scope?: Scope): Effect.Effect
     const separate = legacy || (yield* meta(runtime, `${top.id}/local`))
     const local: Line = { root: separate ? `${top.id}/local` : top.id, owner: top.id, current, scope: "local" }
     if (!runtime.worktrees || current.parentID || scope === "local") return yield* localOnly(local, scope)
-    if (top.epic && top.epic !== top.id) {
-      const owner = yield* runtime.session(top.epic)
+    const source = top.tab ?? top.epic
+    if (source && source !== top.id) {
+      const owner = yield* runtime.session(source)
       if (!owner || !belongs(owner, top)) return yield* localOnly(local, scope)
       const root = (yield* indexed(runtime.storage, owner.id)) ? owner.id : `${owner.id}/swarm`
+      if (top.tab && !(yield* indexed(runtime.storage, root))) return yield* localOnly(local, scope)
       return { root, owner: owner.id, current, scope: "swarm" as const, local: local.root }
     }
     const root = legacy ? top.id : `${top.id}/swarm`
@@ -593,15 +598,12 @@ function routed(line: Line, directory: string) {
 }
 
 function belongs(owner: Member, worker: Member) {
-  return (
-    (!owner.epic || owner.epic === owner.id) &&
-    !owner.parentID &&
-    !worker.parentID &&
-    worker.epic === owner.id &&
-    worker.projectID === owner.projectID &&
-    worker.directory !== owner.directory &&
-    worker.id !== owner.id
-  )
+  if (owner.tab || owner.parentID || worker.parentID || worker.id === owner.id || worker.projectID !== owner.projectID)
+    return false
+  if (owner.epic && owner.epic !== owner.id) return false
+  if (worker.tab)
+    return !owner.archived && !worker.archived && worker.tab === owner.id && worker.directory === owner.directory
+  return worker.epic === owner.id && worker.directory !== owner.directory
 }
 
 function workers(runtime: Runtime, owner: Member, root: string, after?: string): Effect.Effect<Member[]> {
