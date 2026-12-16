@@ -374,7 +374,10 @@ export async function readCatalog(provider?: ScopeProvider): Promise<CatalogResu
   if (state.state === "signed_out") {
     const restricted = orgRequired(provider)
     if (restricted) {
-      invalidateCatalog()
+      // Invalidate process-wide cache for process-wide org constraints or stale signed-in entries,
+      // but never cancel another personal workspace's public anonymous catalog.
+      if (orgRequired() || !catalog?.key.startsWith("anonymous\n")) invalidateCatalog()
+      else previous = undefined
       return restricted
     }
     return anonymous(provider)

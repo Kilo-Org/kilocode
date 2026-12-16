@@ -437,11 +437,15 @@ test("anonymous catalog keeps stale models when response body reading times out"
 
 test("anonymous catalog refuses when KILO_ORG_ID or window organization requires authentication", async () => {
   let calls = 0
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
   using server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch() {
+    async fetch() {
       calls++
+      entered.resolve()
+      await release.promise
       return Response.json({ data: [{ ...wireModel, id: "kilo-auto/free" }] })
     },
   })
@@ -466,7 +470,20 @@ test("anonymous catalog refuses when KILO_ORG_ID or window organization requires
     expect(windowResult?.status).toBe("unavailable")
     if (windowResult?.status === "unavailable") expect(windowResult.failure).toEqual({ kind: "unauthenticated" })
     expect(calls).toBe(0)
+
+    // A workspace-scoped org refusal must not cancel another personal workspace's in-flight public catalog.
+    winOrg.mockReturnValue(undefined)
+    invalidateCatalog()
+    const personal = readCatalog()
+    await entered.promise
+    const workspaceOrg = await readCatalog({ options: { kilocodeOrganizationId: crypto.randomUUID() } })
+    expect(workspaceOrg?.status).toBe("unavailable")
+    if (workspaceOrg?.status === "unavailable") expect(workspaceOrg.failure).toEqual({ kind: "unauthenticated" })
+    release.resolve()
+    expect((await personal)?.status).toBe("anonymous")
+    expect(calls).toBe(1)
   } finally {
+    release.resolve()
     invalidateCatalog()
     winOrg.mockRestore()
     read.mockRestore()
