@@ -143,12 +143,8 @@ async function handoff(
     ctx.peekState()?.getWorktree(result.worktreeId) === created.worktree &&
     !created.worktree.ownerSessionId &&
     !isDeletingWorktree(result.worktreeId)
-  const fail = (reason: string) => {
-    host.post({ type: "agentManager.worktreeSetup", status: "error", message: reason, projectId: ctx.id, ...result })
-    return reason
-  }
   const rollback = async (reason: string) => {
-    fail(reason)
+    host.post({ type: "agentManager.worktreeSetup", status: "error", message: reason, projectId: ctx.id, ...result })
     if (!available()) return reason
     const kept = await teardownWorktree(ctx, host, result.worktreeId, {
       requireEmpty: true,
@@ -158,14 +154,16 @@ async function handoff(
     await p.syncWorktrees()
     return reason
   }
-  const finish = async (settled: boolean) => {
+  const finish = async () => {
     if (
       [id, parent].some(isDeletingSession) ||
       !available() ||
       !sameAssignment(locate(p, id), worker, parent, result.worktreeId)
     )
       return rollback("the agent’s assignment changed before the move completed")
-    await finishPromotion(ctx, host, client, id, created, settled, worker.worktree)
+    // The runner records the location switch. A synthetic note left in the inbox
+    // can start an unsolicited reply in the old checkout on the next move.
+    await finishPromotion(ctx, host, client, id, created, false, worker.worktree)
     if (worker.worktree && pr && created.worktree.ownerSessionId === id) {
       const kept = await teardownWorktree(ctx, host, worker.worktree.id, {
         requireEmpty: true,
@@ -191,18 +189,10 @@ async function handoff(
   const move = input.caller === id ? undefined : await settleMove(client, session, directory)
   if (move?.landed) {
     pending.dispose()
-    return (await finish(move.settled)) ?? { ...result, queued: false }
+    return (await finish()) ?? { ...result, queued: false }
   }
   void pending.landed
-    .then(async (landed) => {
-      if (landed === undefined) {
-        // A transport failure does not prove that the queued move was cancelled.
-        host.notify(fail("Could not confirm that the agent moved. Kept the new worktree."))
-        return
-      }
-      if (!landed) return rollback("the move to the new worktree was cancelled")
-      return finish(false)
-    })
+    .then((landed) => (landed ? finish() : rollback("the move to the new worktree was cancelled")))
     .catch(host.log)
     .finally(() => {
       pending.dispose()
@@ -212,7 +202,7 @@ async function handoff(
 }
 
 function observeMove(p: ChildSource, sessionID: string, directory: string) {
-  const landed = Promise.withResolvers<boolean | undefined>()
+  const landed = Promise.withResolvers<boolean>()
   const admission = Promise.withResolvers<void>()
   const target = pathKey(directory)
   const reconcile = async () => {
@@ -224,10 +214,13 @@ function observeMove(p: ChildSource, sessionID: string, directory: string) {
     const session = await client.session.get({ sessionID })
     landed.resolve(pathKey(session.location.directory) === target)
   }
-  const refresh = () => {
+  const refresh = (retry = true) => {
     void reconcile().catch((error) => {
+      if (sessionMissing(error)) return landed.resolve(false)
+      // The move may already have landed offline. Retry the read once, then keep
+      // the reservation and listeners until a definitive event or reconnect.
+      if (retry) return refresh(false)
       p.lifecycleHost.log(error)
-      landed.resolve(sessionMissing(error) ? false : undefined)
     })
   }
   const stop = p.connection.onEvent((event) => {

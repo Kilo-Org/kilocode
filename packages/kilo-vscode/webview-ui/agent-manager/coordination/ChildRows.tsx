@@ -303,7 +303,9 @@ const LiveChild: Component<RowActions & ChildProps & { worktree: WorktreeState; 
       health={props.item.health}
       stale={!!props.item.stale || actionable(props.item.health)}
       blocked={props.blocked(id()) || props.item.activity === "waiting"}
-      onRestart={props.item.sessionId ? () => props.restart(props.item.sessionId!) : undefined}
+      onRestart={
+        props.item.pr?.state === "merged" && props.item.sessionId ? () => props.restart(props.item.sessionId!) : undefined
+      }
       pinned={props.worktree.pinned}
       pendingDelete={props.deletion.isPending(props.project, id())}
       onCancelDelete={props.deletion.cancel}

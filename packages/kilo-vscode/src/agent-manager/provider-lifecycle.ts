@@ -701,7 +701,7 @@ export async function finishPromotion(
   client: OpenCodeClient,
   sessionId: string,
   created: CreateWorktreeOnDiskResult,
-  settled: boolean,
+  recordHandoff: boolean,
   previous?: Worktree,
 ): Promise<void> {
   const state = ctx.peekState()
@@ -742,14 +742,14 @@ export async function finishPromotion(
   host.register(sessionId, created.result.path)
   // A note admitted while a drain still runs is delivered into it and starts a reply, so it waits for a settled move.
   // Without it the model still learns the new directory from the location switch the server records.
-  if (settled)
+  if (recordHandoff)
     await recordPromotionHandoff({
       client,
       sessionId,
       directory: created.result.path,
       branch: created.result.branch,
     }).catch((err: unknown) => host.log("Failed to record worktree promotion handoff:", getErrorMessage(err)))
-  else host.log(`Skipped the worktree handoff note for ${sessionId}: the session is still running`)
+  else host.log(`Skipped the worktree handoff note for ${sessionId}`)
   host.notifyReady(sessionId, created.result, created.worktree.id)
   host.log(`Promoted session ${sessionId} to worktree ${created.worktree.id}`)
 }
