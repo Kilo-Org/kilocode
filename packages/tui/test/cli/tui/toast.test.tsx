@@ -78,6 +78,46 @@ test("activation dismisses a toast without an action", async () => {
   }
 })
 
+test("a new toast does not keep the previous toast's title or action", async () => {
+  let toast: ToastContext | undefined
+  const Capture = captureToast((value) => (toast = value))
+  const app = await testRender(() => (
+    <ToastProvider>
+      <Capture />
+    </ToastProvider>
+  ))
+
+  try {
+    await app.waitFor(() => toast !== undefined)
+    let opened = false
+    const mcp = {
+      title: "MCP server failed: broken",
+      message: "Run /mcps to view details.",
+      variant: "error" as const,
+      action: { label: "Open MCP servers", run: () => (opened = true) },
+    }
+
+    toast!.show(mcp)
+    toast!.show({ message: "QA plugin loaded", variant: "info" })
+    expect(toast!.currentToast?.message).toBe("QA plugin loaded")
+    expect(toast!.currentToast?.title).toBeUndefined()
+    expect(toast!.currentToast?.action).toBeUndefined()
+    toast!.activate()
+    expect(opened).toBe(false)
+
+    // The same holds when a queued toast takes the place of one with an action.
+    toast!.show(mcp)
+    toast!.pause()
+    toast!.show({ message: "QA plugin loaded", variant: "info" })
+    toast!.dismiss()
+    expect(toast!.currentToast?.message).toBe("QA plugin loaded")
+    expect(toast!.currentToast?.title).toBeUndefined()
+    expect(toast!.currentToast?.action).toBeUndefined()
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("toast hides only the terminal cursor it covers, until dismissed", async () => {
   let toast!: ToastContext
   let terminal!: EmbeddedTerminalRenderable
