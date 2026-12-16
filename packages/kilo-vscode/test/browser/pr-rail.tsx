@@ -1,5 +1,5 @@
 import "@kilocode/kilo-ui/styles"
-import { For, Show, createSignal } from "solid-js"
+import { For, Show, createMemo, createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { Icon } from "@kilocode/kilo-ui/icon"
 import type { PRStatus } from "../../webview-ui/src/types/messages/agent-manager"
@@ -50,6 +50,11 @@ const mixed: Kind[] = ["merged", "approved", "merged", "running", "failing", "ch
 const crowded: Kind[] = [...Array<Kind>(25).fill("merged"), "running", "approved", "failing", "running", "none"]
 // Working agents keep their faces beside the rail until the row is too narrow for both.
 const small: Kind[] = ["approved", "running", "merged", "merged"]
+const [status, setStatus] = createSignal<Kind>("running")
+document.addEventListener("checks", () => setStatus((value) => (value === "running" ? "failing" : "running")))
+const workers = createMemo(() =>
+  group(["merged", "merged", "merged", "merged", "merged", status(), "open", "open", "open", "none"], 3),
+)
 
 const scenarios = [
   { id: "mixed", title: "Settings migration", rows: group(mixed, 2), parent: true, width: 300 },
@@ -59,7 +64,8 @@ const scenarios = [
   { id: "small", title: "Duplicate code", rows: group(small, 2), parent: false, width: 200 },
   { id: "small-narrow", title: "Duplicate code", rows: group(small, 2), parent: false, width: 160 },
   { id: "busy", title: "Settings migration", rows: group(mixed, 5), parent: false, width: 240 },
-].map((item) => ({ ...item, faces: createSignal<number>() }))
+  { id: "workers", title: "Parallel tasks", get rows() { return workers() }, parent: false, width: 240 },
+].map((item) => Object.assign(item, { faces: createSignal<number>() }))
 
 const actions = { t, onOpenPR: () => {}, onView: () => {}, onShowMerged: () => {} }
 

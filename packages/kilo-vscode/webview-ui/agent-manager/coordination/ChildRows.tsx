@@ -28,6 +28,10 @@ type Translate = (key: string, params?: Record<string, string | number>) => stri
 
 export const FACES = 3
 
+export function hasFace(row: ChildRow) {
+  return !!row.sessionId && (running(row.activity) || row.activity === "waiting")
+}
+
 /** The single count is the size of the whole group, including pending and released agents. */
 export const ChildSummary: Component<{
   rows: ChildRow[]
@@ -55,7 +59,7 @@ export const ChildSummary: Component<{
   // Agents that work or wait for the user keep a face on the collapsed card, working first. The PR rail covers the rest.
   const active = createMemo(() =>
     props.rows
-      .filter((row) => row.sessionId && (running(row.activity) || row.activity === "waiting"))
+      .filter(hasFace)
       .sort((a, b) => Number(running(b.activity)) - Number(running(a.activity))),
   )
   const faces = createMemo(() => active().slice(0, props.faces ?? FACES))
