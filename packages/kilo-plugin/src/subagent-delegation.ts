@@ -48,24 +48,30 @@ function prepareDelegation(event: SessionHooks["context"], managed: boolean, gui
 
 type Guides = { full: string; llmOnly: string; removed: string }
 
+// Unlike the keyed baseline, updates persist the rendered text. Match just the four
+// paragraphs emitted by v2.4.3 when Code Mode was first enabled mid-session.
+const legacyGuide = /^## agent\(\) and llm\(\) in Code Mode\n\nScripts you run with `execute` also have these globals:\n- `await agent\(.*\n- `await llm\(.*\n\nFor speed, .*\n\nEach `agent\(\)` is a full subagent run\..*$/m
+const legacyRemoval = "agent() and llm() are no longer available in Code Mode scripts."
+
 // Project one current guide into the request. Core replays previous guides as chronological
 // system messages, sometimes alongside other instructions. Never edit stored history.
 function currentGuide(event: SessionHooks["context"], guides: Guides, builtin: boolean) {
-  let latest: keyof Guides | undefined
+  const updates = [guides.full, guides.llmOnly, guides.removed, legacyRemoval]
+  let active: boolean | undefined
   event.messages = event.messages.flatMap((message) => {
     if (message.role !== "system" || message.tools || message.content.length !== 1) return [message]
     const part = message.content[0]
     if (part?.type !== "text") return [message]
-    const match = (["full", "llmOnly", "removed"] as const).find((key) => part.text.includes(guides[key]))
-    if (match) latest = match
-    const rest = match ? part.text.replace(guides[match], "") : part.text
+    const match = updates.find((guide) => part.text.includes(guide)) ?? legacyGuide.exec(part.text)?.[0]
+    if (match) active = match !== guides.removed && match !== legacyRemoval
+    const rest = match ? part.text.replace(match, "") : part.text
     const text = builtin ? rest.replace(skillEntry, "") : rest
     if (text === part.text) return [message]
     return text.trim() ? [{ ...message, content: [{ ...part, text: text.trim() }] }] : []
   })
-  const enabled = "execute" in event.tools && latest !== "removed"
+  const enabled = "execute" in event.tools && active !== false
   const text = "subagent" in event.tools ? discovery : guides.llmOnly
-  return { updated: latest !== undefined, text: enabled ? text : "" }
+  return { updated: active !== undefined, text: enabled ? text : "" }
 }
 
 function append(event: SessionHooks["context"], text: string) {

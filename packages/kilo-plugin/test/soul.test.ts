@@ -346,6 +346,39 @@ describe("Kilo delegation", () => {
     }),
   )
 
+  it.live("retires the saved v2.4.3 workflow guide when a resumed session denies spawning", () =>
+    Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugins, "test")
+      yield* KiloSubagentDelegationPlugin.effect(host)
+      const hooks = yield* PluginHooks.Service
+      const session = yield* host.session.create({ title: "Upgraded after switching agents" })
+      const legacy = [
+        "## agent() and llm() in Code Mode",
+        "",
+        "Scripts you run with `execute` also have these globals:",
+        "- `await agent(prompt, { schema?, agent?, model?, effort?, label?, retries? })` starts a subagent.",
+        "- `await llm(prompt, { schema?, system?, model?, effort?, label?, retries? })` makes one fast model call.",
+        "",
+        "For speed, put scouting and writing final files in ONE `execute` call.",
+        "",
+        "Each `agent()` is a full subagent run. Load the `codemode-agents` skill.",
+      ].join("\n")
+      const llmOnly = yield* readInitial(CodeModeAgents.instructions(true, false))
+      for (const update of [llmOnly.text, "agent() and llm() are no longer available in Code Mode scripts."]) {
+        const request = yield* hooks.trigger("session", "context", {
+          sessionID: session.id, agent: code, model, tools: { execute: tool }, options: {},
+          system: [SystemPart.make("BASE")],
+          messages: [Message.system(`Keep this\n\n${legacy}\n\nAnd this`), Message.system(update)],
+        })
+        expect(request.messages.map(Message.text).join("\n").split(/\n+/)).toEqual(["Keep this", "And this"])
+        expect(request.system.map((part) => part.text)).toEqual(
+          update === llmOnly.text ? ["BASE", llmOnly.text] : ["BASE"],
+        )
+      }
+    }),
+  )
+
   it.live("prefers background delegation across model templates without carrying the upstream opt-in rule", () =>
     gateway(
       Effect.gen(function* () {
