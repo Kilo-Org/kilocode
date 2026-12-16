@@ -114,7 +114,7 @@ class SessionModel {
         private set
 
     private var rawBackgroundAgents: List<BackgroundAgent> = emptyList()
-    private var clearedBackgroundAgents: Set<String> = emptySet()
+    private val clearedBackgroundAgents = mutableSetOf<String>()
 
     var compactionCount: Int = 0
         private set
@@ -445,13 +445,17 @@ class SessionModel {
     @RequiresEdt
     fun clearBackgroundAgents(jobs: Set<String>) {
         if (jobs.isEmpty()) return
-        clearedBackgroundAgents = clearedBackgroundAgents + jobs
+        clearedBackgroundAgents.addAll(jobs)
         applyBackgroundAgents()
     }
 
     private fun applyBackgroundAgents() {
+        // A resumed job reuses its ID. Clear only applies to the previous completion.
+        for (agent in rawBackgroundAgents) {
+            if (agent.active) clearedBackgroundAgents.remove(agent.job)
+        }
         val visible = BackgroundAgents.order(
-            rawBackgroundAgents.filter { BackgroundAgents.visible(it, clearedBackgroundAgents) },
+            rawBackgroundAgents.filterNot { it.job in clearedBackgroundAgents },
         )
         if (visible == backgroundAgents) return
         backgroundAgents = visible
@@ -491,7 +495,7 @@ class SessionModel {
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        clearedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         for (msg in history) {
@@ -532,7 +536,7 @@ class SessionModel {
         diff = emptyList()
         todos = emptyList()
         rawBackgroundAgents = emptyList()
-        clearedBackgroundAgents = emptySet()
+        clearedBackgroundAgents.clear()
         backgroundAgents = emptyList()
         compactionCount = 0
         fire(SessionModelEvent.Cleared)

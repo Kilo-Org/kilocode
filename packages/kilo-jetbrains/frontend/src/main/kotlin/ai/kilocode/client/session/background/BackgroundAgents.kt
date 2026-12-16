@@ -34,13 +34,9 @@ object BackgroundAgents {
                 )
             }
 
-    /** Cleared terminal jobs stay hidden, but a resumed or input-waiting job reappears. */
-    fun visible(agent: BackgroundAgent, cleared: Set<String>): Boolean =
-        agent.status == BackgroundAgentStatus.RUNNING || agent.waiting || agent.job !in cleared
-
     /** Active agents (running, or finished but awaiting input) first, stable order within each group. */
     fun order(agents: List<BackgroundAgent>): List<BackgroundAgent> {
-        val (active, rest) = agents.partition { it.status == BackgroundAgentStatus.RUNNING || it.waiting }
+        val (active, rest) = agents.partition { it.active }
         return active + rest
     }
 
