@@ -16,9 +16,11 @@ The sync merged upstream release parent `00599646774` into `3ccba7bfdaf` (previo
 | TUI | 2,168 / 25 | 2,172 / 27 | Two additional usage-limit cases hit `NativeSession is closing or disposed` during mouse setup. Both passed alone, and all 43 tests in `test/app-lifecycle.test.tsx` passed on both the sync and pristine v2.4.4. |
 | Gateway core / upstream plugin | 179 / 0; 38 / 0 | 179 / 0; 38 / 0 | Both suites passed. |
 
-After integrating `v2` at `52d34c3cb8a`, `bun run check` passed 34/34 tasks and `bun run typecheck:tsc` passed 30/30. The workflow, annotation, shared-patch, mirror and metrics checks passed. Gateway coverage includes authoritative zero charges, BYOK, missing-cost fallback, context sizing, compaction and persistence across restart.
+After integrating `v2` at `bc8fe358578`, `bun run check` passed 34/34 tasks and `bun run typecheck:tsc` passed 30/30. The workflow, annotation, shared-patch, mirror and metrics checks passed. Gateway coverage includes authoritative zero charges, BYOK, missing-cost fallback, context sizing, compaction and persistence across restart.
 
-The signed-out TUI listed Kilo Gateway and Auto Free and answered `ok` at `$0.00`. Standalone model listing returned zero `kilo/` rows on both refs and a clean run on each timed out waiting for Auto Free. Separate standalone and VS Code requests returned `Provider returned error`.
+The first request grew from 6,616 to 7,176 tokens locally (7,189 in CI). `dd36a8183c1` shortened the built-in personal workspace reference and todo instructions. The integrated capture measured 6,553 tokens with the same eight direct tools and a 6,700-token ceiling. The startup check measured 0 ms median activation for `kilocode.home-memory` across 25 boots.
+
+The signed-out TUI listed Kilo Gateway and Auto Free and answered `ok` at `$0.00`. Cold standalone model listings returned zero `kilo/` rows on both refs, and initial runs timed out waiting for Auto Free. A fresh standalone retry on the sync returned `ok` and persisted zero cost. VS Code Auto Free retried with `Provider returned error`; selecting the free Nemotron 3.5 Super VL model in the same chat returned `green`.
 
 ## Previous capture: `v2.4.2` and `v2.4.3` (2026-12-01)
 
