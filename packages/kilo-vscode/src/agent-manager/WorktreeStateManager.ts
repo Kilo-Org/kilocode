@@ -288,10 +288,10 @@ export class WorktreeStateManager {
   }
 
   /** Record that Agent Manager created the worktree for this child session. */
-  ownWorktree(id: string, sessionId: string): void {
+  ownWorktree(id: string, sessionId: string, addedByUser?: boolean): void {
     const wt = this.worktrees.get(id)
     if (!wt || wt.ownerSessionId === sessionId) return
-    wt.ownerSessionId = sessionId
+    Object.assign(wt, { ownerSessionId: sessionId, addedByUser })
     wt.ownerParentSessionId = this.sessions.get(sessionId)?.parentSessionId
     wt.recoveredOwner = undefined
     void this.save()

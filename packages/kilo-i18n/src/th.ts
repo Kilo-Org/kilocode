@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "เอเจนต์ Swarm",
+  "agentManager.worker.add": "เพิ่มเอเจนต์ Swarm…",
+  "agentManager.worker.new": "เอเจนต์ Swarm ใหม่…",
+  "agentManager.worker.start": "เริ่มเอเจนต์ Swarm",
+  "agentManager.worker.joins": "เซสชันหลัก:",
+  "agentManager.worker.choose": "เลือกเซสชันหลัก",
+  "agentManager.worker.unavailable": "เซสชันไม่พร้อมใช้งาน",
+  "agentManager.worker.hint": "ใช้บอร์ดและสมุดบันทึกร่วมกันโดยไม่ขัดจังหวะเซสชันหลัก",
   "session.model.connecting": "กำลังเชื่อมต่อกับโมเดล…",
   "session.model.switch": "เปลี่ยนโมเดล…",
   "session.provider.unavailable": "ผู้ให้บริการไม่พร้อมใช้งานชั่วคราว",

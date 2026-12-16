@@ -139,6 +139,7 @@ export interface WorktreeCommands {
 }
 
 interface MenuProps extends WorktreeCommands {
+  onNewWorker?: () => void
   worktree: WorktreeState
   /** Display label (resolved from label, first session title, or branch). */
   label: string
@@ -834,6 +835,13 @@ function WorktreeMenu(props: ParentProps<MenuProps>) {
             props.rename?.start(props.worktree.id, props.label)
           }}
         >
+          <Show when={props.onNewWorker && !props.stale}>
+            <ContextMenu.Item onSelect={() => props.onNewWorker?.()}>
+              <Icon name="plus" size="small" />
+              <ContextMenu.ItemLabel>{t("agentManager.worker.add")}</ContextMenu.ItemLabel>
+            </ContextMenu.Item>
+            <ContextMenu.Separator />
+          </Show>
           <PinItem t={t} pinned={props.pinned} onToggle={props.onTogglePin} />
           <ContextMenu.Item onSelect={() => (rename = true)}>
             <Icon name="edit" size="small" />

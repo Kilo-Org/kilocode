@@ -81,6 +81,7 @@ interface Props {
   t: LanguageContextValue["t"]
   onSelectLocal: (projectId: string) => void
   onSelectWorktree: (projectId: string, worktreeId: string) => void
+  onNewWorker?: (worktreeId: string) => (() => void) | undefined
   onViewChild: (child: SidebarChild) => void
   onOpenComments?: (projectId: string, worktreeId: string) => void
   resetReview: (worktreeId: string, projectId: string) => void
@@ -495,6 +496,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             post({ type: "agentManager.setWorktreePinned", worktreeId: worktree.id, pinned: !worktree.pinned })
           }
           onClick={() => props.onSelectWorktree(props.project.id, worktree.id)}
+          onNewWorker={props.onNewWorker?.(worktree.id)}
           onCancelDelete={props.deletion.cancel}
           onDelete={() => props.deletion.confirm(props.project.id, worktree.id)}
           onRemoveStale={() => {

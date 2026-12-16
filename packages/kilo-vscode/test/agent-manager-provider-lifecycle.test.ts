@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import { OpenCode } from "@opencode/client"
+import { KiloAgentManagerRpc } from "@opencode/schema/kilocode/agent-manager"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { simpleGit } from "simple-git"
@@ -141,6 +142,52 @@ describe("Agent Manager worktree lifecycle", () => {
       result: { branch: worktree.branch, path: worktree.path, parentBranch: worktree.parentBranch, startPointSource: "local-branch" as const },
     }
   }
+
+  it("starts a user worker in the selected tab's Swarm without focusing it or prompting either parent", async () => {
+    const parent = checkout().worktree
+    state.addSession("first", parent.id)
+    state.addSession("second", parent.id)
+    const messages: AgentManagerOutMessage[] = []
+    host.post = (message) => messages.push(message)
+    host.createOnDisk = async () => {
+      const result = { ...checkout().result, branch: "worker", path: path.join(root, "worker") }
+      return { result, worktree: state.addWorktree(result) }
+    }
+    const metadata: unknown[] = []
+    host.createSession = async (_dir, _branch, _id, _timing, _model, _request, _group, boot) => {
+      metadata.push(await boot?.metadata())
+      return { id: "worker" } as never
+    }
+    host.notifyReady = (id, _result, _wt, background) => calls.push(`${id}:${background}`)
+    await createMultiVersion(ctx, { ...host, promptName: () => {}, error: (msg) => calls.push(msg) }, {
+      type: "agentManager.createMultiVersion", projectId: ctx.id, parentSessionId: "second", versions: 1, text: "Audit",
+    }, true)
+    expect(metadata).toEqual([{
+      [KiloAgentManagerRpc.SCRATCHPAD_METADATA_KEY]: "second",
+      [KiloAgentManagerRpc.SWARM_METADATA_KEY]: "second",
+    }])
+    expect(messages[0]).toMatchObject({ pending: [{ parentSessionId: "second" }] })
+    expect(calls).toEqual(["worker:true"])
+    expect(state.getSession("worker")?.parentSessionId).toBe("second")
+    expect(state.getWorktree(state.getSession("worker")!.worktreeId!)).toMatchObject({
+      ownerSessionId: "worker", addedByUser: true,
+    })
+    expect(messages.filter((m) => m.type === "agentManager.sendInitialMessage")).toMatchObject([
+      { sessionId: "worker", text: "Audit" },
+    ])
+  })
+
+  it("rejects disabled or stale worker launches before reserving a checkout", async () => {
+    state.addSession("parent", null)
+    const launch = { ...host, promptName: () => {}, error: () => calls.push("error") }
+    const msg = {
+      type: "agentManager.createMultiVersion" as const, projectId: ctx.id, parentSessionId: "parent", versions: 1, text: "Audit",
+    }
+    await createMultiVersion(ctx, launch, msg)
+    await createMultiVersion(ctx, launch, { ...msg, parentSessionId: "gone" }, true)
+    await createMultiVersion(ctx, launch, { ...msg, versions: 2 }, true)
+    expect(calls).toEqual(["error", "error", "error"])
+  })
 
   it("reserves all checkouts before touching Git and completes only after surviving versions settle", async () => {
     const requestId = "am:wave"

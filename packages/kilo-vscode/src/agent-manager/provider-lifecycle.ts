@@ -112,6 +112,7 @@ export interface LifecycleHost {
     model?: { providerID: string; modelID: string; variant?: string },
     requestId?: string,
     groupId?: string,
+    boot?: CreationBoot,
   ) => Promise<SessionInfo | null>
   notifyReady: (
     sessionId: string,

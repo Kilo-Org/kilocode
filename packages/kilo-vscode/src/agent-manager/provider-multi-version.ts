@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { getErrorMessage } from "./errors"
 import type { ProjectContext } from "./project/context"
-import type { AgentManagerInMessage } from "./types"
 import { sanitizeBranchName, versionedName } from "./branch-name"
-import { resolveVersionModels, buildInitialMessages, type CreatedVersion } from "./multi-version"
-import { prepareSession, removeWorktreeSnapshot, type LifecycleHost } from "./provider-lifecycle"
+import { resolveVersionModels, buildInitialMessages, type CreatedVersion, type CreateMultiVersionRequest } from "./multi-version"
+import { beginBoot, prepareSession, removeWorktreeSnapshot, type LifecycleHost } from "./provider-lifecycle"
+import { childMetadata } from "./coordination/links"
+import { isDeletingSession } from "./coordination/cascade"
 import { plan } from "./creation-plan"
 import { Timing } from "./creation-timing"
 import { Semaphore } from "./semaphore"
@@ -29,9 +30,15 @@ export interface MultiVersionHost extends LifecycleHost {
 export async function createMultiVersion(
   ctx: ProjectContext,
   host: MultiVersionHost,
-  msg: Extract<AgentManagerInMessage, { type: "agentManager.createMultiVersion" }>,
+  msg: CreateMultiVersionRequest,
+  swarm = false,
 ): Promise<void> {
   const text = msg.text?.trim() || undefined
+  const parent = msg.parentSessionId
+  if (parent !== undefined && !validWorker(ctx, msg, swarm)) {
+    host.error("Cannot start worker. Check that Swarm worktrees are enabled and the parent session is still open.")
+    return
+  }
 
   const worktreeName = msg.name?.trim() || undefined
   const agent = msg.agent
@@ -72,6 +79,7 @@ export async function createMultiVersion(
       name: version.branch,
       label: version.label,
       requestId,
+      parent,
       models,
       providerID,
       modelID,
@@ -89,6 +97,7 @@ export async function createMultiVersion(
     groupId,
     pending: specs.map((spec) => ({
       checkoutId: spec.checkoutId,
+      parentSessionId: parent,
       branch: spec.branch,
       label: spec.label ?? spec.name,
     })),
@@ -104,7 +113,7 @@ export async function createMultiVersion(
 
   // Only the first worktree that becomes ready in a multi-version run is eligible to take focus;
   // versions 2..N stay in the background so the view never bounces across them.
-  let foregroundClaimed = false
+  let foregroundClaimed = !!parent
 
   // Phase 2: Git creation is complete, so independent setup/session pipelines
   // can overlap without racing the shared worktree metadata mutation.
@@ -178,7 +187,19 @@ export async function createMultiVersion(
   host.log(`Multi-version creation complete: ${created.length}/${versions} versions`)
 }
 
+function validWorker(ctx: ProjectContext, msg: CreateMultiVersionRequest, swarm: boolean) {
+  const id = msg.parentSessionId
+  if (!swarm || !id || msg.projectId !== ctx.id || msg.versions !== 1 || msg.modelAllocations) return false
+  return availableParent(ctx, id) && !!(msg.text?.trim() || msg.command)
+}
+
+function availableParent(ctx: ProjectContext, id: string) {
+  const parent = ctx.stateManager().getSession(id)
+  return parent && !parent.parentSessionId && !isDeletingSession(id)
+}
+
 interface VersionSpec {
+  parent?: string
   checkoutId: string
   index: number
   versions: number
@@ -244,6 +265,12 @@ async function prepareVersion(
   return { spec, wt }
 }
 
+function versionSelection(spec: VersionSpec) {
+  const model = spec.models[spec.index]
+  if (model?.providerID && model.modelID) return model
+  if (spec.providerID && spec.modelID) return { providerID: spec.providerID, modelID: spec.modelID }
+}
+
 /** Set up one prepared worktree, create its session, and expose it to the UI. */
 async function provisionVersion(
   ctx: ProjectContext,
@@ -254,13 +281,7 @@ async function provisionVersion(
 ): Promise<CreatedVersion | null> {
   const { spec, wt } = prepared
   const timing = Timing.start(`create ${wt.result.branch} v${spec.index + 1}`, host.log)
-  const versionModel = spec.models[spec.index]
-  const model =
-    versionModel?.providerID && versionModel.modelID
-      ? { providerID: versionModel.providerID, modelID: versionModel.modelID, variant: versionModel.variant }
-      : spec.providerID && spec.modelID
-        ? { providerID: spec.providerID, modelID: spec.modelID, variant: undefined }
-        : undefined
+  const model = versionSelection(spec)
 
   const provisioned = await prepareSession(
     plan({ setupScript: host.hasScript() }),
@@ -268,10 +289,15 @@ async function provisionVersion(
       await host.runSetup(wt.result.path, wt.result.branch, wt.worktree.id, early)
       timing.mark("setup")
     },
-    () => host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model, spec.requestId, spec.groupId),
+    () => {
+      const parent = spec.parent
+      const boot = parent ? beginBoot(async () => childMetadata(ctx.stateManager(), parent, parent), timing) : undefined
+      return host.createSession(wt.result.path, wt.result.branch, wt.worktree.id, timing, model, spec.requestId, spec.groupId, boot)
+    },
   )
   const { session, ready, done } = provisioned
-  if (!session) {
+  const state = ctx.stateManager()
+  if (!session || (spec.parent && !availableParent(ctx, spec.parent))) {
     await done
     let releasePtyCleanup: () => void
     try {
@@ -298,8 +324,8 @@ async function provisionVersion(
     return null
   }
 
-  const state = ctx.stateManager()
-  state.addSession(session.id, wt.worktree.id)
+  state.addSession(session.id, wt.worktree.id, spec.parent)
+  if (spec.parent) state.ownWorktree(wt.worktree.id, session.id, true)
   if (!spec.branchName && !spec.worktreeName && host.autoName().enabled) {
     state.armAutoName(wt.worktree.id, session.id)
   }
@@ -312,15 +338,13 @@ async function provisionVersion(
   // Set the per-version model immediately so the UI selector reflects
   // the correct model as soon as the worktree appears, before Phase 2.
   // Uses a dedicated message type to avoid clearing the busy state.
-  const earlyProviderID = versionModel?.providerID ?? spec.providerID
-  const earlyModelID = versionModel?.modelID ?? spec.modelID
-  if (earlyProviderID && earlyModelID) {
+  if (model) {
     host.post({
       type: "agentManager.setSessionModel",
       projectId: ctx.id,
       sessionId: session.id,
-      providerID: earlyProviderID,
-      modelID: earlyModelID,
+      providerID: model.providerID,
+      modelID: model.modelID,
     })
   }
 
@@ -357,7 +381,7 @@ function sendInitialPrompt(
     arguments: string | undefined
     agent: string | undefined
     variant: string | undefined
-    files: Extract<AgentManagerInMessage, { type: "agentManager.createMultiVersion" }>["files"]
+    files: CreateMultiVersionRequest["files"]
   },
 ): void {
   const initial = buildInitialMessages(

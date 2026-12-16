@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Agente de Swarm",
+  "agentManager.worker.add": "Añadir agente de Swarm…",
+  "agentManager.worker.new": "Nuevo agente de Swarm…",
+  "agentManager.worker.start": "Iniciar agente de Swarm",
+  "agentManager.worker.joins": "Sesión principal:",
+  "agentManager.worker.choose": "Selecciona una sesión principal",
+  "agentManager.worker.unavailable": "Sesión no disponible",
+  "agentManager.worker.hint": "Comparte el tablero y el bloc de notas sin interrumpir la sesión principal.",
   "session.model.connecting": "Conectando con el modelo…",
   "session.model.switch": "Cambiar modelo…",
   "session.provider.unavailable": "Proveedor no disponible temporalmente",

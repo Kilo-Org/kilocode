@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 에이전트",
+  "agentManager.worker.add": "Swarm 에이전트 추가…",
+  "agentManager.worker.new": "새 Swarm 에이전트…",
+  "agentManager.worker.start": "Swarm 에이전트 시작",
+  "agentManager.worker.joins": "상위 세션:",
+  "agentManager.worker.choose": "상위 세션 선택",
+  "agentManager.worker.unavailable": "세션을 사용할 수 없습니다",
+  "agentManager.worker.hint": "상위 세션을 중단하지 않고 보드와 메모장을 공유합니다.",
   "session.model.connecting": "모델에 연결하는 중…",
   "session.model.switch": "모델 전환…",
   "session.provider.unavailable": "일시적으로 공급자를 사용할 수 없습니다",

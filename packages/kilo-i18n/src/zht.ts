@@ -1,4 +1,12 @@
 export const dict = {
+  "agentManager.worker.mode": "Swarm 代理程式",
+  "agentManager.worker.add": "新增 Swarm 代理程式…",
+  "agentManager.worker.new": "建立 Swarm 代理程式…",
+  "agentManager.worker.start": "啟動 Swarm 代理程式",
+  "agentManager.worker.joins": "父工作階段：",
+  "agentManager.worker.choose": "選取父工作階段",
+  "agentManager.worker.unavailable": "工作階段無法使用",
+  "agentManager.worker.hint": "共用看板與記事本，不會中斷父工作階段。",
   "session.model.connecting": "正在連線至模型…",
   "session.model.switch": "切換模型…",
   "session.provider.unavailable": "供應商暫時無法使用",

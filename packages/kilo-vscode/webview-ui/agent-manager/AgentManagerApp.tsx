@@ -89,7 +89,7 @@ import {
 } from "./selection-actions"
 import { createProjectRegistry, type PersistedProjectTabs } from "./project/registry"
 import { createProjectLive } from "./project/live"
-import { createProjectSessionsLive } from "./project/sessions-live"
+import { createProjectHistory, createProjectSessionsLive } from "./project/sessions-live"
 import { worktreeSessionTabs } from "./project/session-filter"
 import { canOptimisticTarget, createSelectionController, createTargetRememberer } from "./project/selection"
 import { createLocalSessions } from "./project/local-tabs"
@@ -197,6 +197,8 @@ import {
 } from "./edit-preview"
 import { NewWorktreeDialog } from "./NewWorktreeDialog"
 import { createWorktreeLaunchPreference } from "./worktree-launch"
+import { eligibleParent, workerParents, type WorkerTarget } from "./worker-parents"
+import { kiloSettings } from "../src/v2/kilo-settings"
 import { ResizeHandle } from "@kilocode/kilo-ui/resize-handle"
 import "./agent-manager.css"
 import "./agent-manager-review.css"
@@ -771,29 +773,9 @@ const AgentManagerContent: Component = () => {
     if (!worktree) return undefined
     return { directory: worktree.path, base: comparisonBase(worktree) }
   }
-  const historySessionIds = createMemo(() => {
-    const pid = historyProject()
-    if (!pid) return undefined
-    if (pid === currentProjectId()) return undefined
-    const list = projectSessionsLive()[pid]
-    if (!list) return new Set<string>()
-    return new Set(list.filter(isKnownRootSession).map((item) => item.id))
-  })
-  // Every root session the panel knows; the history tabs narrow it to the project or its worktrees. The host catalog
-  // keeps the sessions of worktrees whose store has not loaded a session list yet.
-  const historyList = createMemo(() => {
-    const known = new Map<string, SessionInfo>()
-    for (const session of sessions.sessions()) known.set(session.id, session)
-    const projects = new Set([currentProjectId(), historyProject()].filter((id): id is string => !!id))
-    for (const project of projects)
-      for (const session of projectSessionsLive()[project] ?? [])
-        if (!known.has(session.id)) known.set(session.id, session)
-    return [...known.values()]
-      .filter(
-        (session) =>
-          isKnownRootSession(session) || managedSessions().some((item) => item.id === session.id && item.worktreeId),
-      )
-      .toSorted((a, b) => b.time.updated - a.time.updated)
+  const { historyList, historySessionIds } = createProjectHistory({
+    history: historyProject, current: currentProjectId, catalog: projectSessionsLive,
+    sessions: sessions.sessions, managed: managedSessions,
   })
   const localSessions = createLocalSessions({
     ids: localSessionIDs,
@@ -1579,6 +1561,9 @@ const AgentManagerContent: Component = () => {
       sessionMiddleClick: handleTabMouseDown,
       sessionClose: handleCloseTab,
       sessionFork: handleForkSession,
+      sessionWorker: (id) => canAddWorker(currentProjectId(), { parent: id })
+        ? () => showNewWorktreeDialog(currentProjectId(), { parent: id })
+        : undefined,
       ...tabState.tab,
       onTabKey: tabFocus.key,
       reviewLabel: t("session.tab.review"),
@@ -1807,7 +1792,10 @@ const AgentManagerContent: Component = () => {
     launchGuard.arm(quickCreate.start(projectId, baseBranch))
   }
   const handleCreateWorktree = () => createWorktreeNow()
-  const showNewWorktreeDialog = (projectId = activeProjectId()) => {
+  const canAddWorker = (project?: string, target?: WorkerTarget) =>
+    !!project && kiloSettings()["experimental.swarmWorktrees"] === true &&
+    registry.ensure(project).managedSessions().some((s) => eligibleParent(s, target))
+  const showNewWorktreeDialog = (projectId = activeProjectId(), worker?: WorkerTarget) => {
     if (!loaded()) return
     expandSidebar()
     const directory = directories.root(projectId)
@@ -1824,6 +1812,14 @@ const AgentManagerContent: Component = () => {
             activeProjectId={activeProjectId()}
             defaultBase={defaultBase}
             launch={worktreeLaunch.value()}
+            worker={worker}
+            onWorkerClose={restoreFocus}
+            activeSession={sessions.currentSessionID()}
+            parents={(id) => {
+              if (!canAddWorker(id, worker)) return []
+              return workerParents(registry.ensure(id), projectSessionsLive()[id] ?? [],
+                { local: t("agentManager.local"), untitled: t("agentManager.session.untitled") }, tabIds(), worker)
+            }}
             onLaunchChange={worktreeLaunch.set}
             onCreate={onCreate}
             worktrees={dialogRefs}
@@ -2274,6 +2270,8 @@ const AgentManagerContent: Component = () => {
         onDeleteRef={(deletion) => (worktreeDelete = deletion)}
         onDelete={(projectId, worktreeId) => forgetContextFocus(`${projectId}:${worktreeId}`)}
         onNewWorktree={showNewWorktreeDialog}
+        onNewWorker={(id, worktreeId) => canAddWorker(id, { worktreeId })
+          ? () => showNewWorktreeDialog(id, { worktreeId }) : undefined}
         onShortcuts={handleShowKeyboardShortcuts}
         onHistory={openHistory}
         nav={projectNav}
