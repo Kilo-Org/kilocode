@@ -119,7 +119,15 @@ async function call(route: string, init: { method?: string; body?: unknown } = {
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
   const text = await res.text()
-  const body: unknown = text ? JSON.parse(text) : undefined
+  const body: unknown = (() => {
+    if (!text) return undefined
+    try {
+      return JSON.parse(text)
+    } catch (err) {
+      if (err instanceof SyntaxError) return undefined
+      throw err
+    }
+  })()
   return { status: res.status, text, body }
 }
 
