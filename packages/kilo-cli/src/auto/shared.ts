@@ -6,6 +6,7 @@ import { ServerConnection } from "@opencode/cli/services/server-connection"
 import { KiloGatewayRpc } from "@opencode/schema/kilocode/gateway"
 import { Effect, Option, Schema } from "effect"
 import { EOL } from "node:os"
+import { KiloBinary } from "../binary"
 
 export const location = { directory: process.cwd() }
 
@@ -42,7 +43,7 @@ export function call<A>(run: () => Promise<A>) {
     catch: (cause) => {
       // Signed out: the v1 message, without the command's failure prefix.
       if (typeof cause === "object" && cause !== null && "type" in cause && cause.type === "unauthorized")
-        return new UsageError("Sign in to Kilo to use custom auto routers. Run `kilo account login`.")
+        return new UsageError(`Sign in to Kilo to use custom auto routers. Run \`${KiloBinary} account login\`.`)
       if (typeof cause === "object" && cause !== null && "message" in cause && typeof cause.message === "string") {
         const data = "data" in cause ? cause.data : undefined
         const code =

@@ -1,12 +1,16 @@
 {
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
-    "files": 213,
-    "markedLines": 5381,
+    "files": 214,
+    "markedLines": 5392,
     "unmarkedLines": 1160,
     "deletedFiles": 1
   },
   "files": {
+    "packages/tui/src/ui/toast.tsx": {
+      "rung": 3,
+      "seam": "Let the host preserve actionable toasts until dismissal and replace the full toast on queue transitions. Neither plugins nor the host control the TUI's private toast store or queue. Unset retains upstream replacement and merge semantics."
+    },
     "packages/core/src/config/plugin/skill.ts": {
       "rung": 3,
       "seam": "Allow a host to invalidate this location's cached manifest scan before its next config update. The public skill editor only reloads registered transforms; neither it nor the host controls the config plugin's cached source list. The Kilo removal RPC invalidates only after deleting the manifest, including when file watching is disabled. Other updates retain upstream's unchanged-source fast path."

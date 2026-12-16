@@ -132,6 +132,14 @@ function init() {
     queue: [] as ToastOptions[],
   })
 
+  // kilocode_change start(toast) - Solid merges object updates at a store path, retaining omitted actions and titles.
+  const preserveActions = process.env.OPENCODE_TUI_PRESERVE_ACTIONS === "1"
+  const display = (currentToast: ToastOptions | null) => {
+    if (preserveActions) return setStore({ currentToast })
+    setStore("currentToast", currentToast)
+  }
+  // kilocode_change end(toast)
+
   let timeoutHandle: NodeJS.Timeout | null = null
   let startedAt = 0
   let remaining = 0
@@ -154,7 +162,7 @@ function init() {
     clear()
     const next = store.queue[0]
     setStore("queue", (queue) => queue.slice(1))
-    setStore("currentToast", next ?? null)
+    display(next ?? null) // kilocode_change(toast)
     if (!next) {
       paused = false
       return
@@ -166,11 +174,12 @@ function init() {
   const toast = {
     show(options: ToastInput) {
       const toastOptions = { ...options, duration: options.duration ?? 5000 }
-      if (store.currentToast && (paused || store.queue.length > 0)) {
+      const protectedAction = preserveActions && store.currentToast?.action // kilocode_change(toast)
+      if (store.currentToast && (paused || store.queue.length > 0 || protectedAction) /* kilocode_change(toast) */) {
         setStore("queue", (queue) => [...queue, toastOptions])
         return
       }
-      setStore("currentToast", toastOptions)
+      display(toastOptions) // kilocode_change(toast)
       start(toastOptions.duration)
     },
     error: (err: unknown) => {
