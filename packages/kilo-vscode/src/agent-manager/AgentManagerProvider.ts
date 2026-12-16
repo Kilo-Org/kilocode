@@ -65,7 +65,7 @@ import { WorktreeDiffController } from "./worktree-diff-controller"
 import { DiffSourceCatalog } from "../diff/sources/catalog"
 import { createLocalDiff } from "./local-diff"
 import { sendDiffBranches as postDiffBranches } from "./project/diff-branches"
-import { pruneManaged } from "./prune-subagents"
+import { pruneManaged, sessionLookup } from "./prune-subagents"
 import { routeSession } from "./route-session"
 import { readTerminalFont, watchTerminalFont } from "./terminal-font"
 import { keybindingsMessage } from "./format-keybinding"
@@ -362,7 +362,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
       getStateReady: () => this.stateReady,
       initStateReady: () => (this.stateReady = this.initializeState()),
       getStats: async (id) => this.projectPollers.get(id)?.stats.snapshot() ?? { worktrees: [] },
-      prBridge: (id) => this.projectPollers.get(id)?.pr,
+      projectPollers: this.projectPollers,
       pushState: (ctx) => this.pushState(ctx),
       hasPanelSession: (id) => this.panelSessions.has(id),
       closeSession: (id) => this.onCloseSession(id),
@@ -604,7 +604,7 @@ export class AgentManagerProvider implements Disposable, ToolDepsSource, Provide
     // The state shows at once; sessions the server cannot open leave it once the server answers.
     const client = await this.connection.client().catch(() => undefined)
     if (!client) return
-    if (await pruneManaged(state, client, (message) => this.log(message))) this.pushState(ctx)
+    if (await pruneManaged(state, sessionLookup(client), (message) => this.log(message))) this.pushState(ctx)
   }
 
   public initExpanded(ctx: ProjectContext): void {

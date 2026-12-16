@@ -5,7 +5,7 @@ import type { ProjectContext } from "./project/context"
 import type { ProjectScope } from "./project/scope"
 import type { WorktreeStateManager } from "./WorktreeStateManager"
 import type { WorktreeStats, LocalStats } from "./GitStatsPoller"
-import type { PollerPair } from "./project/pollers"
+import type { ProjectPollers } from "./project/pollers"
 import { initContextState } from "./project/init"
 import { pathKey } from "./project/paths"
 import type { Children } from "./coordination/release"
@@ -20,7 +20,7 @@ export interface OrchestrationBridgeDeps {
   getStateReady: () => Promise<void> | undefined
   initStateReady: () => Promise<void>
   getStats: (projectId: string) => Promise<{ worktrees: WorktreeStats[]; local?: LocalStats }>
-  prBridge: (projectId: string) => PollerPair["pr"] | undefined
+  projectPollers: Pick<ProjectPollers, "prs" | "refreshPRs">
   pushState: (ctx?: ProjectContext) => void
   hasPanelSession: (id: string) => boolean
   closeSession: (id: string) => Promise<unknown>
@@ -60,14 +60,8 @@ export function createOrchestrationBridge(deps: OrchestrationBridgeDeps): AgentM
       const ctx = project(dir)
       return ctx ? deps.getStats(ctx.id) : { worktrees: [] }
     },
-    prs: (dir) => {
-      const ctx = project(dir)
-      return (ctx && deps.prBridge(ctx.id)?.snapshot()) ?? new Map()
-    },
-    refreshPRs: async (dir, ids) => {
-      const ctx = project(dir)
-      return (ctx && deps.prBridge(ctx.id)?.poller.refreshPRs(ids)) ?? new Map()
-    },
+    prs: (dir) => deps.projectPollers.prs(project(dir)?.id),
+    refreshPRs: (dir, ids) => deps.projectPollers.refreshPRs(project(dir)?.id, ids),
     push: (dir) => deps.pushState(project(dir)),
     resolve: (id, dir) => {
       const ctx = project(dir)

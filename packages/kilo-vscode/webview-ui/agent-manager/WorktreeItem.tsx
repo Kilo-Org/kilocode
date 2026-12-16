@@ -26,7 +26,7 @@ import { PRBadge, reviews } from "./coordination/PRBadge"
 import "./coordination/coordination.css"
 
 // Let pointerleave cancel the card before mounting and positioning it on rows crossed in transit.
-export const WORKTREE_HOVER_DELAY = 180
+const WORKTREE_HOVER_DELAY = 180
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
@@ -54,7 +54,7 @@ function healthNote(t: Translate, health: WorktreeHealth, branch: string): strin
   return t(`agentManager.worktree.health.${health}Note`, { branch })
 }
 
-export function HealthBadge(props: { health?: WorktreeHealth; branch: string }) {
+function HealthBadge(props: { health?: WorktreeHealth; branch: string }) {
   const { t } = useLanguage()
   return (
     <Tooltip
@@ -75,7 +75,7 @@ export function HealthBadge(props: { health?: WorktreeHealth; branch: string }) 
  * Its own component so the reasons and the actions can grow without pushing the row component past
  * its complexity budget.
  */
-export const HealthSection: Component<{
+const HealthSection: Component<{
   t: Translate
   health?: WorktreeHealth
   branch: string
@@ -163,7 +163,7 @@ interface MenuProps extends WorktreeCommands {
   onMoveToNewSection?: () => void
 }
 
-interface WorktreeItemProps extends MenuProps {
+interface RowProps extends MenuProps {
   preview?: boolean
   /** Stable composite ID used by multi-project sidebar bodies. */
   sidebarId?: string
@@ -172,8 +172,6 @@ interface WorktreeItemProps extends MenuProps {
   active: boolean
   pendingDelete: boolean
   completed?: boolean
-  onCompletionEnd?: () => void
-  busy: boolean
   activity: Activity
   /**
    * Why this worktree is unhealthy, when the health reconcile knows. Refines the generic "stale"
@@ -192,13 +190,9 @@ interface WorktreeItemProps extends MenuProps {
   /** Number of sessions attached to this worktree. */
   sessions: number
   /** Whether this worktree is part of a multi-version group. */
-  grouped: boolean
-  /** Whether this is the first item in a group. */
-  groupStart: boolean
+  grouped?: boolean
   /** Whether this is the last item in a group. */
-  groupEnd: boolean
-  /** Group size (only used when groupStart is true). */
-  groupSize: number
+  groupEnd?: boolean
   /** PR status for this worktree's branch, or null if no PR. */
   pr?: PRStatus
   runStatus?: RunStatus
@@ -211,6 +205,16 @@ interface WorktreeItemProps extends MenuProps {
   agents?: JSX.Element
 
   onClick: () => void
+  onRemoveStale?: () => void
+}
+
+interface WorktreeItemProps extends RowProps {
+  busy: boolean
+  onCompletionEnd?: () => void
+  grouped: boolean
+  groupStart: boolean
+  groupEnd: boolean
+  groupSize: number
   onRemoveStale: () => void
 }
 
@@ -296,7 +300,7 @@ function RunBadge(props: { status?: RunStatus }) {
   )
 }
 
-export function WorktreeSubtitle(
+function WorktreeSubtitle(
   props: Pick<
     WorktreeItemProps,
     "subtitle" | "summary" | "stats" | "pr" | "runStatus" | "onOpenPR" | "onOpenComments"
@@ -414,7 +418,7 @@ function Detail(props: ParentProps<{ label: string; diff?: boolean }>) {
 }
 
 /** Both kinds of worktree show the same details. Only a standalone worktree supplies management actions. */
-export function WorktreeDetails(
+function WorktreeDetails(
   props: ParentProps<
     Pick<WorktreeItemProps, "worktree" | "sessions" | "activity" | "stats" | "pr" | "onOpenPR" | "navHint">
   >,
@@ -509,7 +513,7 @@ type ActionProps = Pick<
 }
 
 /** Both top-level and nested worktrees use the same two-step delete interaction. */
-export const WorktreeActions: Component<ActionProps> = (props) => {
+const WorktreeActions: Component<ActionProps> = (props) => {
   const { t } = useLanguage()
   let cell: HTMLDivElement | undefined
   let trash: HTMLButtonElement | undefined
@@ -592,7 +596,7 @@ export const WorktreeActions: Component<ActionProps> = (props) => {
   )
 }
 
-export const WorktreeName: Component<{
+const WorktreeName: Component<{
   as: "button" | "span"
   worktreeId: string
   label: string
@@ -647,18 +651,49 @@ export const WorktreeName: Component<{
 
 export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
   const { t } = useLanguage()
-  const [hovered, setHovered] = createSignal(false)
-  const [overAction, setOverAction] = createSignal(false)
-  const [overRail, setOverRail] = createSignal(false)
   const state = () =>
     strongest([
       props.activity,
       !props.completed && (props.busy || props.runStatus?.state === "running") ? "busy" : "idle",
     ])
-  /** Any health problem worth surfacing on the row, actionable or merely indeterminate. */
+  return (
+    <Completion completed={props.completed} onEnd={props.onCompletionEnd}>
+      <Show when={props.groupStart}>
+        <div class="am-wt-group-header">
+          <Icon name="layers" size="small" />
+          <span class="am-wt-group-label">{t("agentManager.worktree.versions", { count: props.groupSize })}</span>
+        </div>
+      </Show>
+      <WorktreeRow {...props} activity={state()} blocked={props.completed || props.busy || props.blocked} />
+      <Show when={props.completed}>
+        <span class="am-worktree-completion-status" role="status">
+          {props.label}: {t("ui.patch.action.deleted")}
+        </span>
+      </Show>
+    </Completion>
+  )
+}
+
+interface Worker {
+  icon: JSX.Element
+  drag: (el: HTMLDivElement) => void
+  arm: () => void
+}
+
+export const WorktreeRow: Component<RowProps & { worker?: Worker }> = (props) => {
+  const { t } = useLanguage()
+  const [hovered, setHovered] = createSignal(false)
+  const [overAction, setOverAction] = createSignal(false)
+  const [overRail, setOverRail] = createSignal(false)
+  const open = () =>
+    hovered() &&
+    !overAction() &&
+    !overRail() &&
+    !props.pendingDelete &&
+    !props.completed &&
+    !(props.worker && props.rename?.draft(props.worktree.id))
   const problem = () => props.stale || props.health !== undefined
   const pinnable = () => props.onTogglePin !== undefined
-  const pin = () => (props.pinned ? "true" : undefined)
   const select = (e: MouseEvent) => {
     props.onCancelDelete?.()
     if (e.shiftKey && props.onTogglePin) {
@@ -669,90 +704,101 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
     props.onClick()
   }
   const blocked = () =>
-    props.completed ||
-    props.busy ||
-    props.blocked ||
-    running(state()) ||
+    !!props.blocked ||
+    running(props.activity) ||
     props.runStatus?.state === "running" ||
     props.runStatus?.state === "stopping"
 
   return (
-    <Completion completed={props.completed} onEnd={props.onCompletionEnd}>
-      <Show when={props.groupStart}>
-        <div class="am-wt-group-header">
-          <Icon name="layers" size="small" />
-          <span class="am-wt-group-label">{t("agentManager.worktree.versions", { count: props.groupSize })}</span>
-        </div>
-      </Show>
-      <WorktreeMenu {...props} blocked={blocked()}>
-        <HoverCard
-          class="am-worktree-hover-card"
-          openDelay={WORKTREE_HOVER_DELAY}
-          closeDelay={0}
-          placement="right-start"
-          gutter={8}
-          open={hovered() && !overAction() && !overRail() && !props.pendingDelete && !props.completed}
-          onOpenChange={(open) => setHovered(open)}
-          trigger={
-            <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
-              <div
-                inert={props.completed}
-                class="am-worktree-item"
-                classList={{
-                  "am-worktree-item-active": props.active,
-                  "am-worktree-pending-delete": props.pendingDelete,
-                  "am-wt-grouped": props.grouped,
-                  "am-wt-group-end": props.groupEnd,
-                }}
-                data-sidebar-id={props.preview || props.completed ? undefined : (props.sidebarId ?? props.worktree.id)}
-                data-pinned={pin()}
-                // The PR rail has its own tooltips, so the card's details step aside while the pointer is on it.
-                on:pointerover={(e) => setOverRail(e.target instanceof Element && !!e.target.closest(".am-coord-prs"))}
-                onMouseDown={(e) => {
-                  // Shift+mousedown extends the text selection. Stop it so Shift+click only pins.
-                  if (e.shiftKey && pinnable()) e.preventDefault()
-                }}
-                onClick={select}
-              >
-                <div class="am-wt-icon" data-activity={state()} aria-label={t(label(state()))}>
-                  <ActivityIcon state={state()} idle={<Icon name="branch" size="small" />} />
-                </div>
-                <div class="am-wt-content">
-                  <div class="am-wt-row1">
-                    <Show when={problem()}>
-                      <HealthBadge health={props.health} branch={props.worktree.branch} />
-                    </Show>
-                    <WorktreeName as="span" worktreeId={props.worktree.id} label={props.label} rename={props.rename} />
-                    <WorktreeActions {...props} blocked={blocked()} onOver={setOverAction} />
-                  </div>
-                  <WorktreeSubtitle
-                    {...props}
-                    onOverComments={setOverAction}
-                    onOpenComments={() => {
-                      setHovered(false)
-                      props.onOpenComments?.()
-                    }}
-                  />
-                </div>
+    <WorktreeMenu
+      {...props}
+      blocked={blocked() || (!!props.worker && !!props.pinned)}
+      onRestart={props.worker && !blocked() && !problem() ? props.onRestart : undefined}
+      onDelete={props.worker?.arm ?? props.onDelete}
+      onCancelDelete={props.worker ? undefined : props.onCancelDelete}
+    >
+      <HoverCard
+        class="am-worktree-hover-card"
+        openDelay={WORKTREE_HOVER_DELAY}
+        closeDelay={0}
+        placement="right-start"
+        gutter={8}
+        open={open()}
+        onOpenChange={setHovered}
+        trigger={
+          <ContextMenu.Trigger as="div" style={{ display: "contents" }}>
+            <div
+              ref={(el) => props.worker?.drag(el)}
+              inert={props.completed}
+              class="am-worktree-item"
+              classList={{
+                "am-coord-child": !!props.worker,
+                "am-worktree-item-active": props.active,
+                "am-worktree-pending-delete": props.pendingDelete,
+                "am-wt-grouped": props.grouped,
+                "am-wt-group-end": props.groupEnd,
+              }}
+              data-sidebar-id={props.preview || props.completed ? undefined : (props.sidebarId ?? props.worktree.id)}
+              data-pinned={!props.worker && props.pinned ? "true" : undefined}
+              on:pointerenter={() => props.worker && setOverAction(false)}
+              on:pointerdown={() => props.worker && setOverAction(true)}
+              // The PR rail has its own tooltips, so the card's details step aside while the pointer is on it.
+              on:pointerover={(e) => setOverRail(e.target instanceof Element && !!e.target.closest(".am-coord-prs"))}
+              onMouseDown={(e) => {
+                // Shift+mousedown extends the text selection. Stop it so Shift+click only pins.
+                if (e.shiftKey && pinnable()) e.preventDefault()
+              }}
+              onClick={select}
+            >
+              <div class="am-wt-icon" data-activity={props.activity} aria-label={t(label(props.activity))}>
+                {props.worker?.icon ?? (
+                  <ActivityIcon state={props.activity} idle={<Icon name="branch" size="small" />} />
+                )}
               </div>
-            </ContextMenu.Trigger>
-          }
-        >
-          <div class="am-hover-card">
-            <WorktreeDetails {...props} activity={state()}>
-              <HomeSection t={t} pinned={props.pinned} id={props.currentSectionId} sections={props.sections} />
-              <Show when={problem()}>
-                <HealthSection
-                  t={t}
-                  health={props.health}
-                  branch={props.worktree.branch}
-                  sessions={props.sessions}
-                  onRestore={props.onRestore}
-                  onRemoveStale={props.onRemoveStale}
-                  onRemoveKeepSessions={props.onRemoveKeepSessions}
+              <div class="am-wt-content">
+                <div class="am-wt-row1">
+                  <Show when={problem()}>
+                    <HealthBadge health={props.health} branch={props.worktree.branch} />
+                  </Show>
+                  <WorktreeName
+                    as={props.worker ? "button" : "span"}
+                    worktreeId={props.worktree.id}
+                    label={props.label}
+                    rename={props.rename}
+                  />
+                  <WorktreeActions {...props} blocked={blocked()} onOver={setOverAction} />
+                </div>
+                <WorktreeSubtitle
+                  {...props}
+                  onOverComments={setOverAction}
+                  onOpenComments={() => {
+                    if (!props.worker) setHovered(false)
+                    props.onOpenComments?.()
+                  }}
                 />
-              </Show>
-            </WorktreeDetails>
+              </div>
+            </div>
+          </ContextMenu.Trigger>
+        }
+      >
+        <div class="am-hover-card">
+          <WorktreeDetails {...props}>
+            <Show when={!props.worker}>
+              <HomeSection t={t} pinned={props.pinned} id={props.currentSectionId} sections={props.sections} />
+            </Show>
+            <Show when={problem()}>
+              <HealthSection
+                t={t}
+                health={props.health}
+                branch={props.worktree.branch}
+                sessions={props.sessions}
+                onRestore={props.onRestore}
+                onRemoveStale={props.onRemoveStale}
+                onRemoveKeepSessions={props.onRemoveKeepSessions}
+              />
+            </Show>
+          </WorktreeDetails>
+          <Show when={!props.worker}>
             {props.agents}
             <div class="am-hover-card-divider" />
             <div class="am-hover-card-hint">
@@ -765,15 +811,10 @@ export const WorktreeItem: Component<WorktreeItemProps> = (props) => {
                 <span>{t("session.tabs.pinHint")}</span>
               </div>
             </Show>
-          </div>
-        </HoverCard>
-      </WorktreeMenu>
-      <Show when={props.completed}>
-        <span class="am-worktree-completion-status" role="status">
-          {props.label}: {t("ui.patch.action.deleted")}
-        </span>
-      </Show>
-    </Completion>
+          </Show>
+        </div>
+      </HoverCard>
+    </WorktreeMenu>
   )
 }
 
@@ -787,7 +828,7 @@ export function RestartWorkerItem(props: { onSelect: () => void }) {
   )
 }
 
-export function WorktreeMenu(props: ParentProps<MenuProps>) {
+function WorktreeMenu(props: ParentProps<MenuProps>) {
   const { t } = useLanguage()
   // The closing menu would otherwise take focus back from the inline editor.
   let rename = false

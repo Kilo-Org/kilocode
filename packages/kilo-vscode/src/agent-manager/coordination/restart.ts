@@ -34,8 +34,7 @@ export async function restartWorker(
     return p.projectScope.run(worker.ctx, async () => {
       const old = worker.worktree
       const expected = old?.prNumber
-      const poller = p.projectPollers.get(worker.ctx.id)?.pr.poller
-      const pr = old && (await poller?.refreshPRs([old.id]))?.get(old.id)
+      const pr = old && (await p.projectPollers.refreshPRs(worker.ctx.id, [old.id])).get(old.id)
       if (old && pr?.state !== "merged") return "a verified merged pull request is required"
       if (expected && pr?.number !== expected) return "the pull request changed"
       const client = await p.lifecycleHost.client()

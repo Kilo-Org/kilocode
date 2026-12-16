@@ -87,8 +87,8 @@ jobs:
       fail-fast: false
       matrix:
         # kilocode_change start - Kilo's shard and concurrency matrix replaces upstream's pull-request-only settings.
-        # The `packages` leg runs the packages without `test:ci` and the Linux-only checks, in parallel with the
-        # shards. Windows stays in the matrix on pull requests too: Kilo's host suite is sharded on both systems.
+        # The `packages` leg runs the CLI, the packages without `test:ci` and the Linux-only checks.
+        # The numbered legs shard core, TUI and the Kilo host on both systems, including on pull requests.
         settings:
           - name: linux
             host: blacksmith-4vcpu-ubuntu-2404
@@ -164,9 +164,7 @@ jobs:
         timeout-minutes: 20
         run: |
           # The runners have four vCPUs, and each Bun test process performs its own concurrent work.
-          # kilocode_change start - core, tui and cli run in balanced shards through `test:ci`. The `packages` leg
-          # runs the other packages and the Kilo host suite: its slowest file (branding) would be a single long pole
-          # in a shard job, so it runs here in parallel with the small packages instead.
+          # kilocode_change start - share each setup between two lanes. Wait for both, even if one fails.
           # `--affected` applies to pull requests only. A merge can break the interaction of two green
           # PRs, so pushes and manual runs test the full suite to catch it.
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -174,24 +172,42 @@ jobs:
           else
             affected=()
           fi
-          if [ "${{ matrix.shard }}" = "packages" ]; then
-            # The Kilo host suite is the slowest one. It runs in parallel with the other packages, unsplit, so its
-            # one heavy file is not a long pole in a shard job and the two lanes share one setup.
-            KILO_TEST_CONCURRENCY=4 GITHUB_ACTIONS=false bun turbo test:ci --concurrency=1 "${affected[@]}" --filter='@kilocode/kilo-cli' &
-            host=$!
-            other=0
-            # kilocode_change - stream task logs so a stalled task names itself instead of hiding until it finishes
-            GITHUB_ACTIONS=false bun turbo test --concurrency=3 --log-order=stream "${affected[@]}" --filter='!@opencode/core' --filter='!@opencode/tui' --filter='!@opencode/cli' --filter='!@kilocode/kilo-cli' || other=$?
-            hoststatus=0
-            wait "$host" || hoststatus=$?
-            test "$other" -eq 0 && test "$hoststatus" -eq 0
-            exit
+          export GITHUB_ACTIONS=false
+          status=0
+          parallel=
+          if [ -z "$KILO_TEST_SHARD" ]; then
+            # The CLI takes less than half the worker time of the host. Give it two workers here
+            # and share the four host workers across the numbered runners instead.
+            KILO_TEST_CONCURRENCY=2 bun turbo test:ci --concurrency=1 "${affected[@]}" --filter='@opencode/cli' &
+            parallel=$!
+            filters=(--filter='!@opencode/core' --filter='!@opencode/tui' --filter='!@opencode/cli' --filter='!@kilocode/kilo-cli')
+            if [ "$RUNNER_OS" = Windows ] || [ "$VSCODE_COVERED" = true ]; then
+              filters+=(--filter='!kilo-code-v2')
+            fi
+            bun turbo test --concurrency=3 --log-order=stream "${affected[@]}" "${filters[@]}" || status=$?
+          else
+            # Windows has one worker each for core, TUI and the host. Use the fourth CPU for a native Bun shard:
+            # timings balance the work, but Bun still discovers every file, including new files and .spec.ts.
+            if [ "$RUNNER_OS" = Windows ]; then
+              bun turbo test "${affected[@]}" --filter=kilo-code-v2 -- --shard="$KILO_TEST_SHARD" --timings=test/timings.windows.json &
+              parallel=$!
+            fi
+            bun turbo test:ci --concurrency=3 "${affected[@]}" --filter='!@opencode/cli' || status=$?
           fi
-          GITHUB_ACTIONS=false bun turbo test:ci --concurrency=3 "${affected[@]}" --filter='!@kilocode/kilo-cli'
+          if [ -n "$parallel" ]; then
+            wait "$parallel" || status=$?
+          fi
+          exit "$status"
           # kilocode_change end
         env:
           OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: ${{ runner.os == 'Windows' && 'true' || 'false' }}
-          # kilocode_change - the `packages` leg runs no shard: the Kilo host suite runs there in parallel, not split.
+          # kilocode_change start - match kilo-v2's required Linux job. Calls inherit the caller's event and
+          # workflow ref; keep those, manual runs and ready_for_review self-contained.
+          VSCODE_COVERED: >-
+            ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/check-test.yml@', github.repository)) &&
+                ((github.event_name == 'push' && github.ref == 'refs/heads/v2') ||
+                 (github.event_name == 'pull_request' && contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action))) }}
+          # kilocode_change end
           KILO_TEST_SHARD: ${{ matrix.shard != 'packages' && format('{0}/{1}', matrix.shard, matrix.settings.shards) || '' }} # kilocode_change
           KILO_TEST_CONCURRENCY: ${{ matrix.settings.concurrency }} # kilocode_change
 
@@ -223,15 +239,7 @@ jobs:
         working-directory: packages/codemode
         run: bun run pack
 
-      - name: Verify packed workerd SDK
-        if: runner.os == 'Linux'
-        timeout-minutes: 15
-        run: |
-          if [ "$AFFECTED" = "true" ]; then
-            bun turbo verify:package --affected --filter=@opencode/sdk
-            exit 0
-          fi
-          bun turbo verify:package --filter=@opencode/sdk
+      # kilocode_change - both unit gates require the parallel `sdk` job instead of repeating it per Linux leg.
 
       - name: Check generated client
         if: runner.os == 'Linux' && matrix.shard == 'packages' # kilocode_change
@@ -475,16 +483,12 @@ jobs:
 
       - name: Verify packed workerd SDK
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            bun turbo verify:package --filter=@opencode/sdk
+          if [ "$AFFECTED" = "true" ]; then
+            bun turbo verify:package --affected --filter=@opencode/sdk
             exit 0
           fi
-          bun turbo verify:package --affected --filter=@opencode/sdk
-        env:
-          TURBO_SCM_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
-          TURBO_SCM_HEAD: ${{ github.sha }}
+          bun turbo verify:package --filter=@opencode/sdk
   # kilocode_change end
-
   # kilocode_change start - stable check names for the branch ruleset; the unit job is a matrix, so a
   # shard name cannot be required safely.
   unit-required:
@@ -492,6 +496,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     needs:
       - unit
+      - sdk
     if: always()
     timeout-minutes: 5
     steps:
@@ -504,6 +509,7 @@ jobs:
             exit 0
           fi
           test "$result" = "success"
+          test "${{ needs.sdk.result }}" = "success"
 
   required:
     name: test (linux)

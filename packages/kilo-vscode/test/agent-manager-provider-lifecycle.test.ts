@@ -467,7 +467,7 @@ describe("Agent Manager worktree lifecycle", () => {
         lifecycleHost: host,
         gitOps: { unsaved: async () => work, currentBranch: async () => "api", head: async () => "merged" },
         connection: { onEvent: () => () => {}, onState: () => () => {} },
-        projectPollers: { get: () => undefined },
+        projectPollers: { prs: () => new Map(), refreshPRs: async () => new Map() },
         panel: { visible: true },
         syncWorktrees: async () => undefined,
         pushState: () => undefined,
@@ -480,7 +480,7 @@ describe("Agent Manager worktree lifecycle", () => {
       prs.set(id, { state: "merged", headRefName: "api" })
       return children(undefined, {
         gitOps: { unsaved: async () => ({ files: 0, commits: 0 }), currentBranch: async () => branch, head: async () => "merged" },
-        projectPollers: { get: () => ({ pr: { snapshot: () => prs } }) },
+        projectPollers: { prs: () => prs, refreshPRs: async () => new Map() },
       })
     }
 
@@ -562,7 +562,10 @@ describe("Agent Manager worktree lifecycle", () => {
           currentBranch: async () => "api",
           head: async () => "merged",
         },
-        projectPollers: { get: () => ({ pr: { snapshot: () => prs, poller: { refreshPRs: async () => prs } } }) },
+        projectPollers: {
+          prs: (projectId) => (projectId === ctx.id ? prs : new Map()),
+          refreshPRs: async (projectId, ids) => (projectId === ctx.id && ids.includes(old.id) ? prs : new Map()),
+        },
         connection: {
           onEvent(listener) {
             listeners.add(listener)
@@ -746,7 +749,7 @@ describe("Agent Manager worktree lifecycle", () => {
       const prs = new Map()
       const agents = children(undefined, {
         gitOps,
-        projectPollers: { get: (id) => id === ctx.id ? { pr: { snapshot: () => prs } } : undefined },
+        projectPollers: { prs: (id) => id === ctx.id ? prs : new Map(), refreshPRs: async () => new Map() },
       })
       expect(await agents.free(api)).toContain("never pushed")
       prs.set(wt.id, { state: "merged", headRefName: "api", headRefOid })
@@ -816,7 +819,7 @@ describe("Agent Manager worktree lifecycle", () => {
       const gitOps = new GitOps({ log: host.log })
       const prs = new Map()
       prs.set(wt.id, { state: "merged", headRefName: "api", headRefOid: await git.revparse(["HEAD"]) })
-      const agents = children(undefined, { gitOps, projectPollers: { get: () => ({ pr: { snapshot: () => prs } }) } })
+      const agents = children(undefined, { gitOps, projectPollers: { prs: () => prs, refreshPRs: async () => new Map() } })
       host.acquirePtyCleanup = async () => {
         await git.checkoutLocalBranch("other")
         return () => calls.push("pty:release")

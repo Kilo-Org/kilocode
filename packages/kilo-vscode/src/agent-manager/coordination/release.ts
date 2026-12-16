@@ -3,7 +3,7 @@
 // latest base branch. Stopping the child or manually deleting its worktree removes it from the group.
 import type { GitOps } from "../GitOps"
 import type { AgentManagerConnection } from "../connection"
-import type { PRStatusPoller } from "../PRStatusPoller"
+import type { ProjectPollers } from "../project/pollers"
 import type { ProjectContext } from "../project/context"
 import type { ProjectContexts } from "../project/contexts"
 import type { ProjectScope } from "../project/scope"
@@ -14,7 +14,6 @@ import {
   type LifecycleHost,
   type Teardown,
 } from "../provider-lifecycle"
-import type { PRStatus } from "../types"
 import type { Worktree } from "../WorktreeStateManager"
 import { isDeletingSession } from "./cascade"
 import { locate, unsaved } from "./checkout"
@@ -26,11 +25,7 @@ export interface ChildSource {
   readonly lifecycleHost: LifecycleHost
   readonly gitOps: Pick<GitOps, "unsaved" | "currentBranch" | "head">
   readonly connection: Pick<AgentManagerConnection, "onEvent" | "onState">
-  readonly projectPollers: {
-    get(
-      id: string,
-    ): { pr: { snapshot(): Map<string, PRStatus>; poller?: Pick<PRStatusPoller, "refreshPRs"> } } | undefined
-  }
+  readonly projectPollers: Pick<ProjectPollers, "prs" | "refreshPRs">
   readonly panel: { readonly visible: boolean } | undefined
   syncWorktrees(): Promise<void>
   pushState(ctx?: ProjectContext): void

@@ -8,11 +8,23 @@ interface PruneSessionSource {
   clearSessionDirectory(id: string): void
 }
 
-const gate = new Semaphore(4)
+export const sessionGate = new Semaphore(4)
+
+/** Reuse in-flight and completed probes only within one project reconciliation. */
+export function sessionLookup(client: OpenCodeClient) {
+  const reads = new Map<string, Promise<SessionInfo | null | undefined>>()
+  return (sessionID: string) => {
+    const saved = reads.get(sessionID)
+    if (saved) return saved
+    const read = client.session.get({ sessionID }).catch((error: unknown) => (sessionMissing(error) ? null : undefined))
+    reads.set(sessionID, read)
+    return read
+  }
+}
 
 export async function pruneManaged(
   state: WorktreeStateManager,
-  client: OpenCodeClient,
+  get: ReturnType<typeof sessionLookup>,
   log: (message: string) => void,
   linkedOnly = false,
 ) {
@@ -20,10 +32,7 @@ export async function pruneManaged(
   await pruneSubagents(
     state,
     {
-      getSessionInfo: (sessionID) =>
-        gate.run(() =>
-          client.session.get({ sessionID }).catch((error: unknown) => (sessionMissing(error) ? null : undefined)),
-        ),
+      getSessionInfo: (id) => sessionGate.run(() => get(id)),
       clearSessionDirectory: () => undefined,
     },
     log,

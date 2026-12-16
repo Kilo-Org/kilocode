@@ -25,7 +25,7 @@ export async function unsaved(
   automatic = false,
   verified?: PRStatus,
 ): Promise<string | undefined> {
-  const pr = verified ?? p.projectPollers.get(projectId)?.pr.snapshot().get(wt.id)
+  const pr = verified ?? p.projectPollers.prs(projectId).get(wt.id)
   // Teardown runs this check both before stopping services and immediately before detach.
   if (automatic && !(await matchesMerge(p.gitOps, wt, pr))) return "the checkout could not be matched to the merged PR"
   if (verified && (!verified.headRefOid || verified.headRefOid !== (await p.gitOps.head(wt.path))))

@@ -568,8 +568,7 @@ export type ToWebview =
   | { type: "clipboardWriteResult"; id: string; ok: boolean; error?: string }
   | { type: "modelSelectorExpandedLoaded"; value: boolean }
   | { type: "modelPreferencesLoaded"; value: ModelPreferences }
-  | { type: "autoApproveStateLoaded"; value: boolean }
-  | { type: "autoApproveFailed"; requestIDs: readonly string[] }
+  | { type: "autoApproveStateLoaded"; value: boolean; requestIDs: readonly string[] }
   | { type: "workStyleLoaded"; style: WorkStyleState }
   | { type: "workStyleApplied"; style: WorkStyle }
   | { type: "workStyleApplyFailed"; message: string; rollbackFailed: boolean }
