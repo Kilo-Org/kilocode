@@ -138,6 +138,23 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     ).pipe(Effect.orDie),
   )
 
+  // kilocode_change start - ownership: map plugin session create input and trusted lineage to core creation
+  const sessionCreateInput = (input: Parameters<Plugin.Context["session"]["create"]>[0]) => ({
+    id: input?.id,
+    title: input?.title,
+    agent: input?.agent,
+    model: input?.model,
+    metadata: input?.metadata,
+    permissions: input?.permissions,
+    ...(input?.parentID === undefined
+      ? {
+          location:
+            input?.location ?? Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
+        }
+      : { parentID: input.parentID }),
+  })
+  // kilocode_change end
+
   // Keep the instance graph's inferred types independent of Session handles.
   const context: Plugin.Context = {
     app,
@@ -632,24 +649,10 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     session: {
       hook: (name, callback, options) => hooks.register("session", name, callback, options),
       list: sessions.list,
-      // kilocode_change start - ownership: forward trusted plugin ownership to internal session creation
-      create: (input) =>
-        sessions.create({
-          id: input?.id,
-          title: input?.title,
-          agent: input?.agent,
-          model: input?.model,
-          metadata: input?.metadata,
-          permissions: input?.permissions,
-          ...(input?.parentID === undefined
-            ? {
-                location:
-                  input?.location ??
-                  Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
-              }
-            : { parentID: input.parentID }),
-          ...(input?.ownership === undefined ? {} : { ownership: input.ownership }),
-        }),
+      // kilocode_change start - ownership: trusted plugin-only creation forwards producer-only Flow-run lineage
+      create: (input) => sessions.create(sessionCreateInput(input)),
+      createWithOwnership: (input) =>
+        sessions.createWithOwnership({ ...sessionCreateInput(input), ownership: input.ownership }),
       // kilocode_change end
       get: (input) => sessions.get(input.sessionID),
       remove: (input) => sessions.remove(input.sessionID),

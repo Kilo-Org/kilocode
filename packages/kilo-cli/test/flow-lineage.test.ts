@@ -186,6 +186,11 @@ test(
               const transcript = await client.message.list({ sessionID: runSessionID })
               expect(transcript.data.some((message) => message.type === "shell")).toBeTrue()
 
+              // A fork never inherits Flow-run ownership.
+              const forked = await client.session.fork({ sessionID: runSessionID })
+              expect(forked.ownership).toBeUndefined()
+              expect(forked.metadata ?? {}).not.toHaveProperty(metadataKey)
+
               // Public session writes cannot forge or replace the ownership link.
               const forgedCreate = await raw("POST", "/api/session", {
                 title: "Forged create",
@@ -209,8 +214,14 @@ test(
               const updatedRun = await client.session.get({ sessionID: runSessionID })
               expect(updatedRun.ownership).toEqual({ type: "flow-run", sourceSessionID: source.id })
               expect(updatedRun.metadata).toEqual({ keep: true })
+              const forgedSiblingMetadata = await raw("PATCH", `/api/session/${sibling.id}`, {
+                metadata: { keep: true, [metadataKey]: { type: "flow-run", sourceSessionID: source.id } },
+              })
+              expect(forgedSiblingMetadata.status).toBe(204)
               const updatedSibling = await client.session.get({ sessionID: sibling.id })
               expect(updatedSibling.ownership).toBeUndefined()
+              expect(updatedSibling.metadata).toEqual({ keep: true })
+              expect(updatedSibling.metadata ?? {}).not.toHaveProperty(metadataKey)
 
               // Public import cannot smuggle ownership in either.
               const exportedResponse = await raw("GET", `/api/experimental/session/${sibling.id}/export`)

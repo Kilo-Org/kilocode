@@ -23,7 +23,7 @@ import { SessionSchema } from "./session/schema.js"
 import { RelativePath } from "./schema.js"
 import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
-import type { Ownership } from "@opencode/schema/kilocode/session-ownership" // kilocode_change(ownership) - internal create field for Flow-run lineage
+import type { Ownership } from "@opencode/schema/kilocode/session-ownership" // kilocode_change(ownership) - trusted create lineage for Flow runs
 import { App } from "./app.js"
 import { Slug } from "./util/slug.js"
 import path from "path"
@@ -100,12 +100,12 @@ type CreateBaseInput = {
   permissions?: Permission.Ruleset
   /** Experimental: a working directory for bare paths and commands; a child inherits its parent's when omitted. */
   cwd?: Environment.Place
-  // kilocode_change start - ownership: producer-only lineage; public create and import never pass it
-  ownership?: Ownership
-  // kilocode_change end
 }
 type CreateInput = CreateBaseInput &
   ({ location: Location.Ref; parentID?: never } | { parentID: SessionSchema.ID; location?: never })
+// kilocode_change start - ownership: trusted creation passes producer-only Flow-run lineage to session.created
+type CreateOwnedInput = CreateInput & { readonly ownership: Ownership }
+// kilocode_change end
 
 type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: SessionSchema.ID }
 
@@ -145,6 +145,9 @@ export interface Interface {
     InvalidListCursorError
   >
   readonly create: (input: CreateInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  // kilocode_change start - ownership: trusted internal creation accepts producer-only Flow-run lineage
+  readonly createWithOwnership: (input: CreateOwnedInput) => Effect.Effect<SessionSchema.Info, NotFoundError>
+  // kilocode_change end
   readonly fork: (
     input: ForkInput,
   ) => Effect.Effect<SessionSchema.Info, NotFoundError | MessageNotFoundError | ForkEmptyError>
@@ -313,8 +316,13 @@ const layer = Layer.effect(
     const isDurableSessionEvent = (item: Bus.LogItem): item is SessionEvent.DurableEvent =>
       Object.hasOwn(SessionEvent.Durable.cases, item.type)
 
-    const result = Service.of({
-      create: Effect.fn("Session.create")(function* (input) {
+    // kilocode_change start - ownership: trusted creation passes producer-only lineage through a separate argument
+    type OwnedSession = Omit<Interface, "create"> & {
+      create: (input: CreateInput, ownership?: Ownership) => ReturnType<Interface["create"]>
+    }
+    const result: OwnedSession = Service.of({
+      create: Effect.fn("Session.create")(function* (input: CreateInput, ownership?: Ownership) {
+      // kilocode_change end
         const sessionID = input.id ?? SessionSchema.ID.create()
         const recorded = yield* store.get(sessionID)
         if (recorded) return recorded
@@ -340,7 +348,7 @@ const layer = Layer.effect(
               // Children inherit metadata and permissions the way they inherit
               // location, so host policies that read them treat the family uniformly.
               metadata: input.metadata ?? parent?.metadata,
-              ownership: input.ownership, // kilocode_change(ownership) - carry trusted lineage into session.created
+              ownership, // kilocode_change(ownership) - carry trusted lineage into session.created
               permissions: input.permissions ?? parent?.permissions,
               model: input.model,
             },
@@ -370,6 +378,9 @@ const layer = Layer.effect(
         // TODO: Restore recorded sessions onto replacement synchronized workspaces in a future API slice.
         return yield* result.get(sessionID).pipe(Effect.orDie)
       }),
+      // kilocode_change start - ownership: trusted creation reuses create with explicit producer-only lineage
+      createWithOwnership: (input) => result.create(input, input.ownership),
+      // kilocode_change end
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
         const boundary = yield* db

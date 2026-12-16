@@ -1065,7 +1065,7 @@ function start(
         time: { ...initial.time, updated: Date.now() },
       }
       yield* persistRun(ctx, admitting)
-      const sessionResult = yield* ctx.session.create({
+      const sessionResult = yield* ctx.session.createWithOwnership({
         id: admitting.sessionID,
         ownership: { type: "flow-run", sourceSessionID: record.execution.sourceSessionID },
         title: `Flow: ${record.name}`,

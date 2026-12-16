@@ -197,6 +197,10 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       hook: overrides.session?.hook ?? (() => Effect.die("unused session.hook")),
       list: overrides.session?.list ?? (() => Effect.die("unused session.list")),
       create: overrides.session?.create ?? (() => Effect.die("unused session.create")),
+      // kilocode_change start - ownership: mirror the trusted plugin create method
+      createWithOwnership:
+        overrides.session?.createWithOwnership ?? (() => Effect.die("unused session.createWithOwnership")),
+      // kilocode_change end
       get: overrides.session?.get ?? (() => Effect.die("unused session.get")),
       remove: overrides.session?.remove ?? (() => Effect.die("unused session.remove")),
       switchAgent: overrides.session?.switchAgent ?? (() => Effect.die("unused session.switchAgent")),

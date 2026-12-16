@@ -1392,7 +1392,11 @@ it.live("retries an occurrence in the worktree it kept and removes only with for
       },
     }
     // Every start fails before its Session exists.
-    const session = { ...context.session, create: () => Effect.fail(new Error("model unavailable")) }
+    const session = {
+      ...context.session,
+      create: () => Effect.fail(new Error("model unavailable")),
+      createWithOwnership: () => Effect.fail(new Error("model unavailable")),
+    }
     const flaky = { ...context, worktree, session } as typeof context
     const backing = yield* schedules.create({
       sessionID: source.id,

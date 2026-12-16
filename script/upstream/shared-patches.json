@@ -2,7 +2,7 @@
   "$comment": "Shared-patch baseline (U-L3-01). Read by script/check-shared-patches.ts and script/check-opencode-annotations.ts. Each shared upstream file that Kilo adds or changes needs an entry: rung (3 = seam patch, 4 = feature patch) and the missing seam. `unmarked` allows lines without markers and states why. Raise a limit only in the PR that adds the patch, and lower it when a patch goes away.",
   "limits": {
     "files": 219,
-    "markedLines": 5437,
+    "markedLines": 5470,
     "unmarkedLines": 1298,
     "deletedFiles": 1
   },
@@ -65,11 +65,11 @@
     },
     "packages/core/src/plugin/host.ts": {
       "rung": 4,
-      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins. It also forwards a trusted plugin's optional `ownership` value to internal session creation; public session inputs do not carry it."
+      "seam": "The plugin-host adapter forwards the `managed` registration marker to the core implementation and passes a managed completion through without branding it as OAuth; `connectionInfo` accepts the third connection kind. The adapter is the generic boundary between `@opencode/plugin` registrations and core, so this is the dispatch seam itself. Managed policy stays in Kilo-owned plugins. It also maps plugin session create input once and forwards a trusted plugin's `createWithOwnership` ownership to internal session creation; public session inputs do not carry it."
     },
     "packages/core/test/plugin/host.ts": {
       "rung": 4,
-      "seam": "The shared test host mirrors the production registration mapping, so it must forward `managed` and map a managed completion the same way; without it, Kilo plugin tests through this fixture would silently drop the marker. Test-only fixture; no upstream product behavior and no upstream test files change."
+      "seam": "The shared test host mirrors the production registration mapping, so it must forward `managed` and map a managed completion the same way; without it, Kilo plugin tests through this fixture would silently drop the marker. It also mirrors the trusted `createWithOwnership` session method. Test-only fixture; no upstream product behavior and no upstream test files change."
     },
     "packages/plugin/src/effect/integration.ts": {
       "rung": 4,
@@ -604,8 +604,8 @@
       "seam": "Flake fix in the shared terminal-pane test (selection copy and pane management): after ctrl+x t the pane frame renders before focus moves to the terminal, so the immediate `currentFocusedRenderable` assertion races the next render and failed unit (linux, 2/2) on 2026-10-23. Both focus assertions wait for the transition (setup.waitFor) before asserting, the same way the neighbouring terminal assertions do. No product change and no Kilo value: the assertions and their expected results are unchanged. Rungs 1 and 2 cannot reach a test in the TUI package."
     },
     "packages/plugin/src/effect/session.ts": {
-      "rung": 3,
-      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. These are generic type-only hooks with no Kilo values. The plugin-facing `session.create` type accepts an optional producer-only `ownership` field so the Flow plugin can pass it without widening public session create."
+      "rung": 4,
+      "seam": "Session hooks for host-owned behavior. The `route` hook lets a plugin select another catalog model before a request is built; no existing hook reaches the request model early enough. The experimental `automation` hook carries a due automation and a mutable claimed flag so a location plugin can take ownership before native prompt admission; no existing hook runs between scheduler leader election and admission. The `experimental.tool.snapshot` hook exposes the captured registrations and session-local visibility and direct placement sets; the request hook cannot add a native definition that was absent from the snapshot. The plugin-only `createWithOwnership` method accepts the Kilo `Ownership` type so the Flow plugin can pass producer-only lineage without changing the public create signature. Rung 4 because the marked lines import a Kilo schema module; rungs 1-3 cannot supply a trusted create input because no session hook runs during creation and the public API client create cannot expose a producer-only field."
     },
     "packages/core/src/session/model-request.ts": {
       "rung": 3,
@@ -756,8 +756,8 @@
       "seam": "Test timing only: the review-base VCS test uses the existing in-process route fixture to await Location plugin activation before sending real requests through the VCS handlers. This replaces the two-second readiness poll that failed on Windows and preserves the base, committed diff and error assertions. No production changes. Plugin hooks and host composition cannot synchronize the upstream test's private fixture setup."
     },
     "packages/core/src/session.ts": {
-      "rung": 3,
-      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `Session.create` also accepts an internal `ownership` value from a trusted plugin and carries it into `SessionEvent.Created`; public create and import never pass it."
+      "rung": 4,
+      "seam": "`Session.Interface.interrupt` accepts the optional `steer` flag and passes it to `SessionExecution`. A client that steers a running turn needs the server to tell 'stop this model call' apart from 'stop everything'; the interrupt options are the only input the execution layer reads, and no plugin hook reaches interruption. Upstream callers never set the flag, so their behavior does not change. `createWithOwnership` accepts the producer-only `ownership` value from a trusted plugin through a Kilo type import and carries it into `SessionEvent.Created`; public `create`, HTTP create, and import never pass it. Rung 4 because the marked lines import a Kilo schema module; no plugin hook reaches internal session creation or durable event fields, and widening public create would expose the field to HTTP and SDK callers."
     },
     "packages/core/src/session/execution.ts": {
       "rung": 3,
@@ -772,8 +772,8 @@
       "seam": "Test for the steer guard: a steer-marked interruption returns false and leaves the running compaction row alone, while the same request without the flag still interrupts. The suite belongs to the upstream package, and the case only exists for Kilo's flag."
     },
     "packages/protocol/src/groups/session.ts": {
-      "rung": 3,
-      "seam": "Optional `steer` query parameter on `session.interrupt`, with descriptions for it and its response, so a client can mark an interruption issued to deliver a prompt. Omitted, the endpoint behaves as upstream. The experimental session import payload omits the optional `ownership` field so public imports cannot set Flow-run lineage."
+      "rung": 4,
+      "seam": "Optional `steer` query parameter on `session.interrupt`, with descriptions for it and its response, so a client can mark an interruption issued to deliver a prompt. Omitted, the endpoint behaves as upstream. The experimental session import payload omits the optional `ownership` field so public imports cannot set Flow-run lineage. Rung 4 because the omission is a Kilo-specific contract decision, not a generic knob; rungs 1-3 cannot remove a field from the public import schema, and a plugin cannot change HTTP group schemas."
     },
     "packages/server/src/handlers/session.ts": {
       "rung": 4,
