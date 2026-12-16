@@ -15,7 +15,7 @@ export function createWorktreeDelete(opts: {
   blocked: (projectId: string, id: string) => boolean
   select: (target: AgentManagerSidebarTarget) => void
   remove: (projectId: string, worktreeId: string) => void
-  reveal: (projectId: string, worktreeId: string) => void
+  reveal: (projectId: string, worktreeId: string, parent?: string | null) => void
 }) {
   const [pending, setPending] = createSignal<{ projectId: string; worktreeId: string }>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -43,6 +43,8 @@ export function createWorktreeDelete(opts: {
     const owned = new Set(family.rows.get(id) ?? [])
     const selected = opts.selection()
     if (opts.project() !== projectId || (selected !== id && (!selected || !owned.has(selected)))) return
+    const parent = family.owner.get(id)
+    if (parent) return opts.select({ projectId, kind: "worktree", worktreeId: parent })
     const order = buildSidebarOrder(
       store.worktrees().filter((wt) => !family.grouped.has(wt.id)),
       store.sections(),
@@ -83,13 +85,15 @@ export function createWorktreeDelete(opts: {
       return
     }
     cancel()
-    opts.reveal(projectId, worktreeId)
+    const family = families(store.managedSessions(), store.worktrees(), [], store.pending())
+    opts.reveal(projectId, worktreeId, family.owner.get(worktreeId))
     setPending({ projectId, worktreeId })
     timer = setTimeout(cancel, CONFIRM_MS)
   }
 
   return {
     pending,
+    isPending: (projectId: string, id: string) => pending()?.projectId === projectId && pending()?.worktreeId === id,
     cancel,
     arm: (projectId: string, worktreeId: string) => request(projectId, worktreeId, "arm"),
     confirm: (projectId: string, worktreeId: string) => request(projectId, worktreeId, "confirm"),

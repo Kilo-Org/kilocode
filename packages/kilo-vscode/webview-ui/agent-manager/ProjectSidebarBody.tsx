@@ -405,6 +405,9 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
             showMerged={expanded.merged(key)}
             setShowMerged={(open) => expanded.setMerged(key, open)}
             project={props.project.id}
+            deletion={props.deletion}
+            blocked={(id) => props.busy(id) || props.blocked(id)}
+            closeKeybind={props.bindings.closeWorktree ?? ""}
             t={props.t}
             onOpenPR={(id) => props.onOpenPR?.(props.project.id, id)}
             onOpenComments={(id) => props.onOpenComments?.(props.project.id, id)}
@@ -435,10 +438,7 @@ export const ProjectSidebarBody: Component<Props> = (props) => {
           label={worktree.label || label()}
           subtitle={worktree.label ? (worktree.label !== worktree.branch ? worktree.branch : undefined) : subtitle()}
           active={active() && props.selection === worktree.id}
-          pendingDelete={
-            props.deletion.pending()?.projectId === props.project.id &&
-            props.deletion.pending()?.worktreeId === worktree.id
-          }
+          pendingDelete={props.deletion.isPending(props.project.id, worktree.id)}
           busy={props.busy(worktree.id)}
           activity={props.activityFor(worktree.id)}
           blocked={props.blocked(worktree.id)}
