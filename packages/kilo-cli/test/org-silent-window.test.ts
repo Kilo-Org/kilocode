@@ -932,6 +932,41 @@ test("a new window inherits the last confirmed window organization without chang
   // The earlier fresh window stays pinned on the organization it started with.
   expect((await fresh.statusSnapshot(signal)).organizationID).toBe(org)
 
+  // Interactive SSO switch caches the grant before writing window_default so a new window restores it with zero opens.
+  const ssoOrg = randomUUID()
+  fixture.state.silent = "required"
+  fixture.state.members.add(ssoOrg)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: org, managed: false },
+      { id: ssoOrg, managed: false },
+    ],
+  })
+  await switcher.setOrganization(ssoOrg, signal)
+  expect(fixture.acquireCalls).toEqual([ssoOrg])
+  windowEnv(undefined)
+  const freshSso = createManagedAccount(fixture.local)
+  expect((await freshSso.statusSnapshot(signal)).organizationID).toBe(ssoOrg)
+  expect(fixture.acquireCalls).toEqual([ssoOrg])
+
+  // If caching an interactive grant fails, window_default is not overwritten with an unrestorable SSO org.
+  const uncachedOrg = randomUUID()
+  fixture.state.members.add(uncachedOrg)
+  fixture.state.context = issuerContext({
+    enrolled: [
+      { id: org, managed: false },
+      { id: ssoOrg, managed: false },
+      { id: uncachedOrg, managed: false },
+    ],
+  })
+  const origCache = fixture.store.cachePolicy.bind(fixture.store)
+  fixture.store.cachePolicy = async () => {
+    throw new Error("cache write failed")
+  }
+  await switcher.setOrganization(uncachedOrg, signal)
+  fixture.store.cachePolicy = origCache
+  expect(fixture.store.windowOrganization(grant.sub)).toEqual({ org: ssoOrg })
+
   // Standalone sign-out and re-enrollment of the same subject (new sid) discards the prior session's adopted default.
   await fixture.store.clear()
   const reenrolled = grantFor("sub-a")
@@ -1024,8 +1059,13 @@ test("window defaults are bound to the account in SQLite and cleared atomically 
       "development",
       async (store) => {
         await store.write({ phase: "active", grant: grantA })
+        store.rememberWindowOrganization(grantA.sub, null)
+        expect(store.windowOrganization(grantA.sub)).toEqual({ org: null })
         store.rememberWindowOrganization(grantA.sub, first)
         expect(store.windowOrganization(grantA.sub)).toEqual({ org: first })
+        store.clearWindowOrganization()
+        expect(store.windowOrganization(grantA.sub)).toBeUndefined()
+        store.rememberWindowOrganization(grantA.sub, first)
         // Another subject cannot read it.
         expect(store.windowOrganization(grantB.sub)).toBeUndefined()
         // Any active publish (global switch or replacement account) atomically clears window_default.

@@ -172,6 +172,45 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     }
   }
 
+  function pickDesired(
+    grant: Grant,
+    windowSession: { org: string | null } | undefined,
+    windowDefault: { org: string | null } | undefined,
+  ): string | null | undefined {
+    if (desired?.sub !== undefined && (desired.sub !== grant.sub || desired.sid !== grant.sid)) {
+      desired = undefined
+    }
+    const first = adopted?.sub !== grant.sub || adopted.sid !== grant.sid
+    // An exact-session CLI-confirmed pin (`windowSession`) always outranks an ownerless startup workspace value.
+    if (first && windowSession !== undefined) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      desired = { org: windowSession.org, sub: grant.sub, sid: grant.sid }
+    } else if (!desired && first) {
+      adopted = { sub: grant.sub, sid: grant.sid }
+      if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
+    }
+    if (desired && desired.sub === undefined) desired = { ...desired, sub: grant.sub, sid: grant.sid }
+    return desired?.org
+  }
+
+  async function saveWindowPin(
+    oauth: AccountClient,
+    grant: Grant,
+    handle: string,
+    want: string | null | undefined,
+    policy: PolicyGrant | undefined,
+    hadPin: boolean,
+    sig: AbortSignal,
+  ) {
+    // Persist the session pin only for CLI-confirmed scopes (never from an ownerless host startup value, and never
+    // turning an unselected organization-only account into a Personal pin).
+    if (!windowID || desired?.startup || hadPin) return
+    const pinOrg = policy?.org ?? null
+    if (pinOrg !== null || want === null || (await canPinPersonal(oauth, grant, sig))) {
+      await deps.rememberWindowSession?.(windowID, handle, grant.sub, grant.sid, pinOrg)
+    }
+  }
+
   async function resolve(sig: AbortSignal): Promise<WindowPolicy | undefined> {
     const { oauth, record, meta, windowSession, windowDefault } = await deps.snapshot(sig)
     if (meta.revoking || record?.phase !== "active" || meta.handle === null) return undefined
@@ -179,29 +218,9 @@ export function createWindowScope(deps: WindowDeps, env: Readonly<Record<string,
     const grant = record.grant
     const shared = record.policy
     if (shared && shared.sub !== grant.sub) throw new ManagedAccountError("account_busy")
-    if (desired && desired.sub !== undefined && (desired.sub !== grant.sub || desired.sid !== grant.sid)) {
-      desired = undefined
-    }
-    const firstForSession = adopted?.sub !== grant.sub || adopted.sid !== grant.sid
-    // An exact-session CLI-confirmed pin (`windowSession`) always outranks an ownerless startup workspace value.
-    if (firstForSession && windowSession !== undefined) {
-      adopted = { sub: grant.sub, sid: grant.sid }
-      desired = { org: windowSession.org, sub: grant.sub, sid: grant.sid }
-    } else if (!desired && firstForSession) {
-      adopted = { sub: grant.sub, sid: grant.sid }
-      if (windowDefault !== undefined) desired = { org: windowDefault.org, sub: grant.sub, sid: grant.sid }
-    }
-    if (desired && desired.sub === undefined) desired = { ...desired, sub: grant.sub, sid: grant.sid }
-    const want = desired ? desired.org : undefined
+    const want = pickDesired(grant, windowSession, windowDefault)
     const policy = want === undefined ? shared : await settle(oauth, grant, want, shared, sig)
-    // Persist the session pin only for CLI-confirmed scopes (never from an ownerless host startup value, and never
-    // turning an unselected organization-only account into a Personal pin).
-    if (windowID && !desired?.startup && windowSession === undefined) {
-      const pinOrg = policy?.org ?? null
-      if (pinOrg !== null || want === null || (await canPinPersonal(oauth, grant, sig))) {
-        await deps.rememberWindowSession?.(windowID, meta.handle, grant.sub, grant.sid, pinOrg)
-      }
-    }
+    await saveWindowPin(oauth, grant, meta.handle, want, policy, windowSession !== undefined, sig)
     return { handle: meta.handle, sub: grant.sub, sid: grant.sid, policy }
   }
 
