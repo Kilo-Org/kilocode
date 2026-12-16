@@ -564,6 +564,7 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} 件マージ済み",
   "agentManager.coordination.needsYou": "対応が必要",
   "agentManager.coordination.freed": "Worktree を解放しました。クリックすると会話を閲覧できます。",
+  "agentManager.coordination.restart": "エージェントを再起動",
   "agentManager.coordination.prs": "このセッションのエージェントの Pull request",
   "agentManager.coordination.noPR": "Pull request はまだありません",
 }

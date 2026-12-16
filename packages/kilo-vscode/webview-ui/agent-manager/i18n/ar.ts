@@ -554,6 +554,7 @@ export const dict = {
   "agentManager.coordination.merged": "{{count}} مدموج",
   "agentManager.coordination.needsYou": "يحتاج إليك",
   "agentManager.coordination.freed": "تم تحرير Worktree. انقر لقراءة محادثته.",
+  "agentManager.coordination.restart": "إعادة تشغيل الوكيل",
   "agentManager.coordination.prs": "طلبات السحب الخاصة بوكلائها",
   "agentManager.coordination.noPR": "لا يوجد طلب سحب بعد",
 }

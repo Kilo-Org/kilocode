@@ -97,7 +97,7 @@ const state: AgentManagerStateMessage = {
     tree("solo"),
     { ...tree("child"), ownerSessionId: "worker", diffBase: "origin/custom" },
   ],
-  worktreeHealth: { child: "unavailable" },
+  worktreeHealth: { child: "unavailable", back: "unavailable" },
   freed: [
     {
       id: "released",
@@ -124,7 +124,7 @@ const child: PRStatus = {
 }
 store.setPrStatuses({ child })
 const [current, setCurrent] = createSignal("other")
-const [activity, setActivity] = createSignal<"idle" | "waiting">("idle")
+const [activity, setActivity] = createSignal<"idle" | "waiting" | "busy" | "retry">("idle")
 const [selection, select] = createSignal("solo")
 const actions: string[] = []
 const conversations: unknown[] = []
@@ -344,6 +344,11 @@ assert.deepEqual(
 assert.match(agents[0]!.textContent, /Label child#2 · Changes requested · Running/)
 
 find(".am-coord-merged").click()
+for (const status of ["busy", "retry", "waiting"] as const) {
+  setActivity(status)
+  assert.equal(await context(find(".am-coord-child-freed")), null)
+}
+setActivity("idle")
 const releasedMenu = await context(find(".am-coord-child-freed"))
 assert.ok(releasedMenu)
 assert.equal(releasedMenu.querySelectorAll('[role="menuitem"]').length, 1)

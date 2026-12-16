@@ -1,5 +1,4 @@
 export const dict = {
-  "agentManager.coordination.restart": "重新啟動代理",
   "session.model.connecting": "正在連線至模型…",
   "session.model.switch": "切換模型…",
   "session.provider.unavailable": "供應商暫時無法使用",

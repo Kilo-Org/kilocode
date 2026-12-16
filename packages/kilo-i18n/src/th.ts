@@ -1,5 +1,4 @@
 export const dict = {
-  "agentManager.coordination.restart": "เริ่มเอเจนต์ใหม่",
   "session.model.connecting": "กำลังเชื่อมต่อกับโมเดล…",
   "session.model.switch": "เปลี่ยนโมเดล…",
   "session.provider.unavailable": "ผู้ให้บริการไม่พร้อมใช้งานชั่วคราว",

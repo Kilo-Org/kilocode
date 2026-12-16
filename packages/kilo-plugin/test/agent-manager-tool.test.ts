@@ -74,7 +74,13 @@ function answer(input: ManagerInput): KiloAgentManagerRpc.Result {
     return { operation: "move", sessionID: input.targetSessionID, sectionID: input.sectionID, moved: true }
   if (input.operation === "release") return { operation: "release", sessionID: input.targetSessionID, released: true }
   if (input.operation === "restart")
-    return { operation: "restart", sessionID: input.targetSessionID, worktreeID: "fresh", branch: "next", queued: true }
+    return {
+      operation: "restart",
+      sessionID: input.targetSessionID,
+      worktreeID: "fresh",
+      branch: "next",
+      queued: input.sessionID === input.targetSessionID,
+    }
   if (input.operation === "reopen")
     return { operation: "reopen", sessionID: input.targetSessionID, worktreeID: "wt-reopened", branch: "fix/auth-2" }
   return {
@@ -564,6 +570,21 @@ describe("agent_manager tool", () => {
     expect(subject.permissions[0]?.resources).toEqual(["restart"])
     expect(result.output).toContain("when the current step finishes")
     expect(result.output).not.toContain("Prompt it")
+  })
+
+  test("a parent asks permission for its worker and gets the prompt instruction once it moved", async () => {
+    const subject = makeRuntime()
+    const sessionID = SessionID.make("ses_worker")
+    const result = await Effect.runPromise(subject.agentManager.execute({ action: "restart", sessionID }, ctx))
+    expect(subject.permissions).toMatchObject([{
+      sessionID: ctx.sessionID,
+      resources: ["restart"],
+      metadata: { action: "restart", sessionID },
+    }])
+    expect(subject.requests).toStrictEqual([{ operation: "restart", sessionID: ctx.sessionID, targetSessionID: sessionID }])
+    expect(result.metadata).toMatchObject({ action: "restart", sessionID, worktreeID: "fresh", branch: "next" })
+    expect(result.output).toContain("Prompt it to continue.")
+    expect(result.output).not.toContain("when the current step finishes")
   })
 
   test("a rejected permission stops a release before the host sees it", async () => {

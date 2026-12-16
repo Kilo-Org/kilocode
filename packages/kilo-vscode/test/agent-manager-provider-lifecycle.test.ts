@@ -6,6 +6,7 @@ import { OpenCode } from "@opencode/client"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { simpleGit } from "simple-git"
+import { withDeleting } from "../src/agent-manager/coordination/cascade"
 import { createChildren, type ChildSource } from "../src/agent-manager/coordination/release"
 import { GitOps } from "../src/agent-manager/GitOps"
 import { ProjectContext } from "../src/agent-manager/project/context"
@@ -556,6 +557,8 @@ describe("Agent Manager worktree lifecycle", () => {
       const next = path.join(root, "next")
       const location = { directory: old.path }
       const listeners = new Set<Parameters<ChildSource["connection"]["onEvent"]>[0]>()
+      const states = new Set<Parameters<ChildSource["connection"]["onState"]>[0]>()
+      const disposed = Promise.withResolvers<void>()
       const agents = children(work, {
         gitOps: {
           unsaved: async (dir) => (dir === next ? { files: 0, commits: 0 } : work),
@@ -571,7 +574,13 @@ describe("Agent Manager worktree lifecycle", () => {
             listeners.add(listener)
             return () => void listeners.delete(listener)
           },
-          onState: () => () => {},
+          onState(listener) {
+            states.add(listener)
+            return () => {
+              states.delete(listener)
+              disposed.resolve()
+            }
+          },
         },
         syncWorktrees: async () => {
           if (state.findWorktreeByPath(next)?.ownerSessionId === "api") moved.resolve()
@@ -588,7 +597,7 @@ describe("Agent Manager worktree lifecycle", () => {
         const result = { path: next, branch: "next", parentBranch: "release", startPointSource: "remote" } as const
         return { worktree: state.addWorktree({ ...result, label: opts?.label }), result }
       })
-      return { old, agents, prs, work, arrive, next, moved, listeners }
+      return { old, agents, prs, work, arrive, next, moved, listeners, states, disposed: disposed.promise }
     }
 
     it("joins user and parent restarts while the merged worker is selected, preserving the link", async () => {
@@ -689,6 +698,85 @@ describe("Agent Manager worktree lifecycle", () => {
       expect(listeners.size).toBe(0)
       expect(state.directoryFor("api")).toBe(old.path)
       expect(state.findWorktreeByPath(next)).toBeUndefined()
+      expect(await agents.reopen(api)).toContain("not freed")
+    })
+
+    it.each(["api", "parent"])("does not revive a queued assignment after %s was removed", async (id) => {
+      const { agents, arrive, next, old, disposed } = restartFixture()
+      client.session.move.mockImplementation(async () => {})
+      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      state.removeSession(id)
+      arrive(next)
+      await disposed
+      expect(state.getSession(id)).toBeUndefined()
+      expect(state.findWorktreeByPath(next)?.ownerSessionId).toBeUndefined()
+      expect(state.getWorktree(old.id)).toBe(old)
+      // Only a genuinely empty destination can be removed.
+      expect(!!state.findWorktreeByPath(next)).toBe(id === "parent")
+    })
+
+    it.each(["api", "parent"])("does not promote a released worker while %s is being deleted", async (id) => {
+      const { agents, arrive, next, disposed } = restartFixture()
+      await agents.free(api)
+      client.session.move.mockImplementation(async () => {})
+      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      await withDeleting([id], [], async () => {
+        arrive(next)
+        await disposed
+      })
+      expect(state.getFreedChild("api")?.parentSessionId).toBe("parent")
+      expect(state.getSession("api")).toBeUndefined()
+      expect(state.findWorktreeByPath(next)).toBeUndefined()
+    })
+
+    it("defers unrelated cancellation checks until the restart is admitted", async () => {
+      const { agents, arrive, next, listeners, disposed } = restartFixture()
+      client.session.move.mockImplementation(async () => {
+        listeners.forEach((listen) => listen({ type: "session.inbox.cancelled", data: { sessionID: "api" } } as never))
+        await new Promise((resolve) => setImmediate(resolve))
+        client.session.inbox.list.mockResolvedValue([{ type: "move", payload: { location: { directory: next } } }])
+      })
+      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(state.findWorktreeByPath(next)).toBeDefined()
+      expect(await agents.reopen(api)).toContain("changing")
+      arrive(next)
+      await disposed
+      expect(state.findWorktreeByPath(next)?.ownerSessionId).toBe("api")
+    })
+
+    it.each(["client", "inbox", "missing"])("releases a queued restart on reconnect failure: %s", async (failure) => {
+      const { agents, old, next, states, listeners, disposed } = restartFixture()
+      client.session.move.mockImplementation(async () => {})
+      expect(await agents.restart({ ...api, caller: "api" })).toMatchObject({ queued: true })
+      if (failure === "client") host.client = async () => { throw new Error("offline") }
+      if (failure === "inbox") client.session.inbox.list.mockRejectedValueOnce(new Error("offline"))
+      if (failure === "missing") client.session.get.mockRejectedValueOnce({ _tag: "SessionNotFoundError" })
+      states.forEach((listen) => listen("connected"))
+      await disposed
+      expect(listeners.size).toBe(0)
+      expect(states.size).toBe(0)
+      expect(await agents.reopen(api)).toContain("not freed")
+      expect(state.directoryFor("api")).toBe(old.path)
+      expect(!!state.findWorktreeByPath(next)).toBe(failure !== "missing")
+    })
+
+    it.each(["before", "setup", "verification"])("honors abort before move admission: %s", async (phase) => {
+      const { agents, old, next } = restartFixture()
+      const controller = new AbortController()
+      if (phase === "before") controller.abort()
+      host.runSetup = async () => {
+        if (phase === "setup") controller.abort()
+        if (phase === "verification") client.session.active.mockImplementationOnce(async () => {
+          controller.abort()
+          return {}
+        })
+      }
+      expect(await agents.restart({ ...api, signal: controller.signal })).toContain("cancelled")
+      expect(host.createOnDisk).toHaveBeenCalledTimes(phase === "before" ? 0 : 1)
+      expect(client.session.move).not.toHaveBeenCalled()
+      expect(state.findWorktreeByPath(next)).toBeUndefined()
+      expect(state.directoryFor("api")).toBe(old.path)
       expect(await agents.reopen(api)).toContain("not freed")
     })
 

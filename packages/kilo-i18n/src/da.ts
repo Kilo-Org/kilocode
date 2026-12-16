@@ -1,5 +1,4 @@
 export const dict = {
-  "agentManager.coordination.restart": "Genstart agent",
   "session.model.connecting": "Opretter forbindelse til modellen…",
   "session.model.switch": "Skift model…",
   "session.provider.unavailable": "Udbyderen er midlertidigt utilgængelig",

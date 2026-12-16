@@ -1,5 +1,4 @@
 export const dict = {
-  "agentManager.coordination.restart": "에이전트 다시 시작",
   "session.model.connecting": "모델에 연결하는 중…",
   "session.model.switch": "모델 전환…",
   "session.provider.unavailable": "일시적으로 공급자를 사용할 수 없습니다",

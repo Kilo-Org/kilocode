@@ -1,7 +1,6 @@
 // Kilo-specific translations and overrides
 // Keys here will override any matching keys from upstream translations
 export const dict = {
-  "agentManager.coordination.restart": "Riavvia agente",
   "session.model.connecting": "Connessione al modello…",
   "session.model.switch": "Cambia modello…",
   "session.provider.unavailable": "Provider temporaneamente non disponibile",

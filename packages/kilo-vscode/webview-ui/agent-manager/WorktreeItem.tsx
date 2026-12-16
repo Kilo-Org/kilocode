@@ -713,7 +713,7 @@ export const WorktreeRow: Component<RowProps & { worker?: Worker }> = (props) =>
     <WorktreeMenu
       {...props}
       blocked={blocked() || (!!props.worker && !!props.pinned)}
-      onRestart={props.worker && !blocked() && !problem() ? props.onRestart : undefined}
+      onRestart={props.worker && !blocked() && !props.stale ? props.onRestart : undefined}
       onDelete={props.worker?.arm ?? props.onDelete}
       onCancelDelete={props.worker ? undefined : props.onCancelDelete}
     >

@@ -199,7 +199,7 @@ export const ChildRows: Component<RowActions & {
       fallback={
         <Show
           keyed
-          when={item().freedBranch && item().sessionId}
+          when={item().freedBranch && !running(item().activity) && item().activity !== "waiting" && item().sessionId}
           fallback={<CompactChild {...props} item={item()} drag={drag} />}
         >
           {(id) => (

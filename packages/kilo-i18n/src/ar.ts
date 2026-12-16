@@ -1,5 +1,4 @@
 export const dict = {
-  "agentManager.coordination.restart": "إعادة تشغيل الوكيل",
   "session.model.connecting": "جارٍ الاتصال بالنموذج…",
   "session.model.switch": "تبديل النموذج…",
   "session.provider.unavailable": "المزوّد غير متاح مؤقتًا",
