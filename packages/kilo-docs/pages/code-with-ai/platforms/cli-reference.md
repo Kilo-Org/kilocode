@@ -1169,6 +1169,30 @@ Options:
   --message-id  read this exact message instead of the latest submitted turn  [string]
 ```
 
+## kilo indexing
+
+```
+manage codebase indexing data
+
+Commands:
+  kilo indexing clear  delete workspace indexing data (a full re-index will be required)
+
+Options:
+  --help     Show help  [boolean]
+  --version  Show version number  [boolean]
+```
+
+### kilo indexing clear
+
+```
+delete workspace indexing data (a full re-index will be required)
+
+Options:
+  --help       Show help  [boolean]
+  --version    Show version number  [boolean]
+  --workspace  workspace path (defaults to cwd)  [string]
+```
+
 ## kilo db
 
 ```

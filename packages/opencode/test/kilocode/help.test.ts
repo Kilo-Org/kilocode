@@ -26,6 +26,7 @@ import { HelpCommand } from "../../src/kilocode/help-command"
 import { ProfileCommand } from "../../src/kilocode/cli/cmd/profile"
 import { DaemonCommand } from "../../src/kilocode/cli/cmd/daemon"
 import { KiloConsoleCommand } from "../../src/kilocode/cli/cmd/console"
+import { IndexingCommand } from "../../src/kilocode/cli/cmd/indexing"
 import { CloudCommand } from "../../src/kilocode/cli/cmd/cloud"
 
 // Stand-in for TuiThreadCommand — the real one imports @opentui/solid which
@@ -77,6 +78,7 @@ const commands = [
   DaemonCommand,
   KiloConsoleCommand,
   CloudCommand,
+  IndexingCommand,
   HelpCommand,
   CompletionStub,
 ] as any[]
@@ -304,4 +306,9 @@ describe("Kilo CLI customizations are wired into index.ts", () => {
     const missing = entries.filter((name) => !except.has(name) && !registered.has(name))
     expect(missing).toEqual([])
   })
+})
+
+test("documents indexing clear in command help and the command table", async () => {
+  expect(await generateHelp({ commands, command: "indexing", format: "md" })).toContain("clear")
+  expect(await generateCommandTable({ commands })).toContain("kilo indexing")
 })

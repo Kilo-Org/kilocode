@@ -29,6 +29,7 @@ type Internals = {
   fetchAndSendIndexingStatus: (directory?: string, projectId?: string) => Promise<void>
   sendIndexingSettings: (projectId?: string) => Promise<IndexingProject | undefined>
   setIndexingConsent: (projectId: string, enabled: boolean) => Promise<void>
+  indexingProjectId: string | undefined
   clearIndexingData: (id: string) => Promise<void>
   initializeConnection: () => Promise<void>
   connectionGeneration: number
@@ -641,6 +642,45 @@ describe("clear indexing data", () => {
         expect(notice).toHaveBeenCalled()
       }
     } finally {
+      prompt.mockRestore()
+      notice.mockRestore()
+      server.stop(true)
+    }
+  })
+
+  it.each([false, true])("refreshes before the toast is dismissed (refresh failure: %s)", async (fails) => {
+    const calls: string[] = []
+    const fixture = indexing()
+    fixture.internal.indexingProjectId = "prj-test"
+    fixture.internal.cachedIndexingStatusMessage = { type: "indexingStatusLoaded", status: complete }
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        calls.push(req.method)
+        if (req.method === "DELETE") return Response.json(true)
+        expect(fixture.internal.cachedIndexingStatusMessage).toBeNull()
+        return fails ? new Response("failed", { status: 500 }) : Response.json(initial)
+      },
+    })
+    fixture.service.getServerConfig = () => ({ baseUrl: server.url.toString().replace(/\/$/, ""), password: "secret" })
+    const toast = Promise.withResolvers<never>()
+    const prompt = spyOn(vscode.window, "showWarningMessage").mockResolvedValue("Clear Index" as never)
+    const notice = spyOn(vscode.window, "showInformationMessage").mockImplementation(() => {
+      calls.push("toast")
+      return toast.promise
+    })
+    try {
+      await fixture.internal.clearIndexingData("prj-test")
+      expect(calls).toEqual(["DELETE", "PUT", "toast"])
+      if (fails) {
+        expect(fixture.internal.cachedIndexingStatusMessage).toBeNull()
+        expect(fixture.messages).toEqual([])
+        return
+      }
+      expect(fixture.messages).toEqual([{ type: "indexingStatusLoaded", status: initial, projectId: "prj-test" }])
+    } finally {
+      toast.resolve(undefined as never)
       prompt.mockRestore()
       notice.mockRestore()
       server.stop(true)

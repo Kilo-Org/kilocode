@@ -461,18 +461,39 @@ export class CodeIndexManager {
   public async clearIndexData(input?: IndexingConfigInput): Promise<void> {
     const cfg = input ? new CodeIndexConfigManager(input).getConfig() : this._configManager?.getConfig()
     if (!cfg) throw new Error("Indexing configuration is required to clear index data.")
-    // Clearing must also work when initialization failed, without calling the embedder.
-    // Deletion only uses the workspace identity, so no embedding dimension is needed.
-    const store =
-      cfg.vectorStoreProvider === "lancedb"
-        ? new LanceDBVectorStore(
-            this.workspacePath,
-            1,
-            cfg.lancedbVectorStoreDirectoryPlaceholder ?? path.join(this.cacheDirectory, "lancedb"),
-          )
-        : new QdrantVectorStore(this.workspacePath, cfg.qdrantUrl ?? "http://localhost:6333", 1, cfg.qdrantApiKey)
-    await store.deleteCollection()
-    await new CacheManager(this.cacheDirectory, this.workspacePath).clearCacheFile()
+    // Pause recovery and drain services before removing their backing store.
+    const disposed = this._disposed
+    this._disposed = true
+    this.clearRetryTimer()
+    try {
+      await this._retryTask
+      await this._baselineRefresh
+      await this._orchestrator?.shutdown()
+      await this._baselineStore?.close?.()
+      this._orchestrator = undefined
+      this._searchService = undefined
+      this._serviceFactory = undefined
+      this._baselineStore = undefined
+      this._baselineSignature = undefined
+      this._baselineStamp = undefined
+      this._overlay = undefined
+      this.resetRetryState()
+      // Clearing must also work when initialization failed, without calling the embedder.
+      // Deletion only uses the workspace identity, so no embedding dimension is needed.
+      const store =
+        cfg.vectorStoreProvider === "lancedb"
+          ? new LanceDBVectorStore(
+              this.workspacePath,
+              1,
+              cfg.lancedbVectorStoreDirectoryPlaceholder ?? path.join(this.cacheDirectory, "lancedb"),
+            )
+          : new QdrantVectorStore(this.workspacePath, cfg.qdrantUrl ?? "http://localhost:6333", 1, cfg.qdrantApiKey)
+      await store.deleteCollection()
+      await (this._cacheManager ?? new CacheManager(this.cacheDirectory, this.workspacePath)).clearCacheFile()
+      this._stateManager.setSystemState("Standby", "Index cleared. A full re-index is required.")
+    } finally {
+      this._disposed = disposed
+    }
   }
 
   public clearErrorState(): void {

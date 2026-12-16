@@ -22,6 +22,7 @@ import { Config } from "@/config/config"
 import { AppRuntime } from "@/effect/app-runtime"
 import { Auth } from "@/auth"
 import { InstanceRef } from "@/effect/instance-ref"
+import * as Project from "@/project/project"
 import { registerDisposer } from "@/effect/instance-registry"
 import { Global } from "@opencode-ai/core/global"
 import * as Log from "@opencode-ai/core/util/log"
@@ -787,7 +788,11 @@ export namespace KiloIndexing {
       controller: new AbortController(),
       promise: Promise.resolve(retiring)
         .then(() => pending)
-        .then(Instance.bind(() => boot(next, attempt)))
+        .then(
+          Instance.bind(() =>
+            next.disposed ? inert(missing).then((entry) => track(next, entry)) : boot(next, attempt),
+          ),
+        )
         .then(
           Instance.bind(async (entry) => {
             if (next.disposed) await entry.dispose()
@@ -853,8 +858,8 @@ export namespace KiloIndexing {
     return entry.current()
   }
 
-  export function clear(): Promise<void> {
-    const dir = Instance.directory
+  export function clear(directory?: string): Promise<void> {
+    const dir = directory ?? Instance.directory
     const pending = clearing.get(dir)
     if (pending) return pending
     const previous = cache.get(dir)
@@ -862,15 +867,28 @@ export namespace KiloIndexing {
     const task = (async () => {
       if (previous) {
         await retire(previous)
-        await previous.promise
+        await previous.promise.catch((err) => log.warn("indexing boot failed before clear", { err }))
       }
-      const cfg = await AppRuntime.runPromise(Config.Service.use((svc) => svc.get()))
-      const global = await AppRuntime.runPromise(Config.Service.use((svc) => svc.getGlobal()))
-      await IndexingWorker.clear(
-        dir,
-        path.join(Global.Path.state, "indexing"),
-        toIndexingConfigInput({ ...global.indexing, ...cfg.indexing }),
+      const config = Config.Service.use((svc) =>
+        Effect.gen(function* () {
+          const cfg = yield* svc.get()
+          const global = yield* svc.getGlobal()
+          return toIndexingConfigInput({ ...global.indexing, ...cfg.indexing })
+        }),
       )
+      // CLI recovery reads config without loading an instance or bootstrapping indexing.
+      const input =
+        directory === undefined
+          ? await AppRuntime.runPromise(config)
+          : await AppRuntime.runPromise(
+              Effect.gen(function* () {
+                const project = yield* Project.Service
+                const result = yield* project.fromDirectory(dir)
+                const ctx = { directory: dir, worktree: result.sandbox, project: result.project }
+                return yield* config.pipe(Effect.provideService(InstanceRef, ctx))
+              }),
+            )
+      await IndexingWorker.clear(dir, path.join(Global.Path.state, "indexing"), input)
     })().finally(() => clearing.delete(dir))
     clearing.set(dir, task)
     return task

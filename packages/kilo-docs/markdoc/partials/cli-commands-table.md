@@ -27,6 +27,7 @@
 | `kilo daemon` | manage the local kilo daemon |
 | `kilo console` | open or stop the local Kilo Console (deprecated) |
 | `kilo cloud` | run Cloud Agent tasks |
+| `kilo indexing` | manage codebase indexing data |
 | `kilo db` | database tools |
 | `kilo config` | configuration tools |
 | `kilo plugin <module>` | install plugin and update config |

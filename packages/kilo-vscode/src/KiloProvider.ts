@@ -4911,8 +4911,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         },
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      await vscode.window.showInformationMessage(`Index cleared for "${project.label}". A full re-index is required.`)
-      if (this.indexingProjectId === id) await this.fetchAndSendIndexingStatus(project.root, id)
+      if (this.indexingProjectId === id) {
+        this.cachedIndexingStatusMessage = null
+        await this.fetchAndSendIndexingStatus(project.root, id)
+      }
+      void vscode.window.showInformationMessage(`Index cleared for "${project.label}". A full re-index is required.`)
     } catch (err) {
       await vscode.window.showErrorMessage(`Failed to clear index: ${err instanceof Error ? err.message : String(err)}`)
     }

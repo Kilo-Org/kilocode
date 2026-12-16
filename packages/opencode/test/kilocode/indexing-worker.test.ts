@@ -5,6 +5,38 @@ import path from "node:path"
 import { IndexingWorker } from "../../src/kilocode/indexing-worker-client"
 import { tmpdir } from "../fixture/fixture"
 
+test("times out a blocked clear and recreates the worker for the next request", async () => {
+  await using tmp = await tmpdir()
+  const file = path.join(tmp.path, "stalled.ts")
+  await Bun.write(file, "self.onmessage = () => {}")
+  const hash = createHash("sha256").update(tmp.path).digest("hex")
+  const cache = path.join(tmp.path, `roo-index-cache-${hash}.json`)
+  await Bun.write(cache, JSON.stringify({ "old.ts": "stale" }))
+  // Isolate the stalled channel from workers used by other tests in this process.
+  const script = `
+    import { IndexingWorker } from "./src/kilocode/indexing-worker-client.ts"
+    globalThis.KILO_INDEXING_WORKER_PATH = ${JSON.stringify(file)}
+    const config = { enabled: false, embedderProvider: "openai", vectorStoreProvider: "lancedb" }
+    const error = await IndexingWorker.clear(${JSON.stringify(tmp.path)}, ${JSON.stringify(tmp.path)}, config)
+      .then(() => undefined, (err) => err)
+    if (error?.message !== "Indexing worker clear timed out") throw new Error("Clear did not time out")
+    delete globalThis.KILO_INDEXING_WORKER_PATH
+    await IndexingWorker.clear(${JSON.stringify(tmp.path)}, ${JSON.stringify(tmp.path)}, config)
+  `
+  const child = Bun.spawn([process.execPath, "--eval", script], {
+    cwd: path.resolve(import.meta.dir, "../.."),
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  })
+  const timer = setTimeout(() => child.kill(), 38_000)
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]).finally(() =>
+    clearTimeout(timer),
+  )
+  expect({ code, stderr }).toMatchObject({ code: 0 })
+  expect(await Bun.file(cache).json()).toEqual({})
+}, 40_000)
+
 test("runs indexing engine requests in its worker", async () => {
   await using tmp = await tmpdir()
   const failures: unknown[] = []

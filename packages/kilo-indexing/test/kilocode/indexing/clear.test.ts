@@ -109,3 +109,48 @@ test("keeps the manager usable after clearing", async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test("drains initialized services and clears their existing cache before reuse", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "kilo-index-clear-"))
+  const dir = path.join(root, "workspace")
+  await Bun.write(path.join(dir, ".gitkeep"), "")
+  const requests: string[] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      requests.push(req.url)
+      return Response.json({ data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }], usage: { total_tokens: 1 } })
+    },
+  })
+  const manager = new CodeIndexManager(dir, root)
+  const input = {
+    enabled: true,
+    embedderProvider: "openai-compatible" as const,
+    vectorStoreProvider: "lancedb" as const,
+    modelId: "fixture-model",
+    modelDimension: 3,
+    openAiCompatibleBaseUrl: `${server.url}v1`,
+  }
+  try {
+    await manager.initialize(input)
+    expect(manager.isInitialized).toBe(true)
+    const data = manager as unknown as { _cacheManager: CacheManager; _orchestrator: unknown }
+    const cache = data._cacheManager
+    cache.updateHash("old.ts", "stale")
+    await manager.clearIndexData()
+    expect(data._orchestrator).toBeUndefined()
+    expect(cache.getAllHashes()).toEqual({})
+    await cache.flush()
+    const disk = new CacheManager(root, dir)
+    await disk.initialize()
+    expect(disk.getAllHashes()).toEqual({})
+    await manager.initialize(input)
+    expect(manager.isInitialized).toBe(true)
+    expect(requests).toHaveLength(2)
+  } finally {
+    await manager.dispose()
+    server.stop(true)
+    await rm(root, { recursive: true, force: true })
+  }
+})
