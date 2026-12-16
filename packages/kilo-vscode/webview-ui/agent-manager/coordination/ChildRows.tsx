@@ -186,10 +186,10 @@ export const ChildRows: Component<RowActions & {
     endPromptMentionDrop(source.drop)
     setDragging(undefined)
   }
-  // Index can reuse a slot for another worker. Dispose its open menu when the checkout changes.
+  // Index can replace a live row with a freed one. Keep the checkout bound until the old actions are disposed.
   const row = (item: () => SidebarChild) => (
-    <Show keyed when={item().worktree?.id} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
-      <LiveChild {...props} item={item()} drag={drag} worktree={item().worktree!} />
+    <Show keyed when={item().worktree} fallback={<CompactChild {...props} item={item()} drag={drag} />}>
+      {(worktree) => <LiveChild {...props} item={item()} drag={drag} worktree={worktree} />}
     </Show>
   )
   return (

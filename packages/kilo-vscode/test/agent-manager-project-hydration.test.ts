@@ -84,6 +84,29 @@ function setup() {
 }
 
 describe("createProjectHydration catalog replay", () => {
+  for (const worktreeId of [null, "parent-tree"]) {
+    it(`returns to the ${worktreeId ?? "local"} parent when the selected worker is freed`, () => {
+      const test = setup()
+      test.hydrate(state())
+      test.setSwitch("same")
+      const released: AgentManagerStateMessage = {
+        ...state(),
+        worktrees: worktreeId ? [{ ...state().worktrees[0]!, id: worktreeId, path: "/repo/parent" }] : [],
+        sessions: [{ id: "parent", worktreeId, createdAt: "" }],
+        freed: [{ id: SESSION, parentSessionId: "parent", branch: "one", createdAt: "", freedAt: "" }],
+      }
+      test.hydrate(released)
+      expect(test.selection()).toBe(worktreeId ?? LOCAL)
+      expect(test.calls.at(-1)).toBe(worktreeId ? "focus-managed:parent-tree:parent" : "focus-local:parent")
+
+      test.setSelection(LOCAL)
+      test.setCurrent("sibling")
+      test.hydrate(released)
+      test.hydrate.catalog("p1")
+      expect(test.calls).toHaveLength(2)
+    })
+  }
+
   it("finishes a cold restore when the catalog later shows the project root", () => {
     const test = setup()
     test.hydrate(state())

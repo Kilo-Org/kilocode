@@ -485,6 +485,31 @@ assert.equal(summary.getAttribute("aria-expanded"), "false")
 nav.step("down")
 assert.equal(selection(), "solo")
 assert.equal(summary.getAttribute("aria-expanded"), "false")
+
+// A merged worker keeps its slot when the host releases the checkout. The next click must still navigate.
+select("child")
+setCurrent("worker")
+store.setPrStatuses({ child: { ...child, state: "merged" } })
+find(".am-pr-badge-main", card("child")).click()
+find(".am-pr-badge-main", card("child")).click()
+assert.deepEqual(actions.slice(-2), ["pr:p:child", "pr:p:child"])
+store.applyState({
+  ...state,
+  sessions: state.sessions.filter((session) => session.id !== "worker"),
+  worktrees: state.worktrees.filter((wt) => wt.id !== "child"),
+  freed: [{ ...released, id: "worker", branch: "branch-child", prNumber: child.number, prUrl: child.url }],
+})
+assert.equal(summary.textContent, "0")
+const compact = find(".am-coord-child-freed")
+find(".am-pr-badge-main", compact).click()
+assert.deepEqual(posted.at(-1), { type: "agentManager.openExternal", url: child.url })
+find(".am-coord-conversation", compact).click()
+assert.equal(actions.at(-1), "session:lead")
+setCurrent("lead")
+assert.deepEqual(conversations.at(-1), { sessionID: "worker", parentSessionID: "lead", title: "branch-child" })
+select("solo")
+assert.ok(card("solo").classList.contains("am-worktree-item-active"))
+summary.click()
 setProjects([])
 assert.deepEqual(saved.childrenExpanded, ["p:local", "cold:parent"])
 assert.equal(saved.other, "keep")

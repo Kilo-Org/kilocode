@@ -103,6 +103,14 @@ export function createProjectHydration(opts: {
         opts.restoreActiveTerminal?.(state)
         opts.focus()
         waiting = pendingRestore(state, directoryOf)
+      } else {
+        // A badge click can reselect a worker while its checkout is being freed.
+        const parent = releasedParent(state, opts.selection(), current)
+        if (parent) {
+          waiting = undefined
+          if (parent.worktreeId) opts.restore.focusManaged(parent.worktreeId, parent.id)
+          else opts.restore.focusLocal(parent.id)
+        }
       }
       opts.sidebar(state.sidebarCollapsed)
     })
@@ -112,6 +120,12 @@ export function createProjectHydration(opts: {
   hydrate.catalog = (projectId: string) => replay(projectId)
 
   return hydrate
+}
+
+function releasedParent(state: AgentManagerStateMessage, selection: string | null, current: string | undefined) {
+  if (!current || !selection || selection === LOCAL || state.worktrees.some((wt) => wt.id === selection)) return
+  const child = state.freed?.find((item) => item.id === current)
+  if (child) return state.sessions.find((item) => item.id === child.parentSessionId)
 }
 
 function filingOf(state: AgentManagerStateMessage, sessionId: string): string | null | undefined {
